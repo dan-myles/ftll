@@ -103,9 +103,9 @@ fn a_shut_store_fails_closed_with_a_clear_message() {
         ),
         (
             Status::NotAuthorized {
-                hint: "authorise this commander".into(),
+                hint: "authorise this construct".into(),
             },
-            "this commander isn't authorised on the vault: authorise this commander",
+            "this construct isn't authorised on the vault: authorise this construct",
         ),
     ] {
         store.set_status(status.clone());

@@ -39,7 +39,7 @@ fn refused(text: impl Into<String>) -> Done {
 }
 
 fn failed(error: impl std::fmt::Display) -> Done {
-    Done::fresh(ToolResult::error(format!("FTLL's commander failed: {error}")))
+    Done::fresh(ToolResult::error(format!("FTLL's construct failed: {error}")))
 }
 
 fn timer(row: &Row) -> Timer {

@@ -1,9 +1,9 @@
-# BYOK: accounts on the commander, on every machine
+# BYOK: accounts on the construct, on every machine
 
 Status: built, 2026-12-10 (unit K1); see §7 for what was measured and decided on the way. It
 replaced the "logins are not config" rule in `docs/COMMANDER.md` §2.6.
 
-The user, 2026-12-10: "completely plan out BYOK that credentials obviously live on the commander,
+The user, 2026-12-10: "completely plan out BYOK that credentials obviously live on the construct,
 (same with subs) and gives it to all your machines", and "we can sort of make our own way to store
 credentials etc if we need to like t3 code and sync to machines not sure whats best, you decide and
 ship it please".
@@ -24,17 +24,17 @@ ship it please".
 
 ## 2. Decisions
 
-1. **The commander's vault is the source of truth.** FTLL keeps its own credential store, like T3
+1. **The construct's vault is the source of truth.** FTLL keeps its own credential store, like T3
    Code, rather than treating each machine's OpenCode store as truth. OpenCode on each satellite is
    a materialised copy that FTLL owns and reconciles.
-2. **Reuse what's on main.** The vault is a new `credentials` migration subject on the commander,
+2. **Reuse what's on main.** The vault is a new `credentials` migration subject on the construct,
    sealed with the existing `loadout/seal.rs` (AES-256-GCM, keychain-held key, AAD = credential
    id). The push reuses the loadout push task pattern (`loadout/push.rs`: link-up push, push on
    change, hash skip, backoff). No new infrastructure.
 3. **OpenCode does the sign-in flows; FTLL keeps the result.** OAuth and device flows already work
    through OpenCode's `/api/integration/{id}/connect/*` (U2). After a sign-in completes on any
    machine, that satellite reads the new credential (`GET /api/credential` carries `value`),
-   uploads it to the commander sealed over the link, and deletes its local unmanaged copy. FTLL
+   uploads it to the construct sealed over the link, and deletes its local unmanaged copy. FTLL
    never reimplements a provider's OAuth.
 4. **Materialise through OpenCode's credential API, not files or env.** A satellite applies each
    account with `POST /api/credential {id, integrationID, label, value, activate}` using a stable
@@ -48,19 +48,19 @@ ship it please".
 6. **Refresh converges by write-back with compare-and-swap.** Each machine's OpenCode refreshes an
    OAuth token when it needs to. The satellite notices (it compares the credential's value with
    what it last applied, on a short poll and after every run) and sends
-   `credential.rotated {id, base_version, value}`. The commander accepts it only if `base_version`
+   `credential.rotated {id, base_version, value}`. The construct accepts it only if `base_version`
    is current, bumps the version and pushes the new token set to every other machine within
    seconds. A loser of a simultaneous refresh gets the winner's set pushed and recovers. If every
    copy fails to refresh, the account becomes `needs_sign_in` and raises the Inbox item.
 7. **Values never sit in plaintext anywhere durable except OpenCode's own store.** Commands and
-   messages carrying a value are `Delivery::Now` only, never queued in the commander's `outbox`
+   messages carrying a value are `Delivery::Now` only, never queued in the construct's `outbox`
    table, never in events, receipts, logs or `Debug` output (names, ids and byte counts only).
    Setting or reading credentials needs the `admin` scope. Apps never receive a value back.
 8. **Scope.** An account goes to every machine by default. It can be limited to a set of machines
    (for a work key that must stay on a work box). Projects choose among accounts; they don't hold
    them.
 9. **Revocation wipes.** Removing an account or narrowing its scope pushes a removal. A satellite
-   whose device is revoked, or that is told by the commander it's unpaired, deletes every `ftll-*`
+   whose device is revoked, or that is told by the construct it's unpaired, deletes every `ftll-*`
    credential from its OpenCode before it does anything else. Provider-side revocation is out of
    reach; the UI says "revoke the key at the provider too" for keys.
 
@@ -70,7 +70,7 @@ ship it please".
 state: Ok | Expiring | NeedsSignIn | Rejected, version, updated_at, last_used_at, machines:
 Vec<(MachineId, Applied | Pending | Failed(reason))> }`. No value field, ever.
 
-App to commander (admin):
+App to construct (admin):
 - `account.list` → accounts and their per-machine state.
 - `account.add_key { integration, label, key }` and `account.add_endpoint { name, base_url, key,
   models }`. Value-carrying, `Now` only. Validates by asking one online satellite to list models
@@ -84,14 +84,14 @@ App to commander (admin):
 - `account.import { machine }` → captures that machine's local (non-`ftll-`) credentials into the
   vault, one per account, after the user picks which.
 
-Commander to satellite: `credentials.apply { rev, hash, accounts: [{ id, integration, label,
+Construct to satellite: `credentials.apply { rev, hash, accounts: [{ id, integration, label,
 value (sealed for the link), version, active }], endpoints }` and `credentials.forget_all`.
-Satellite to commander: `credential.captured`, `credential.rotated`, `credential.applied { hash,
-results }`. All of these ride the existing commander-satellite link only.
+Satellite to construct: `credential.captured`, `credential.rotated`, `credential.applied { hash,
+results }`. All of these ride the existing construct-satellite link only.
 
 ## 4. Pieces
 
-### 4.1 Commander
+### 4.1 Construct
 - `native/crates/ftll-commander/src/credentials/` (new): vault store (migration subject `credentials`,
   step 1), seal via `loadout/seal.rs`, CAS on `version`, the push task per satellite link, the
   rotation acceptor, state machine (Ok, Expiring, NeedsSignIn, Rejected), Inbox alert through H4's
@@ -134,7 +134,7 @@ results }`. All of these ride the existing commander-satellite link only.
   that machine's OpenCode" wording in `ftll providers`.
 
 ## 5. Proof (evidence for the PR)
-- Simulation: extend the commander's deterministic simulation with the vault, two to three
+- Simulation: extend the construct's deterministic simulation with the vault, two to three
   satellites, link drops, restarts, concurrent refreshes and revokes. Invariants: every online
   in-scope machine converges to the vault's latest version; a revoked or out-of-scope machine holds
   no `ftll-*` credential after its next contact; a value never appears in any event, receipt,
@@ -146,7 +146,7 @@ results }`. All of these ride the existing commander-satellite link only.
   no lost login.
 - Runtime tests and snapshots (dark, light): Accounts page with several accounts and states, add key,
   sign-in in progress, needs-sign-in, onboarding step.
-- Real e2e: a custom OpenAI-compatible endpoint account added once on the commander, then a thread
+- Real e2e: a custom OpenAI-compatible endpoint account added once on the construct, then a thread
   on a second satellite (fleet test) answers through it with a small model. The coordinator supplies
   the endpoint, key and model in a file (the user's gateway; a test convenience only, never shipped
   or mentioned in product copy). A real OAuth sign-in captured and pushed to a second machine is
@@ -157,7 +157,7 @@ results }`. All of these ride the existing commander-satellite link only.
 - Exporting the vault's seal key or a passphrase backup (P3, export and import): built there; the key
   travels sealed under the export's passphrase (`docs/COMMANDER.md` §7.2, P3).
 - Automatic account rotation on rate limits (opt-in, later).
-- The commander stores agent secrets and provider keys in [FTLL Vault](SECRETS.md).
+- The construct stores agent secrets and provider keys in [FTLL Vault](SECRETS.md).
 - Per-thread account choice (NICE; projects and machines cover the need now).
 
 ## 7. As built (unit K1)
@@ -194,7 +194,7 @@ wasn't observed: no subscription was signed in on the test machine.
    settings chain's precedence (machine, then everywhere, then the oldest). Per project isn't
    built: OpenCode 2.4.6 keeps one active credential per provider for the whole server and has no
    per-session choice, so two threads of different projects on one machine couldn't differ.
-5. Accounts write no events to the commander's log (rows and receipts only), so no value can reach
+5. Accounts write no events to the construct's log (rows and receipts only), so no value can reach
    the log or its mirrors by construction.
 6. A key is checked by one online machine listing models with it (Anthropic, OpenAI, OpenRouter,
    Groq, Mistral, DeepSeek, xAI, Fireworks, Together, and custom endpoints). Only a 401 or 403
@@ -211,14 +211,14 @@ wasn't observed: no subscription was signed in on the test machine.
    account change wakes the queue. The Accounts page shows the same state with Sign in again.
 10. Revocation: a satellite refused for its credential (`RefusalCode::Auth`, which is what a
     revoked device gets when it redials) forgets every `ftll-` credential and endpoint first.
-    `credentials.forget_all` is there for the commander to send.
-11. `ftll doctor` lists the commander's accounts by name and state (a login that needs a person
+    `credentials.forget_all` is there for the construct to send.
+11. `ftll doctor` lists the construct's accounts by name and state (a login that needs a person
     is a note, not a failure). A run that fails on its provider's FTLL account, when OpenCode says
     that login is broken or the error reads as a refused login or key, shows the account's words
     ("Sign in to OpenAI again", "OpenAI refused the key Work") in its error item and outcome
     instead of the provider's raw error. Each run's end marks the account its provider uses there
     (the thread's model, else the project's `models.text`), and the next scan reports those uses
-    (`credential.used`, protocol 46); the commander moves `last_used_at` forward only, for
+    (`credential.used`, protocol 46); the construct moves `last_used_at` forward only, for
     accounts in that machine's scope. (S5, 2026-12-11.)
 12. Owed: a real OAuth sign-in captured on one machine and used on another needs a person at a
     browser.

@@ -181,17 +181,25 @@ fn role_lines(s: &State, th: &Theme, footprint: &Footprint) -> Vec<El> {
     let (role, agents) = match footprint.role {
         Some(Role::Client) => (
             match remote {
-                Some(commander) => localized!(th, "A client of {commander}", "Cliente de {commander}"),
+                Some(commander) => localized!(
+                    th,
+                    "Connected to your construct on {commander}",
+                    "Conectado a tu constructo en {commander}"
+                ),
                 None => localized!(th, "A client", "Un cliente"),
             },
             localized!(
                 th,
-                "No. Threads run on your commander's machines.",
-                "No. Los hilos se ejecutan en los equipos de tu coordinador."
+                "No. Threads run on machines in your fleet.",
+                "No. Los hilos se ejecutan en los equipos de tu flota."
             ),
         ),
         Some(Role::Commander) => (
-            localized!(th, "The commander", "El coordinador"),
+            localized!(
+                th,
+                "This Mac runs your construct",
+                "Este Mac ejecuta tu constructo"
+            ),
             localized!(th, "Yes, with OpenCode", "Sí, con OpenCode"),
         ),
         None => (
@@ -329,14 +337,14 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
     let what = if commander {
         localized!(
             th,
-            "This deletes this Mac's projects, threads, settings and keys, and the machines that joined it lose their commander.",
-            "Esto borra los proyectos, hilos, ajustes y claves de este Mac, y los equipos que se unieron pierden su coordinador."
+            "This deletes this Mac's projects, threads, settings and keys, and the machines that joined it lose access to the construct.",
+            "Esto borra los proyectos, hilos, ajustes y claves de este Mac, y los equipos que se unieron pierden su constructo."
         )
     } else {
         localized!(
             th,
-            "Your commander keeps your projects and threads. This Mac forgets how to reach it.",
-            "Tu coordinador conserva tus proyectos e hilos. Este Mac olvida cómo llegar a él."
+            "Your construct keeps your projects and threads. This Mac forgets how to reach it.",
+            "Tu constructo conserva tus proyectos e hilos. Este Mac olvida cómo llegar a él."
         )
     };
     // Motion (A1): closed, the sentence and Remove are one form; open, the confirm is a block
@@ -495,32 +503,32 @@ fn change_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
             localized!(th, "Make this Mac a client…", "Convertir este Mac en cliente…"),
             localized!(
                 th,
-                "This Mac's commander stops, and so does its login service. Its projects and threads stay in its folder, but nothing runs them, and the machines that joined it go offline. To keep using them, move them to the new commander first with a backup.",
-                "El coordinador de este Mac se detiene, y su servicio de inicio también. Sus proyectos e hilos se quedan en su carpeta, pero nada los ejecuta, y los equipos que se unieron se desconectan. Para seguir usándolos, muévelos antes al nuevo coordinador con una copia."
+                "The construct on this Mac stops, and so does its login service. Its projects and threads stay in its folder, but nothing runs them, and the machines that joined it go offline. To keep using them, move them to the new construct first with a backup.",
+                "El constructo de este Mac se detiene, y su servicio de inicio también. Sus proyectos e hilos se quedan en su carpeta, pero nada los ejecuta, y los equipos que se unieron se desconectan. Para seguir usándolos, muévelos antes al nuevo constructo con una copia."
             ),
             localized!(
                 th,
-                "Stop the commander and connect",
-                "Detener el coordinador y conectar"
+                "Stop the construct and connect",
+                "Detener el constructo y conectar"
             ),
         )
     } else {
-        let from = remote.unwrap_or_else(|| localized!(th, "its commander", "su coordinador"));
+        let from = remote.unwrap_or_else(|| localized!(th, "its construct", "su constructo"));
         (
             localized!(
                 th,
-                "Make this Mac the commander…",
-                "Convertir este Mac en coordinador…"
+                "Run your construct on this Mac…",
+                "Ejecutar tu constructo en este Mac…"
             ),
             localized!(
                 th,
-                "This Mac stops using {from}, whose projects and threads stay there. It starts its own commander, and setup checks OpenCode next.",
-                "Este Mac deja de usar {from}, cuyos proyectos e hilos se quedan allí. Inicia su propio coordinador, y la configuración revisa OpenCode a continuación."
+                "This Mac stops using {from}, whose projects and threads stay there. It starts its own construct, and setup checks OpenCode next.",
+                "Este Mac deja de usar {from}, cuyos proyectos e hilos se quedan allí. Inicia su propio constructo, y la configuración revisa OpenCode a continuación."
             ),
             localized!(
                 th,
-                "Start this Mac's commander",
-                "Iniciar el coordinador de este Mac"
+                "Start your construct on this Mac",
+                "Iniciar tu constructo en este Mac"
             ),
         )
     };

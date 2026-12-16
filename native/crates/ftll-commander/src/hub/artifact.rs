@@ -160,7 +160,7 @@ impl Refused {
 
 impl From<crate::Error> for Refused {
     fn from(error: crate::Error) -> Self {
-        Self::new(ErrorCode::Internal, format!("FTLL's commander failed: {error}"))
+        Self::new(ErrorCode::Internal, format!("FTLL's construct failed: {error}"))
     }
 }
 

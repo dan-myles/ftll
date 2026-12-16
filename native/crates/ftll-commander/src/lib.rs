@@ -131,7 +131,7 @@ pub enum Error {
     // Fleet UI
     #[error("no machine {0} in this fleet")]
     NoMachine(ftll_protocol::MachineId),
-    #[error("{0} is not a log id this commander can keep a mirror for")]
+    #[error("{0} is not a log id this construct can keep a mirror for")]
     BadLog(LogId),
     #[error("no mirror of {0}")]
     NoMirror(LogId),
@@ -155,7 +155,7 @@ impl Drop for CommanderLock {
         // A child between fork and exec can still hold a copy of the descriptor. Closing our
         // copy alone would leave the next start blocked until the child runs again.
         if let Err(error) = self.0.unlock() {
-            tracing::warn!(%error, "could not unlock the commander's data folder");
+            tracing::warn!(%error, "could not unlock the construct's data folder");
         }
     }
 }
@@ -166,7 +166,7 @@ pub fn lock(dir: &std::path::Path) -> std::io::Result<CommanderLock> {
     let lock = std::fs::File::create(dir.join(config::LOCK))?;
     lock.try_lock().map_err(|error| match error {
         std::fs::TryLockError::WouldBlock => {
-            std::io::Error::other(format!("another ftll commander is using {}", dir.display()))
+            std::io::Error::other(format!("another ftll construct is using {}", dir.display()))
         }
         std::fs::TryLockError::Error(error) => error,
     })?;
@@ -189,7 +189,7 @@ pub fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
         builder.create(dir)?;
         let mode = std::fs::metadata(dir)?.permissions().mode();
         if mode & 0o077 != 0 {
-            tracing::info!(dir = %dir.display(), mode = format!("{:03o}", mode & 0o777), "made the commander's folder private");
+            tracing::info!(dir = %dir.display(), mode = format!("{:03o}", mode & 0o777), "made the construct's folder private");
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
         }
         Ok(())
@@ -274,7 +274,7 @@ pub async fn listen_and_serve(
         pairing = %bound.advertise,
         fingerprint = %commander.trust().fingerprint(),
         log = %commander.log(),
-        "ftll commander listening"
+        "ftll construct listening"
     );
     let local = bound.local;
     // Dogfood follow-ups (F3): the accept loops belong to the reach, which can move them.

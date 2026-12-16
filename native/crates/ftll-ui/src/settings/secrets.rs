@@ -239,9 +239,9 @@ fn status_mark(th: &Theme, status: &Status) -> El {
 
 fn status_line(th: &Theme, overview: &Overview) -> String {
     let portable = if overview.store == Store::Vault {
-        th.tr("The commander unlocks the Vault at startup. Exports protect it with a passphrase.")
+        th.tr("The construct unlocks the Vault at startup. Exports protect it with a passphrase.")
     } else if overview.portable {
-        th.tr("Survives a commander move.")
+        th.tr("Survives a construct move.")
     } else {
         th.tr("Stays on this machine; a move leaves these secrets behind.")
     };
@@ -255,8 +255,8 @@ fn status_line(th: &Theme, overview: &Overview) -> String {
 /// Where a secret whose reference points into another kind of store is.
 fn elsewhere<'a>(th: &'a Theme, scheme: &str) -> &'a str {
     match scheme {
-        "keychain" | "file" => th.tr("In the keychain of the machine that made it, such as the old commander. Replace it to keep it here."),
-        "helper" => th.tr("In your vault, which this commander isn't using now."),
+        "keychain" | "file" => th.tr("In the keychain of the machine that made it, such as the machine that ran your previous construct. Replace it to keep it here."),
+        "helper" => th.tr("In your vault, which this construct isn't using now."),
         _ => th.tr("Replace this secret to keep it in the current store."),
     }
 }
@@ -408,7 +408,7 @@ fn field(th: &Theme, edit: &TextEdit, key: &str, label: &str, placeholder: &str)
 
 fn authorise(th: &Theme, store: &Store) -> &'static str {
     match store {
-        Store::Helper { .. } => th.tr("Give this commander access in your vault, then check again."),
+        Store::Helper { .. } => th.tr("Give this construct access in your vault, then check again."),
         _ => th.tr("Import your sealed export or replace the missing secrets here."),
     }
 }
@@ -428,7 +428,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         out.push(card(
             th,
             th.tr("Store"),
-            vec![action_row(th, th.tr("Asking the commander"), "", row())],
+            vec![action_row(th, th.tr("Asking the construct"), "", row())],
         ));
         return out;
     };
@@ -495,8 +495,8 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                                 th,
                                 localized!(
                                     th,
-                                    "This commander can't read {unreadable} of its secrets",
-                                    "Este coordinador no puede leer {unreadable} de sus secretos"
+                                    "This construct can't read {unreadable} of its secrets",
+                                    "Este constructo no puede leer {unreadable} de sus secretos"
                                 ),
                                 text::UI_STRONG,
                             )
@@ -520,7 +520,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             .pt(space::X3 + 2.0)
             .pb(space::X4)
             .gap(space::X1)
-            .child(text::line(th, th.tr("Authorise this commander"), text::READ_STRONG).color(th.ink))
+            .child(text::line(th, th.tr("Authorise this construct"), text::READ_STRONG).color(th.ink))
             .children(rows);
         // Motion (A1): it unfolds from its top as its room grows, and folds shut when Check again
         // finds the commander authorised, so it never draws over the Store card under it.

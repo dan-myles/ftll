@@ -20,7 +20,7 @@ pub const SPEC: ToolSpec = ToolSpec {
     name: NAME,
     description: "Report a problem outside your task, or a workaround you needed, even if the task \
 succeeded: a tool that failed, a missing permission, a stale shim, a flaky command, config that fights \
-other config, a bug in FTLL. The report stays on this commander. Whoever triages it sees the machine's \
+other config, a bug in FTLL. The report stays on this construct. Whoever triages it sees the machine's \
 health, the workspace, the revision and the thread ids, never your conversation. Redact only secrets such \
 as passwords and API keys; keep internal names, hosts and paths, which make the failure traceable.\n\
 `report` (title, intent, details, workaround, optional priority 0 urgent to 3 low, tags): if a similar \

@@ -158,7 +158,7 @@ impl State {
                 }
                 Some(found.id.clone())
             } else {
-                self.notice = Some(self.tr("This commander doesn't have the linked project.").into());
+                self.notice = Some(self.tr("This construct doesn't have the linked project.").into());
                 return true;
             }
         } else {

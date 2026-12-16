@@ -125,7 +125,7 @@ fn pair(s: &State, th: &Theme) -> Option<El> {
     );
     let how = if app {
         th.tr(
-            "In the app on the other device, choose Connect to a commander and paste this link, or scan it.",
+            "In the app on the other device, choose Connect to a construct and paste this link, or scan it.",
         )
     } else {
         th.tr("Copy this command and run it on the other machine, then start its satellite there. It joins under the name it runs as.")
@@ -216,7 +216,7 @@ fn pair(s: &State, th: &Theme) -> Option<El> {
                 theme::button(th, "pair-done", th.tr("Close"), Tone::Secondary).on_press(State::close_pair),
             ])),
         (None, None) => col().w_full().child(
-            text::para(th, th.tr("Asking the commander for a link…"), text::READ)
+            text::para(th, th.tr("Asking the construct for a link…"), text::READ)
                 .key("pair-asking")
                 .color(th.ink3),
         ),
@@ -341,10 +341,10 @@ fn remirror(s: &State, th: &Theme) -> Option<El> {
         .unwrap_or_default();
     let body = localized!(
         th,
-        "Its history went backwards, as after restoring an older backup. {said}The commander sets its copy aside \
+        "Its history went backwards, as after restoring an older backup. {said}The construct sets its copy aside \
          (kept on disk, with the history only it holds) and copies this machine's threads again from the start. \
          Until then they leave the list.",
-        "Su historial ha retrocedido, como al restaurar una copia de seguridad anterior. {said}El coordinador guarda su copia en disco con el historial exclusivo que contiene y vuelve a copiar desde el principio los hilos de este equipo. Hasta entonces, no aparecerán en la lista."
+        "Su historial ha retrocedido, como al restaurar una copia de seguridad anterior. {said}El constructo guarda su copia en disco con el historial exclusivo que contiene y vuelve a copiar desde el principio los hilos de este equipo. Hasta entonces, no aparecerán en la lista."
     );
     Some(
         col()
@@ -538,8 +538,8 @@ fn nearby(s: &State, th: &Theme, found: &[ftll_client::Nearby]) -> El {
                 th,
                 localized!(
                     th,
-                    "No commander here yet. A commander shows up once it listens beyond its own machine.",
-                    "Aún no hay ningún coordinador. Aparece cuando escucha más allá de su propio equipo."
+                    "No nearby constructs yet. A construct appears here when it accepts connections from other machines.",
+                    "No hay constructos cerca. Aparecerán cuando acepten conexiones de otros equipos."
                 ),
                 text::UI,
             )
@@ -627,13 +627,13 @@ fn connect_form(s: &State, th: &Theme) -> Option<(&'static str, Vec<El>)> {
         .key("connect-go")
         .on_press(State::connect);
     let mut out = vec![
-        title(th, th.tr("Connect to a commander")),
+        title(th, th.tr("Connect to a construct")),
         text::para(
             th,
             localized!(
                 th,
-                "Pick your commander, or paste its pairing link.",
-                "Elige tu coordinador, o pega su enlace de emparejamiento."
+                "Pick your construct, or paste its pairing link.",
+                "Elige tu constructo, o pega su enlace de emparejamiento."
             ),
             text::READ,
         )
@@ -652,8 +652,8 @@ fn connect_form(s: &State, th: &Theme) -> Option<(&'static str, Vec<El>)> {
                     th,
                     localized!(
                         th,
-                        "The link names the commander's key, so nothing else can stand in for it.",
-                        "El enlace nombra la clave del coordinador, así que nada más puede suplantarlo."
+                        "The link names the construct's key, so nothing else can stand in for it.",
+                        "El enlace nombra la clave del constructo, así que nada más puede suplantarlo."
                     ),
                     text::UI,
                 )
@@ -686,7 +686,7 @@ fn connect_form(s: &State, th: &Theme) -> Option<(&'static str, Vec<El>)> {
                 theme::button(
                     th,
                     "connect-local",
-                    th.tr("Use this machine's commander"),
+                    th.tr("Use the construct on this machine"),
                     Tone::Quiet,
                 )
                 .on_press(State::go_local),
@@ -710,7 +710,7 @@ fn connect(s: &State, th: &Theme) -> Option<El> {
         col()
             .key("connect-dialog")
             .role("dialog")
-            .label(th.tr("Connect to a commander"))
+            .label(th.tr("Connect to a construct"))
             .w(size::DIALOG)
             .gap(space::X4)
             .children(body),

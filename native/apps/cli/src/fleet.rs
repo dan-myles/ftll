@@ -117,7 +117,7 @@ fn command(args: Vec<String>) -> Result<(), Failure> {
                 Ok(Reply::Settings(settings::Reply::Values { values })) => last = Some(values),
                 Ok(other) => {
                     link.close("done");
-                    return Err(Failure::failed(format!("the commander answered {other:?}")));
+                    return Err(Failure::failed(format!("the construct answered {other:?}")));
                 }
                 Err(failure) => {
                     link.close("done");
@@ -126,7 +126,7 @@ fn command(args: Vec<String>) -> Result<(), Failure> {
             }
         }
         link.close("done");
-        last.ok_or_else(|| Failure::failed("the commander answered nothing"))
+        last.ok_or_else(|| Failure::failed("the construct answered nothing"))
     })?;
     show(&args, &machine, &values)
 }

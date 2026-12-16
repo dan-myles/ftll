@@ -381,7 +381,7 @@ pub fn page(s: &State, th: &Theme, export: Vec<El>) -> Vec<El> {
                 .child(
                     text::para(
                         th,
-                        th.tr("FTLL has no hosted telemetry. DO_NOT_TRACK=1 or OTEL_SDK_DISABLED=true on the commander disables local export too."),
+                        th.tr("FTLL has no hosted telemetry. DO_NOT_TRACK=1 or OTEL_SDK_DISABLED=true on the construct disables local export too."),
                         text::UI,
                     )
                     .color(th.ink3),

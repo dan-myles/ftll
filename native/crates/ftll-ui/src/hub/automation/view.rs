@@ -296,7 +296,7 @@ fn head(s: &State, th: &Theme) -> El {
                 .child(
                     text::para(
                         th,
-                        th.tr("Schedules, webhooks and finished threads that start work on your machines. The commander \
+                        th.tr("Schedules, webhooks and finished threads that start work on your machines. The construct \
                          keeps the time, so they fire while this app is closed."),
                         text::READ,
                     )
@@ -419,7 +419,7 @@ fn days(th: &Theme, e: &Editor) -> El {
 /// The schedule in the commander's words, with its next three fire times.
 fn preview(th: &Theme, e: &Editor) -> El {
     let body = match &e.preview {
-        None => vec![text::line(th, th.tr("Asking the commander when it fires."), text::UI).color(th.ink3)],
+        None => vec![text::line(th, th.tr("Asking the construct when it fires."), text::UI).color(th.ink3)],
         Some(Err(error)) => vec![text::para(th, error.clone(), text::UI).color(th.fail)],
         Some(Ok(preview)) => {
             let mut lines = vec![
@@ -583,11 +583,11 @@ fn when_fields(s: &State, th: &Theme, e: &Editor) -> Vec<El> {
                 .automations
                 .hook_base
                 .as_deref()
-                .unwrap_or(th.tr("the commander"));
+                .unwrap_or(th.tr("the construct"));
             out.push(note(
                 th,
-                &localized!(th, "A POST to {base}/hooks/… from this machine or a nearby network. The commander makes a \
-                     secret when you save and shows it once.", "Una solicitud POST a {base}/hooks/… desde este equipo o una red cercana. Al guardar, el coordinador crea un secreto y lo muestra una sola vez."),
+                &localized!(th, "A POST to {base}/hooks/… from this machine or a nearby network. The construct makes a \
+                     secret when you save and shows it once.", "Una solicitud POST a {base}/hooks/… desde este equipo o una red cercana. Al guardar, el constructo crea un secreto y lo muestra una sola vez."),
             ));
         }
     }
@@ -820,7 +820,7 @@ fn secret(s: &State, th: &Theme, id: &ftll_protocol::automation::AutomationId, s
         .automations
         .hook_base
         .as_deref()
-        .unwrap_or("http://<commander>");
+        .unwrap_or("http://<host>");
     let url = format!("{base}/hooks/{id}");
     col()
         .key("automation-secret")

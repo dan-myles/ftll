@@ -553,7 +553,7 @@ impl Tools {
             .cloned();
         let Some(handler) = handler else {
             return Done::fresh(ToolResult::error(format!(
-                "FTLL's commander has no tool {}. It may be older than this machine.",
+                "FTLL's construct has no tool {}. It may be older than this machine.",
                 call.tool
             )));
         };
@@ -578,7 +578,7 @@ async fn joined(mut waiting: watch::Receiver<Option<ToolResult>>) -> ToolResult 
 }
 
 fn internal(error: impl std::fmt::Display) -> ToolResult {
-    ToolResult::error(format!("FTLL's commander failed: {error}"))
+    ToolResult::error(format!("FTLL's construct failed: {error}"))
 }
 
 /// The result kept for `request`, if any.
@@ -663,7 +663,7 @@ pub(crate) async fn caller(
             }
             None if Instant::now() >= deadline => {
                 return Err(ToolResult::error(
-                    "FTLL's commander doesn't know the calling thread yet. Retry in a moment.",
+                    "FTLL's construct doesn't know the calling thread yet. Retry in a moment.",
                 ));
             }
             None => {

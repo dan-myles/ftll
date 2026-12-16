@@ -290,7 +290,7 @@ fn change(args: &Args, command: config::Command) -> Result<(), Failure> {
         config::Reply::Changed { rev, changed: false } => {
             println!("Nothing to change: it already was so ({rev}).")
         }
-        other => return Err(Failure::failed(format!("the commander answered {other:?}"))),
+        other => return Err(Failure::failed(format!("the construct answered {other:?}"))),
     }
     Ok(())
 }
@@ -346,7 +346,7 @@ fn list(args: &Args) -> Result<(), Failure> {
         return print_json(&reply);
     }
     let config::Reply::Loadouts { loadouts } = reply else {
-        return Err(Failure::failed(format!("the commander answered {reply:?}")));
+        return Err(Failure::failed(format!("the construct answered {reply:?}")));
     };
     if loadouts.is_empty() {
         println!(
@@ -382,7 +382,7 @@ fn get(link: &Link, name: &str) -> impl Future<Output = Result<Saved, Failure>> 
     async move {
         match connect::call(link, command).await? {
             config::Reply::Loadout { saved } => Ok(*saved),
-            other => Err(Failure::failed(format!("the commander answered {other:?}"))),
+            other => Err(Failure::failed(format!("the construct answered {other:?}"))),
         }
     }
 }
@@ -398,7 +398,7 @@ fn show(args: &Args, name: &str) -> Result<(), Failure> {
         return print_json(&reply);
     }
     let config::Reply::Loadout { saved } = reply else {
-        return Err(Failure::failed(format!("the commander answered {reply:?}")));
+        return Err(Failure::failed(format!("the construct answered {reply:?}")));
     };
     println!(
         "# {} — changed at {}, {}",
@@ -743,11 +743,11 @@ fn add(args: &Args, name: &str, kind: &str, spec: &[&str]) -> Result<(), Failure
         return print_json(&reply);
     }
     for (secret, _) in &moved {
-        println!("Stored a value that looked like a secret as secret:{secret}, encrypted on the commander.");
+        println!("Stored a value that looked like a secret as secret:{secret}, encrypted on the construct.");
     }
     match reply {
         config::Reply::Changed { rev, .. } => println!("Added {reference} to {name} ({rev})."),
-        other => return Err(Failure::failed(format!("the commander answered {other:?}"))),
+        other => return Err(Failure::failed(format!("the construct answered {other:?}"))),
     }
     Ok(())
 }
@@ -844,7 +844,7 @@ async fn project(link: &Link, wanted: &str) -> Result<ProjectId, Failure> {
         .await
         .map_err(|error| Failure::failed(error.to_string()))?;
     let Reply::Projects { projects } = reply else {
-        return Err(Failure::failed("the commander didn't list its projects"));
+        return Err(Failure::failed("the construct didn't list its projects"));
     };
     let path = std::fs::canonicalize(wanted)
         .ok()
@@ -927,7 +927,7 @@ fn assign(args: &Args, on: bool, name: &str) -> Result<(), Failure> {
         (_, config::Reply::Changed { changed: false, .. }) => {
             println!("{name} already was assigned to {scope}.")
         }
-        (_, other) => return Err(Failure::failed(format!("the commander answered {other:?}"))),
+        (_, other) => return Err(Failure::failed(format!("the construct answered {other:?}"))),
     }
     Ok(())
 }
@@ -955,7 +955,7 @@ fn resolve(args: &Args) -> Result<(), Failure> {
         return print_json(&reply);
     }
     let config::Reply::Effective { effective } = reply else {
-        return Err(Failure::failed(format!("the commander answered {reply:?}")));
+        return Err(Failure::failed(format!("the construct answered {reply:?}")));
     };
     let what = match (args.flag("--machine"), project) {
         (Some(machine), Some(project)) => format!("machine {machine} in project {project}"),
@@ -972,7 +972,7 @@ fn describe(item: &Item) -> String {
         Item::Mcp(server) => match &server.transport {
             Transport::Local { command, .. } => format!("local: {}", command.join(" ")),
             Transport::Remote { url, .. } => format!("remote: {url}"),
-            Transport::Executor => "the commander's Executor, through FTLL".into(),
+            Transport::Executor => "the construct's Executor, through FTLL".into(),
         },
         Item::Skill(skill) => {
             let bytes: u64 = skill.files.iter().map(|file| file.size).sum();
@@ -1038,10 +1038,10 @@ fn status(args: &Args) -> Result<(), Failure> {
         return print_json(&reply);
     }
     let config::Reply::Status { rev, machines } = reply else {
-        return Err(Failure::failed(format!("the commander answered {reply:?}")));
+        return Err(Failure::failed(format!("the construct answered {reply:?}")));
     };
     if machines.is_empty() {
-        println!("Config is at {rev}. No machine has linked to this commander yet.");
+        println!("Config is at {rev}. No machine has linked to this construct yet.");
         return Ok(());
     }
     println!("Config is at {rev}.");
@@ -1091,7 +1091,7 @@ fn sync(args: &Args) -> Result<(), Failure> {
         return print_json(&reply);
     }
     let config::Reply::Synced { pushed, offline } = reply else {
-        return Err(Failure::failed(format!("the commander answered {reply:?}")));
+        return Err(Failure::failed(format!("the construct answered {reply:?}")));
     };
     let names = |machines: &[ftll_protocol::MachineId]| {
         machines
@@ -1114,7 +1114,7 @@ fn sync(args: &Args) -> Result<(), Failure> {
         );
     }
     if pushed.is_empty() && offline.is_empty() {
-        println!("No machine has linked to this commander yet.");
+        println!("No machine has linked to this construct yet.");
     }
     Ok(())
 }
@@ -1180,7 +1180,7 @@ fn import_command(args: &Args) -> Result<(), Failure> {
     if args.has("--dry-run") {
         println!(
             "\nDry run: nothing was written. Without --dry-run, these {} item{} go into the loadout {name} on the \
-             commander{}.",
+             construct{}.",
             scan.found.len(),
             if scan.found.len() == 1 { "" } else { "s" },
             if secrets.is_empty() || !copy {
@@ -1197,7 +1197,7 @@ fn import_command(args: &Args) -> Result<(), Failure> {
     }
     if !args.has("--yes")
         && !confirm(
-            &format!("\nCopy these into the loadout {name} on the commander?"),
+            &format!("\nCopy these into the loadout {name} on the construct?"),
             false,
         )?
     {
@@ -1219,7 +1219,7 @@ fn import_command(args: &Args) -> Result<(), Failure> {
         if scan.found.len() == 1 { "" } else { "s" }
     );
     if !stored.is_empty() {
-        println!("Stored {} encrypted on the commander.", stored.join(", "));
+        println!("Stored {} encrypted on the construct.", stored.join(", "));
     }
     for name in unset {
         println!("Secret {name} has no value yet: set it with `ftll secret set {name}`.");
@@ -1330,7 +1330,7 @@ fn export(args: &Args, name: &str, dir: &Path) -> Result<(), Failure> {
                 )
                 .await?;
                 let config::Reply::McpServer { entry } = entry else {
-                    return Err(Failure::failed(format!("the commander answered {entry:?}")));
+                    return Err(Failure::failed(format!("the construct answered {entry:?}")));
                 };
                 *item = Item::Mcp(entry.server);
             }
@@ -1363,7 +1363,7 @@ fn export(args: &Args, name: &str, dir: &Path) -> Result<(), Failure> {
         Ok((saved.loadout.items.len(), files.len()))
     })?;
     println!(
-        "Wrote {name} ({count} items, {files} skill files) to {}. Secrets stay on the commander as references.",
+        "Wrote {name} ({count} items, {files} skill files) to {}. Secrets stay on the construct as references.",
         dir.display()
     );
     Ok(())
@@ -1405,7 +1405,7 @@ fn apply_dir(args: &Args, dir: &Path) -> Result<(), Failure> {
         link.close("done");
         match reply {
             config::Reply::Changed { rev, .. } => Ok((name, rev)),
-            other => Err(Failure::failed(format!("the commander answered {other:?}"))),
+            other => Err(Failure::failed(format!("the construct answered {other:?}"))),
         }
     })?;
     println!("Applied {} as the loadout {name} ({rev}).", dir.display());

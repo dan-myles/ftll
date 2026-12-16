@@ -700,7 +700,7 @@ async fn publish_from_a_new_checkout() {
     assert_eq!(head, git(checkout, &["rev-parse", "HEAD"]));
     assert_eq!(head, git(checkout, &["rev-parse", "@{upstream}"]));
     println!(
-        "Two machines, {fetches} upstream fetch. OpenCode drafted {:?}. ftll_git pushed {head} through the commander.",
+        "Two machines, {fetches} upstream fetch. OpenCode drafted {:?}. ftll_git pushed {head} through the construct.",
         commit.subject
     );
     drop(studio);

@@ -154,7 +154,7 @@ fn codes_expire_and_unknown_codes_are_named_as_such() {
         .redeem(&forged, Role::Client, "phone", &pairing::new_token())
         .unwrap_err();
     assert!(
-        unknown.reason.contains("isn't one this commander issued"),
+        unknown.reason.contains("isn't one this construct issued"),
         "{}",
         unknown.reason
     );
@@ -305,7 +305,11 @@ fn the_local_token_admits_the_owner_only_from_this_machine() {
         .trust
         .admit_blocking(Origin::Remote, true, &hello(Role::Client, "app", local))
         .unwrap_err();
-    assert!(remote.reason.contains("only from the commander's own machine"));
+    assert!(
+        remote
+            .reason
+            .contains("only from the machine running the construct")
+    );
     let wrong = f
         .trust
         .admit_blocking(

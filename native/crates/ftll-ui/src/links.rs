@@ -119,7 +119,7 @@ impl State {
         if self.store.shell.seq.is_some() {
             self.links_pending = None;
             self.notice = Some(
-                self.tr("That thread isn't on this commander, or it was deleted.")
+                self.tr("That thread isn't on this construct, or it was deleted.")
                     .into(),
             );
             return true;

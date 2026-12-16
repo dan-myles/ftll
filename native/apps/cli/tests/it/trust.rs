@@ -140,7 +140,7 @@ impl Trial {
             let Ok(Reply::Machines { machines }) =
                 client.command(Command::Machine(machine::Command::List)).await
             else {
-                panic!("the commander lists machines")
+                panic!("the construct lists machines")
             };
             if machines
                 .iter()
@@ -185,7 +185,7 @@ async fn a_code_joins_once_and_reused_expired_and_misdirected_codes_say_why() {
     assert!(joined.status.success(), "join failed: {}", text(&joined.stderr));
     let said = text(&joined.stdout);
     assert!(
-        said.contains("Joined the commander") && said.contains("sat-a"),
+        said.contains("Joined the construct") && said.contains("sat-a"),
         "{said}"
     );
     let _satellite = trial.satellite("sat-a");
@@ -447,7 +447,7 @@ async fn a_device_that_asks_is_admitted_only_after_approval_with_matching_phrase
     assert!(listed.contains("Waiting for approval"), "{listed}");
     assert!(
         listed.contains(&format!("phrase: {phrase}")),
-        "the commander shows the same phrase:\n{listed}"
+        "the construct shows the same phrase:\n{listed}"
     );
     let id = listed
         .split_whitespace()
@@ -607,7 +607,7 @@ async fn plaintext_links_from_this_machine_need_the_local_token() {
         ]);
         assert_eq!(nowhere.status.code(), Some(1));
         assert!(
-            text(&nowhere.stderr).contains("no commander has run"),
+            text(&nowhere.stderr).contains("no construct has run"),
             "{}",
             text(&nowhere.stderr)
         );
@@ -805,7 +805,7 @@ async fn a_remote_client_sees_the_commanders_own_machine() {
                     let host = home.host.as_ref().expect("its roles");
                     assert!(
                         host.roles.threads,
-                        "the commander's own machine runs threads: {host:?}"
+                        "the machine running the construct runs threads: {host:?}"
                     );
                     return;
                 }

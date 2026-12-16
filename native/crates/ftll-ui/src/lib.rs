@@ -517,8 +517,8 @@ impl machines::Connector for Host {
                 inner.handle.update(move |s: &mut State, _| {
                     s.notice = Some(localized!(
                         s,
-                        "Could not forget the other commander: {error}",
-                        "No se pudo olvidar el otro coordinador: {error}"
+                        "Could not forget the other construct: {error}",
+                        "No se pudo olvidar el otro constructo: {error}"
                     ));
                 });
             }
@@ -548,7 +548,7 @@ impl machines::Connector for Host {
         match ftll_client::remote::watch_nearby(seen, stop.clone()) {
             Ok(()) => *slot = Some(stop),
             Err(error) => {
-                let notice = format!("Could not look for commanders on this network: {error}");
+                let notice = format!("Could not look for constructs on this network: {error}");
                 self.0
                     .handle
                     .update(move |s: &mut State, _| s.notice = Some(notice));
@@ -633,7 +633,7 @@ impl machines::Connector for Host {
             if let Some(dir) = ftll_client::remote::data_dir()
                 && let Err(error) = ftll_client::remote::forget(&dir)
             {
-                let notice = format!("Could not forget the commander: {error}");
+                let notice = format!("Could not forget the construct: {error}");
                 inner
                     .handle
                     .update(move |s: &mut State, _| s.notice = Some(notice));

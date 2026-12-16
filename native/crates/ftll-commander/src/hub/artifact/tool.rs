@@ -127,7 +127,7 @@ async fn body(ctx: &Ctx, existing: Option<Kind>, publish: Publish) -> Result<Bod
             }
             (Some(_), _, _) => {
                 return Err(Refused::bad(
-                    "The file at `path` didn't reach FTLL's commander: the machine this thread runs on may run an \
+                    "The file at `path` didn't reach FTLL's construct: the machine this thread runs on may run an \
                      older FTLL. Pass the body as `content` instead.",
                 ));
             }
@@ -171,7 +171,7 @@ fn stored(blobs: &Blobs, kind: Kind, upload: &ftll_protocol::tool::Upload) -> Re
     let file = std::fs::File::open(&path).map_err(|_| {
         Refused::new(
             ErrorCode::NotFound,
-            "The uploaded file isn't on FTLL's commander. Publish it again.",
+            "The uploaded file isn't on FTLL's construct. Publish it again.",
         )
     })?;
     let size = file.metadata().map(|m| m.len()).unwrap_or_default();

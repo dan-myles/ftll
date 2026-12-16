@@ -109,7 +109,7 @@ pub fn local_auth() -> Option<String> {
     match pairing::read_local_token(&path) {
         Ok(token) => token.map(|token| Credential::Local(token).to_auth()),
         Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "could not read the commander's local token");
+            tracing::warn!(path = %path.display(), %error, "could not read the construct's local token");
             None
         }
     }

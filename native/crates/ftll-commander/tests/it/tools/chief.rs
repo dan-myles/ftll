@@ -80,12 +80,12 @@ async fn world() -> World {
 async fn open(world: &mut World) -> Thread {
     let opened = chief_reply(world.app.command(Command::Chief(wire::Command::Open)).await);
     assert!(opened.project.is_some());
-    let thread_id = until("Commander's thread", async || {
+    let thread_id = until("Construct's thread", async || {
         chief_reply(world.app.command(Command::Chief(wire::Command::Snapshot)).await).thread
     })
     .await;
     let commander = world.commander.clone();
-    until("Commander's thread mirrored", async || {
+    until("Construct's thread mirrored", async || {
         let thread = thread_id.clone();
         commander
             .read(move |core| ftll_commander::hub::mirrored(core, &thread))
@@ -110,7 +110,7 @@ async fn commander_opens_once_reads_everything_and_its_crew_does_not() {
         Some(&chief_project),
         "opening again changes nothing"
     );
-    let thread_id = until("Commander's thread", async || {
+    let thread_id = until("Construct's thread", async || {
         let chief = chief_reply(app.command(Command::Chief(wire::Command::Snapshot)).await);
         chief.thread
     })
@@ -129,7 +129,7 @@ async fn commander_opens_once_reads_everything_and_its_crew_does_not() {
         .count();
     assert_eq!(
         scratch_threads, 1,
-        "only Commander's own thread: the one scratch.create made is gone"
+        "only Construct's own thread: the one scratch.create made is gone"
     );
     let chief = commander
         .read({
@@ -151,7 +151,7 @@ async fn commander_opens_once_reads_everything_and_its_crew_does_not() {
         json!({ "action": "read", "thread": other.id.as_str() }),
     )
     .await;
-    assert!(!error, "Commander reads another project's thread: {text}");
+    assert!(!error, "Construct reads another project's thread: {text}");
 
     // Its crew has an ordinary thread's reach.
     let (launched, error) = agent(
@@ -177,7 +177,7 @@ async fn commander_opens_once_reads_everything_and_its_crew_does_not() {
     })
     .await;
     let (text, error) = agent(app, &commander, &worker, "chief", json!({ "action": "today" })).await;
-    assert!(error && text.contains("Commander's own tool"), "{text}");
+    assert!(error && text.contains("Construct's own tool"), "{text}");
     let (text, error) = agent(
         app,
         &commander,
@@ -194,7 +194,7 @@ async fn commander_opens_once_reads_everything_and_its_crew_does_not() {
         .await
         .unwrap_err();
     assert!(
-        scratch.message.contains("Only Commander makes scratch projects"),
+        scratch.message.contains("Only Construct makes scratch projects"),
         "{scratch:?}"
     );
     let delete = Command::Captain(ftll_protocol::captain::Command::Delete {
@@ -204,7 +204,7 @@ async fn commander_opens_once_reads_everything_and_its_crew_does_not() {
     assert!(
         refused
             .message
-            .contains("Commander is changed from its own screen"),
+            .contains("Construct is changed from its own screen"),
         "{refused:?}"
     );
 }

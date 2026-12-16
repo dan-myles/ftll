@@ -1471,7 +1471,7 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         }),
         ("ob-connect-asking", "refused", |s, _| {
             if s.machines.connect.as_ref().is_some_and(|c| c.asking.is_some()) {
-                s.joined(1, Err("The commander denied this device.".into()));
+                s.joined(1, Err("The construct denied this device.".into()));
             } else {
                 crate::onboarding::scenes::connect_asking(s);
             }

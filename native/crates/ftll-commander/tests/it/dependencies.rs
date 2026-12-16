@@ -52,7 +52,7 @@ fn the_commander_never_depends_on_a_backend() {
         for dependency in ours(&text) {
             assert!(
                 !FORBIDDEN.contains(&dependency.as_str()),
-                "{name} depends on {dependency}, so the commander would too"
+                "{name} depends on {dependency}, so the construct would too"
             );
             queue.push_back(dependency);
         }

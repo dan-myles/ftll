@@ -234,7 +234,10 @@ fn with_nothing_flowing_the_map_rests_and_a_fleet_of_one_offers_a_pair() {
         rt.find("map-node-ghost").is_some(),
         "a place for the next machine"
     );
-    assert!(rt.find("machines-fact.Connected to this-mac").is_some());
+    assert!(
+        rt.find("machines-fact.Connected to your construct on this-mac")
+            .is_some()
+    );
     assert!(
         rt.find("machines-count.1 machine · this-mac runs your threads")
             .is_some()
@@ -244,7 +247,7 @@ fn with_nothing_flowing_the_map_rests_and_a_fleet_of_one_offers_a_pair() {
     assert!(rt.find("map-you-commander").is_none());
 
     let (mut rt, _) = runtime(scenes::local, false);
-    assert!(rt.find("machines-fact.This Mac is your commander").is_some());
+    assert!(rt.find("machines-fact.This Mac runs your construct").is_some());
     assert!(rt.find("map-you-commander").is_some());
     assert!(rt.find("map-node-you").is_none());
     assert!(rt.find("map-link-you").is_none());

@@ -57,8 +57,8 @@ impl Pinner for ReleasePinner {
         Box::pin(async move {
             let release = self.source.release(&self.tag).await.map_err(|error| match error {
                 ftll_release::Error::NoRelease(_) => format!(
-                    "This commander is FTLL {}, which has no published release to install on a new machine. \
-                     Update the commander to a released version first.",
+                    "This construct is FTLL {}, which has no published release to install on a new machine. \
+                     Update the construct to a released version first.",
                     self.tag
                 ),
                 other => format!("Couldn't read FTLL release {}: {other}", self.tag),

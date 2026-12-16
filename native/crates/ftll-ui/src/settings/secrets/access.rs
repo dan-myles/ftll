@@ -231,7 +231,7 @@ impl Group {
 
 fn role<'a>(th: &Theme, kind: &'a str) -> &'a str {
     match kind {
-        "commander" => th.tr("Commander"),
+        "commander" => th.tr("Construct"),
         "pm" => th.tr("Project manager"),
         "captain" => th.tr("Swarm"),
         "worker" => th.tr("Worker"),
@@ -296,7 +296,7 @@ pub(super) fn page(s: &State, th: &Theme, editor: &Editor) -> Vec<El> {
     .on_press(|s: &mut State| s.settings.secrets.dismiss());
     let mut controls = row().gap(space::X2).center_y().child(close);
     if editor.pending.is_some() {
-        controls = controls.child(text::line(th, th.tr("Waiting for commander"), text::UI).color(th.ink2));
+        controls = controls.child(text::line(th, th.tr("Waiting for construct"), text::UI).color(th.ink2));
     } else if editor.scope.is_some() {
         controls = controls.child(
             theme::button(

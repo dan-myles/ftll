@@ -46,7 +46,7 @@ pub fn composer(th: &Theme, placeholder: &str, value: &str, draft: Draft) -> El 
                 .center_y()
                 .child(mark(th, Status::Idle))
                 .child(
-                    clipped(th, "Queued: then run the commander tests", text::UI)
+                    clipped(th, "Queued: then run the construct tests", text::UI)
                         .color(th.ink2)
                         .grow(1.0),
                 )

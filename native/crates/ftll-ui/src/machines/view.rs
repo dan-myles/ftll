@@ -37,7 +37,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .children(commander.map(|name| {
             text::clipped(
                 th,
-                localized!(th, "{name} is the commander", "{name} es el coordinador"),
+                localized!(th, "{name} runs your construct", "{name} ejecuta tu constructo"),
                 text::UI,
             )
             .key("machines-commander")
@@ -188,9 +188,17 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
         Some(f) => {
             let name = &f.commander;
             let fact = if client {
-                localized!(th, "Connected to {name}", "Conectado a {name}")
+                localized!(
+                    th,
+                    "Connected to your construct on {name}",
+                    "Conectado a tu constructo en {name}"
+                )
             } else {
-                localized!(th, "This Mac is your commander", "Este Mac es tu coordinador")
+                localized!(
+                    th,
+                    "This Mac runs your construct",
+                    "Este Mac ejecuta tu constructo"
+                )
             };
             let runs =
                 |m: &&ftll_protocol::machine::FleetMachine| m.host.as_ref().is_none_or(|h| h.roles.threads);
@@ -206,8 +214,8 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
             let who = if client {
                 localized!(
                     th,
-                    "{name} is your commander. {itself}",
-                    "{name} es tu coordinador. {itself}"
+                    "{name} stores your projects and threads. {itself}",
+                    "{name} guarda tus proyectos e hilos. {itself}"
                 )
             } else {
                 localized!(
@@ -274,7 +282,7 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
         theme::button(
             th,
             "connect-commander",
-            localized!(th, "Change commander…", "Cambiar de coordinador…").as_str(),
+            localized!(th, "Change construct…", "Cambiar de constructo…").as_str(),
             if empty && !admin {
                 Tone::Primary
             } else {
@@ -510,7 +518,7 @@ pub fn route_words(route: Route) -> &'static str {
         Route::Lan => "Direct, on the LAN",
         Route::Direct => "Direct",
         Route::Relayed => "Relayed",
-        Route::RelayedCommander => "Relayed through the commander",
+        Route::RelayedCommander => "Relayed through the construct",
         Route::RelayedN0 => "Relayed through n0",
         // SSH bootstrap (P2)
         Route::Ssh => "Over SSH",
@@ -625,13 +633,17 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
         // O2: on a client, "local" is the commander's machine, not this one.
         let route = match machine.route {
             Some(Route::Local) if home && super::remote_commander(s).is_none() => {
-                localized!(th, "This Mac · the commander", "Este Mac · el coordinador")
+                localized!(
+                    th,
+                    "This Mac runs your construct",
+                    "Este Mac ejecuta tu constructo"
+                )
             }
             Some(Route::Local) if super::remote_commander(s).is_some() => {
                 localized!(
                     th,
-                    "The commander's own machine",
-                    "El equipo del propio coordinador"
+                    "The machine running your construct",
+                    "El equipo del propio constructo"
                 )
             }
             route => route

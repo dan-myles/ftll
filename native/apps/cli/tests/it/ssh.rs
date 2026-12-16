@@ -248,7 +248,7 @@ async fn a_machine_added_over_ssh_joins_takes_projects_and_stays_linked_until_re
     );
     let out = said(&again);
     assert!(
-        again.status.success() && out.contains("has this commander's ftll") && !out.contains("Copied"),
+        again.status.success() && out.contains("has this construct's ftll") && !out.contains("Copied"),
         "{out}"
     );
 

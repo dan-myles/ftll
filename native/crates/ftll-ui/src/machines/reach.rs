@@ -58,7 +58,7 @@ fn index(choice: Choice) -> usize {
 /// What a choice means, in a sentence.
 pub fn about(choice: Choice) -> &'static str {
     match choice {
-        Choice::ThisMachine => "Only apps on this Mac connect. Other machines can't reach the commander.",
+        Choice::ThisMachine => "Only apps on this Mac connect. Other machines can't reach the construct.",
         Choice::Lan => {
             "Paired machines connect over iroh, encrypted: directly when they can, through a relay when they can't."
         }
@@ -148,10 +148,10 @@ pub fn control(s: &State, th: &Theme) -> El {
         ),
     };
     let line = match (&r.setting, &fixed, shown) {
-        (Some(_), _, _) => th.tr("Changing where the commander listens.").to_owned(),
+        (Some(_), _, _) => th.tr("Changing where the construct listens.").to_owned(),
         (None, Some(why), _) => why.clone(),
         (None, None, Some(choice)) => th.tr(about(choice)).to_owned(),
-        (None, None, None) => th.tr("Asking the commander where it listens.").to_owned(),
+        (None, None, None) => th.tr("Asking the construct where it listens.").to_owned(),
     };
     col()
         .key("reach-control")

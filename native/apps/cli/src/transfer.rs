@@ -27,9 +27,9 @@ pub const EXPORT_USAGE: &str =
     "ftll export FILE [--move] [--data-dir PATH]   (the passphrase typed, or on stdin)";
 pub const IMPORT_USAGE: &str = "ftll import FILE [--data-dir PATH]   (the passphrase typed, or on stdin)";
 pub const BACKUP_USAGE: &str = "\
-ftll backup [list]          the commander's backups, newest first, and where they live
-ftll backup now             take one now (the commander running)
-ftll backup restore NAME    put one back (the commander stopped); the state before is kept as a backup
+ftll backup [list]          the construct's backups, newest first, and where they live
+ftll backup now             take one now (the construct running)
+ftll backup restore NAME    put one back (the construct stopped); the state before is kept as a backup
 (each takes --port N, --data-dir D and --json)";
 
 /// A backup copies every database; give it time.
@@ -50,7 +50,7 @@ fn file_args(args: Vec<String>, names: &[&str]) -> Result<(PathBuf, PathBuf, Vec
         match arg.as_str() {
             "--data-dir" => {
                 data_dir = Some(PathBuf::from(args.next().ok_or_else(|| {
-                    Failure::Usage("--data-dir needs the commander's data folder".into())
+                    Failure::Usage("--data-dir needs the construct's data folder".into())
                 })?))
             }
             switch if names.contains(&switch) => switches.push(arg),
@@ -132,7 +132,7 @@ pub fn export(args: Vec<String>) -> ExitCode {
         let exported =
             bundle::export(&dir, &file, &passphrase, moved, bundle::KeyStore::Os).map_err(failed)?;
         println!(
-            "Exported the commander ({}) to {}: {} files, {}.",
+            "Exported the construct ({}) to {}: {} files, {}.",
             exported.log,
             file.display(),
             exported.entries,
@@ -141,7 +141,7 @@ pub fn export(args: Vec<String>) -> ExitCode {
         println!("Its secrets are sealed with your passphrase. Keep the passphrase apart from the file.");
         if moved {
             println!(
-                "This commander won't start here again (start it with --override to undo the move). On the new \
+                "This construct won't start here again (start it with --override to undo the move). On the new \
                  machine: `ftll import {}`, then `ftll up`. Machines and apps that reach it over iroh follow it; \
                  others connect again with its new address.",
                 file.display()
@@ -164,7 +164,7 @@ pub fn import(args: Vec<String>) -> ExitCode {
             bundle::KeyStore::Os,
             |manifest| {
                 eprintln!(
-                    "Importing commander {} (exported by ftll {}, {} files) into {}.",
+                    "Importing construct {} (exported by ftll {}, {} files) into {}.",
                     manifest.log,
                     manifest.ftll,
                     manifest.entries.len(),
@@ -178,7 +178,7 @@ pub fn import(args: Vec<String>) -> ExitCode {
         )
         .map_err(failed)?;
         println!(
-            "Imported commander {} into {}: {} files, {}, every checksum matched.",
+            "Imported construct {} into {}: {} files, {}, every checksum matched.",
             imported.log,
             dir.display(),
             imported.entries,
@@ -189,12 +189,12 @@ pub fn import(args: Vec<String>) -> ExitCode {
         }
         if !imported.moved {
             println!(
-                "This bundle wasn't exported as a move: if the commander it came from still runs, stop it for good \
-                 before you start this one, so two commanders never run one fleet."
+                "This bundle wasn't exported as a move: if the construct it came from still runs, stop it for good \
+                 before you start this one, so two constructs never run one fleet."
             );
         }
         println!(
-            "Start it with `ftll up` (or `ftll commander --data-dir {}`).",
+            "Start it with `ftll up` (or `ftll construct --data-dir {}`).",
             dir.display()
         );
         Ok(())
@@ -214,7 +214,7 @@ fn ask(args: &Args, command: BackupCommand, wait: Duration) -> Result<Status, Fa
     })?;
     match reply {
         Reply::Backup(BackupReply::Status { status }) => Ok(status),
-        other => Err(Failure::failed(format!("the commander answered {other:?}"))),
+        other => Err(Failure::failed(format!("the construct answered {other:?}"))),
     }
 }
 
@@ -279,7 +279,7 @@ fn backup_command(args: Vec<String>) -> Result<(), Failure> {
                     return print_json(&backups);
                 }
                 println!(
-                    "Backups in {} (the commander isn't running):",
+                    "Backups in {} (the construct isn't running):",
                     backup::folder(&dir).display()
                 );
                 show_list(&backups);
@@ -299,7 +299,7 @@ fn backup_command(args: Vec<String>) -> Result<(), Failure> {
         ["restore", name] => {
             let restored = backup::restore(&dir, name, || {}).map_err(failed)?;
             println!(
-                "Restored {}. The state before it is kept as {}; restore that to undo. Start the commander again.",
+                "Restored {}. The state before it is kept as {}; restore that to undo. Start the construct again.",
                 restored.restored.name, restored.before.name
             );
             Ok(())

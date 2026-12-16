@@ -638,7 +638,7 @@ const MACHINES: &[Action] = &[
     ),
     action(
         "machines.connect",
-        "Connect to a commander",
+        "Connect to a construct",
         Group::Machines,
         &[],
         None,

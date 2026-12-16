@@ -218,7 +218,7 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
             } else {
                 Err(ToolResult::error(format!(
                     "This device ({}) may not {}: that needs the {} scope. Pair it again with `ftll pair --agent {} \
-                     --scopes read,operate` (or admin) on the commander to allow it.",
+                     --scopes read,operate` (or admin) on the construct to allow it.",
                     outside.name,
                     crate::auth::scopes::describe(&Request::Command(command.clone()))
                         .trim_start_matches("send "),
@@ -292,7 +292,7 @@ command and your reason. You'll hear their answer as an inbox event; don't ask a
             }
             Ok(Some(Err(why))) => return Err(ToolResult::error(why)),
             Ok(None) => {}
-            Err(error) => return Err(ToolResult::error(format!("FTLL's commander failed: {error}"))),
+            Err(error) => return Err(ToolResult::error(format!("FTLL's construct failed: {error}"))),
         }
     }
     if need == Scope::Admin {
@@ -358,7 +358,7 @@ command and your reason. You'll hear their answer as an inbox event; don't ask a
                         "`{action}` acts on the whole fleet; Construct asks the user for that instead."
                     )),
                     Ok(None) => Ok(()),
-                    Err(error) => Err(format!("FTLL's commander failed: {error}")),
+                    Err(error) => Err(format!("FTLL's construct failed: {error}")),
                 };
                 let outcome = match &verdict {
                     Ok(()) => "allowed".to_owned(),

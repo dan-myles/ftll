@@ -901,7 +901,7 @@ impl<B: Backend> Orchestrator<B> {
             // Commander: its subjects' commands (machines, hubs, captains…) run there, not here.
             _ => Err(RpcError::new(
                 ErrorCode::Unsupported,
-                "that command is for the commander, not a machine",
+                "that command is for the construct, not a machine",
             )),
         }
     }

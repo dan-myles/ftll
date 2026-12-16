@@ -337,7 +337,7 @@ pub async fn answer(
         _ => {
             return Err(RpcError::new(
                 ErrorCode::Unsupported,
-                "that command is for the commander, not a machine",
+                "that command is for the construct, not a machine",
             ));
         }
     };

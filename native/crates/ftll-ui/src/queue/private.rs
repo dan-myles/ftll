@@ -133,7 +133,7 @@ pub(super) fn card(s: &State, th: &Theme, e: &Entry, name: &str) -> El {
                 .key("secret-save")
                 .on_press(move |s: &mut State| s.save_private(&save)),
         );
-    let explanation = th.tr("FTLL encrypts this value on the commander. Configurations that use this name can access it. The agent receives only the outcome.");
+    let explanation = th.tr("FTLL encrypts this value on the construct. Configurations that use this name can access it. The agent receives only the outcome.");
     crate::approvals::waiting_request(th, format!("private-{}", e.key))
         .child(
             text::para(

@@ -48,7 +48,7 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(16 * 60);
 pub const EXECUTION_TIMEOUT_MS: u64 = 20 * 60 * 1000;
 
 /// The result for a call made while the commander is unreachable.
-pub const UNREACHABLE: &str = "FTLL's commander is unreachable from this machine right now, so nothing \
+pub const UNREACHABLE: &str = "FTLL's construct is unreachable from this machine right now, so nothing \
 ran. Retry in a moment, or carry on without FTLL's tools.";
 
 /// The link to the commander while it is up, numbered so an old link going down never clears a
@@ -360,10 +360,10 @@ pub async fn forward(uplink: &UplinkSlot, call: ToolCall, timeout: Duration, rel
             let back = tokio::time::timeout_at(deadline.into(), links.changed()).await;
             if !matches!(back, Ok(Ok(()))) {
                 return ToolResult::error(match dropped_at {
-                    None if secret => "The commander isn't reachable. FTLL can't use secrets. Nothing ran.",
+                    None if secret => "The construct isn't reachable. FTLL can't use secrets. Nothing ran.",
                     None => UNREACHABLE,
                     Some(_) => {
-                        "The link to FTLL's commander dropped while this call ran, and isn't back, so it may \
+                        "The link to FTLL's construct dropped while this call ran, and isn't back, so it may \
                          or may not have run. Check (for a launch, the thread tool's `list`) before calling again."
                     }
                 });
@@ -374,8 +374,8 @@ pub async fn forward(uplink: &UplinkSlot, call: ToolCall, timeout: Duration, rel
             Ok(reply) => {
                 return match reply.decode::<Reply>() {
                     Ok(Reply::ToolResult { result }) => result,
-                    Ok(other) => ToolResult::error(format!("FTLL's commander answered {other:?}")),
-                    Err(error) => ToolResult::error(format!("FTLL's commander answered badly: {error}")),
+                    Ok(other) => ToolResult::error(format!("FTLL's construct answered {other:?}")),
+                    Err(error) => ToolResult::error(format!("FTLL's construct answered badly: {error}")),
                 };
             }
             Err(LinkError::Remote(error)) => return ToolResult::error(error.message),
@@ -390,7 +390,7 @@ pub async fn forward(uplink: &UplinkSlot, call: ToolCall, timeout: Duration, rel
             }
             Err(LinkError::Timeout(_)) => {
                 return ToolResult::error(
-                    "FTLL's commander took too long to answer, so this call may or may not have run. Check \
+                    "FTLL's construct took too long to answer, so this call may or may not have run. Check \
                      before calling again.",
                 );
             }

@@ -142,7 +142,7 @@ impl Mirrors {
             .slots
             .acquire()
             .await
-            .map_err(|_| "the commander is stopping".to_owned())?;
+            .map_err(|_| "the construct is stopping".to_owned())?;
         self.asked.fetch_add(1, Ordering::SeqCst);
         let upload_pack = lock(&self.upload_pack).clone();
         match update(&self.path(key), url, upload_pack.as_deref()).await {

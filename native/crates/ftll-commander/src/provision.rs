@@ -77,7 +77,7 @@ impl CommanderVault {
             .upgrade()
             .map(|c| c.secrets())
             .ok_or_else(|| SecretError::Unavailable {
-                reason: "the commander is stopping".into(),
+                reason: "the construct is stopping".into(),
             })
     }
 }
@@ -181,7 +181,7 @@ impl Provision {
     fn parts(&self) -> Result<&Parts, RpcError> {
         self.parts
             .get()
-            .ok_or_else(|| RpcError::new(ErrorCode::Unreachable, "the commander is still starting"))
+            .ok_or_else(|| RpcError::new(ErrorCode::Unreachable, "the construct is still starting"))
     }
 
     /// The driver, once started.
@@ -276,7 +276,7 @@ async fn reconcile(provision: &Provision, driver: &Arc<Driver>) {
             if !report.orphans.is_empty() {
                 tracing::info!(
                     count = report.orphans.len(),
-                    "Boat VMs labelled for this commander have no record; left alone"
+                    "Boat VMs labelled for this construct have no record; left alone"
                 );
             }
             for id in report.resume {
@@ -359,7 +359,7 @@ impl CommanderFleet {
     fn commander(&self) -> Result<Arc<Commander>, String> {
         self.commander
             .upgrade()
-            .ok_or_else(|| "the commander is stopping".to_owned())
+            .ok_or_else(|| "the construct is stopping".to_owned())
     }
 }
 

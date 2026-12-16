@@ -87,7 +87,7 @@ fn scope(args: &Args) -> Result<Scope, Failure> {
 fn one(reply: Reply) -> Result<Account, Failure> {
     match reply {
         Reply::Account(credential::Reply::Account { account }) => Ok(*account),
-        other => Err(Failure::failed(format!("the commander answered {other:?}"))),
+        other => Err(Failure::failed(format!("the construct answered {other:?}"))),
     }
 }
 
@@ -111,7 +111,7 @@ fn command(args: Vec<String>) -> Result<(), Failure> {
             let Reply::Account(credential::Reply::Accounts { accounts }) =
                 account(&args, credential::Command::List)?
             else {
-                return Err(Failure::failed("the commander answered something else"));
+                return Err(Failure::failed("the construct answered something else"));
             };
             if args.json {
                 return print_json(&accounts);
@@ -194,7 +194,7 @@ fn command(args: Vec<String>) -> Result<(), Failure> {
             let Reply::Account(credential::Reply::Local { credentials, .. }) =
                 account(&args, credential::Command::Local { machine })?
             else {
-                return Err(Failure::failed("the commander answered something else"));
+                return Err(Failure::failed("the construct answered something else"));
             };
             if args.json {
                 return print_json(&credentials);
@@ -225,7 +225,7 @@ fn command(args: Vec<String>) -> Result<(), Failure> {
                 },
             )?;
             let Reply::Account(credential::Reply::Accounts { accounts }) = reply else {
-                return Err(Failure::failed(format!("the commander answered {reply:?}")));
+                return Err(Failure::failed(format!("the construct answered {reply:?}")));
             };
             if args.json {
                 return print_json(&accounts);
@@ -284,7 +284,7 @@ fn command(args: Vec<String>) -> Result<(), Failure> {
             account(&args, credential::Command::Remove { id: (*id).into() })?;
             if !args.json {
                 println!(
-                    "Removed {id} from the commander and every machine. Revoke a key at its provider too: FTLL can't."
+                    "Removed {id} from the construct and every machine. Revoke a key at its provider too: FTLL can't."
                 );
             }
             Ok(())
@@ -353,7 +353,7 @@ fn sign_in(args: &Args, integration: &str) -> Result<(), Failure> {
         },
     )?;
     let Reply::Provider(provider::Reply::SignIn { sign_in }) = reply else {
-        return Err(Failure::failed(format!("the commander answered {reply:?}")));
+        return Err(Failure::failed(format!("the construct answered {reply:?}")));
     };
     if args.json {
         print_json(&sign_in)?;
@@ -406,7 +406,7 @@ fn finished(reply: Reply) -> Result<(), Failure> {
     match reply {
         Reply::Provider(provider::Reply::SignInState { state }) => match state {
             SignInState::Complete => {
-                println!("Signed in. The commander keeps the login and gives it to every machine.");
+                println!("Signed in. The construct keeps the login and gives it to every machine.");
                 Ok(())
             }
             SignInState::Pending => Err(Failure::failed("the sign-in is still waiting")),

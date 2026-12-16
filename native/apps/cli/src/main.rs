@@ -68,31 +68,31 @@ const USAGE: &str = "\
 usage: ftll <command> [options]
 
 commands:
-  up          run this machine's FTLL on port 7420: its commander and its satellite
+  up          run this machine's FTLL on port 7420: its construct and its satellite
   satellite   run a satellite: the role that owns this machine's projects, threads and agents
-  commander   run a commander: the role that knows every machine and mirrors their threads
-  pair        print a one-time link (and QR code) that pairs another machine or app with this commander
-  join        pair this machine with a commander, from the link `ftll pair` printed there
-  devices     list, approve or revoke the machines and apps paired with this commander
-  machines    list this commander's machines and how each link travels, or add one over SSH
-  service     run up, a commander or a satellite as a launchd or systemd user service
+  construct   run the AI that manages projects and machines across your fleet (alias: commander)
+  pair        print a one-time link (and QR code) that pairs another machine or app with this construct
+  join        pair this machine with a construct, from the link `ftll pair` printed there
+  devices     list, approve or revoke the machines and apps paired with this construct
+  machines    list this construct's machines and how each link travels, or add one over SSH
+  service     run up, a construct or a satellite as a launchd or systemd user service
   doctor      check that this machine can run FTLL
   trace       summarize the timing of local runs and tools
   path        put the `ftll` command on your terminal's PATH (for the ftll inside FTLL.app)
-  loadout     agent config (MCP servers, skills, agents, rules) kept on the commander and pushed to every machine
-  secret      secrets loadouts reference, kept encrypted on the commander
-  accounts    provider keys, subscription logins and endpoints, kept on the commander for every machine
-  mcp         MCP servers kept on the commander, and Executor, the one MCP server every machine gets;
+  loadout     agent config (MCP servers, skills, agents, rules) kept on the construct and pushed to every machine
+  secret      secrets loadouts reference, kept encrypted on the construct
+  accounts    provider keys, subscription logins and endpoints, kept on the construct for every machine
+  mcp         MCP servers kept on the construct, and Executor, the one MCP server every machine gets;
               `ftll mcp serve --agent NAME` is FTLL's own tools as an MCP server, for Claude Code or Codex
   call        run one of FTLL's tools (`ftll call thread '{\"action\":\"list\"}'`), printing JSON
   tools       list FTLL's tools and their actions
-  export      write the whole commander to one file, its secrets sealed with a passphrase (--move to move it)
-  import      make a commander from a file `ftll export` wrote
-  backup      the commander's backups: list them, take one now, or restore one
+  export      write the whole construct to one file, its secrets sealed with a passphrase (--move to move it)
+  import      make a construct from a file `ftll export` wrote
+  backup      the construct's backups: list them, take one now, or restore one
   --version   print the version
 
 ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--commander ADDR]
-ftll commander [--listen lan|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]
+ftll construct [--listen lan|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]
 ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--transport iroh|tcp] [--port N] [--data-dir PATH]
 ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH]
 ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--port N] [--data-dir PATH]
@@ -113,7 +113,7 @@ ftll accounts [list] | add-key PROVIDER | add-endpoint NAME --base-url URL | sig
 ftll settings [get] | set KEY VALUE [--machine M | --project P] | reset KEY (see `ftll settings help`)
 ftll export FILE [--move] [--data-dir PATH] | ftll import FILE [--data-dir PATH]
 ftll backup [list] | now | restore NAME [--port N] [--data-dir PATH] [--json]
-ftll up | commander … --override    start a commander that was exported with --move
+ftll up | construct … --override    start a construct that was exported with --move
 ftll update [--channel stable|nightly] [--check] [--label LABEL]   the channel's newest signed release
 ftll update --from BINARY|CHECKOUT [--label LABEL]   put another build in place of the service's";
 
@@ -140,7 +140,7 @@ fn main() -> ExitCode {
         }
         "satellite" => satellite_role(rest),
         "up" => up_role(rest),
-        "commander" => commander(rest),
+        "construct" | "commander" => commander(rest),
         "pair" => trust::pair(rest),
         "join" => trust::join(rest),
         "devices" => trust::devices(rest),
@@ -362,7 +362,7 @@ async fn run_commander(config: ftll_commander::Config) -> std::io::Result<()> {
     let listening = move |addr| {
         release::ready(&dir);
         let mut stdout = std::io::stdout().lock();
-        let _ = writeln!(stdout, "ftll commander listening on {addr}");
+        let _ = writeln!(stdout, "ftll construct listening on {addr}");
         let _ = stdout.flush();
     };
     tokio::select! {

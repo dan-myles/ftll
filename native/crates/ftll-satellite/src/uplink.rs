@@ -99,7 +99,7 @@ impl<B: Backend> Session for Commander<B> {
     async fn resume(&mut self, link: &Link, welcome: &Welcome, _from: Option<()>) -> Result<(), LinkError> {
         if welcome.role != Role::Commander {
             return Err(LinkError::closed(format!(
-                "{} is a {:?}, not a commander",
+                "{} is a {:?}, not a construct",
                 welcome.name, welcome.role
             )));
         }
@@ -123,7 +123,7 @@ impl<B: Backend> Session for Commander<B> {
         };
         match link.request::<_, Reply>(&Uplink::Register(registration)).await? {
             Reply::Accepted => {
-                tracing::info!(commander = %welcome.name, peer = %link.remote().peer, "registered with the commander");
+                tracing::info!(commander = %welcome.name, peer = %link.remote().peer, "registered with the construct");
                 // Self-update (U6): a watchdog waiting on this build knows it came back.
                 if let Some(update) = &self.server.update {
                     update.registered();
@@ -131,7 +131,7 @@ impl<B: Backend> Session for Commander<B> {
                 Ok(())
             }
             other => Err(LinkError::closed(format!(
-                "the commander answered registration with {other:?}"
+                "the construct answered registration with {other:?}"
             ))),
         }
     }
@@ -201,7 +201,7 @@ impl<B: Backend> Session for Commander<B> {
         tokio::select! {
             served = self.server.serve_link(link.clone(), incoming) => {
                 if let Err(error) = served {
-                    tracing::debug!(%error, "the commander link ended");
+                    tracing::debug!(%error, "the construct link ended");
                 }
             }
             () = heartbeat => {}
@@ -311,7 +311,7 @@ impl IrohUplink {
         if fresh.id != current.id || (fresh.relay == current.relay && fresh.addrs == current.addrs) {
             return;
         }
-        tracing::info!(relay = %fresh.relay, addrs = ?fresh.addrs, "the commander moved; keeping its new address");
+        tracing::info!(relay = %fresh.relay, addrs = ?fresh.addrs, "the construct moved; keeping its new address");
         *self.target.lock().expect("target lock") = fresh.clone();
         let dir = self.dir.clone();
         let saved = tokio::task::spawn_blocking(move || {
@@ -324,7 +324,7 @@ impl IrohUplink {
         })
         .await;
         if let Ok(Err(error)) = saved {
-            tracing::warn!(%error, "could not save the commander's new address");
+            tracing::warn!(%error, "could not save the construct's new address");
         }
     }
 }
@@ -460,7 +460,7 @@ async fn run_session<B: Backend, D: Dialer>(
         .run(&mut session, &Cursor::new(), shutdown)
         .await;
     if let Stopped::Refused(refusal) = &stopped {
-        tracing::error!(%commander, %refusal, "the commander refused this satellite");
+        tracing::error!(%commander, %refusal, "the construct refused this satellite");
         // Auto-updates (U7): the commander moved to a newer protocol. Take its release, which
         // speaks it, and start again on it.
         if refusal.code == ftll_protocol::link::RefusalCode::Version
@@ -469,7 +469,7 @@ async fn run_session<B: Backend, D: Dialer>(
             && ftll_release::Version::parse(ftll_link::build::version()).is_ok_and(|ours| theirs > ours)
         {
             let tag = ftll_release::tag_of(&theirs);
-            tracing::info!(%tag, "taking the commander's release to speak its protocol");
+            tracing::info!(%tag, "taking the construct's release to speak its protocol");
             let taken = match updater.begin() {
                 Ok(busy) => match updater.take_release(&busy, None, &tag).await {
                     // A watchdog that doesn't start is logged by `restart`; the old build is back.
@@ -480,7 +480,7 @@ async fn run_session<B: Backend, D: Dialer>(
             };
             match taken {
                 Ok(()) => std::process::exit(0),
-                Err(error) => tracing::error!(%error, %tag, "couldn't take the commander's release"),
+                Err(error) => tracing::error!(%error, %tag, "couldn't take the construct's release"),
             }
         }
         // BYOK (K1): a credential the commander no longer takes (a revoked device): this machine
@@ -489,7 +489,7 @@ async fn run_session<B: Backend, D: Dialer>(
             && let Some(credentials) = &session.server.credentials
             && let Err(error) = credentials.forget_all().await
         {
-            tracing::error!(%error, "could not forget the commander's accounts");
+            tracing::error!(%error, "could not forget the construct's accounts");
         }
     }
     stopped

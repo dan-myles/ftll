@@ -40,7 +40,7 @@ pub struct Snapshot {
 fn no_commander(dir: &Path) -> io::Error {
     io::Error::new(
         io::ErrorKind::NotFound,
-        format!("there is no commander in {}", dir.display()),
+        format!("there is no construct in {}", dir.display()),
     )
 }
 
@@ -68,7 +68,7 @@ pub fn databases(dir: &Path, into: &Path) -> io::Result<Snapshot> {
         }
         let log: String = copy
             .query_row("SELECT value FROM meta WHERE key = 'log'", [], |row| row.get(0))
-            .map_err(|error| io::Error::other(format!("the commander's database has no log id: {error}")))?;
+            .map_err(|error| io::Error::other(format!("the construct's database has no log id: {error}")))?;
         let mut statement = copy
             .prepare("SELECT log, relayed FROM mirrors ORDER BY log")
             .map_err(io::Error::other)?;

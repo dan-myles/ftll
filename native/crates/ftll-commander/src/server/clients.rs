@@ -148,7 +148,7 @@ async fn handle(
         Request::SubscribeLog { .. } => {
             let error = RpcError::new(
                 ErrorCode::BadRequest,
-                "a commander's clients follow its shell and threads, not a machine's log",
+                "a construct's clients follow its shell and threads, not a machine's log",
             );
             let _ = incoming.fail(error);
             return;

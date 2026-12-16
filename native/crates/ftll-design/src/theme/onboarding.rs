@@ -205,7 +205,7 @@ fn caption(th: &Theme, x: f32, y: f32, name: &str, role: &str) -> El {
                 .max_w(176.),
         )
         .children((!role.is_empty()).then(|| {
-            text::line(th, role, brand::mono(12., 400., 17.)).color(if role == th.word("Commander") {
+            text::line(th, role, brand::mono(12., 400., 17.)).color(if role == th.word("Construct") {
                 th.live
             } else {
                 th.ink2
@@ -247,10 +247,10 @@ fn cascade(th: &Theme, diagram: Diagram, mac: &str, name: &str) -> El {
             362.,
             406.,
             name,
-            if name == th.word("Commander") {
+            if name == th.word("Construct") {
                 ""
             } else {
-                th.word("Commander")
+                th.word("Construct")
             },
         ));
     // Before pairing we only know the kinds of devices in the illustration.
@@ -309,7 +309,7 @@ fn radial(th: &Theme, name: &str) -> El {
     picture
         .child(paths(lines))
         .child(mark(455., 450., 215.))
-        .child(caption(th, 455., 578., name, th.word("Commander")))
+        .child(caption(th, 455., 578., name, th.word("Construct")))
 }
 
 /// The 910 × 900 artboard scales as a single illustration, preserving the
@@ -340,14 +340,14 @@ pub fn topology(th: &Theme, diagram: Diagram, (w, h): (f32, f32), mac: &str, com
                 th,
                 396.,
                 594.,
-                th.word("Commander"),
+                th.word("Construct"),
                 th.word("Another machine"),
             ))
             .child(Device::Mac.at(750., 450., 68.))
             .child(caption(th, 750., 484., mac, "")),
         Local => el()
             .child(mark(466., 450., 340.))
-            .child(caption(th, 466., 598., mac, th.word("Commander"))),
+            .child(caption(th, 466., 598., mac, th.word("Construct"))),
         Pair | Connecting | Joined => cascade(th, diagram, mac, commander),
         Fleet => radial(th, mac),
         Example(tour) => examples::picture(th, tour, mac, scale),

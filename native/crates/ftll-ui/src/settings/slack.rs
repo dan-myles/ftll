@@ -33,7 +33,7 @@ impl State {
         let pending = self.send(Command::Settings(settings::Command::SlackList { list, cursor }));
         let error = pending
             .is_none()
-            .then(|| self.tr("Connect to the commander to browse Slack.").to_owned());
+            .then(|| self.tr("Connect to the construct to browse Slack.").to_owned());
         self.settings.slack = Some(Picker {
             list,
             query: self.settings.query.text.clone(),

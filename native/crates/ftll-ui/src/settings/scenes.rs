@@ -472,7 +472,7 @@ pub fn machines_fixed(s: &mut State) {
         ftll_protocol::machine::Network {
             reach: Some(ftll_protocol::machine::Reach::ThisMachine),
             reach_fixed: Some(
-                "The command line chose where this commander listens (--listen loopback). Start it without --listen to choose here."
+                "The command line chose where this construct listens (--listen loopback). Start it without --listen to choose here."
                     .into(),
             ),
             ..Default::default()
@@ -638,7 +638,7 @@ fn updates_status(phase: ftll_protocol::update::Phase, available: bool) -> ftll_
             version: "0.1.1".into(),
             tag: "v0.1.1".into(),
             notes:
-                "## Fixes\n\n- Threads resume after the commander restarts.\n- `ftll doctor` names the port \
+                "## Fixes\n\n- Threads resume after the construct restarts.\n- `ftll doctor` names the port \
                     another process holds.\n\n## Known limits\n\n- The macOS app is not notarized."
                     .into(),
             published: Some("2025-12-06T03:00:00Z".into()),
@@ -1164,7 +1164,7 @@ pub fn this_mac_confirm(s: &mut State) {
 pub(crate) fn secrets_overview(authorised: bool) -> ftll_protocol::secret::Overview {
     use ftll_protocol::secret::{Info, Overview, Readable, Status, Store};
     let blocked = Readable::Blocked {
-        message: "this commander isn't authorised on the vault: create a service token for this machine"
+        message: "this construct isn't authorised on the vault: create a service token for this machine"
             .into(),
     };
     let info = |name: &str, label: &str, owner: &str, scheme: &str, version: u64, readable: Readable| Info {

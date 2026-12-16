@@ -66,7 +66,7 @@ pub(crate) fn check_scope(core: &Core, scope: &Scope) -> Result<(), RpcError> {
         if let Some(unknown) = machines.iter().find(|m| !known.contains(m)) {
             return Err(RpcError::new(
                 ErrorCode::NotFound,
-                format!("this commander has never seen a machine {unknown}"),
+                format!("this construct has never seen a machine {unknown}"),
             ));
         }
     }
@@ -86,7 +86,7 @@ pub fn add(
     }
     let rows = store::accounts(core.conn()).map_err(internal)?;
     if rows.len() >= MAX_ACCOUNTS {
-        return Err(bad(format!("a commander keeps at most {MAX_ACCOUNTS} accounts")));
+        return Err(bad(format!("a construct keeps at most {MAX_ACCOUNTS} accounts")));
     }
     if let Some(endpoint) = &row.endpoint
         && let Some(other) = rows
@@ -256,7 +256,7 @@ pub fn capture(core: &mut Core, capture: Capture, now: Millis) -> Result<(Accoun
         }
         None => {
             if rows.len() >= MAX_ACCOUNTS {
-                return Err(bad(format!("a commander keeps at most {MAX_ACCOUNTS} accounts")));
+                return Err(bad(format!("a construct keeps at most {MAX_ACCOUNTS} accounts")));
             }
             if scope != Scope::All {
                 check_scope(core, &scope)?;

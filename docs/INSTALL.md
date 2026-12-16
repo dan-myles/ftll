@@ -8,8 +8,8 @@ ask.
 
 ```sh
 curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh | bash                    # the app only; it asks for this Mac's role
-curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh | bash -s -- --up         # this machine is the commander and runs threads
-curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh | bash -s -- --commander  # a commander alone
+curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh | bash -s -- --up         # this machine runs your construct and your threads
+curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh | bash -s -- --commander  # a construct alone
 curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh | bash -s -- --satellite 'ftll://…'  # a headless Mac satellite (add --cli for no app)
 ```
 
@@ -17,7 +17,7 @@ curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh
 | --- | --- |
 | `--tag vX.Y.Z` | a given release instead of the latest |
 | `--cli` | on a Mac: only the `ftll` binary, for a headless Mac |
-| `--up` | `ftll service install --role up`: the commander and this machine's satellite, from login |
+| `--up` | `ftll service install --role up`: the construct and this machine's satellite, from login |
 | `--commander` | `ftll service install --role commander` |
 | `--satellite LINK` | `ftll join LINK`, then `ftll service install --role satellite` |
 | `--no-service` | prints the service command instead of running it |
@@ -26,9 +26,9 @@ curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh
 
 A service is a launchd agent on macOS or a systemd user unit on Linux.
 
-**A client Mac** (a MacBook that uses a commander elsewhere) takes the app only. Open FTLL, choose
-"Connect to my commander", and paste a link from `ftll pair --role client` on the commander. See
-[HEADLESS.md](HEADLESS.md) for commanders and satellites without a screen.
+**A client Mac** (a MacBook that uses a construct elsewhere) takes the app only. Open FTLL, choose
+"Connect to my construct", and paste a link from `ftll pair --role client` on the construct. See
+[HEADLESS.md](HEADLESS.md) for constructs and satellites without a screen.
 
 **Machines that run threads** need OpenCode 2.4.6 on `PATH`
 (`npm install --global @opencode/cli@2.4.6`).

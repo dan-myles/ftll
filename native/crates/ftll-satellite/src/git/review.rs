@@ -530,7 +530,7 @@ impl<B: Backend> Orchestrator<B> {
                 limit,
             } => {
                 if captain.is_some() {
-                    return Err(bad("Only the commander can filter by swarm."));
+                    return Err(bad("Only the construct can filter by swarm."));
                 }
                 if !query_ok(&query) {
                     return Err(bad(format!(

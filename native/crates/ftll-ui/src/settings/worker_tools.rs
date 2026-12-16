@@ -113,7 +113,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         return vec![super::view::card(
             th,
             th.tr("Worker tools"),
-            vec![text::para(th, th.tr("Waiting for the commander's settings…"), text::UI).color(th.ink3)],
+            vec![text::para(th, th.tr("Waiting for the construct's settings…"), text::UI).color(th.ink3)],
         )];
     };
     let machines: Vec<&FleetMachine> = s

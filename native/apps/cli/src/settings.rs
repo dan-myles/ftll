@@ -42,7 +42,7 @@ fn ask(args: &Args, command: settings::Command) -> Result<Values, Failure> {
     })?;
     match reply {
         Reply::Settings(settings::Reply::Values { values }) => Ok(values),
-        other => Err(Failure::failed(format!("the commander answered {other:?}"))),
+        other => Err(Failure::failed(format!("the construct answered {other:?}"))),
     }
 }
 

@@ -15,10 +15,10 @@ Both documents are adopted as written, except for the overrides below. All of th
 ## Onboarding (user, 2026-12-09: "make sure onboarding is fucking beautiful")
 Unit **O1: Onboarding**. Depends on C4b (`ftll up`), P1 (app bundle) and D1 (design foundation). It runs in wave 4 next to C5.
 - **First launch:** the app starts its embedded `ftll up` with no prompt.
-- **Steps:** the user picks "This Mac is the commander" or "Connect to a commander…", which takes a pairing link or QR. The app then checks for OpenCode and offers to install or update it, without root. Then providers:
+- **Steps:** the user picks "This Mac runs your construct" or "Connect to a construct…", which takes a pairing link or QR. The app then checks for OpenCode and offers to install or update it, without root. Then providers:
   - the free OpenCode models work right away
   - subscriptions sign in through OpenCode's own flows, and API keys and custom endpoints are pasted
-    once; the commander keeps every account and gives it to every machine (BYOK, unit K1,
+    once; the construct keeps every account and gives it to every machine (BYOK, unit K1,
     [BYOK.md](BYOK.md)). The `claude-agent` configDir approach planned here was never built:
     OpenCode 2.4.6 offers no such option
   - switching accounts is always the user's choice
@@ -111,14 +111,14 @@ OpenCode's permission state can't be kept equal to what FTLL shows. Saved reposi
 - **Fixed backend rules.** Every OpenCode session FTLL creates, children included, gets a fixed ruleset that asks before every gated action. Those rules never change, so children always inherit "ask".
 - **The mode is FTLL state.** Approval-required, auto-accept-edits, auto and full-access exist only in FTLL. Each ask is answered by FTLL under the thread's current mode. Allowed actions get an immediate `once` reply. Everything else becomes a card. A mode change is a local atomic update and takes effect on the next ask.
 - **Thread grants are FTLL rules.** "Always allow <pattern> in this thread" is stored and matched by FTLL, using OpenCode's glob semantics, and answered with `once`. OpenCode's `always` reply is never sent.
-- **OpenCode runs with an FTLL-owned config and data directory.** No pre-existing repository grants or user-global permission config can loosen the rules. Provider accounts are the commander's (BYOK, [BYOK.md](BYOK.md)), written into each machine's OpenCode through its credential API: free models work immediately.
+- **OpenCode runs with an FTLL-owned config and data directory.** No pre-existing repository grants or user-global permission config can loosen the rules. Provider accounts are the construct's (BYOK, [BYOK.md](BYOK.md)), written into each machine's OpenCode through its credential API: free models work immediately.
 - **If FTLL is disconnected, the agent waits.** It never runs unchecked. Recovery reads pending asks and answers them by mode.
 - **Cost.** One local round trip per gated tool call in full-access mode, a few milliseconds. That is an acceptable price for "what you see is what's enforced".
 
 ## Snapshot size (2026-12-09)
 - Thread snapshots and events never carry attachment bytes. They carry references (id, name, mime, size). The UI fetches bytes on demand with a bounded `attachment.read`.
 - A size refusal is a non-transient error. It is shown for the affected thread or command and never triggers a reconnect loop. Commands are checked for size locally before they are sent.
-- Full snapshot paging is deferred to commander unit C2 (lanes).
+- Full snapshot paging is deferred to construct unit C2 (lanes).
 
 ## Thread title ownership (2026-12-09)
 - Each thread carries `title_source` (`auto` or `user`) and a `desired_title`.
@@ -289,7 +289,7 @@ Two reviews (transcript and approvals) independently found that idle eviction (5
 - CI runs the release streaming budget test: required on macOS, with a stated budget on Linux.
 
 ## Design v3: dither and cyberpunk over Vercel cleanliness (2026-12-09)
-- **Why.** The user on v2 glass: "still bad, getting better but still bad, focus more on dither, cyberpunk aesthethic that is tastefully mixed in with vercel like aesthetic, use FTLL not studio commander". Their reference is trysynara.com; screens are in /tmp/ftll-arch/ref-synara/.
+- **Why.** The user on v2 glass: "still bad, getting better but still bad, focus more on dither, cyberpunk aesthethic that is tastefully mixed in with vercel like aesthetic, use FTLL not studio construct". Their reference is trysynara.com; screens are in /tmp/ftll-arch/ref-synara/.
 - **Direction.** Clean, dense, crisp base (warm near-black and paper grounds, tight Inter display, Geist Mono labels, hairlines). Dither and cyberpunk motifs are accent and texture, never noise. Glass stays only on surfaces that truly float.
 - **Brand.** "FTLL" names the app everywhere. A machine name never sits in the brand slot.
 - **Who.** The user said: "dont use fable for design nymore opus 5.5 high is enough". Design work now goes to claude-opus-5-5 at effort high. The v3 designer brief is /tmp/ftll-arch/DESIGN-v3-brief.md. Output goes to /tmp/ftll-arch/DESIGN-v3.md and the Rune prototype /tmp/ftll-arch/proto-v3/. Onboarding is redone in v3 too.
@@ -356,8 +356,8 @@ Accepted the worker's choices:
 - **Time-box.** About 2 hours, then report the remainder for a ruling.
 
 ## N1 iroh transport (2026-12-09)
-- **Relay TLS.** The commander's relay uses HTTPS with a self-signed certificate around the commander's own Ed25519 key. Devices check the handshake signature against the key they dialed, through iroh's `custom_server_cert_verifier`; any other relay (n0's, the user's own) is checked against public roots. Reasons: one key pins both the endpoint and its relay, no domain, ACME or CA is needed, and QUIC address discovery, which needs TLS, works. ACME for a user's domain and plain HTTP on a LAN were not needed.
-- **The relay carries only the commander's devices.** It admits the commander, paired or pending device keys, and devices presenting an open pairing code's hash. An open relay on a VPS could otherwise be borrowed.
+- **Relay TLS.** The construct's relay uses HTTPS with a self-signed certificate around the construct's own Ed25519 key. Devices check the handshake signature against the key they dialed, through iroh's `custom_server_cert_verifier`; any other relay (n0's, the user's own) is checked against public roots. Reasons: one key pins both the endpoint and its relay, no domain, ACME or CA is needed, and QUIC address discovery, which needs TLS, works. ACME for a user's domain and plain HTTP on a LAN were not needed.
+- **The relay carries only the construct's devices.** It admits the construct, paired or pending device keys, and devices presenting an open pairing code's hash. An open relay on a VPS could otherwise be borrowed.
 - **iroh runs beside TCP.** The TCP listener stays for this machine's apps (local token) and for devices that paired over TCP and TLS. `--transport tcp` makes pairing links TCP again.
 - **A fresh device key per pairing.** A revoked key stays refused, and pairing again means a new key.
 - **Lane window on a local network.** Over QUIC, a lane on a path with a round trip under 5 ms grants 256 KB instead of 1 MB. Measured on this Mac: same throughput (about 150 MB/s on loopback) with chat p99 at about 2.5 ms instead of about 8 ms. Elsewhere it stays 1 MB, so long paths keep their throughput.
@@ -367,16 +367,16 @@ Accepted the worker's choices:
 ## Relay mode auto (user, 2026-12-09)
 The user said: "yeah go with auto as default". This replaces the brief's default of `commander`.
 - **`--relay auto` (the default).**
-  - The commander's own relay only, with no n0 relay and no n0 DNS, when other machines can reach the commander: a public address, a VPS, or a shared (100.64.0.0/10) address. Loopback counts too.
+  - The construct's own relay only, with no n0 relay and no n0 DNS, when other machines can reach the construct: a public address, a VPS, or a shared (100.64.0.0/10) address. Loopback counts too.
   - n0's public relays and DNS/pkarr when they can't, which means a private LAN address behind NAT. iroh then hole-punches to direct paths.
   - Same-LAN peers always go direct through mDNS.
   - Re-checked every 30 s. A change rebinds the endpoint on the same key and port and is logged; links reconnect and resume.
-  - A port-forwarded LAN commander can't be told apart from inside, so it should pass `--relay commander`.
+  - A port-forwarded LAN construct can't be told apart from inside, so it should pass `--relay commander`.
 - **The other modes stay flags.** `--relay commander` never touches n0; `--relay n0`; `--relay <url>`; `--relay off` for the LAN only.
-- **Visibility.** `ftll doctor` and `ftll machines` show each link as direct, LAN, relayed through the commander, or relayed through n0. When a link has sat on n0's relay for a minute, doctor says: "this link is going through n0's free relay because a direct path couldn't be made; terminals and large transfers may be slow". It also suggests opening a port on the commander or pointing `--relay <url>` at your own relay.
+- **Visibility.** `ftll doctor` and `ftll machines` show each link as direct, LAN, relayed through the construct, or relayed through n0. When a link has sat on n0's relay for a minute, doctor says: "this link is going through n0's free relay because a direct path couldn't be made; terminals and large transfers may be slow". It also suggests opening a port on the construct or pointing `--relay <url>` at your own relay.
 - **Evidence.**
-  - Tests use a local `iroh-relay` standing in for n0 (`FTLL_N0_RELAY`), so they never touch the internet. With the commander unreachable, setup goes through the stand-in and ends up direct.
-  - With the commander reachable, the endpoint has only its own relay and no address lookup, and no DNS query is sent.
+  - Tests use a local `iroh-relay` standing in for n0 (`FTLL_N0_RELAY`), so they never touch the internet. With the construct unreachable, setup goes through the stand-in and ends up direct.
+  - With the construct reachable, the endpoint has only its own relay and no address lookup, and no DNS query is sent.
   - A lane forced through a relay arrives intact.
 
 ## Issues agents file (I1, 2026-12-15)
@@ -392,10 +392,10 @@ The user said: "yeah go with auto as default". This replaces the brief's default
 ## Repos, not folders (G1, 2026-12-15)
 
 The user: "we dont really want project folders we really want some way to just do git repos so that
-we cn clone them to every machine ... use the commanders git authentication ... github ratelimits are
+we cn clone them to every machine ... use the constructs git authentication ... github ratelimits are
 a bit rough". Adopted as [REPOS.md](REPOS.md) sets out. Choices the brief left open, all reversible:
 - **Bundles over the blob lane, not a partial clone.** A blobless clone needs its promisor remote
-  reachable for every later missing blob; a satellite's only remote would be the commander over the
+  reachable for every later missing blob; a satellite's only remote would be the construct over the
   link. Bundles are already proven by builds and thread transfer, and leave a complete, offline-ready
   copy. The host is never asked for them.
 - **Explicit refspecs for the mirror, not `--mirror`**, which on GitHub also fetches every
@@ -403,13 +403,13 @@ a bit rough". Adopted as [REPOS.md](REPOS.md) sets out. Choices the brief left o
 - **Freshness window of 30 s and at most two fetches at once** across repositories: one fetch per
   burst of threads, serial requests per GitHub's guidance.
 - **Token order for the API client:** FTLL's secret `github.token`, then `gh auth token` on the
-  commander, then unauthenticated with a warning.
+  construct, then unauthenticated with a warning.
 - **Repo-only (the user, 2026-12-15).** "the ONLY way to add a project is a git repo for now":
   projects are added only as repositories, by address. A folder from before that isn't one shows
   "Not a git repo" (make it one, or remove it) and takes no new thread until then. A repository
   with no remote counts, and stays on its machine. The one-time look marks only projects from
-  before; the old `placement.project_add` stays on the wire for the commander's own copies and
+  before; the old `placement.project_add` stays on the wire for the construct's own copies and
   for tests, and no person or agent is offered it.
-- **Scratch projects** are the Commander's (C1, agreed 2026-12-15): exempt from repo-only, made
-  only by the commander, hidden from repos and pickers.
+- **Scratch projects** are the Construct's (C1, agreed 2026-12-15): exempt from repo-only, made
+  only by the construct, hidden from repos and pickers.
 

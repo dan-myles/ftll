@@ -498,7 +498,7 @@ impl Sim {
     }
 
     fn restart(&mut self) {
-        self.trace.push("the commander restarts".into());
+        self.trace.push("the construct restarts".into());
         self.core = None;
         self.reopen();
     }
@@ -506,7 +506,7 @@ impl Sim {
     fn reopen(&mut self) {
         match Core::open(self.dir.path()) {
             Ok(core) => self.core = Some(core),
-            Err(error) => panic!("the commander does not reopen: {error}"),
+            Err(error) => panic!("the construct does not reopen: {error}"),
         }
         for sat in &mut self.satellites {
             sat.link = None;
@@ -540,7 +540,7 @@ impl Sim {
             return;
         }
         self.trace.push(format!(
-            "the commander crashes mirroring {} of sat {index}'s events",
+            "the construct crashes mirroring {} of sat {index}'s events",
             records.len()
         ));
         self.core().crash_after_next_mirror();
@@ -711,7 +711,7 @@ impl Sim {
                 let got = relayed.get(&origin.prefix).cloned().unwrap_or_default();
                 if got != shell {
                     problems.push(format!(
-                        "the commander relayed {} shell events of {}, its mirror has {}",
+                        "the construct relayed {} shell events of {}, its mirror has {}",
                         got.len(),
                         origin.prefix,
                         shell.len()
@@ -783,7 +783,7 @@ impl Sim {
                     _ => None,
                 };
                 if got != want {
-                    problems.push(format!("the commander's snapshot of {} differs", thread.id));
+                    problems.push(format!("the construct's snapshot of {} differs", thread.id));
                 }
             }
         }

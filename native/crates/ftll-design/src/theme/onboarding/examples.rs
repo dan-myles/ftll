@@ -76,7 +76,7 @@ fn setup(th: &Theme, scale: f32) -> El {
             col()
                 .gap(6.)
                 .child(text::line(th, "stapler", brand::TITLE).color(th.ink))
-                .child(data(th, "Commander")),
+                .child(data(th, "Construct")),
         ),
     );
     for (title, detail, icon) in [
@@ -154,7 +154,7 @@ fn direct(th: &Theme, mac: &str) -> El {
         .child(mark(448., 422., 205.))
         .child(Device::Server.at(744., 413., 78.))
         .child(label(th, 157., 472., mac, "Viewer"))
-        .child(label(th, 450., 512., "stapler", "Commander"))
+        .child(label(th, 450., 512., "stapler", "Construct"))
         .child(label(th, 744., 472., "forge", "Build host"))
         .child(note(th, 294., 357., "Direct · 32 ms", th.live))
         .child(note(th, 626., 357., "Direct · 8 ms", th.live))
@@ -185,7 +185,7 @@ fn orchestration(th: &Theme, decision: bool) -> El {
         .child(Device::Mac.at(147., 191., 76.))
         .child(label(th, 147., 234., "You", ""))
         .child(mark(453., 180., 150.))
-        .child(label(th, 454., 250., "Commander", "All projects"));
+        .child(label(th, 454., 250., "Construct", "All projects"));
     for (x, title) in [(244., "Desktop swarm"), (666., "iOS swarm")] {
         art = art
             .child(Device::Terminal.at(x, 445., 64.))
@@ -223,7 +223,7 @@ fn routing(th: &Theme) -> El {
     let mut art = el()
         .child(trail(layer!("project-flow"), 1.))
         .child(layer!("flutter-1").absolute(369., 297.).size(172., 172.))
-        .child(label(th, 455., 460., "Commander", ""));
+        .child(label(th, 455., 460., "Construct", ""));
     for (x, y, title, task, color, image) in [
         (260., 113., "Chat", "", p.chart_3, layer!("chat")),
         (650., 113., "FTLL MCP", "", th.live, layer!("mcp")),
@@ -502,8 +502,8 @@ fn sharing(th: &Theme) -> El {
     el().child(trail(layer!("maya-hive-braid-1"), 1.))
         .child(layer!("flutter-1").absolute(108., 190.).size(205., 205.))
         .child(layer!("maya").absolute(597., 190.).size(205., 205.))
-        .child(label(th, 210., 392., "Your Commander", ""))
-        .child(label(th, 699., 392., "Maya’s Commander", ""))
+        .child(label(th, 210., 392., "Your construct", ""))
+        .child(label(th, 699., 392., "Maya’s construct", ""))
         .child(
             sheet(164., 500.)
                 .child(rule(th))
@@ -516,7 +516,7 @@ fn sharing(th: &Theme) -> El {
                 .child(
                     col()
                         .gap(8.)
-                        .child(data(th, "Maya’s Commander").color(th.live))
+                        .child(data(th, "Maya’s construct").color(th.live))
                         .child(name(
                             th,
                             "Yes. The Mac build passed all 28 checks. I can send you the link.",

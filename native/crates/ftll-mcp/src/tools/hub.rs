@@ -26,7 +26,7 @@ key to keep repeats of the same news to one notice.\n\n\
 `schedule_timer` sets a follow-up for yourself: when it fires, FTLL sends you its `note` as a new message \
 (or, for a swarm's orchestrator, wakes you with it). Give exactly one of `in_minutes`, `at` \
 (`YYYY-MM-DD HH:MM`), `every_minutes`, or `daily_at` (`HH:MM`, with optional `weekdays`); `at` and \
-`daily_at` are in `timezone`, the commander's own when left out. `cancel_on` drops the timer when an event \
+`daily_at` are in `timezone`, the construct's own when left out. `cancel_on` drops the timer when an event \
 happens first: `thread_finished:<thread>`, `thread_completed:<thread>`, `thread_failed:<thread>` or \
 `pr_changed:<thread>`. `list_timers` lists yours; `cancel_timer` drops one. Use these, never cron, `sleep` \
 or the OS, to come back to something later.\n\n\

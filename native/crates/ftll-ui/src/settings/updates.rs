@@ -132,8 +132,8 @@ impl State {
                 updates.error = Some(match asked.ask {
                     Ask::Read => localized!(
                         language,
-                        "Could not read the commander's updates: {}",
-                        "No se pudieron leer las actualizaciones del coordinador: {}",
+                        "Could not read the construct's updates: {}",
+                        "No se pudieron leer las actualizaciones del constructo: {}",
                         error.message
                     ),
                     Ask::Check => localized!(
@@ -164,7 +164,7 @@ fn channel_name(th: &Theme, channel: &str) -> &'static str {
 /// The commander's line: its version as the title, where its update is under it, and the mark.
 fn headline(s: &State, th: &Theme, status: Option<&Status>) -> (String, String, Option<(Mark, String)>) {
     let Some(status) = status else {
-        return (th.tr("Asking the commander").into(), String::new(), None);
+        return (th.tr("Asking the construct").into(), String::new(), None);
     };
     let title = format!("FTLL {}", status.current);
     let channel = channel_name(th, &status.channel);
@@ -215,8 +215,8 @@ fn headline(s: &State, th: &Theme, status: Option<&Status>) -> (String, String, 
         Phase::Applying { version } => (
             localized!(
                 th,
-                "Putting {version} in place. The commander restarts, then the machines follow.",
-                "Instalando {version}. El coordinador se reinicia y luego los equipos."
+                "Putting {version} in place. The construct restarts, then the machines follow.",
+                "Instalando {version}. El constructo se reinicia y luego los equipos."
             ),
             Some((Mark::Running, th.tr("Updating").to_owned())),
         ),
@@ -308,7 +308,7 @@ fn machine_row(th: &Theme, current: &str, machine: &MachineVersion, turn: f32) -
     } else if machine.version.as_deref() == Some(current) {
         (Mark::Done, th.tr("Up to date").to_owned())
     } else {
-        (Mark::Idle, th.tr("Follows the commander").to_owned())
+        (Mark::Idle, th.tr("Follows the construct").to_owned())
     };
     let mut name = col()
         .grow(1.0)
@@ -411,7 +411,7 @@ pub fn page(s: &State, th: &Theme, settings: Vec<El>) -> Vec<El> {
                 .child(text::para(th, reason, text::UI).color(th.ink3)),
         ));
     }
-    out.push(card(th, th.tr("This commander"), rows));
+    out.push(card(th, th.tr("This construct"), rows));
     if let Some(available) = status.and_then(|status| status.available.as_ref()) {
         let heading = localized!(th, "What's new in {}", "Novedades de {}", available.version);
         let notes = if available.notes.trim().is_empty() {

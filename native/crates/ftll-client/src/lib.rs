@@ -121,7 +121,7 @@ pub fn app_launch(name: &str) -> Launch {
             // A client with no commander yet: the window asks for one. It never starts `ftll up`.
             Ok(None) => None,
             Err(error) => {
-                tracing::warn!(%error, "could not read the paired commander");
+                tracing::warn!(%error, "could not read the paired construct");
                 None
             }
         },

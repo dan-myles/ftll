@@ -449,7 +449,7 @@ impl Forge {
             }
             Self::SignedOut => Some("Pull requests need GitHub sign-in. Run gh auth login on this machine."),
             Self::CommanderSignedOut => {
-                Some("Sign in to GitHub on the commander or set github.token in Settings.")
+                Some("Sign in to GitHub on the construct or set github.token in Settings.")
             }
             Self::GlabMissing => Some("Install glab on this machine, then run glab auth login for GitLab."),
             Self::GlabSignedOut => Some("Sign in to GitLab with glab auth login on this machine."),

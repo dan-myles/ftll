@@ -6,7 +6,7 @@ Status: design, 2026-12-14 (unit F1). Written against main at `95be292` (protoco
 ## 0. The ask
 
 > we want mobile development to be good. So We also want this concept of a build machine, right,
-> that the commander has access to [...] build machines can be Linux or Mac or Windows depending on
+> that the construct has access to [...] build machines can be Linux or Mac or Windows depending on
 > what you need to build [...] We need iOS and Android device mirrors live streaming from those
 > [...] we need to automatically integrate Simlock. That'll be our way that agents sort of reach
 > out. [...] these Mac or Linux machines can also be simulators and build hosts, one or the other or
@@ -46,7 +46,7 @@ What the systems agree on, and what FTLL copies:
 
 A satellite (macOS or Linux; Windows satellites aren't supported for now) **runs threads**, is a
 **build host**, a **device host**, any mix, or none. Runs threads is on unless turned off; the
-other two are off until turned on. A machine can be a commander, a thread satellite and a build
+other two are off until turned on. A machine can be a construct, a thread satellite and a build
 and simulator machine at once. A role is an admin's choice per machine, on the Machines screen or
 from the CLI:
 
@@ -63,7 +63,7 @@ a new thread, and a thread asked for there by name is refused with what to chang
 **Starting roles ride the pairing.** `ftll pair --as thread-satellite|build-machine` (or
 `--roles threads,builds,devices,3d`, and the Pair sheet's presets) store the roles with the
 one-time code, and redeem keeps them on the device. `ftll join --as`/`--roles` can only narrow
-them, through the satellite's registration. The commander writes the result as the machine's
+them, through the satellite's registration. The construct writes the result as the machine's
 `fleet.*` settings in the same core turn as its first registration, before it is online, and only
 while it has no roles of its own; Devices turn on only where its labels show Xcode (macOS) or the
 Android SDK. `thread-satellite` is threads and 3D; `build-machine` is builds, devices and 3D.
@@ -84,7 +84,7 @@ On the Machines screen an admin turns each role on with a switch on the machine'
 write the same settings, for that machine alone.
 
 Roles are machine-scoped settings (`docs/ARCHITECTURE.md`, `settings`), so they ride the config
-bundle the commander already pushes and survive a commander restart:
+bundle the construct already pushes and survive a construct restart:
 
 | Setting | Type | Default |
 | --- | --- | --- |
@@ -97,7 +97,7 @@ bundle the commander already pushes and survive a commander restart:
 
 Each satellite **detects its facts** when it registers and every ten minutes after, off the Tokio
 workers, and sends them in its `Registration` (`labels`) and on change as a `machine.labels`
-notice. The commander keeps them in memory beside load and backend health, and serves each
+notice. The construct keeps them in memory beside load and backend health, and serves each
 machine's roles and labels together as `FleetMachine::host` (protocol 92):
 
 | Label | How it is found |
@@ -117,7 +117,7 @@ from working ("Simlock isn't installed", "Needs Xcode or the Android SDK to host
 
 Detected labels and the admin's `fleet.labels` merge into one list. Matching is GitHub's
 `runs-on` rule: a job's labels must all be present; `key` matches any value; `key=value` matches
-exactly; `xcode>=16` compares versions. The commander shows each machine's labels on its tile and
+exactly; `xcode>=16` compares versions. The construct shows each machine's labels on its tile and
 `ftll_build hosts` lists them, so an agent sees what it can ask for.
 
 Capacity is labelled the same way: `build_slots` builds at once, and for devices the host's Simlock
@@ -158,12 +158,12 @@ ships the least it can, the way REAPI and `nix copy` do:
 1. The caller's satellite reads `HEAD` and the dirty state: `git diff --binary HEAD` (staged and
    unstaged tracked changes) and a tar of the untracked, unignored files
    (`git ls-files --others --exclude-standard -z`), each capped at 64 MB, each a blob.
-2. The host keeps one bare mirror per project (`<data>/builds/<project>/repo.git`). The commander
+2. The host keeps one bare mirror per project (`<data>/builds/<project>/repo.git`). The construct
    asks the host whether it has the commit (`git cat-file -e`). If not, the caller makes a git
    bundle of `HEAD` excluding the commits the host reports as its newest synced heads
    (`git bundle create - HEAD --not <heads>`), which is a thin pack of only the missing objects.
 3. Bundle, diff and tar move as blobs on `ftll-link` lanes (iroh between machines; relayed by the
-   commander, as `blob.get` and `blob.put` already are). Blobs are content-addressed, so a retried
+   construct, as `blob.get` and `blob.put` already are). Blobs are content-addressed, so a retried
    or repeated build sends nothing twice.
 4. The host fetches the bundle into the mirror, then prepares a slot's work tree
    (`<data>/builds/<project>/slot-<n>`): `git checkout --force --detach <commit>`,
@@ -175,7 +175,7 @@ A project without git is refused with an explicit error; FTLL does not rsync arb
 ### 3.3 Logs, artifacts, cache
 
 - **Logs.** The host runs the command in its own process group with stdout and stderr merged,
-  appends to `<build>/log` and streams it on a `Tail` lane to the commander, which keeps the last
+  appends to `<build>/log` and streams it on a `Tail` lane to the construct, which keeps the last
   1 MB per build and serves `logs` and the app. The full log stays on the host for 7 days and is
   fetched on demand.
 - **Artifacts.** When the command ends, the host expands the `artifacts` globs inside the slot
@@ -183,7 +183,7 @@ A project without git is refused with an explicit error; FTLL does not rsync arb
   all) and records them on the build. `artifacts into` streams them to the caller's machine and
   writes them under the folder named, confined to the caller's checkout. The app offers them for
   download too. A `.app` bundle is tarred first.
-- **Cache.** The warm slot work tree is the cache (Buildkite, GitHub runners). The commander
+- **Cache.** The warm slot work tree is the cache (Buildkite, GitHub runners). The construct
   prefers the host and slot that last built the same project, so `target/`, `DerivedData`,
   `.gradle` and `node_modules` survive. Tool-level caches (`~/.gradle`, `~/.cargo`, sccache, ccache)
   are the host's own and shared across projects as they would be for a person. FTLL adds no remote
@@ -191,7 +191,7 @@ A project without git is refused with an explicit error; FTLL does not rsync arb
 
 ### 3.4 Queue, cancel, failure
 
-The **commander owns the queue**, in its store (a `build` subject with its own migration list).
+The **construct owns the queue**, in its store (a `build` subject with its own migration list).
 A build is `queued → syncing → running → succeeded | failed | cancelled | lost`.
 
 - Placement picks, among online hosts with the `build` role whose labels match and a free slot:
@@ -200,7 +200,7 @@ A build is `queued → syncing → running → succeeded | failed | cancelled | 
 - `cancel` of a queued build removes it; of a running one, sends `SIGTERM` to the process group,
   then `SIGKILL` after 10 s (on Windows, `TerminateJobObject`).
 - A host whose link drops keeps running its builds and keeps its own record. On reconnect it
-  reports every build it holds; the commander reconciles. A host gone for longer than the build's
+  reports every build it holds; the construct reconciles. A host gone for longer than the build's
   timeout marks its builds `lost`.
 - A thread that is deleted or archived cancels its queued and running builds. Each thread may have
   4 builds queued or running at once; each fleet 64 queued.
@@ -212,7 +212,7 @@ A build is `queued → syncing → running → succeeded | failed | cancelled | 
 Code: `ftll-protocol/src/build.rs`, `ftll-commander/src/build/` (`queue`, `drive`, `logs`, `tool`),
 `ftll-satellite/src/build/` (`tree`, `host`, `pack`), `ftll-mcp/src/tools/build.rs`. Protocol 94.
 
-- **Queue.** `builds` and `build_slots` in the commander's database (subject `build`). Placement
+- **Queue.** `builds` and `build_slots` in the construct's database (subject `build`). Placement
   runs whenever a build is queued or ends, a link comes or goes, the fleet changes, and every 5 s
   (roles and labels change with settings); it ranks a free slot that last built the project first,
   then the host with the fewest builds running. A thread's `key` and the call's request id both
@@ -229,7 +229,7 @@ Code: `ftll-protocol/src/build.rs`, `ftll-commander/src/build/` (`queue`, `drive
   (`ftll-satellite/src/build/pack.rs`), not tar: paths checked, nothing written through a symlink,
   symlinks made last.
 - **Logs.** The host writes `runs/<build>/log` (with `[ftll]` lines for sync, the command and the
-  exit); the commander watches it on a `Tail` lane from the byte it has, so a dropped link resumes
+  exit); the construct watches it on a `Tail` lane from the byte it has, so a dropped link resumes
   where it stopped, and keeps the last megabyte (`<build>.<base>.log`, rotated without losing its
   offsets). `logs` pages 32 KB at a time.
 - **A host's restart** loses the builds it was running: they read as failed with "This machine's
@@ -251,7 +251,7 @@ from `vswhere`. Nothing else differs.
 ### 4.1 Decision: FTLL is the gateway
 
 Simlock can put many workers behind its own gateway. FTLL does not use it. Each device host runs
-Simlock's ordinary **single-host daemon**, listening on loopback only, and FTLL's commander routes
+Simlock's ordinary **single-host daemon**, listening on loopback only, and FTLL's construct routes
 leases between hosts over iroh as it routes everything else.
 
 Why:
@@ -260,7 +260,7 @@ Why:
   host name, behind a reverse proxy with a certificate, or in plain text on a trusted network
   (Simlock docs, "Set up a gateway behind HTTPS"). FTLL already has an authenticated, encrypted
   link between every pair of machines it knows.
-- **One trust system.** Only machines paired with the commander take part; Simlock's `slk_` tokens
+- **One trust system.** Only machines paired with the construct take part; Simlock's `slk_` tokens
   never leave the host they were made on.
 - **Leases belong to threads.** FTLL needs every lease tied to a thread to release it when the
   thread settles and to show it in the right place. Routing leases itself gives it that for free.
@@ -300,12 +300,12 @@ exact `model`, `os`, optional `host`, `physical`), `status`, `release`, and `run
 32 KB of each output). Rotating and screenshots go through `run` for now (`simctl io booted
 screenshot`).
 
-Under it, the commander sends the host's satellite `device.*` commands (`device.lease`,
+Under it, the construct sends the host's satellite `device.*` commands (`device.lease`,
 `device.renew`, `device.release`, `device.run`, `device.held`, `device.catalog`, `device.setup`)
-on that satellite's own link, which it takes only from its commander. The app sends `fleet.release`
+on that satellite's own link, which it takes only from its construct. The app sends `fleet.release`
 and, as an admin, `fleet.setup`.
 
-- The commander places a lease on a device host with the platform (`ios` needs `os=macos` and
+- The construct places a lease on a device host with the platform (`ios` needs `os=macos` and
   `xcode`), the labels asked for and free capacity, preferring the host the thread last built on
   so a build's `.app` is already there.
 - The lease id is FTLL's: `ftll-<thread>-<n>`, passed as Simlock's `leaseId`, so creating it again
@@ -333,7 +333,7 @@ Enrolled phones are leased like simulators (`physical: true`) and stream where S
 ### 5.1 Transport
 
 ```text
- app                         commander                 device host satellite        Simlock (loopback)
+ app                         construct                 device host satellite        Simlock (loopback)
  ─ device.watch(lease) ───▶  route ───────────────▶    GET /v1/leases/{id}/stream ─▶ capture
  ◀── lane (Screen) ──────── relay ◀──────────────── frames (5-byte header, h264)
  ── input on the same lane ─▶ relay ──────────────▶    WebSocket /v1/leases/{id}/input
@@ -435,7 +435,7 @@ Input needs the `operate` scope; `read` devices can watch. The view shows when S
 - Builds run as the satellite's user in its slot folder, after the thread's approval rules
   (section 3.1). They are as trusted as the agent's own shell on that host would be.
 - Leases are per thread and released by FTLL; another thread's agent cannot read, drive or
-  release a device it does not hold (the commander checks the caller from the link).
+  release a device it does not hold (the construct checks the caller from the link).
 - Simlock listens on loopback with an operator token kept by FTLL; no Simlock port is exposed.
 - Watching needs `read`, driving needs `operate`, enrolling phones and roles need `admin`.
 
@@ -454,7 +454,7 @@ Input needs the `operate` scope; `read` devices can watch. The view shows when S
 | 1 + 2 | This doc, the mocks, and roles and labels: settings, detection in `Registration`, `machine.labels`, `FleetMachine::host`, tile switches, `ftll machines role`, `ftll_machine list`. | A real `ftll up` reports its labels; the CLI sets a role. |
 | 3 | `ftll_build`: queue, sync over lanes, logs, artifacts, cancel. Unit F2. | A real build of a sample crate with a dirty change on this Mac as the build host, artifact back. |
 | 4 | Simlock setup and management, `ftll_device` leases bound to threads. | Done against a real Simlock 0.11.0 in a throwaway home (setup, catalog, refusal) and a stand-in Simlock for leases. A real simulator lease needs Xcode or the Android SDK on the host. |
-| 5 | `ftll-video`, `DeviceWatch` and the `Screen` lane, the mirror view with input. | Recorded h264 frames through a real commander and satellite from a stand-in Simlock into pictures, a tap to Simlock's input socket, capture stopping when the app stops watching. A real device's frames need Xcode or the Android SDK on the host. |
+| 5 | `ftll-video`, `DeviceWatch` and the `Screen` lane, the mirror view with input. | Recorded h264 frames through a real construct and satellite from a stand-in Simlock into pictures, a tap to Simlock's input socket, capture stopping when the app stops watching. A real device's frames need Xcode or the Android SDK on the host. |
 | 6 | Builds and Devices tabs, polish, PARITY and E2E-AUDIT rows. | All of the above from the app. |
 
 **This Mac today** has Command Line Tools but no Xcode and no Android SDK, so the device checks
@@ -540,14 +540,14 @@ on the agent's own machine**: no network hop, files are local, nothing to route.
 - **Labels.** `baku=0.6.1` from `ba --version`, and `gpu` where Baku renders on one (Apple silicon
   always; Linux when `nvidia-smi -L` lists a card).
 - **Where it stands** goes up as `machine.tools` (installing, installed, failed, unavailable, with a
-  reason), and the commander folds it with the platform, labels and settings into each machine's
+  reason), and the construct folds it with the platform, labels and settings into each machine's
   `capabilities` (§9.6), which the tile, Worker tools and `ftll_machine list` read.
 - **Doctor.** `ftll doctor` names FTLL's Baku, and fails when FTLL installed it and `ba` is gone.
 
 ### 9.3 Agents: `ftll_3d`, on their own machine
 
 One tool in FTLL's MCP, `ftll_3d`, listed only where Baku is installed and 3D is on, so the
-description never offers what can't run. It runs on the satellite itself (not the commander): the
+description never offers what can't run. It runs on the satellite itself (not the construct): the
 satellite's `ftll` server answers it locally, with the caller from the link as for every FTLL tool.
 
 | Action | Does |
@@ -579,7 +579,7 @@ satellite's `ftll` server answers it locally, with the caller from the link as f
 A thread whose agent opened a scene gets a **3D** tab in its side panel, beside Device and Builds.
 
 ```text
- app                       commander        the thread's satellite
+ app                       construct        the thread's satellite
  ─ scene.watch(thread) ─▶  route ───────▶  lane (Stage): takes and frames
  ◀─ lane ──────────────── relay ◀──────── render each take while watched
  ── orbit {yaw,pitch} ──▶  relay ───────▶  one orbit frame
@@ -619,7 +619,7 @@ A thread whose agent opened a scene gets a **3D** tab in its side panel, beside 
 
 ### 9.5 Settings › Worker tools
 
-One page, commander level, for the tools agents get on satellites: a machines × tools grid from
+One page, construct level, for the tools agents get on satellites: a machines × tools grid from
 each machine's `capabilities`, each cell available, off, installing, failed or unavailable (greyed,
 with its reason, never hidden). A row per tool: its switch (fleet-wide, a machine's tile overrides),
 what it installs and its size, and its current default:
@@ -628,7 +628,7 @@ what it installs and its size, and its current default:
 | --- | --- | --- |
 | Baku (3D) | on | 780 MB per machine, by itself |
 | Simlock (devices) | with the Devices role | `npm i -g simlock`, on confirm |
-| Executor | on | nothing (a tunnel to the commander's) |
+| Executor | on | nothing (a tunnel to the construct's) |
 
 Turning a tool off takes it out of agents' MCP config fleet-wide at once (`ftll_3d` unlisted) and
 offers "Uninstall from workers", which removes FTLL's own copy on each machine.
@@ -646,7 +646,7 @@ failure. "Uninstall from workers" is not built yet.
 `fleet::Host::capabilities`, one `Capability { key, state, reason, version }` per role and tool,
 roles first (`threads`, `builds`, `devices`, `ios`, `android`, `3d`) then tools (`baku`, `simlock`,
 `executor`). `state` is available, off, unavailable, installing or failed; `reason` is one sentence
-without a period naming what's missing. The commander computes it in `Fleet::host()` for every
+without a period naming what's missing. The construct computes it in `Fleet::host()` for every
 machine; B1 adds `3d`, `baku` and `simlock`, F1 the others.
 
 ### 9.7 Plan

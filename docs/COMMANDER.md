@@ -1,4 +1,4 @@
-# FTLL around a commander machine
+# The construct and its fleet
 
 Status: design, 2026-12-08. Written against the spine branch (`feat/spine-first-session` @ `6a06626`),
 B3 Project Hub (`/tmp/b3hub/repo`, changelog through `v0.1.13-nightly.20261208.31`), Capy's Captains
@@ -19,7 +19,7 @@ And the clarification:
 > but yeah b3 project hub doesnt have this sort of commander idea, this is my idea, but i want it really bad, but also b3 has a LOT of changes to make sort of these long term orchestrators possible, so yeah we have some original ideas here but also taking some features from open source projects !
 
 Standing decisions that still hold: native Rune only (no webviews, no Electron); no extra
-infrastructure (no hosted relay, cloud or accounts; iroh with the commander's own relay, SSH to
+infrastructure (no hosted relay, cloud or accounts; iroh with the construct's own relay, SSH to
 bootstrap); native and fast; OpenCode
 behind the `Backend` trait and no FTLL agent loop; no CLIProxyAPI; account switching is the user's
 choice and auto-rotation is opt-in; the UI never touches a machine; SQLite event log with UI state as
@@ -29,9 +29,9 @@ a fold.
 
 | Idea | Origin |
 | --- | --- |
-| Commander/satellite topology, one commander that owns every project, captain, memory, artifact and config; satellites that only execute; satellites dial out; the commander as the only thing a client talks to | **FTLL original** (the user's design) |
+| Construct and satellite topology, one construct that owns every project, captain, memory, artifact and config; satellites that only execute; satellites dial out; the construct as the only thing a client talks to | **FTLL original** (the user's design) |
 | One decision queue across every project, captain and thread on every machine | **FTLL original**, built from B3's Outbox and Capy's "Needs you" |
-| Swarms as a commander primitive with placement across satellites | **FTLL original**, after Capy's captain fan-out |
+| Swarms as a construct primitive with placement across satellites | **FTLL original**, after Capy's captain fan-out |
 | Config (MCP, skills, agent profiles, secrets) owned centrally and pushed to machines | **FTLL original** |
 | Project manager per project, inbox and wake loop, circuit breaker, session rotation, context injection, memory files with revisions, facts vs laws, habits, dreaming, Board, Outbox, attention policy and quiet hours, artifacts with comments, timers, cross-project messages, hub export | **B3 Project Hub** (MIT) |
 | Captains as long-lived owners of a feature or area, crew threads, the captain's Drive (`AGENTS.md`, `CREW.md`, `NOTES.md`), promote/demote a thread, "crew runs on", read-only planner | **Capy** |
@@ -41,10 +41,10 @@ a fold.
 
 ### 1.1 Decision: two roles, one headless binary, one app
 
-- **Commander**: the brain. Exactly one per fleet.
-- **Satellite**: the hands. One per machine that runs agents.
-- One headless binary, `ftll`, contains both roles. `ftll up` runs both in one process, `ftll commander`
-  and `ftll satellite` run one each. The GUI is a separate binary, `ftll-desktop`, shipped as
+- One machine runs the **construct**, the AI that manages the fleet and its projects.
+- Each machine that runs agents has a **satellite**.
+- One headless binary, `ftll`, contains both roles. `ftll up` runs both in one process, `ftll construct`
+  and `ftll satellite` run one each. The original `ftll commander` command still works. The GUI is a separate binary, `ftll-desktop`, shipped as
   `FTLL.app`; it contains no role and embeds a copy of `ftll` to start when nothing is running.
 
 Why one binary: a role is a library (`ftll-commander`, `ftll-satellite`), so "both on one machine" is
@@ -54,7 +54,7 @@ stack.
 
 ### 1.2 What each role owns
 
-| Commander owns | Satellite owns |
+| Construct owns | Satellite owns |
 | --- | --- |
 | Machine and device registry, pairing, tokens | Checkouts and worktrees on its disk |
 | Projects (logical) and which machines hold a checkout of each | Its threads' event log: runs, items, streamed text |
@@ -62,63 +62,63 @@ stack.
 | Project managers, captains, swarms, crew membership | Terminals (PTYs), git, file reads and writes |
 | Hub state: inbox, Board, Outbox, memory, artifacts, dream runs | Its OpenCode's copy of the accounts in its scope |
 | Automations and their scheduler | The local FTLL MCP endpoint its agents call |
-| MCP config, skills, agent profiles, secret store, provider accounts | A cache of the config bundle the commander pushed |
+| MCP config, skills, agent profiles, secret store, provider accounts | A cache of the config bundle the construct pushed |
 | A mirror of every satellite's thread log | |
 
 A satellite holds nothing that cannot be rebuilt or re-pushed except its checkouts and its thread log.
 
-### 1.3 Decision: a thread's log lives on its satellite; the commander mirrors it
+### 1.3 Decision: a thread's log lives on its satellite; the construct mirrors it
 
 The **satellite's log is the source of truth for a thread**: its runs, items, title, archive state,
 everything the spine and the four in-flight units already write. Reasons: the agent runs there and
-must keep running when the commander is unreachable; the OpenCode session is there; and that log,
+must keep running when the construct is unreachable; the OpenCode session is there; and that log,
 with receipts and replay cursors, is already built.
 
-The **commander keeps a full mirror** of every satellite log, pulled over the same cursor mechanism
+The **construct keeps a full mirror** of every satellite log, pulled over the same cursor mechanism
 (`subscribe_log { after }`, §2.1), and applies the same projection fold. Reasons: clients talk only
-to the commander, so it must be able to serve any thread; an offline satellite's threads stay
-readable and searchable; and captains read crew transcripts from the commander without a network
+to the construct, so it must be able to serve any thread; an offline satellite's threads stay
+readable and searchable; and captains read crew transcripts from the construct without a network
 round trip per read.
 
-The **commander's own log** is the source of truth for everything in the left column above. It never
+The **construct's own log** is the source of truth for everything in the left column above. It never
 contains transcript items.
 
 Stream mapping the client sees:
 
-- **Shell stream** = the commander's log. Satellite events with `in_shell()` are re-emitted into it
-  with a commander `Seq`, so the sidebar is one ordered stream across all machines.
+- **Shell stream** = the construct's log. Satellite events with `in_shell()` are re-emitted into it
+  with a construct `Seq`, so the sidebar is one ordered stream across all machines.
 - **Thread stream** = the mirror of that thread, in the origin satellite's `Seq` space.
   `ThreadSnapshot` gains `log: LogId` (the origin log). A cursor from another log is void, which is
   how a client notices a thread moved machines and re-snapshots. This reuses the rule the client
   already has for `Welcome.log`.
 
-Latency: a text delta goes satellite → commander → client. The commander appends the batch to the
+Latency: a text delta goes satellite → construct → client. The construct appends the batch to the
 mirror and publishes in the same step the satellite already does, so the added cost is one loopback
 or LAN hop. Budget: under 2 ms added on LAN, measured in unit C4 (§7).
 
-Rejected: commander as sole source of truth with stateless satellites (a commander restart would
+Rejected: construct as sole source of truth with stateless satellites (a construct restart would
 kill every run, and every delta would need a durable round trip before the agent could continue).
 Rejected: clients merging N satellites themselves, the spine's old plan (offline machines vanish,
-captains have nowhere to live, and a hosted commander could not reach satellites behind NAT).
+captains have nowhere to live, and a hosted construct could not reach satellites behind NAT).
 
 ### 1.4 One machine running both roles
 
-`ftll up` starts commander and satellite in one process. They use the same link code over an
+`ftll up` starts construct and satellite in one process. They use the same link code over an
 in-memory duplex instead of a socket: no port, no TLS, no token. The satellite registers as the
 **home satellite**. Data lives side by side: `~/.ftll/commander/` and `~/.ftll/satellite/`
 (`FTLL_DATA_DIR` moves the parent). A fresh install is exactly this, so the single-machine product
 never shows the word "satellite" until a second machine joins.
 
-### 1.5 Decision: the app is a client of the commander only
+### 1.5 Decision: the app is a client of the construct only
 
-The app holds one connection target: the commander. It never dials a satellite.
+The app holds one connection target: the construct. It never dials a satellite.
 
 - Chat, sidebar, hub, config: the control connection.
 - Terminals, large diffs, file contents, artifact blobs: **lanes** (§2.5), separate connections to
-  the commander that it relays to the satellite without touching SQLite. A stalled terminal cannot
+  the construct that it relays to the satellite without touching SQLite. A stalled terminal cannot
   block chat because it is not on the same socket.
 
-Reasons: satellites dial out and may be unreachable from the app (NAT today, hosted commander
+Reasons: satellites dial out and may be unreachable from the app (NAT today, hosted construct
 tomorrow); one trust relationship per device instead of one per machine; and with both roles in one
 process the relay is a memory copy. A direct app-to-satellite lane is left possible, not built: the
 `lane.open` reply carries a `route` field that is always `relay` for now.
@@ -126,34 +126,34 @@ process the relay is a memory copy. A direct app-to-satellite lane is left possi
 
 ### 1.6 A Mac that is only a client (O2, 2026-12-14)
 
-The usual commander and satellites are always-on machines (a Mac mini, a Linux box, a build
+The usual construct and satellites are always-on machines (a Mac mini, a Linux box, a build
 host), often with no app. A MacBook that only drives them is a **client**: it runs the app and
 nothing else. On first launch the app asks what the Mac is for before anything starts
 (`ftll_client::role`). A client starts no `ftll up`, no OpenCode, no service and listens on no
 port. It keeps its pairing (the token and iroh key in the keychain, `commander.json` and
-`role.json` in `~/.ftll/client`), and its threads run on the commander's satellites.
+`role.json` in `~/.ftll/client`), and its threads run on the construct's satellites.
 
-A client finds commanders on its LAN through the mDNS FTLL endpoints already use: a commander
+A client finds constructs on its LAN through the mDNS FTLL endpoints already use: a construct
 listening beyond loopback puts `ftll-commander:<name>` in its announcement's user data
 (`ftll_link::nearby`), and the app browses without announcing or binding an endpoint. Choosing one
-asks to join with no code (`Credential::Ask`, `ftll_client::remote::ask_in`). The commander holds
+asks to join with no code (`Credential::Ask`, `ftll_client::remote::ask_in`). The construct holds
 the device as pending, both sides show the same six words, and someone approves it on the
-commander's Machines screen. Asking goes over the LAN, since the commander's relay carries only
+construct's Machines screen. Asking goes over the LAN, since the construct's relay carries only
 devices it knows. Away from the LAN, a pairing link (or its QR) works over the relay as before. A
-client never runs its commander's setup: that is the commander's own.
+client never runs its construct's setup: that is the construct's own.
 
-The app always says which commander it is connected to, and how (`ftll-ui` `connection`). The
+The app always says which construct it is connected to, and how (`ftll-ui` `connection`). The
 sidebar's lamp row reads "Connected to stapler · LAN · 4 ms" on a client, "This Mac is the
-commander" on the commander, and "Reconnecting to stapler…" or "Offline" when the link is down.
+construct" on the construct, and "Reconnecting to stapler…" or "Offline" when the link is down.
 The client reports the route and round trip it sees (`Update::Link`). A strip across the content
 counts a reconnect's seconds and tries, then after 30 s says what still works offline, and says
 "Back" for a moment on return. As soon as the link drops, the app disables approval buttons
 and shortcuts in threads and the Inbox. Each button explains why. They work again as soon as
-the link returns. The lamp's card has the commander's name, build, key, route, round
-trip and uptime, a line when this app and the commander run different versions, "Change
-commander…", and on a client "Disconnect". Settings › This Mac shows the same facts.
+the link returns. The lamp's card has the construct's name, build, key, route, round
+trip and uptime, a line when this app and the construct run different versions, "Change
+construct…", and on a client "Disconnect". Settings › This Mac shows the same facts.
 
-In Machines, Apps marks the current device as "this app (you)". The commander sets `Fleet.you`
+In Machines, Apps marks the current device as "this app (you)". The construct sets `Fleet.you`
 from the subscribing link, so two apps can have the same name. A paired app gets its own device
 ID even without admin access. Only admins get the device list. A local owner has no paired ID.
 
@@ -166,15 +166,15 @@ ID even without admin access. Only admins get the device list. A local owner has
 
 1. `Hello` gains `role: "client" | "satellite"` and `auth` (§2.2). `Welcome` gains `role` of the
    answerer.
-2. **The satellite link is symmetric.** Either end may send `Request`. The commander sends the
+2. **The satellite link is symmetric.** Either end may send `Request`. The construct sends the
    existing machine commands down (`thread.create`, `message.send`, `run.interrupt`,
    `approval.respond`, the composer and sidebar commands, later git and terminal). The satellite
    sends **uplink requests** up: `hub.tool_call` (an agent's MCP call, §3.7), `config.fetch`,
    `blob.get`/`blob.put`.
 3. New subscription `subscribe_log { after: Option<Seq> }` on the satellite link: every event in the
    satellite's log, in order. This is the replication feed for the mirror.
-4. **The client link is the machine protocol plus commander modules.** A client sends the same
-   commands it sends today; the commander routes each to the machine that owns the thread or
+4. **The client link is the machine protocol plus construct modules.** A client sends the same
+   commands it sends today; the construct routes each to the machine that owns the thread or
    checkout. This is the migration path in §5: `ftll-client` and `ftll-ui` do not change to keep
    working.
 5. Additive model fields, all `#[serde(default)]`: `Thread.machine`, `Project.checkouts`
@@ -199,30 +199,30 @@ wire names `hub.board.create_task`). Later units edit only their own module.
 
 New subscriptions on the client link: `subscribe_hub { project, after }` (hub state for one project,
 snapshot then events) and `subscribe_fleet { after }` (machines, devices, config drift, the decision
-queue). Both read the commander log with the same cursor rules as the shell.
+queue). Both read the construct log with the same cursor rules as the shell.
 
 ### 2.2 Pairing and auth with no hosted infrastructure
 
 | Link | Encryption | Authentication |
 | --- | --- | --- |
 | In-memory (`ftll up`) | none needed | none needed |
-| Loopback TCP (app on the commander's machine) | none | a token in `~/.ftll/commander/local.token`, mode 0600 |
-| LAN TCP | TLS 1.3 (rustls), self-signed commander certificate, **pinned** by fingerprint at pairing | device token |
+| Loopback TCP (app on the construct's machine) | none | a token in `~/.ftll/commander/local.token`, mode 0600 |
+| LAN TCP | TLS 1.3 (rustls), self-signed construct certificate, **pinned** by fingerprint at pairing | device token |
 | SSH (`ssh host ftll satellite --stdio`) | SSH | SSH; the link is trusted as the SSH user |
 
-- **Commander identity.** `ftll commander` generates a certificate on first run. Its SHA-256
-  fingerprint is the commander's identity; `Welcome.log` remains the log identity.
+- **Construct identity.** `ftll construct` generates a certificate on first run. Its SHA-256
+  fingerprint is the construct's identity; `Welcome.log` remains the log identity.
 - **Pairing code.** `ftll pair` (or the Machines screen) prints a one-time link and QR:
   `ftll://<host>:<port>/#<code>.<cert-fingerprint>`, 15-minute TTL, single use, bound to a role
   (`client` or `satellite`) and, for clients, a scope set. The joiner connects, pins the fingerprint
   from the link, and sends the code in `Hello.auth`.
-- **Device token.** The commander answers a valid code with a 256-bit token, stores only its hash
+- **Device token.** The construct answers a valid code with a 256-bit token, stores only its hash
   with the device's name, role, scopes and created/last-seen times, and never shows it again. The
   device keeps it in the OS keychain (file 0600 where there is none). Later connects send
   `Hello.auth = token`.
 - **Scopes** for clients, narrowing only, after T3: `read`, `operate` (send, approve, terminals),
   `admin` (pair, revoke, config, secrets). Satellites have one fixed capability set.
-- **Device approval.** A device that connects with no code (typed address, or the commander's key alone)
+- **Device approval.** A device that connects with no code (typed address, or the construct's key alone)
   lands in `pending`. An `admin` client or `ftll devices approve <id>` admits it, after comparing a
   6-word phrase derived from both sides' keys shown on both screens.
 - **Revocation.** `device.revoke` deletes the token hash and drops that device's live links in the
@@ -235,32 +235,32 @@ queue). Both read the commander log with the same cursor rules as the shell.
   every device that asks. `--listen tailscale` in old service flags and a `tailnet` choice in
   `reach.json` read as `lan`, and the stored `machines.tailscale_approve` value is deleted
   (settings step 2).
-- **No accounts.** A hosted commander later puts an account layer in front of the same listener and
+- **No accounts.** A hosted construct later puts an account layer in front of the same listener and
   swaps the self-signed certificate for a real one. Satellites and clients still dial out to it with
   a token. Nothing in this section changes shape.
 
 As built (unit C3):
 
-- **One port, two speeds.** The commander reads the first byte of each connection: a TLS handshake
+- **One port, two speeds.** The construct reads the first byte of each connection: a TLS handshake
   record (`0x16`) gets TLS 1.3 (rustls on aws-lc-rs, which prefers a post-quantum key exchange);
   anything else is a plaintext link, admitted only from loopback. `--listen lan` binds `0.0.0.0` on the same port.
-- **Chosen in the app (F3).** Without `--listen`, the commander listens where the app last chose
+- **Chosen in the app (F3).** Without `--listen`, the construct listens where the app last chose
   (`machine.reach`: this machine only, or other machines), kept in `reach.json` in its folder. A
   change rebinds at once: the old listeners stop accepting (links already open stay), the new ones
-  take the same port, and the iroh endpoint and the commander's relay move with them (iroh links
+  take the same port, and the iroh endpoint and the construct's relay move with them (iroh links
   reconnect on their own). If the new address can't be bound, the old one is bound again and the
   change is refused with the reason. `--listen`, or a listener handed over by a parent, fixes it,
   and `machine.network` says why (`reach_fixed`).
 - **`Hello.auth` is `<kind>:<secret>`**: `local:`, `token:`, `code:<code>:<token>` or `ask:<token>`.
-- **The device makes its token** and sends it with the code, instead of the commander answering
-  with one. The commander still stores only its hash, the secret crosses the wire once, and a
+- **The device makes its token** and sends it with the code, instead of the construct answering
+  with one. The construct still stores only its hash, the secret crosses the wire once, and a
   `ftll join` whose answer was lost can retry with the same code and token and be admitted as the
   same device (the code stays single use for anyone else). `Welcome` needs no new field.
 - **The phrase** is six words from a 256-word list, indexed by the first six bytes of
-  SHA-256(`ftll-compare-v1`, commander fingerprint, SHA-256 of the device's token). The device
-  derives it from the certificate it saw, the commander from its own.
-- **`ftll pair` and `ftll devices` talk to the running commander** over loopback with the local
-  token, so a revocation closes links the commander holds. Device ids are `dev_` and 8 base32
+  SHA-256(`ftll-compare-v1`, construct fingerprint, SHA-256 of the device's token). The device
+  derives it from the certificate it saw, the construct from its own.
+- **`ftll pair` and `ftll devices` talk to the running construct** over loopback with the local
+  token, so a revocation closes links the construct holds. Device ids are `dev_` and 8 base32
   characters; commands also take a device's name when only one device has it.
 - **Keychain.** macOS Keychain through the Security framework; on Linux the Secret Service through
   `secret-tool` (secret on stdin) when it and a session bus exist; otherwise a 0600 file under the
@@ -270,8 +270,8 @@ As built (unit C3):
 
 As built (unit N1, iroh):
 
-- **iroh beside TCP.** `ftll commander` and `ftll up` run an iroh endpoint (iroh 1.6, QUIC on UDP
-  at the link port) keyed by `iroh.key` (0600) in the commander's data folder, next to the TCP
+- **iroh beside TCP.** `ftll construct` and `ftll up` run an iroh endpoint (iroh 1.6, QUIC on UDP
+  at the link port) keyed by `iroh.key` (0600) in the construct's data folder, next to the TCP
   listener. `--transport iroh` (the default) makes pairing links iroh's; `--transport tcp` names
   TCP and TLS, and devices that paired over TCP keep working either way.
 - **One QUIC connection per link**, ALPN `ftll/1`. The dialer's first stream carries the framing;
@@ -280,36 +280,36 @@ As built (unit N1, iroh):
   so a lane never waits behind another or behind control frames. The control stream has the
   higher QUIC priority. On a connection whose round trip is under 5 ms a lane grants 256 KB
   rather than 1 MB: there, in-flight lane bytes are only queueing ahead of chat.
-- **Identity.** The commander's identity over iroh is its key (`EndpointId`). Pairing links are
+- **Identity.** The construct's identity over iroh is its key (`EndpointId`). Pairing links are
   `ftll://<key>?relay=<url>&addr=<ip:port>#<code>` (`relay=n0`, `relay=pub:<url>` for a relay the
   user runs, none for `off`); the key alone (`ftll://<key>`) asks to be approved. QUIC's handshake
   proves both keys, so there is no fingerprint. Credentials (`code:`, `token:`, `ask:`) are
   unchanged and travel inside QUIC.
 - **Devices are bound to their key.** `ftll join` makes a fresh key per pairing and keeps it in the
-  keychain beside the token (`<commander key>.<role>.<name>.iroh`). The commander records it
+  keychain beside the token (`<commander key>.<role>.<name>.iroh`). The construct records it
   (`trust` step 2); the token works over iroh only from that key. The comparison phrase for a
-  device that asked over iroh is SHA-256(`ftll-compare-v2`, commander key, device key).
+  device that asked over iroh is SHA-256(`ftll-compare-v2`, construct key, device key).
 - **Revocation at QUIC.** Revoking a device keeps its key in `revoked_keys`. An iroh hook refuses
   that key right after the QUIC handshake, before any stream is read, closing with code
   `0x46540001` and the refusal as the reason, which the dialer reports as a refusal and does not
   retry.
-- **The commander's relay** (`iroh-relay` in process) serves HTTPS on the link port plus one
+- **The construct's relay** (`iroh-relay` in process) serves HTTPS on the link port plus one
   (`--relay-port`) and QUIC address discovery on the same UDP port. Its certificate is
-  self-signed around the commander's own Ed25519 key; devices accept it only when its handshake is
+  self-signed around the construct's own Ed25519 key; devices accept it only when its handshake is
   signed by the key they dialed, so the key pins the relay too, and no domain, ACME or CA is
-  needed. It admits only the commander itself, its devices' keys, and devices presenting an open
+  needed. It admits only the construct itself, its devices' keys, and devices presenting an open
   pairing code's hash (`ftll join` before it has paired).
-- **Relay modes** (`--relay`): `auto` (the default) uses the commander's relay when other machines
+- **Relay modes** (`--relay`): `auto` (the default) uses the construct's relay when other machines
   can reach it (a public address, a VPS, a shared 100.64.0.0/10 address) and n0's relays and DNS when they
   can't (a private LAN address), re-checked every 30 s with a logged switch; `commander` never
-  touches n0; `n0`; a relay's URL; `off` (LAN and direct only). mDNS announces the commander on
+  touches n0; `n0`; a relay's URL; `off` (LAN and direct only). mDNS announces the construct on
   the LAN unless it listens on loopback. In `commander` mode there is no n0 relay and no n0 DNS:
   links carry the addresses.
-- **Keeping up.** A satellite dials its commander by key over one endpoint that follows network
-  changes, and after each link asks `machine.reach` where the commander is now, keeping the answer
+- **Keeping up.** A satellite dials its construct by key over one endpoint that follows network
+  changes, and after each link asks `machine.reach` where the construct is now, keeping the answer
   in `commander.json`.
 - **Seeing it.** `machine.network` (scope `read`) reports the key, relay mode and whether the relay
-  is reachable, and every live link's route: direct, LAN, relayed through the commander, or
+  is reachable, and every live link's route: direct, LAN, relayed through the construct, or
   relayed through n0, with how long. `ftll machines` and `ftll doctor` print it; doctor says so in
   a sentence when a link has sat on n0's relay for a minute.
 
@@ -319,7 +319,7 @@ tailscale whatsoever".
 
 - **Apps, satellites, lanes and fleet traffic go over iroh.** Pairing links are iroh's by default,
   and an SSH `--install` pairs over iroh too. One QUIC connection per link keeps every path it
-  finds (direct, LAN, the commander's relay, n0's only in `auto` when nothing else reaches) and
+  finds (direct, LAN, the construct's relay, n0's only in `auto` when nothing else reaches) and
   moves between them without reconnecting. These paths are the "ordered routes": a dead direct
   path costs one path timeout (about 15 s on loopback), not a reconnect, so nothing is resent.
   When every path is gone for longer than QUIC's idle timeout (a laptop asleep, no network),
@@ -334,41 +334,41 @@ tailscale whatsoever".
   their `addrs`; a TLS pairing ignores them.
 - **SSH bootstraps.** `ftll machines add --ssh` reaches a machine with the user's own SSH, copies
   the build and starts it. With `--install` it pairs over iroh and the machine dials back on its
-  own. Without `--install`, the commander keeps the SSH session as the link (route `ssh`). This
+  own. Without `--install`, the construct keeps the SSH session as the link (route `ssh`). This
   stays as the exception for a machine the user won't put a service on: it needs no inbound path
   and no relay, and it uses only SSH the user already has. It is not a failover route: the
-  machine has one link, and the commander opens it again when it drops.
+  machine has one link, and the construct opens it again when it drops.
 - **Failover guarantees are unchanged.** A path change inside a connection is invisible to the
   link; a closed connection is a reconnect with resume, routed commands keep their request ids,
   and Outbox entries once sent are only resent, never run twice.
 - **Evidence.** `routing::the_direct_path_dies_mid_turn_and_the_turn_finishes_once_through_the_commanders_relay`
-  (real fleet; the app's only direct path is a UDP proxy cut mid-turn: the commander reports the
-  link `relayed via the commander`, one user message, one reply, every delta once), and
+  (real fleet; the app's only direct path is a UDP proxy cut mid-turn: the construct reports the
+  link `relayed via the construct`, one user message, one reply, every delta once), and
   `ftll-link`'s `failover::a_link_moves_to_the_relay_when_its_direct_path_dies_mid_stream`
   (500 requests across the cut and a network change, each once, on one connection).
-- **What Machines shows.** Each link's route as the commander sees its selected path now: on
-  this machine, direct on the LAN, direct, relayed through the commander, relayed through n0, a
+- **What Machines shows.** Each link's route as the construct sees its selected path now: on
+  this machine, direct on the LAN, direct, relayed through the construct, relayed through n0, a
   relay the user runs, or over SSH.
 
 ### 2.3 Reconnect, resume, offline satellites
 
-- **Satellite → commander**: the satellite owns reconnecting (jittered backoff, as `ftll-client`
-  does today). On `Welcome` the commander re-issues `subscribe_log { after: <mirror cursor> }`. A
+- **Satellite → construct**: the satellite owns reconnecting (jittered backoff, as `ftll-client`
+  does today). On `Welcome` the construct re-issues `subscribe_log { after: <mirror cursor> }`. A
   satellite whose `LogId` changed (wiped data) gets a fresh mirror; the old one is kept read-only.
 - **A satellite restored from an older backup** keeps its `LogId` but its log went backwards. The
-  commander sends the time of its cursor's event with `subscribe_log`; a satellite whose log ends
-  before the cursor, or holds another event there, refuses with `Conflict`. The commander then
+  construct sends the time of its cursor's event with `subscribe_log`; a satellite whose log ends
+  before the cursor, or holds another event there, refuses with `Conflict`. The construct then
   stops following it (`Machine::diverged`, a `machine.diverged` event; the link stays up) and
   `ftll machines` says so. `ftll machines remirror NAME` (admin) is the user's consent to start
   over: the old mirror file is set aside, its threads leave the sidebar, the feed starts from the
   log's beginning, and a client cursor from the old mirror (at or before the mirror's `floor`) gets
   a snapshot.
-- **Runs survive the commander.** A satellite with no uplink keeps running its agents and appending
+- **Runs survive the construct.** A satellite with no uplink keeps running its agents and appending
   to its log. Nothing is buffered specially: the log is the buffer.
 - **Commands to an offline satellite.** Every routed command carries `delivery`:
   - `now` (the UI's default): fails fast with a new `ErrorCode::Unreachable`. The UI shows the
     machine offline and offers "send when it's back" or "move this thread".
-  - `when_online { ttl }` (captains', automations' and swarms' default): stored in the commander's
+  - `when_online { ttl }` (captains', automations' and swarms' default): stored in the construct's
     per-machine command outbox with its original `RequestId` and sent on reconnect. The satellite's
     receipts already make a resend safe.
 - **As built (unit C4b).**
@@ -376,7 +376,7 @@ tailscale whatsoever".
     goes under the client's own `RequestId`; the satellite's reply or error comes back unchanged.
   - A link that drops while a `now` command is in flight answers `Unreachable` too, saying it may
     have run; the app's "Send when it's back" resends under the same request id, so it runs once.
-  - The outbox is the commander table `outbox`, written in the same transaction as its events
+  - The outbox is the construct table `outbox`, written in the same transaction as its events
     (`placement.queued`, `placement.delivered`, `placement.expired`). Delivery is one entry at a
     time per machine, in queue order, on each new link. An entry is marked sent before it goes and
     finished only by the satellite's answer; **an entry once sent never expires**, since it may
@@ -387,41 +387,41 @@ tailscale whatsoever".
     it waits (up to 60 s) instead of failing.
   - Logical projects share one id across machines: `placement.project_add { path, machine,
     project }` sends a satellite `project.attach`, which makes its project under that id. The
-    commander merges copies by id (the earliest-made names it) and fills `Project.checkouts` and
+    construct merges copies by id (the earliest-made names it) and fills `Project.checkouts` and
     `Thread.machine` in everything it serves; mirrors stay byte for byte the satellites' logs.
   - `placement.thread_create { …, on: auto | machine }`; plain `thread.create` is `auto`: the home
     satellite when it holds a checkout, else the online one with the fewest runs going. New things
     with nothing to go by (`project.add`, `scratch.create`) go home.
   - Replies naming a new thread or project wait (up to 5 s) for the mirror to have it, so a client
-    can follow a thread straight after creating it through the commander.
+    can follow a thread straight after creating it through the construct.
   - `thread.search` is answered from every mirror, offline machines' included; `thread.reorder`
     across machines is split per machine.
-  - Non-log stream items (git status) reach a commander's thread subscriber through
+  - Non-log stream items (git status) reach a construct's thread subscriber through
     `subscribe_live { thread }` on the owning satellite, resubscribed on each new link.
 - **Hub tool calls while the uplink is down** fail with a retryable MCP error that says so. Agents
   are told in their instructions to retry or carry on.
-- **Client → commander** is unchanged from the spine: resume shell, fleet, hub and thread
+- **Client → construct** is unchanged from the spine: resume shell, fleet, hub and thread
   subscriptions from cursors, resend unanswered commands.
 - **Machine status** is derived, not stored: `online`, `offline since`, `config drift`, `opencode
   down`, load (running runs, CPU, memory in a 10-second heartbeat that is not written to the log).
 
 ### 2.4 Thread transfer between satellites
 
-Adopted from T3's git-bundle handoff, orchestrated by the commander because satellites never link to
+Adopted from T3's git-bundle handoff, orchestrated by the construct because satellites never link to
 each other. `thread.move { thread, to }`:
 
 1. **Quiesce** the source: refuse while a run is going unless `interrupt: true`.
 2. **Export** on the source: transcript (the thread's events), a git bundle of the thread's branch
    with its unpushed commits, uncommitted edits as a temporary commit on a hidden ref (never on the
    branch), and the OpenCode session from `/api/experimental/session/{id}/export`.
-3. **Carry** the bundle source → commander → destination over a blob lane.
+3. **Carry** the bundle source → construct → destination over a blob lane.
 4. **Import** on the destination: ensure a checkout (clone from the project's remote if none), make
    a worktree from the bundle, restore uncommitted edits to the working tree, import the transcript
    under the same `ThreadId`, and import the OpenCode session
    (`/api/experimental/session/import`). If the session import fails or the destination has a
    different backend, start a fresh session primed with a handoff brief built from the transcript
    (T3's portable handoff).
-5. **Flip** `thread.machine` on the commander and emit `thread.moved`. The source marks its copy
+5. **Flip** `thread.machine` on the construct and emit `thread.moved`. The source marks its copy
    `moved { to }` and read-only; it is deleted after the destination acknowledges, and its worktree
    is removed only if clean.
 
@@ -434,10 +434,10 @@ path is the guaranteed one and the import is the upgrade.
 `ftll-ui/src/machines/transfer/`. Protocol 46.
 
 - **Commands.** Clients send `thread.move { thread, to, interrupt }`, answered `transfer.moving` once
-  the move is recorded. The steps are the commander's own commands to its satellites, under
+  the move is recorded. The steps are the construct's own commands to its satellites, under
   `<move>/freeze`, `/export`, `/import`, `/release` (and `/thaw`, `/abandon` to roll back); a
-  satellite takes them only from its commander's link, and a commander refuses them from clients.
-- **One move per thread.** `transfer_moves` (commander subject `transfer`, step 1) keeps each
+  satellite takes them only from its construct's link, and a construct refuses them from clients.
+- **One move per thread.** `transfer_moves` (construct subject `transfer`, step 1) keeps each
   thread's latest move. A repeated request id gets its move; another request for the same thread
   joins the move going (same destination) or is refused (another). The destination must hold a
   checkout of the project, and both machines must be online to start.
@@ -453,7 +453,7 @@ path is the guaranteed one and the import is the upgrade.
   take it, committed as FTLL) on `.../edits`, never on a branch. The bundle leaves out what
   `origin`'s default branch has; the destination fetches `origin` when it lacks it, and the move
   fails saying so when it still does. Both go into the source's blob store.
-- **Carry.** The commander fetches both blobs on blob lanes into its own store (size and SHA-256
+- **Carry.** The construct fetches both blobs on blob lanes into its own store (size and SHA-256
   checked), then puts them to the destination.
 - **Import.** A worktree on the thread's branch name (or `<name>-moved`, when taken), recorded in
   the repository's config before `git worktree add` so a retry finds it; the edits restored with
@@ -473,15 +473,15 @@ path is the guaranteed one and the import is the upgrade.
   the outbox if it is away. Release removes the worktree (the edits stay on the hidden ref there)
   and deletes the thread and its session. A failure before the switch rolls back: `abandon` on the
   destination, `thaw` on the source, both through the outbox.
-- **Crashes.** Each step is recorded once done; a commander that opens drives on every move not
+- **Crashes.** Each step is recorded once done; a construct that opens drives on every move not
   done. A step sent again is answered from the satellite's receipt. The test seam that stops a
-  driver at a step (`transfer.halt` in the data folder) is compiled only with the commander's
+  driver at a step (`transfer.halt` in the data folder) is compiled only with the construct's
   `test-seams` feature, which only `ftll-cli`'s tests turn on.
 - **Simulation.** The satellite simulation's mix with moves (`random_histories_with_moves_…`)
   freezes and thaws threads among its sends, stops and restarts, and checks that no message sent
   to a frozen thread is admitted or reaches OpenCode; 500 seeds in the gate.
 - **Clients.** Each thread's latest move (going, or ended within a day) is in the fleet
-  (`Fleet::moves`). A thread subscription follows a moved thread: the commander sends a snapshot
+  (`Fleet::moves`). A thread subscription follows a moved thread: the construct sends a snapshot
   from the new log on the same subscription, never the source's delete. `subscribe_thread` names
   the log its cursor belongs to (`log`), so an app that was away during a move gets a snapshot
   instead of resuming the old log's cursor in the new one.
@@ -502,7 +502,7 @@ at that folder. Edits in the two repositories belong to one turn.
 
 **What the user chooses.** Settings › Worktrees stores an ordered list of project IDs
 and relative folders for a project. The first entry names the project itself. The
-commander chooses a machine that holds every checkout. It includes the layout in
+construct chooses a machine that holds every checkout. It includes the layout in
 the creation request so an earlier settings bundle cannot change what gets created.
 An admin can also use `ftll_settings` with `action: "set"`, `key: "worktrees.repositories"`,
 `level: {"on":"project","project":"shop"}` and
@@ -568,47 +568,47 @@ in the restore plan and restore both originals.
 ### 2.4.2 Repositories, not folders (G1)
 
 A project is a git repository named by its remote (`host/owner/repo`), runnable on any machine. The
-commander keeps one bare mirror per repository and is the only machine that fetches from the host,
+construct keeps one bare mirror per repository and is the only machine that fetches from the host,
 with its own git auth, on demand and coalesced per repository. Satellites get their copy from the
 mirror as git bundles over the blob lane (as builds and thread transfer carry code), and push back
-the same way into a per-machine ref namespace that the commander pushes upstream. Every GitHub API
-call goes through one commander-side client with conditional requests and the documented backoff.
+the same way into a per-machine ref namespace that the construct pushes upstream. Every GitHub API
+call goes through one construct-side client with conditional requests and the documented backoff.
 A folder with no remote stays a local folder project on its machine. Research, decisions and plan:
 [REPOS.md](REPOS.md).
 
 ### 2.5 Lanes and blobs
 
-A lane is a second connection to the commander, opened with a single-use ticket from `lane.open`
+A lane is a second connection to the construct, opened with a single-use ticket from `lane.open`
 on the control connection. After the ticket line it carries length-prefixed binary frames, relayed
 to a matching lane on the satellite link, with credit-based backpressure end to end. Kinds:
 `terminal` (PTY bytes and resizes), `blob` (one content-addressed file), `tail` (live command
-output). The commander stores nothing for `terminal` and `tail`.
+output). The construct stores nothing for `terminal` and `tail`.
 
-The commander keeps a content-addressed blob store (`~/.ftll/commander/blobs/<sha256>`) for
+The construct keeps a content-addressed blob store (`~/.ftll/commander/blobs/<sha256>`) for
 artifacts, attachments, skill files and transfer bundles. Events reference blobs by hash and never
 inline them.
 
 ### 2.6 Pushing config to satellites and to OpenCode
 
-The commander owns four kinds of config, each scoped `global`, `project` or `captain`:
+The construct owns four kinds of config, each scoped `global`, `project` or `captain`:
 
 | Kind | Stored as | Reaches OpenCode by |
 | --- | --- | --- |
-| MCP servers | rows in the commander log | `PUT /api/experimental/mcp/{server}` at runtime, no restart |
+| MCP servers | rows in the construct log | `PUT /api/experimental/mcp/{server}` at runtime, no restart |
 | Skills | files in the blob store | written to an FTLL-owned config dir the satellite's `opencode serve` is started with (`OPENCODE_CONFIG_DIR`), layered over the user's own |
 | Agent profiles and instructions | rows | `PATCH /api/experimental/config`; per-thread context by session instruction entries (§3.3) |
-| Secrets | commander secret store (OS keychain, else an encrypted file); config holds only `secret://name` | resolved at push time, sent over the encrypted link, held in the satellite's memory and the child's environment, never written to its disk or to any log |
+| Secrets | construct secret store (OS keychain, else an encrypted file); config holds only `secret://name` | resolved at push time, sent over the encrypted link, held in the satellite's memory and the child's environment, never written to its disk or to any log |
 
-Mechanics: the commander computes one **bundle** per satellite (the union of what its checkouts and
+Mechanics: the construct computes one **bundle** per satellite (the union of what its checkouts and
 threads need), with a `rev` and a hash. On link-up and on every change it sends
 `config.apply { rev, bundle }`; skills travel as blob hashes the satellite fetches if missing. The
 satellite applies and answers `config.applied { rev }`. The Machines screen shows any machine whose
 applied `rev` lags as "config drift". An offline satellite converges when it reconnects, and until
 then runs on its cached bundle.
 
-Provider accounts live on the commander and every machine gets them (user, 2026-12-10, reversing
+Provider accounts live on the construct and every machine gets them (user, 2026-12-10, reversing
 the earlier rule that logins stay on the machine that signed in; plan and as-built notes in
-[BYOK.md](BYOK.md)). The commander keeps a vault of API keys, subscription logins and
+[BYOK.md](BYOK.md)). The construct keeps a vault of API keys, subscription logins and
 OpenAI-compatible endpoints, sealed like secrets, and pushes each machine the accounts in its scope
 on link-up and after every change (`credentials.apply`, on the link the satellite dialed, never
 queued). Each satellite's OpenCode holds a copy FTLL owns under ids that start with `ftll-`, and
@@ -622,7 +622,7 @@ is no automatic rotation. A revoked satellite forgets every account.
 **As built (unit C6, loadouts).** Code: `ftll-protocol/src/config.rs`, `ftll-commander/src/loadout/`
 (store, resolution, sealed secrets, push) and `blobs.rs`, `ftll-satellite/src/loadout/` (applying,
 the owned folder), `ftll-opencode/src/config.rs` (the file OpenCode reads, restarts),
-`native/apps/cli/src/loadout.rs` and `secret.rs`. The commander and satellite modules are named `loadout`
+`native/apps/cli/src/loadout.rs` and `secret.rs`. The construct and satellite modules are named `loadout`
 because both crates already have a `config.rs` for their flags; the protocol module and wire names
 stay `config.*`.
 
@@ -637,7 +637,7 @@ stay `config.*`.
   hash are recorded, so a different hash is drift. `config.loadout_put` takes `expect` (`new`, `at
   { revision }`, `any`) so two edits can't overwrite each other unseen; every change answers a
   repeat of its request id from a receipt.
-- **The MCP catalog.** Every MCP server is defined once on the commander (`config.mcp_list|get|
+- **The MCP catalog.** Every MCP server is defined once on the construct (`config.mcp_list|get|
   put|delete`, table `config_mcp`), and loadouts reference entries by name (`mcp_ref` items, whose
   reference is `mcp:<name>`, so they override and dedupe like inline servers). Every bundle carries
   the catalog's definition in place of the reference, so satellites never see one, and changing an
@@ -645,7 +645,7 @@ stay `config.*`.
   removed, and a loadout can't reference an entry that isn't there. `ftll loadout add … mcp` and
   `import` put definitions in the catalog and add references; `export` writes them inline so a
   folder stands on its own, and `apply-dir` catalogs them again. `ftll_commander::loadout::mcp` is
-  the catalog's API inside the commander (for `ftll mcp`, unit E1); inline `mcp` items still work.
+  the catalog's API inside the construct (for `ftll mcp`, unit E1); inline `mcp` items still work.
 - **What OpenCode 2.4.6 does** (measured): `OPENCODE_CONFIG` names one more config file, layered
   above the user's global config and below project config, and **watched**: rewriting it by rename
   reloads skills, agents, instructions and MCP servers in the running server. `skills` (folders),
@@ -661,7 +661,7 @@ stay `config.*`.
   reaches it; the file takes the place of the empty `OPENCODE_CONFIG` file the isolation names.
   Permission rules aren't loadout items: FTLL's approvals decide every permission, and rules given
   to OpenCode could loosen them, so a loadout carrying any is refused. Skill files come from the
-  commander's blob store over the link (`config.blob`, only blobs some loadout names).
+  construct's blob store over the link (`config.blob`, only blobs some loadout names).
 - **Live or restart.** Skills, agents, rules, settings and MCP servers are live (the file reload).
   Only a **new secret value** needs a restart (of both servers), because values reach `opencode
   serve` only as its environment (`FTLL_SECRET_<NAME>`, written in the file as `{env:…}`). From the moment a restart is
@@ -671,7 +671,7 @@ stay `config.*`.
   moment. A server whose secret the running OpenCode doesn't have yet is written `disabled` until
   it does. The answer says which (`live`, `restarted`, `restart_waiting { runs }`, `no_backend`);
   a restart that waited is reported with an uplink notice when it happens.
-- **Secrets** live in the commander's [FTLL Vault](SECRETS.md#84-use). Loadout files, events and
+- **Secrets** live in the construct's [FTLL Vault](SECRETS.md#84-use). Loadout files, events and
   revisions hold names or versions. A shared MCP server gets only values allowed for the entire
   machine. A project or agent-kind restriction disables that server. A thread can request a
   scoped command environment with `ftll_secret` or `ftll_build` on a live link.
@@ -680,11 +680,11 @@ stay `config.*`.
   sent again on the same link until something changes. An offline machine runs its cached files and
   converges when it links again.
 - **Scopes:** reading loadouts, resolving and status need `read`; changing loadouts, assignments or
-  secrets needs `admin`; only a commander sends `config.apply`, and only on the link its satellite
+  secrets needs `admin`; only a construct sends `config.apply`, and only on the link its satellite
   dialed.
 - **CLI.** `ftll loadout list|show|new|edit|add|rm|delete|assign|unassign|resolve|status|sync|import
   |export|apply-dir` and `ftll secret set|list|rm`, with `--json`. They link to this machine's
-  commander with its local token, or to a commander this machine paired with as a client (`ftll
+  construct with its local token, or to a construct this machine paired with as a client (`ftll
   join --role client`; changing config needs `admin`), over `ftll-link` directly as `ftll devices`
   does: `ftll-client`'s connection is shaped for the app (commands answered through its update
   stream, no pinned TLS for a paired device). `import` reads Claude Code, OpenCode, Codex and
@@ -693,7 +693,7 @@ stay `config.*`.
 - [Settings › Secrets](SECRETS.md#5-settings--secrets) creates Vault secrets with optional
   project, machine and agent limits. Access lists recent uses. Replace preserves those limits.
 - **Settings** (unit U2, `ftll_protocol::settings`, `ftll-commander/src/settings/`): the
-  commander keeps its settings (`settings.get|set`, table `settings_values` in its own subject,
+  construct keeps its settings (`settings.get|set`, table `settings_values` in its own subject,
   a revision every change, receipts by request id, `expect` refused with `Conflict`). Each
   machine's bundle carries them as `MachineSettings`, so a change wakes the same push: the
   satellite writes the harness's share into `opencode.json` (`model`; the `title` and `summary`
@@ -712,12 +712,12 @@ stay `config.*`.
 
 The user's direction (2026-12-09): "lets have executor as a first class integration as well where we
 recommend in settings/onboarding to use that and its one mcp that we sync across machines but we
-can also have sort of this way to catalog and store all mcps on the commander machine".
+can also have sort of this way to catalog and store all mcps on the machine running the construct".
 
 [Executor](https://executor.sh) is an MCP gateway: one endpoint with six fixed tools (`skills`,
 `search`, `describe`, `call`, `execute`, `resume`) in front of apps that wrap MCP servers and APIs,
 holding their credentials. FTLL's recommended setup: keep MCP servers in the **catalog** on the
-commander, register each with Executor, and sync only `executor` to the machines. Servers that must
+construct, register each with Executor, and sync only `executor` to the machines. Servers that must
 run on each machine (local file tools) still go in a loadout directly.
 
 **As built (unit E1).** Code: `ftll-protocol/src/{executor,catalog}.rs`,
@@ -726,16 +726,16 @@ run on each machine (local file tools) still go in a loadout directly.
 `executor` transport in `ftll-opencode/src/config.rs`, `native/apps/cli/src/mcp.rs`.
 
 - **Where Executor runs.** `executor.configure` chooses: `managed` (the default), the pinned
-  release (`executor@2.0.0-beta.83`) run by the commander from `<commander>/executor/` with its own
+  release (`executor@2.0.0-beta.83`) run by the construct from `<commander>/executor/` with its own
   `HOME`, data folder and key file (`keys.json`, 0600), on a port chosen once, in its own process
   group; `attach`, an Executor already running (the user's Local at `127.0.0.1:4312`, or a
-  self-hosted one), opened with a commander secret; `cloud`, Executor Cloud, only when the user picks
+  self-hosted one), opened with a construct secret; `cloud`, Executor Cloud, only when the user picks
   it (`ftll mcp executor use cloud --key-secret NAME`); `off`. Nothing is installed silently:
   `ftll mcp executor install` (asked for, or `--yes`) runs `npm install` into that folder and lets
   the launcher fetch its runtime there (478 MB on darwin-arm64). The supervisor waits for
   `/mcp/whoami` to accept the key, restarts Executor if it exits (backing off), adopts one a
-  crashed commander left in the same folder, and stops it with `SIGTERM` (which it answers by
-  stopping its own children) when the mode changes or the commander exits.
+  crashed construct left in the same folder, and stops it with `SIGTERM` (which it answers by
+  stopping its own children) when the mode changes or the construct exits.
 - **One synced server.** The built-in loadout `executor` (always listed, never stored, refused by
   `loadout_put` and `loadout_delete`) holds one item, `mcp:executor` with transport `executor`.
   Assigning it (`ftll loadout assign executor --global`) puts in each satellite's `opencode.json`
@@ -747,16 +747,16 @@ run on each machine (local file tools) still go in a loadout directly.
 - **The tunnel.** The satellite's endpoint takes MCP's streamable HTTP (`POST`, `GET`, `DELETE`)
   and sends each request up its link as `executor.mcp` with only MCP's headers (`content-type`,
   `accept`, `mcp-session-id`, `mcp-protocol-version`, `last-event-id`) and a body of at most 1 MB.
-  The commander forwards it to Executor with its credential and answers inline (up to 256 KB) or,
+  The construct forwards it to Executor with its credential and answers inline (up to 256 KB) or,
   for event streams and longer bodies, on a `tail` lane relayed as it arrives; a client that goes
-  away resets the lane and the commander stops reading. Executor's 401/403 never reach OpenCode
+  away resets the lane and the construct stops reading. Executor's 401/403 never reach OpenCode
   (which would look for OAuth): they become a 502 naming `ftll mcp executor status`. Requests are
   not resent after a link drop (Executor keeps no receipt of ours): the answer says the call may or
-  may not have run. With no link for 2 s the endpoint says the commander is unreachable, and with
+  may not have run. With no link for 2 s the endpoint says the construct is unreachable, and with
   Executor off or not installed, what to run.
 - **Caller identity.** A `tools/call` carries `_meta["ai.opencode/sessionID"]`; the satellite
   resolves it to the thread as for FTLL's own tools (§3.7) and refuses sessions that are no
-  thread's; the commander checks the thread is in that satellite's mirror and logs thread, machine
+  thread's; the construct checks the thread is in that satellite's mirror and logs thread, machine
   and tool (`call` with its Executor path). Approval pauses (`approval-required` with an `apr_` id)
   and `resume` pass through unchanged; Executor's mode for the local API key is `model`, so the
   agent shows the request and resumes it, and that `resume` is an MCP tool call FTLL's permission
@@ -765,14 +765,14 @@ run on each machine (local file tools) still go in a loadout directly.
 - **The catalog.** The entries are loadouts' (C6: `config.mcp_list|get|put|delete`, table
   `config_mcp`, `mcp_ref` items in loadouts, expanded into every bundle; see §2.6). E1 adds the
   Executor side as its own subject (`catalog`): `catalog.test` starts the server (or connects to it)
-  on the commander with its secrets and lists its tools, `catalog.to_executor` registers it with
+  on the construct with its secrets and lists its tools, `catalog.to_executor` registers it with
   Executor, and `catalog.exposed` says which entries are registered and as what (reading needs
   `read`, the others `admin`). `ftll mcp add|rm|list|show` go through `config.mcp_*`, so an entry
   added there is the same one `ftll loadout add L mcp NAME` references; `ftll mcp import` reuses
   C6's importers and keeps the MCP servers only, without touching any loadout.
 - **Into Executor.** Executor's apps can't start processes, and `mcpRouter` (from `apps/mcp`) takes
   no headers, and Local Executor has no `apps.importCustom`. So `to_executor` serves the entry on
-  the commander's **catalog gateway** (`http://127.0.0.1:<port>/catalog/<name>/<token>/mcp`, the
+  the construct's **catalog gateway** (`http://127.0.0.1:<port>/catalog/<name>/<token>/mcp`, the
   port chosen once, the token random per entry, kept before Executor is asked because it calls the
   gateway while it registers) and deploys a generated app through Executor's own tools
   (`tools.executor.framework.release`, `tools.executor.apps.deploy`, owner `local`): a few lines over
@@ -780,8 +780,8 @@ run on each machine (local file tools) still go in a loadout directly.
   the entry's secrets on each request: a remote entry's request is forwarded with its headers, a
   local entry runs as one process shared by every request (ids rewritten, restarted if it exits or
   changes, stopped after 15 minutes idle). The token is a loopback capability, not the service's
-  credential, which stays in the commander's sealed store. Legacy local references and brokered
-  routes resolve only on satellites, so the commander refuses them for `test` and `to_executor`.
+  credential, which stays in the construct's sealed store. Legacy local references and brokered
+  routes resolve only on satellites, so the construct refuses them for `test` and `to_executor`.
   Executor Cloud, or an Executor on another machine, can't reach the gateway, so registering asks for
   a managed or local one.
 - **CLI.** `ftll mcp list|show|add|rm|test|to-executor|import` and `ftll mcp executor
@@ -792,7 +792,7 @@ run on each machine (local file tools) still go in a loadout directly.
   against a stand-in Executor checking the bearer, streams on a lane, approvals, the built-in
   loadout's file, no key on the satellite; a stdio catalog entry with a `secret:` env tested and
   reached by the stand-in through the gateway). `native/apps/cli/tests/it/e2e_two_satellites/loadouts.rs` `executor_on_a_real_fleet` (ignored): a
-  real commander with the real install of `executor@2.0.0-beta.83`, two satellites with real
+  real construct with the real install of `executor@2.0.0-beta.83`, two satellites with real
   `opencode serve`.
 - **Not yet:** a card of its own for Executor's approval prompts (approvals #3 is in; see above); settings and onboarding screens
   (DESIGN §11.6 specifies them); removing an entry's Executor app when the entry is removed (the
@@ -810,7 +810,7 @@ workers and owns the Board. A new swarm needs a human decision. A batch is a fin
 jobs a lead can launch. The older wire names below still use `swarm` for batches.
 
 Every orchestrator in FTLL is the same thing: **an OpenCode thread with a role, whose durable state
-lives on the commander and is reached through FTLL's MCP tools**. The thread is disposable: it can be
+lives on the construct and is reached through FTLL's MCP tools**. The thread is disposable: it can be
 rotated to a fresh session or moved to another machine and loses nothing, because nothing lives in
 its context that is not also in the hub.
 
@@ -825,12 +825,12 @@ its context that is not also in the hub.
 
 ### 3.2 Where an orchestrator's loop runs
 
-In OpenCode, on a satellite. The commander never runs a model.
+In OpenCode, on a satellite. The construct never runs a model.
 
 - Default host: the home satellite, if it has a checkout of the project; else the first online
   satellite that does. The user can pin a host per PM or captain (Capy's machine picker).
-- A commander with no co-located satellite (`ftll commander` alone) needs one satellite marked
-  **captain host**. `ftll up` is the recommended commander install for this reason.
+- A construct with no co-located satellite (`ftll construct` alone) needs one satellite marked
+  **captain host**. `ftll up` is the recommended construct install for this reason.
 - PM and captain threads run under an OpenCode agent profile named `ftll-captain`, pushed by config:
   read, search, web and FTLL tools allowed; edit and shell denied. They plan and delegate and cannot
   do the work inline (Capy's planner rule, enforced by permissions and not by prompt). The user can
@@ -840,14 +840,14 @@ In OpenCode, on a satellite. The commander never runs a model.
 
 ### 3.3 Project hub (per project), adopted from B3
 
-Turning the hub on for a project creates its PM thread and these stores, all on the commander:
+Turning the hub on for a project creates its PM thread and these stores, all on the construct:
 
 - **Inbox and wake loop.** Things that happen become inbox events (`user_message`,
   `thread_completed`, `thread_failed`, `task_ready`, `task_completed`, `task_failed`, `task_blocked`,
   `lease_expired`, `board_mention`, `board_comment`, `timer_fired`, `artifact_published`,
   `pr_status_changed`, `webhook_received`, `dream_completed`, `cross_project_message`,
   `manual_wake`). Events coalesce for `inbox_coalesce_ms`, then wake the PM with one batch message.
-  The feeders are commander-side folds over the mirror, so a thread finishing on any satellite
+  The feeders are construct-side folds over the mirror, so a thread finishing on any satellite
   wakes the PM.
 - **Circuit breaker.** 50 wakes an hour by default, a tight-loop guard (5 same-source wakes in
   3 minutes → 5-minute cooldown), and a stop after 5 consecutive failed wakes. Human messages never
@@ -857,14 +857,14 @@ Turning the hub on for a project creates its PM thread and these stores, all on 
   Outbox. Model fallback on repeated provider failure, with an Outbox alert.
 - **Context injection.** Before each turn of any thread in a hub project, the satellite sets one
   session instruction entry (`PUT /api/experimental/session/{id}/instructions/entries/ftll-project`)
-  with a block the commander builds, capped near 3,800 characters: goal, a preview of
+  with a block the construct builds, capped near 3,800 characters: goal, a preview of
   `INSTRUCTIONS.md` and `MEMORY.md`, the Board summary, the thread's role and claimed task, sibling
   workers, preferred worker models. Truncated parts name the tool call that reads the rest.
   Non-hub projects skip this entirely. Using instruction entries instead of B3's prompt prefix keeps
   the user's message clean in the transcript.
 - **Memory.** Files under `~/.ftll/commander/projects/<id>/memory/`: `INSTRUCTIONS.md` (laws: signed
   by a human, read-only to dream workers), `MEMORY.md` (a lean index plus open user requests
-  `R-<n>` that only the commander can close), `facts/*.md`, `topics/*.md`, `episodic/*.md`. Every
+  `R-<n>` that only the construct can close), `facts/*.md`, `topics/*.md`, `episodic/*.md`. Every
   write is a revision in SQLite with actor (`user`, `pm`, `captain`, `worker`, `dream`, `system`)
   and an `expected_revision` check; any revision can be reverted. **Habits**: agents propose a
   behavioral rule, it sits on probation, and only a human promotes it into `INSTRUCTIONS.md`.
@@ -883,7 +883,7 @@ Turning the hub on for a project creates its PM thread and these stores, all on 
   range or the document. Bodies are blobs. Agents publish from a satellite by `attachment` (a blob
   put over the uplink) or inline content.
 - **Dreaming.** A background run that consolidates memory. Triggers: manual, idle (`idle_minutes`
-  quiet and at least `min_events` new inputs), and a nightly timer (03:00 by default). The commander
+  quiet and at least `min_events` new inputs), and a nightly timer (03:00 by default). The construct
   starts a **dream worker**: a read-only thread whose only write path is the memory tools, with
   `dream_inputs` (pages of unprocessed episodic notes, tasks and artifacts, tracked by coverage) and
   `dream_finish` (summary, proposed tasks, proposed habits). It may edit `facts/`, `topics/` and
@@ -893,7 +893,7 @@ Turning the hub on for a project creates its PM thread and these stores, all on 
   reverted as a unit. A run that hits its time cap is kept as `partial`. Dream runs refuse
   interactive prompts so they never stall.
 - **Cross-project messages.** A PM can post to another project's PM (`message_project`) with a hop
-  cap of 2, a dedupe key and a per-project opt-out. On one commander this is a local write, so B3's
+  cap of 2, a dedupe key and a per-project opt-out. On one construct this is a local write, so B3's
   peer-link machinery is not needed.
 
 ### 3.4 Captains, adopted from Capy, on B3's machinery
@@ -934,23 +934,23 @@ swarm.launch {
 }
 ```
 
-The commander creates one Board task and one thread per item, places threads across satellites by
+The construct creates one Board task and one thread per item, places threads across satellites by
 free capacity (running runs against a per-machine cap) and by which machines hold a checkout,
 starts at most `max_parallel` at a time, retries per policy, and keeps a rollup (queued, running,
 done, failed, needs you) that the UI shows as one row. When every item settles, the owner gets one
 inbox event with the rollup. `collect: review` starts a reviewer thread per result using the
-project's review model. This replaces T3's client-side load balancing: placement is a commander
+project's review model. This replaces T3's client-side load balancing: placement is a construct
 function, used by every spawn.
 
 ### 3.6 Automations
 
-One scheduler on the commander, merging B3's timers and T3's scheduled tasks.
+One scheduler on the construct, merging B3's timers and T3's scheduled tasks.
 
 - **Schedules**: `once { at }`, `interval { every }`, `fixed_time { time_of_day, weekdays, timezone }`.
-  Timers persist, can be paused and resumed in place, and a timer missed while the commander was
+  Timers persist, can be paused and resumed in place, and a timer missed while the construct was
   down fires once on start (never a burst).
 - **Triggers**: thread finished or failed, task changed state, PR status changed (when the git unit
-  lands), a webhook (`POST` to a per-automation path on the commander's listener, authenticated by a
+  lands), a webhook (`POST` to a per-automation path on the construct's listener, authenticated by a
   per-automation secret; reachable from this machine and nearby networks only, by the no-infrastructure rule), and a
   follow-up timer an agent sets for itself with a cancel-on-event key.
 - **Actions**: wake a PM or captain with a prompt hint, start a new thread from a template (project,
@@ -966,10 +966,10 @@ it and attaches it to its own `opencode serve` (the client-hosted MCP WebSocket,
 `/api/experimental/client-mcp`, which needs no listening port; a loopback HTTP server registered with
 `PUT /api/experimental/mcp/ftll` is the fallback). Machine-local tools are answered by the
 satellite. Hub and orchestration tools are forwarded up the link as `hub.tool_call`, and the
-commander executes them.
+construct executes them.
 
 **Identity is attached by the satellite, never taken from arguments.** The satellite knows which
-session made the call and maps it to a thread, and the commander maps the thread to its role and
+session made the call and maps it to a thread, and the construct maps the thread to its role and
 project. A worker reaches only its own project's hub; a PM or captain reaches its project and crew;
 cross-project calls need the PM role. OpenCode names the calling session in every tool call (see
 "As built" below), so the per-thread capability token once planned as a fallback isn't needed.
@@ -993,7 +993,7 @@ Tools are few, each with an `action` argument (B3's shape, which keeps the tool 
 | `request_secret` | ask an admin to add a named secret to the configuration vault | any thread |
 
 `ftll_thread launch` across machines is what T3's `delegate_task` and peer links do; here it is one
-call into the commander's placement.
+call into the construct's placement.
 
 **As built (unit C7).** Code: `native/crates/ftll-mcp` (schemas, registry, MCP methods, the loopback
 endpoint), `ftll-satellite/src/mcp.rs` (hosting, caller identity, forwarding),
@@ -1005,7 +1005,7 @@ endpoint), `ftll-satellite/src/mcp.rs` (hosting, caller identity, forwarding),
   calling session's id, which OpenCode sets and the model can't (the model writes only
   `arguments`). The satellite maps it to the thread owning that session, or, for a subagent's child
   session, to the thread whose transcript holds that subagent's card; any other session is refused.
-  The capability-token fallback is not needed. The commander then checks that the calling thread is
+  The capability-token fallback is not needed. The construct then checks that the calling thread is
   in the mirror of the satellite whose link carried the call, so a satellite can't speak for
   another machine's threads.
 - **Attaching: start-up config, not the runtime routes.** Measured on 2.4.6: `PUT
@@ -1022,12 +1022,12 @@ endpoint), `ftll-satellite/src/mcp.rs` (hosting, caller identity, forwarding),
   start.
 - **The uplink.** A call goes up as `hub.tool_call` (`Uplink::ToolCall { request, caller, tool,
   arguments }`) and comes back as `Reply::ToolResult`. With no link for 2 s it fails with a retryable
-  error saying the commander is unreachable, and nothing ran. A link that drops after the call went
-  gets it again on the next link (within 30 s) under the same request id; the commander joins a
+  error saying the construct is unreachable, and nothing ran. A link that drops after the call went
+  gets it again on the next link (within 30 s) under the same request id; the construct joins a
   resend to the attempt still running or answers it from `tool_calls`, its receipts, so the tool runs
   once. Tools that change something route their commands under ids derived from the call's
   (`<request>/create`, `<request>/brief`), so the satellites' receipts absorb a rerun after a
-  commander crash too, and a launch's machine is written down before anything is sent.
+  construct crash too, and a launch's machine is written down before anything is sent.
 - **Delivery.** An agent's routed commands (the brief, `send`) go `when_online` with a one-day ttl.
   `launch`'s create needs its machine online: with no thread made there is nothing to send the brief
   to later, so a launch to a named offline machine fails retryably; without a machine, placement
@@ -1036,15 +1036,15 @@ endpoint), `ftll-satellite/src/mcp.rs` (hosting, caller identity, forwarding),
   (`send`) only on threads it launched; it launches only in its own project; a thread it may not
   see gets the same answer as one that doesn't exist. A launch with no model uses the caller's.
 - **`request_secret`** takes a name and a reason. An administrator can decline, enter a value
-  privately, or supply a 1Password reference like `op://vault/item/field` when the commander
-  finds the `op` executable on its PATH. The commander reads
+  privately, or supply a 1Password reference like `op://vault/item/field` when the construct
+  finds the `op` executable on its PATH. The construct reads
   the reference once with `op read`. It saves the encrypted value and the decision together.
   Existing names cannot be overwritten here. The thread gets the outcome only. Loadouts can
   use the new name like any other configuration secret.
-- **`ask_user`** writes `tool.asked` to the commander's log and waits up to ten minutes for
+- **`ask_user`** writes `tool.asked` to the construct's log and waits up to ten minutes for
   `tool.answered`, then returns the question's id to wait again with. Clients list waiting
   questions with `tool.questions` and answer with `tool.answer` or through the decision queue.
-  The satellite includes the calling run in the tool call. The commander uses it for crew
+  The satellite includes the calling run in the tool call. The construct uses it for crew
   status without adding a question card to the satellite transcript.
 - `ftll_thread move` (H9) moves a thread as `thread.move` does and waits up to five minutes for the
   move to end. A unit adds a tool with a spec in `ftll-mcp`
@@ -1058,9 +1058,9 @@ terminal,outside,thread,machines}.rs`, `server/agents.rs`; `native/apps/cli/src/
 [MCP.md](MCP.md).
 
 - **Everything the app does.** Most actions are one protocol command each: the action's other
-  arguments are the command's own fields (`commands::ROWS`). The commander builds the command,
+  arguments are the command's own fields (`commands::ROWS`). The construct builds the command,
   checks it as it checks a client's (`tools::agent::allow`) and routes it under an id derived from
-  the call's. Typed actions read the commander's own state (`queue list`, `swarm list`,
+  the call's. Typed actions read the construct's own state (`queue list`, `swarm list`,
   `automation list`, `machine status`) or a machine's stream once (`git status` from
   `subscribe_live`, `files grep` from `subscribe_grep`), or hold a terminal's lane for a bounded
   time (`terminal open|run|read`). Left out by construction: commands carrying a secret value
@@ -1094,7 +1094,7 @@ terminal,outside,thread,machines}.rs`, `server/agents.rs`; `native/apps/cli/src/
   the link's device, under the request id (namespaced per device) with receipts like any call.
   `ftll mcp serve --agent NAME` is an MCP server on stdio that sends each `tools/call` as
   `tool.call`, resending under the same id on a new link if one drops; `ftll call` and `ftll tools`
-  do the same from the shell. `POST /mcp` on the commander's port (beside webhooks: this machine
+  do the same from the shell. `POST /mcp` on the construct's port (beside webhooks: this machine
   and nearby networks only; a bearer device token, plain HTTP only from loopback) serves
   the same tools. `ftll pair --agent NAME` mints the device (`read` and `operate` unless
   `--scopes`), redeems it at once and keeps its token in the keychain under `~/.ftll/agents/NAME`;
@@ -1104,7 +1104,7 @@ terminal,outside,thread,machines}.rs`, `server/agents.rs`; `native/apps/cli/src/
 
 ### 3.8 The decision queue (FTLL original)
 
-The commander folds four sources into one ordered queue, served on `subscribe_fleet`:
+The construct folds four sources into one ordered queue, served on `subscribe_fleet`:
 
 1. Outbox items at `attention` or `urgent` from any PM or captain,
 2. approval requests from any thread on any machine,
@@ -1142,7 +1142,7 @@ quiet hours and DND apply to notifications, never to the queue itself.
 - **Outbox.** `notify_user` is a `project_hub` action beside H6's timers: one tool, one handler
   (`hub::outbox::HubTool`) routing each call by its `action`; only a swarm's PM may notify. An answer is the PM's `outbox_answered` inbox event (a person's: it wakes at once and is
   never churn).
-- **Attention.** Settings › Notifications (`attention.*`). The commander marks each entry
+- **Attention.** Settings › Notifications (`attention.*`). The construct marks each entry
   `notify` and says when notifications are held: quiet hours hold all but urgent, do-not-disturb
   holds everything. Digest notices are gathered per interval (per minute in `active` mode).
   `queue.seen` after `attention.away_minutes`, or do-not-disturb ending, makes the catch-up brief.
@@ -1162,23 +1162,23 @@ quiet hours and DND apply to notifications, never to the queue itself.
 ### 4.2 CLI
 
 ```
-ftll up                         commander + home satellite in one process (default install)
-ftll commander [--listen lan|ADDR] [--port 7420] [--data-dir D]
+ftll up                         construct + home satellite in one process (default install)
+ftll construct [--listen lan|ADDR] [--port 7420] [--data-dir D]
 ftll satellite [--data-dir D] [--name N] [--no-opencode] [--opencode-bin P]
 ftll satellite --stdio          a satellite speaking the link on stdin/stdout (for SSH)
 
 ftll pair [--role client|satellite] [--ttl 15m] [--scopes ...]   print a pairing link and QR
-ftll join <ftll://link>         pair this machine as a satellite and remember the commander
+ftll join <ftll://link>         pair this machine as a satellite and remember the construct
 ftll machines [add --ssh user@host [--install] | rm ID | status]
 ftll devices [approve ID | revoke ID]
 
 ftll service install [--role up|commander|satellite] | uninstall | status | logs
 ftll doctor                     opencode version, ports, link, cert, config drift
-ftll export <dir> | import <dir>      commander state: log, mirror, memory, artifacts, config
+ftll export <dir> | import <dir>      construct state: log, mirror, memory, artifacts, config
 ftll call TOOL '{json}' | ftll tools  every agent tool from the shell (M1; `ftll mcp serve` for MCP clients)
 ```
 
-- One listener on the commander (port 7420) serves clients, satellites and lanes; `Hello.role`
+- One listener on the construct (port 7420) serves clients, satellites and lanes; `Hello.role`
   decides. A joined satellite listens on nothing.
 - `ftll service install` writes a launchd agent (`~/Library/LaunchAgents/dev.ftll.<role>.plist`) on
   macOS and a systemd **user** unit on Linux (with a hint to `loginctl enable-linger`), both running
@@ -1190,7 +1190,7 @@ ftll call TOOL '{json}' | ftll tools  every agent tool from the shell (M1; `ftll
 
   As built (unit P2, `ftll_commander::ssh`, protocol 46):
 
-  - **The commander does it** (`machine.ssh_add`, admin), so `ftll machines add --ssh`, the
+  - **The construct does it** (`machine.ssh_add`, admin), so `ftll machines add --ssh`, the
     Machines screen's "Add over SSH" sheet and onboarding's "Add another machine" add machines
     the same way, and a machine linked over SSH stays linked after the CLI exits. An add is a
     job, one per target at a time (a second add of the same target joins it); its steps and
@@ -1202,16 +1202,16 @@ ftll call TOOL '{json}' | ftll tools  every agent tool from the shell (M1; `ftll
     arguments; the pairing link for `--install` goes on stdin.
   - **Copy by checksum.** One probe session says the system (`uname`), the host name, the name
     its FTLL already goes by, and the SHA-256 and version of `<data>/bin/ftll`. A different
-    checksum copies the build for that system (this commander's own binary, or
-    `bin/ftll-<os>-<arch>` in the commander's folder) on stdin, checked there and renamed into
+    checksum copies the build for that system (this construct's own binary, or
+    `bin/ftll-<os>-<arch>` in the construct's folder) on stdin, checked there and renamed into
     place. A newer `ftll` there is left alone and the add fails.
   - **Linked over SSH** (the default): `ssh … ftll satellite --stdio --name N`. The satellite
-    registers with the commander on the other end of its stdin and stdout (`--stdio` no longer
-    serves a client); the commander trusts it as the SSH user and only as `N`. The session is
+    registers with the construct on the other end of its stdin and stdout (`--stdio` no longer
+    serves a client); the construct trusts it as the SSH user and only as `N`. The session is
     opened again with backoff (1 s doubling to 60 s) when it drops, and kept in `ssh.json` in
-    the commander's folder once the machine first joined, so a restart links it again.
+    the construct's folder once the machine first joined, so a restart links it again.
     `machine.ssh_remove` (`ftll machines rm N`) stops it. Its route is `ssh`.
-  - **Installed** (`--install`): the commander makes a satellite pairing link, and the session
+  - **Installed** (`--install`): the construct makes a satellite pairing link, and the session
     runs `ftll join` and `ftll service install --role satellite` there (label
     `dev.ftll.satellite`, or `dev.ftll.satellite.<hash>` for a data folder other than `~/.ftll`,
     so it never replaces the machine's main one). The machine dials back as a paired device.
@@ -1221,19 +1221,19 @@ ftll call TOOL '{json}' | ftll tools  every agent tool from the shell (M1; `ftll
     what to do and what `ssh` said.
   - **Agents** can't add or unlink machines: like pairing, it is a person's trust decision
     (`ftll_mcp::coverage`).
-  - An SSH link doesn't need the commander reachable at all, since the commander dials out.
+  - An SSH link doesn't need the construct reachable at all, since the construct dials out.
 - The app's first run: connect to `127.0.0.1:7420`; if nothing answers, start the embedded
-  `ftll up` detached (as it starts `ftlld` today). "Connect to a commander…" takes a pairing link
+  `ftll up` detached (as it starts `ftlld` today). "Connect to a construct…" takes a pairing link
   instead, and the app then runs nothing locally.
 - OpenCode is still found on `PATH` (bundling a pinned build stays in the existing plan, M2).
 
-### 4.3 Toward a hosted commander
+### 4.3 Toward a hosted construct
 
-The hosted product is `ftll commander` run by us for a customer: same binary, same listener, same
+The hosted product is `ftll construct` run by us for a customer: same binary, same listener, same
 protocol. It differs in three places, all outside this design's shape: an account and tenancy layer
 in front of the listener, a real certificate, and blob and SQLite storage we back up. Satellites
-already dial out, so customers' machines join a hosted commander as they join a self-hosted one.
-A hosted commander has no home satellite, which the "captain host" rule in §3.2 already covers.
+already dial out, so customers' machines join a hosted construct as they join a self-hosted one.
+A hosted construct has no home satellite, which the "captain host" rule in §3.2 already covers.
 
 ## 5. Crate layout and migration
 
@@ -1255,22 +1255,22 @@ native/crates/ftll-mcp        the FTLL MCP server and tool schemas              
 native/crates/ftll-backend    unchanged
 native/crates/ftll-opencode   + runtime MCP, instruction entries, config patch, session
                        export/import, agent profiles
-native/crates/ftll-client     one connection to a commander; unchanged API, + fleet and hub
+native/crates/ftll-client     one connection to a construct; unchanged API, + fleet and hub
                        topics and lanes
 native/crates/ftll-ui         + machines/, hub/, captains/, queue/, settings/config
-native/crates/ftll-testkit    dev-only: Fleet (a commander and N satellites), scripted backend (new, from apps/daemon/tests/common)
+native/crates/ftll-testkit    dev-only: Fleet (a construct and N satellites), scripted backend (new, from apps/daemon/tests/common)
 ```
 
 Dependencies still point down: hosts → `ftll-ui` → `ftll-client` → `ftll-link` → `ftll-protocol`;
 `native/apps/cli` → `ftll-commander`, `ftll-satellite` → `ftll-store`, `ftll-link`; `ftll-satellite` →
-`ftll-mcp`, backends. `ftll-commander` never depends on a backend, which is how "the commander never
+`ftll-mcp`, backends. `ftll-commander` never depends on a backend, which is how "the construct never
 runs a model" is enforced by the build. `ftll-ui` never depends on either role.
 
 Migrations stop being one shared array: `ftll-store` tracks a version per subject
 (`schema_versions(subject, version)`), so two units adding tables do not conflict.
 
-AGENTS.md rule changes: "ask `ftlld`" becomes "ask the commander through the protocol"; add "the
-commander never depends on a backend crate" and "a hub or captain tool resolves its caller from the
+AGENTS.md rule changes: "ask `ftlld`" becomes "ask the construct through the protocol"; add "the
+construct never depends on a backend crate" and "a hub or captain tool resolves its caller from the
 link, never from arguments".
 
 ### 5.2 Keeping the four in-flight units mergeable
@@ -1285,60 +1285,60 @@ What they touch: transcript, approvals and sidebar touch `ftll-protocol`, `ftll-
 2. **Then unit C1 does the move**, as `git mv` with no edits in the same commit:
    `apps/daemon/src` → `native/crates/ftll-satellite/src`, `apps/daemon/tests` → `native/crates/ftll-satellite/tests`.
    Renames are tracked, so a late fix on an old branch still rebases.
-3. **Nothing the UI depends on changes meaning.** The commander speaks the machine protocol upward
+3. **Nothing the UI depends on changes meaning.** The construct speaks the machine protocol upward
    and routes it, new fields are defaulted, so `ftll-client::Store`, every scene and every headless
-   UI test pass unchanged against a commander. The acceptance test for C4 is exactly that: the
+   UI test pass unchanged against a construct. The acceptance test for C4 is exactly that: the
    existing UI test suite and `e2e-first-session` green through `ftll up`.
-4. Commander work before C1 lands may only add new files (`ftll-link`, new protocol modules).
+4. Construct work before C1 lands may only add new files (`ftll-link`, new protocol modules).
 5. If one of the four slips, it rebases over the move; the rename-only commit makes that mechanical.
    Do not hold C1 for more than one straggler.
 
 Thread organization commands from the sidebar unit (rename, archive, pin and so on) stay where they
-were implemented, on the owning satellite, routed by the commander with `when_online` delivery. They
-are not moved to the commander.
+were implemented, on the owning satellite, routed by the construct with `when_online` delivery. They
+are not moved to the construct.
 
 ## 6. Feature inventory for docs/PARITY.md
 
-Append under a new heading "Commander, project hub and captains". Same columns as the existing table.
+Append under a new heading "Construct, project hub and captains". Same columns as the existing table.
 Source shorthand: `H/` `apps/server/src/projectHub/`, `HM/` `apps/server/src/mcp/toolkits/projectHub/`,
 `HW/` `apps/web/src/components/projectHub/`, `HC` `packages/contracts/src/projectHub.ts`,
 `HS/` `scripts/projectHub/`, `HU/` `docs/user/` (all in the B3 repo); `Capy:` is
 `docs.capy.ai/captains`; `FTLL` is this document.
 
-Existing rows to edit: "Peer links: server-to-server delegation" → `out`, superseded by the commander
+Existing rows to edit: "Peer links: server-to-server delegation" → `out`, superseded by the construct
 (`ftll_thread` across machines). "Load balancing new threads across machines" → covered by
 "Placement" below. "Desktop-managed SSH", "LAN pairing", "Pairing auth" → keep,
 evidence will point at units C3 and P2. "Scheduled tasks" → covered by "Automations" below.
 
 | Area | Feature | Priority | Status | FTLL evidence | Source |
 | --- | --- | --- | --- | --- | --- |
-| Commander | Commander and satellite roles in one `ftll` binary; `ftll up` runs both | CORE | todo |  | FTLL §1 |
-| Commander | Machine registry with live status, load and config drift | CORE | todo |  | FTLL §2.3 |
-| Commander | Satellites dial out; link over memory, TCP+TLS, SSH stdio | CORE | todo |  | FTLL §2.1 |
-| Commander | Pairing links and QR, device tokens, scopes, approval, revocation | CORE | todo |  | FTLL §2.2; T3 `docs/internals/04_environment-auth.md` |
-| Commander | Mirror of every satellite's thread log; threads readable while a machine is offline | CORE | todo |  | FTLL §1.3 |
-| Commander | Routed commands with `now` / `when_online` delivery and a per-machine outbox | CORE | todo |  | FTLL §2.3 |
-| Commander | Logical projects with checkouts on several machines | CORE | todo |  | FTLL §1.2 |
-| Commander | Placement: pick a machine for a new thread by capacity and checkout | IMP | todo |  | FTLL §3.5; T3 `packages/client-runtime/src/load-balancing.ts` |
-| Commander | Lanes: relayed terminal, blob and tail streams with backpressure | CORE | todo |  | FTLL §2.5 |
-| Commander | Thread transfer between satellites (git bundle, session export, handoff brief) | IMP | todo |  | FTLL §2.4; T3 `WC/chat/ThreadHandoffDialog.tsx` |
-| Commander | Central MCP config pushed to every satellite's OpenCode | CORE | todo |  | FTLL §2.6 |
-| Commander | Central skills pushed to satellites | CORE | todo |  | FTLL §2.6 |
-| Commander | Secret store with `secret://` references, resolved at push | IMP | todo |  | FTLL §2.6; T3 `U/secrets.md` |
-| Commander | Agent profiles (`ftll-captain` read-only planner) pushed as OpenCode agents | IMP | todo |  | FTLL §3.2 |
-| Commander | Decision queue: Outbox, approvals, questions and alerts from every machine | CORE | todo |  | FTLL §3.8 |
-| Commander | `ftll service install` (launchd, systemd user unit) | IMP | todo |  | B3 `docs/operations/06_devbox-project-hub.md`; T3 `S/cli/service.ts` |
-| Commander | `ftll machines add --ssh` (push binary, join, install service) | IMP | todo |  | T3 `D/ssh`, `packages/ssh` |
-| Commander | `ftll doctor` | NICE | todo |  | T3 `S/cli/doctor.ts` |
-| Commander | Export and import of commander state; move a commander without two running | IMP | todo |  | `H/ProjectHubTransferService.ts`, B3 `docs/operations/06_devbox-project-hub.md` |
-| Commander | Tailscale `whois` auto-approval of tailnet peers | — | out | user: no Tailscale dependency; iroh instead (T1) | FTLL §2.2 |
-| Commander | Direct app-to-satellite lanes | NICE | todo | protocol leaves `route` for it | FTLL §1.5 |
-| Commander | Hosted commander (accounts, tenancy) | — | out | out: self-hosted first; §4.3 keeps it possible | FTLL §4.3 |
-| Commander | Several commanders federated | — | out | out: one commander per fleet | `HU/project-hub-federation.md` |
+| Construct | Construct and satellite roles in one `ftll` binary; `ftll up` runs both | CORE | todo |  | FTLL §1 |
+| Construct | Machine registry with live status, load and config drift | CORE | todo |  | FTLL §2.3 |
+| Construct | Satellites dial out; link over memory, TCP+TLS, SSH stdio | CORE | todo |  | FTLL §2.1 |
+| Construct | Pairing links and QR, device tokens, scopes, approval, revocation | CORE | todo |  | FTLL §2.2; T3 `docs/internals/04_environment-auth.md` |
+| Construct | Mirror of every satellite's thread log; threads readable while a machine is offline | CORE | todo |  | FTLL §1.3 |
+| Construct | Routed commands with `now` / `when_online` delivery and a per-machine outbox | CORE | todo |  | FTLL §2.3 |
+| Construct | Logical projects with checkouts on several machines | CORE | todo |  | FTLL §1.2 |
+| Construct | Placement: pick a machine for a new thread by capacity and checkout | IMP | todo |  | FTLL §3.5; T3 `packages/client-runtime/src/load-balancing.ts` |
+| Construct | Lanes: relayed terminal, blob and tail streams with backpressure | CORE | todo |  | FTLL §2.5 |
+| Construct | Thread transfer between satellites (git bundle, session export, handoff brief) | IMP | todo |  | FTLL §2.4; T3 `WC/chat/ThreadHandoffDialog.tsx` |
+| Construct | Central MCP config pushed to every satellite's OpenCode | CORE | todo |  | FTLL §2.6 |
+| Construct | Central skills pushed to satellites | CORE | todo |  | FTLL §2.6 |
+| Construct | Secret store with `secret://` references, resolved at push | IMP | todo |  | FTLL §2.6; T3 `U/secrets.md` |
+| Construct | Agent profiles (`ftll-captain` read-only planner) pushed as OpenCode agents | IMP | todo |  | FTLL §3.2 |
+| Construct | Decision queue: Outbox, approvals, questions and alerts from every machine | CORE | todo |  | FTLL §3.8 |
+| Construct | `ftll service install` (launchd, systemd user unit) | IMP | todo |  | B3 `docs/operations/06_devbox-project-hub.md`; T3 `S/cli/service.ts` |
+| Construct | `ftll machines add --ssh` (push binary, join, install service) | IMP | todo |  | T3 `D/ssh`, `packages/ssh` |
+| Construct | `ftll doctor` | NICE | todo |  | T3 `S/cli/doctor.ts` |
+| Construct | Export and import of construct state; move a construct without two running | IMP | todo |  | `H/ProjectHubTransferService.ts`, B3 `docs/operations/06_devbox-project-hub.md` |
+| Construct | Tailscale `whois` auto-approval of tailnet peers | — | out | user: no Tailscale dependency; iroh instead (T1) | FTLL §2.2 |
+| Construct | Direct app-to-satellite lanes | NICE | todo | protocol leaves `route` for it | FTLL §1.5 |
+| Construct | Hosted construct (accounts, tenancy) | — | out | out: self-hosted first; §4.3 keeps it possible | FTLL §4.3 |
+| Construct | Several constructs federated | — | out | out: one construct per fleet | `HU/project-hub-federation.md` |
 | MCP tools | `ftll` MCP server on every session, caller identity from the link | CORE | todo |  | FTLL §3.7; `HM/handlers.ts` (`resolveCallerProject`) |
 | MCP tools | `ftll_thread`: launch, list, read, send, steer, interrupt, wait across machines | CORE | todo |  | T3 `S/mcp/OrchestratorMcpService.ts`; FTLL §3.7 |
 | MCP tools | `ask_user` | CORE | todo |  | T3 `user_input_request` |
-| MCP tools | Outside agents: the commander's `/mcp` for the user's other agents, nearby networks only | NICE | todo |  | T3 `S/mcp/McpHttpServer.ts`; B3 changelog `.14` "Cloud MCP Hub setup" |
+| MCP tools | Outside agents: the construct's `/mcp` for the user's other agents, nearby networks only | NICE | todo |  | T3 `S/mcp/McpHttpServer.ts`; B3 changelog `.14` "Cloud MCP Hub setup" |
 | Project hub | Enable, open and cleanly turn off a hub per project; entry points in sidebar, palette, settings | CORE | todo |  | `H/ProjectHubService.ts`, `HW/ProjectHubPage.tsx`; changelog `.21`, `.14` |
 | Project hub | Project manager thread with model picker | CORE | todo |  | `H/ProjectHubRuntime.ts`; changelog `.14` |
 | Project hub | Event inbox, coalescing and the wake loop | CORE | todo |  | `H/ProjectInboxService.ts`, `H/ProjectHubEventFeeders.ts` |
@@ -1356,12 +1356,12 @@ evidence will point at units C3 and P2. "Scheduled tasks" → covered by "Automa
 | Project hub | Several projects on one repository | NICE | todo |  | changelog `.14` |
 | Project hub | Bootstrap a hub in one call (goal, instructions, memory, artifacts, tasks), idempotent | IMP | todo |  | `HM/tools.ts` `bootstrap_project`; `HU/project-hub-federation.md` |
 | Project hub | Self-project bootstrap from a thread | NICE | todo |  | changelog `.21` |
-| Project hub | Cross-project PM messages with hop cap, dedupe and opt-out; `list_hubs` | IMP | todo | local on one commander | `HU/project-hub-federation.md`, `H/projectHubPeers.ts` |
+| Project hub | Cross-project PM messages with hop cap, dedupe and opt-out; `list_hubs` | IMP | todo | local on one construct | `HU/project-hub-federation.md`, `H/projectHubPeers.ts` |
 | Project hub | Usage tagged by role (PM, dream, worker, delegate) | NICE | todo |  | changelog `.23` |
 | Memory | Memory files with revisions, actors, `expected_revision`, revert | CORE | todo |  | `H/ProjectMemoryService.ts` |
 | Memory | Facts vs laws: `INSTRUCTIONS.md` human-signed, `facts/`, `topics/`, `episodic/` | CORE | todo |  | `H/ProjectMemoryService.ts`; changelog `.16` |
 | Memory | Provisional habits: propose, probation, keep, dismiss, promote, prune stale | IMP | todo |  | `HC` `ProjectProvisionalHabit`; changelog `.16` |
-| Memory | Open user requests `R-n` that only the commander closes or reopens | IMP | todo |  | `H/ProjectMemoryRequests.ts` |
+| Memory | Open user requests `R-n` that only the construct closes or reopens | IMP | todo |  | `H/ProjectMemoryRequests.ts` |
 | Memory | Memory search and paged reads | CORE | todo |  | `HM/tools.ts` `project_memory` |
 | Memory | Memory tab: rendered Markdown, history, revert | CORE | todo |  | `HW/ProjectHubMemoryTab.tsx` |
 | Memory | Disk safety: path, symlink and size limits on memory files | IMP | todo |  | `H/ProjectMemoryDiskSafety.test.ts` |
@@ -1386,16 +1386,16 @@ evidence will point at units C3 and P2. "Scheduled tasks" → covered by "Automa
 | Outbox | Catch-up brief on return | IMP | todo |  | `HC` `ProjectHubCatchUpBrief` |
 | Outbox | Desktop notifications and dock badge for attention and urgent | CORE | todo |  | changelog `.9` |
 | Outbox | Push-button answers from mobile push | — | out | out: no mobile app and no push relay. Equivalent: desktop notification actions; optional user-supplied webhook (ntfy and the like), NICE | `H/CoordinatorAwarenessPublisher.ts`; changelog `.13` |
-| Outbox | Live PM activity across linked devices over the relay | — | out | out: hosted relay. Covered by the commander's shell stream to every paired device | changelog `.11` |
+| Outbox | Live PM activity across linked devices over the relay | — | out | out: hosted relay. Covered by the construct's shell stream to every paired device | changelog `.11` |
 | Artifacts | Versioned artifacts: publish, history, pin, archive, restore, tags | CORE | todo |  | `H/ProjectArtifactService.ts` |
 | Artifacts | Kinds: markdown, json, image, code_ref, file_ref rendered natively | CORE | todo |  | `HC` `ProjectArtifactKind` |
 | Artifacts | Publish from an agent by upload or inline | CORE | todo |  | `HM/tools.ts` `project_artifact` |
 | Artifacts | Comments anchored to a text range or the document; reply, resolve | IMP | todo |  | `HW/ArtifactMarkdownAnnotator.tsx`, `HW/ArtifactCommentRail.tsx` |
 | Artifacts | Artifacts tab with expanded review view | CORE | todo |  | `HW/ProjectHubArtifactsTab.tsx`; changelog `.20` |
-| Artifacts | HTML artifacts: open in the system browser from a signed commander URL | IMP | todo | no inline render: no webviews | `H/ProjectArtifactBrowserPreview.ts`; changelog `.20` |
+| Artifacts | HTML artifacts: open in the system browser from a signed construct URL | IMP | todo | no inline render: no webviews | `H/ProjectArtifactBrowserPreview.ts`; changelog `.20` |
 | Artifacts | Interactive HTML "Artifact Studio" inline, with live data | — | out | out: needs a webview. HTML opens in the browser instead | `HW/ArtifactStudioFrame.tsx` |
 | Artifacts | Public and email-invited share links on hosted pages | — | out | out: hosted (`app.b3hub.dev`, `sandbox.b3tunnels.dev`). Equivalent below | `H/ProjectArtifactShareService.ts`, `HU/shareable-artifacts.md` |
-| Artifacts | LAN share link served by the commander, read-only, revocable, secret scan before sharing | NICE | todo | the self-hosted equivalent | FTLL; `HU/shareable-artifacts.md` |
+| Artifacts | LAN share link served by the construct, read-only, revocable, secret scan before sharing | NICE | todo | the self-hosted equivalent | FTLL; `HU/shareable-artifacts.md` |
 | Artifacts | External comments synced from shared pages | — | out | out: depends on hosted shares | `H/ProjectArtifactShareSyncService.ts` |
 | Automations | Timers: once, interval, fixed time with weekdays and timezone | CORE | todo |  | `H/ProjectTimerService.ts`, `HC` `ProjectHubTimerSchedule` |
 | Automations | Follow-up timers set by agents, cancel-on-event | IMP | todo |  | `HM/tools.ts` `schedule_timer` |
@@ -1422,8 +1422,8 @@ evidence will point at units C3 and P2. "Scheduled tasks" → covered by "Automa
 | Swarms | Rollup row and view; one inbox event when the batch settles | CORE | todo |  | FTLL §3.5 |
 | Swarms | `collect: review` starts a reviewer per result | NICE | todo |  | FTLL §3.5 |
 | Integrations | Slack bridge over B3's relay with one-click OAuth | — | out | out: hosted relay | `H/slack/SlackRelayTransport.test.ts`; changelog `.31` |
-| Integrations | Slack bridge over Socket Mode with the user's own Slack app: mention a PM, bound threads, Outbox buttons, home alerts | NICE | todo | self-hostable: the commander dials Slack outbound; no FTLL infrastructure | `H/slack/*`, `HU/project-hub-slack.md` |
-| Integrations | B3 Connect relay and tunnels | — | out | out: hosted. iroh with the commander's own relay, SSH instead | changelog `.28` |
+| Integrations | Slack bridge over Socket Mode with the user's own Slack app: mention a PM, bound threads, Outbox buttons, home alerts | NICE | todo | self-hostable: the construct dials Slack outbound; no FTLL infrastructure | `H/slack/*`, `HU/project-hub-slack.md` |
+| Integrations | B3 Connect relay and tunnels | — | out | out: hosted. iroh with the construct's own relay, SSH instead | changelog `.28` |
 | Integrations | Hosted web app | — | out | out: native only | changelog `.13` |
 | Integrations | Product analytics and automatic agent feedback | — | out | out: no telemetry service | changelog `.16`, `.21` |
 | Fork upkeep | Upstream scout, merge train, brand overlay, workflow lockdown, i18n merge, TestFlight and devbox release scripts | — | out | out: B3's own fork maintenance, not product | `HS/*` |
@@ -1437,7 +1437,7 @@ Every unit also runs `cargo fmt --all`, `cargo lint`, `cargo test --workspace`.
 
 ### 7.1 How everything is verified end to end on one Mac
 
-- **`ftll-testkit::Fleet`** (built in C1, grown in C2 and C4): starts a commander and N satellites,
+- **`ftll-testkit::Fleet`** (built in C1, grown in C2 and C4): starts a construct and N satellites,
   either in one process over memory links (fast, for most tests) or as **separate `ftll` child
   processes with separate `--data-dir`s, `--name`s and port 0** (for anything about links, restarts
   and pairing). It exposes `fleet.client()`, `fleet.satellite(i).kill()`, `.restart()`,
@@ -1490,7 +1490,7 @@ Evidence: child-process Fleet test: join with a code succeeds; reused, expired a
 codes fail; a `read` client is refused `message.send`; revoking a satellite closes its link within
 1 s and its next connect is refused; a packet capture of the LAN link shows no plaintext token.
 
-**C4: Commander core.** Depends: C2. Two units, in order.
+**C4: Construct core.** Depends: C2. Two units, in order.
 *C4a: registry and mirror.* `native/crates/ftll-commander` with its own log; machine registry and status;
 `subscribe_log` on the satellite; the mirror and its projections; serving `subscribe_thread` from
 the mirror with `ThreadSnapshot.log`; re-emitting shell events. Adds the wrapping `Command`/`Event`
@@ -1498,22 +1498,22 @@ variants per subject.
 *C4b: routing and placement.* Logical projects and checkouts; `thread.create` with a machine or
 placement; routing of every machine command; `delivery: now | when_online` and the per-machine
 outbox; `ErrorCode::Unreachable`; real `ftll up` (both roles over a memory link) and
-`ftll commander`.
+`ftll construct`.
 Owns: `native/crates/ftll-commander/src/{registry,mirror,router,placement,directory}.rs`,
 `ftll-protocol/src/placement.rs`, `ftll-satellite/src/uplink.rs`.
-Evidence: (a) Fleet of one commander and two satellites: a thread created on satellite 2 through the
-commander streams to the client; kill satellite 2 mid-run and restart it: the mirror ends
+Evidence: (a) Fleet of one construct and two satellites: a thread created on satellite 2 through the
+construct streams to the client; kill satellite 2 mid-run and restart it: the mirror ends
 event-for-event equal to the satellite's log, the client saw no duplicate and no gap. (b) With
 satellite 2 down, the thread is still readable, a `now` send fails `Unreachable`, a `when_online`
 send is delivered exactly once after restart. (c) The whole existing `ftll-ui` test suite and
-`e2e-first-session` pass through a commander unchanged. (d) `scripts/e2e/two-satellites.sh` with
-big-pickle on both. (e) Added delta latency through the commander measured and under 2 ms on
+`e2e-first-session` pass through a construct unchanged. (d) `scripts/e2e/two-satellites.sh` with
+big-pickle on both. (e) Added delta latency through the construct measured and under 2 ms on
 loopback.
 
 **C5: Fleet UI.** Depends: C3, C4b.
 Scope: Machines screen (status, load, drift, pair with QR, approve, revoke, rename), machine picker
 on a new thread, machine badge and offline state on threads, "send when it's back" and "move"
-prompts, "Connect to a commander…" on first run.
+prompts, "Connect to a construct…" on first run.
 Owns: `ftll-ui/src/machines/`, `ftll-client` fleet topic.
 Evidence: Runtime tests for each action; snaps for online, offline, pending-approval and drift;
 `--realtime --script` against a child-process Fleet: pair a third satellite from the UI by pasting
@@ -1526,16 +1526,16 @@ As built (C5):
   resubscribe starts with the current one. It wakes on a link coming or going, a heartbeat, a
   device or name changing, and every 3 s for what moves silently (routes, drift). Devices ride it
   only for an `admin` client.
-- **Load history and backend health** live in the commander's memory (`fleet.rs`): the most runs
+- **Load history and backend health** live in the construct's memory (`fleet.rs`): the most runs
   going in each 150 s step of the last hour, and the backend's version and whether it answered,
   which the satellite sends with each heartbeat (`machine.backend`, `Backend::version`). A
-  commander that restarts starts its meters over.
-- **Rename** is `machine.rename` (scope `admin`), a `machine.renamed` event in the commander's
+  construct that restarts starts its meters over.
+- **Rename** is `machine.rename` (scope `admin`), a `machine.renamed` event in the construct's
   log; the machine keeps its id and the name it links under.
 - **The new-thread picker** asks only when a project has checkouts on more than one machine.
 - **Offline threads**: while the fleet shows a thread's machine offline, the app sends with
   `when_online` from the start instead of failing first; Move is drawn disabled until H9.
-- **Connect to a commander** pairs as a `client` from a link with a code (TLS pinned to the
+- **Connect to a construct** pairs as a `client` from a link with a code (TLS pinned to the
   fingerprint, or iroh by key with a fresh key of the app's own), keeps the token in the keychain
   and the record in `~/.ftll/client/commander.json`. A link with no code is refused with how to get
   one: asking to be approved stays `ftll join`'s.
@@ -1543,9 +1543,9 @@ As built (C5):
   child-process fleet on the scripted backend.
 
 **C6: Config push.** Depends: C4b. Parallel with C5, C7, H1.
-Scope: MCP servers, skills, agent profiles and secrets on the commander; bundles with `rev`;
+Scope: MCP servers, skills, agent profiles and secrets on the construct; bundles with `rev`;
 `config.apply`/`config.applied`; the satellite applies to OpenCode (runtime MCP, config patch,
-FTLL-owned config dir); the commander's content-addressed blob store (skills travel as blobs);
+FTLL-owned config dir); the construct's content-addressed blob store (skills travel as blobs);
 drift; settings UI for MCP servers, skills and secrets.
 Owns: `ftll-commander/src/config/`, `ftll-commander/src/blobs.rs`, `ftll-satellite/src/config.rs`, `ftll-opencode/src/config.rs`,
 `ftll-protocol/src/config.rs`, `ftll-ui/src/settings/config/`.
@@ -1595,15 +1595,15 @@ As built (H1):
 - **Names.** The user's word is swarm: a hub-enabled project is one row in the sidebar's Swarms
   section (no separate Hubs section), and the copy never says hub, PM or captain. Code keeps
   COMMANDER's names.
-- **State.** The commander's own subject `hub` (`ftll-commander/src/hub/mod.rs`): `hubs`,
+- **State.** The construct's own subject `hub` (`ftll-commander/src/hub/mod.rs`): `hubs`,
   `hub_sessions` (every PM thread a hub had), `hub_inbox`, `hub_wakes`, `hub_feeds`. Decisions
   (`hub.enabled`, `hub.disabled`, `hub.configured`, `hub.pm_started`, `hub.tripped`, `hub.reset`)
-  also go in the commander's log. Clients follow every hub with `subscribe_hub`, sent whole on
+  also go in the construct's log. Clients follow every hub with `subscribe_hub`, sent whole on
   each change as the fleet is.
 - **Feeders.** Folds over the mirrors, run under the core's lock after each mirrored batch and for
   every mirror at the start of each plan; a cursor per mirror and a unique origin per event
   (`<log>:<seq>`) make a crash between the mirror's commit and the feed a gap the next feed fills,
-  never a loss or a repeat. Events are timed by the commander's clock. A worker is a thread one of
+  never a loss or a repeat. Events are timed by the construct's clock. A worker is a thread one of
   the hub's PM threads launched with `ftll_thread` (`tool_children`); its turn ending is
   `thread_completed` or `thread_failed`. `hub.wake` adds `manual_wake`.
 - **Wake loop** (`hub/wake.rs`, driven by `hub::run`): nothing goes to a PM while it works; events
@@ -1630,7 +1630,7 @@ As built (H1):
 - **Context injection.** Before every prompt the satellite asks `hub.context` on its uplink (2 s at
   most; without an answer the session keeps what it has) and calls `Backend::set_context`
   (`Capabilities::session_context`), which OpenCode implements as the `ftll-project` instruction
-  entry plus the planner rules, writing only what changed. The commander answers only for a thread
+  entry plus the planner rules, writing only what changed. The construct answers only for a thread
   of the machine whose link asks. Memory and the Board join the block in H2 and H3.
 - **Evidence.** `ftll-commander` `tests/it/hub_simulation.rs` (the named tests, and seeded fault
   runs: restarts mid-wake, mirror gaps, lost replies), `tests/it/tools/hub.rs` (two satellites over
@@ -1718,16 +1718,16 @@ question by clicking its recommended option and see the PM's inbox event.
 
 **H5: Artifacts.** Depends: H1, C7, C6 (blob store), C2 (blob lanes).
 Scope: versioned artifacts on the blob store, kinds, pin, archive, restore, comments with anchors;
-native renderers; "open HTML in browser" from a signed, expiring commander URL; `project_artifact`;
+native renderers; "open HTML in browser" from a signed, expiring construct URL; `project_artifact`;
 Artifacts tab.
 Owns: `ftll-commander/src/hub/artifact.rs`,
 `ftll-protocol/src/hub/artifact.rs`, `ftll-ui/src/hub/artifacts/`.
-Evidence: an agent on satellite 2 publishes a 5 MB image by upload and the app on the commander
+Evidence: an agent on satellite 2 publishes a 5 MB image by upload and the app on the construct
 renders it; publishing the same slug makes version 2 and version 1 stays readable; a comment
 anchored to a text range survives a new version when the text is still there; an expired preview
 URL returns 403. Snaps per kind.
 - **As built.** SQLite holds artifacts, versions and comments (subject `artifact`); bodies are
-  blobs in the commander's store, put there before the row (an orphaned blob, never a row naming a
+  blobs in the construct's store, put there before the row (an orphaned blob, never a row naming a
   missing one). Changes run under the core's lock with a receipt per request id; publishing the
   newest version's body, kind and title again makes no version. `project_artifact` publishes
   `content` inline (56 KB) or `path`: the satellite reads it inside the caller's checkout through
@@ -1739,7 +1739,7 @@ URL returns 403. Snaps per kind.
   comments are inbox events (`artifact_published`, `artifact_comment`) for the lead thread. HTML
   reuses V1: the sanitizer (so 60 KB at most), the Blitz preview (`artifact.preview`, cached by
   content), and the browser page under its CSP at `/artifact/...`, a link HMAC-signed with a key
-  made per commander process, 10 minutes, 403 when forged or expired. Outside agents review through
+  made per construct process, 10 minutes, 403 when forged or expired. Outside agents review through
   the `artifact` tool's one-command actions. Evidence: `ftll-commander` `tests/it/tools/artifact.rs`;
   `ftll-ui` `hub::artifacts::tests`; scenes `hub-artifacts*`; `scripts/e2e/artifact.sh` (a real
   agent on the gateway publishes version 1 inline and version 2 by upload).
@@ -1749,7 +1749,7 @@ Scope: the scheduler, schedules, triggers, actions, pause and resume, missed-fir
 endpoint; `schedule_timer` and friends in `project_hub`; Automation tab with the schedule editor.
 Owns: `ftll-commander/src/scheduler/`, `ftll-protocol/src/automation.rs`, `ftll-ui/src/hub/automation.rs`.
 Evidence: with an injected clock: a fixed-time timer in another timezone fires at the right instant
-across a DST change; a timer missed during a commander restart fires once; a webhook with the wrong
+across a DST change; a timer missed during a construct restart fires once; a webhook with the wrong
 secret is refused; a "thread finished" trigger starts a templated thread on the chosen satellite.
 `scripts/e2e/automation.sh`: an interval automation starts a big-pickle thread that replies `pong`.
 
@@ -1758,10 +1758,10 @@ secret is refused; a "thread finished" trigger starts a templated thread on the 
 `tool.rs` agents' timers), `ftll-mcp/src/tools/timers.rs` and `project_hub`,
 `ftll-ui/src/hub/automation/`. Tables in their own subject, `scheduler`.
 
-- **One clock.** The scheduler plans on `Core::now`, the commander's clock (a simulation's when it
+- **One clock.** The scheduler plans on `Core::now`, the construct's clock (a simulation's when it
   sets one). Fixed times are civil times in their zone: a time a clock change skips fires after the
   gap, one it repeats fires once (jiff's `compatible`). The editor's words and next three fires
-  come from the commander (`automation.preview`), so the app never needs a tz database.
+  come from the construct (`automation.preview`), so the app never needs a tz database.
 - **Fires are durable jobs.** A due slot, a matching event, a webhook delivery or a run by hand is
   claimed in one transaction under an idempotency key (`<id>/at/<slot>`, `<id>/on/<log>:<seq>`,
   `<id>/hook/<delivery>`, `<id>/run/<request>`), with the action as it stood. Its steps go under
@@ -1770,13 +1770,13 @@ secret is refused; a "thread finished" trigger starts a templated thread on the 
   never given up on (an unsent one gives up after a day). A restart sends the same ids again and
   the satellites' receipts make each thread start once.
 - **Missed slots collapse.** The fire takes the slot that was due and the next time is the first
-  after now: a commander down for three days fires a daily schedule once, saying it was missed.
+  after now: a construct down for three days fires a daily schedule once, saying it was missed.
   Resume is in place: what passed while paused doesn't fire.
 - **Event triggers** are a fold over the mirrors with a cursor per mirror (`automation_feeds`),
   like the hub's inbox; a mirror re-mirrored starts at its end. A thread an automation started
   never fires it again, a swarm's orchestrator ending its turn is never a trigger, and an
   automation that fires 30 times on events in an hour is paused.
-- **Webhooks** share the commander's port: a link opens with `FTLL-LINK/1`, so a first byte that
+- **Webhooks** share the construct's port: a link opens with `FTLL-LINK/1`, so a first byte that
   is any other capital is HTTP. Loopback, private, link-local, shared (100.64/10) and ULA peers
   only; iroh links never reach it. The secret is 32 random bytes, sealed under the loadouts' key
   as `automation:<id>`, shown once (again on a resent create), compared in constant time, never
@@ -1827,7 +1827,7 @@ with brief "Reply with exactly: pong" and then report; the crew thread says `pon
   brings it back. A project swarm's own threads can't join; a thread is in at most one crew.
 - **Inbox.** A fold over the mirrors with its own cursor, beside the hub's: a crew turn ending is
   `thread_completed` or `thread_failed`, a crew thread starting to wait on the user is the new
-  `thread_waiting`. Commander questions such as `ftll_ask_user` add the same event in the
+  `thread_waiting`. Construct questions such as `ftll_ask_user` add the same event in the
   transaction that saves the question. The captain gets the thread and machine without the
   question text. A crew member shows as waiting until the user answers or the run ends.
   An unanswered question stays in the user's Inbox. A later run has to ask to wait for it
@@ -1905,7 +1905,7 @@ Owns: `ftll-commander/src/transfer.rs`, `ftll-satellite/src/transfer.rs`,
 `ftll-opencode/src/session_transfer.rs`.
 Evidence: a thread with one unpushed commit and one uncommitted edit moves from satellite 1 to 2:
 same `ThreadId`, full transcript, commit and edit present in the new worktree, source worktree
-gone; killing the commander between export and import and restarting completes the move once;
+gone; killing the construct between export and import and restarting completes the move once;
 `scripts/e2e/move.sh`: after the move a big-pickle follow-up on satellite 2 answers a question
 whose answer is only in the earlier conversation.
 
@@ -1936,7 +1936,7 @@ commands, the driver; `plan.rs` the plan and records; `tool.rs` `ftll_swarm`'s t
 - **The plan** (`swarm::plan`, run on the hub's signal by its own driver) is a function of the core
   and a clock, under the core's lock: queued items take the room under `max_parallel`, placed on
   the least busy online machine holding a checkout (the most of its own runs going there and this
-  commander's batch items at work there; a named swarm's "runs on" or the batch's machines hold it
+  construct's batch items at work there; a named swarm's "runs on" or the batch's machines hold it
   to a set). The machine is written down before the create; the steps go under
   `swarm/<batch>/<item>/<try>/create` and `…/brief`, so a restart resends the same ids and the
   satellites' receipts make each land once. A working item is read from its thread's mirror: its
@@ -1974,21 +1974,21 @@ Evidence: against `ssh localhost` with a second data dir: the machine appears on
 thread, and with `--install` survives the SSH session ending.
 
 **P3: Export, import, backup.** Depends: H5. Parallel with H10.
-Scope: `ftll export` and `ftll import` of commander state with checksums, a moved-to marker so two
-commanders never run the same fleet, nightly SQLite online backup.
+Scope: `ftll export` and `ftll import` of construct state with checksums, a moved-to marker so two
+constructs never run the same fleet, nightly SQLite online backup.
 Owns: `native/apps/cli/src/transfer.rs`, `ftll-commander/src/backup.rs`.
 Evidence: export from one data dir, import into another, start it: projects, memory revisions,
-artifacts and Board are equal; the source refuses to start as a commander without an override;
+artifacts and Board are equal; the source refuses to start as a construct without an override;
 a corrupted bundle is refused by checksum.
 As built: `ftll-commander/src/backup.rs` (`snapshot`, `bundle`), `native/apps/cli/src/transfer.rs`,
 `ftll-ui/src/settings/backups.rs`, protocol `backup.*` (48). The bundle carries the databases,
-blobs and reach choice, and sealed under a passphrase the secrets key and the commander's identity
+blobs and reach choice, and sealed under a passphrase the secrets key and the construct's identity
 (certificate, iroh key), so paired machines keep trusting it and iroh links find it at its new
 address; TCP-linked machines need its new address. It leaves out the local token (made again),
 Executor's own install (`executor/`) and memory's and Drives' files on disk (written again from
 the database).
 Backups live in `<data>/backups/<name>/` with blobs hard-linked; `backups.nightly` and
-`backups.keep` (7) are commander settings.
+`backups.keep` (7) are construct settings.
 
 **H11: Hub finish.** Depends: H2–H7.
 Scope: Threads tab with the five groups, PM view filter and folded inbox cards, cross-project
@@ -2013,7 +2013,7 @@ wave 7   H10 ‖ H11 ‖ P3                                 → Milestone C
 ```
 
 T3 parity units that are not in this plan (git, terminal, diff pane, palette, settings, accounts)
-run alongside from wave 4 on. They are satellite features and reach the app through the commander's
+run alongside from wave 4 on. They are satellite features and reach the app through the construct's
 routing with no extra work; the terminal unit uses the lanes from C2.
 
 ### 7.4 Risks to resolve early
@@ -2035,13 +2035,13 @@ routing with no extra work; the terminal unit uses the lanes from C2.
 ### Slack Socket Mode
 
 The bridge is off by default. It connects one workspace, channel and member to one project's
-swarm. The commander opens an outbound Socket Mode connection. It has no public callback URL.
+swarm. The construct opens an outbound Socket Mode connection. It has no public callback URL.
 
 1. Turn on Socket Mode, the Home tab, Interactivity and Event Subscriptions for your Slack app.
    Give it an app-level token with `connections:write`. Subscribe to `app_mention` and
    `message.channels` or `message.groups`, with `app_mentions:read` and the matching
    `channels:history` or `groups:history` bot scope. Install the app and invite it to the channel.
-2. Save the app token and bot token in the commander's vault with `ftll secret set SLACK_APP_TOKEN`
+2. Save the app token and bot token in the construct's vault with `ftll secret set SLACK_APP_TOKEN`
    and `ftll secret set SLACK_BOT_TOKEN`. Enter the values at the prompts.
 3. Enable the project's swarm. Under Settings › Notifications › Slack enter its project ID.
    Use Choose to look up the bot's workspace, channels and members by name, or enter IDs by hand.
@@ -2081,7 +2081,7 @@ each final result.
 
 Each step starts a new thread with the previous answer (up to 10 KiB) and thread ID. A step
 can read the earlier thread for more detail. Separate worktrees do not carry uncommitted edits
-forward. The commander saves the result and queues the next step in one transaction. After
+forward. The construct saves the result and queues the next step in one transaction. After
 the configured retries, failure ends just that item's chain. Cancel stops the whole batch.
 The batch reports once, after all chains finish. The limit is seven follow-ups, 4 KiB per
 prompt and 100 agents total including model variants and reviewers.

@@ -63,7 +63,7 @@ fn command(args: Vec<String>) -> Result<(), Failure> {
                      soon as they're idle."
                 ),
                 config::Reply::Changed { changed: false, .. } => println!("{name} already had that value."),
-                other => return Err(Failure::failed(format!("the commander answered {other:?}"))),
+                other => return Err(Failure::failed(format!("the construct answered {other:?}"))),
             }
             Ok(())
         }
@@ -73,7 +73,7 @@ fn command(args: Vec<String>) -> Result<(), Failure> {
                 return print(&reply);
             }
             let config::Reply::Secrets { secrets } = reply else {
-                return Err(Failure::failed(format!("the commander answered {reply:?}")));
+                return Err(Failure::failed(format!("the construct answered {reply:?}")));
             };
             if secrets.is_empty() {
                 println!("No secrets yet. Store one with `ftll secret set NAME`.");

@@ -1112,7 +1112,7 @@ pub async fn apply<S: Sink>(
             stored,
             unset,
         }),
-        reply => Err(format!("the commander answered {reply:?}")),
+        reply => Err(format!("the construct answered {reply:?}")),
     }
 }
 

@@ -126,8 +126,8 @@ impl State {
                 } else {
                     localized!(
                         language,
-                        "Could not read the commander's backups: {}",
-                        "No se pudieron leer las copias del coordinador: {}",
+                        "Could not read the construct's backups: {}",
+                        "No se pudieron leer las copias del constructo: {}",
                         error.message
                     )
                 });
@@ -200,7 +200,7 @@ fn last_line(s: &State, status: Option<&Status>) -> (String, String) {
             s.tr("None yet").into(),
             s.tr("The first is taken tonight, or now.").into(),
         ),
-        None => (s.tr("Asking the commander").into(), String::new()),
+        None => (s.tr("Asking the construct").into(), String::new()),
     }
 }
 
@@ -287,8 +287,8 @@ pub fn page(s: &State, th: &Theme, schedule: Vec<El>) -> Vec<El> {
                         th,
                         localized!(
                             th,
-                            "On the commander's machine. The newest {} stay.",
-                            "En el equipo del coordinador. Se guardan las {} más recientes.",
+                            "On the machine running the construct. The newest {} stay.",
+                            "En el equipo del constructo. Se guardan las {} más recientes.",
                             status.keep
                         ),
                         text::UI,
@@ -319,7 +319,7 @@ pub fn page(s: &State, th: &Theme, schedule: Vec<El>) -> Vec<El> {
             command_row(
                 th,
                 "backup-move",
-                th.tr("Move the commander"),
+                th.tr("Move the construct"),
                 th.tr("The first writes everything to one file, its secrets sealed with a passphrase. Run the second on the new machine."),
                 &["ftll export FILE --move", "ftll import FILE"],
             ),

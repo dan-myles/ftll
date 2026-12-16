@@ -89,7 +89,7 @@ impl Handler for AskTool {
 }
 
 fn internal(error: impl std::fmt::Display) -> Done {
-    Done::fresh(ToolResult::error(format!("FTLL's commander failed: {error}")))
+    Done::fresh(ToolResult::error(format!("FTLL's construct failed: {error}")))
 }
 
 /// Waits up to `limit` for question `id`'s answer. The answer is kept for the call that asked,

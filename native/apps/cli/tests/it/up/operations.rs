@@ -72,7 +72,7 @@ async fn a_commander_move_keeps_one_working_copy() {
     let file = root.join("move.ftll");
     let refused = transfer(&commander, &file, true).await;
     assert!(
-        !refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("commander stopped")
+        !refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("construct stopped")
     );
     assert!(!file.exists());
     drop(app);
@@ -104,7 +104,7 @@ async fn a_commander_move_keeps_one_working_copy() {
     .unwrap()
     .unwrap();
     assert!(
-        !refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("commander was moved")
+        !refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("construct was moved")
     );
     let target = root.join("target");
     std::fs::create_dir(&target).unwrap();
@@ -300,7 +300,7 @@ async fn an_agent_timer_survives_an_edit_and_catches_up_once() {
     let a = all.get(&id).unwrap();
     assert_eq!(a.fires.len(), 1);
     assert_eq!(a.fires[0].key, format!("{id}/at/{due}"));
-    assert!(a.fires[0].reason.contains("missed while the commander was down"));
+    assert!(a.fires[0].reason.contains("missed while the construct was down"));
     assert_eq!(a.fires[0].thread.as_ref(), Some(&owner.id));
     assert_eq!(a.next_at, Some(due + 1_800_000));
     // A fire can settle while its message is still queued on the way to the

@@ -392,7 +392,7 @@ impl Sim {
 
     /// The commander restarts: every link and every send in flight is gone.
     fn restart(&mut self) {
-        self.trace.push("the commander restarts".into());
+        self.trace.push("the construct restarts".into());
         self.core = None;
         self.reopen();
     }
@@ -400,7 +400,7 @@ impl Sim {
     fn reopen(&mut self) {
         match Core::open(self.dir.path()) {
             Ok(core) => self.core = Some(core),
-            Err(error) => panic!("the commander does not reopen: {error}"),
+            Err(error) => panic!("the construct does not reopen: {error}"),
         }
         for machine in &mut self.machines {
             machine.link = None;
@@ -417,7 +417,7 @@ impl Sim {
         match self.core().outbox_next(&machine, now) {
             Ok(Some(entry)) => {
                 self.trace
-                    .push(format!("the commander crashes sending {}", entry.request));
+                    .push(format!("the construct crashes sending {}", entry.request));
                 if let Some(asked) = self.asked.get_mut(&entry.request)
                     && asked.first_sent.is_none()
                 {

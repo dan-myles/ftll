@@ -50,7 +50,7 @@ matching palette fields and shared parts in this order.
 | Machines and the fleet map | Check local and remote viewers, offline nodes and moving traffic. |
 | Thread, approvals and composer | Check long replies, streaming, code, diffs and the narrow composer. |
 | Side panels, files, terminal and builds | Check docking, keyboard focus and the program’s own terminal colours. |
-| Swarms, Board, Commander and Studio | Check dense lists, empty states and existing documents. |
+| Swarms, Board, Construct and Studio | Check dense lists, empty states and existing documents. |
 | Settings, menus, sheets and dialogs | Check disabled actions, error copy, reduced transparency and large text. |
 
 Compare each change with dark and light snapshots. Run the layout and motion audits
@@ -89,7 +89,7 @@ steps directly to the new pattern. Neither a count nor a history meter runs a cl
 
 Use `cargo test -p ftll-design --test it` for the gallery and contrast table. After changing
 tokens, run `FTLL_BLESS=1 cargo test -p ftll-design --test it design::visuals_wear_the_same_tokens`
-to regenerate the two stylesheets that the commander uses for agent visuals. Check the app
+to regenerate the two stylesheets that the construct uses for agent visuals. Check the app
 with `cargo test -p ftll-ui --test it design::` in both appearances.
 
 ## 8. Performance
@@ -221,22 +221,22 @@ the same guard as a person and waits for a sheet to close first.
 | The 3D tab: a frame arriving / orbiting / one step | p50 0.64 / 0.18 / 0.30 ms; 0 draws at rest, and closing it drops the lane |
 
 The daemons (`native/apps/cli/tests/it/perf.rs`): the real `ftll` binary and a scripted satellite as child
-processes in throwaway data folders, the app's `ftll-client` linked to the commander, one JSON line
+processes in throwaway data folders, the app's `ftll-client` linked to the construct, one JSON line
 per metric. `cargo test --release -p ftll-cli --test it perf:: -- --nocapture`. Its asserts are
 regression guards about ten times past what it measures. Release, load 13 to 44:
 
 | Metric | Measured | Guard |
 | --- | --- | --- |
 | `ftll up` (no OpenCode), exec to listening / to its satellite online | 62 / 77 ms | under 500 ms |
-| Send to first token, app linked to the commander | p50 1.8 to 2.6 ms, max 3.7 to 6.2 ms | p50 under 50 ms |
-| A thread of 2,000 tool calls opened by another app, through the commander's mirror | 3.9 ms (load 30) | under 50 ms, the thread switch's budget |
+| Send to first token, app linked to the construct | p50 1.8 to 2.6 ms, max 3.7 to 6.2 ms | p50 under 50 ms |
+| A thread of 2,000 tool calls opened by another app, through the construct's mirror | 3.9 ms (load 30) | under 50 ms, the thread switch's budget |
 | 20,000 streamed deltas, send to the app seeing the run end | 27 to 37 ms (joined into 84 log events) | |
 | 2,000 tool calls (4,005 log events), send to the app seeing the run end | 106 ms, about 38,000 events/s | over 5,000 events/s |
-| The commander's mirror catching up on those 4,005 events after a restart | 172 ms | under 3 s |
-| Memory at rest: `ftll up` / commander / satellite | 40 / 36 / 20 MiB | |
-| Memory under that load: commander / satellite | 46 / 41 MiB | under 200 MiB each |
+| The construct's mirror catching up on those 4,005 events after a restart | 172 ms | under 3 s |
+| Memory at rest: `ftll up` / construct / satellite | 40 / 36 / 20 MiB | |
+| Memory under that load: construct / satellite | 46 / 41 MiB | under 200 MiB each |
 
-The commander's Board (`native/crates/ftll-commander/tests/it/perf.rs`): every page the Board tab asks
+The construct's Board (`native/crates/ftll-commander/tests/it/perf.rs`): every page the Board tab asks
 for, read as each change reads it again for every watcher, over 10,000 tasks and 2,000 posts, best
 of five. `cargo test --release -p ftll-commander --test it perf:: -- --nocapture`. Budget: every
 page under 5 ms. A page picks its 50 tasks from index columns and reads only those whole, counts
@@ -263,7 +263,7 @@ closed. The alternative frames in the scene catalogue remain available for compa
 A 44 pt rail runs down the left edge below the title bar. Keep Inbox, Threads, Search
 and Machines together at the top and Settings at the foot. Inbox counts unanswered
 requests. The rail stays in place when the 280 pt list folds away. The title bar and rail
-share a ground and meet at a square joint. The sidebar shows the connected commander beside the wordmark.
+share a ground and meet at a square joint. The sidebar shows the connected construct beside the wordmark.
 
 A new install starts with a solid panel. The optional Match theme setting prints Pillars of Creation in dark mode and Sounion at sunset in light mode.
 Each 1 pt dot comes from a 4 × 4 Bayer pattern. Average a cell at a time, blur that small
@@ -275,7 +275,7 @@ Settings under Appearance.
 
 Setup opens and closes with a phase portrait. On the first welcome it rotates nine
 degrees as the mark resolves. Reduce Motion and the last step use the resting pose.
-The facing page lists the build, agent and connected commander. Show a satellite
+The facing page lists the build, agent and connected construct. Show a satellite
 count only when the fleet is known.
 
 Swarms come first in the list, followed by Threads grouped by project. A plain thread fits its
@@ -306,9 +306,9 @@ a restart would try and how to prepare for it. A failed start still offers the i
 
 ### Home and Inbox
 
-Before the first project list arrives, show the server icon and the commander’s name.
+Before the first project list arrives, show the server icon and the construct’s name.
 After five seconds show the connection method and public address. Offer Try again and,
-where pairing is available, Connect to another commander. Automatic reconnects keep the same deadline.
+where pairing is available, Connect to another construct. Automatic reconnects keep the same deadline.
 Only a confirmed empty list offers the folder picker. Keep a cached thread readable if
 the link drops later. If the first project has no threads yet, name the project that
 ⌘N will use and offer New thread. Leave the activity counts for the first turn.
@@ -373,17 +373,17 @@ Machines with only this Mac reads "No other machines yet" above its tile. No sta
 unless the user must answer.
 
 Keep the transcript visible during a disconnect. Use the neutral offline ring
-when the commander or a machine goes away. Offer Try again for the connection
+when the construct or a machine goes away. Offer Try again for the connection
 while reconnecting. A refused message shows a short preview, Queue message and
-Cancel. The commander can keep it for up to 24 hours. Confirm the queue only after
-the commander accepts it. During reconnect, the app holds commands in
+Cancel. The construct can keep it for up to 24 hours. Confirm the queue only after
+the construct accepts it. During reconnect, the app holds commands in
 memory. The composer says when the message will go and reminds the writer to
 keep FTLL open. Show the connection error only on request.
 
 A failed read belongs in the space where its result would appear. Use a pixel X,
 a short heading, the reason on a separate line and one label-width Try again
 button. Leave the field or filter in place. On retry, show loading until a
-reply arrives. A thread the commander says is gone leaves the sidebar immediately.
+reply arrives. A thread the construct says is gone leaves the sidebar immediately.
 Keep its explanation and Back to threads in the open pane. A missing project folder
 can be archived without deleting its threads. Keep that action away from private
 worktrees and projects with other checkouts. A failed visual offers Show source
@@ -397,8 +397,8 @@ An empty diff keeps the scope and Refresh. Hide zero counts, split controls and 
 A nonempty search field has a clear button at the end. Clearing keeps the field
 focused, drops old results and restores the previous settings page or the palette's
 initial rows. Keep Escape available to close the palette. Show “Searching…” while
-the commander is still checking messages and no local matches are available.
-When the commander confirms there are no results, offer New thread with the
+the construct is still checking messages and no local matches are available.
+When the construct confirms there are no results, offer New thread with the
 query as an unsent draft. Keep a failed search distinct from an empty one.
 Clear keeps a selected issue or pull request filter, stops any active file search
 and removes find highlights. A file or branch picker can open only results that
@@ -410,7 +410,7 @@ Settings choose a place (everywhere, a machine, a project) with hairline keys; t
 stays down. A page's first rows sit under a rule without a heading when the title already
 names them. Steppers read their value as a figure, singular for one ("1 build").
 
-Machines opens on Map. The commander sits in the middle, with satellites and paired apps around it.
+Machines opens on Map. The construct sits in the middle, with satellites and paired apps around it.
 One static dither field fills the map below the tabs. Opaque cards and readouts shield the text.
 Hover a link figure for its route and round trip, or press it for lane rates. Arrow keys move
 between nodes and Return opens a card. Drag to pan, pinch or use the wheel to zoom, and double-click
@@ -427,10 +427,10 @@ position on screen. Busier lanes carry more dots and move them faster. A new sam
 their speed without resetting their position. The pulse stays faster than the dots. Only the
 traffic canvas repaints between samples once the map settles. See `motion-fleet-map`.
 
-Show “Loading machines…” until the commander sends its list. When only the home
+Show “Loading machines…” until the construct sends its list. When only the home
 machine has registered, show its card before “No other machines yet”. If no machine
-has registered, explain that the commander alone cannot run threads. Give administrators
-Pair a machine first. Other users can connect to another commander when the app allows it.
+has registered, explain that the construct alone cannot run threads. Give administrators
+Pair a machine first. Other users can connect to another construct when the app allows it.
 
 Each machine gets one column in a grid of up to three. A short last row keeps the same
 widths as the first. Show route, backend, configuration and approval above the actions.
@@ -583,7 +583,7 @@ Five patterns cover most of the app.
 
 ### 20.3 Beats: when the machine changes something
 
-Rune gives motion a cause: a commit no input caused (data a commander sent) lands at once. That
+Rune gives motion a cause: a commit no input caused (data a construct sent) lands at once. That
 is right for a reconnect's catch-up or a snapshot, but it froze every change the user should see
 happen. `ftll_ui::motion::beat` names those, one update at a time, and the connection asks for
 motion for them (`Tx::animated`):
@@ -685,7 +685,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Completed turn | When a run finishes, the work clears as its rows close. The final answer slides into place under “Worked for…” on one spring. | `motion-thread`, `fold_glide` on `SNAP` |
 | Jump to latest | The button rises above the composer and wipes shut towards it. Its backing follows the glass rules in §19. The transcript keeps its height and scroll anchor. | `thread::footer`, `widgets::above_composer` |
 | Subagent card | When a card keeps its result visible, the result follows the prompt as it unfolds. The prompt clears as its slot closes so the two lines never cross. The space between them folds with the prompt. | `thread::items::subagent`, `fold_glide` on `SNAP` |
-| Approvals | The card rises into place while the sweep rests. The card clears before the outcome and header status rise together. The sweep returns when the commander reports that the agent has resumed. | `motion-approval`, `approvals::card::settled` |
+| Approvals | The card rises into place while the sweep rests. The card clears before the outcome and header status rise together. The sweep returns when the construct reports that the agent has resumed. | `motion-approval`, `approvals::card::settled` |
 | Clone a repository | The progress edge steps with the activity clock. Hide or finish the clone and its animation stops. | `clone-progress`, `scripts::view::clone_progress` |
 | Composer | send, queue and steer cross-fade their glyph; stop arrives beside send with a run and leaves with it | `parts::send_disc`, `composer::pickers` |
 | Multiline composer | The viewport follows the measured draft height on `SNAP`. Typing stays immediate, the toolbar stays put and long drafts scroll to the caret. Under Reduce Motion the field takes its new height at once. | `composer::input`, `motion-composer` |
@@ -700,14 +700,14 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Named swarm page | The selection glides between Chat, Board and Drive. Keys keep each icon and label in place. The incoming page rises at full contrast (`motion::page`). See `motion-swarm`. | `captains::view`, `parts::panel_tabs` |
 | Batch view (H10) | an open batch is a place: a "Batch" crumb at the end of the swarm's tabs the lit pill moves to, and any other tab leaves it; while it runs the landed count rolls and items' words cross-fade; settled, the summary takes the standing line's place at once and the report rises in | `captains::swarm::view`, `hub::memory::tabs`, `captains::view::tabs` |
 | Thread move (H9) | the move card rises in above the composer; its progress steps as the fleet reports; moving, moved and couldn't are its forms, each its own screen (the new rises in, the old goes at once) | `machines::transfer::line` |
-| Backups (P3) | "Back up now" clears before "Backing up" rises into place. When the commander answers, the button returns and the new row rises into Kept. | `settings::backups` (words, enter), `motion::ui_beat` |
+| Backups (P3) | "Back up now" clears before "Backing up" rises into place. When the construct answers, the button returns and the new row rises into Kept. | `settings::backups` (words, enter), `motion::ui_beat` |
 | Diagnostics | A visible machine's check makes room for its findings as the card opens. Changed sentences fade in, and each verdict has its own mark. A failed check stays in the card so a second banner never pushes the page down. | `settings::diagnostics`, `motion-diagnostics` |
 | Prompt links | The machine picker springs in on an opaque panel, even when the project list arrives late. It wipes shut so the two lists never show through each other. The new row can arrive first. The matching reply opens the thread with its draft focused and unsent. | `motion::ui_beat`, `motion-prompt-link` |
 | Side chats | Opening the parent clears the link at once. Returning uncovers it from the title. The project stays put. | `thread::bar`, `side-chat`, `side-nested` |
 | Composer search | Commands and skills lift into place above the field. Filtering keeps up with typing. Only the answer to the open `#` or `@` search changes the results. Its top edge moves up to reveal matches. The bottom stays just above the field. A late model appears above the files without moving or fading the selected file. The arrow keys and Return work on the first frame. | `motion-references`, `motion-mentions` |
 | Model comparison | The selected marks fade in their rows. The send control stays put as the second model makes it available. Send and move waits for acceptance before opening the next thread or machine picker. | `composer::pickers`, `motion-compare` |
 | Next prompt | The editor keeps its place and focus. Only the Tab hint fades in when a suggestion arrives. Typing or accepting clears the hint at once so it cannot cover the draft. | `composer::input`, `motion-suggestion` |
-| Move to project | A solid sheet keeps the destination legible over the transcript. The check appears beside the choice. The Move button keeps its width while the commander replies. | `motion-relocate`, `organize::relocate` |
+| Move to project | A solid sheet keeps the destination legible over the transcript. The check appears beside the choice. The Move button keeps its width while the construct replies. | `motion-relocate`, `organize::relocate` |
 | Import conversation | The preview opens on a solid backing when its file finishes loading and wipes shut like the machine picker. Pages keep messages together where possible. The old page clears before the next rises at full contrast. Previous and Next dim at the ends without shifting. | `motion::device`, `motion-import` |
 | Segmented controls | the selection is one pill under the segments that springs to the segment picked on `SNAP` (every one of them: the Board's view and sort, Settings' pickers, the Pull requests filter and merge method). Each segment is as wide as its name in bold, so picking one never resizes the others; one element moving, not a hand-over, so a long slide starts from where the pill was drawn | `parts::segmented_on`, `parts::segmented_with` |
 | Tab strips | the selected tab's rule is one element under the strip that springs to the tab picked; tabs keep their bold width | `parts::tabs`, `parts::tabs_within` |
@@ -722,7 +722,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Thread groups (N1) | A thread joining or leaving a group travels above the rows it passes, just as it does in Working. The backing extends past both edges and fades out over neighbouring lines. When the project name displaces the time, the old line clears before the new one fades in. Reduce Motion skips the lift. | `sidebar::list::row`, `sidebar::threads::row_for`, `motion-groups` |
 | A thread's 3D tab (B1) | A new take fades in over the last, which stays drawn under it, so the well never shows between takes; across a reframe (`Frame::reframed`, B1's steady camera having to pull back) the well cuts instead (`instant_changes`), since two framings cross-faded read as a ghosted double; a take still decoding waits while the one drawn stays, and a new picture of the same take (a turn of the camera) changes in place. The take line and the count change as words. Stepping back or picking a take moves the filmstrip's one outline there (`matched`); following the newest, the outline arrives with the new take. A take joins the strip once decoded; on a full strip the rest move along and the newest shows once its place is clear (`motion::after_room`). "Drag to orbit" fades on the first turn. The 3D tab joins the panel's strip once the tabs after it have moved over (`motion::between`). The stage's updates are beats. Scripted in `motion-3d` | `three_d::view`, `parts::panel_tabs` |
 | Settings, Backups (P3) | The page's answers are beats. Back up now becomes Backing up as words; the last backup's line ("Just now", its size and why) replaces the last as words (`settings::view::action_row_words`). A new backup unfolds at the top of Kept as the others make room, and the oldest folds away as it's pruned. A failure unfolds and folds away. Scripted in `motion-backup` | `settings::backups` |
-| Settings, Updates (U7) | The page's answers are beats. The commander's version and where its update is change as words (`settings::view::action_row_words`): checking, up to date or a new version out, downloading, ready, waiting for turns, applying, the new version once it restarts; the control and a phase's state change as words too. A newer release's notes unfold in and fold away once in place, as do a failed update and why this commander can't update itself. As the machines follow the commander, each row takes its turn down the list (40 ms a row, 240 ms at most): its version and state change then. Scripted in `motion-updates` | `settings::updates` |
+| Settings, Updates (U7) | The page's answers are beats. The construct's version and where its update is change as words (`settings::view::action_row_words`): checking, up to date or a new version out, downloading, ready, waiting for turns, applying, the new version once it restarts; the control and a phase's state change as words too. A newer release's notes unfold in and fold away once in place, as do a failed update and why this construct can't update itself. As the machines follow the construct, each row takes its turn down the list (40 ms a row, 240 ms at most): its version and state change then. Scripted in `motion-updates` | `settings::updates` |
 | Settings, Machines, the Boat card (V1) | Boat's answers are beats. The connection line and Connect becoming Checking change as words. Replace key's form unfolds late (`motion::unfold_late`: its words show once the rows it pushes are past) and folds away once a key is in; what Boat refused and what a disconnect left unfold too. A limit's value (the month's spend) changes as words. Disconnect's confirm unfolds over the card's foot and folds back into it (`motion::unfold_over`, `motion::folded`). Scripted in `motion-boat-settings` | `boat::view` |
 | Issues (I1) | The screen's answers are beats. A new issue unfolds at the top of the list as the rows below make room, and a row a filter lets go folds shut; sorting moves the rows that stay to their new places as one. A report count (another agent hitting the same issue) rolls up in place, as do the status chips' counts and the bar's open count; a chip's mark shows once its count is more than none. An issue's page and the list replace each other as pages (`motion::page`: the new one lands readable and rises as the old goes). Triage's pills slide, the status in the page's head swaps in place, and Make a task becomes "Board task #N" as a change of form. The side panel's meters fill cell by cell (`parts::level_meter`), their numbers rolling. Scripted in `motion-issues` | `feedback::view`, `parts::level_meter` |
 | Settings, Worker tools (B1) | When a tool's default flips, each machine that follows it takes its turn down the grid, 40 ms a row and 240 ms at most (`parts::switch_after`: the knob slides on `SNAP` and the colours land after the delay); a machine set here changes at once. A cell's figure, under its switch with what it counts ("1/4 busy", the full sentence its tooltip and label), changes as words, and where the row waits, a flip's figure waits with its switch. The tool's state (installing, its version) changes as words. "Set here" and "Use default" unfold under the switch and fold away. A cell moving between its switch and why the tool can't run here fades the new form in where the old stood. Scripted in `motion-worker-tools` | `settings::worker_tools`, `parts::switch_after` |
@@ -730,9 +730,9 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Machines, Boat (V1) | A rented machine still on its way unfolds into its place in the Boat strip and folds out of it; when it registers it folds out of the strip as its fleet tile unfolds into the Machines grid (`motion::unfold_late`: on the glide, its contents showing once what it pushes is past), with its Boat block from then on. Provider and FTLL readouts, the spend and the op line change as words; the 80% chip fades. A rented machine's Stop, Drain, Resume and Delete confirm unfolds over its tile's foot row and folds back into it (`motion::unfold_over`, `motion::folded`). | `boat::view` |
 | Machines, Waiting for you | A join request's section unfolds into its room from the top and folds out of it; the numbers of the sections after it change as words (`instrument::heading_numbered`); the page's fact and line change as words. Scripted in `motion-machines`, `motion-baku` and `motion-boat` | `machines::view`, `scenes::motion::machines` |
 | Settings, This Mac (O2) | Change role and Remove each have a closed form (a screen of its own) and a confirm that unfolds from its top as its room grows (`motion::unfold`), so its buttons settle last, and folds shut the same way on Cancel or Esc, its words gone before the closed form fades in where they were (`motion::unfold_over`, `motion::folded`) | `settings::this_mac` |
-| Settings, Secrets (K2) | the bracketed "Authorise this commander" card unfolds as it arrives and folds as Check again finds the commander authorised, never over the Store card; Replace's secure field unfolds under its row, and Save (which wipes it) or Cancel folds it shut; the page's answers are beats | `settings::secrets` |
-| Joining a commander (O2) | picking a commander and asking one are two forms of the connect sheet, each a screen (the new fades in, the old goes at once); while asking, the title and lead change as words (reaching, the six words arrived, refused). A commander found or gone on this network, the six words arriving and the join answered are beats though they come from the device, not the commander | `machines::dialogs::connect_body`, `lib.rs` connector |
-| Self-update (U6) | a machine's Update gives way to Updating in place as it is pressed; the card loses it when the fleet reports the machine on the commander's build (a beat on `Fleet`) | `machines::update` |
+| Settings, Secrets (K2) | the bracketed "Authorise this construct" card unfolds as it arrives and folds as Check again finds the construct authorised, never over the Store card; Replace's secure field unfolds under its row, and Save (which wipes it) or Cancel folds it shut; the page's answers are beats | `settings::secrets` |
+| Joining a construct (O2) | picking a construct and asking one are two forms of the connect sheet, each a screen (the new fades in, the old goes at once); while asking, the title and lead change as words (reaching, the six words arrived, refused). A construct found or gone on this network, the six words arriving and the join answered are beats though they come from the device, not the construct | `machines::dialogs::connect_body`, `lib.rs` connector |
+| Self-update (U6) | a machine's Update gives way to Updating in place as it is pressed; the card loses it when the fleet reports the machine on the construct's build (a beat on `Fleet`) | `machines::update` |
 | Regions (N2, F6) | focus moves region to region and Rune's focus ring goes with it; the transcript draws its ring inside its edges | `a11y::step_region` |
 | New project and Publish (N1) | GitHub's answers are beats (`motion::ui_beat`): whose account fills in after "Under", which stays put (the value is a screen of its own, so "Checking…" never shows through the choice); Publish's form and its published result are screens, the sheet resizing around them; a refusal rises in | `create::view` (screen, enter), `motion-publish` |
 | Read aloud (N2) | Read aloud and Stop cross-fade their glyph in place, as any icon button does when it changes what it does (`parts::icon_button_at`); a reading ending gives Stop back to Read aloud as motion, though no input caused it. Dictate has no state of its own: the system runs dictation | `speech` |
@@ -742,7 +742,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Edit project | The highlight follows the chosen icon. An invalid name shows a hint beside the label so the field and Save stay under the pointer. | `project-identity-edit`, `organize::identity` |
 | Start a batch | Help for each result type replaces the previous text. The button keeps its width while the request runs. | `batch-start`, `captains::swarm::start` |
 | Palette, menus, sheets | Menus float in and out. Batch and project dialogs rise over a fading scrim. The closing wipe keeps the same frost until the sheet disappears. | `widgets::text_sheet` |
-| Onboarding | The drag strip follows the panel as the cover gives way to the steps. Going back brings Get started back at once. Each step rises 8 pt on `GLIDE` as the old step clears. The highlight slides to the next ledger row. The check and its ledger label clear together before their results rise. The foot's one action says what the step does next (Continue, Paste a link, Open ftll; on the welcome, the role picked) and changes as words when that changes. Common moments cover choosing a role, starting, asking a commander on this network and being refused, the agent check, joining, the steps forward and back, and a pairing link. | `motion::stage_in`, `onboarding::view::ledger`, `onboarding::view::foot` |
+| Onboarding | The drag strip follows the panel as the cover gives way to the steps. Going back brings Get started back at once. Each step rises 8 pt on `GLIDE` as the old step clears. The highlight slides to the next ledger row. The check and its ledger label clear together before their results rise. The foot's one action says what the step does next (Continue, Paste a link, Open ftll; on the welcome, the role picked) and changes as words when that changes. Common moments cover choosing a role, starting, asking a construct on this network and being refused, the agent check, joining, the steps forward and back, and a pairing link. | `motion::stage_in`, `onboarding::view::ledger`, `onboarding::view::foot` |
 | Home | A new thread fades in where it belongs as its neighbors make room. Each section keys its own rows and matches by thread, so a thread moving between sections travels as one row. The headline and section counts roll with the rows. | `home::row_for`, `home::swarm_row`, `motion::count` |
 | Rail | The selection glides behind the five buttons and retargets on a second press. | `sidebar::rail::selected`, `SNAP` |
 | Backdrop | The panel tint lifts off the prepared photo in Bayer order over 400 ms. Changing the theme or photo starts a new reveal. Folding the list keeps the settled print. Reduce Motion shows the photo at once. | `dither::resolve_print`, `PRINT_REVEAL` |

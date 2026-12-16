@@ -256,7 +256,7 @@ fn nodes(s: &State) -> Vec<Placed> {
         node: Node::Commander,
         kind: Kind::Commander,
         name: fleet.commander.clone(),
-        detail: s.tr("Your commander").to_owned(),
+        detail: s.tr("Your construct").to_owned(),
         online: true,
         at: [0.0, 0.0],
         machine: None,
@@ -268,9 +268,9 @@ fn nodes(s: &State) -> Vec<Placed> {
             commander.name = m.machine.display_name().to_owned();
             let threads = m.host.as_ref().is_none_or(|h| h.roles.threads);
             commander.detail = if threads {
-                s.tr("Your commander · runs threads").to_owned()
+                s.tr("Runs your construct and threads").to_owned()
             } else {
-                s.tr("Your commander").to_owned()
+                s.tr("Your construct").to_owned()
             };
             commander.machine = Some(m.clone());
             continue;

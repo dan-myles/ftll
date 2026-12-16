@@ -106,14 +106,14 @@ pub fn at_start(dir: &Path, given: Option<&Listen>) -> (Listen, Option<String>) 
         let listen = given.cloned().unwrap_or(Listen::Loopback);
         return (
             listen,
-            Some("This commander's listener was handed to it by the process that started it, so it stays where it is.".into()),
+            Some("This construct's listener was handed to it by the process that started it, so it stays where it is.".into()),
         );
     }
     match given {
         Some(listen) => (
             listen.clone(),
             Some(format!(
-                "The command line chose where this commander listens (--listen {}). Start it without --listen to choose here.",
+                "The command line chose where this construct listens (--listen {}). Start it without --listen to choose here.",
                 listen.name()
             )),
         ),
@@ -207,13 +207,13 @@ impl Reach {
         live.serving = spawn(commander, bound.listeners, &self.failed);
         live.listen = to.clone();
         *self.now.lock().unwrap_or_else(|e| e.into_inner()) = to.clone();
-        tracing::info!(reach = ?choice, "the commander listens somewhere else now");
+        tracing::info!(reach = ?choice, "the construct listens somewhere else now");
         if let Some(network) = commander.network() {
             // TCP already moved; iroh follows. A failure here leaves TCP where it went.
             network.rebind(commander, to, place).await.map_err(|error| {
                 RpcError::new(
                     ErrorCode::Internal,
-                    format!("The commander listens there now, but its iroh endpoint didn't move: {error}"),
+                    format!("The construct listens there now, but its iroh endpoint didn't move: {error}"),
                 )
             })?;
         }
@@ -233,8 +233,8 @@ impl Reach {
 /// Why a choice couldn't be bound, as the start of a sentence.
 fn reason(choice: Choice) -> &'static str {
     match choice {
-        Choice::ThisMachine => "The commander couldn't listen on this machine alone",
-        Choice::Lan => "The commander couldn't listen on the local network",
+        Choice::ThisMachine => "The construct couldn't listen on this machine alone",
+        Choice::Lan => "The construct couldn't listen on the local network",
     }
 }
 

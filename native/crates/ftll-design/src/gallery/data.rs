@@ -1,6 +1,6 @@
 use rune_kit::diff::{DiffState, FileDiff};
 
-pub const STREAM: &str = "The migration adds one column, asked_by, to the decisions table, so an answer can find the captain that raised it even after the commander restarts. It is additive and safe to run while threads are live. Once you allow it I will run the commander tests, then open the pull request against main with the two commits split: the effect change first, the migration second.";
+pub const STREAM: &str = "The migration adds one column, asked_by, to the decisions table, so an answer can find the captain that raised it even after the construct restarts. It is additive and safe to run while threads are live. Once you allow it I will run the construct tests, then open the pull request against main with the two commits split: the effect change first, the migration second.";
 
 /// The reply streams as the backend flushes it.
 pub const WORDS_PER_SECOND: f64 = 40.0;

@@ -100,7 +100,7 @@ async fn set(
             if value.is_some() && values.get(&key, &level).is_none() && values.len() >= settings::MAX_ENTRIES
             {
                 return Err(bad(format!(
-                    "a commander keeps at most {} values",
+                    "a construct keeps at most {} values",
                     settings::MAX_ENTRIES
                 )));
             }

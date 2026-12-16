@@ -76,7 +76,7 @@ fn a(role: Role) -> &'static str {
     match role {
         Role::Client => "a client",
         Role::Satellite => "a satellite",
-        Role::Commander => "a commander",
+        Role::Commander => "a construct",
     }
 }
 
@@ -158,7 +158,7 @@ fn unavailable(error: impl std::fmt::Display) -> Refusal {
     tracing::error!(%error, "the trust database failed");
     refused(
         RefusalCode::Auth,
-        format!("the commander couldn't check the credential: {error}"),
+        format!("the construct couldn't check the credential: {error}"),
     )
 }
 
@@ -167,7 +167,7 @@ fn waiting(device: &Device, phrase: Option<&str>) -> Refusal {
     refused(
         RefusalCode::Pending,
         format!(
-            "waiting for a person to approve this device ({id}). On the commander, run `ftll devices`, check that \
+            "waiting for a person to approve this device ({id}). On the machine running the construct, run `ftll devices`, check that \
              it shows the phrase \"{phrase}\" for {id}, then run `ftll devices approve {id}`",
             id = device.id
         ),
@@ -280,8 +280,8 @@ impl Devices {
         let row = self.by_hash(&pairing::hash(token)).map_err(unavailable)?.ok_or_else(|| {
             refused(
                 RefusalCode::Auth,
-                "this commander doesn't know this device's token: it was revoked, or the device paired with \
-                 another commander. Pair it again with `ftll pair` on the commander and `ftll join` here",
+                "this construct doesn't know this device's token: it was revoked, or the device paired with \
+                 another construct. Pair it again with `ftll pair` on the construct and `ftll join` here",
             )
         })?;
         if row.device.role != role {
@@ -356,7 +356,7 @@ impl Devices {
         let Some((code_role, code_scopes, expires, used_at, fleet)) = found else {
             return Err(refused(
                 RefusalCode::Auth,
-                "this pairing code isn't one this commander issued; copy the whole link again, or ask for a \
+                "this pairing code isn't one this construct issued; copy the whole link again, or ask for a \
                  new one with `ftll pair`",
             ));
         };
@@ -431,7 +431,7 @@ impl Devices {
             return self.login(token, role, now, fingerprint, key);
         }
         if role == Role::Commander {
-            return Err(refused(RefusalCode::Role, "a fleet has only one commander"));
+            return Err(refused(RefusalCode::Role, "a fleet has only one construct"));
         }
         let tx = self
             .conn

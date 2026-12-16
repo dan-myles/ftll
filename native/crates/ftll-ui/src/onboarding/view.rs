@@ -108,7 +108,7 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
     } else if ob.paired && matches!(s.store.connection, ftll_client::Connection::Connected { .. }) {
         machine(s)
     } else if s.machines.connect.is_some() || ob.paired {
-        th.tr("Commander").into()
+        th.tr("Construct").into()
     } else {
         mac.clone()
     };
@@ -209,7 +209,7 @@ fn role_action(s: &State) -> String {
         return localized!(s, "Starting FTLL", "Iniciando FTLL");
     }
     match s.role_pick() {
-        MacRole::Client => localized!(s, "Connect to my commander", "Conectar a mi coordinador"),
+        MacRole::Client => localized!(s, "Connect to my construct", "Conectar a mi constructo"),
         MacRole::Commander => localized!(s, "Set up this Mac", "Configurar este Mac"),
     }
 }
@@ -250,7 +250,7 @@ fn welcome(s: &State, th: &Theme) -> El {
             .child(running_track(
                 s,
                 th,
-                &localized!(th, "Starting the commander", "Iniciando el coordinador"),
+                &localized!(th, "Starting the construct", "Iniciando el constructo"),
                 since,
             ))
             .children(trouble.map(|t| paper::lead(th, t).key("welcome-trouble")));
@@ -258,7 +258,7 @@ fn welcome(s: &State, th: &Theme) -> El {
     let pick = s.role_pick();
     let client = paper::choice(
         th,
-        localized!(th, "Connect to my commander", "Conectar a mi coordinador"),
+        localized!(th, "Connect to my construct", "Conectar a mi constructo"),
         localized!(
             th,
             "Run threads on another machine. They keep running when you close this Mac.",
@@ -276,7 +276,11 @@ fn welcome(s: &State, th: &Theme) -> El {
     .on_press(|s: &mut State| s.pick_role(MacRole::Client));
     let local = paper::choice(
         th,
-        localized!(th, "This Mac is my commander", "Este Mac es mi coordinador"),
+        localized!(
+            th,
+            "This Mac runs your construct",
+            "Este Mac ejecuta tu constructo"
+        ),
         localized!(
             th,
             "Run threads here. Other devices can connect while this Mac is awake.",
@@ -295,8 +299,8 @@ fn welcome(s: &State, th: &Theme) -> El {
     .on_press(|s: &mut State| s.pick_role(MacRole::Commander));
     let lead = localized!(
         th,
-        "Your commander stores your projects and runs your threads. Choose a machine that stays on.",
-        "Tu coordinador guarda tus proyectos y ejecuta tus hilos. Elige un equipo que permanezca encendido."
+        "Your construct is the AI that runs your fleet. Choose a machine that stays on.",
+        "Tu constructo es la IA que dirige tu flota. Elige un equipo que permanezca encendido."
     );
     col()
         .key("welcome")
@@ -336,8 +340,8 @@ fn pair(s: &State, th: &Theme) -> El {
         (
             localized!(
                 th,
-                "Connecting to your commander…",
-                "Conectando con tu coordinador…"
+                "Connecting to your construct…",
+                "Conectando con tu constructo…"
             ),
             localized!(
                 th,
@@ -347,7 +351,7 @@ fn pair(s: &State, th: &Theme) -> El {
         )
     } else if nearby {
         (
-            localized!(th, "Choose a commander.", "Elige un coordinador."),
+            localized!(th, "Choose a construct.", "Elige un constructo."),
             localized!(
                 th,
                 "Select a machine on this network. Someone at that machine will need to approve this Mac.",
@@ -363,8 +367,8 @@ fn pair(s: &State, th: &Theme) -> El {
             ),
             localized!(
                 th,
-                "On your commander, copy the link from Machines › Pair › App or run `ftll pair --role client`.",
-                "En tu coordinador, copia el enlace de Equipos › Emparejar › App o ejecuta `ftll pair --role client`."
+                "On the machine running your construct, copy the link from Machines › Pair › App or run `ftll pair --role client`.",
+                "En el equipo que ejecuta tu constructo, copia el enlace de Equipos › Emparejar › App o ejecuta `ftll pair --role client`."
             ),
         )
     };
@@ -537,11 +541,13 @@ fn stepped(s: &State, th: &Theme, step: Step) -> El {
 
 // Setup facts are persisted and shared. Keep their wire representation stable.
 fn fact_text(th: &Theme, fact: &str) -> String {
+    if let Some(name) = fact.strip_suffix(" is the commander") {
+        return localized!(th, "{name} runs your construct", "{name} ejecuta tu constructo");
+    }
     if th.language == crate::theme::Language::English {
         return fact.to_owned();
     }
     for (suffix, translated) in [
-        (" is the commander", " es el coordinador"),
         (" is ready", " está listo"),
         (" is the first project", " es el primer proyecto"),
         (" joined", " se ha unido"),
@@ -700,7 +706,7 @@ fn commander(s: &State, th: &Theme) -> Page {
                 th,
                 "commander-this",
                 !join,
-                &localized!(th, "{name} is the commander", "{name} es el coordinador"),
+                &localized!(th, "{name} runs your construct", "{name} ejecuta tu constructo"),
                 &localized!(
                     th,
                     "Everything stays in {} on this Mac. Other machines you add run threads for it.",
@@ -715,11 +721,11 @@ fn commander(s: &State, th: &Theme) -> Page {
                 th,
                 "commander-join",
                 join,
-                th.tr("Connect to a commander you already run"),
+                th.tr("Connect to a construct you already run"),
                 &localized!(
                     th,
-                    "Paste an app link from Machines or `ftll pair --role client`. For a nearby commander, compare the six words.",
-                    "Pega el enlace de la app desde Equipos o `ftll pair --role client`. Si el coordinador está cerca, compara las seis palabras."
+                    "Paste an app link from Machines or `ftll pair --role client`. For a nearby construct, compare the six words.",
+                    "Pega el enlace de la app desde Equipos o `ftll pair --role client`. Si el constructo está cerca, compara las seis palabras."
                 ),
             )
             .on_press(|s: &mut State| s.onboarding.join = true),
@@ -752,9 +758,9 @@ fn commander(s: &State, th: &Theme) -> Page {
         th.tr("Continue")
     };
     (
-        th.tr("The commander"),
-        localized!(th, "Make {name} the commander", "Usar {name} como coordinador"),
-        th.tr("The commander holds your projects, threads and keys. Every other machine you add runs threads for it.").into(),
+        th.tr("The construct"),
+        localized!(th, "Run your construct on {name}", "Ejecutar tu constructo en {name}"),
+        th.tr("The construct holds your projects, threads and keys. Every other machine you add runs threads for it.").into(),
         content,
         Some((action.into(), true)),
     )
@@ -949,7 +955,7 @@ fn found_row(s: &State, th: &Theme, found: &Found) -> El {
                     if missing {
                         th.tr("Some have no value here; set them later in Settings.")
                     } else {
-                        th.tr("Stored encrypted on the commander, never shown.")
+                        th.tr("Stored encrypted on the construct, never shown.")
                     }
                 ),
                 text::UI,
@@ -1055,8 +1061,8 @@ fn import(s: &State, th: &Theme) -> Page {
         if !imported.stored.is_empty() {
             lines.push(localized!(
                 th,
-                "{} stored encrypted on the commander.",
-                "{} guardados con cifrado en el coordinador.",
+                "{} stored encrypted on the construct.",
+                "{} guardados con cifrado en el constructo.",
                 counted(th, imported.stored.len(), "secret")
             ));
         }
@@ -1561,8 +1567,8 @@ fn connect(s: &State, th: &Theme) -> Page {
         title,
         localized!(
             th,
-            "Your commander stores your accounts and shares them with the machines you add. You choose which account to use.",
-            "Tu coordinador guarda tus cuentas y las comparte con los equipos que añadas. Tú eliges qué cuenta usar."
+            "Your construct stores your accounts and shares them with the machines you add. You choose which account to use.",
+            "Tu constructo guarda tus cuentas y las comparte con los equipos que añadas. Tú eliges qué cuenta usar."
         ),
         content,
         Some((primary, accounts.saving.is_none())),
@@ -1674,8 +1680,8 @@ fn project(s: &State, th: &Theme) -> Page {
         th.tr("Where is the code?").into(),
         localized!(
             th,
-            "A project is a git repository. {name} clones it from the commander's copy, and its first thread opens when setup ends.",
-            "Un proyecto es un repositorio git. {name} lo clona desde la copia del coordinador, y su primer hilo se abrirá al terminar la configuración."
+            "A project is a git repository. {name} clones it from the construct's copy, and its first thread opens when setup ends.",
+            "Un proyecto es un repositorio git. {name} lo clona desde la copia del constructo, y su primer hilo se abrirá al terminar la configuración."
         ),
         content,
         Some((primary, true)),
@@ -1890,7 +1896,7 @@ fn ready_page(s: &State, th: &Theme) -> El {
     };
     let summary = (!ob.paired).then(|| {
         let choices = [
-            (Step::Commander, "Commander"),
+            (Step::Commander, "Construct"),
             (Step::Agent, "Agent"),
             (Step::Accounts, "Accounts"),
             (Step::Import, "Your setup"),
@@ -1948,21 +1954,21 @@ fn tour_page(s: &State, th: &Theme, tour: Tour) -> El {
         Tour::Commander => (
             localized!(
                 th,
-                "One commander keeps your fleet in sync.",
-                "Un coordinador para tu flota."
+                "One construct keeps your fleet in sync.",
+                "Un constructo para tu flota."
             ),
             localized!(
                 th,
-                "Your commander stores your projects, threads and agent setup. Pair another computer and it can use the same skills, MCP servers and subscriptions.",
-                "Tu coordinador guarda tus proyectos, hilos y ajustes de agentes. Si emparejas otro equipo, podrá usar las mismas habilidades, servidores MCP y suscripciones."
+                "Your construct stores your projects, threads and agent setup. Pair another computer and it can use the same skills, MCP servers and subscriptions.",
+                "Tu constructo guarda tus proyectos, hilos y ajustes de agentes. Si emparejas otro equipo, podrá usar las mismas habilidades, servidores MCP y suscripciones."
             ),
         ),
         Tour::Setup => (
             localized!(th, "Set up your agents once.", "Configura tus agentes una vez."),
             localized!(
                 th,
-                "Add a skill, connect an MCP server or sign in to a subscription on your commander. FTLL keeps them in sync on the machines you allow.",
-                "Añade una habilidad, conecta un servidor MCP o inicia sesión en tu coordinador. FTLL sincroniza la configuración en los equipos que elijas."
+                "Add a skill, connect an MCP server or sign in to a subscription on your construct. FTLL keeps them in sync on the machines you allow.",
+                "Añade una habilidad, conecta un servidor MCP o inicia sesión en tu constructo. FTLL sincroniza la configuración en los equipos que elijas."
             ),
         ),
         Tour::Direct => (
@@ -1973,36 +1979,36 @@ fn tour_page(s: &State, th: &Theme, tour: Tour) -> El {
             ),
             localized!(
                 th,
-                "FTLL uses iroh to prioritize direct connections, even when your machines are on different networks. If a direct link isn’t available, traffic goes through your commander’s relay.",
-                "FTLL usa iroh para dar prioridad a los enlaces directos, incluso entre redes distintas. Si no hay un enlace directo, el tráfico pasa por el relé de tu coordinador."
+                "FTLL uses iroh to prioritize direct connections, even when your machines are on different networks. If a direct link isn’t available, traffic goes through your construct’s relay.",
+                "FTLL usa iroh para dar prioridad a los enlaces directos, incluso entre redes distintas. Si no hay un enlace directo, el tráfico pasa por el relé de tu constructo."
             ),
         ),
         Tour::Swarm => (
             localized!(th, "One swarm per project.", "Un enjambre por proyecto."),
             localized!(
                 th,
-                "Each project or ongoing effort has one swarm as its chief of staff. Ask Commander to prepare a desktop and iOS release. Each swarm’s orchestrator coordinates its agents.",
-                "Cada proyecto o iniciativa tiene un enjambre que lo dirige. Pídele a Commander que prepare una versión para escritorio e iOS. El orquestador de cada enjambre coordina a sus agentes."
+                "Each project or ongoing effort has one swarm as its chief of staff. Ask your construct to prepare a desktop and iOS release. Each swarm’s orchestrator coordinates its agents.",
+                "Cada proyecto o iniciativa tiene un enjambre que lo dirige. Pídele a tu constructo que prepare una versión para escritorio e iOS. El orquestador de cada enjambre coordina a sus agentes."
             ),
         ),
         Tour::Chief => (
             localized!(th, "One place for decisions.", "Decide en un solo lugar."),
             localized!(
                 th,
-                "Commander gathers decisions from every swarm in one Inbox. If an agent needs you to sign in to GitHub to open a pull request, you can do it there. The other agents keep working.",
-                "Commander reúne las decisiones de todos los enjambres en una bandeja. Si un agente necesita que inicies sesión en GitHub para abrir una solicitud de cambios, puedes hacerlo allí. Los demás agentes siguen trabajando."
+                "Your construct gathers decisions from every swarm in one Inbox. If an agent needs you to sign in to GitHub to open a pull request, you can do it there. The other agents keep working.",
+                "Tu constructo reúne las decisiones de todos los enjambres en una bandeja. Si un agente necesita que inicies sesión en GitHub para abrir una solicitud de cambios, puedes hacerlo allí. Los demás agentes siguen trabajando."
             ),
         ),
         Tour::Routing => (
             localized!(
                 th,
-                "One Commander\nfor every project.",
-                "Un Commander para cada proyecto."
+                "One construct\nfor all your projects.",
+                "Un constructo para todos tus proyectos."
             ),
             localized!(
                 th,
-                "Commander is your single point of contact across projects. Share an idea in chat or through FTLL MCP. Commander sends it to the right swarm.",
-                "Commander es tu punto de contacto para todos los proyectos. Comparte una idea por el chat o por FTLL MCP. Commander la envía al enjambre adecuado."
+                "Share an idea in chat or through FTLL MCP. Your construct sends it to the right project’s swarm.",
+                "Comparte una idea en el chat o a través de FTLL MCP. Tu constructo la envía al enjambre del proyecto adecuado."
             ),
         ),
         Tour::Builds => (
@@ -2060,13 +2066,13 @@ fn tour_page(s: &State, th: &Theme, tour: Tour) -> El {
         Tour::Sharing => (
             localized!(
                 th,
-                "Talk to someone else’s Commander.",
-                "Habla con otro Commander."
+                "Talk to someone else’s construct.",
+                "Habla con el constructo de otra persona."
             ),
             localized!(
                 th,
-                "Once Maya connects her Commander to yours, you can ask it about her swarm’s work, get a build link or plan a release together.",
-                "Cuando Maya conecte su Commander con el tuyo, podrás preguntarle por el trabajo de su enjambre, pedirle una compilación o planificar una versión en conjunto."
+                "Once Maya connects her construct to yours, you can ask it about her swarm’s work, get a build link or plan a release together.",
+                "Cuando Maya conecte su constructo con el tuyo, podrás preguntarle por el trabajo de su enjambre, pedirle una compilación o planificar una versión en conjunto."
             ),
         ),
         Tour::Brief => (

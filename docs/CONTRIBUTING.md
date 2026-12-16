@@ -12,7 +12,7 @@ FTLL is experimental and moves fast. No licence is granted (see the
 - **Rust.** The toolchain is pinned in `rust-toolchain.toml` to match Rune's; rustup installs it
   on first use. The first build compiles Rune and takes a few minutes.
 - **OpenCode 2.4.6** on `PATH` for real agent runs: `npm install --global @opencode/cli@2.4.6`.
-- **macOS** for the app. Commanders and satellites also build and run on Linux.
+- **macOS** for the app. Constructs and satellites also build and run on Linux.
 
 ## Build and run
 
@@ -20,7 +20,7 @@ FTLL is experimental and moves fast. No licence is granted (see the
 cargo build --workspace                              # builds ftll-desktop and ftll side by side
 cargo desktop                                        # open the app; it starts `ftll up` if nothing is running
 cargo desktop -- --snap ftll.png --scene streaming   # render a scene headless (`--list-scenes` names them)
-cargo ftll up                                        # this machine's FTLL: commander on 127.0.0.1:7420, its satellite and `opencode serve`
+cargo ftll up                                        # this machine's FTLL: construct on 127.0.0.1:7420, its satellite and `opencode serve`
 cargo ftll up --no-opencode                          # ...without an agent backend
 scripts/bundle-macos.sh                              # build target/bundle/FTLL.app (release)
 scripts/bundle-macos.sh --check                      # ...and check it starts its own `ftll up`
@@ -36,21 +36,21 @@ parent) and listens on port 7420 (`FTLL_PORT`): TCP for apps on this machine, UD
 ### More than one machine
 
 ```sh
-cargo ftll commander --port 7421                # a commander alone (data in ~/.ftll/commander)
+cargo ftll construct --port 7421                # a construct alone (data in ~/.ftll/commander)
 cargo ftll satellite --commander 127.0.0.1:7421 # a satellite on this machine that dials it (local token)
-cargo ftll commander --listen lan               # take other machines' links over iroh
-cargo ftll commander --relay commander          # never use n0's relays (default auto: n0 only when unreachable)
-cargo ftll pair                                 # on the commander: a one-time link and QR
+cargo ftll construct --listen lan               # take other machines' links over iroh
+cargo ftll construct --relay commander          # never use n0's relays (default auto: n0 only when unreachable)
+cargo ftll pair                                 # on the construct: a one-time link and QR
 cargo ftll join 'ftll://…'                      # on the other machine: pair it, then `ftll satellite`
 cargo ftll devices                              # list, approve or revoke paired machines and apps
 cargo ftll machines                             # the machines, and whether each link is direct, LAN or relayed
 ```
 
-[HEADLESS.md](HEADLESS.md) sets up a commander or satellite with no screen, and a Mac that only
+[HEADLESS.md](HEADLESS.md) sets up a construct or satellite with no screen, and a Mac that only
 connects to one.
 
-A machine paired over iroh holds one QUIC connection to the commander that keeps every path it
-finds: direct, on the LAN, and through the commander's own relay. When the direct path dies the
+A machine paired over iroh holds one QUIC connection to the construct that keeps every path it
+finds: direct, on the LAN, and through the construct's own relay. When the direct path dies the
 connection moves to the relay and back without reconnecting, so nothing is resent.
 
 ### Accounts, setup and tools from the terminal
@@ -62,8 +62,8 @@ ftll accounts list
 cargo ftll loadout import --dry-run             # what agent setups this machine has (Claude Code, OpenCode, Codex, Cursor)
 cargo ftll loadout new base && cargo ftll loadout add base skill ~/.claude/skills/pdf
 cargo ftll loadout assign base --global         # every machine gets it; `ftll loadout status` shows drift
-cargo ftll secret set GITHUB_TOKEN              # stored encrypted on the commander; reference it as secret:GITHUB_TOKEN
-cargo ftll mcp executor install                 # run Executor (pinned) on the commander
+cargo ftll secret set GITHUB_TOKEN              # stored encrypted on the construct; reference it as secret:GITHUB_TOKEN
+cargo ftll mcp executor install                 # run Executor (pinned) on the construct
 cargo ftll mcp add github --url https://api.githubcopilot.com/mcp --header 'Authorization=Bearer {secret:GITHUB_TOKEN}'
 cargo ftll mcp to-executor github               # agents reach it through the one `executor` server
 cargo ftll pair --agent claude                  # FTLL's own tools for Claude Code, Codex or a script (MCP.md)
@@ -105,7 +105,7 @@ These run real agents through `ftll up` against `opencode` on `PATH`.
 scripts/e2e-first-session.sh                    # a real session from a fresh data folder
 scripts/e2e-approvals.sh                        # approvals, runtime modes and questions
 scripts/e2e-composer.sh                         # queue, steer, attachments, /clear, /compact, rewind
-scripts/e2e/two-satellites.sh                   # two real satellites behind one commander
+scripts/e2e/two-satellites.sh                   # two real satellites behind one construct
 scripts/e2e/delegate.sh                         # an agent on one satellite starts a thread on another
 scripts/e2e/mcp.sh                              # Claude Code through `ftll mcp serve`
 ```
@@ -120,7 +120,7 @@ and run in release, one filter at a time:
 ```sh
 cargo test --release -p ftll-design --test it design::streaming -- --nocapture   # a streaming thread's frame budget
 cargo test --release -p ftll-testkit --test it link_latency:: -- --nocapture     # chat p99 under 5 ms beside a 100 MB transfer
-cargo test --release -p ftll-commander --test it latency:: -- --nocapture        # the commander adds under 2 ms at p99
+cargo test --release -p ftll-commander --test it latency:: -- --nocapture        # the construct adds under 2 ms at p99
 cargo test --release -p ftll-ui --lib sidebar:: -- --nocapture                   # sidebar budgets
 cargo test --release -p ftll-ui --test it palette:: -- --nocapture               # palette budgets
 cargo test --release -p ftll-satellite --test it files::file_search_budget -- --nocapture  # ⌘P over 100,000 files
@@ -145,22 +145,22 @@ FTLL_SIM_SEEDS=50000 FTLL_SIM_THREADS=6 cargo test --release -p ftll-satellite -
  FTLL app (ftll-desktop)
     │  ftll-client ── ftll-link: loopback TCP, or iroh or TLS from another machine
     ▼
- commander (one per fleet; `ftll commander`)   machines, a mirror of every thread, projects,
+ construct (one per fleet; `ftll construct`)   machines, a mirror of every thread, projects,
     │                                          swarms, memory, accounts, loadouts
-    │  ftll-link: memory (ftll up), iroh (QUIC by key; the commander runs its own relay),
+    │  ftll-link: memory (ftll up), iroh (QUIC by key; the construct runs its own relay),
     │  TCP+TLS on loopback and the LAN, SSH to bootstrap a machine
     ▼
  satellite (one per machine; `ftll satellite`)
     ├─ SQLite event log, threads, checkouts and worktrees
-    ├─ the `ftll` MCP server: FTLL's own agent tools, run on the commander
-    ├─ the `executor` MCP server: a tunnel to the commander's Executor and its catalog
+    ├─ the `ftll` MCP server: FTLL's own agent tools, run on the construct
+    ├─ the `executor` MCP server: a tunnel to the construct's Executor and its catalog
     └─ backends ── opencode serve
 ```
 
 The app never touches a machine directly. Files, git, terminals and agents all go through the
 protocol, so a remote machine works the same as the local one. The app talks only to the
-commander, which routes each command to the satellite that owns the thread and serves every
-thread from its mirror, also while that satellite is offline. `ftll up` runs the commander and
+construct, which routes each command to the satellite that owns the thread and serves every
+thread from its mirror, also while that satellite is offline. `ftll up` runs the construct and
 this machine's satellite in one process.
 
 ## Repository layout
@@ -195,14 +195,14 @@ ftll/
 | Path | What it holds |
 | --- | --- |
 | `native/apps/desktop` | `ftll-desktop`, the app: a thin Rune host |
-| `native/apps/cli` | `ftll`, the headless binary: up, satellite, commander, pair, join, service, doctor and more |
+| `native/apps/cli` | `ftll`, the headless binary: up, satellite, construct, pair, join, service, doctor and more |
 | `native/apps/web`, `native/apps/mobile` | Planned hosts |
 | `native/crates/ftll-ui` | Views, state and scenes shared by every host |
 | `native/crates/ftll-design` | The design system: tokens, type, parts, motion, dither, the gallery |
-| `native/crates/ftll-client` | An app's connection to a commander and the state it folds |
+| `native/crates/ftll-client` | An app's connection to a construct and the state it folds |
 | `native/crates/ftll-protocol` | Messages between apps and machines |
 | `native/crates/ftll-link` | Machine links: memory, TCP, stdio and iroh transports, framing, reconnect, lanes |
-| `native/crates/ftll-commander` | The commander role: machines, mirrors, projects, swarms, loadouts, accounts |
+| `native/crates/ftll-commander` | The construct role: machines, mirrors, projects, swarms, loadouts, accounts |
 | `native/crates/ftll-satellite` | The satellite role: a machine's projects, threads and agent backends |
 | `native/crates/ftll-store` | The event log, its projections and receipts, per-subject migrations |
 | `native/crates/ftll-keychain` | Device tokens in the macOS Keychain, the Secret Service, or a private file |

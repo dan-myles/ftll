@@ -38,7 +38,7 @@ ftll mcp executor [status] | install [--yes] | off
 ftll mcp executor use managed | use URL [--key-secret NAME] | use cloud --key-secret NAME
 (each takes --port N, --data-dir D and --json)
 
-The recommended setup: keep MCP servers here, in the catalog on the commander, register each with
+The recommended setup: keep MCP servers here, in the catalog on the construct, register each with
 Executor (`ftll mcp to-executor NAME`), and give every machine only `executor`
 (`ftll loadout assign executor --global`). Servers that must run on each machine (local file
 tools) can still go in a loadout (`ftll loadout add LOADOUT mcp NAME`).";
@@ -160,14 +160,14 @@ fn ask(args: &Args, command: Command, wait: Duration) -> Result<Reply, Failure> 
 fn catalog_call(args: &Args, command: catalog::Command, wait: Duration) -> Result<catalog::Reply, Failure> {
     match ask(args, Command::Catalog(command), wait)? {
         Reply::Catalog(reply) => Ok(reply),
-        other => Err(Failure::failed(format!("the commander answered {other:?}"))),
+        other => Err(Failure::failed(format!("the construct answered {other:?}"))),
     }
 }
 
 fn config_call(args: &Args, command: config::Command) -> Result<config::Reply, Failure> {
     match ask(args, Command::Config(command), QUICK)? {
         Reply::Config(reply) => Ok(reply),
-        other => Err(Failure::failed(format!("the commander answered {other:?}"))),
+        other => Err(Failure::failed(format!("the construct answered {other:?}"))),
     }
 }
 
@@ -180,7 +180,7 @@ fn changed(args: &Args, reply: &config::Reply, done: &str) -> Result<(), Failure
         config::Reply::Changed { rev, changed: false } => {
             println!("Nothing to change: it already was so ({rev}).")
         }
-        other => return Err(Failure::failed(format!("the commander answered {other:?}"))),
+        other => return Err(Failure::failed(format!("the construct answered {other:?}"))),
     }
     Ok(())
 }
@@ -189,7 +189,7 @@ fn describe(server: &McpServer) -> String {
     match &server.transport {
         Transport::Local { command, .. } => format!("local: {}", command.join(" ")),
         Transport::Remote { url, .. } => format!("remote: {url}"),
-        Transport::Executor => "the commander's Executor".into(),
+        Transport::Executor => "the construct's Executor".into(),
     }
 }
 
@@ -197,13 +197,13 @@ fn describe(server: &McpServer) -> String {
 fn exposures(args: &Args) -> Result<BTreeMap<String, Exposed>, Failure> {
     match catalog_call(args, catalog::Command::Exposed, QUICK)? {
         catalog::Reply::Exposures { exposed } => Ok(exposed),
-        other => Err(Failure::failed(format!("the commander answered {other:?}"))),
+        other => Err(Failure::failed(format!("the construct answered {other:?}"))),
     }
 }
 
 fn list(args: &Args) -> Result<(), Failure> {
     let config::Reply::McpServers { servers } = config_call(args, config::Command::McpList)? else {
-        return Err(Failure::failed("the commander answered something else"));
+        return Err(Failure::failed("the construct answered something else"));
     };
     let exposed = exposures(args)?;
     if args.json {
@@ -245,7 +245,7 @@ fn show(args: &Args, name: &str) -> Result<(), Failure> {
         },
     )?;
     let config::Reply::McpServer { entry } = reply else {
-        return Err(Failure::failed(format!("the commander answered {reply:?}")));
+        return Err(Failure::failed(format!("the construct answered {reply:?}")));
     };
     let exposed = exposures(args)?.remove(name);
     if args.json {
@@ -376,7 +376,7 @@ fn add(args: &Args, name: &str) -> Result<(), Failure> {
         return print_json(&replies);
     }
     for (secret, _) in &moved {
-        println!("Stored a value that looked like a secret as secret:{secret}, encrypted on the commander.");
+        println!("Stored a value that looked like a secret as secret:{secret}, encrypted on the construct.");
     }
     changed(args, &replies[0], &format!("Added {name} to the catalog"))?;
     println!(
@@ -398,10 +398,10 @@ fn test(args: &Args, name: &str) -> Result<(), Failure> {
         return print_json(&reply);
     }
     let catalog::Reply::Tested { tools } = reply else {
-        return Err(Failure::failed(format!("the commander answered {reply:?}")));
+        return Err(Failure::failed(format!("the construct answered {reply:?}")));
     };
     println!(
-        "{name} answered on the commander with {} tool{}:",
+        "{name} answered on the construct with {} tool{}:",
         tools.len(),
         if tools.len() == 1 { "" } else { "s" }
     );
@@ -435,7 +435,7 @@ fn to_executor(args: &Args, name: &str) -> Result<(), Failure> {
         return print_json(&reply);
     }
     let catalog::Reply::Exposed { exposed, tools } = reply else {
-        return Err(Failure::failed(format!("the commander answered {reply:?}")));
+        return Err(Failure::failed(format!("the construct answered {reply:?}")));
     };
     println!(
         "Registered {name} with Executor as tools.{} ({} tool{}):",
@@ -530,13 +530,13 @@ fn import_command(args: &Args) -> Result<(), Failure> {
     let copy = !args.has("--no-secrets");
     if args.has("--dry-run") {
         println!(
-            "\nDry run: nothing was written. Without --dry-run, these {} server{} go into the catalog on the commander.",
+            "\nDry run: nothing was written. Without --dry-run, these {} server{} go into the catalog on the construct.",
             found.len(),
             if found.len() == 1 { "" } else { "s" }
         );
         return Ok(());
     }
-    if !args.has("--yes") && !confirm("\nCopy these into the catalog on the commander?", false)? {
+    if !args.has("--yes") && !confirm("\nCopy these into the catalog on the construct?", false)? {
         println!("Nothing was written.");
         return Ok(());
     }
@@ -574,7 +574,7 @@ fn install(args: &Args) -> Result<(), Failure> {
     if !args.has("--yes")
         && !confirm(
             &format!(
-                "Install Executor {} (npm package {}) on the commander, in its own folder? It doesn't touch any \
+                "Install Executor {} (npm package {}) on the machine running your construct, in its own folder? It doesn't touch any \
                  Executor of yours.",
                 executor::PINNED,
                 executor::PACKAGE
@@ -586,7 +586,7 @@ fn install(args: &Args) -> Result<(), Failure> {
         return Ok(());
     }
     println!(
-        "Installing Executor on the commander; the first install downloads its runtime, so it takes a minute."
+        "Installing Executor on the construct; the first install downloads its runtime, so it takes a minute."
     );
     executor_call(args, executor::Command::Install, INSTALL)
 }
@@ -594,7 +594,7 @@ fn install(args: &Args) -> Result<(), Failure> {
 fn executor_call(args: &Args, command: executor::Command, wait: Duration) -> Result<(), Failure> {
     let reply = ask(args, Command::Executor(command), wait)?;
     let Reply::Executor(executor::Reply::Status { status }) = reply else {
-        return Err(Failure::failed(format!("the commander answered {reply:?}")));
+        return Err(Failure::failed(format!("the construct answered {reply:?}")));
     };
     if args.json {
         return print_json(&status);
@@ -655,7 +655,7 @@ pub fn doctor() -> Vec<Result<String, String>> {
     let asked = run_async(async {
         let link = tokio::time::timeout(Duration::from_secs(5), target.link("ftll doctor"))
             .await
-            .map_err(|_| Failure::failed("the commander didn't answer"))??;
+            .map_err(|_| Failure::failed("the construct didn't answer"))??;
         let reply = connect::command(
             &link,
             Command::Executor(executor::Command::Status),
@@ -674,7 +674,7 @@ pub fn doctor() -> Vec<Result<String, String>> {
                     "{line}. Agents reach it as the one `executor` MCP server on machines given the built-in loadout (`ftll loadout assign executor --global`)"
                 ))),
                 (_, Some(next)) => findings.push(Err(format!(
-                    "{line}. FTLL recommends Executor as the one MCP server every machine gets: credentials stay on the commander and agents load tools on demand. Next: `{next}`"
+                    "{line}. FTLL recommends Executor as the one MCP server every machine gets: credentials stay on the construct and agents load tools on demand. Next: `{next}`"
                 ))),
                 (_, None) => findings.push(Err(format!(
                     "{line}{}",
@@ -691,12 +691,12 @@ pub fn doctor() -> Vec<Result<String, String>> {
             let dir = target.data_dir.join(ftll_commander::executor::FOLDER);
             if ftll_commander::executor::supervise::binary(&dir).is_some() {
                 findings.push(Ok(format!(
-                    "Executor {} is installed for this machine's commander, which runs it once it starts",
+                    "Executor {} is installed for the construct on this machine, which runs it once it starts",
                     executor::PINNED
                 )));
             } else {
                 findings.push(Err(format!(
-                    "Executor isn't installed for this machine's commander. FTLL recommends it as the one MCP server every machine gets: credentials stay on the commander and agents load tools on demand. Next: `ftll mcp executor install` with the commander running (it installs Executor {} into the commander's own folder)",
+                    "Executor isn't installed for the construct on this machine. FTLL recommends it as the one MCP server every machine gets: credentials stay on the construct and agents load tools on demand. Next: `ftll mcp executor install` with the construct running (it installs Executor {} into the construct's own folder)",
                     executor::PINNED
                 )));
             }

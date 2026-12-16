@@ -698,7 +698,7 @@ fn bar(s: &State, th: &Theme, w: f32, h: f32) -> El {
                         [
                             parts::separator(th),
                             legend(Stroke::Solid, "Direct"),
-                            legend(Stroke::Dashed, "Commander relay"),
+                            legend(Stroke::Dashed, "Construct relay"),
                             legend(Stroke::Dotted, "Public relay"),
                         ]
                     })

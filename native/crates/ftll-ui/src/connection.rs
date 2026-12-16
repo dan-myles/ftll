@@ -46,7 +46,7 @@ pub fn commander(s: &State) -> String {
         .or_else(|| s.store.fleet.as_ref().map(|f| f.commander.clone()))
         .or_else(|| s.offline.commander.clone())
         .or_else(|| crate::machines::remote_commander(s))
-        .unwrap_or_else(|| s.tr("your commander").to_owned())
+        .unwrap_or_else(|| s.tr("your construct").to_owned())
 }
 
 pub fn phase(s: &State) -> Phase {
@@ -100,10 +100,18 @@ pub fn lamp_line(s: &State, th: &Theme) -> (Status, String) {
     match phase(s) {
         Phase::Here => (
             Status::Online,
-            localized!(th, "This Mac is the commander", "Este Mac es el coordinador"),
+            localized!(
+                th,
+                "This Mac runs your construct",
+                "Este Mac ejecuta tu constructo"
+            ),
         ),
         Phase::Connected | Phase::Back => {
-            let mut parts = vec![localized!(th, "Connected to {name}", "Conectado a {name}")];
+            let mut parts = vec![localized!(
+                th,
+                "Connected to your construct on {name}",
+                "Conectado a tu constructo en {name}"
+            )];
             if let Some(link) = &s.store.link {
                 if let Some(route) = link.route {
                     parts.push(route_word(th, route));
@@ -175,14 +183,14 @@ pub fn version_line(s: &State, th: &Theme) -> Option<String> {
     let theirs = theirs.filter(|theirs| *theirs != app)?;
     Some(localized!(
         th,
-        "This app is {app}; your commander runs {theirs}.",
-        "Esta app es la {app}; tu coordinador ejecuta la {theirs}."
+        "This app is {app}; your construct runs {theirs}.",
+        "Esta app es la {app}; tu constructo ejecuta la {theirs}."
     ))
 }
 
 /// The facts, as name and value pairs, for the card and Settings › This Mac.
 pub fn facts(s: &State, th: &Theme) -> Vec<(String, String)> {
-    let mut out = vec![(localized!(th, "Commander", "Coordinador"), commander(s))];
+    let mut out = vec![(localized!(th, "Construct", "Constructo"), commander(s))];
     if let Some(link) = &s.store.link
         && let Some(software) = &link.software
     {
@@ -271,7 +279,7 @@ pub fn card(s: &State, th: &Theme) -> Option<El> {
                         theme::button(
                             th,
                             "connection-change",
-                            &localized!(th, "Change commander…", "Cambiar de coordinador…"),
+                            &localized!(th, "Change construct…", "Cambiar de constructo…"),
                             Tone::Secondary,
                         )
                         .on_press(|s: &mut State| {
@@ -557,7 +565,7 @@ mod tests {
         connected(&mut rt, "stapler");
         assert_eq!(
             says(&rt, "connection-lamp").as_deref(),
-            Some("Connected to stapler · LAN · 4 ms")
+            Some("Connected to your construct on stapler · LAN · 4 ms")
         );
         assert!(says(&rt, "connection-strip").is_none());
 
@@ -605,10 +613,10 @@ mod tests {
             rt.elements()
                 .iter()
                 .any(|e| e.text.as_deref() == Some("8f3c2a91d4")),
-            "the card shows the commander's short key, not its name"
+            "the card shows the construct's short key, not its name"
         );
         let line = format!(
-            "This app is {}; your commander runs 9.9.9.",
+            "This app is {}; your construct runs 9.9.9.",
             env!("CARGO_PKG_VERSION")
         );
         assert!(
@@ -655,7 +663,7 @@ mod tests {
         connected(&mut rt, "this-mac");
         assert_eq!(
             says(&rt, "connection-lamp").as_deref(),
-            Some("This Mac is the commander")
+            Some("This Mac runs your construct")
         );
     }
 }

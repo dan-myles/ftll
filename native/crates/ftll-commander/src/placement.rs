@@ -285,10 +285,10 @@ impl Core {
             ([], [only]) => Ok(only.id.clone()),
             ([], []) => Err(RpcError::new(
                 ErrorCode::Unreachable,
-                "no machine has joined this commander yet",
+                "no machine has joined this construct yet",
             )),
             _ => Err(bad_request(
-                "this commander has several machines and no home one: name a machine with placement.project_add",
+                "this construct has several machines and no home one: name a machine with placement.project_add",
             )),
         }
     }

@@ -115,11 +115,11 @@ impl AgentTool for ThreadTool {
 }
 
 fn failed(error: impl std::fmt::Display) -> Done {
-    Done::fresh(ToolResult::error(format!("FTLL's commander failed: {error}")))
+    Done::fresh(ToolResult::error(format!("FTLL's construct failed: {error}")))
 }
 
 fn failure(error: impl std::fmt::Display) -> ToolResult {
-    ToolResult::error(format!("FTLL's commander failed: {error}"))
+    ToolResult::error(format!("FTLL's construct failed: {error}"))
 }
 
 /// A routed command's error, for the agent.

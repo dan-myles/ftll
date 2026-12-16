@@ -16,7 +16,7 @@ use tokio::{
 use zeroize::Zeroizing;
 
 const LIMIT: usize = 1024 * 1024;
-const UNREACHABLE: &str = "The commander isn't reachable. FTLL can't use the requested secrets.";
+const UNREACHABLE: &str = "The construct isn't reachable. FTLL can't use the requested secrets.";
 
 async fn capture(mut pipe: tokio::net::UnixStream) -> io::Result<Zeroizing<Vec<u8>>> {
     let mut bytes = Zeroizing::new(Vec::new());

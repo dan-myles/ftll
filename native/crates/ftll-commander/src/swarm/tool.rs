@@ -133,12 +133,12 @@ async fn caller_owner(act: &Act) -> Result<(ProjectId, Owner), ToolResult> {
             Ok::<_, crate::Error>((part, pm))
         })
         .await
-        .map_err(|error| ToolResult::error(format!("FTLL's commander failed: {error}")))?;
+        .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))?;
     match found {
         // The Chief of Staff (C1): its batches run in the project it names, owned by that
         // project's swarm.
         (Some(crate::captain::Part::Captain(captain)), _) if captain.as_str() == crate::chief::ID => Err(
-            ToolResult::error("Commander names the `project` its batch runs in."),
+            ToolResult::error("Construct names the `project` its batch runs in."),
         ),
         (Some(crate::captain::Part::Captain(captain) | crate::captain::Part::Crew(captain)), _) => {
             Ok((project, Owner::Named { captain }))
@@ -165,7 +165,7 @@ pub async fn launch(act: &Act, arguments: &Value) -> Done {
         // The Chief of Staff (C1)
         Agent::Thread(_) if chief => match text(arguments, "project") {
             Some(project) => (ProjectId(project), Owner::Project),
-            None => return ToolResult::error("Commander names the `project` its batch runs in.").into(),
+            None => return ToolResult::error("Construct names the `project` its batch runs in.").into(),
         },
         Agent::Thread(_) => match caller_owner(act).await {
             Ok(found) => found,
@@ -254,7 +254,7 @@ async fn reach(
                 .commander
                 .read(move |core| super::load(core.conn(), &wanted))
                 .await
-                .map_err(|error| ToolResult::error(format!("FTLL's commander failed: {error}")))?;
+                .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))?;
             if found.is_none_or(|row| row.project != project) {
                 return Err(ToolResult::error(format!("No batch {batch} in this project.")));
             }
@@ -307,7 +307,7 @@ pub async fn status(act: &Act, arguments: &Value) -> Done {
             }
             ToolResult::json(&json!({ "batches": shown })).into()
         }
-        Err(error) => ToolResult::error(format!("FTLL's commander failed: {error}")).into(),
+        Err(error) => ToolResult::error(format!("FTLL's construct failed: {error}")).into(),
     }
 }
 

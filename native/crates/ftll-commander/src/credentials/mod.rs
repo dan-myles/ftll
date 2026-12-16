@@ -77,7 +77,7 @@ pub fn open(sealer: &Sealer, row: &Row) -> Result<Value, RpcError> {
         .map(|text| Value(Secret::new(text)))
         .map_err(|_| {
             internal(format!(
-                "the account {} can't be opened with this commander's key",
+                "the account {} can't be opened with this construct's key",
                 row.id
             ))
         })
@@ -140,7 +140,7 @@ pub async fn command(
     // Never queued: a key must not wait in the outbox, and every answer is about now.
     if !delivery.is_now() {
         return Err(bad(
-            "accounts change only while the commander is reachable; this is never queued",
+            "accounts change only while the construct is reachable; this is never queued",
         ));
     }
     command.validate().map_err(bad)?;

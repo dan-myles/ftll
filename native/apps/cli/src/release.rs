@@ -269,7 +269,7 @@ impl ftll_commander::release::Apply for CommanderApply {
         let exe = Self::exe()?;
         if exe.components().any(|part| part.as_os_str() == "target") {
             return Err(format!(
-                "this commander runs a build from a checkout ({}); update it with `ftll update --from`",
+                "this construct runs a build from a checkout ({}); update it with `ftll update --from`",
                 exe.display()
             ));
         }

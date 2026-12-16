@@ -88,7 +88,7 @@ impl Reach {
                     .map_err(|error| Failure::failed(format!("reading {}: {error}", dir.display())))?
                     .ok_or_else(|| {
                         Failure::failed(format!(
-                            "no agent is paired in {}. Pair one with `ftll pair --agent NAME` on the commander",
+                            "no agent is paired in {}. Pair one with `ftll pair --agent NAME` on the construct",
                             dir.display()
                         ))
                     })?;
@@ -108,7 +108,7 @@ impl Reach {
                 let stream = tokio::time::timeout(CONNECT, dialer.dial())
                     .await
                     .map_err(|_| {
-                        Failure::failed(format!("the commander at {} didn't answer", joined.commander))
+                        Failure::failed(format!("the construct at {} didn't answer", joined.commander))
                     })?
                     .map_err(|error| Failure::failed(format!("reaching {}: {error}", joined.commander)))?;
                 let mut config = LinkConfig::new(Role::Client, &joined.name);
@@ -117,7 +117,7 @@ impl Reach {
                 config.handshake_timeout = CONNECT;
                 let (link, incoming, _) = Link::dial(stream, config)
                     .await
-                    .map_err(|error| Failure::failed(format!("the commander refused this agent: {error}")))?;
+                    .map_err(|error| Failure::failed(format!("the construct refused this agent: {error}")))?;
                 tokio::spawn(async move {
                     let mut incoming = incoming;
                     while incoming.next().await.is_some() {}
@@ -158,13 +158,13 @@ impl Caller {
             };
             match link.request_within::<_, Reply>(&request, CALL).await {
                 Ok(Reply::ToolResult { result }) => return Ok(result),
-                Ok(other) => return Err(Failure::failed(format!("the commander answered {other:?}"))),
+                Ok(other) => return Err(Failure::failed(format!("the construct answered {other:?}"))),
                 Err(LinkError::Remote(error)) => return Err(Failure::failed(error.message)),
                 Err(error) if Instant::now() < deadline => {
-                    tracing::debug!(%error, "the link to the commander dropped; calling again");
+                    tracing::debug!(%error, "the link to the construct dropped; calling again");
                     *self.link.lock().await = None;
                 }
-                Err(error) => return Err(Failure::failed(format!("the commander didn't answer: {error}"))),
+                Err(error) => return Err(Failure::failed(format!("the construct didn't answer: {error}"))),
             }
         }
     }
@@ -179,7 +179,7 @@ impl Host for Caller {
             match Caller::call(self, request_id(), call.tool, call.arguments).await {
                 Ok(result) => result,
                 Err(Failure::Failed(message) | Failure::Usage(message)) => ToolResult::error(format!(
-                    "FTLL's commander couldn't be reached: {message}. Nothing ran; retry in a moment."
+                    "FTLL's construct couldn't be reached: {message}. Nothing ran; retry in a moment."
                 )),
             }
         })
@@ -210,7 +210,7 @@ fn serve_command(args: Vec<String>) -> Result<(), Failure> {
     args.only(&["--agent"])?;
     let agent = args.flag("--agent").ok_or_else(|| {
         Failure::Usage(
-            "name the paired agent with --agent NAME (pair one on the commander with `ftll pair --agent NAME`)".into(),
+            "name the paired agent with --agent NAME (pair one on the construct with `ftll pair --agent NAME`)".into(),
         )
     })?;
     let (reach, name) = reach_of(&args, Some(agent))?;

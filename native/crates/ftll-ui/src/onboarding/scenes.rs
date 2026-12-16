@@ -137,7 +137,7 @@ pub fn connect_asking(s: &mut State) {
 /// `mini` refused this Mac: what happened, and Ask again.
 pub fn connect_refused(s: &mut State) {
     connect_asking(s);
-    s.joined(1, Err("The commander denied this device.".into()));
+    s.joined(1, Err("The construct denied this device.".into()));
 }
 
 pub fn welcome_starting(s: &mut State) {
@@ -470,7 +470,7 @@ pub fn machines_pairing(s: &mut State) {
         + 14 * 60_000
         + 32_000;
     s.onboarding.pairing = Some(Pairing {
-        link: "ftll://3mh7q2xbd5cfi6yzkt4wdkq6n4zqvzc2xdpr2sbqjfjcfsxj6tfa?relay=commander&addr=192.168.1.20%3A7421#k2vb7qz5y3xjw4hcm6tdl4a2pe".into(),
+        link: "ftll://3mh7q2xbd5cfi6yzkt4wdkq6n4zqvzc2xdpr2sbqjfjcfsxj6tfa?relay=construct&addr=192.168.1.20%3A7421#k2vb7qz5y3xjw4hcm6tdl4a2pe".into(),
         role: Role::Satellite,
         scopes: vec![],
         expires,

@@ -21,7 +21,7 @@ name, whether it is online, how many runs it has going, whether it runs threads,
 there (only a machine that runs threads takes one). A build and simulator machine runs no threads: send it \
 builds with `ftll_build` and simulators with `ftll_device`. `unavailable` says what a machine can't do and why \
 (`ios: iOS simulators need macOS with Xcode`): don't ask a machine for it. `status` (with `machine`) adds its threads, load, link route and config state. `network` shows how \
-the commander takes links. `doctor` checks a machine's agent setup; `fix` runs a fix it offered. \
+the construct takes links. `doctor` checks a machine's agent setup; `fix` runs a fix it offered. \
 `diagnose` runs `ftll doctor` on a machine and gives every finding. `diagnose`, `rename` and `remirror` need \
 an admin device.",
     schema,

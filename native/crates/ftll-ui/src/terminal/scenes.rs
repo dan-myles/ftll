@@ -40,7 +40,7 @@ fn colours_bytes() -> String {
               Cargo.toml  README.md   \x1b[32mbuild.sh\x1b[0m\r\n\
               \x1b[36mCLAUDE.md\x1b[0m -> AGENTS.md\r\n";
     let log = "\x1b[33m*\x1b[0m \x1b[33mb42bd8c\x1b[0m\x1b[33m (\x1b[1;36mHEAD\x1b[0m\x1b[33m -> \x1b[1;32mmain\x1b[0m\x1b[33m)\x1b[0m feat(trust): TLS\r\n\
-               \x1b[33m*\x1b[0m \x1b[33me26403e\x1b[0m feat(commander): the mirror\r\n\
+               \x1b[33m*\x1b[0m \x1b[33me26403e\x1b[0m feat(construct): the mirror\r\n\
                \x1b[33m*\x1b[0m   \x1b[33m5286f34\x1b[0m Merge branch 'git'\r\n\
                \x1b[31m|\x1b[0m\x1b[32m\\\x1b[0m  \r\n\
                \x1b[31m|\x1b[0m \x1b[32m*\x1b[0m \x1b[33m9619b18\x1b[0m feat(link): lanes\r\n\

@@ -76,7 +76,7 @@ pub async fn command(
     if link.remote().role != Role::Commander {
         return Err(RpcError::new(
             ErrorCode::BadRequest,
-            "only this machine's commander leases its devices",
+            "only the construct on this machine leases its devices",
         ));
     }
     if let Device::Setup { tool } = device {

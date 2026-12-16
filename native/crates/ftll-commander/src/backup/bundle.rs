@@ -368,13 +368,13 @@ pub fn export(dir: &Path, out: &Path, passphrase: &str, moved: bool, keys: KeySt
     if !dir.join(DATABASE).is_file() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("there is no commander in {}", dir.display()),
+            format!("there is no construct in {}", dir.display()),
         ));
     }
     let lock = if moved {
         Some(crate::lock(dir).map_err(|_| {
             io::Error::other(
-                "a move needs the commander stopped, so nothing changes after the bundle is written: quit \
+                "a move needs the construct stopped, so nothing changes after the bundle is written: quit \
                  FTLL, or `ftll service uninstall`, and export again",
             )
         })?)
@@ -641,7 +641,7 @@ pub fn import(
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             format!(
-                "{} already holds a commander or other files; import only into a new folder (move that one aside first)",
+                "{} already holds a construct or other files; import only into a new folder (move that one aside first)",
                 dir.display()
             ),
         ));
@@ -654,7 +654,7 @@ pub fn import(
     std::fs::create_dir_all(&parent)?;
     let name = dir
         .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the commander's folder needs a name"))?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the construct's folder needs a name"))?
         .to_string_lossy()
         .into_owned();
     // What an import killed on the way left beside the target.
@@ -822,7 +822,7 @@ pub fn import(
             .map_err(|_| invalid("the bundle's database has no log id"))?;
         if log != manifest.log {
             return Err(invalid(
-                "the bundle's database is another commander's than its manifest says",
+                "the bundle's database is another construct's than its manifest says",
             ));
         }
     }
@@ -836,7 +836,7 @@ pub fn import(
             match chain.get(&account)? {
                 Some(there) if there.trim() != key => {
                     return Err(io::Error::other(format!(
-                        "{} already holds a different secrets key for this commander ({}); remove that commander's key \
+                        "{} already holds a different secrets key for this construct ({}); remove that construct's key \
                          first, or import on another machine",
                         chain.store().describe(),
                         log
@@ -861,7 +861,7 @@ pub fn import(
         io::Error::new(
             error.kind(),
             format!(
-                "could not move the imported commander into {}: {error}",
+                "could not move the imported construct into {}: {error}",
                 dir.display()
             ),
         )

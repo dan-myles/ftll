@@ -9,9 +9,9 @@ a look-alike.
 
 **Onboarding is a ledger of what is now true about your fleet.**
 
-Setting up FTLL settles six things: a commander, a harness, models, a project, a thread, and
+Setting up FTLL settles six things: a construct, a harness, models, a project, a thread, and
 optionally a second machine. The screen has two parts. On the left, the ledger: six lines. A line
-that is settled is a fact with a check ("stapler is the commander", "OpenCode 2.4.6 is ready"). The
+that is settled is a fact with a check ("stapler runs your construct", "OpenCode 2.4.6 is ready"). The
 line being settled is marked and bold. The rest are plain words. On the right, one card with one
 question in 44pt type.
 
@@ -46,11 +46,11 @@ computer name `stapler`, macOS 27.0, Apple M5 Max, 64 GB, OpenCode 2.4.6 at
 
 ### 3.1 Command
 
-- Title: "Make stapler the commander" (the machine's own name).
-- Lead: "The commander holds your projects, captains, memory and keys. Every other machine you add
+- Title: "Make stapler the construct" (the machine's own name).
+- Lead: "The construct holds your projects, captains, memory and keys. Every other machine you add
   only runs threads for it."
-- Two options. "stapler is the commander", with the machine's facts and "Everything stays in ~/.ftll
-  on this Mac", is chosen by default. "Connect to a commander you already run" takes a pairing link
+- Two options. "stapler runs your construct", with the machine's facts and "Everything stays in ~/.ftll
+  on this Mac", is chosen by default. "Connect to a construct you already run" takes a pairing link
   or a scanned code.
 - Before this card appears, the app has already started its embedded `ftll up` with no prompt
   (DECISIONS.md). Choosing "Connect" stops it once the connection is made.
@@ -58,11 +58,11 @@ computer name `stapler`, macOS 27.0, Apple M5 Max, 64 GB, OpenCode 2.4.6 at
 
 **Connect path.** The option opens a link field (paste works anywhere on the card; "Scan a code"
 uses the camera where there is one). Once a link is given the card becomes "Check the six words":
-the link in a `well`, then the six-word phrase derived from the commander's certificate in
-`DISPLAY`, then the commander's name, system, FTLL version and certificate fingerprint. The button
+the link in a `well`, then the six-word phrase derived from the construct's certificate in
+`DISPLAY`, then the construct's name, system, FTLL version and certificate fingerprint. The button
 is "They match, connect". The hint says what to do when they do not: "They differ? Go back and ask
-for a new link". A client that connects to a commander skips Harness, Providers and Project when
-that commander already has them; the ledger shows those lines settled with the commander's facts.
+for a new link". A client that connects to a construct skips Harness, Providers and Project when
+that construct already has them; the ledger shows those lines settled with the construct's facts.
 
 ### 3.2 Harness
 
@@ -99,12 +99,12 @@ port is taken.
     account needed." State: "Ready". The count and names come from the harness, not from a list in
     the app.
   - **Subscriptions** (as built, unit K1): sign in through OpenCode's own browser or device flow
-    (ChatGPT, GitHub Copilot, xAI, OpenCode and the rest OpenCode 2.4.6 offers); the commander keeps
+    (ChatGPT, GitHub Copilot, xAI, OpenCode and the rest OpenCode 2.4.6 offers); the construct keeps
     the login and gives it to every machine ([BYOK.md](BYOK.md)). OpenCode 2.4.6 has no Claude
     subscription sign-in of its own (its `claude-agent` provider reads Claude Code's own login on
     each machine), so none is offered here.
   - **API keys**: "Anthropic, OpenAI, Google, OpenRouter and the rest." Several per provider, kept
-    on the commander. A small form in place: provider, a name, the key (masked, never shown again).
+    on the construct. A small form in place: provider, a name, the key (masked, never shown again).
   - **Custom endpoint**: an OpenAI-compatible base URL and key.
 - The button names what will happen: "Continue with free models" when nothing was added, "Continue"
   once an account exists.
@@ -119,7 +119,7 @@ port is taken.
   takes a URL and a destination under `~/ftll`.
 - The hint reports what was found at the path: "Git repository on main", or "Not a git repository
   yet. FTLL will run `git init` when the first thread starts".
-- Button: "Add ftll" (the folder's name). "Skip for now" is offered here, because a commander with
+- Button: "Add ftll" (the folder's name). "Skip for now" is offered here, because a construct with
   no project is a valid state.
 - Clone shows the same progress pattern as the install, and its failure the same failure card.
 
@@ -149,9 +149,9 @@ port is taken.
 
 ## 4. Resume, skip, re-run
 
-- **Resume.** Each settled line is a fact in the commander's log, not UI state. On launch the app
+- **Resume.** Each settled line is a fact in the construct's log, not UI state. On launch the app
   reads which facts hold and opens on the first one that does not. The lead of that card says so
-  once: "You stopped here on Tuesday. The commander was already set up, so this picks up where you
+  once: "You stopped here on Tuesday. The construct was already set up, so this picks up where you
   left it." Nothing is asked twice. A download that was interrupted resumes from its bytes.
 - **Quit midway** needs no confirmation. Closing the window during an install lets the install
   finish in the daemon.
@@ -266,7 +266,7 @@ Added by this design:
 
 1. A test that no step title wraps at 1440, 1100 and 900pt wide, and at text scale 1.3.
 2. A test that every string shown as a fact (machine name, version, path, model count and names)
-   comes from the commander or the harness, by running the flow against a testkit fleet whose values
+   comes from the construct or the harness, by running the flow against a testkit fleet whose values
    differ from the prototype's.
 3. A Runtime test that walks the whole flow with keys only.
 4. Idle: on every step with nothing running, no frame is requested for 5 s.
@@ -279,46 +279,46 @@ The first launch plays the 1.6 s sandstorm. A click or Return skips it. Reduce M
 the role choice immediately. Neither path starts a daemon.
 
 The Onboarding page in Paper pairs a diagram on the left with a form on the right.
-The artwork uses the same Lorenz field, chrome commander, viewer and paths as the artboards.
+The artwork uses the same Lorenz field, chrome construct, viewer and paths as the artboards.
 Rune lays out the labels and controls. On a narrow window the diagram gives way to the form.
 Short windows scroll. Arrow keys change roles, Return takes the primary action, Escape goes
-back and ⌘. skips an optional step. The final page lists what the commander confirmed.
+back and ⌘. skips an optional step. The final page lists what the construct confirmed.
 
 **Steps and what each runs** (`native/crates/ftll-ui/src/onboarding`, `ftll_protocol::setup`):
 
 | Step | Runs | Settles as |
 | --- | --- | --- |
-| Welcome | “Connect to my commander” opens the pairing page. “Set up this Mac” starts `ftll up` and waits for it | "stapler is the commander" |
-| Commander | reached by Back or Settings › Set up again: this Mac, or C5's connect dialog | "stapler is the commander" |
+| Welcome | “Connect to my construct” opens the pairing page. “Set up this Mac” starts `ftll up` and waits for it | "stapler runs your construct" |
+| Construct | reached by Back or Settings › Set up again: this Mac, or C5's connect dialog | "stapler runs your construct" |
 | Agent | `setup.doctor` on the home satellite: the `opencode` binary and its version, its server answering, a default model, the data folder. A failed check's fix runs with `setup.fix` (`npm install --global @opencode/cli@2.4.6` then a restart, or a restart alone) | "OpenCode 2.4.6 is ready" |
 | Accounts | OpenCode lists available sign-ins. Users can also add keys and endpoints, import accounts or continue with free models. | Connected accounts or “No account yet” |
-| Your setup | `setup.import_scan` (a dry run of `ftll loadout import` on the commander's machine; secrets are named, never sent), then `setup.import_apply` with the items the user kept, into the loadout `imported`, assigned everywhere | "Brought 3 items from stapler" |
+| Your setup | `setup.import_scan` (a dry run of `ftll loadout import` on the construct's machine; secrets are named, never sent), then `setup.import_apply` with the items the user kept, into the loadout `imported`, assigned everywhere | "Brought 3 items from stapler" |
 | Tools | `executor.status`, then for Executor: `executor.configure` (managed), `executor.install`, `config.assign executor global`, one request at a time | "Executor holds your tools" or "Tools stay per machine" |
 | First project | a repo URL or `owner/name`, `RepoAdd` and the choice of a worktree or the checkout | "ftll is the first project" |
 | Other machines | `device.pair` (satellite), shown as a QR code and the `ftll join` line; `machine.list` once a second while the link is up | "forge joined" or "Only stapler, for now" |
 | Done | Open FTLL immediately or take the feature tour. Opening FTLL creates the first thread if a repo was chosen. | |
 
-Where onboarding is (`setup.state`, `setup.save`) lives on the commander, in the `setup` subject:
-the app asks once per connection and opens the saved step, settled lines filled in. A commander
+Where onboarding is (`setup.state`, `setup.save`) lives on the construct, in the `setup` subject:
+the app asks once per connection and opens the saved step, settled lines filled in. A construct
 with projects and no saved progress predates onboarding and reads as finished. Settings has "Set
 up again". Live waits (the doctor, the scan, the copy, the install, a pairing link) step the
 thinking strip or the progress track on the app's 12 fps pacer and draw nothing at rest.
 
 **Roles first (O2, 2026-12-14).** The app no longer starts `ftll up` on launch. `ftll_client::app_launch`
 reads this Mac's role (`role.json` in the app's folder; a Mac set up before roles reads as a client
-when it paired with a commander, as the commander when `~/.ftll/commander` exists) and hands the
+when it paired with a construct, as the construct when `~/.ftll/commander` exists) and hands the
 window no connection when there is none. Until a role is chosen nothing runs, no folder is made
 (the window's own files wait too) and nothing is probed. The welcome's keys (`1`, `2`, `↑` `↓`, `↵`)
-select a role. A client pairs on the next page. A local commander starts `ftll up`, says what the link last heard if it takes over 8 s, then asks
-`setup.state` and opens the agent check (or the app, when that commander is already set up).
+select a role. A client pairs on the next page. A local construct starts `ftll up`, says what the link last heard if it takes over 8 s, then asks
+`setup.state` and opens the agent check (or the app, when that construct is already set up).
 
-The pairing page lists nearby commanders over mDNS (COMMANDER.md §1.6). Select one, then
+The pairing page lists nearby constructs over mDNS (COMMANDER.md §1.6). Select one, then
 compare the six words on its Machines screen before approving the request. The request lasts
 up to 15 minutes. Escape cancels it. To pair by link instead, use Machines › Pair › App
-or run `ftll pair --role client` on the commander. A bare `ftll pair` creates a satellite link.
+or run `ftll pair --role client` on the construct. A bare `ftll pair` creates a satellite link.
 Once connected, a client can open FTLL or take the tour. Neither action reads or saves the remote setup.
 
-On a commander, Done offers "Start FTLL when you log in", on by default, and says the file it
+On a construct, Done offers "Start FTLL when you log in", on by default, and says the file it
 adds. Open then runs `ftll service install --role up --replace`: the service takes over from
 the `ftll up` the app started (the install stops it), `role.json` notes the service, and from then
 on the app connects to the service's FTLL and never starts one itself. Turning it off opens the
@@ -327,15 +327,15 @@ app without it. A failed install says why and keeps setup open.
 Settings › This Mac shows the role, whether this Mac runs agents, and everything FTLL keeps on it:
 its folders and their sizes, its keychain items (every item under the `dev.ftll` service), its
 login services, the `ftll` command on `PATH`, and the port it listens on. "Remove FTLL from this
-Mac" asks once, saying what the role means for it (a commander's projects and threads go with
-it; a client's commander keeps everything). Then it stops and removes the services, stops the
+Mac" asks once, saying what the role means for it (a construct's projects and threads go with
+it; a client's construct keeps everything). Then it stops and removes the services, stops the
 running FTLL, takes back the command and the keychain items, deletes the folders, and offers
 Quit. A failed step says which; running it again finishes the rest (`ftll_client::this_mac`).
 
-This Mac's "Change role" says what moves before anything does. A commander becoming a client
+This Mac's "Change role" says what moves before anything does. A construct becoming a client
 stops its FTLL and login service and keeps its folder (its projects and threads, with the way to
-Backups to move them first), then setup opens on Connect. A client becoming the commander forgets
-its commander, whose projects and threads stay there, and setup starts this Mac's own as the
+Backups to move them first), then setup opens on Connect. A client becoming the construct forgets
+its construct, whose projects and threads stay there, and setup starts this Mac's own as the
 welcome would (`ftll_client::this_mac::stop_commander`, `Connector::go_local`).
 
 The welcome has two roles, not three. A satellite is set up headless (`ftll join <link>`, then
@@ -348,19 +348,19 @@ on "Also run threads on this Mac" later. Both are still owed: O2's later PRs bui
   "Connect an account", the Accounts page's add sheet); the agent check says which model new
   threads use; Done opens a real first thread instead of sending
   "pong" from inside setup.
-- "Connect to a commander you already run" is the Commander step's second option. Continue opens
+- "Connect to a construct you already run" is the Construct step's second option. Continue opens
   the Fleet UI's connect dialog (C5: paste the link, compare the six words); once the app links to
-  that commander, onboarding gives way to the app on it, whose own setup is its own.
+  that construct, onboarding gives way to the app on it, whose own setup is its own.
 - A Mac without OpenCode (or with a version FTLL can't drive) still runs `ftll up`: the satellite
   boots with its backend deferred (`ftll_satellite::deferred`), agent calls fail saying OpenCode
   isn't running and why, and the agent check reports "OpenCode isn't installed". Its fix installs
   OpenCode and starts it in place, with the config, secrets and sessions it would have had at
   boot, without restarting `ftll up`.
 
-The optional tour covers the commander, shared setup, direct connections and how Commander
+The optional tour covers the construct, shared setup, direct connections and how Construct
 routes ideas to each project’s swarm. A swarm acts as its project’s chief of staff. The tour also
 shows builds, agent issues, live devices, 3D scenes, review and dreams. It previews shared
-commanders and ends with the morning brief.
+constructs and ends with the morning brief.
 Sharing is marked “Coming soon”. Its conversation is an example with no actions.
 The current page stays in memory. Back from the first page returns to Ready, where Open FTLL
 bypasses the tour. Opening FTLL at the end has the same effect. Users choose their own accounts.
@@ -370,5 +370,5 @@ step, a failing agent check and its fix, a cancelled import whose late answer is
 Executor chain in order, the optional tour and title layout at 1440, 1100 and 900 pt. The design audits cover
 every `ob-*` scene. `scripts/e2e-onboarding.sh` runs the real app with `--realtime --script` against
 a real `ftll up` in a throwaway home and data folder, through every step to the first thread, and
-reads back what the commander kept.
+reads back what the construct kept.
 

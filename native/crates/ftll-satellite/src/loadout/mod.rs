@@ -651,7 +651,7 @@ impl Applier {
                                 return Err(RpcError::new(
                                     ErrorCode::BadRequest,
                                     format!(
-                                        "the commander's {} is {size} bytes, not {}",
+                                        "the construct's {} is {size} bytes, not {}",
                                         file.blob, file.size
                                     ),
                                 ));
@@ -659,7 +659,7 @@ impl Applier {
                             self.blobs.fetch(link, &ticket, &file.blob, size).await
                         }
                         Ok(other) => Err(internal(format!(
-                            "the commander answered config.blob with {other:?}"
+                            "the construct answered config.blob with {other:?}"
                         ))),
                         Err(LinkError::Remote(error)) => Err(error),
                         Err(error) => Err(internal(error)),
@@ -669,7 +669,7 @@ impl Applier {
                     RpcError::new(
                         error.code,
                         format!(
-                            "skill:{}: fetching {} from the commander: {}",
+                            "skill:{}: fetching {} from the construct: {}",
                             skill.name, file.path, error.message
                         ),
                     )

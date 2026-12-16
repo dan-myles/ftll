@@ -96,7 +96,7 @@ impl Route {
             Route::Lan => "lan",
             Route::Direct => "direct",
             Route::Relayed => "relayed",
-            Route::RelayedCommander => "relayed via the commander",
+            Route::RelayedCommander => "relayed via the construct",
             Route::RelayedN0 => "relayed via n0",
             // SSH bootstrap (P2)
             Route::Ssh => "over ssh",

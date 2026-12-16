@@ -473,7 +473,7 @@ fn six_churn_wakes_in_three_minutes_trip_the_breaker_and_raise_an_alert() {
             Event::Hub(ftll_protocol::hub::Event::Tripped { .. })
         )
     });
-    assert!(tripped, "the trip is in the commander's log");
+    assert!(tripped, "the trip is in the construct's log");
     // The cooldown ends by itself: the held event goes then, once.
     world.now += COOLDOWN_MS;
     world.settle_loop(true);

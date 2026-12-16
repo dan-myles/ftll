@@ -22,7 +22,7 @@ pub const INSTRUCTIONS: &str = "FTLL's tools: everything the user can do in FTLL
 act for that thread: you can start threads (other agents) on any of the user's machines, talk to them and to \
 the agents that message you, read and organize your project's threads, use git, files and terminals, and ask \
 the user a question. A message from another agent says so in its first line; answer it with the thread \
-tool's `send`. If a tool says FTLL's commander is unreachable, retry in a moment or carry on without it.";
+tool's `send`. If a tool says FTLL's construct is unreachable, retry in a moment or carry on without it.";
 
 /// What an agent outside FTLL is told when it connects (`ftll mcp`, the commander's `/mcp`).
 pub const OUTSIDE_INSTRUCTIONS: &str = "FTLL's tools: everything the user can do in FTLL's app, as this \

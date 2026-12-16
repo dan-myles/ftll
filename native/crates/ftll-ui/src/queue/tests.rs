@@ -286,7 +286,7 @@ fn notifications_and_the_badge_follow_the_queue_once_each() {
         .iter()
         .map(|n| n.id.clone())
         .collect();
-    assert_eq!(posted, ["queue-notice:n:loud"], "the commander's policy decides");
+    assert_eq!(posted, ["queue-notice:n:loud"], "the construct's policy decides");
     assert_eq!(notes.posted.lock().unwrap()[0].title, "ftll swarm asks");
     // The same queue again posts nothing; answered elsewhere, it is withdrawn.
     queue_now(&mut rt, |_| {});

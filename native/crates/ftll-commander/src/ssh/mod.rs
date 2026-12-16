@@ -275,8 +275,8 @@ fn binary(dir: &Path, platform: Platform) -> Result<PathBuf, SshFailure> {
         return std::env::current_exe().map_err(|error| {
             failure(
                 SshProblem::NoBinary,
-                format!("Couldn't find this commander's own ftll: {error}"),
-                "Start the commander from its ftll binary, then try again.",
+                format!("Couldn't find this construct's own ftll: {error}"),
+                "Start the construct from its ftll binary, then try again.",
                 None,
             )
         });
@@ -424,14 +424,14 @@ async fn run(job: &Job, plan: &Plan) -> Result<(), SshFailure> {
     let (sum, size) = checksum(build.clone()).await?;
     let ours = crate::server::SOFTWARE;
     if probe.sha256.as_deref() == Some(sum.as_str()) {
-        job.done(format!("{name} has this commander's {ours} already"));
+        job.done(format!("{name} has this construct's {ours} already"));
     } else {
         if let Some(theirs) = probe.version.as_deref()
             && remote::version_of(theirs) > remote::version_of(ours)
         {
             return Err(failure(
                 SshProblem::RemoteNewer,
-                format!("{name} has {theirs}, which is newer than this commander's {ours}."),
+                format!("{name} has {theirs}, which is newer than this construct's {ours}."),
                 "Update FTLL on this machine first, then add it again.",
                 None,
             ));
@@ -533,7 +533,7 @@ async fn run(job: &Job, plan: &Plan) -> Result<(), SshFailure> {
                 ),
                 (_, _) if plan.install => (
                     format!(
-                        "Check that {name} can reach this commander (Machines, who can reach it). Its service log there says more:"
+                        "Check that {name} can reach this construct (Machines, who can reach it). Its service log there says more:"
                     ),
                     vec![format!("ftll service logs --label {}", remote.label())],
                 ),
@@ -557,9 +557,9 @@ async fn run(job: &Job, plan: &Plan) -> Result<(), SshFailure> {
             failure(
                 SshProblem::Other,
                 format!(
-                    "{name} joined, but the commander couldn't keep its link for the next start: {error}"
+                    "{name} joined, but the construct couldn't keep its link for the next start: {error}"
                 ),
-                "Check the commander's folder is writable, then add it again.",
+                "Check the construct's folder is writable, then add it again.",
                 None,
             )
         })?;

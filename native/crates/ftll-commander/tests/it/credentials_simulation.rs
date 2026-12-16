@@ -174,7 +174,7 @@ impl Hub {
     }
 
     fn core(&mut self) -> &mut Core {
-        self.core.as_mut().expect("the commander is open")
+        self.core.as_mut().expect("the construct is open")
     }
 }
 
@@ -190,7 +190,7 @@ impl Up for SimUp {
         let answer = (|| {
             let mut hub = self.hub.lock().unwrap();
             if !hub.online[self.index] || hub.revoked[self.index] {
-                return Err("the commander is unreachable".to_owned());
+                return Err("the construct is unreachable".to_owned());
             }
             let now = self.now.fetch_add(1, Ordering::SeqCst) as i64;
             let from = machine(self.index);
@@ -714,7 +714,7 @@ impl Sim {
                 self.satellites[index].credentials = self.credentials_for(index, &opencode);
             }
             91..95 => {
-                self.trace("the commander restarts".into());
+                self.trace("the construct restarts".into());
                 let mut hub = self.hub.lock().unwrap();
                 hub.core = None;
                 hub.core = Some(Core::open(self.dir.path()).unwrap());
@@ -886,7 +886,7 @@ impl Sim {
                 .windows(value.len())
                 .any(|window| window == value.as_bytes())
             {
-                self.violation(format!("the commander's files hold the value {value}"));
+                self.violation(format!("the construct's files hold the value {value}"));
             }
         }
     }

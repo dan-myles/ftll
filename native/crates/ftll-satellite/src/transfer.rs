@@ -533,7 +533,7 @@ impl<B: Backend> Orchestrator<B> {
         match command {
             Command::Move { .. } => Err(RpcError::new(
                 ErrorCode::Unsupported,
-                "a machine doesn't move threads itself; its commander does",
+                "a machine doesn't move threads itself; its construct does",
             )),
             Command::Freeze {
                 thread,

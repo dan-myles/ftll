@@ -129,7 +129,7 @@ impl HelperStore {
                 hint: hint("unlock it, then try again"),
             }),
             Some(4) => Err(SecretError::NotAuthorized {
-                hint: hint("authorise this commander on your vault"),
+                hint: hint("authorise this construct on your vault"),
             }),
             Some(5) => Err(SecretError::Exists {
                 name: name.cloned().unwrap_or_else(|| SecretName("?".into())),

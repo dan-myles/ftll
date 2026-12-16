@@ -166,7 +166,7 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
     // O2: the page leads with the connection; the count follows it.
     assert_eq!(
         text(&rt, "machines-fact").as_deref(),
-        Some("This Mac is your commander")
+        Some("This Mac runs your construct")
     );
     assert!(
         text(&rt, "machines-count").is_some_and(|count| count.contains("3 machines, 2 online")),
@@ -178,7 +178,7 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
     rt.frame(1.0 / 60.0);
     assert_eq!(
         text(&rt, "machine-route-studio").as_deref(),
-        Some("Relayed through the commander")
+        Some("Relayed through the construct")
     );
     // A healthy backend and a loadout in sync wait in Details; what's pending shows.
     assert!(rt.find("machine-backend-studio").is_none());
@@ -240,7 +240,7 @@ fn pairing_shows_the_commanders_link_and_drops_a_stale_answer() {
     rt.settle_all();
     assert_eq!(
         text(&rt, "machines-fact").as_deref(),
-        Some("This Mac is your commander")
+        Some("This Mac runs your construct")
     );
     assert!(
         text(&rt, "machines-line").is_some_and(|line| line.contains("It runs no threads itself.")),
@@ -502,7 +502,7 @@ fn a_machine_on_another_build_updates_and_says_so_until_it_is_back() {
     }
     rt.update(move |s: &mut State, _| scenes::with_fleet(s, fleet));
     rt.frame(3.0 / 60.0);
-    assert!(rt.find("update-studio").is_none(), "on the commander's build");
+    assert!(rt.find("update-studio").is_none(), "on the construct's build");
     assert!(rt.state.machines.updating.is_empty());
 }
 
@@ -519,7 +519,7 @@ fn a_new_thread_moves_to_the_machine_picked_in_its_composer() {
     assert_eq!(
         label(&rt, "host-chip").as_deref(),
         Some("Runs on this-mac, placed on Any machine"),
-        "the commander's pick unless the project pins a machine"
+        "the construct's pick unless the project pins a machine"
     );
     press(&mut rt, "host-chip");
     rt.click("host-pi");
@@ -637,7 +637,10 @@ fn connecting_checks_the_link_then_pairs_and_only_the_latest_attempt_counts() {
     press(&mut rt, "connect-go");
     rt.update(|s: &mut State, _| s.joined(2, Ok("hq".into())));
     assert!(rt.state.machines.connect.is_none());
-    assert_eq!(rt.state.notice.as_deref(), Some("Connected to the commander hq."));
+    assert_eq!(
+        rt.state.notice.as_deref(),
+        Some("Connected to your construct on hq.")
+    );
 }
 
 // SSH bootstrap (P2)
@@ -953,11 +956,11 @@ fn a_client_sees_the_commanders_own_machine_as_one_that_runs_threads() {
     assert_eq!(text(&rt, "app-status-dev_tablet").as_deref(), Some("Linked now"));
     let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
     for said in [
-        "Connected to this-mac",
-        "this-mac is your commander. It also runs threads.",
+        "Connected to your construct on this-mac",
+        "this-mac stores your projects and threads. It also runs threads.",
         "1 machine · this-mac runs your threads",
-        "The commander's own machine",
-        "commander",
+        "The machine running your construct",
+        "construct",
     ] {
         assert!(texts.iter().any(|t| t.contains(said)), "{said:?} in {texts:?}");
     }

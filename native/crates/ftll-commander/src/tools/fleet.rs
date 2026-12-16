@@ -50,7 +50,7 @@ impl FleetTool {
 }
 
 fn failed(error: impl std::fmt::Display) -> Done {
-    Done::fresh(ToolResult::error(format!("FTLL's commander failed: {error}")))
+    Done::fresh(ToolResult::error(format!("FTLL's construct failed: {error}")))
 }
 
 impl AgentTool for FleetTool {

@@ -119,7 +119,7 @@ impl State {
                 .as_ref()
                 .map(|f| f.commander.as_str())
                 .or(self.offline.commander.as_deref())
-                .unwrap_or_else(|| self.tr("the commander")),
+                .unwrap_or_else(|| self.tr("the construct")),
         )
     }
 

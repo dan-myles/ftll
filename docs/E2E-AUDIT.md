@@ -64,7 +64,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Settle (done) / unsettle, auto-settle after N days or PR merge](PARITY.md#L34) | IMP | a | Live `scripts/e2e/sidebar.sh` moved a thread to Settled and undid the move. Automatic settlement remains component-tested. |
 | [Snooze / wake with presets and custom time](PARITY.md#L35) | NICE | a | Live `scripts/e2e/sidebar.sh` snoozed for an hour, expanded Snoozed and woke the thread. Custom time entry remains component-tested. |
 | [Undo sidebar actions (5 s toast, mod+z)](PARITY.md#L36) | NICE | a | Live `scripts/e2e/sidebar.sh` clicked Undo on the settle toast and checked the saved placement revision. It did not test the keyboard shortcut or expiry. |
-| [Status indicators (running / needs approval / needs input / failed / unread), mark unread](PARITY.md#L37) | CORE | a | Live `scripts/e2e/sidebar.sh` checked the unread badge after a gateway reply and after marking a restored thread unread. The commander retained the mark. |
+| [Status indicators (running / needs approval / needs input / failed / unread), mark unread](PARITY.md#L37) | CORE | a | Live `scripts/e2e/sidebar.sh` checked the unread badge after a gateway reply and after marking a restored thread unread. The construct retained the mark. |
 | ["Working" section and thread groups (beta)](PARITY.md#L38) | NICE | a | Live `scripts/e2e/navigation.sh` added Release notes to Launch week and checked both the group header and stored name. Working remains Runtime-tested. |
 | [Fork thread from a response](PARITY.md#L39) | IMP | a | `e2e_two_satellites::extras` verifies fork ancestry, recall and the clear boundary. |
 | [Side chats (`/side`, `/btw`, "Ask in side chat" on a selection)](PARITY.md#L40) | NICE | a | `e2e_two_satellites::extras` checks side-chat recall and unchanged parent history. Window behavior has Runtime coverage. |
@@ -114,7 +114,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [`@` mentions](PARITY.md#L75) | CORE | a | Live `scripts/e2e-composer.sh --mentions` picked a sibling thread, same-machine checkout and model. The agent used `ftll_thread read` on the selected thread and returned its release code and the model ID. The message had no file attachments and the thread model stayed unchanged. Step 3 of `scripts/e2e-composer.sh` checks file mentions. |
 | [`#` PR references](PARITY.md#L76) | NICE | a | `e2e-composer.sh --pulls` reads GitHub, inserts a PR number in the desktop and verifies no send. |
 | [Context chips (terminal excerpts, diff review comments, preview annotations)](PARITY.md#L77) | IMP | a | Live `scripts/e2e/contexts.sh` sent a terminal selection once and checked that the chip cleared. `scripts/e2e/projects.sh` verified the diff review chip. Browser annotations remain excluded. |
-| [Model picker (per-provider list, search, custom models, mod+shift+m)](PARITY.md#L78) | CORE | a | Live `scripts/e2e-composer.sh --picker` opened Cmd+Shift+M, searched across providers and switched to the gateway model. The commander saved the choice before the first send. Custom model entry remains component-tested. |
+| [Model picker (per-provider list, search, custom models, mod+shift+m)](PARITY.md#L78) | CORE | a | Live `scripts/e2e-composer.sh --picker` opened Cmd+Shift+M, searched across providers and switched to the gateway model. The construct saved the choice before the first send. Custom model entry remains component-tested. |
 | [Reasoning effort / speed traits picker (mod+shift+e)](PARITY.md#L79) | CORE | a | Live `scripts/e2e-composer.sh --picker` opened Cmd+Shift+E and saved a catalog effort variant without starting a turn. The subsequent send used a different model. |
 | [Permission (runtime) mode picker : approval-required / auto-accept-edits / auto / full-access, mod+shift+a](PARITY.md#L80) | CORE | a | `e2e-approvals.sh` changes runtime mode and checks requests. The shortcut has Runtime coverage. |
 | [Workspace mode (local checkout vs new worktree vs reuse) + branch picker](PARITY.md#L82) | CORE | a | Live `scripts/e2e/workspace.sh` moved an empty thread to a new worktree, back to the checkout and into the same worktree again. Each move preserved the draft. The picker created a branch only in the reused worktree, then a gateway turn completed there. |
@@ -123,7 +123,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Send while running: queue vs steer; queued-message list (send now/edit/remove/reorder)](PARITY.md#L85) | CORE | a | `e2e_composer` queues and steers during runs. Editing and ordering the queue have Runtime coverage. |
 | [Stop/interrupt turn](PARITY.md#L86) | CORE | a | Live `scripts/e2e-approvals.sh --gateway` stopped a pending write in the desktop. The card closed, both thread and run stayed interrupted and no file appeared. |
 | [Edit from here / rewind (conversation only, or files too via checkpoint)](PARITY.md#L87) | IMP | a | `e2e_composer` rewinds and checks the removed message. `e2e_repo` separately restores files. |
-| [Prompt history recall (ArrowUp)](PARITY.md#L88) | IMP | a | Live `scripts/e2e/workspace.sh` used Up to recall the sent gateway prompt and Down to return to an empty draft. The commander still had one run and no queued message. |
+| [Prompt history recall (ArrowUp)](PARITY.md#L88) | IMP | a | Live `scripts/e2e/workspace.sh` used Up to recall the sent gateway prompt and Down to return to an empty draft. The construct still had one run and no queued message. |
 | [Prompt stash (mod+s)](PARITY.md#L89) | NICE | a | Live `scripts/e2e/drafts.sh` stashed a draft with Cmd+S, reopened the app, restored the prompt and checked that only that message reached the gateway. |
 | [Send in background / send-and-next / multi-model fan-out](PARITY.md#L90) | NICE | a | `e2e-composer.sh --move` checks both destinations. `e2e_swarm` compares two worktrees using the same gateway model twice. |
 | [`/goal` persistent goals](PARITY.md#L91) | NICE | a | `e2e-composer.sh --gateway` sets, reads and clears the session goal. |
@@ -157,8 +157,8 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [PR checkout as a thread ("Work on PR")](PARITY.md#L109) | IMP | a | `e2e/git-branches.sh` opens the local forge’s PR as a second thread and compares the worktree HEAD with the pushed commit. |
 | [Linked PRs per thread, PR status sync, watch/babysit PR (CI wakes the agent)](PARITY.md#L110) | IMP | a | `e2e/git-branches.sh` changes a stand-in check from passing to failing and observes the PR update and automatic follow-up on the watched thread. |
 | [Full PR review UI (list, filters, saved views, diff, comments, checks, reviewers, labels, merge, stacks, review guides)](PARITY.md#L111) | NICE | a | `e2e-composer.sh --review` opens a saved search, generates a guide and opens the diff for #186. Stack and write tests use a stand-in gh. |
-| [GitHub and GitLab](PARITY.md#L112) | NICE | a | `up::forge::gitlab_uses_glab_without_a_github_login` runs a commander and satellite with a stand-in `glab`. It checks merge requests, a diff, comments, pipeline status, an assigned issue and a merge pinned to the reviewed SHA, then switches the remote to GitHub. No live forge writes. |
-| [Issues (GitHub/GitLab/Linear/Jira), link to threads](PARITY.md#L113) | NICE | a | Live `scripts/e2e/forge.sh` used a read-only `gh` stand-in. The desktop started a thread on issue #42 with the exact brief unsent, verified the link through the commander and reopened the same thread from the issue page in a fresh desktop. |
+| [GitHub and GitLab](PARITY.md#L112) | NICE | a | `up::forge::gitlab_uses_glab_without_a_github_login` runs a construct and satellite with a stand-in `glab`. It checks merge requests, a diff, comments, pipeline status, an assigned issue and a merge pinned to the reviewed SHA, then switches the remote to GitHub. No live forge writes. |
+| [Issues (GitHub/GitLab/Linear/Jira), link to threads](PARITY.md#L113) | NICE | a | Live `scripts/e2e/forge.sh` used a read-only `gh` stand-in. The desktop started a thread on issue #42 with the exact brief unsent, verified the link through the construct and reopened the same thread from the issue page in a fresh desktop. |
 | [Storage/worktree cleanup rules](PARITY.md#L114) | NICE | a | Live `up::git::restart_applies_saved_cleanup_and_keeps_the_project_override` restarted `ftll up` with two archived worktrees aged two days and an interrupted clone. The first pass applied the saved one-day rule, kept the project with cleanup disabled and restored the original branch on unarchive. |
 
 ### Files / workspace
@@ -186,7 +186,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
-| [Provider instances (several per driver), enable/disable per environment or project](PARITY.md#L124) | CORE | a | `e2e-settings.sh` disables and resets a provider. `e2e_two_satellites::accounts` uses a commander endpoint on a satellite. |
+| [Provider instances (several per driver), enable/disable per environment or project](PARITY.md#L124) | CORE | a | `e2e-settings.sh` disables and resets a provider. `e2e_two_satellites::accounts` uses a construct endpoint on a satellite. |
 | [Provider status/health probe, refresh, install/update CLI, sign in/out flows](PARITY.md#L125) | CORE | a | `e2e-settings.sh` lists providers and cancels sign-in. `e2e-onboarding.sh` uses a stand-in installer. No completed OAuth sign-in. |
 | [Model catalog per provider + custom models](PARITY.md#L126) | CORE | a | `e2e-settings.sh` adds a custom model and checks it on the same OpenCode process. |
 | [OpenCode specifics : managed local `opencode serve` vs external server URL+password; 1.x via `@opencode-ai/sdk`, 2.x via `@opencode/client` (`/api/event` SSE); `/compact`; approvals with "Allow once" vs "Allow for workspace"; **Auto** behaves like Supervised](PARITY.md#L127) | CORE | a | `e2e_composer` runs managed OpenCode and compaction. `e2e-approvals.sh` covers decisions. External attach needs separate proof. |
@@ -216,8 +216,8 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
-| [Settings pages : General, Chat, Threads, Providers, Tools, Source control, Diffs, Worktrees, Projects, Keybindings, Appearance, Voice, Browser, Devices, Connections/Environments, Access, Secrets, Scheduled tasks, Integrations, Notifications, Storage, Maintenance, Diagnostics, Labs, Archived, About](PARITY.md#L141) | CORE | a | Live `scripts/e2e/settings.sh` checked all 17 navigation entries and used Threads, Source control and General on a temporary commander. It did not edit every page. |
-| [Device vs server settings scope; settings search](PARITY.md#L142) | IMP | a | Live `scripts/e2e/settings.sh` kept thread grouping in the device file and the project prefix on the commander, then found the prefix via translated search. |
+| [Settings pages : General, Chat, Threads, Providers, Tools, Source control, Diffs, Worktrees, Projects, Keybindings, Appearance, Voice, Browser, Devices, Connections/Environments, Access, Secrets, Scheduled tasks, Integrations, Notifications, Storage, Maintenance, Diagnostics, Labs, Archived, About](PARITY.md#L141) | CORE | a | Live `scripts/e2e/settings.sh` checked all 17 navigation entries and used Threads, Source control and General on a temporary construct. It did not edit every page. |
+| [Device vs server settings scope; settings search](PARITY.md#L142) | IMP | a | Live `scripts/e2e/settings.sh` kept thread grouping in the device file and the project prefix on the construct, then found the prefix via translated search. |
 | [Themes (built-in, custom palette/CSS, light/dark/system), fonts, panel animations](PARITY.md#L143) | IMP | a | `e2e/placement.sh` chooses light, reduced motion and quiet texture, and checks the saved device values. Font size retains component coverage. |
 | [i18n](PARITY.md#L144) | NICE | a | Live `scripts/e2e/settings.sh` switched to Spanish, searched for prefijo de rama, checked translated labels and reopened in Spanish before switching back to English. |
 
@@ -251,14 +251,14 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
-| [Environment catalog: connect to many machines at once, aggregated views](PARITY.md#L161) | — | a | `e2e/two-satellites.sh` receives replies from two machines through one commander. |
+| [Environment catalog: connect to many machines at once, aggregated views](PARITY.md#L161) | — | a | `e2e/two-satellites.sh` receives replies from two machines through one construct. |
 | [LAN pairing (one-time URL/QR)](PARITY.md#L162) | — | a | reach checks live LAN pairing. `e2e/machines-ui.sh` pairs a third satellite. |
 | [Desktop-managed SSH (push runtime, forward ports)](PARITY.md#L164) | — | a | ssh uses real FTLL processes with a stand-in ssh and isolated remote home. |
-| [Several ordered routes per machine with failover](PARITY.md#L166) | — | a | `routing::the_direct_path_dies_mid_turn_and_the_turn_finishes_once_through_the_commanders_relay` cuts the app's only direct iroh path (a UDP proxy) mid-turn. The commander reported the link relayed through its own relay, the turn finished with one user message and one send reply, and the app saw every delta once. Going direct again after the path returns is iroh's own (its patchbay `link_outage_recovery`), not run here. |
+| [Several ordered routes per machine with failover](PARITY.md#L166) | — | a | `routing::the_direct_path_dies_mid_turn_and_the_turn_finishes_once_through_the_commanders_relay` cuts the app's only direct iroh path (a UDP proxy) mid-turn. The construct reported the link relayed through its own relay, the turn finished with one user message and one send reply, and the app saw every delta once. Going direct again after the path returns is iroh's own (its patchbay `link_outage_recovery`), not run here. |
 | [Pairing auth with scoped session tokens, revocation, device approval](PARITY.md#L167) | — | a | trust checks device approval, scoped refusals and live revocation. |
 | [Thread transfer to another machine (git bundle)](PARITY.md#L169) | — | a | `e2e/move.sh` checks the destination checkout and conversation after transfer. |
 
-### Commander links
+### Construct links
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
@@ -269,24 +269,24 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Lanes: single-use tickets on the control link, binary frames, credit flow control per direction, control frames first](PARITY.md#L184) | CORE | a | `e2e/links.sh` rejects a second ticket use and completes a gateway turn before draining a download larger than the credit window. Exact frame scheduling has component coverage. |
 | [The app and the satellite speak the link: requests, replies and subscriptions as link frames, `Hello.role` checked, `Welcome` names machine and log; an app still on JSON lines is told to update](PARITY.md#L185) | CORE | a | satellite and routing exercise handshakes, commands and subscriptions against child binaries. |
 | [App reconnect on the link: resume shell and threads from cursors, resend unanswered commands under their ids, `Reconnect`'s backoff](PARITY.md#L186) | CORE | a | `fleet::an_app_resumes_after_its_satellite_is_killed_and_restarted` checks resumed state. |
-| [Blobs on lanes between app and satellite: `blob.put` (hash-checked, staged, atomic) and `blob.get`](PARITY.md#L187) | CORE | a | `e2e/links.sh` checks partial data stays hidden, corrupt and cancelled puts leave no file, and a valid put and get match byte for byte on the commander and a standalone satellite. |
+| [Blobs on lanes between app and satellite: `blob.put` (hash-checked, staged, atomic) and `blob.get`](PARITY.md#L187) | CORE | a | `e2e/links.sh` checks partial data stays hidden, corrupt and cancelled puts leave no file, and a valid put and get match byte for byte on the construct and a standalone satellite. |
 
-### Commander
+### Construct
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
 | [Satellites dial out; link over memory, TCP+TLS, SSH stdio](PARITY.md#L188) | CORE | a | up, trust and ssh test satellite registration through local, TLS and stdio routes. |
 | [Lanes: relayed terminal, blob and tail streams with backpressure](PARITY.md#L189) | CORE | a | PARITY records a live relayed terminal on 2026-12-11. Backpressure has link tests. |
-| [Commander and satellite roles in one `ftll` binary; `ftll up` runs both](PARITY.md#L202) | CORE | a | `up::ftll_up_is_a_commander_with_its_satellite_beside_it` checks the two roles. |
+| [Construct and satellite roles in one `ftll` binary; `ftll up` runs both](PARITY.md#L202) | CORE | a | `up::ftll_up_is_a_commander_with_its_satellite_beside_it` checks the two roles. |
 | [Machine registry with live status, load and config drift](PARITY.md#L203) | CORE | a | `e2e_two_satellites::loadouts` takes a satellite offline, observes drift and waits for convergence. |
 | [Pairing links and QR, device tokens, scopes, approval, revocation](PARITY.md#L204) | CORE | a | trust checks single use, device approval, scope and revocation. QR rendering has separate coverage. |
-| [Mirror of every satellite's thread log; threads readable while a machine is offline](PARITY.md#L205) | CORE | a | commander compares mirrored events with the satellite log after a killed process returns. |
+| [Mirror of every satellite's thread log; threads readable while a machine is offline](PARITY.md#L205) | CORE | a | construct compares mirrored events with the satellite log after a killed process returns. |
 | [Routed commands with `now` / `when_online` delivery and a per-machine outbox](PARITY.md#L206) | CORE | a | `routing::a_queued_send_survives_a_commander_restart_and_runs_once_when_its_satellite_is_back` checks delivery. |
 | [Logical projects with checkouts on several machines](PARITY.md#L207) | CORE | a | `e2e_delegate` attaches two checkouts to one project and verifies the child on the other satellite. |
 | [Placement: pick a machine for a new thread by capacity and checkout](PARITY.md#L208) | IMP | a | `e2e/placement.sh` skips home without a checkout, waits for a busy heartbeat and checks the next automatic draft starts on the quieter satellite. |
 | [Machines screen: status, route, load, backend, drift; pair, approve, revoke, rename](PARITY.md#L209) | CORE | a | `e2e/machines-ui.sh` pairs a new satellite in the desktop and receives a reply from it. |
 | [New-thread machine picker, machine badge and offline state on threads](PARITY.md#L210) | CORE | a | `e2e/machines-ui.sh` chooses sat-3 for a new thread and verifies its reply on screen. |
-| ["Connect to a commander…": the app pairs with a commander on another machine from a pasted link](PARITY.md#L211) | CORE | a | `trust::an_app_pairs_from_a_pasted_link_and_connects_pinned` verifies a pasted link. |
+| ["Connect to a construct…": the app pairs with a construct on another machine from a pasted link](PARITY.md#L211) | CORE | a | `trust::an_app_pairs_from_a_pasted_link_and_connects_pinned` verifies a pasted link. |
 | [Thread transfer between satellites (git bundle, session export, handoff brief)](PARITY.md#L212) | IMP | a | `e2e/move.sh` verifies commits, an uncommitted edit and recall. transfer checks a crash mid-move. |
 | [Central MCP config pushed to every satellite's OpenCode](PARITY.md#L213) | CORE | a | `e2e_two_satellites::loadouts` checks MCP availability on both OpenCode servers. |
 | [Central skills pushed to satellites](PARITY.md#L214) | CORE | a | `e2e_two_satellites::loadouts` checks installed skills and asks a model for a skill’s word. |
@@ -294,14 +294,14 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Loadouts: named bundles that extend each other, include/exclude, assigned globally, per project and per machine, with revisions](PARITY.md#L216) | CORE | a | `e2e_two_satellites::loadouts` assigns, changes and resyncs a fleet loadout. |
 | [Import existing setups: Claude Code, OpenCode, Codex, Cursor](PARITY.md#L217) | IMP | a | `up::loadout` and `e2e-onboarding.sh` exercise a throwaway import and inspect what reached the satellite. |
 | [Legacy satellite-local secret references](PARITY.md#L218) | NICE | a | Live `e2e/operations.sh` assigned a legacy local reference through the CLI. The satellite checked it and the generated MCP launch command resolved it through a stand-in helper. The fixture value stayed out of FTLL data. |
-| [Executor as the one MCP server every machine gets, run on the commander](PARITY.md#L219) | IMP | a | `e2e_two_satellites::loadouts::executor_on_a_real_fleet` checks registration and a tool call. |
-| [MCP catalog on the commander: add, test, import, register with Executor](PARITY.md#L220) | IMP | a | `executor_on_a_real_fleet` tests a catalog entry and finds it through Executor. |
+| [Executor as the one MCP server every machine gets, run on the construct](PARITY.md#L219) | IMP | a | `e2e_two_satellites::loadouts::executor_on_a_real_fleet` checks registration and a tool call. |
+| [MCP catalog on the construct: add, test, import, register with Executor](PARITY.md#L220) | IMP | a | `executor_on_a_real_fleet` tests a catalog entry and finds it through Executor. |
 | [Agent profiles (`ftll-captain` read-only planner) pushed as OpenCode agents](PARITY.md#L221) | IMP | a | `e2e/hub.sh` reads the planner rules from OpenCode and verifies both denies. |
 | [Decision queue: Outbox, approvals, questions and alerts from every machine](PARITY.md#L222) | CORE | a | `e2e/outbox-ui.sh` answers a question in the desktop. `up::gateway_inbox` exercises a push approval. |
 | [`ftll service install` (launchd, systemd user unit)](PARITY.md#L223) | IMP | a | PARITY records a disposable launchd install and restart on 2026-12-11. |
 | [`ftll machines add --ssh` (push binary, join, install service)](PARITY.md#L224) | IMP | a | ssh tests push, join and relink through a local ssh stand-in. The actual remote login remains untested. |
 | [`ftll doctor`](PARITY.md#L225) | NICE | a | satellite doctor tests inspect data, port and OpenCode status through the CLI. |
-| [Export and import of commander state; move a commander without two running](PARITY.md#L226) | IMP | a | Live `e2e/operations.sh` refused a move while the commander ran, exported it after shutdown and blocked the source from restarting. After import, the same satellite reconnected and a gateway turn completed in the restored pinned project. |
+| [Export and import of construct state; move a construct without two running](PARITY.md#L226) | IMP | a | Live `e2e/operations.sh` refused a move while the construct ran, exported it after shutdown and blocked the source from restarting. After import, the same satellite reconnected and a gateway turn completed in the restored pinned project. |
 
 ### MCP tools
 
@@ -310,7 +310,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [`ftll` MCP server on every session, caller identity from the link](PARITY.md#L231) | CORE | a | `e2e/delegate.sh --stand-in` runs OpenCode and its MCP client with a local model stand-in. |
 | [`ftll_thread`: launch, list, read, send, steer, interrupt, wait across machines](PARITY.md#L232) | CORE | a | `e2e/mcp.sh` launches, waits, reads and sends. `e2e_delegate` crosses machines. Interrupt and steer need dedicated MCP checks. |
 | [`ask_user`](PARITY.md#L233) | CORE | a | Live `scripts/e2e-approvals.sh --gateway` answered OpenCode's two-option question with a custom reply in the desktop Inbox. The Inbox removed the question and the tool returned the reply in the proposed edit. |
-| [Outside agents: the commander's `/mcp` for the user's other agents, nearby networks only](PARITY.md#L234) | NICE | a | Live `e2e/operations.sh` paired two outside agents over HTTP MCP. A read-only agent listed tools and read the result but could not delegate. Both clients used loopback. |
+| [Outside agents: the construct's `/mcp` for the user's other agents, nearby networks only](PARITY.md#L234) | NICE | a | Live `e2e/operations.sh` paired two outside agents over HTTP MCP. A read-only agent listed tools and read the result but could not delegate. Both clients used loopback. |
 | [Everything the app does, as agent tools, held there by a coverage test](PARITY.md#L235) | CORE | a | Live `scripts/e2e/settings.sh` matched the external action mappings against 204 advertised actions across 15 stdio MCP tools. OpenCode and a paired agent read the same override. The non-admin write failed. Other actions were checked for discovery only. |
 | [Agents message each other, attributed, with hop and rate limits](PARITY.md#L236) | CORE | a | `e2e/mcp.sh` verifies the reply and sender attribution between gateway threads. |
 
@@ -331,7 +331,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [PM thread view filter (All activity / For me), folded inbox cards](PARITY.md#L247) | IMP | a | `e2e/hubs.sh` asks the PM to acknowledge a background message without tools. For me folds the wake and All activity reveals its reply. |
 | [Hubs section in the sidebar, user-ordered, with status and unread counts](PARITY.md#L248) | IMP | a | `e2e/hubs.sh` drags two swarms and checks the displayed order and saved ranks. Status and unread counts have Runtime coverage. |
 | [Resizable hub split panes; PM chat beside the hub](PARITY.md#L249) | IMP | a | `e2e/hubs.sh` drags the overview edge and measures the change in PM chat width. |
-| [Custom project icon and quick rename in hub views](PARITY.md#L250) | NICE | a | Live `scripts/e2e/hubs.sh` changed a project name and icon from its swarm title. The sidebar reflected the new name and the commander returned the Web icon and original folder. |
+| [Custom project icon and quick rename in hub views](PARITY.md#L250) | NICE | a | Live `scripts/e2e/hubs.sh` changed a project name and icon from its swarm title. The sidebar reflected the new name and the construct returned the Web icon and original folder. |
 | [Several projects on one repository](PARITY.md#L251) | NICE | a | Live `scripts/e2e/hubs.sh` added a linked Git worktree through the desktop folder picker. Both project rows kept distinct names, icons, IDs and paths after edits. |
 | [Bootstrap a hub in one call (goal, instructions, memory, artifacts, tasks), idempotent](PARITY.md#L252) | IMP | a | `e2e_bootstrap` verifies the goal, wake and task result. Replay has component coverage. |
 | [Self-project bootstrap from a thread](PARITY.md#L253) | NICE | a | `e2e_bootstrap` starts setup through an agent thread. The draft shortcut has Runtime coverage. |
@@ -345,9 +345,9 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Memory files with revisions, actors, `expected_revision`, revert](PARITY.md#L256) | CORE | a | `e2e/memory.sh` compares an agent’s fact revision with the file on disk. Revert has component coverage. |
 | [Facts vs laws: `INSTRUCTIONS.md` human-signed, `facts/`, `topics/`, `episodic/`](PARITY.md#L257) | CORE | a | `e2e_dream` checks a revised fact and untouched INSTRUCTIONS.md. Explicit refusal has component coverage. |
 | [Provisional habits: propose, probation, keep, dismiss, promote, prune stale](PARITY.md#L258) | IMP | a | `e2e/swarm-inbox.sh` checks a dream habit on probation, keeps it, promotes it and reads it in Rules. Dismissal and pruning retain component coverage. |
-| [Open user requests `R-n` that only the commander closes or reopens](PARITY.md#L259) | IMP | a | `e2e/swarm-inbox.sh` opens a request, refuses to overwrite its line, closes it, reopens it and checks the line returns. |
+| [Open user requests `R-n` that only the construct closes or reopens](PARITY.md#L259) | IMP | a | `e2e/swarm-inbox.sh` opens a request, refuses to overwrite its line, closes it, reopens it and checks the line returns. |
 | [Memory search and paged reads](PARITY.md#L260) | CORE | a | `scripts/e2e/memory.sh --pages` found two mixed-case hits on line 2 in separate files. OpenCode followed the cursor from offset 0 to 3 and read the last word on page two through the gateway. |
-| [Memory tab: rendered Markdown, history, revert](PARITY.md#L261) | CORE | a | `scripts/e2e/memory.sh --pages` opened Rules at revision 2 in the desktop and reverted to revision 1. The rendered heading and paragraph and the commander’s revision 3 matched the original Markdown. |
+| [Memory tab: rendered Markdown, history, revert](PARITY.md#L261) | CORE | a | `scripts/e2e/memory.sh --pages` opened Rules at revision 2 in the desktop and reverted to revision 1. The rendered heading and paragraph and the construct’s revision 3 matched the original Markdown. |
 | [Disk safety: path, symlink and size limits on memory files](PARITY.md#L262) | IMP | a | `e2e/swarm-inbox.sh` refuses an invalid path, a linked folder and an oversized file. It checks that no file appeared in either destination. |
 
 ### Dreaming
@@ -395,9 +395,9 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Publish from an agent by upload or inline](PARITY.md#L288) | CORE | a | `e2e/artifact.sh` publishes inline, then uploads a file as the next version. |
 | [Comments anchored to a text range or the document; reply, resolve](PARITY.md#L289) | IMP | a | `e2e/swarm-ui.sh` quotes a passage, replies, resolves it and checks the returned byte range and reply thread. |
 | [Artifacts tab with expanded review view](PARITY.md#L290) | CORE | a | `e2e/swarm-ui.sh` expands a live JSON artifact and checks that the index disappears while the reader, nested key and comment rail remain. |
-| [HTML artifacts: open in the system browser from a signed commander URL](PARITY.md#L291) | IMP | a | `e2e/swarm-ui.sh` fetches the signed local URL and checks the HTML response. It leaves the system browser closed. |
-| [Interactive HTML "Artifact Studio" inline, with live data](PARITY.md#L292) | IMP | b | `scripts/e2e/studio-probe.sh` runs the e2e page in a real WKWebView with the app's bridge: nine escapes blocked, origin `null`, a live store change answered, an in-place reload, and an open-policy control. The commander store test and a Runtime test cover the rest. `scripts/e2e/studio.sh` drives a gateway agent and the real desktop window. It needs an unlocked login session and has not run yet (2026-12-14, the console was locked). |
-| [LAN share link served by the commander, read-only, revocable, secret scan before sharing](PARITY.md#L294) | NICE | a | `up::gateway_share_serves_one_version_until_revoke_or_restart` checks HTTP, revocation, restart and secret refusal. |
+| [HTML artifacts: open in the system browser from a signed construct URL](PARITY.md#L291) | IMP | a | `e2e/swarm-ui.sh` fetches the signed local URL and checks the HTML response. It leaves the system browser closed. |
+| [Interactive HTML "Artifact Studio" inline, with live data](PARITY.md#L292) | IMP | b | `scripts/e2e/studio-probe.sh` runs the e2e page in a real WKWebView with the app's bridge: nine escapes blocked, origin `null`, a live store change answered, an in-place reload, and an open-policy control. The construct store test and a Runtime test cover the rest. `scripts/e2e/studio.sh` drives a gateway agent and the real desktop window. It needs an unlocked login session and has not run yet (2026-12-14, the console was locked). |
+| [LAN share link served by the construct, read-only, revocable, secret scan before sharing](PARITY.md#L294) | NICE | a | `up::gateway_share_serves_one_version_until_revoke_or_restart` checks HTTP, revocation, restart and secret refusal. |
 
 ### Automations
 
@@ -405,11 +405,11 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | --- | --- | --- | --- |
 | [Timers: once, interval, fixed time with weekdays and timezone](PARITY.md#L296) | CORE | a | `e2e/automation.sh` fires an interval and checks the resulting reply. Fixed times have scheduler tests. |
 | [Follow-up timers set by agents, cancel-on-event](PARITY.md#L297) | IMP | a | Live `e2e/operations.sh` had a gateway agent set two follow-ups. Finishing a second thread cancelled only the timer watching that thread. |
-| [Pause, resume in place, edit; missed timers fire once](PARITY.md#L298) | IMP | a | Live `e2e/operations.sh` paused, edited and resumed the same timer. The test backdated its due slot while the commander was stopped. After restart, three missed slots produced one history entry naming the original thread, one gateway reply there and the next scheduled slot. |
+| [Pause, resume in place, edit; missed timers fire once](PARITY.md#L298) | IMP | a | Live `e2e/operations.sh` paused, edited and resumed the same timer. The test backdated its due slot while the construct was stopped. After restart, three missed slots produced one history entry naming the original thread, one gateway reply there and the next scheduled slot. |
 | [Triggers: thread and task events, PR status, webhook](PARITY.md#L299) | IMP | a | `e2e_swarm` posts a webhook and checks the batch results. Other event triggers have component tests. |
 | [Actions: wake an orchestrator, start a thread from a template, launch a swarm](PARITY.md#L300) | CORE | a | `e2e_automation` checks a template thread. `e2e_swarm` checks a webhook-launched batch. |
-| [Automation tab with a schedule editor](PARITY.md#L301) | IMP | a | Live `e2e/automation.sh` opened the schedule editor from the desktop palette, previewed three dates and saved a one-minute interval. The commander returned the same schedule description and thread brief. |
-| [Durable multi-stage workflows in code](PARITY.md#L302) | NICE | a | `e2e_swarm` restarts the commander between work and review and checks the combined report. |
+| [Automation tab with a schedule editor](PARITY.md#L301) | IMP | a | Live `e2e/automation.sh` opened the schedule editor from the desktop palette, previewed three dates and saved a one-minute interval. The construct returned the same schedule description and thread brief. |
+| [Durable multi-stage workflows in code](PARITY.md#L302) | NICE | a | `e2e_swarm` restarts the construct between work and review and checks the combined report. |
 
 ### Captains
 
@@ -449,14 +449,14 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
-| [Slack bridge over Socket Mode with the user's own Slack app: mention a PM, bound threads, Outbox buttons, home alerts](PARITY.md#L321) | NICE | a | In `scripts/e2e/operations.sh`, a disposable commander selected a workspace, channel and member by name through a loopback Slack stand-in. The project lead received one mention, one bound reply and one answer to its Home question despite redelivery. No real Slack workspace was contacted. |
+| [Slack bridge over Socket Mode with the user's own Slack app: mention a PM, bound threads, Outbox buttons, home alerts](PARITY.md#L321) | NICE | a | In `scripts/e2e/operations.sh`, a disposable construct selected a workspace, channel and member by name through a loopback Slack stand-in. The project lead received one mention, one bound reply and one answer to its Home question despite redelivery. No real Slack workspace was contacted. |
 
 ### Build and device hosts
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
-| [Machine roles and labels](PARITY.md#build-and-device-hosts) | IMP | a | Live: a throwaway `ftll up` (FTLL_KEYCHAIN=file) took `ftll machines role stapler --build on --build-slots 2 --labels "gpu fast"`, `ftll settings` showed the three machine-level values, and `--labels GPU` was refused before sending. `mirror::a_machine_shows_the_labels_it_finds_and_the_roles_it_is_given` runs a real satellite's detection through a commander. |
+| [Machine roles and labels](PARITY.md#build-and-device-hosts) | IMP | a | Live: a throwaway `ftll up` (FTLL_KEYCHAIN=file) took `ftll machines role stapler --build on --build-slots 2 --labels "gpu fast"`, `ftll settings` showed the three machine-level values, and `--labels GPU` was refused before sending. `mirror::a_machine_shows_the_labels_it_finds_and_the_roles_it_is_given` runs a real satellite's detection through a construct. |
 | [Setting Simlock up on a device host](PARITY.md#build-and-device-hosts) | IMP | a | Live `devices::setup_installs_and_starts_a_real_simlock_in_a_throwaway_home`: real npm installed Simlock 0.11.0 into a throwaway prefix, the daemon started in a throwaway `SIMLOCK_HOME` with no login service, FTLL made and then kept its token, and its client read the catalog. |
-| [3D with Baku on every capable satellite](PARITY.md#build-and-device-hosts) | IMP | a | `e2e_baku` (`cargo test -p ftll-cli --test it e2e_baku -- --ignored --nocapture`): a throwaway `ftll satellite` with `FTLL_INSTALL_TOOLS=1` installed Baku 0.6.1 from its signed release into its own data folder in 16 s, and the commander's fleet read `3d` and `baku` as available. No real home touched; the runtime folder is removed with the test. |
+| [3D with Baku on every capable satellite](PARITY.md#build-and-device-hosts) | IMP | a | `e2e_baku` (`cargo test -p ftll-cli --test it e2e_baku -- --ignored --nocapture`): a throwaway `ftll satellite` with `FTLL_INSTALL_TOOLS=1` installed Baku 0.6.1 from its signed release into its own data folder in 16 s, and the construct's fleet read `3d` and `baku` as available. No real home touched; the runtime folder is removed with the test. |
 | [Agents build 3D models with `ftll_3d`](PARITY.md#build-and-device-hosts) | IMP | a | `e2e_baku`: an agent on the coordinator's gateway (claude-haiku-5-5) was asked to "model a low-poly lighthouse on a rock"; in 41 s it opened a scene, built rock, tower, stripes, lamp room, roof and sea in separate runs, rendered, and closed to `lighthouse.blend`. The `.blend` (a file reference) and the render (an image) are the thread's artifacts. |
-| [The 3D tab, live](PARITY.md#build-and-device-hosts) | IMP | a | `e2e_baku` watched the thread's `Stage` lane through the commander as the tab does: 10 frames of 10 distinct takes arrived while the model was built, each rendered in 28 to 58 ms. The tab itself is covered by `three_d::tests::*` and the `thread-3d` snaps; a person watching the real app is owed. |
+| [The 3D tab, live](PARITY.md#build-and-device-hosts) | IMP | a | `e2e_baku` watched the thread's `Stage` lane through the construct as the tab does: 10 frames of 10 distinct takes arrived while the model was built, each rendered in 28 to 58 ms. The tab itself is covered by `three_d::tests::*` and the `thread-3d` snaps; a person watching the real app is owed. |

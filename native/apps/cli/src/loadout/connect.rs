@@ -74,7 +74,7 @@ impl Target {
             "--data-dir" => {
                 self.data_dir = args
                     .next()
-                    .ok_or_else(|| Failure::Usage("--data-dir needs the commander's data folder".into()))?
+                    .ok_or_else(|| Failure::Usage("--data-dir needs the construct's data folder".into()))?
                     .into();
                 // An explicit commander folder means that commander, not a paired one.
                 self.client_dir = None;
@@ -98,10 +98,10 @@ impl Target {
                 config.auth = Some(Credential::Local(token).to_auth());
                 let stream = tokio::time::timeout(CONNECT, TcpDialer::new(addr.to_string()).dial())
                     .await
-                    .map_err(|_| Failure::failed(format!("the commander on {addr} didn't answer")))?
+                    .map_err(|_| Failure::failed(format!("the construct at {addr} didn't answer")))?
                     .map_err(|_| {
                         Failure::failed(format!(
-                            "no commander is answering on {addr}. Start one with `ftll up`, or pass --port"
+                            "no construct is answering on {addr}. Start one with `ftll up`, or pass --port"
                         ))
                     })?;
                 (stream, addr.to_string())
@@ -115,14 +115,14 @@ impl Target {
                 });
                 let Some((dir, joined)) = joined.filter(|(_, joined)| joined.role == Role::Client) else {
                     return Err(Failure::failed(format!(
-                        "no commander has run in {} (there is no local.token), and this machine isn't paired with \
+                        "no construct has run in {} (there is no local.token), and this machine isn't paired with \
                          one as a client. Start one with `ftll up`, pass --data-dir with its data folder, or pair \
                          with `ftll join <link> --role client`",
                         self.data_dir.display()
                     )));
                 };
                 let pin = joined.pin().ok_or_else(|| {
-                    Failure::failed("the commander fingerprint this machine pinned is damaged")
+                    Failure::failed("the construct fingerprint this machine pinned is damaged")
                 })?;
                 let keychain = Keychain::open(&dir);
                 let account = joined.account();
@@ -136,7 +136,7 @@ impl Target {
                 let stream = tokio::time::timeout(CONNECT, dialer.dial())
                     .await
                     .map_err(|_| {
-                        Failure::failed(format!("the commander at {} didn't answer", joined.commander))
+                        Failure::failed(format!("the construct at {} didn't answer", joined.commander))
                     })?
                     .map_err(|error| Failure::failed(format!("reaching {}: {error}", joined.commander)))?;
                 (stream, joined.commander.clone())
@@ -144,7 +144,7 @@ impl Target {
         };
         let (link, incoming, _) = Link::dial(stream, config)
             .await
-            .map_err(|error| Failure::failed(format!("the commander at {describe} refused this: {error}")))?;
+            .map_err(|error| Failure::failed(format!("the construct at {describe} refused this: {error}")))?;
         // Nothing arrives unasked on this link.
         tokio::spawn(async move {
             let mut incoming = incoming;
@@ -164,7 +164,7 @@ pub fn request_id() -> RequestId {
 fn failure(error: LinkError) -> Failure {
     match error {
         LinkError::Remote(error) => Failure::failed(error.message),
-        other => Failure::failed(format!("the commander didn't answer: {other}")),
+        other => Failure::failed(format!("the construct didn't answer: {other}")),
     }
 }
 
@@ -186,7 +186,7 @@ pub async fn call(link: &Link, command: config::Command) -> Result<config::Reply
         .map_err(failure)?
     {
         Reply::Config(reply) => Ok(reply),
-        other => Err(Failure::failed(format!("the commander answered {other:?}"))),
+        other => Err(Failure::failed(format!("the construct answered {other:?}"))),
     }
 }
 
@@ -237,7 +237,7 @@ pub async fn get_blob(link: &Link, blob: &BlobId) -> Result<Vec<u8>, Failure> {
         .map_err(failure)?
     else {
         return Err(Failure::failed(
-            "the commander answered a blob request with something else",
+            "the construct answered a blob request with something else",
         ));
     };
     if size > MAX_BLOB {

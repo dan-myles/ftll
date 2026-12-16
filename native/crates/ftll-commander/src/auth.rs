@@ -423,7 +423,7 @@ impl Trust {
         if hello.role == Role::Commander {
             return Err(Refusal::new(
                 RefusalCode::Role,
-                "this is a commander, and a fleet has only one",
+                "this is a construct, and a fleet has only one",
             ));
         }
         let credential = match hello.auth.as_deref() {
@@ -434,7 +434,7 @@ impl Trust {
         if origin == Origin::Remote && !secure {
             return Err(Refusal::new(
                 RefusalCode::Auth,
-                "links from other machines must use TLS; pair with `ftll pair` on the commander and `ftll join` here",
+                "links from other machines must use TLS; pair with `ftll pair` on the construct and `ftll join` here",
             ));
         }
         let now = (self.clock)();
@@ -443,7 +443,7 @@ impl Trust {
                 if origin == Origin::Remote {
                     return Err(Refusal::new(
                         RefusalCode::Auth,
-                        "the local token is accepted only from the commander's own machine",
+                        "the local token is accepted only from the machine running the construct",
                     ));
                 }
                 // Equal hashes, so the comparison's timing says nothing about the token.
@@ -453,7 +453,7 @@ impl Trust {
                     Err(Refusal::new(
                         RefusalCode::Auth,
                         format!(
-                            "that is not this commander's local token; read it from {}",
+                            "that is not this construct's local token; read it from {}",
                             self.local_path.display()
                         ),
                     ))
@@ -608,7 +608,7 @@ impl Trust {
                 if self.iroh_advertised().is_none() {
                     return Err(RpcError::new(
                         ErrorCode::Unsupported,
-                        "this commander isn't running iroh; start it with `--transport iroh`",
+                        "this construct isn't running iroh; start it with `--transport iroh`",
                     ));
                 }
                 true
@@ -628,7 +628,7 @@ impl Trust {
                     "satellites have one fixed set of abilities; scopes are for clients",
                 ));
             }
-            Role::Commander => return Err(bad("a fleet has only one commander")),
+            Role::Commander => return Err(bad("a fleet has only one construct")),
         };
         if let Some(scope) = scopes.iter().find(|scope| !issuer.has(**scope)) {
             return Err(RpcError::new(
@@ -645,7 +645,7 @@ impl Trust {
         if iroh_target.is_none() && advertised.is_none() {
             return Err(RpcError::new(
                 ErrorCode::Unsupported,
-                "this commander isn't listening on a port, so nothing could use a pairing link",
+                "this construct isn't listening on a port, so nothing could use a pairing link",
             ));
         }
         let (endpoint, mut warning) = match (&iroh_target, advertised) {
@@ -779,10 +779,10 @@ impl Drop for Attached {
 fn missing(origin: Origin) -> Refusal {
     let reason = match origin {
         Origin::Loopback => {
-            "this commander needs a credential: links from this machine send the token in its data folder's local.token"
+            "this construct needs a credential: links from this machine send the token in its data folder's local.token"
         }
         _ => {
-            "this commander needs a credential: pair with a link from `ftll pair` (`ftll join <link>`), or ask to join with `ftll join <host>:<port>`"
+            "this construct needs a credential: pair with a link from `ftll pair` (`ftll join <link>`), or ask to join with `ftll join <host>:<port>`"
         }
     };
     Refusal::new(RefusalCode::Auth, reason)
@@ -827,7 +827,7 @@ impl Gate for Trust {
         if lock(&self.state).revoked.contains(remote.as_bytes()) {
             return Err(Refusal::new(
                 RefusalCode::Auth,
-                "this device was revoked on the commander; pair it again with `ftll pair` there and `ftll join` here",
+                "this device was revoked on the construct; pair it again with `ftll pair` there and `ftll join` here",
             ));
         }
         Ok(())
@@ -876,7 +876,7 @@ impl Authenticator for Admission {
             }
             Err(error) => Err(Refusal::new(
                 RefusalCode::Auth,
-                format!("the commander failed to check the credential: {error}"),
+                format!("the construct failed to check the credential: {error}"),
             )),
         }
     }

@@ -252,7 +252,7 @@ fn a_machine_still_joining_shows_in_the_boat_section_with_both_states() {
     assert_eq!(text(&rt, "boat-provider-i4").as_deref(), Some("Running"));
     assert_eq!(
         text(&rt, "boat-health-i4").as_deref(),
-        Some("Joining this commander")
+        Some("Joining this construct")
     );
     assert!(text(&rt, "boat-op-i4").unwrap().contains("Installing FTLL"));
 }

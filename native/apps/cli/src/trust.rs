@@ -152,7 +152,7 @@ fn a(role: Role) -> &'static str {
     match role {
         Role::Satellite => "a satellite",
         Role::Client => "a client",
-        Role::Commander => "a commander",
+        Role::Commander => "a construct",
     }
 }
 
@@ -160,7 +160,7 @@ fn role_name(role: Role) -> &'static str {
     match role {
         Role::Satellite => "satellite",
         Role::Client => "client",
-        Role::Commander => "commander",
+        Role::Commander => "construct",
     }
 }
 
@@ -240,7 +240,7 @@ impl Local {
             "--data-dir" => {
                 self.data_dir = args
                     .next()
-                    .ok_or_else(|| Failure::Usage("--data-dir needs the commander's data folder".into()))?
+                    .ok_or_else(|| Failure::Usage("--data-dir needs the construct's data folder".into()))?
                     .into();
                 Ok(true)
             }
@@ -267,7 +267,7 @@ impl Local {
             .map_err(|error| failed(format!("could not read {}: {error}", path.display())))?
             .ok_or_else(|| {
                 failed(format!(
-                    "no commander has run in {} (there is no local.token). Start one with `ftll commander`, or pass \
+                    "no construct has run in {} (there is no local.token). Start one with `ftll construct`, or pass \
                      --data-dir with its data folder",
                     self.data_dir.display()
                 ))
@@ -275,10 +275,10 @@ impl Local {
         let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
         let stream = tokio::time::timeout(CONNECT, TcpDialer::new(addr.to_string()).dial())
             .await
-            .map_err(|_| failed(format!("the commander on {addr} didn't answer")))?
+            .map_err(|_| failed(format!("the construct at {addr} didn't answer")))?
             .map_err(|_| {
                 failed(format!(
-                    "no commander is answering on {addr}. Start one with `ftll commander`, or pass --port"
+                    "no construct is answering on {addr}. Start one with `ftll construct`, or pass --port"
                 ))
             })?;
         let mut config = LinkConfig::new(Role::Client, name);
@@ -286,7 +286,7 @@ impl Local {
         config.software = Some(SOFTWARE.into());
         let (link, incoming, _) = Link::dial(stream, config)
             .await
-            .map_err(|error| failed(format!("the commander on {addr} refused this: {error}")))?;
+            .map_err(|error| failed(format!("the construct at {addr} refused this: {error}")))?;
         Ok((link, incoming))
     }
 }
@@ -301,7 +301,7 @@ async fn command(link: &Link, command: machine::Command) -> Result<Reply, Failur
     link.close("done");
     reply.map_err(|error| match error {
         LinkError::Remote(error) => failed(error.message),
-        other => failed(format!("the commander didn't answer: {other}")),
+        other => failed(format!("the construct didn't answer: {other}")),
     })
 }
 
@@ -392,7 +392,7 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
         .await?
         {
             Reply::Pairing { pairing } => Ok(pairing),
-            other => Err(failed(format!("the commander answered {other:?}"))),
+            other => Err(failed(format!("the construct answered {other:?}"))),
         }
     })?;
     if let Some(name) = &agent {
@@ -421,9 +421,9 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
         pairing.link
     );
     if matches!(pairing.link.parse::<Join>(), Ok(Join::Iroh(_))) {
-        println!("Commander key: {}", pairing.fingerprint);
+        println!("Construct key: {}", pairing.fingerprint);
     } else {
-        println!("Commander fingerprint: {}", pairing.fingerprint);
+        println!("Construct fingerprint: {}", pairing.fingerprint);
     }
     if let Some(warning) = pairing.warning {
         println!("\nNote: {warning}");
@@ -450,7 +450,7 @@ fn paired_agent(name: &str, pairing: &machine::Pairing, remote: bool, http: bool
     }
     let Ok(Join::Link(link)) = pairing.link.parse::<Join>() else {
         return Err(failed(
-            "the commander handed out a pairing link this can't redeem",
+            "the construct handed out a pairing link this can't redeem",
         ));
     };
     let dir = crate::agent::agent_dir(name)?;
@@ -573,7 +573,7 @@ fn run_devices(args: Vec<String>) -> Result<(), Failure> {
                 device.name, device.id
             );
         }
-        other => return Err(failed(format!("the commander answered {other:?}"))),
+        other => return Err(failed(format!("the construct answered {other:?}"))),
     }
     Ok(())
 }
@@ -822,7 +822,7 @@ fn joined(
         ))
     })?;
     println!(
-        "Joined the commander {} at {} as {} named {name}.",
+        "Joined the construct {} at {} as {} named {name}.",
         welcome.name,
         endpoint,
         a(role)
@@ -831,13 +831,13 @@ fn joined(
     println!("The device token is in {}.", store.describe());
     if let Some(old) = replaced {
         println!(
-            "This replaces the pairing with the commander at {}.",
+            "This replaces the pairing with the construct at {}.",
             old.commander
         );
     }
     match role {
         Role::Satellite => println!(
-            "Start this machine's satellite with `ftll satellite{}` and it links to the commander. A satellite \
+            "Start this machine's satellite with `ftll satellite{}` and it links to the construct. A satellite \
              already running picks this up when it restarts.",
             if data_dir == default_dir(Role::Satellite)?.as_path() {
                 String::new()
@@ -889,7 +889,7 @@ async fn join_with_code(
                 let _ = keychain.delete(&account);
             }
             Err(failed(format!(
-                "could not join the commander at {}: {}",
+                "could not join the construct at {}: {}",
                 link.endpoint,
                 reason(&error)
             )))
@@ -915,7 +915,7 @@ async fn join_by_asking(
                 linked.close("joined");
                 let fingerprint = pin
                     .fingerprint()
-                    .ok_or_else(|| failed("the commander's certificate went unseen"))?;
+                    .ok_or_else(|| failed("the construct's certificate went unseen"))?;
                 let account = pairing::account(&fingerprint.to_string(), role, name);
                 let store = store_token(keychain, &account, &token)?;
                 if announced {
@@ -927,14 +927,16 @@ async fn join_by_asking(
                 if !announced {
                     let fingerprint = pin
                         .fingerprint()
-                        .ok_or_else(|| failed("the commander's certificate went unseen"))?;
+                        .ok_or_else(|| failed("the construct's certificate went unseen"))?;
                     let phrase = pairing::phrase_text(&fingerprint, &pairing::device_key(&token));
                     println!(
-                        "Asked the commander at {endpoint} to let this device join as {}.",
+                        "Asked the construct at {endpoint} to let this device join as {}.",
                         a(role)
                     );
                     println!("Its certificate fingerprint is {fingerprint}.");
-                    println!("On the commander, run `ftll devices` and check that it shows this phrase:\n");
+                    println!(
+                        "On the machine running the construct, run `ftll devices` and check that it shows this phrase:\n"
+                    );
                     println!("Phrase: {phrase}\n");
                     println!(
                         "Approve it only if the phrases match. Waiting for approval (Ctrl-C to stop)..."
@@ -947,7 +949,7 @@ async fn join_by_asking(
             }
             Err(error) => {
                 return Err(failed(format!(
-                    "could not join the commander at {endpoint}: {}",
+                    "could not join the construct at {endpoint}: {}",
                     reason(&error)
                 )));
             }
@@ -1017,7 +1019,7 @@ async fn join_iroh(
                 .await
                 .map_err(|_| {
                     LinkError::closed(format!(
-                        "the commander {commander} didn't answer within {}s",
+                        "the construct on {commander} didn't answer within {}s",
                         3 * CONNECT.as_secs()
                     ))
                 })?
@@ -1042,11 +1044,13 @@ async fn join_iroh(
                 if !announced {
                     let phrase = pairing::phrase_keys(target.id.as_bytes(), &device_key);
                     println!(
-                        "Asked the commander {} to let this device join as {}.",
+                        "Asked the construct {} to let this device join as {}.",
                         target.id,
                         a(role)
                     );
-                    println!("On the commander, run `ftll devices` and check that it shows this phrase:\n");
+                    println!(
+                        "On the machine running the construct, run `ftll devices` and check that it shows this phrase:\n"
+                    );
                     println!("Phrase: {phrase}\n");
                     println!(
                         "Approve it only if the phrases match. Waiting for approval (Ctrl-C to stop)..."
@@ -1076,7 +1080,7 @@ async fn join_iroh(
                 ))
             })?;
             println!(
-                "Joined the commander {} (key {}) over iroh as {} named {name}.",
+                "Joined the construct {} (key {}) over iroh as {} named {name}.",
                 welcome.name,
                 target.id,
                 a(role)
@@ -1091,11 +1095,11 @@ async fn join_iroh(
             }
             println!("This device's key and token are in {}.", store.describe());
             if let Some(old) = replaced {
-                println!("This replaces the pairing with the commander {}.", old.commander);
+                println!("This replaces the pairing with the construct {}.", old.commander);
             }
             match role {
                 Role::Satellite => println!(
-                    "Start this machine's satellite with `ftll satellite{}` and it links to the commander.",
+                    "Start this machine's satellite with `ftll satellite{}` and it links to the construct.",
                     if data_dir == default_dir(Role::Satellite)?.as_path() {
                         String::new()
                     } else {
@@ -1112,7 +1116,7 @@ async fn join_iroh(
                 let _ = keychain.delete(&key_account);
             }
             Err(failed(format!(
-                "could not join the commander {}: {}",
+                "could not join the construct {}: {}",
                 target.id,
                 reason(&error)
             )))
@@ -1161,7 +1165,7 @@ fn run_machines(args: Vec<String>) -> Result<(), Failure> {
                 Ok(())
             })?;
             println!(
-                "Mirroring {name} again from the start of its log. The old mirror is kept beside it, in the commander's mirrors folder."
+                "Mirroring {name} again from the start of its log. The old mirror is kept beside it, in the construct's mirrors folder."
             );
             return Ok(());
         }
@@ -1176,7 +1180,7 @@ fn run_machines(args: Vec<String>) -> Result<(), Failure> {
         let link = local.link("ftll machines").await?;
         let machines = match request(&link, machine::Command::List).await? {
             Reply::Machines { machines } => machines,
-            other => return Err(failed(format!("the commander answered {other:?}"))),
+            other => return Err(failed(format!("the construct answered {other:?}"))),
         };
         let network = match request(&link, machine::Command::Network).await {
             Ok(Reply::Network { network }) => Some(network),
@@ -1201,7 +1205,7 @@ fn run_machines(args: Vec<String>) -> Result<(), Failure> {
         println!("  {}  {} {}  {status}", machine.id, machine.os, machine.arch);
         if let Some(diverged) = &machine.diverged {
             println!(
-                "      Its history went backwards, so the commander stopped mirroring it: {}. Run `ftll machines remirror {}` to mirror it again from the start of its log.",
+                "      Its history went backwards, so the construct stopped mirroring it: {}. Run `ftll machines remirror {}` to mirror it again from the start of its log.",
                 diverged.reason, machine.id
             );
         }
@@ -1238,7 +1242,7 @@ async fn ask(link: &Link, command: Command) -> Result<Reply, Failure> {
         .await
         .map_err(|error| match error {
             LinkError::Remote(error) => failed(error.message),
-            other => failed(format!("the commander didn't answer: {other}")),
+            other => failed(format!("the construct didn't answer: {other}")),
         })
 }
 
@@ -1262,12 +1266,12 @@ pub async fn checkup(port: u16, data_dir: &Path) -> Option<Checkup> {
     };
     let network = match request(&link, machine::Command::Network).await {
         Ok(Reply::Network { network }) => Ok(network),
-        Ok(other) => Err(format!("the commander answered {other:?}")),
+        Ok(other) => Err(format!("the construct answered {other:?}")),
         Err(failure) => Err(said(failure)),
     };
     let accounts = match ask(&link, Command::Account(credential::Command::List)).await {
         Ok(Reply::Account(credential::Reply::Accounts { accounts })) => Ok(accounts),
-        Ok(other) => Err(format!("the commander answered {other:?}")),
+        Ok(other) => Err(format!("the construct answered {other:?}")),
         Err(failure) => Err(said(failure)),
     };
     link.close("done");

@@ -413,7 +413,7 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
     );
     assert!(
         rec.saved().is_some_and(|p| p.finished),
-        "the commander keeps it finished"
+        "the construct keeps it finished"
     );
 }
 
@@ -827,7 +827,7 @@ fn a_machine_can_be_added_once_other_machines_reach_the_commander() {
     let set = rec.id_of(|c| matches!(c, Command::Machine(machine::Command::Reach { reach: Reach::Lan })));
     assert!(
         rt.find("machine-add").is_none(),
-        "not until the commander listens there"
+        "not until the construct listens there"
     );
     reply(
         &mut rt,
@@ -851,7 +851,7 @@ fn a_machine_can_be_added_once_other_machines_reach_the_commander() {
     rt.update(|s, _| s.onboarding_go(Step::Machines));
     rt.frame(1.0 / 60.0);
     let read = rec.id_of(|c| matches!(c, Command::Machine(machine::Command::Network)));
-    let why = "The command line chose where this commander listens (--listen loopback).";
+    let why = "The command line chose where this construct listens (--listen loopback).";
     reply(
         &mut rt,
         read,
@@ -945,7 +945,7 @@ fn the_role_comes_first_and_only_the_commander_starts_anything() {
     // A client by default: the case with nothing to start.
     assert_eq!(
         super::primary_action(&rt.state).as_deref(),
-        Some("Connect to my commander")
+        Some("Connect to my construct")
     );
     assert!(rt.find("topology-Welcome").is_some());
     assert!(
@@ -956,6 +956,11 @@ fn the_role_comes_first_and_only_the_commander_starts_anything() {
     );
     key(&mut rt, Key::Text("2".into()), Mods::default());
     assert!(rt.find("topology-Local").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("This Mac runs your construct"))
+    );
     assert!(
         rt.elements()
             .iter()
@@ -1000,7 +1005,7 @@ fn the_role_comes_first_and_only_the_commander_starts_anything() {
     rt.frame(1.0 / 60.0);
     assert!(
         rt.state.onboarding.open,
-        "a joined commander would close it; this one is ours"
+        "a joined construct would close it; this one is ours"
     );
     let state = rec.id_of(|c| matches!(c, Command::Setup(setup::Command::State)));
     reply(
@@ -1078,7 +1083,7 @@ fn a_fresh_client_opens_on_the_commander_it_joined() {
     rt.frame(1. / 60.);
     assert!(
         rec.saved().is_none(),
-        "a client never saves the commander's setup"
+        "a client never saves the construct's setup"
     );
     assert!(!rt.state.onboarding.open, "the app opens on tower");
     // The same link arriving from the OS still needs confirmation. A fast
@@ -1138,7 +1143,7 @@ fn a_refused_ask_can_be_asked_again_from_setups_own_page() {
     rt.click("nearby-ask-0");
     rt.frame(1.0 / 60.0);
     assert!(rt.find("connect-waiting").is_some(), "the live line");
-    rt.update(|s: &mut State, _| s.joined(1, Err("The commander denied this device.".into())));
+    rt.update(|s: &mut State, _| s.joined(1, Err("The construct denied this device.".into())));
     rt.frame(1.0 / 60.0);
     assert!(rt.find("connect-waiting").is_none() && rt.find("connect-ask-again").is_some());
     enter(&mut rt);
@@ -1226,7 +1231,7 @@ fn this_mac_removes_what_it_found_only_after_a_confirm() {
     assert!(
         rt.elements()
             .iter()
-            .any(|e| e.text.as_deref() == Some("No. Threads run on your commander's machines.")),
+            .any(|e| e.text.as_deref() == Some("No. Threads run on machines in your fleet.")),
         "a client says it runs no agents"
     );
     rt.click("this-mac-remove-open");
@@ -1343,7 +1348,7 @@ fn changing_role_says_what_moves_then_hands_over_to_setup() {
         assert_eq!(
             rt.find("this-mac-backup").is_some(),
             role == Role::Commander,
-            "a commander is shown the way to Backups"
+            "a construct is shown the way to Backups"
         );
         rt.click("this-mac-change-confirm");
         rt.frame(1.0 / 60.0);

@@ -207,7 +207,7 @@ impl Secrets {
     fn run<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, SecretError> {
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         f(inner.core.conn()).map_err(|error| SecretError::Failed {
-            reason: format!("the commander's database: {error}"),
+            reason: format!("the construct's database: {error}"),
         })
     }
 
@@ -455,7 +455,7 @@ impl Recorded {
     fn write(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<()>) -> Result<(), SecretError> {
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         f(inner.core.conn()).map_err(|error| SecretError::Failed {
-            reason: format!("the commander's database: {error}"),
+            reason: format!("the construct's database: {error}"),
         })
     }
 }
@@ -523,7 +523,7 @@ pub async fn command(
     if !delivery.is_now() {
         return Err(RpcError::new(
             ErrorCode::BadRequest,
-            "secrets change only while the commander is reachable; this is never queued",
+            "secrets change only while the construct is reachable; this is never queued",
         ));
     }
     command

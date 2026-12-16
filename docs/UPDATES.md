@@ -115,20 +115,20 @@ release. Machines that haven't updated yet must then be updated by hand once
   is replaced with the whole app from `FTLL-macos-arm64.zip`, so the app and its `ftll` stay one
   build. The old binary or app is kept as `.prev`. A service is restarted, and if it doesn't run
   again within 60 s the old one goes back.
-- **The commander** checks its channel every 6 hours and on demand. It downloads and verifies an
+- **The construct** checks its channel every 6 hours and on demand. It downloads and verifies an
   update, then waits until no turn is running anywhere in the fleet (or until its quiet hour, if
   one is set) before it applies the update and restarts.
-- **Satellites follow in lockstep.** Once the commander runs version V, it tells each satellite to
+- **Satellites follow in lockstep.** Once the construct runs version V, it tells each satellite to
   take V. The satellite fetches its own platform's asset of release `vV` from GitHub, runs the
   same checks, installs it and restarts under U6's watchdog. A satellite only installs the version
-  its commander names, so it never gets ahead of the commander. If the commander moved to a
-  newer protocol, the satellite's link is refused; the refusal names the commander's build, and
+  its construct names, so it never gets ahead of the construct. If the construct moved to a
+  newer protocol, the satellite's link is refused; the refusal names the construct's build, and
   the satellite takes that release from GitHub itself, then links again.
 - **Settings.** `updates.channel` (stable, nightly), `updates.auto` (on by default) and
   `updates.window` (`idle`: once no turn runs; `night`: at 3:00, once no turn runs). Only a
   running turn holds an update back; one waiting on an approval doesn't. Auto-update governs only
-  when the commander applies; machines always follow the commander they run with.
-- **Apps** keep U6's path: the app takes its bundle from its commander ("Restart to update").
+  when the construct applies; machines always follow the construct they run with.
+- **Apps** keep U6's path: the app takes its bundle from its construct ("Restart to update").
 
 ### Assets
 
@@ -136,9 +136,9 @@ These names come from `release.yml` (P1); the updater depends on them:
 
 | Asset | Who takes it |
 | --- | --- |
-| `FTLL-macos-arm64.zip` | a commander or `ftll update` running from FTLL.app |
+| `FTLL-macos-arm64.zip` | a construct or `ftll update` running from FTLL.app |
 | `ftll-aarch64-apple-darwin.tar.gz` | a Mac running a bare `ftll` |
-| `ftll-x86_64-unknown-linux-gnu.tar.gz`, `ftll-aarch64-unknown-linux-gnu.tar.gz` | Linux commanders and satellites (paused, see below) |
+| `ftll-x86_64-unknown-linux-gnu.tar.gz`, `ftll-aarch64-unknown-linux-gnu.tar.gz` | Linux constructs and satellites (paused, see below) |
 | `SHA256SUMS`, `SHA256SUMS.minisig` | every updater, first |
 
 Each tarball holds `ftll` at its root, and nothing else in it is read.

@@ -397,7 +397,7 @@ fn list(s: &State, th: &Theme) -> El {
         out = out.child(failure(th, "issues-error", error));
     }
     let Some(page) = &s.feedback.page else {
-        return out.child(text::line(th, th.tr("Asking the commander"), text::UI).color(th.ink3));
+        return out.child(text::line(th, th.tr("Asking the construct"), text::UI).color(th.ink3));
     };
     if page.issues.is_empty() {
         let line = if page.stats.open + page.stats.closed == 0 {

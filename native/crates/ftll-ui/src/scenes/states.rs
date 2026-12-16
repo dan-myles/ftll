@@ -288,7 +288,7 @@ pub fn accounts_empty(s: &mut State) {
 pub fn accounts_failed(s: &mut State) {
     accounts_empty(s);
     s.settings.accounts.list = None;
-    s.settings.accounts.error = Some("The commander didn’t answer in time.".into());
+    s.settings.accounts.error = Some("The construct didn’t answer in time.".into());
 }
 
 fn files(s: &mut State, dir: crate::files::Dir) {

@@ -576,8 +576,8 @@ impl State {
                     Ok(Reply::Automation(auto::Reply::Preview { preview })) => Ok(preview.clone()),
                     Ok(other) => Err(localized!(
                         language,
-                        "The commander answered {other:?}.",
-                        "El coordinador respondió {other:?}."
+                        "The construct answered {other:?}.",
+                        "El constructo respondió {other:?}."
                     )),
                     Err(error) => Err(sentence(&error.message)),
                 });

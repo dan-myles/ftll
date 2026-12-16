@@ -11,12 +11,12 @@ form for coding agents; this page explains them. For colour, type, layout and mo
 - **Dependencies point down.** Hosts → `ftll-ui` → `ftll-client` → `ftll-protocol`. The CLI →
   the roles (`ftll-satellite`, `ftll-commander`) → `ftll-store`, `ftll-mcp`. `ftll-satellite` →
   the backends → `ftll-backend`. `ftll-ui` never depends on a role or a backend, and the
-  commander never depends on a backend crate.
+  construct never depends on a backend crate.
 - **One subject per crate**, named `ftll-<subject>` under `native/crates/`. No catch-all crates: a new
   subject gets its own.
 - **Hosts stay thin.** App logic goes in `ftll-ui`; `native/apps/` only starts it on a platform.
 - **The UI never touches the machine.** No filesystem, git or process calls in `ftll-ui` or the
-  desktop host: ask the commander through the protocol. `ftll-client` is the only app-side crate
+  desktop host: ask the construct through the protocol. `ftll-client` is the only app-side crate
   that reaches a machine.
 - **A hub or swarm tool resolves its caller from the link**, never from its arguments.
 

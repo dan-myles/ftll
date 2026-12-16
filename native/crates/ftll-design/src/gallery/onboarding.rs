@@ -107,7 +107,7 @@ fn settings_hint(th: &Theme) -> El {
 /// the fact, the current line with what is happening, future lines as their name alone.
 fn ledger(th: &Theme, at: usize, running: bool) -> El {
     let doing = [
-        "Choosing the commander",
+        "Choosing the construct",
         "Checking OpenCode",
         "Choosing models",
         "Choosing a folder",
@@ -115,7 +115,7 @@ fn ledger(th: &Theme, at: usize, running: bool) -> El {
         "Adding a machine, if you want",
     ];
     let lines = [
-        ("Commander", "stapler is the commander"),
+        ("Construct", "stapler runs your construct"),
         ("Harness", "OpenCode 2.4.6 is ready"),
         ("Models", "13 free models, no account"),
         ("Project", "ftll on main"),
@@ -222,12 +222,12 @@ fn hero(th: &Theme, win: (f32, f32), card: bool) -> El {
             col()
                 .w_full()
                 .gap(space::X3)
-                .child(label(th, "The commander", th.ink3))
-                .child(para(th, format!("Make {MACHINE} the commander"), text::HERO).color(th.ink))
+                .child(label(th, "The construct", th.ink3))
+                .child(para(th, format!("Make {MACHINE} the construct"), text::HERO).color(th.ink))
                 .child(
                     para(
                         th,
-                        "The commander holds your projects, captains, memory and keys. Every other machine you add only runs threads for it.",
+                        "The construct holds your projects, captains, memory and keys. Every other machine you add only runs threads for it.",
                         text::READ,
                     )
                     .color(th.ink2)
@@ -238,8 +238,8 @@ fn hero(th: &Theme, win: (f32, f32), card: bool) -> El {
             col()
                 .w_full()
                 .gap(space::X3)
-                .child(option(th, true, &format!("{MACHINE} is the commander"), &format!("{SYSTEM}. Everything stays in ~/.ftll on this Mac.")))
-                .child(option(th, false, "Connect to a commander you already run", "Paste its pairing link or scan its code.")),
+                .child(option(th, true, &format!("{MACHINE} runs your construct"), &format!("{SYSTEM}. Everything stays in ~/.ftll on this Mac.")))
+                .child(option(th, false, "Connect to a construct you already run", "Paste its pairing link or scan its code.")),
         )
         .child(foot(
             th,

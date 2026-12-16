@@ -360,7 +360,7 @@ pub async fn command(
         }
         _ => Err(RpcError::new(
             ErrorCode::BadRequest,
-            "only a commander sends a build's steps, to its own machines",
+            "only a construct sends a build's steps, to its own machines",
         )),
     }
 }

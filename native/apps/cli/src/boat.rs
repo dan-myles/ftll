@@ -47,7 +47,7 @@ fn ask(args: &Args, command: Command) -> Result<Reply, Failure> {
     })?;
     match reply {
         ftll_protocol::Reply::Provision(reply) => Ok(reply),
-        other => Err(Failure::failed(format!("the commander answered {other:?}"))),
+        other => Err(Failure::failed(format!("the construct answered {other:?}"))),
     }
 }
 
@@ -191,13 +191,13 @@ fn run_providers(args: Vec<String>) -> Result<(), Failure> {
                 "--keep-alive",
             ])?;
             let Reply::Status { providers, .. } = ask(&args, Command::Status)? else {
-                return Err(Failure::failed("the commander answered something else"));
+                return Err(Failure::failed("the construct answered something else"));
             };
             let mut guard: Guard = providers
                 .into_iter()
                 .find(|p| p.name == "boat")
                 .map(|p| p.guard)
-                .ok_or_else(|| Failure::failed("the commander has no Boat settings"))?;
+                .ok_or_else(|| Failure::failed("the construct has no Boat settings"))?;
             if let Some(sizes) = args.flag("--sizes") {
                 guard.sizes = sizes.split(',').map(|s| s.trim().to_owned()).collect();
             }
@@ -320,7 +320,7 @@ fn show(args: &Args, reply: &Reply) -> Result<(), Failure> {
             }
             if !orphans.is_empty() {
                 println!(
-                    "{} VM{} at Boat carry this commander's label but no record: {} (left alone)",
+                    "{} VM{} at Boat carry this construct's label but no record: {} (left alone)",
                     orphans.len(),
                     if orphans.len() == 1 { "" } else { "s" },
                     orphans.join(", ")

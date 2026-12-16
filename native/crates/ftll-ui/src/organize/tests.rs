@@ -192,7 +192,7 @@ fn a_thread_link_waits_for_the_threads_then_opens_and_a_pairing_link_only_fills_
         rt.state
             .notice
             .as_deref()
-            .is_some_and(|n| n.contains("isn't on this commander"))
+            .is_some_and(|n| n.contains("isn't on this construct"))
     );
 
     // A pairing link fills Connect in and waits for the person.

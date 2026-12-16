@@ -166,7 +166,7 @@ fn source_control_shows_the_commanders_last_github_limit_and_wait() {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(words.contains("120 of 5000 left"));
-    assert!(words.contains("All machines share the commander's limit"));
+    assert!(words.contains("All machines share the construct's limit"));
     assert!(words.contains("GitHub asked FTLL to slow down. Waiting until") && words.contains("Resets at"));
 }
 
@@ -275,7 +275,7 @@ fn an_override_shows_where_it_comes_from_and_resetting_it_falls_back() {
     assert_eq!(
         from(&rt).value,
         "anthropic/claude",
-        "nothing changes before the commander says so"
+        "nothing changes before the construct says so"
     );
     assert!(rt.find("reset-models.default").is_none(), "while it saves");
 
@@ -782,7 +782,7 @@ fn mcp_servers_are_added_assigned_and_removed_through_the_commander() {
     );
     assert!(
         rt.state.settings.tools.form.is_none(),
-        "closes once the commander has it"
+        "closes once the construct has it"
     );
     let (listed, _) = recorder.last();
     answer(
@@ -809,7 +809,7 @@ fn mcp_servers_are_added_assigned_and_removed_through_the_commander() {
     );
     assert!(
         !rt.state.tool_assigned_here("github"),
-        "not until the commander says so"
+        "not until the construct says so"
     );
     answer(
         &mut rt,
@@ -1070,7 +1070,7 @@ fn updates_check_then_update_now_waits_on_the_commander_and_a_late_status_never_
         now,
         Err(RpcError::new(
             ErrorCode::Unsupported,
-            "this commander runs a build from a checkout",
+            "this construct runs a build from a checkout",
         )),
     );
     assert!(rt.find("updates-error").is_some());
@@ -1752,7 +1752,7 @@ fn secrets_add_with_initial_access_wipes_on_save_cancel_and_navigation() {
         sent.last().1,
         Command::Secret(secret::Command::UseStore { store: Store::Vault })
     ));
-    assert!(rt.find("secret-add").is_none(), "wait for the commander");
+    assert!(rt.find("secret-add").is_none(), "wait for the construct");
     rt.click("secrets-helper-command");
     rt.paste("example-helper --vault shared");
     step(&mut rt);

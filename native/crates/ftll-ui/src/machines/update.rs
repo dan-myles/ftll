@@ -33,8 +33,8 @@ pub fn behind_words(s: &State, machine: &Machine) -> Option<String> {
     let short = |b: &str| b.chars().take(7).collect::<String>();
     Some(localized!(
         s,
-        "Build {}, the commander has {}",
-        "Versión {}, el coordinador tiene {}",
+        "Build {}, the construct has {}",
+        "Versión {}, el constructo tiene {}",
         short(theirs),
         short(ours)
     ))
@@ -132,7 +132,7 @@ pub fn button(s: &State, th: &Theme, machine: &Machine) -> Option<El> {
     let online = machine.status == MachineStatus::Online;
     Some(
         theme::button(th, &format!("update-{id}"), th.tr("Update"), Tone::Secondary)
-            .help(th.tr("Install this commander's build on it and restart it; it goes back to its own if the new one doesn't start").to_owned())
+            .help(th.tr("Install this construct's build on it and restart it; it goes back to its own if the new one doesn't start").to_owned())
             .disabled(!online)
             .on_press(move |s: &mut State| s.update_machine(id.clone())),
     )

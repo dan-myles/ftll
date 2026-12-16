@@ -144,7 +144,7 @@ async fn answer(
             let Some(listening) = commander.reach() else {
                 return Err(RpcError::new(
                     ErrorCode::Unsupported,
-                    "This commander isn't listening on a network port.",
+                    "This construct isn't listening on a network port.",
                 ));
             };
             listening.set(commander, reach).await?;
@@ -307,7 +307,7 @@ async fn answer(
         Command::Chief(command) => crate::chief::command(commander, id, command).await,
         Command::Credentials(_) => Err(RpcError::new(
             ErrorCode::BadRequest,
-            "only a commander sends credentials.*, to its own satellites",
+            "only a construct sends credentials.*, to its own satellites",
         )),
         // Build hosts and device mirrors (F1)
         Command::Fleet(ftll_protocol::fleet::Command::Release { lease }) => {
@@ -320,7 +320,7 @@ async fn answer(
         }
         Command::Device(_) => Err(RpcError::new(
             ErrorCode::BadRequest,
-            "only a commander sends device.*, to its own device hosts",
+            "only a construct sends device.*, to its own device hosts",
         )),
         // Agents' visuals (V1)
         Command::Visual(command) => crate::visual::command(commander, command).await,
@@ -339,13 +339,13 @@ async fn answer(
         // Repos, not folders (G1): the commander's own steps to its machines, never a client's.
         Command::Repos(_) => Err(RpcError::new(
             ErrorCode::BadRequest,
-            "the commander carries repositories to its machines itself",
+            "the construct carries repositories to its machines itself",
         )),
         // Boat machines (V1)
         Command::Provision(command) => crate::provision::command(commander, command).await,
         command if !command.is_machine_command() => Err(RpcError::new(
             ErrorCode::Unsupported,
-            "this commander does not do that yet",
+            "this construct does not do that yet",
         )),
         command => routed(commander, id, command, delivery).await,
     }
@@ -418,7 +418,7 @@ async fn routed(
         Target::Fleet | Target::Commander => {
             return Err(RpcError::new(
                 ErrorCode::Unsupported,
-                "this commander does not do that yet",
+                "this construct does not do that yet",
             ));
         }
     };
@@ -660,7 +660,7 @@ async fn queue(
     if !known && commander.home() != Some(machine) {
         return Err(RpcError::new(
             ErrorCode::NotFound,
-            format!("no machine {machine} has joined this commander"),
+            format!("no machine {machine} has joined this construct"),
         ));
     }
     let target = machine.clone();
@@ -869,7 +869,7 @@ async fn remirror(commander: &Arc<Commander>, machine: MachineId) -> Result<Repl
                     inner.core.disconnect(&target, &log, linked.generation, now)?;
                 }
                 closing.remove_link(&target, linked.generation);
-                linked.link.close("the commander is mirroring this machine again");
+                linked.link.close("the construct is mirroring this machine again");
             }
             Ok::<_, crate::Error>(true)
         })
