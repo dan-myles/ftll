@@ -1,24 +1,16 @@
 #!/usr/bin/env bash
-# Onboarding end to end: a real `ftll up` (commander, home satellite and `opencode serve`) in a
-# throwaway home, data folder and port, and the real app driven through every step by
-# `--realtime --script scripts/onboarding-e2e.json`: the agent check, a dry-run import then the
-# copy, MCP servers per machine, a repo address as the first project, a pairing link, and Done into
-# the first thread. Then it reads back what the commander keeps. Needs `opencode` 2.4.6 on PATH.
-#
-# The Mac starts without OpenCode: `ftll up` runs on a PATH that hides it (only `$root/bin` and the
-# system folders), so its satellite runs with no agent backend, the agent check fails with
-# "OpenCode isn't installed", and ↵ runs the fix. The fix's npm is a stand-in in `$root/bin`: a
-# real `npm install --global` would replace the OpenCode every other process on this Mac uses, so
-# the stand-in links the real `opencode` into `$root/bin` instead. The fix then starts OpenCode in
-# the same `ftll up`, and the check passes.
-#
-# The throwaway home holds a Claude Code setup (an MCP server whose token is an unset variable, a
-# skill, CLAUDE.md), so nothing of the person's own setup is read, and no secret value exists to
-# store. `FTLL_KEYCHAIN=file` keeps the commander's key out of the login keychain.
+# Exercise both roles through the desktop app in fresh homes. The local choice
+# starts ftll up. A second copy pairs to it, tries the tour and opens the app.
+# Needs opencode 2.4.6 on PATH. The fixture npm links that copy into an empty
+# PATH so the agent repair runs without a global install. No login service or
+# model account is needed. The only repository comes from a local git fixture.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(mktemp -d "${TMPDIR:-/tmp}/ftll-onboarding.XXXXXX")
-port=${FTLL_E2E_PORT:-7529}
+umask 077
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+port=${FTLL_E2E_PORT:-$(free_port)}
+[[ $port =~ ^[1-9][0-9]*$ && $port != 7420 && $port != 7421 ]] || exit 2
 echo "Onboarding rehearsal in $root"
 mkdir -p "$root/home/.claude/skills/review" "$root/data" "$root/project"
 cat >"$root/home/.claude.json" <<'EOF'
@@ -51,19 +43,30 @@ fi
 
 cargo build -q -p ftll-cli -p ftll-desktop
 export HOME="$root/home" FTLL_CONFIG_DIR="$root/config" FTLL_KEYCHAIN=file FTLL_PORT=$port FTLL_DATA_DIR=$root/data
-bin="${CARGO_TARGET_DIR:-target}/debug"
-HOME=$root/home PATH=$bare "$bin/ftll" up --port "$port" --data-dir "$root/data" --name o1-e2e \
-  >"$root/up.log" 2>&1 &
-up=$!
-trap 'kill $up 2>/dev/null; wait $up 2>/dev/null || true' EXIT
-for _ in $(seq 1 120); do
-  nc -z 127.0.0.1 "$port" 2>/dev/null && break
-  sleep 0.5
-done
-
-"$bin/ftll-desktop" --scene ob-welcome --realtime --script scripts/onboarding-e2e.json --size 1440x900 \
-  --snap "$root/end.png" 2>&1 | tee "$root/app.log"
-
+bin=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)
+# Give the real desktop its own sibling launcher. Only the app can start
+# the daemon, and the rehearsal can never install or replace a login job.
+cp "$bin/ftll-desktop" "$root/bin/"
+export FTLL_FIXTURE_BIN="$bin" FTLL_FIXTURE_ROOT="$root"
+cat >"$root/bin/ftll" <<'EOF'
+#!/bin/sh
+set -eu
+[ "$1" = up ] || exit 2
+echo "$$" >"$FTLL_FIXTURE_ROOT/up.pid"
+exec "$FTLL_FIXTURE_BIN/ftll" "$@" --name o1-e2e --transport tcp --data-dir "$FTLL_DATA_DIR" >"$FTLL_FIXTURE_ROOT/up.log" 2>&1
+EOF
+chmod +x "$root/bin/ftll"
+cleanup() {
+  if [[ -s $root/up.pid ]]; then kill -TERM "$(cat "$root/up.pid")" 2>/dev/null || true; fi
+  rm -f "$root/bin/ftll-desktop" "$root/viewer.json"
+}
+trap cleanup EXIT
+PATH=$bare "$root/bin/ftll-desktop" --realtime --script scripts/onboarding-e2e.json \
+  --size 1440x900 --theme dark --snap "$root/local.png" --at mark:done \
+  --tree "$root/thread.json" --tree-at mark:first-thread 2>&1 | tee "$root/app.log"
+up=$(cat "$root/up.pid")
+grep -q '"role":"commander"' "$root/data/client/role.json"
+[[ ! -e "$root/home/Library/LaunchAgents" ]]
 db="$root/data/commander/commander.sqlite"
 echo "--- setup progress"
 sqlite3 "$db" "SELECT json FROM setup_progress"
@@ -84,7 +87,28 @@ grep -q '"text":"Brought 3 items from o1-e2e"' <(sqlite3 "$db" "SELECT json FROM
 [ "$(sqlite3 "$sat" "SELECT count(*) FROM threads")" = 1 ]
 # The first thread works in a worktree beside the folder, the default onboarding sets.
 [ "$(sqlite3 "$sat" "SELECT json_extract(json, '$.workspace.worktree') FROM threads")" = 1 ]
-# F3: onboarding let the LAN reach the commander, live and kept for its next start.
+# The LAN choice must persist and work without restarting the construct.
 grep -q '"lan"' "$root/data/commander/reach.json"
+kill -0 "$up"
+echo "--- pair a fresh viewer"
+mkdir -p "$root/viewer/home"
+# Pass the one-use link through stdin. Keep it out of process arguments and logs.
+"$bin/ftll" pair --role client --transport tcp --port "$port" --data-dir "$root/data/commander" |
+  python3 -c '
+import json,sys
+link = next(line.strip() for line in sys.stdin.read().splitlines() if line.strip().startswith("ftll://"))
+events = json.load(open("scripts/onboarding-client.json"))
+event, = (event for event in events if event["type"] == "paste")
+event["text"] = link
+json.dump(events,sys.stdout)
+' >"$root/viewer.json"
+HOME="$root/viewer/home" FTLL_DATA_DIR="$root/viewer/data" FTLL_CONFIG_DIR="$root/viewer/config" FTLL_PORT=$(free_port) \
+  "$root/bin/ftll-desktop" --realtime --script "$root/viewer.json" --size 1440x900 --theme dark \
+    --snap "$root/paired.png" --at mark:paired --tree "$root/viewer-tree.json" --tree-at mark:opened \
+    >"$root/viewer.log" 2>&1
+grep -q '"role":"client"' "$root/viewer/data/client/role.json"
+[[ -s $root/viewer/data/client/commander.json && ! -d $root/viewer/data/commander ]]
+[[ ! -d $root/viewer/data/satellite && ! -e $root/viewer/home/Library/LaunchAgents ]]
+[[ $up = "$(cat "$root/up.pid")" ]]
 kill -0 "$up"
 echo "e2e-onboarding: ok"

@@ -1,0 +1,16 @@
+[
+  {"t": 2.0, "type": "move", "key": "welcome-roles", "wait_s": 60},
+  {"t": 2.3, "type": "click", "key": "role-client", "wait_s": 60},
+  {"t": 2.9, "type": "click", "key": "onboarding-continue", "wait_s": 60},
+  {"t": 3.5, "type": "click", "key": "connect-link", "wait_s": 60},
+  {"t": 3.8, "type": "paste", "text": ""},
+  {"t": 4.2, "type": "click", "key": "connect-go", "wait_s": 60},
+  {"t": 4.4, "type": "move", "key": "open-ftll", "wait_s": 60},
+  {"t": 5.1, "type": "mark", "name": "paired"},
+  {"t": 5.3, "type": "click", "key": "onboarding-continue", "wait_s": 60},
+  {"t": 5.8, "type": "move", "key": "tour-Commander", "wait_s": 60},
+  {"t": 6.1, "type": "click", "key": "onboarding-back", "wait_s": 60},
+  {"t": 6.7, "type": "click", "key": "open-ftll", "wait_s": 60},
+  {"t": 7.2, "type": "move", "key": "connection-lamp", "wait_s": 60},
+  {"t": 7.8, "type": "mark", "name": "opened"}
+]

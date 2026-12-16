@@ -959,7 +959,7 @@ fn the_role_comes_first_and_only_the_commander_starts_anything() {
     assert!(
         rt.elements()
             .iter()
-            .any(|e| e.text.as_deref() == Some("This Mac runs your construct"))
+            .any(|e| e.text.as_deref() == Some("Run my construct on this Mac"))
     );
     assert!(
         rt.elements()
@@ -1071,6 +1071,11 @@ fn a_fresh_client_opens_on_the_commander_it_joined() {
     rt.frame(1.0 / 60.0);
     assert!(rt.find("step-Done").is_some());
     assert!(rt.find("done-login").is_none());
+    assert!(rt.elements().iter().any(|e| {
+        e.text
+            .as_deref()
+            .is_some_and(|text| text.starts_with("Connected to your construct on tower."))
+    }));
     enter(&mut rt);
     assert!(rt.find("tour-Commander").is_some());
     enter(&mut rt);

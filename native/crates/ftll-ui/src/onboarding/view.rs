@@ -243,8 +243,8 @@ fn welcome(s: &State, th: &Theme) -> El {
                 localized!(th, "Starting FTLL…", "Iniciando FTLL…"),
                 localized!(
                     th,
-                    "This Mac will run your threads. Keep it awake while you work from another device.",
-                    "Este Mac ejecutará tus hilos. Mantenlo activo mientras trabajas desde otro dispositivo."
+                    "This Mac runs your construct. Keep it awake while you work from another device.",
+                    "Este Mac ejecuta tu constructo. Mantenlo activo mientras trabajas desde otro dispositivo."
                 ),
             ))
             .child(running_track(
@@ -278,8 +278,8 @@ fn welcome(s: &State, th: &Theme) -> El {
         th,
         localized!(
             th,
-            "This Mac runs your construct",
-            "Este Mac ejecuta tu constructo"
+            "Run my construct on this Mac",
+            "Ejecutar mi constructo en este Mac"
         ),
         localized!(
             th,
@@ -299,8 +299,8 @@ fn welcome(s: &State, th: &Theme) -> El {
     .on_press(|s: &mut State| s.pick_role(MacRole::Commander));
     let lead = localized!(
         th,
-        "Your construct is the AI that runs your fleet. Choose a machine that stays on.",
-        "Tu constructo es la IA que dirige tu flota. Elige un equipo que permanezca encendido."
+        "Your construct is the AI that runs your threads and manages your projects. Choose a machine that stays on.",
+        "Tu constructo es la IA que ejecuta tus hilos y gestiona tus proyectos. Elige un equipo que permanezca encendido."
     );
     col()
         .key("welcome")
@@ -1882,11 +1882,20 @@ fn ready_page(s: &State, th: &Theme) -> El {
     } else {
         localized!(th, "FTLL is ready.", "FTLL está listo.")
     };
-    let lead = localized!(
-        th,
-        "FTLL is experimental. We recommend a quick tour to see where your agents run and how to follow their work.",
-        "FTLL es experimental. Te recomendamos hacer un recorrido breve para ver dónde se ejecutan tus agentes y cómo seguir su trabajo."
-    );
+    let lead = if ob.paired && matches!(s.store.connection, ftll_client::Connection::Connected { .. }) {
+        let name = machine(s);
+        localized!(
+            th,
+            "Connected to your construct on {name}. FTLL is experimental. Take a quick tour to see where agents run and how to follow their work.",
+            "Conectado a tu constructo en {name}. FTLL es experimental. Haz un recorrido breve para ver dónde se ejecutan los agentes y cómo seguir su trabajo."
+        )
+    } else {
+        localized!(
+            th,
+            "FTLL is experimental. We recommend a quick tour to see where your agents run and how to follow their work.",
+            "FTLL es experimental. Te recomendamos hacer un recorrido breve para ver dónde se ejecutan tus agentes y cómo seguir su trabajo."
+        )
+    };
     let open = if !ob.paired
         && let Some(p) = super::chosen_project(s)
     {
@@ -1967,8 +1976,8 @@ fn tour_page(s: &State, th: &Theme, tour: Tour) -> El {
             localized!(th, "Set up your agents once.", "Configura tus agentes una vez."),
             localized!(
                 th,
-                "Add a skill, connect an MCP server or sign in to a subscription on your construct. FTLL keeps them in sync on the machines you allow.",
-                "Añade una habilidad, conecta un servidor MCP o inicia sesión en tu constructo. FTLL sincroniza la configuración en los equipos que elijas."
+                "Add a skill, connect an MCP server or sign in to a subscription. Your construct keeps them in sync on the machines you allow.",
+                "Añade una habilidad, conecta un servidor MCP o inicia sesión en un servicio. Tu constructo sincroniza la configuración en los equipos que elijas."
             ),
         ),
         Tour::Direct => (
@@ -1987,8 +1996,8 @@ fn tour_page(s: &State, th: &Theme, tour: Tour) -> El {
             localized!(th, "One swarm per project.", "Un enjambre por proyecto."),
             localized!(
                 th,
-                "Each project or ongoing effort has one swarm as its chief of staff. Ask your construct to prepare a desktop and iOS release. Each swarm’s orchestrator coordinates its agents.",
-                "Cada proyecto o iniciativa tiene un enjambre que lo dirige. Pídele a tu constructo que prepare una versión para escritorio e iOS. El orquestador de cada enjambre coordina a sus agentes."
+                "Each project has a swarm that acts as its chief of staff. Ask your construct for desktop and iOS releases. Each swarm’s orchestrator coordinates its agents.",
+                "Cada proyecto tiene un enjambre que lo dirige. Pídele a tu constructo que prepare una versión para escritorio e iOS. El orquestador de cada enjambre coordina a sus agentes."
             ),
         ),
         Tour::Chief => (
@@ -2002,13 +2011,13 @@ fn tour_page(s: &State, th: &Theme, tour: Tour) -> El {
         Tour::Routing => (
             localized!(
                 th,
-                "One construct\nfor all your projects.",
+                "One construct\nfor every project.",
                 "Un constructo para todos tus proyectos."
             ),
             localized!(
                 th,
-                "Share an idea in chat or through FTLL MCP. Your construct sends it to the right project’s swarm.",
-                "Comparte una idea en el chat o a través de FTLL MCP. Tu constructo la envía al enjambre del proyecto adecuado."
+                "Tell your construct what you need in chat or through FTLL MCP. It routes your request to the right project’s swarm.",
+                "Dile a tu constructo qué necesitas en el chat o a través de FTLL MCP. Enviará la solicitud al enjambre del proyecto adecuado."
             ),
         ),
         Tour::Builds => (
@@ -2056,31 +2065,35 @@ fn tour_page(s: &State, th: &Theme, tour: Tour) -> El {
             ),
         ),
         Tour::Dreams => (
-            localized!(th, "Your swarm dreams at night.", "Tu enjambre sueña de noche."),
             localized!(
                 th,
-                "A nightly run revisits recent threads and updates the swarm’s notes. Review the habits it proposes, keep the useful ones or undo the run.",
-                "Cada noche se revisan los hilos recientes y se actualizan las notas del enjambre. Revisa los hábitos propuestos, conserva los útiles o deshaz la ejecución."
+                "Your construct dreams at night.",
+                "Tu constructo sueña de noche."
+            ),
+            localized!(
+                th,
+                "Each night, your construct revisits recent threads and updates your swarms’ notes. You can review its suggestions, keep the useful ones or undo the run.",
+                "Cada noche, tu constructo revisa los hilos recientes y actualiza las notas de tus enjambres. Puedes revisar sus sugerencias, conservar las útiles o deshacer la ejecución."
             ),
         ),
         Tour::Sharing => (
             localized!(
                 th,
-                "Talk to someone else’s construct.",
-                "Habla con el constructo de otra persona."
+                "Talk to Maya’s construct.",
+                "Habla con el constructo de Maya."
             ),
             localized!(
                 th,
-                "Once Maya connects her construct to yours, you can ask it about her swarm’s work, get a build link or plan a release together.",
-                "Cuando Maya conecte su constructo con el tuyo, podrás preguntarle por el trabajo de su enjambre, pedirle una compilación o planificar una versión en conjunto."
+                "Once Maya connects her construct to yours, you can ask it how her project is going, get a build link or plan a release together.",
+                "Cuando Maya conecte su constructo con el tuyo, podrás preguntarle cómo va su proyecto, pedirle una compilación o planificar una versión en conjunto."
             ),
         ),
         Tour::Brief => (
             localized!(th, "Pick up where you left off.", "Retoma el trabajo."),
             localized!(
                 th,
-                "Your morning brief shows what changed overnight. Each decision comes with context, a recommendation and a clear reason why FTLL needs your input.",
-                "El informe matutino resume lo que cambió durante la noche. Cada decisión incluye contexto, una recomendación y el motivo por el que FTLL necesita tu opinión."
+                "Your construct summarizes overnight changes in your morning brief. For each decision in your Inbox, it explains what needs your input and recommends a next step.",
+                "Tu constructo resume los cambios de la noche en el informe matutino. Para cada decisión de tu bandeja, te explica dónde necesita tu opinión y recomienda el siguiente paso."
             ),
         ),
     };

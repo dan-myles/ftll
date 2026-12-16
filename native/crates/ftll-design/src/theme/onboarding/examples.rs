@@ -123,7 +123,7 @@ fn setup(th: &Theme, scale: f32) -> El {
         .stroke_svg("M653 240H667 M626 449H640 M672 658H686",3.,LineCap::Round,th.live);
     let mut art = el()
         .child(paths(routes))
-        .child(mark(th, 122., 261., 84.))
+        .child(brand::construct(th, 82.).absolute(82., 217.))
         .child(card);
     for (dev, y, title) in [
         (Device::Server, 240., "forge"),
@@ -154,7 +154,7 @@ fn direct(th: &Theme, mac: &str) -> El {
         );
     el().child(paths(lines))
         .child(Device::Mac.at(157., 414., 96.))
-        .child(mark(th, 448., 422., 205.))
+        .child(brand::construct(th, 200.).absolute(350., 312.))
         .child(Device::Server.at(744., 413., 78.))
         .child(label(th, 157., 472., mac, "Viewer"))
         .child(label(th, 450., 512., "stapler", "Construct"))
@@ -187,7 +187,7 @@ fn orchestration(th: &Theme, decision: bool) -> El {
         .child(trail(flow, 1.))
         .child(Device::Mac.at(147., 191., 76.))
         .child(label(th, 147., 234., "You", ""))
-        .child(mark(th, 453., 180., 150.))
+        .child(brand::construct(th, 148.).absolute(381., 100.))
         .child(label(th, 454., 250., "Construct", "All projects"));
     for (x, title) in [(244., "Desktop swarm"), (666., "iOS swarm")] {
         art = art
@@ -503,8 +503,8 @@ fn review(th: &Theme, scale: f32) -> El {
 
 fn sharing(th: &Theme) -> El {
     el().child(trail(layer!("maya-hive-braid-1"), 1.))
-        .child(brand::construct(th, 205.).absolute(108., 190.))
-        .child(brand::maya(th, 205.).absolute(597., 190.))
+        .child(brand::construct(th, 205.).absolute(109., 191.))
+        .child(brand::maya(th, 205.).absolute(596., 191.))
         .child(label(th, 210., 392., "Your construct", ""))
         .child(label(th, 699., 392., "Maya’s construct", ""))
         .child(
@@ -575,13 +575,12 @@ fn brief(th: &Theme) -> El {
     let why_human = "Sync would send private drafts to our servers before users hit Send. You decide whether that should happen by default.";
     let mut card = sheet(155., 154.)
         .child(
-            col()
-                .h(120.)
-                .pl(138.)
-                .justify_center()
-                .gap(8.)
-                .child(text::line(th, "While you were away", text::DISPLAY).color(th.ink))
-                .child(lead(th, "Since yesterday at 5:30 PM")),
+            row().center_y().gap(10.).child(brand::construct(th, 128.)).child(
+                col()
+                    .gap(8.)
+                    .child(text::line(th, "While you were away", text::DISPLAY).color(th.ink))
+                    .child(lead(th, "Since yesterday at 5:30 PM")),
+            ),
         )
         .child(rule(th))
         .child(
@@ -602,7 +601,7 @@ fn brief(th: &Theme) -> El {
             ),
         );
     }
-    el().child(mark(th, 216., 214., 128.)).child(
+    el().child(
         card.child(rule(th)).child(
             col()
                 .gap(6.)
