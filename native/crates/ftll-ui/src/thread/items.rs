@@ -86,13 +86,19 @@ pub(super) fn view(
     match &item.body {
         TurnItemBody::UserMessage { text: body, .. } => {
             let current = s.transcript.find.as_ref().and_then(|f| f.current_item()) == Some(&item.id);
-            let mut bubble = parts::message(
-                th,
-                col()
-                    .key(format!("bubble-{}", item.id))
-                    .max_w(USER_MESSAGE_MAX)
-                    .shrink(),
-            )
+            let chief = s.chief_thread() == Some(&view.thread.id) && item.parent.is_none();
+            let base = col()
+                .key(format!("bubble-{}", item.id))
+                .max_w(USER_MESSAGE_MAX)
+                .shrink();
+            let mut bubble = if chief {
+                base.radius(crate::theme::radius::MESSAGE)
+                    .py(14.)
+                    .px(18.)
+                    .fill(ftll_design::theme::brand::palette(th).card)
+            } else {
+                parts::message(th, base)
+            }
             .child(
                 // A pasted hash, URL or log line with no break opportunity breaks anywhere
                 // rather than running out of the bubble.
@@ -110,6 +116,16 @@ pub(super) fn view(
                 .items_end()
                 .hover_group()
                 .child(row().w_full().child(el().grow(1.0)).child(bubble))
+                .children(item.started_at.filter(|_| chief).map(|at| {
+                    let time = crate::chief::view::date(at, "%-I:%M %p");
+                    text::line(
+                        th,
+                        localized!(th, "You · {time}", "Tú · {time}"),
+                        ftll_design::theme::brand::geist(12., 400., 18.),
+                    )
+                    .pt(8.)
+                    .color(th.ink3)
+                }))
                 // Composer: its attachments, how its delivery went, and "Edit from here".
                 .child(crate::composer::sent_footer(item, s, view, th))
         }

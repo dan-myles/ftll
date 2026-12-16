@@ -79,8 +79,21 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .as_ref()
         .and_then(|id| s.store.unavailable.get(id))
         .is_some_and(|error| error.code == ftll_protocol::ErrorCode::NotFound);
+    let chief = s.chief_selected();
+    let brief = chief.then(|| crate::chief::brief::catch_up(s, th)).flatten();
+    let request = (chief && brief.is_none())
+        .then(|| crate::chief::brief::request(s, th))
+        .flatten();
     thread = thread
-        .child(transcript(s, th))
+        .child(brief.unwrap_or_else(|| transcript(s, th)))
+        .children(request.map(|card| {
+            col()
+                .w_full()
+                .px(48.)
+                .pb(16.)
+                .items_center()
+                .child(card.max_w(size::MEASURE))
+        }))
         .children((!missing).then(|| footer(s, th)));
     thread
         .children(images::zoomed(s, th))
@@ -501,8 +514,8 @@ fn transcript(s: &State, th: &Theme) -> El {
         .grow(1.0)
         .shrink()
         .w_full()
-        .px(space::X6)
-        .pt(space::X6)
+        .px(if s.chief_selected() { 48. } else { space::X6 })
+        .pt(if s.chief_selected() { 58. } else { space::X6 })
         .pb(space::X5)
         .mb(-overlap)
         .scroll_margin(overlap)
@@ -756,7 +769,12 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
         _ => None,
     };
     let version = (
-        (recovery, paused, byline.is_some()),
+        (
+            recovery,
+            paused,
+            byline.is_some(),
+            s.chief_thread() == Some(&view.thread.id),
+        ),
         timeline.row_revision(view, row_),
         lead.to_bits(),
         card,

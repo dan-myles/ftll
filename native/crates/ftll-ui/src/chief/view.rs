@@ -2,14 +2,14 @@
 
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{ThreadStatus, chief as wire};
-use rune::{El, ScrollSpec, col, row, text_input};
+use rune::{El, ScrollSpec, col, el, row, text_input};
 
 use super::Tab;
 use crate::app::State;
 use crate::hub::overview::tokens;
 use crate::i18n::Translate;
 use crate::theme::parts::{self, Tone};
-use crate::theme::{self, Status, Theme, glass, motion, radius, size, space, text};
+use crate::theme::{self, Status, Theme, glass, icon, motion, radius, size, space, text};
 
 const WIDTH: f32 = 374.0;
 
@@ -116,64 +116,57 @@ fn compact(s: &State, width: f32) -> bool {
 
 pub fn header(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let paused = s.chief_paused();
+    let narrow = compact(s, window.0);
+    let panel = if narrow {
+        s.chief.compact_panel
+    } else {
+        !s.chief.panel_hidden
+    };
     row()
         .key("chief-title")
         .h(size::BAR)
         .w_full()
         .px(space::X5)
         .center_y()
-        .gap(space::X3)
-        .child(text::line(th, th.tr("Construct"), text::READ_STRONG).color(palette(th).foreground))
+        .gap(12.)
         .child(
-            text::clipped(th, crate::connection::commander(s), text::UI)
-                .color(palette(th).muted_foreground)
-                .grow(1.)
-                .shrink(),
+            text::line(th, th.tr("Construct"), brand::geist(14., 540., 21.))
+                .color(palette(th).foreground)
+                .grow(1.),
         )
-        .children(compact(s, window.0).then(|| {
-            theme::button(
-                th,
-                "chief-panel",
-                if s.chief.compact_panel {
-                    th.tr("Chat")
-                } else {
-                    th.tr("Overview")
-                },
-                Tone::Quiet,
-            )
-            .on_press(|s: &mut State| s.chief.compact_panel = !s.chief.compact_panel)
-        }))
         .children((!s.chief.opening).then(|| {
             if paused {
                 theme::button(th, "chief-resume", th.tr("Resume"), Tone::Primary)
                     .on_press(|s: &mut State| s.control_chief(wire::Command::Resume))
             } else {
-                theme::button(th, "chief-pause", th.tr("Pause"), Tone::Secondary).on_press(State::pause_chief)
+                theme::button(th, "chief-pause", th.tr("Pause"), Tone::Quiet).on_press(State::pause_chief)
             }
         }))
+        .child(
+            parts::icon_button_at(
+                th,
+                &icon::PANEL_RIGHT,
+                if panel {
+                    th.tr("Hide overview")
+                } else {
+                    th.tr("Show overview")
+                },
+                18.,
+            )
+            .key("chief-panel")
+            .expanded(panel)
+            .on_press(move |s: &mut State| {
+                if narrow {
+                    s.chief.compact_panel = !s.chief.compact_panel;
+                } else {
+                    s.chief.panel_hidden = !s.chief.panel_hidden;
+                }
+            }),
+        )
 }
 
 pub fn pause(s: &State, th: &Theme) -> El {
-    crate::widgets::solid_sheet(
-        th,
-        "chief-pause-sheet",
-        "chief-pause-glass",
-        |th| {
-            (s.chief.pause && s.chief_visible()).then(|| {
-            col().key("chief-pause-options").role("dialog").label(th.tr("Pause Construct"))
-                .w(size::DIALOG).gap(space::X4)
-                .child(text::line(th, th.tr("Pause Construct"), text::TITLE).color(palette(th).foreground))
-                .child(text::para(th, th.tr("Construct won’t start new work until you resume. What should happen to its running threads?"), text::READ).color(palette(th).muted_foreground))
-                .child(theme::button(th, "chief-keep", th.tr("Keep them running"), Tone::Primary)
-                    .on_press(|s: &mut State| s.control_chief(wire::Command::Pause { stop_work: false })))
-                .child(theme::button(th, "chief-stop", th.tr("Stop running work"), Tone::Secondary)
-                    .on_press(|s: &mut State| s.control_chief(wire::Command::Pause { stop_work: true })))
-                .child(theme::button(th, "chief-cancel", th.tr("Cancel"), Tone::Quiet)
-                    .on_press(|s: &mut State| s.chief.pause = false))
-        })
-        },
-        |s: &mut State| s.chief.pause = false,
-    )
+    super::pause::sheet(s, th)
 }
 
 pub fn escape(s: &mut State, key: &rune::KeyEvent) -> bool {
@@ -186,7 +179,11 @@ pub fn escape(s: &mut State, key: &rune::KeyEvent) -> bool {
 
 pub fn conversation(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let narrow = compact(s, window.0);
-    let panel = !narrow || s.chief.compact_panel;
+    let panel = if narrow {
+        s.chief.compact_panel
+    } else {
+        !s.chief.panel_hidden
+    };
     let mut page = col()
         .key("chief")
         .w_full()
@@ -234,67 +231,60 @@ pub fn conversation(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     .grow(1.)
                     .w(0.)
                     .shrink()
-                    .children(catch_up(s, th))
                     .child(crate::thread::view(s, th, window))
             }))
             .children(panel.then(|| inspector(s, th, narrow))),
     )
 }
 
-fn catch_up(s: &State, th: &Theme) -> Option<El> {
-    let brief = s.store.queue.as_ref()?.brief.as_ref()?;
-    let summary = col()
-        .w(0.)
-        .grow(1.)
-        .shrink()
-        .gap(space::X1)
-        .child(
-            text::line(
-                th,
-                th.tr(crate::queue::view::brief_title(brief)),
-                text::READ_STRONG,
-            )
-            .color(palette(th).foreground),
-        )
-        .child(
-            text::para(th, crate::queue::view::counts(th, brief), text::UI)
-                .color(palette(th).muted_foreground),
-        );
-    Some(
-        row()
-            .w_full()
-            .padding(space::X4)
-            .gap(space::X2)
-            .center_y()
-            .border_sides(glass::BOTTOM, palette(th).border)
-            .child(summary)
-            .child(
-                theme::button(th, "chief-brief-read", th.tr("Read"), Tone::Secondary)
-                    .on_press(State::open_brief),
-            )
-            .child(
-                theme::button(th, "chief-brief-dismiss", th.tr("Dismiss"), Tone::Quiet)
-                    .on_press(State::dismiss_brief),
-            ),
-    )
-}
-
 fn inspector(s: &State, th: &Theme, narrow: bool) -> El {
     let tabs = [Tab::Today, Tab::Memory, Tab::Activity];
     let labels = [th.tr("Today"), th.tr("Memory"), th.tr("Activity")];
-    let strip = parts::tabs_within(
-        th,
-        "chief-tabs",
-        &labels,
-        s.chief.tab as usize,
-        f32::INFINITY,
-        |i, button| {
-            button
+    let p = palette(th);
+    let strip = row()
+        .key("chief-tabs")
+        .role("tablist")
+        .h(54.)
+        .w_full()
+        .gap(24.)
+        .border_sides(glass::BOTTOM, p.border)
+        .children(tabs.into_iter().enumerate().map(|(i, tab)| {
+            let selected = s.chief.tab == tab;
+            let label = labels[i];
+            let button = row()
                 .key(format!("chief-tab-{i}"))
-                .on_press(move |s: &mut State| s.switch_chief_tab(tabs[i]))
-        },
-        |more, _| more,
-    );
+                .role("tab")
+                .label(label.to_owned())
+                .h_full()
+                .center_y()
+                .focusable(true)
+                .hit()
+                .child(
+                    text::line(
+                        th,
+                        label,
+                        brand::geist(14., if selected { 550. } else { 400. }, 21.),
+                    )
+                    .color(if selected {
+                        p.foreground
+                    } else {
+                        p.muted_foreground
+                    }),
+                );
+            let button = if selected {
+                button.current(rune::Current::Page).child(
+                    el().key("chief-rule")
+                        .absolute(0., 52.)
+                        .w_full()
+                        .h(2.)
+                        .fill(p.foreground)
+                        .motion(motion::SNAP),
+                )
+            } else {
+                motion::hover(button, p.accent)
+            };
+            button.on_press(move |s: &mut State| s.switch_chief_tab(tab))
+        }));
     let body = match s.chief.tab {
         Tab::Today => today(s, th),
         Tab::Memory => memory(s, th),
@@ -305,13 +295,7 @@ fn inspector(s: &State, th: &Theme, narrow: bool) -> El {
         .h_full()
         .fill(palette(th).sidebar)
         .border_sides(glass::LEFT, palette(th).border)
-        .child(
-            row()
-                .w_full()
-                .px(space::X6)
-                .child(strip)
-                .border_sides(glass::BOTTOM, palette(th).border),
-        )
+        .child(row().w_full().px(space::X6).child(strip))
         .child(
             col()
                 .key(format!("chief-scroll-{:?}", s.chief.tab))
@@ -326,20 +310,33 @@ fn inspector(s: &State, th: &Theme, narrow: bool) -> El {
 }
 
 fn stack() -> El {
-    col().w_full().padding(space::X6).gap(space::X6)
+    col().w_full().px(24.).pt(22.).pb(24.).gap(23.)
+}
+
+fn heading(th: &Theme, label: &str) -> El {
+    row().w_full().center_y().gap(12.).child(
+        text::line(th, label, brand::geist(26., 480., 39.))
+            .color(palette(th).foreground)
+            .grow(1.)
+            .shrink(),
+    )
+}
+
+fn data(th: &Theme, value: impl Into<String>) -> El {
+    text::line(th, value, brand::mono(12., 400., 18.)).color(palette(th).muted_foreground)
 }
 
 fn title(th: &Theme, label: &str, tail: impl Into<String>) -> El {
     row()
         .w_full()
         .center_y()
-        .gap(space::X2)
+        .gap(12.)
         .child(
-            text::line(th, label, text::SECTION)
+            text::line(th, label, brand::geist(16., 550., 24.))
                 .color(palette(th).foreground)
                 .grow(1.),
         )
-        .child(text::figure(th, tail).color(palette(th).muted_foreground))
+        .child(data(th, tail))
 }
 
 fn link(th: &Theme, key: String, label: &str, tail: &str, mark: Option<Status>) -> El {
@@ -348,55 +345,72 @@ fn link(th: &Theme, key: String, label: &str, tail: &str, mark: Option<Status>) 
             .key(key)
             .role("button")
             .label(label.to_owned())
+            .help(label.to_owned())
             .focusable(true)
             .hit()
             .w_full()
-            .min_h(size::ROW)
-            .gap(space::X2)
+            .min_h(36.)
+            .gap(10.)
             .center_y(),
         palette(th).accent,
     )
-    .children(mark.map(|m| parts::mark(th, m)))
+    .children(mark.map(|m| {
+        el().size(7., 7.)
+            .radius(radius::pill(7.))
+            .fill(match m {
+                Status::Waiting => palette(th).signal,
+                Status::Running | Status::Online => palette(th).live,
+                _ => palette(th).muted_foreground,
+            })
+            .label(th.tr(m.name()))
+    }))
     .child(
-        text::clipped(th, label, text::UI)
-            .color(palette(th).muted_foreground)
+        text::clipped(th, label, brand::geist(14., 400., 21.))
+            .color(palette(th).foreground)
             .grow(1.)
             .shrink(),
     )
-    .child(text::figure(th, tail).color(palette(th).muted_foreground))
+    .child(data(th, tail))
 }
 
-fn section() -> El {
-    col().w_full().gap(space::X2)
+fn section(th: &Theme) -> El {
+    col()
+        .w_full()
+        .gap(5.)
+        .pt(16.)
+        .border_sides(glass::TOP, palette(th).border)
 }
 
 /// Only Construct’s own replies carry its name. A nested agent speaks for itself.
 pub(crate) fn byline(th: &Theme, item: &ftll_protocol::TurnItem) -> El {
+    signature(th, item.started_at).key(format!("chief-byline-{}", item.id))
+}
+
+pub(super) fn signature(th: &Theme, at: Option<i64>) -> El {
     row()
-        .key(format!("chief-byline-{}", item.id))
         .center_y()
         .gap(10.)
         .pb(space::X2)
         .child(brand::construct(th, 34.))
         .child(text::line(th, th.tr("Construct"), brand::SECTION).color(palette(th).foreground))
-        .children(item.started_at.map(|at| {
+        .children(at.map(|at| {
             text::line(th, date(at, "%-I:%M %p"), brand::geist(12., 400., 18.))
                 .color(palette(th).muted_foreground)
         }))
 }
 
-fn date(at: i64, format: &str) -> String {
+pub(crate) fn date(at: i64, format: &str) -> String {
+    static ZONE: std::sync::LazyLock<jiff::tz::TimeZone> =
+        std::sync::LazyLock::new(ftll_client::device::local_zone);
+    let zone = &*ZONE;
     jiff::Timestamp::from_millisecond(at)
-        .map(|t| {
-            t.to_zoned(jiff::tz::TimeZone::system())
-                .strftime(format)
-                .to_string()
-        })
+        .map(|t| t.to_zoned(zone.clone()).strftime(format).to_string())
         .unwrap_or_default()
 }
 
 fn today(s: &State, th: &Theme) -> El {
-    let mut body = stack().child(title(th, th.tr("Today"), date(s.sidebar.now(), "%a, %b %-d")));
+    let mut body =
+        stack().child(heading(th, th.tr("Today")).child(data(th, date(s.sidebar.now(), "%a, %b %-d"))));
     let Some(snapshot) = &s.chief.snapshot else {
         return body;
     };
@@ -408,7 +422,7 @@ fn today(s: &State, th: &Theme) -> El {
         );
     }
     let q = s.store.queue.as_ref();
-    let mut needs = section().child(title(
+    let mut needs = section(th).child(title(
         th,
         th.tr("Needs you"),
         q.map_or(t.waiting_on_you, |q| q.total).to_string(),
@@ -432,7 +446,7 @@ fn today(s: &State, th: &Theme) -> El {
         .threads
         .iter()
         .filter(|t| t.status == ThreadStatus::Running && Some(&t.project) != snapshot.project.as_ref());
-    let mut jobs = section().child(title(th, th.tr("Running"), running.clone().count().to_string()));
+    let mut jobs = section(th).child(title(th, th.tr("Running"), running.clone().count().to_string()));
     for thread in running.take(8) {
         let id = thread.id.clone();
         let machine = thread
@@ -451,8 +465,20 @@ fn today(s: &State, th: &Theme) -> El {
             .on_press(move |s: &mut State| s.select(id.clone())),
         );
     }
-    let mut issues = section().child(title(th, th.tr("Open issues"), t.open_issues.to_string()));
     let counts = &t.cleanup;
+    let mut issues = section(th).child(title(
+        th,
+        th.tr("Issues"),
+        localized!(
+            th,
+            "{} open · {} fixed",
+            "{} abiertos · {} resueltos",
+            t.open_issues,
+            counts.fixed
+        ),
+    ));
+    // Some open issues have no cleanup route. Fixed issues are closed.
+    let routed = counts.activation + counts.queued + counts.fixing + counts.needs_you;
     let mut routes = Vec::new();
     for (n, label) in [
         (
@@ -465,7 +491,10 @@ fn today(s: &State, th: &Theme) -> El {
             counts.needs_you,
             localized!(th, "awaiting a decision", "pendientes de una decisión"),
         ),
-        (counts.fixed, localized!(th, "fixed", "resueltos")),
+        (
+            t.open_issues.saturating_sub(routed),
+            localized!(th, "other open", "sin asignar"),
+        ),
     ] {
         if n > 0 {
             routes.push(format!("{n} {label}"));
@@ -489,7 +518,7 @@ fn today(s: &State, th: &Theme) -> El {
             ),
         );
     }
-    let fleet = section()
+    let fleet = section(th)
         .child(title(
             th,
             th.tr("Fleet health"),
@@ -507,7 +536,11 @@ fn today(s: &State, th: &Theme) -> El {
                 &if t.offline > 0 {
                     localized!(th, "{} offline", "{} sin conexión", t.offline)
                 } else {
-                    String::new()
+                    s.store
+                        .link
+                        .as_ref()
+                        .and_then(|link| link.rtt_ms)
+                        .map_or_else(String::new, |ms| format!("{ms} ms"))
                 },
                 Some(if t.offline > 0 || t.online == 0 {
                     Status::Offline
@@ -518,19 +551,29 @@ fn today(s: &State, th: &Theme) -> El {
             .on_press(State::open_machines),
         );
     let held = t.tokens.saturating_add(t.reserved);
-    let budget = section()
+    let budget = section(th)
         .child(title(
             th,
             th.tr("Daily budget"),
             localized!(th, "{} of {}", "{} de {}", tokens(t.tokens), tokens(t.budget)),
         ))
-        .child(parts::progress(
-            th,
-            0xc101,
-            held as f32 / t.budget.max(1) as f32,
-            false,
-            0,
-        ))
+        .child({
+            let filled = (held.min(t.budget) as f64 * 40. / t.budget.max(1) as f64).round() as usize;
+            row()
+                .key("chief-budget")
+                .role("progressbar")
+                .label(th.tr("Daily budget"))
+                .w_full()
+                .pt(8.)
+                .gap(3.)
+                .children((0..40).map(|i| {
+                    el().w(0.).grow(1.).h(12.).fill(if i < filled {
+                        palette(th).live
+                    } else {
+                        palette(th).input
+                    })
+                }))
+        })
         .child(
             text::para(
                 th,
@@ -545,37 +588,81 @@ fn today(s: &State, th: &Theme) -> El {
             )
             .color(palette(th).muted_foreground),
         );
-    body.child(needs)
-        .child(
-            section().child(
-                link(
-                    th,
-                    "chief-ideas".into(),
-                    th.tr("Ideas routed"),
-                    &t.ideas_today.to_string(),
-                    None,
-                )
-                .on_press(|s: &mut State| s.switch_chief_tab(Tab::Activity)),
-            ),
+    body.child(
+        needs.child(
+            link(
+                th,
+                "chief-ideas".into(),
+                th.tr("Ideas routed"),
+                &t.ideas_today.to_string(),
+                None,
+            )
+            .on_press(|s: &mut State| {
+                s.chief.filter = None;
+                s.switch_chief_tab(Tab::Activity)
+            }),
+        ),
+    )
+    .child(jobs)
+    .child(issues)
+    .child(fleet)
+    .child(budget)
+}
+
+/// Keep the Drive text intact for edits. A Markdown heading starts a named
+/// memory, and unstructured notes still display in full.
+fn notes(th: &Theme, file: &str, saved: Option<i64>) -> El {
+    let mut list = col().w_full().gap(18.);
+    if file.is_empty() {
+        return list.child(
+            text::para(th, th.tr("Nothing saved yet."), text::UI).color(palette(th).muted_foreground),
+        );
+    }
+    for paragraph in file.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
+        let mut note = col()
+            .w_full()
+            .gap(6.)
+            .pb(17.)
+            .border_sides(glass::BOTTOM, palette(th).border);
+        let (title, body) = match paragraph.split_once('\n') {
+            Some((line, body)) if line.starts_with('#') => (Some(line.trim_start_matches('#').trim()), body),
+            _ => (None, paragraph),
+        };
+        if let Some(title) = title {
+            note =
+                note.child(text::para(th, title, brand::geist(15., 500., 23.)).color(palette(th).foreground));
+        }
+        list =
+            list.child(note.child(
+                text::para(th, body, brand::geist(14., 400., 22.)).color(palette(th).muted_foreground),
+            ));
+    }
+    // Drive timestamps belong to the whole file. Do not invent a date per note.
+    list.children(saved.map(|at| {
+        data(
+            th,
+            localized!(th, "Saved {}", "Guardado el {}", date(at, "%b %-d")),
         )
-        .child(jobs)
-        .child(issues)
-        .child(fleet)
-        .child(budget)
+    }))
 }
 
 fn memory(s: &State, th: &Theme) -> El {
-    let mut body = stack();
+    let mut body = stack().gap(18.).child(heading(th, th.tr("Memory")).children(
+        (s.chief.edit.is_none() && s.chief.files[0].is_some()).then(|| {
+            theme::button(th, "chief-add-memory", th.tr("Add memory"), Tone::Secondary)
+                .on_press(State::add_memory)
+        }),
+    ));
     for (i, label) in [th.tr("About you"), th.tr("Standing orders")]
         .into_iter()
         .enumerate()
     {
-        let mut group = section().child(
+        let mut group = col().w_full().gap(12.).child(
             row()
                 .w_full()
                 .center_y()
                 .child(
-                    text::line(th, label, text::SECTION)
+                    text::line(th, label, brand::geist(18., 540., 27.))
                         .color(palette(th).foreground)
                         .grow(1.),
                 )
@@ -609,6 +696,7 @@ fn memory(s: &State, th: &Theme) -> El {
                             .gap(space::X2)
                             .child(
                                 theme::button(th, "chief-save", th.tr("Save"), Tone::Primary)
+                                    .disabled(edit.append && edit.draft.text.trim().is_empty())
                                     .on_press(State::save_memory),
                             )
                             .child(
@@ -622,13 +710,9 @@ fn memory(s: &State, th: &Theme) -> El {
                             ),
                     );
             }
-        } else if let Some((_, file)) = &s.chief.files[i] {
-            let words = if file.is_empty() {
-                th.tr("Nothing saved yet.")
-            } else {
-                file
-            };
-            group = group.child(text::para(th, words, text::UI).color(palette(th).muted_foreground));
+        } else if let Some((revision, file)) = &s.chief.files[i] {
+            let saved = s.chief.saved[i].filter(|(r, _)| r == revision).map(|(_, at)| at);
+            group = group.child(notes(th, file, saved));
         }
         if let Some((revision, _)) = &s.chief.files[i]
             && let Some(snapshot) = &s.chief.snapshot
@@ -637,7 +721,7 @@ fn memory(s: &State, th: &Theme) -> El {
             for proposal in snapshot.proposals.iter().filter(|p| p.path == super::FILES[i]) {
                 let id = proposal.id;
                 group = group.child(
-                    section()
+                    section(th)
                         .pt(space::X2)
                         .child({
                             let source = text::line(th, localized!(th, "Dream {} · revision {revision}", "Sueño {} · revisión {revision}", proposal.run), text::UI);
@@ -691,41 +775,86 @@ fn memory(s: &State, th: &Theme) -> El {
 }
 
 fn activity(s: &State, th: &Theme) -> El {
-    let mut body = stack().child(title(th, th.tr("Activity"), ""));
-    if s.chief.activity.is_empty() && s.chief.audit.is_none() {
-        body = body
-            .child(text::para(th, th.tr("No activity yet."), text::UI).color(palette(th).muted_foreground));
-    }
-    for entry in &s.chief.activity {
-        let mut detail = col().w(0.).grow(1.).shrink().gap(space::X1).child(
-            text::para(th, activity_title(th, entry), brand::geist(14., 500., 21.))
-                .color(palette(th).foreground),
+    let colors = palette(th);
+    let mut body = stack().gap(16.).child(
+        heading(th, th.tr("Activity")).child(
+            theme::button(
+                th,
+                "chief-filter",
+                if s.chief.filter.is_some() {
+                    th.tr("Clear")
+                } else {
+                    th.tr("Filter")
+                },
+                Tone::Secondary,
+            )
+            .on_press(|s: &mut State| {
+                if s.chief.filter.take().is_none() {
+                    let mut field = rune::TextEdit::new("");
+                    field.focused = true;
+                    s.chief.filter = Some(field);
+                    s.composer.draft.focused = false;
+                }
+            }),
+        ),
+    );
+    let query = if let Some(input) = &s.chief.filter {
+        body = body.child(
+            text_input(input, th.text(text::UI))
+                .key("chief-activity-query")
+                .w_full()
+                .padding(10.)
+                .radius(brand::RADIUS_CARD)
+                .border(1., colors.input)
+                .fill(colors.well)
+                .color(colors.foreground)
+                .label(th.tr("Filter activity"))
+                .on_edit(|s: &mut State| s.chief.filter.as_mut().expect("filter open")),
         );
+        input.text.trim().to_lowercase()
+    } else {
+        String::new()
+    };
+    let today = date(s.sidebar.now(), "%F");
+    let mut last_day = None;
+    for (i, entry) in s.chief.activity.iter().enumerate() {
+        let name = activity_title(th, entry);
+        let target = entry.target.as_deref().unwrap_or_default();
+        if !query.is_empty()
+            && ![&name, target, &entry.reason, &entry.outcome]
+                .iter()
+                .any(|v| v.to_lowercase().contains(&query))
+        {
+            continue;
+        }
+        let day = date(entry.at, "%F");
+        if last_day.as_ref() != Some(&day) {
+            let day_name = if day == today {
+                th.tr("Today").to_owned()
+            } else {
+                date(entry.at, "%A")
+            };
+            body = body.child(title(th, &day_name, date(entry.at, "%b %-d")));
+            last_day = Some(day);
+        }
+        let mut detail = col()
+            .w(0.)
+            .grow(1.)
+            .shrink()
+            .gap(4.)
+            .child(text::para(th, name, brand::geist(14., 500., 21.)).color(colors.foreground));
         if let Some(context) = activity_context(th, entry) {
-            detail = detail.child(
-                text::para(th, context, brand::geist(13., 400., 20.)).color(palette(th).muted_foreground),
-            );
+            detail = detail
+                .child(text::para(th, context, brand::geist(13., 400., 20.)).color(colors.muted_foreground));
         }
         body = body.child(
             row()
+                .key(format!("chief-event-{i}"))
                 .w_full()
                 .gap(12.)
                 .pb(14.)
-                .border_sides(glass::BOTTOM, palette(th).border)
-                .child(
-                    text::figure(
-                        th,
-                        date(
-                            entry.at,
-                            if date(entry.at, "%F") == date(s.sidebar.now(), "%F") {
-                                "%H:%M"
-                            } else {
-                                "%b %-d"
-                            },
-                        ),
-                    )
-                    .color(palette(th).muted_foreground),
-                )
+                .border_sides(glass::BOTTOM, colors.border)
+                .child(data(th, date(entry.at, "%H:%M")).w(48.))
                 .child(detail.children(entry.idea.map(|idea| {
                     row().child(
                         theme::button(th, &format!("chief-undo-{idea}"), th.tr("Undo"), Tone::Secondary)
@@ -733,6 +862,20 @@ fn activity(s: &State, th: &Theme) -> El {
                             .on_press(move |s: &mut State| s.control_chief(wire::Command::UndoIdea { idea })),
                     )
                 }))),
+        );
+    }
+    if last_day.is_none() && s.chief.audit.is_none() {
+        body = body.child(
+            text::para(
+                th,
+                if query.is_empty() {
+                    th.tr("No activity yet.")
+                } else {
+                    th.tr("No matches")
+                },
+                text::UI,
+            )
+            .color(colors.muted_foreground),
         );
     }
     body

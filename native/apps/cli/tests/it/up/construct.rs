@@ -135,9 +135,18 @@ async fn route_an_idea_and_review_the_brief() {
         .unwrap();
     assert_eq!(snapshot(&mut app).await.today.ideas_today, 1);
     capture(&mut desktop, "chief-inspector", "today").await;
+    desktop.click("main", "chief-panel").await;
+    desktop.click("main", "chief-panel").await;
     desktop.click("main", "chief-ideas").await;
     let undo = format!("chief-undo-{idea}");
     capture(&mut desktop, &undo, "activity").await;
+    desktop.click("main", "chief-filter").await;
+    desktop.click("main", "chief-activity-query").await;
+    desktop
+        .call("input", json!({"window":"main","type":"type","text":"website"}))
+        .await;
+    capture(&mut desktop, &undo, "filtered").await;
+    desktop.click("main", "chief-filter").await;
     desktop.click("main", &undo).await;
     timeout(WAIT, async {
         while snapshot(&mut app).await.today.ideas_today != 0 {
@@ -149,11 +158,26 @@ async fn route_an_idea_and_review_the_brief() {
 
     desktop.click("main", "chief-tab-1").await;
     capture(&mut desktop, "chief-edit-0", "memory").await;
+    desktop.click("main", "chief-add-memory").await;
+    desktop.click("main", "chief-editor").await;
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"type","text":"Keep drafts offline."}),
+        )
+        .await;
+    capture(&mut desktop, "chief-save", "add-memory").await;
+    desktop.click("main", "chief-discard").await;
     desktop.click("main", "chief-edit-0").await;
     desktop.click("main", "chief-discard").await;
     desktop.click("main", "chief-tab-0").await;
     desktop.click("main", "chief-pause").await;
     capture(&mut desktop, "chief-keep", "pause").await;
+    desktop.click("main", "chief-duration-manual").await;
+    desktop.click("main", "chief-duration-morning").await;
+    desktop.click("main", "chief-stop").await;
+    desktop.click("main", "chief-stop").await;
+    capture(&mut desktop, "chief-keep", "tomorrow").await;
     desktop.click("main", "chief-keep").await;
     desktop.click("main", "chief-resume").await;
     desktop.wait("main", "chief-pause").await;
@@ -210,6 +234,8 @@ async fn route_an_idea_and_review_the_brief() {
     app.command(Command::Queue(queue::Command::Pause { until: None }))
         .await
         .unwrap();
+    desktop.wait("main", "chief-brief-signature").await;
+    desktop.wait("main", "chief-brief-request").await;
     capture(&mut desktop, "chief-brief-read", "catch-up").await;
     desktop.dock("1").await;
     check_read_target(&mut desktop).await;

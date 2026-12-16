@@ -142,7 +142,9 @@ pub mod radius {
     pub const CARD: f32 = PIXEL;
     pub const FLOAT: f32 = CONTROL;
     pub const STAGE: f32 = PIXEL;
-    pub const SCALE: [f32; 6] = [
+    pub const MESSAGE: f32 = 14.;
+    pub const SCALE: [f32; 7] = [
+        MESSAGE,
         PIXEL,
         CONTROL,
         super::brand::RADIUS_CARD,

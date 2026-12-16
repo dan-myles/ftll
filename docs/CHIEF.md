@@ -356,12 +356,10 @@ user sees in full.
 
 ### 7.5 Pause
 
-One switch, on the Construct screen and in the palette (`Construct: Pause`):
-- stops wakes (events keep collecting) and refuses any new delegation from the chief's tools;
-- interrupts the chief's turn if one is running (its delegated work keeps running; a second
-  option, "Pause and stop its work", also interrupts every thread and swarm it started);
-- shows everywhere the chief is mentioned, until Resume. A budget pause is the same state with a
-  reason.
+Open Pause on the Construct screen or in the palette. Pick one hour, 9 AM tomorrow in
+your device's time zone, or until you resume. Active threads keep running unless you turn
+on Stop running work. This switch resets each time you open Pause. Construct stops waking
+and starting work while paused. Events keep collecting.
 
 A client can also send `chief.pause_until` with a future deadline. The host stores the
 deadline with the pause. Its wake loop resumes once, including after a restart. A manual

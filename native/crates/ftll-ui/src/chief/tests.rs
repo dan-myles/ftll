@@ -90,6 +90,7 @@ fn shortcut_waits_for_placement_and_a_late_reply_cannot_steal_focus() {
     assert_eq!(rt.state.selected, Some("chief-chat".into()));
     assert!(rt.find("chief-inspector").is_some());
     press(&mut rt, "chief-pause");
+    press(&mut rt, "chief-duration-manual");
     press(&mut rt, "chief-keep");
     assert!(matches!(
         sent.0.lock().unwrap().last(),
@@ -178,8 +179,11 @@ fn reviewing_a_suggestion_uses_the_displayed_revision_and_return_opens_the_facts
     press(&mut rt, "chief-source-12");
     assert_eq!(rt.state.selected, Some("t-proto".into()));
     let (mut rt, _) = runtime(scenes::catch_up);
+    assert!(rt.find("chief-brief-signature").is_some());
+    press(&mut rt, "chief-brief-chat");
     assert!(rt.find("chief-byline-item-1").is_some());
     assert!(rt.find("chief-byline-item-0").is_none());
+    let (mut rt, _) = runtime(scenes::catch_up);
     press(&mut rt, "chief-brief-read");
     assert!(rt.find("queue-brief-page").is_some());
     let (mut rt, _) = runtime(scenes::morning);
@@ -266,4 +270,145 @@ fn today_opens_idea_activity_and_undo_targets_the_selected_route() {
         sent.0.lock().unwrap().last(),
         Some(Command::Chief(wire::Command::Activity))
     ));
+}
+
+#[test]
+fn a_pause_uses_one_duration_and_never_remembers_a_request_to_stop_work() {
+    let (mut rt, sent) = runtime(scenes::today);
+    press(&mut rt, "chief-pause");
+    press(&mut rt, "chief-duration-morning");
+    press(&mut rt, "chief-stop");
+    press(&mut rt, "chief-cancel");
+    press(&mut rt, "chief-pause");
+    press(&mut rt, "chief-keep");
+    let now = rt.state.sidebar.now();
+    assert!(matches!(sent.0.lock().unwrap().last(),
+        Some(Command::Chief(wire::Command::PauseUntil {until, stop_work: false})) if *until == now + 3_600_000));
+    let (mut rt, sent) = runtime(scenes::pause);
+    press(&mut rt, "chief-duration-morning");
+    press(&mut rt, "chief-stop");
+    press(&mut rt, "chief-keep");
+    let zone = ftll_client::device::local_zone();
+    let tomorrow = jiff::Timestamp::from_millisecond(now)
+        .unwrap()
+        .to_zoned(zone.clone())
+        .date()
+        .tomorrow()
+        .unwrap();
+    let at = tomorrow
+        .at(9, 0, 0, 0)
+        .to_zoned(zone)
+        .unwrap()
+        .timestamp()
+        .as_millisecond();
+    assert!(matches!(sent.0.lock().unwrap().last(),
+        Some(Command::Chief(wire::Command::PauseUntil {until, stop_work: true})) if *until == at));
+}
+
+#[test]
+fn the_overview_can_collapse_filter_activity_and_append_to_the_profile_it_read() {
+    let (mut rt, _) = runtime(scenes::activity);
+    press(&mut rt, "chief-panel");
+    assert!(rt.find("chief-inspector").is_none());
+    press(&mut rt, "chief-panel");
+    press(&mut rt, "chief-filter");
+    rt.update(|s: &mut State, _| {
+        s.chief.filter = Some(rune::TextEdit::new("base image"));
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("chief-undo-17").is_none());
+    assert!(rt.find("chief-event-2").is_some());
+    press(&mut rt, "chief-filter");
+    assert!(rt.find("chief-undo-17").is_some());
+
+    let (mut rt, sent) = runtime(scenes::memory);
+    let before = rt.state.chief.files[0].as_ref().unwrap().1.clone();
+    press(&mut rt, "chief-add-memory");
+    rt.update(|s: &mut State, _| {
+        s.chief.edit.as_mut().unwrap().draft = rune::TextEdit::new("Keep drafts offline.");
+        s.chief.files[0] = Some((3, "An edit on another device.".into()));
+    });
+    rt.frame(1. / 60.);
+    press(&mut rt, "chief-save");
+    assert!(matches!(sent.0.lock().unwrap().last(),
+        Some(Command::Captain(captain::Command::DriveWrite {text, expected_revision: 2, ..}))
+            if *text == format!("{before}\n\nKeep drafts offline.")));
+}
+
+#[test]
+fn the_inline_question_opens_the_exact_choice_for_review_before_sending() {
+    let (mut rt, sent) = runtime(scenes::today);
+    let rows = rt.elements();
+    assert!(rows.iter().any(|e| e.text.as_deref() == Some("6 open · 8 fixed")));
+    assert!(
+        rows.iter()
+            .any(|e| e.text.as_deref() == Some("Pair a new machine"))
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.contains("Recommended")))
+    );
+    for _ in 0..45 {
+        rt.frame(1. / 60.);
+    }
+    let (x, y) = rt.find("chief-decision-notice:n:merge").unwrap();
+    rt.pointer_move(x, y);
+    for _ in 0..75 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(
+        rt.help_tooltip().unwrap().0,
+        "Allow pairing links to last 30 minutes instead of 15?"
+    );
+    press(&mut rt, "chief-review");
+    assert_eq!(rt.state.queue.open.as_deref(), Some("notice:n:merge"));
+    rt.update(|s: &mut State, _| s.close_entry());
+    rt.frame(1. / 60.);
+    press(&mut rt, "chief-choice-1");
+    rt.update(|s: &mut State, _| s.close_entry());
+    rt.frame(1. / 60.);
+    press(&mut rt, "chief-choice-1");
+    // Opening the Inbox can send a Seen heartbeat. Only Submit may answer.
+    let answers = || {
+        sent.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|command| match command {
+                Command::Queue(ftll_protocol::queue::Command::Answer { entry, answer }) => {
+                    Some((entry.clone(), answer.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(answers().is_empty());
+    assert!(rt.state.can_submit(&"notice:n:merge".into()));
+    press(&mut rt, "submit-notice:n:merge");
+    assert_eq!(
+        answers(),
+        [(
+            "notice:n:merge".into(),
+            ftll_protocol::queue::Answer::Text {
+                text: "Allow 30 minutes".into()
+            }
+        )]
+    );
+    let (rt, _) = runtime(|s| {
+        scenes::today(s);
+        s.store.queue.as_mut().unwrap().entries[0].recommended = Some(1);
+    });
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Allow 30 minutes · Recommended"))
+    );
+
+    let (mut rt, _) = runtime(scenes::catch_up);
+    press(&mut rt, "chief-brief-request");
+    assert_eq!(rt.state.queue.open.as_deref(), Some("notice:n:merge"));
+    let (mut rt, _) = runtime(scenes::catch_up);
+    press(&mut rt, "chief-brief-completed");
+    assert_eq!(rt.state.selected, Some("t-sqlite".into()));
 }

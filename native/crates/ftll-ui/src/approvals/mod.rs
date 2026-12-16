@@ -269,6 +269,18 @@ impl State {
         }
     }
 
+    /// Reopening a choice from Construct keeps that option selected for review.
+    pub(crate) fn draft_choice(&mut self, request: &ApprovalId, question: &Question, value: &str) {
+        if !self
+            .approvals
+            .drafts
+            .get(request)
+            .is_some_and(|draft| draft.is_picked(question, value))
+        {
+            self.pick(request, question, value);
+        }
+    }
+
     /// Picks `value` for a question, or unpicks it. A single-answer question keeps one pick, and
     /// picking clears what was typed.
     pub fn pick(&mut self, request: &ApprovalId, question: &Question, value: &str) {
