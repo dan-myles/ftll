@@ -311,6 +311,8 @@ fn an_empty_app_adds_a_repo_not_a_folder() {
 fn new_creates_a_thread_and_its_reply_opens_it() {
     let (mut rt, recorder) = runtime(scenes::projects);
     assert!(rt.find("add-project").is_some());
+    assert!(rt.find("project-path").is_none());
+    assert!(rt.find("add-project-panel").is_none());
     press(&mut rt, "new-thread-p-site");
     assert_eq!(
         *recorder.sent.lock().unwrap(),

@@ -43,6 +43,7 @@ fn runtime_modes_travel_in_snake_case() {
     };
     assert!(event.in_shell(), "the sidebar shows who needs approval");
     assert_eq!(event.thread(), Some(&"t1".into()));
+    assert!(ThreadStatus::NeedsApproval.is_running() && ThreadStatus::NeedsInput.is_running());
 }
 
 #[test]

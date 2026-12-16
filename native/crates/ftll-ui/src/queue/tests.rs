@@ -193,11 +193,17 @@ fn the_inbox_keeps_the_answers_with_the_open_request() {
     press(&mut rt, "always-per_7");
     assert_eq!(rt.state.queue.permission, Some(ApprovalDecision::Always));
     press(&mut rt, "queue-notice:n:merge");
+    let first = bounds(&rt);
     assert_eq!(rt.state.queue.permission, None);
     for _ in 0..6 {
         rt.frame(1.0 / 120.0);
         bounds(&rt);
     }
+    let end = bounds(&rt);
+    assert!(
+        start < first && first < end,
+        "Inbox bottom should grow over several frames, got {start}, {first}, {end}"
+    );
     press(&mut rt, "queue-approval:t-proto:per_7");
     for _ in 0..60 {
         rt.frame(1.0 / 120.0);

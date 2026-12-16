@@ -287,18 +287,25 @@ fn with_nothing_flowing_the_map_rests_and_a_fleet_of_one_offers_a_pair() {
     let moving = std::cell::Cell::new(true);
     rt.update(|s: &mut State, tx| moving.set(super::poll(s, 10.0, tx)));
     assert!(!moving.get(), "nothing to run the clock for");
-    let (rt, _) = runtime(scenes::one, false);
+    let one_machine = |scene| {
+        let (rt, _) = runtime(scene, false);
+        assert!(rt.find("map-construct").is_some());
+        rt
+    };
+    let rt = one_machine(scenes::one);
     assert!(
         rt.find("map-node-ghost").is_some(),
         "a place for the next machine"
     );
-    assert!(text(&rt, "fleet-summary").unwrap().starts_with("1 machine · "));
+    assert_eq!(
+        text(&rt, "fleet-summary").as_deref(),
+        Some("1 machine · 1 thread")
+    );
     assert!(rt.find("map-node-you").is_some());
     assert!(rt.find("map-link-you").is_some());
-    assert!(rt.find("map-construct").is_some());
     assert!(rt.find("map-you-commander").is_none());
 
-    let (mut rt, _) = runtime(scenes::local, false);
+    let mut rt = one_machine(scenes::local);
     assert_eq!(
         text(&rt, "map-you-commander").as_deref(),
         Some("Construct · You are here")
@@ -309,7 +316,6 @@ fn with_nothing_flowing_the_map_rests_and_a_fleet_of_one_offers_a_pair() {
             .any(|e| e.text.as_deref() == Some("No other machines yet"))
     );
     assert_eq!(text(&rt, "map-node-ghost").as_deref(), Some("Pair a machine"));
-    assert!(rt.find("map-construct").is_some());
     assert!(rt.find("map-you-commander").is_some());
     assert!(rt.find("map-node-you").is_none());
     assert!(rt.find("map-link-you").is_none());
@@ -319,6 +325,12 @@ fn with_nothing_flowing_the_map_rests_and_a_fleet_of_one_offers_a_pair() {
     assert_eq!(
         rt.state.fleet.map.clock, clock,
         "local traffic has no visible link"
+    );
+    rt.update(|s, _| crate::scenes::states::home_machine(s));
+    rt.frame(0.);
+    assert_eq!(
+        text(&rt, "fleet-summary").as_deref(),
+        Some("1 machine · 0 threads")
     );
     press(&mut rt, "map-node-ghost");
     assert!(rt.state.machines.pair.is_some());

@@ -1,4 +1,4 @@
-//! Exercise Construct in a native window. Only the satellite's model is scripted.
+//! Exercise Construct in a native window with a scripted satellite and a mock Boat provider.
 //! Run scripts/e2e/macos.sh up::construct::route_an_idea_and_review_the_brief.
 
 use std::path::Path;
@@ -327,4 +327,119 @@ async fn check_read_target(desktop: &mut Desktop) {
                 .await;
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a macOS desktop. Run scripts/e2e/macos.sh up::construct::boat_setup"]
+async fn boat_setup() {
+    use ftll_protocol::{credential::Secret, provision, setup};
+    use ftll_provision::{
+        bootstrap::Pins,
+        drive::Pinner,
+        mock::MockProvider,
+        provider::{BoxFuture, MachineProvider},
+    };
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct HeldRelease {
+        entered: Notify,
+        after_hide: Notify,
+        resumed: Notify,
+    }
+
+    impl Pinner for HeldRelease {
+        fn pins(&self) -> BoxFuture<'_, Result<Pins, String>> {
+            Box::pin(async {
+                self.entered.notify_one();
+                timeout(WAIT, self.after_hide.notified())
+                    .await
+                    .expect("Hide should leave the release check active");
+                self.resumed.notify_one();
+                timeout(WAIT, std::future::pending())
+                    .await
+                    .expect("Cancel should interrupt the release check")
+            })
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let (commander, _sat, mut app, addr) = fleet(root.path()).await;
+    commander.set_secrets(Arc::new(ftll_secrets::memory::MemoryStore::new()));
+    let mock = MockProvider::new();
+    let provider = mock.clone();
+    commander.provision().set_provider(Arc::new(move |_| {
+        Arc::new(provider.clone()) as Arc<dyn MachineProvider>
+    }));
+    let held = Arc::new(HeldRelease::default());
+    commander.provision().set_pinner(held.clone());
+    app.command(Command::Setup(setup::Command::Save {
+        progress: setup::Progress {
+            finished: true,
+            ..Default::default()
+        },
+    }))
+    .await
+    .unwrap();
+    app.command(Command::Provision(provision::Command::Connect {
+        provider: "boat".into(),
+        key: Secret::new("boat_CANARYdesktop0123456789"),
+    }))
+    .await
+    .unwrap();
+    let driver = commander.provision().driver().unwrap();
+
+    let mut desktop = open_desktop(root.path(), addr).await;
+    desktop.click("main", "rail-machines").await;
+    desktop.click("main", "fleet-tabs-Machines").await;
+    capture(&mut desktop, "boat-add-open", "fleet").await;
+    desktop.click("main", "boat-add-open").await;
+    desktop.click("main", "boat-name").await;
+    desktop
+        .call("input", json!({"window":"main","type":"type","text":"-demo"}))
+        .await;
+    for key in ["boat-size", "boat-size-small", "boat-ttl", "boat-ttl-7200"] {
+        desktop.click("main", key).await;
+    }
+    capture(&mut desktop, "boat-add-go", "add").await;
+    desktop.click("main", "boat-add-go").await;
+    timeout(WAIT, held.entered.notified())
+        .await
+        .expect("mock VM reached release check");
+    capture(&mut desktop, "boat-setup-cancel", "setup").await;
+
+    let rentals = driver.ledger.lock().unwrap().live().unwrap();
+    let [intent] = rentals.as_slice() else {
+        panic!("expected exactly one rental")
+    };
+    assert_eq!(intent.spec.name, "boat-1-demo");
+    assert_ne!(intent.satellite(), intent.spec.name);
+    assert_eq!(intent.spec.ttl_secs, 7200);
+    assert_eq!(intent.spec.size, ftll_provision::provider::Size::Small);
+
+    let open = format!("boat-setup-{}", intent.id);
+    desktop.click("main", "boat-hide").await;
+    capture(&mut desktop, &open, "hidden").await;
+    held.after_hide.notify_one();
+    timeout(WAIT, held.resumed.notified())
+        .await
+        .expect("Hide left setup running");
+    assert_eq!(mock.vms().len(), 1);
+    println!("Setup continued after Hide. The mock VM has a separate name and satellite ID.");
+
+    desktop.click("main", &open).await;
+    desktop.click("main", "boat-setup-cancel").await;
+    capture(&mut desktop, "boat-keep", "confirm").await;
+    desktop.click("main", "boat-keep").await;
+    desktop.wait("main", "boat-hide").await;
+    assert_eq!(mock.vms().len(), 1);
+    desktop.click("main", "boat-setup-cancel").await;
+    desktop.click("main", "boat-cancel-go").await;
+    capture(&mut desktop, "boat-empty", "cancelled").await;
+    assert!(mock.vms().is_empty());
+    assert!(driver.ledger.lock().unwrap().live().unwrap().is_empty());
+    assert!(mock.stdins().is_empty());
+    println!("Cancel removed the mock VM and cleared live rentals before installation.");
+    desktop.quit().await;
 }

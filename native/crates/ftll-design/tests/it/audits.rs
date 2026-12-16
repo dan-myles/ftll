@@ -233,6 +233,16 @@ const WINDOW: (f32, f32) = (1440.0, 900.0);
 
 #[test]
 fn a_blurred_bar_is_caught() {
+    assert_eq!(
+        [glass::TOP, glass::RIGHT, glass::BOTTOM, glass::LEFT],
+        [
+            [1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., 1., 0.],
+            [0., 0., 0., 1.],
+        ],
+        "Rune border_sides uses top, right, bottom, left order"
+    );
     assert_caught(Probe::BlurredBar, WINDOW, "is a persistent surface that blurs");
     assert_caught(
         Probe::BlurredBar,
