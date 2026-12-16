@@ -1061,12 +1061,10 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
             };
             let ids = &index.sections[*section];
             let selected = s.selected.as_ref() == Some(&thread.id);
-            let renaming = s.sidebar.renaming.as_ref() == Some(&thread.id);
             let version = (
                 s.store.shell.seq,
                 s.sidebar.limit_revision,
                 selected,
-                renaming.then(|| s.sidebar.rename.clone()),
                 s.sidebar.drag.as_ref().map(threads::Dragging::position),
                 s.sidebar.clock,
                 s.sidebar.bare,

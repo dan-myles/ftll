@@ -1,16 +1,16 @@
-//! One thread's row: status at a glance, the title or its rename field, a hover menu button, and
+//! One thread's row: status at a glance, the title, a hover menu button, and
 //! drag to reorder within its section.
 
 use crate::i18n::Translate;
 use std::rc::Rc;
 
 use ftll_protocol::{Shelf, Thread, ThreadId, ThreadStatus};
-use rune::{Drag, El, Phase, PointerPress, Tx, col, el, row, text_input};
+use rune::{Drag, El, Phase, PointerPress, Tx, col, el, row};
 
 use super::projects::{icon_button, more};
 use super::{MenuState, Target};
 use crate::app::State;
-use crate::theme::{Status, Theme, glass, icon, motion, parts, radius, size, space, text, tint};
+use crate::theme::{Status, Theme, glass, icon, motion, parts, radius, size, space, text};
 use crate::widgets::MenuAt;
 
 /// Height when a thread has details to show below its title.
@@ -433,52 +433,27 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         || thread.sidebar.unread
         || glance.is_some_and(Glance::waits)
         || glance == Some(Glance::Failed);
-    let title = match &s.sidebar.renaming {
-        Some(renaming) if *renaming == thread.id => glass::well(
+    let title = motion::words(
+        th,
+        text::clipped(
             th,
-            text_input(&s.sidebar.rename, th.text(text::LIST_TITLE)),
-            radius::CHIP,
-        )
-        .key("rename")
-        .label(th.tr("Thread title"))
-        .color(th.ink)
-        .single_line()
-        .grow(1.0)
-        .h(size::CHIP)
-        .px(space::X1 + 2.0)
-        .outline(1.5, 0.0, th.ink.alpha(tint::FOCUS))
-        .on_edit(|s: &mut State| &mut s.sidebar.rename)
-        .on_submit(|s: &mut State, _| s.commit_rename())
-        .on_input_key(|s: &mut State, key, _| {
-            let escape = key.key == rune::Key::Escape;
-            if escape {
-                s.cancel_rename();
-            }
-            escape
-        }),
-        // Clear a previous name before the new one rises on the same line.
-        _ => motion::words(
-            th,
-            text::clipped(
-                th,
-                thread.title.clone(),
-                if selected || thread.sidebar.unread {
-                    text::LIST_STRONG
-                } else {
-                    text::LIST_TITLE
-                },
-            )
-            .key(format!("title-{}.{}", thread.id, thread.title))
-            .color(if selected {
-                th.action
-            } else if strong {
-                th.ink
+            thread.title.clone(),
+            if selected || thread.sidebar.unread {
+                text::LIST_STRONG
             } else {
-                th.ink2
-            })
-            .shrink(),
-        ),
-    };
+                text::LIST_TITLE
+            },
+        )
+        .key(format!("title-{}.{}", thread.id, thread.title))
+        .color(if selected {
+            th.action
+        } else if strong {
+            th.ink
+        } else {
+            th.ink2
+        })
+        .shrink(),
+    );
     let shelf_mark = || match thread.sidebar.shelf {
         Shelf::Pinned => Some(icon::small(&icon::PIN, th.ink3)),
         Shelf::Snoozed { .. } => Some(icon::small(&icon::CLOCK, th.ink3)),
@@ -498,7 +473,6 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     let press_id = id.clone();
     let secondary_id = id.clone();
     let section = Rc::clone(section);
-    let renaming = s.sidebar.renaming.as_ref() == Some(&thread.id);
     // The right edge is shared by the time on either line.
     let when = ago(th.language, s.sidebar.now(), thread.updated_at);
     let meta = has_meta(s, thread);
@@ -531,19 +505,12 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         .center_y()
         .child(
             motion::screen(end.key(format!("{}.{state}", if two { "mark" } else { "meta" })))
-                .group_opacity(1.0, if renaming { 1.0 } else { 0.0 }),
+                .group_opacity(1.0, 0.0),
         )
-        .children(
-            (!renaming).then(|| menu_button.pin(None, Some((LINE - size::CHIP) / 2.), Some(-3.0), None)),
-        );
+        .child(menu_button.pin(None, Some((LINE - size::CHIP) / 2.), Some(-3.0), None));
     let base = row()
         .key(key)
-        // While renaming the row is a field, not a row the alignment audit measures.
-        .trace_name(if renaming {
-            "sidebar-row-editing"
-        } else {
-            ftll_design::audit::render::ROW_TRACE
-        })
+        .trace_name(ftll_design::audit::render::ROW_TRACE)
         .role("button")
         .label(label)
         .focusable(true)
@@ -592,7 +559,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                     .gap(space::X2)
                     .center_y()
                     .child(title)
-                    .children((!renaming).then(|| el().grow(1.0)))
+                    .child(el().grow(1.0))
                     .children((!two).then(shelf_mark).flatten())
                     .child(trailing),
             )

@@ -14,6 +14,7 @@ pub enum Flag {
     /// The open thread waits on you: an approval or an answer.
     ThreadWaiting,
     SidebarOpen,
+    ArchivedOpen,
     PaletteOpen,
     SettingsOpen,
     MachinesOpen,
@@ -41,11 +42,12 @@ pub enum Flag {
 }
 
 impl Flag {
-    pub const ALL: [Flag; 16] = [
+    pub const ALL: [Flag; 17] = [
         Flag::ThreadOpen,
         Flag::ThreadRunning,
         Flag::ThreadWaiting,
         Flag::SidebarOpen,
+        Flag::ArchivedOpen,
         Flag::PaletteOpen,
         Flag::SettingsOpen,
         Flag::MachinesOpen,
@@ -67,6 +69,7 @@ impl Flag {
             Flag::ThreadOpen => "threadOpen",
             Flag::ThreadRunning => "threadRunning",
             Flag::ThreadWaiting => "threadWaiting",
+            Flag::ArchivedOpen => "archivedOpen",
             Flag::SidebarOpen => "sidebarOpen",
             Flag::PaletteOpen => "paletteOpen",
             Flag::SettingsOpen => "settingsOpen",
@@ -117,6 +120,7 @@ impl Context {
                 Some(ftll_protocol::ThreadStatus::NeedsApproval | ftll_protocol::ThreadStatus::NeedsInput)
             ),
         );
+        set(Flag::ArchivedOpen, s.sidebar.archived_open());
         set(Flag::SidebarOpen, !s.sidebar.closed);
         // Self-update (U6)
         set(Flag::AppUpdatable, crate::app_update::updatable(s));

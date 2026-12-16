@@ -1,4 +1,4 @@
-//! The organize dialogs over the window: Snooze until a time the user types.
+//! Thread and project sheets share the same modal layer.
 
 use crate::i18n::Translate;
 use rune::{El, Key, KeyEvent, Tx, col, row};
@@ -13,8 +13,33 @@ use ftll_design::theme::brand;
 /// Examples the field suggests, each a press that fills it in.
 const EXAMPLES: [&str; 4] = ["2h", "tomorrow 9am", "friday 17:00", "dec 24"];
 
-fn cancel(th: &Theme, key: &'static str) -> El {
+pub(super) fn cancel(th: &Theme, key: &'static str) -> El {
     theme::button(th, key, th.tr("Cancel"), Tone::Quiet).on_press(State::close_organize)
+}
+
+fn rename(s: &State, th: &Theme) -> Option<El> {
+    s.organize.renaming.as_ref()?;
+    let label = localized!(th, "Thread name", "Nombre del hilo");
+    let edit = &s.organize.rename;
+    let input = field(th, edit, "rename", &label, "", false)
+        .on_edit(|s: &mut State| &mut s.organize.rename)
+        .on_submit(|s: &mut State, _| s.commit_rename());
+    let go = parts::Button::new(th.tr("Rename"))
+        .tone(Tone::Primary)
+        .keys(Keys::Return)
+        .look(if edit.text.trim().is_empty() {
+            Look::Disabled
+        } else {
+            Look::Rest
+        })
+        .build(th)
+        .key("rename-go")
+        .on_press(State::commit_rename);
+    Some(
+        sheet(th, "rename-thread", th.tr("Rename thread"))
+            .child(labelled(th, &label, input))
+            .child(actions(th).child(cancel(th, "rename-cancel")).child(go)),
+    )
 }
 
 fn custom_snooze(s: &State, th: &Theme) -> Option<El> {
@@ -244,7 +269,9 @@ pub fn overlay(s: &State, th: &Theme) -> El {
         "organize-dialog",
         super::GLASS,
         |th| {
-            custom_snooze(s, th)
+            super::archive::dialog(s, th)
+                .or_else(|| rename(s, th))
+                .or_else(|| custom_snooze(s, th))
                 .or_else(|| group_dialog(s, th))
                 .or_else(|| super::identity::dialog(s, th))
                 .or_else(|| super::relocate::dialog(s, th))
@@ -257,6 +284,10 @@ pub fn overlay(s: &State, th: &Theme) -> El {
 
 /// Escape closes the open dialog.
 pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
+    if key.key == Key::Enter && s.organize.archive.is_some() {
+        s.confirm_archive();
+        return true;
+    }
     if key.key == Key::Escape && s.organize.dialog() {
         s.close_organize();
         return true;

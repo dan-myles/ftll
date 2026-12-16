@@ -187,8 +187,14 @@ const THREADS: &[Action] = &[
         "Find in thread",
         Group::Threads,
         &["mod+f"],
-        Some("threadOpen"),
-        |s, _| s.open_find(),
+        Some("threadOpen || archivedOpen"),
+        |s, tx| {
+            if s.sidebar.archived_open() {
+                tx.focus("archive-query", true);
+            } else {
+                s.open_find();
+            }
+        },
     ),
     action(
         "thread.copyId",
@@ -269,7 +275,7 @@ const THREADS: &[Action] = &[
         Group::Threads,
         &[],
         Some("threadOpen"),
-        |s, _| on_selected(s, |s, id| s.shelve(id, ftll_protocol::Shelf::Archived)),
+        |s, _| on_selected(s, State::ask_archive),
     ),
     action(
         "thread.undo",

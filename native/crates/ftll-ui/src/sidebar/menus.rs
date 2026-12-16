@@ -170,15 +170,9 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
     );
     entries.push(Entry::Separator);
     entries.push(if shelf == Shelf::Archived {
-        Entry::item("menu-unarchive", s.tr("Unarchive"), {
-            let id = id.clone();
-            move |s: &mut State, _: &mut Tx| s.shelve(id.clone(), Shelf::Active)
-        })
+        Entry::item("menu-unarchive", s.tr("Restore"), with(State::ask_restore))
     } else {
-        Entry::item("menu-archive", s.tr("Archive"), {
-            let id = id.clone();
-            move |s: &mut State, _: &mut Tx| s.shelve(id.clone(), Shelf::Archived)
-        })
+        Entry::item("menu-archive", s.tr("Archive"), with(State::ask_archive))
     });
     entries.push(Entry::item("menu-delete", s.tr("Delete…"), with(State::ask_delete)).danger());
     entries

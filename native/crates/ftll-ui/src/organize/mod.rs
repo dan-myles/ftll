@@ -2,6 +2,7 @@
 //! and what a thread's Copy menu copies (its link, ID, folder and branch).
 
 use crate::i18n::Translate;
+mod archive;
 pub mod identity;
 pub mod import;
 pub mod relocate;
@@ -26,6 +27,9 @@ pub fn thread_link(thread: &ThreadId) -> String {
 
 #[derive(Debug, Default)]
 pub struct Organize {
+    pub renaming: Option<ThreadId>,
+    pub rename: TextEdit,
+    pub(crate) archive: Option<ArchiveDialog>,
     /// The custom snooze dialog, while open.
     pub snooze: Option<CustomSnooze>,
     // Thread groups (N1)
@@ -40,6 +44,14 @@ pub struct Organize {
     pub zone: Option<jiff::tz::TimeZone>,
     /// The time "now" reads as; `None` reads the clock. Scenes and tests set it.
     pub clock: Option<i64>,
+}
+
+/// The exact placement the user saw when opening Archive or Restore.
+#[derive(Debug)]
+pub(crate) struct ArchiveDialog {
+    pub thread: ThreadId,
+    pub from: Shelf,
+    pub revision: u64,
 }
 
 #[derive(Debug)]
@@ -68,7 +80,9 @@ pub struct GroupDialog {
 impl Organize {
     /// Whether one of the dialogs is open.
     pub fn dialog(&self) -> bool {
-        self.snooze.is_some()
+        self.renaming.is_some()
+            || self.archive.is_some()
+            || self.snooze.is_some()
             || self.group.is_some()
             || self.identity.is_some()
             || self.import.preview.is_some()
@@ -86,7 +100,7 @@ impl State {
         })
     }
 
-    fn organize_zone(&mut self) -> jiff::tz::TimeZone {
+    pub(crate) fn organize_zone(&mut self) -> jiff::tz::TimeZone {
         self.organize
             .zone
             .get_or_insert_with(ftll_client::device::local_zone)
@@ -109,6 +123,8 @@ impl State {
         }
         self.organize.relocate.picker = None;
         self.organize.import.preview = None;
+        self.organize.renaming = None;
+        self.organize.archive = None;
         self.organize.identity = None;
         self.organize.snooze = None;
         self.organize.group = None;

@@ -92,7 +92,7 @@ fn command(c: char) -> (Key, Mods) {
 }
 
 #[test]
-fn f2_renames_the_open_thread_in_place_and_return_saves_it() {
+fn f2_opens_the_rename_sheet_and_return_saves_it() {
     let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
     press(&mut rt, "thread-t-idle");
     recorder.take();
@@ -160,6 +160,8 @@ fn archiving_from_the_menu_shows_a_toast_whose_undo_restores_the_place_it_report
     assert!(rt.find("context-menu").is_some(), "right-click opens the menu");
     press(&mut rt, "menu-archive");
     assert!(rt.find("context-menu").is_none());
+    assert!(recorder.take().is_empty());
+    key(&mut rt, Key::Enter, Mods::default());
     let archive = Command::ThreadShelve {
         thread: "t-hero".into(),
         shelf: Shelf::Archived,
@@ -181,10 +183,51 @@ fn archiving_from_the_menu_shows_a_toast_whose_undo_restores_the_place_it_report
 }
 
 #[test]
+fn archived_search_and_restore_keep_the_original_placement() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "show-archived");
+    let (k, mods) = command('f');
+    key(&mut rt, k, mods);
+    key(&mut rt, Key::Text("build".into()), Mods::default());
+    assert!(rt.find("archived-empty").is_some());
+    press(&mut rt, "archive-query-clear");
+    key(&mut rt, Key::Text("MARKETING".into()), Mods::default());
+    press(&mut rt, "unarchive-t-old");
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("archive-thread").is_none());
+    press(&mut rt, "unarchive-t-old");
+    rt.update(|s: &mut State, _| {
+        let t = s
+            .store
+            .shell
+            .threads
+            .iter_mut()
+            .find(|t| t.id.as_str() == "t-old")
+            .unwrap();
+        t.sidebar.placement_revision += 1;
+    });
+    press(&mut rt, "archive-go");
+    assert!(
+        recorder.take().is_empty(),
+        "a stale restore would undo another client's change"
+    );
+    press(&mut rt, "unarchive-t-old");
+    press(&mut rt, "archive-go");
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadShelve {
+            thread: "t-old".into(),
+            shelf: Shelf::Active
+        }]
+    );
+}
+
+#[test]
 fn an_undo_pressed_before_the_change_is_answered_waits_for_the_answer() {
     let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
     press(&mut rt, "thread-menu-t-hero");
     press(&mut rt, "menu-archive");
+    press(&mut rt, "archive-go");
     recorder.take();
     let (k, mods) = command('z');
     key(&mut rt, k, mods);
@@ -202,6 +245,7 @@ fn the_undo_toast_leaves_after_five_seconds() {
     let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
     press(&mut rt, "thread-menu-t-hero");
     press(&mut rt, "menu-archive");
+    press(&mut rt, "archive-go");
     recorder.take();
     for _ in 0..=(60.0 * crate::sidebar::TOAST_SECONDS) as usize {
         frame(&mut rt);
@@ -1160,6 +1204,7 @@ fn an_undo_asked_for_in_time_still_happens_when_the_change_replies_after_the_toa
     let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
     press(&mut rt, "thread-menu-t-hero");
     press(&mut rt, "menu-archive");
+    press(&mut rt, "archive-go");
     recorder.take();
     let (k, mods) = command('z');
     key(&mut rt, k, mods);
@@ -1176,6 +1221,7 @@ fn a_toast_that_left_unclicked_undoes_nothing_when_its_change_replies() {
     let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
     press(&mut rt, "thread-menu-t-hero");
     press(&mut rt, "menu-archive");
+    press(&mut rt, "archive-go");
     recorder.take();
     for _ in 0..=(60.0 * (crate::sidebar::TOAST_SECONDS + 1.0)) as usize {
         frame(&mut rt);
@@ -1245,13 +1291,16 @@ fn field_text(rt: &Runtime<State>, key: &str) -> Option<String> {
 #[test]
 fn ime_composition_shows_in_every_sidebar_field() {
     let preedit = || rune::Ime::Preedit("かな".into(), Some((6, 6)), Vec::new());
-    for field in ["sidebar-search", "rename"] {
+    for field in ["sidebar-search", "rename", "archive-query"] {
         let (mut rt, _) = runtime(scenes::sidebar_statuses);
         if field == "rename" {
             press(&mut rt, "thread-t-idle");
             key(&mut rt, Key::Function(2), Mods::default());
-            rt.update(|s: &mut State, _| s.sidebar.rename = rune::TextEdit::default());
+            rt.update(|s: &mut State, _| s.organize.rename = rune::TextEdit::default());
             frame(&mut rt);
+        }
+        if field == "archive-query" {
+            press(&mut rt, "show-archived");
         }
         if field == "sidebar-search" {
             // Search is the rail's.

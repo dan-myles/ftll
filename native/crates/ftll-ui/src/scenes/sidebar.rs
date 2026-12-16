@@ -296,7 +296,51 @@ pub fn search(s: &mut State) {
 
 pub fn archived(s: &mut State) {
     statuses(s);
-    s.sidebar.pane = crate::sidebar::Pane::Archived;
+    s.organize.zone = Some(jiff::tz::TimeZone::UTC);
+    s.show_pane(crate::sidebar::Pane::Archived);
+    for (id, project, title, day) in [
+        ("t-old", "p-ftll", "Port the diff view", 10),
+        ("t-rune", "p-rune", "Map the event loop", 8),
+        ("t-hero", "p-site", "First boot", 7),
+    ] {
+        let t = s
+            .store
+            .shell
+            .threads
+            .iter_mut()
+            .find(|t| t.id.as_str() == id)
+            .unwrap();
+        t.sidebar.shelf = Shelf::Archived;
+        t.project = project.into();
+        t.title = title.into();
+        t.status = ThreadStatus::Idle;
+        t.sidebar.placed_at = Some(1_796_083_200_000 + (day - 1) * 86_400_000);
+    }
+    s.selected = Some("t-old".into());
+}
+
+pub fn restore_thread(s: &mut State) {
+    archived(s);
+    let t = s
+        .store
+        .shell
+        .threads
+        .iter_mut()
+        .find(|t| t.id.as_str() == "t-old")
+        .unwrap();
+    t.machine = Some("stapler".into());
+    t.workspace = Some(ftll_protocol::Workspace {
+        path: "/work/diff-view".into(),
+        worktree: true,
+        parked: Some("ftll/diff-view".into()),
+        repositories: vec![],
+    });
+    s.ask_restore("t-old".into());
+}
+
+pub fn archive_thread(s: &mut State) {
+    statuses(s);
+    s.ask_archive("t-hero".into());
 }
 
 pub fn toast(s: &mut State) {
@@ -314,7 +358,9 @@ pub fn toast(s: &mut State) {
             asked: false,
         },
     );
-    s.sidebar.toast = Some(Toast::new("Archived", Some(request)));
+    let mut toast = Toast::new("Thread archived", Some(request));
+    toast.detail = Some("Hero image variants".into());
+    s.sidebar.toast = Some(toast);
 }
 
 pub fn confirm(s: &mut State) {

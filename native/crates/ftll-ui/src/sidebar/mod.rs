@@ -114,10 +114,9 @@ pub struct Sidebar {
     pub(crate) limited: std::collections::HashMap<ThreadId, u64>,
     pub(crate) limit_revision: u64,
     pub menu: Option<MenuState>,
-    pub renaming: Option<ThreadId>,
+    pub archive_query: TextEdit,
     pub(crate) regenerating: Option<(RequestId, ThreadId)>,
     pub(crate) title_error: Option<(ThreadId, String)>,
-    pub rename: TextEdit,
     pub confirm_delete: Option<ThreadId>,
     pub toast: Option<Toast>,
     /// Undos by the change they reverse: the toast's, and any the user asked for whose change
@@ -503,7 +502,7 @@ fn version(s: &State, th: &Theme) -> u64 {
     )
         .hash(&mut h);
     // A TextEdit hashes everything it draws, IME composition included.
-    (&s.sidebar.rename, &s.sidebar.search.query).hash(&mut h);
+    (&s.sidebar.archive_query, &s.sidebar.search.query).hash(&mut h);
     let sidebar = &s.sidebar;
     let mut collapsed: Vec<&ProjectId> = sidebar.collapsed.iter().collect();
     collapsed.sort();
@@ -513,7 +512,6 @@ fn version(s: &State, th: &Theme) -> u64 {
         collapsed,
         folds,
         sidebar.pane as u8,
-        &sidebar.renaming,
         sidebar.grouping,
         // Working section (N1)
         sidebar.working,
@@ -731,7 +729,9 @@ fn build(s: &State, th: &Theme) -> El {
         ),
         // Outbox and the decision queue: notifications held, said above the Inbox.
         View::Inbox => (crate::queue::view::inbox_head(s, th), list::view(s, th, "inbox")),
-        View::Threads if s.sidebar.pane == Pane::Archived => (None, archived::view(s, th)),
+        View::Threads if s.sidebar.pane == Pane::Archived => {
+            (Some(archived::heading(s, th)), archived::view(s, th))
+        }
         View::Threads => (None, list::view(s, th, "projects")),
     };
     let foot = match s.sidebar.view {

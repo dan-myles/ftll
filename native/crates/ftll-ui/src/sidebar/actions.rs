@@ -79,11 +79,22 @@ impl State {
                 }
                 // The change failed, so there is nothing to undo.
                 self.sidebar.undos.remove(request);
-                if let Some(toast) = &mut self.sidebar.toast
-                    && toast.undo.as_ref() == Some(request)
+                if self
+                    .sidebar
+                    .toast
+                    .as_ref()
+                    .is_some_and(|t| t.undo.as_ref() == Some(request))
                 {
-                    toast.undo = None;
+                    self.withdraw_toast();
                 }
+            }
+            Update::Stream {
+                topic: Topic::Shell,
+                item: StreamItem::Shell(snapshot),
+            } => {
+                let missing = |id: &ThreadId| !snapshot.threads.iter().any(|t| &t.id == id);
+                self.organize.renaming.take_if(|id| missing(id));
+                self.organize.archive.take_if(|dialog| missing(&dialog.thread));
             }
             Update::Stream {
                 topic: Topic::Shell,
@@ -142,9 +153,8 @@ impl State {
         }
         let sidebar = &mut self.sidebar;
         sidebar.tabs.retain(|t| t != thread);
-        if sidebar.renaming.as_ref() == Some(thread) {
-            sidebar.renaming = None;
-        }
+        self.organize.renaming.take_if(|id| id == thread);
+        self.organize.archive.take_if(|dialog| &dialog.thread == thread);
         if sidebar.confirm_delete.as_ref() == Some(thread) {
             sidebar.confirm_delete = None;
         }
@@ -248,6 +258,9 @@ impl State {
                 .count();
             // Undos the user asked for wait for their change's reply, and are never dropped. While
             // too many wait (the daemon is away), new changes don't offer one.
+            let archive_title = (shelf == Shelf::Archived && waiting < UNDO_LIMIT)
+                .then(|| self.sidebar_thread(&thread).map(|t| t.title.clone()))
+                .flatten();
             let undo = (waiting < UNDO_LIMIT).then(|| {
                 self.sidebar.undos.insert(
                     request.clone(),
@@ -268,7 +281,12 @@ impl State {
                     self.tr(shelved_message(shelf, from))
                 ),
             };
-            self.sidebar.toast = Some(Toast::new(&message, undo));
+            let mut toast = Toast::new(&message, undo);
+            if let Some(title) = archive_title {
+                toast.message = localized!(self, "Thread archived", "Hilo archivado");
+                toast.detail = Some(title);
+            }
+            self.sidebar.toast = Some(toast);
         }
     }
 
@@ -326,27 +344,26 @@ impl State {
         let mut edit = TextEdit::new(&title);
         edit.set_selection(0, title.len());
         edit.focused = true;
-        self.sidebar.rename = edit;
-        self.sidebar.renaming = Some(thread);
+        self.organize.rename = edit;
+        self.organize.renaming = Some(thread);
     }
 
     pub fn commit_rename(&mut self) {
-        let Some(thread) = self.sidebar.renaming.take() else {
+        if self.organize.rename.text.trim().is_empty() {
+            return;
+        }
+        let Some(thread) = self.organize.renaming.take() else {
             return;
         };
-        let title = std::mem::take(&mut self.sidebar.rename).text.trim().to_owned();
+        let title = std::mem::take(&mut self.organize.rename).text.trim().to_owned();
         // As in the satellite: the same text with the backend still owning the title is a rename, since it
         // makes the title the user's.
         let unchanged = self
             .sidebar_thread(&thread)
             .is_some_and(|t| t.title == title && t.sidebar.title_source == ftll_protocol::TitleSource::User);
-        if !title.is_empty() && !unchanged {
+        if !unchanged {
             self.sidebar_send(Command::ThreadRename { thread, title });
         }
-    }
-
-    pub fn cancel_rename(&mut self) {
-        self.sidebar.renaming = None;
     }
 
     pub fn regenerate_title(&mut self, thread: ThreadId) {
@@ -452,6 +469,10 @@ impl State {
     }
 
     pub fn show_pane(&mut self, pane: Pane) {
+        if pane == Pane::Archived {
+            self.organize_zone();
+            self.sidebar.archive_query = TextEdit::default();
+        }
         self.sidebar.pane = pane;
         self.sidebar.menu = None;
     }
