@@ -988,22 +988,28 @@ pub fn clause(reason: &str) -> String {
 
 /// The closest reported limit, shared by Settings and onboarding. A project total
 /// cannot stand in for a login's allowance. Ignore a window after its reset.
-pub fn usage_line(s: &State, account: &Account) -> String {
-    use credential::{Reading, Window};
+pub(crate) fn current_meter<'a>(s: &'a State, a: &Account) -> Option<&'a credential::Meter> {
+    use credential::Reading;
     let now = s.sidebar.now();
-    let meter = s
-        .settings
+    s.settings
         .accounts
         .usage
-        .get(&account.id)
-        .filter(|report| report.version == account.version)
+        .get(&a.id)
+        .filter(|report| report.version == a.version)
         .into_iter()
         .flat_map(|report| &report.meters)
         .filter(|meter| meter.resets_at.is_none_or(|at| at > now))
         .max_by_key(|meter| match meter.reading {
             Reading::Allowance { percent, limited } => Some((limited, percent)),
             Reading::Spend { .. } => None,
-        });
+        })
+}
+
+/// The full reading remains available from the compact subscription row.
+pub fn usage_line(s: &State, account: &Account) -> String {
+    use credential::{Reading, Window};
+    let now = s.sidebar.now();
+    let meter = current_meter(s, account);
     let Some(meter) = meter else {
         if s.settings.accounts.usage_request.is_some() {
             return localized!(s, "Checking usage…", "Consultando uso…");

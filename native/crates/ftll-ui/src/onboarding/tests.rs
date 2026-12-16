@@ -1455,7 +1455,20 @@ fn changing_role_says_what_moves_then_hands_over_to_setup() {
 
 #[test]
 fn subscription_choices_keep_control_with_the_user() {
-    let (mut rt, rec) = runtime(super::scenes::accounts_choose);
+    let (mut rt, rec) = runtime_sized(crate::settings::scenes::onboarding_usage, (1350., 900.));
+    let detail = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap()
+            .text
+            .unwrap()
+    };
+    assert!(detail(&rt, "ob-usage-work").starts_with("Limit reached · Resets in "));
+    assert_eq!(detail(&rt, "ob-usage-personal"), "Near limit · 86% used");
+    key(&mut rt, Key::Text("+".into()), Mods::default());
+    assert!(rt.find("account-provider-openai").is_some());
+    key(&mut rt, Key::Escape, Mods::default());
     assert!(rt.find("account-provider-openai").is_none());
     rt.click("ob-manage-work");
     rt.frame(1. / 60.);
@@ -1468,6 +1481,19 @@ fn subscription_choices_keep_control_with_the_user() {
     assert!(rt.find("ob-manage-personal").is_some());
     key(&mut rt, Key::Escape, Mods::default());
     assert!(rt.find("account-provider-openai").is_none());
+    rt.update(|s, _| {
+        let id = ftll_protocol::credential::AccountId::from("personal");
+        let usage = s.settings.accounts.usage.get_mut(&id).unwrap();
+        usage.meters[0].reading = ftll_protocol::credential::Reading::Allowance {
+            percent: 20,
+            limited: false,
+        };
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(detail(&rt, "ob-usage-personal"), "Available");
+    rt.update(|s, _| s.sidebar.clock = Some(s.sidebar.now() + 90 * 60_000));
+    rt.frame(1. / 60.);
+    assert_eq!(detail(&rt, "ob-usage-work"), "Usage not reported");
     assert!(!rec.asked().iter().any(|c| matches!(
         c,
         Command::Account(ftll_protocol::credential::Command::Activate { .. })

@@ -31,7 +31,7 @@ fn label(s: &State, a: &Account) -> String {
     }
 }
 
-fn line(th: &Theme, id: &str, title: String, detail: String, action: El) -> El {
+fn line(th: &Theme, id: &str, title: String, detail: El, action: El) -> El {
     row()
         .w_full()
         .gap(12.)
@@ -45,7 +45,7 @@ fn line(th: &Theme, id: &str, title: String, detail: String, action: El) -> El {
                 .min_w(0.)
                 .gap(3.)
                 .child(text::para(th, title, brand::geist(16., 500., 22.)).color(th.ink))
-                .child(text::para(th, detail, brand::geist(13., 400., 18.)).color(th.ink2)),
+                .child(detail),
         )
         .child(action)
 }
@@ -93,13 +93,53 @@ fn existing(s: &State, th: &Theme, a: &Account) -> El {
         theme::button(th, &format!("ob-manage-{}", id.0), th.tr("Manage"), Tone::Quiet)
             .on_press(move |s: &mut State| s.manage_account(&id))
     };
-    let state = if available(a) {
-        th.tr("Connected").to_owned()
-    } else {
-        status(th, a)
-    };
-    let detail = format!("{state} · {}", acc::usage_line(s, a));
+    let detail = usage(s, th, a);
     line(th, &a.integration, label(s, a), detail, action)
+}
+
+/// Keep the reset on one line. The tooltip and screen reader get the full window.
+fn usage(s: &State, th: &Theme, a: &Account) -> El {
+    let reading = acc::usage_line(s, a);
+    let (words, color) = if !available(a) {
+        (status(th, a), th.ink2)
+    } else if let Some(meter) = acc::current_meter(s, a)
+        && let ftll_protocol::credential::Reading::Allowance { percent, limited } = meter.reading
+    {
+        if limited {
+            let mut limit = localized!(th, "Limit reached", "Límite alcanzado");
+            if let Some(at) = meter.resets_at {
+                let delay = crate::machines::ago(s.language(), at, s.sidebar.now());
+                limit.push_str(&localized!(
+                    th,
+                    " · Resets in {delay}",
+                    " · Se restablece en {delay}"
+                ));
+            }
+            (limit, brand::palette(th).signal)
+        } else if f32::from(percent) >= crate::composer::limits::SHOWN_FROM {
+            (
+                localized!(
+                    th,
+                    "Near limit · {percent}% used",
+                    "Cerca del límite · {percent}% usado"
+                ),
+                th.ink2,
+            )
+        } else {
+            (localized!(th, "Available", "Disponible"), th.ink2)
+        }
+    } else {
+        (reading.clone(), th.ink2)
+    };
+    text::para(th, words.clone(), brand::geist(13., 400., 18.))
+        .key(format!("ob-usage-{}", a.id))
+        .label(if available(a) {
+            reading.clone()
+        } else {
+            format!("{words}. {reading}")
+        })
+        .help(reading)
+        .color(color)
 }
 
 pub(super) fn managing(s: &State) -> bool {
@@ -164,7 +204,7 @@ pub(super) fn picker(s: &State, th: &Theme) -> El {
                 th,
                 &p.id,
                 name(&p.id, p.name.clone()),
-                method.label.clone(),
+                text::para(th, method.label.clone(), brand::geist(13., 400., 18.)).color(th.ink2),
                 action,
             ));
         }
@@ -214,16 +254,15 @@ pub(super) fn foot(s: &State, th: &Theme, label: String, enabled: bool) -> El {
         )
         .on_press(move |s: &mut State| s.account_path(key))
     } else {
-        theme::button(
-            th,
-            "ob-add-account",
-            &if first_endpoint(s).is_some() {
-                localized!(th, "Add account", "Añadir cuenta")
-            } else {
-                localized!(th, "Add another account", "Añadir otra cuenta")
-            },
-            Tone::Quiet,
-        )
+        Button::new(if first_endpoint(s).is_some() {
+            localized!(th, "Add account", "Añadir cuenta")
+        } else {
+            localized!(th, "Add another account", "Añadir otra cuenta")
+        })
+        .tone(Tone::Quiet)
+        .keys(Keys::Text("+"))
+        .build(th)
+        .key("ob-add-account")
         .on_press(|s: &mut State| s.onboarding.more_accounts = true)
     };
     row()
