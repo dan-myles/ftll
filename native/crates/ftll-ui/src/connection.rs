@@ -927,6 +927,10 @@ mod tests {
         assert_eq!(says(&rt, "connection-route").as_deref(), Some("LAN · 4 ms"));
         assert!(says(&rt, "connection-strip").is_none());
 
+        rt.update(|s, _| crate::queue::scenes::pending_cleanup(s));
+        rt.frame(1. / 60.);
+        assert!(says(&rt, "chief-open").is_some_and(|line| line.contains("waiting on you")));
+
         // The link drops; three tries over 12 s.
         for (ms, reason) in [
             (1_000_000, "reset"),
@@ -945,6 +949,10 @@ mod tests {
             says(&rt, "connection-strip").as_deref(),
             Some("Reconnecting to stapler…")
         );
+        assert_eq!(
+            says(&rt, "chief-open").as_deref(),
+            Some("Construct, Reconnecting…")
+        );
         assert!(live(&rt.state), "the seconds count");
         rt.click("connection-details");
         rt.frame(1. / 60.);
@@ -957,6 +965,7 @@ mod tests {
         rt.frame(1. / 60.);
 
         at(&mut rt, 1_031_000);
+        assert_eq!(says(&rt, "chief-open").as_deref(), Some("Construct, Offline"));
         assert!(
             says(&rt, "connection-strip").as_deref() == Some("Offline"),
             "{:?}",
@@ -968,6 +977,7 @@ mod tests {
             says(&rt, "connection-back").as_deref(),
             Some("Back: connected to stapler.")
         );
+        assert!(says(&rt, "chief-open").is_some_and(|line| line.contains("waiting on you")));
         at(&mut rt, 1_034_000);
         assert!(says(&rt, "connection-back").is_none(), "Back folds away");
         assert!(!live(&rt.state), "nothing ticks at rest");

@@ -164,6 +164,7 @@ with subprocess.Popen([root / "bin/ftll-desktop", "--realtime", "--script", "dro
 for file in ["drop-tree.0.json", "drop-tree.json"]:
     elements = {e.get("key"): e for e in json.loads((root / file).read_text())["elements"] if not e.get("exiting")}
     assert elements["composer-input"]["text"] == draft
+    assert "chief-summary.Reconnecting…" in elements or "chief-summary.Offline" in elements
     assert {"connection-error", "connection-strip", "retry-connection"} <= elements.keys()
 print("The paired desktop kept its draft through disconnect, Details and Retry.")
 PY
