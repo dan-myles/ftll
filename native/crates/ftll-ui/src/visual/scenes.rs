@@ -59,6 +59,22 @@ fn preload(s: &mut State, item: &str, dark: bool, bytes: &[u8]) {
     s.visuals.preload(&cache, &TurnItemId::from(item), dark, bytes);
 }
 
+pub fn totals(s: &mut State) {
+    let mut script = Script::default();
+    let days = (1..=15).map(|day| format!("Dec {day}")).collect::<Vec<_>>();
+    let chart = json!({"action":"chart","title":"Completed runs","spec":{
+        "kind":"bar","stacked":true,
+        "x":{"categories":days,"label":"Last 15 days"},"y":{"label":"Runs"},
+        "series":[{"name":"Passed","values":[3,7,5,8,6,10,7,9,8,11,8,10,9,11,12]},
+                  {"name":"Failed","values":[0,1,0,0,1,0,0,1,0,0,0,0,0,0,1]}]
+    }});
+    script
+        .run("r1", RunStatus::Completed)
+        .item("u1", ItemStatus::Completed, user("Show me the run totals."))
+        .item("v1", ItemStatus::Completed, visual(chart));
+    script.apply(s, "Run totals");
+}
+
 /// Two native charts, under the question that asked for them.
 pub fn chart(s: &mut State) {
     let mut script = Script::default();
@@ -109,17 +125,17 @@ pub fn diagram(s: &mut State) {
         .item(
             "v1",
             ItemStatus::Completed,
-            visual(json!({ "action": "html", "title": "How a visual reaches the transcript", "html": FLOW_HTML })),
+            visual(json!({ "action": "html", "title": "Data flow", "html": FLOW_HTML })),
         );
     script.apply(s, "Visual flow");
     preload(s, "v1", true, FLOW_DARK);
     preload(s, "v1", false, FLOW_LIGHT);
 }
 
-/// The bar chart open full size.
+/// The diagram open full size.
 pub fn expanded(s: &mut State) {
-    chart(s);
-    s.visuals.expanded = Some("v1".into());
+    diagram(s);
+    s.expand_visual(Some("v1".into()));
 }
 
 /// A render the commander refused: the reason, and the source.
@@ -140,7 +156,7 @@ pub fn failed(s: &mut State) {
             visual(json!({ "action": "html", "title": "Dependency graph", "html": crowded })),
         );
     script.apply(s, "Dependency graph");
-    let reason = "the render took more than 10 seconds.";
+    let reason = "The render took more than 10 seconds.";
     s.visuals.fail(&TurnItemId::from("v1"), true, reason);
     s.visuals.fail(&TurnItemId::from("v1"), false, reason);
 }

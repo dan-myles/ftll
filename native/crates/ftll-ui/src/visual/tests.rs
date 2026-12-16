@@ -166,6 +166,11 @@ fn a_posted_visual_renders_at_its_width_and_again_when_the_theme_flips() {
     rendered(&mut rt, &recorder, id, DARK);
     until_shown(&mut rt, &wakes, "visual-picture-v1");
 
+    assert!(rt.find("byline-row-v1").is_some());
+    rt.click("visual-open-v1");
+    step(&mut rt);
+    assert!(matches!(recorder.opens().as_slice(), [(_, true)]));
+
     // The theme flips: the light render is asked for; the dark one isn't drawn meanwhile.
     rt.set_system_dark(false);
     // One frame draws the card in the new theme, the next asks for what it wants.
@@ -259,4 +264,81 @@ fn a_chart_draws_natively_and_its_actions_copy_expand_and_open() {
     rt.update(move |s, _| s.apply(Update::Replied { request: id, reply }));
     step(&mut rt);
     assert_eq!(rt.take_url_requests(), vec![url]);
+}
+
+#[test]
+fn expanding_a_diagram_keeps_its_source_and_copies_the_wide_render() {
+    let (mut rt, recorder, wakes) = runtime(scenes::diagram);
+    rt.set_system_reduced_motion(true);
+    step(&mut rt);
+    rt.click("visual-source-v1");
+    step(&mut rt);
+    assert!(rt.find("visual-code-v1").is_some());
+    rt.click("visual-expand-v1");
+    step(&mut rt);
+    step(&mut rt);
+    let (request, source, dark, width) = recorder.renders().pop().unwrap();
+    assert!(matches!(source, Source::Html { html, .. } if html == scenes::FLOW_HTML));
+    assert!(dark && width > 760);
+    assert!(rt.find("visual-wide-picture").is_some());
+    assert!(rt.find("visual-wide-code").is_none());
+    rt.click("visual-wide-source");
+    step(&mut rt);
+    assert!(rt.find("visual-wide-code").is_some());
+    rt.click("visual-wide-copy");
+    step(&mut rt);
+    assert_eq!(
+        rt.take_copy_request().unwrap().content().text(),
+        scenes::FLOW_HTML
+    );
+    rt.click("visual-copy-image");
+    step(&mut rt);
+    assert!(
+        rt.take_copy_request().is_none(),
+        "the inline preview is still showing"
+    );
+    let png = include_bytes!("../../assets/visual/flow-dark.png");
+    rendered(&mut rt, &recorder, request, png);
+    for _ in 0..8 {
+        step(&mut rt);
+        if let Some(copy) = rt.take_copy_request() {
+            assert_eq!(copy.content().image().unwrap().png(), png);
+            rt.click("visual-close");
+            step(&mut rt);
+            assert!(rt.find("visual-expanded").is_none());
+            assert!(rt.find("visual-code-v1").is_some());
+            return;
+        }
+        wakes.recv_timeout(WAIT).expect("wide render never arrived");
+    }
+    panic!("no image reached the clipboard");
+}
+
+#[test]
+fn complete_counts_sum_both_series_but_a_gap_keeps_the_full_chart() {
+    use crate::thread::scenes::Script;
+    use ftll_protocol::{ItemStatus, RunStatus};
+    use serde_json::json;
+
+    let (rt, _, _) = runtime(|s| {
+        let counts = |middle| {
+            scenes::visual(json!({"action": "chart", "title": "Requests", "spec": {
+                "kind": "bar", "stacked": true,
+                "x": {"categories": ["April", "May", "June"]}, "y": {"label": "Total"},
+                "series": [{"name": "Local", "values": [1, middle, 7]},
+                           {"name": "Remote", "values": [0, 3, 2]}]
+            }}))
+        };
+        Script::default()
+            .run("r1", RunStatus::Completed)
+            .item("complete", ItemStatus::Completed, counts(Some(4)))
+            .item("gap", ItemStatus::Completed, counts(None))
+            .apply(s, "Requests");
+    });
+    assert!(rt.find("visual-totals-complete").is_some());
+    for value in ["17", "12", "5"] {
+        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(value)));
+    }
+    assert!(rt.find("chart-gap").is_some());
+    assert!(rt.find("visual-totals-gap").is_none());
 }

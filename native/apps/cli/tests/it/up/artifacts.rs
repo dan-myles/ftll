@@ -311,3 +311,158 @@ async fn retry_unavailable_studio() {
     );
     child.kill().await.unwrap();
 }
+
+/// Run scripts/e2e/macos.sh up::artifacts::review_thread_visuals.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a macOS desktop and ftll-desktop next to ftll"]
+async fn review_thread_visuals() {
+    use ftll_protocol::{ItemStatus, TurnItemBody, visual};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (commander, _sat, mut app, addr) = fleet(&root).await;
+    let garden = project(&mut app, &root.join("garden")).await;
+    let mut examples = Vec::new();
+    let cases = [
+        (
+            "counts",
+            json!({"action":"chart","title":"Test totals","spec":{
+                "kind":"bar","stacked":true,"x":{"categories":["Mon","Tue","Wed"],"label":"Three days"},
+                "y":{"label":"Runs"},"series":[{"name":"Passed","values":[4,5,6]},{"name":"Failed","values":[0,2,1]}]
+            }}),
+        ),
+        (
+            "table",
+            json!({"action":"html","title":"Targets","html":"<table><tr><th>Target</th><th>Runs</th></tr><tr><td>macOS</td><td>18</td></tr></table>"}),
+        ),
+        (
+            "diagram",
+            json!({"action":"html","title":"Data flow","html":"<div class=\"flow\"><div class=\"node\">Device</div> → <div class=\"node\">Construct</div></div>"}),
+        ),
+        (
+            "failed",
+            json!({"action":"chart","title":"Incomplete chart","spec":{"kind":"bar","series":[]}}),
+        ),
+    ];
+    for (case, spec) in cases {
+        let Reply::Thread { thread } = app
+            .command(Command::ThreadCreate {
+                project: garden.id.clone(),
+                title: Some(spec["title"].as_str().unwrap().into()),
+                model: None,
+                workspace: Default::default(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("visual thread")
+        };
+        app.command(Command::MessageSend {
+            thread: thread.id.clone(),
+            text: format!("tool visual {spec}"),
+            attachments: vec![],
+            delivery: Default::default(),
+        })
+        .await
+        .unwrap();
+        let item = timeout(WAIT, async {
+            loop {
+                let id = thread.id.clone();
+                let found = commander
+                    .read(move |core| {
+                        let store = core.mirror_store(core.thread_log(&id)?)?;
+                        let snapshot = store.thread_snapshot(&id).unwrap()?;
+                        snapshot.items.into_iter().find(|item| {
+                            item.status != ItemStatus::Running
+                                && matches!(&item.body, TurnItemBody::Tool { name, .. } if name == visual::TOOL)
+                        })
+                    })
+                    .await;
+                if let Some(item) = found {
+                    break item;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no mirrored visual for {case}"));
+        assert_eq!(
+            item.status,
+            if case == "failed" {
+                ItemStatus::Failed
+            } else {
+                ItemStatus::Completed
+            }
+        );
+        examples.push((case, thread.id, item.id));
+    }
+    let mut desktop = open_desktop(&root, addr).await;
+    for (case, thread, item) in examples {
+        desktop.click("main", &format!("thread-{thread}")).await;
+        desktop.wait("main", &format!("title-of-{thread}")).await;
+        let target = match case {
+            "counts" => "visual-totals",
+            "failed" => "visual-failed",
+            _ => "visual-picture",
+        };
+        capture(&mut desktop, &format!("{target}-{item}"), case).await;
+        match case {
+            "counts" => {
+                let tree = desktop.call("tree", json!({"window":"main"})).await;
+                for number in ["18", "15", "3"] {
+                    assert!(
+                        tree["tree"]["elements"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|e| e["text"] == number),
+                        "missing total {number}"
+                    );
+                }
+            }
+            "table" => desktop.wait("main", &format!("visual-open-{item}")).await,
+            "diagram" => {
+                desktop.click("main", &format!("visual-source-{item}")).await;
+                desktop.wait("main", &format!("visual-code-{item}")).await;
+                desktop.click("main", &format!("visual-source-{item}")).await;
+                desktop.click("main", &format!("visual-expand-{item}")).await;
+                capture(&mut desktop, "visual-wide-picture", "expanded-visual").await;
+                desktop.wait("main", "visual-copy-image").await;
+                desktop.click("main", "visual-wide-source").await;
+                desktop.wait("main", "visual-wide-code").await;
+                desktop.click("main", "visual-close").await;
+                // The next click belongs to the sidebar once the modal releases it.
+                timeout(WAIT, async {
+                    loop {
+                        desktop.wait("main", &format!("title-of-{thread}")).await;
+                        let tree = desktop.call("tree", json!({"window":"main"})).await;
+                        if !tree["tree"]["elements"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|e| e["key"] == "visual-expanded" && e["exiting"] != true)
+                        {
+                            break;
+                        }
+                    }
+                })
+                .await
+                .expect("close the expanded visual");
+            }
+            "failed" => {
+                desktop.click("main", &format!("visual-source-{item}")).await;
+                desktop.wait("main", &format!("visual-code-{item}")).await;
+                let tree = desktop.call("tree", json!({"window":"main"})).await;
+                assert!(
+                    !tree["tree"]["elements"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|e| e["key"] == format!("visual-expand-{item}") && e["exiting"] != true)
+                );
+            }
+            _ => unreachable!(),
+        }
+    }
+    desktop.quit().await;
+}

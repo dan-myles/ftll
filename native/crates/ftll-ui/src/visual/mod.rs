@@ -24,21 +24,17 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ftll_client::Update;
+use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::visual::{Command as VisualCommand, Reply as VisualReply, Source, TOOL};
 use ftll_protocol::{Command, ItemStatus, Reply, RequestId, TurnItem, TurnItemBody, TurnItemId};
 use rune::{El, FileDialogOptions, Image, ImageCache, SurfaceFit, Tx, col, el, row};
 
 use crate::app::State;
-use crate::theme::{Status, Theme, glass, icon, parts, radius, size, space, text};
+use crate::theme::{Status, Theme, glass, icon, motion, parts, radius, size, space, text};
 
 /// Widths are asked for in steps of this many points, so a window being resized asks for a few
 /// renders, not one a frame. The image is drawn at the card's width either way.
 const WIDTH_STEP: f32 = 40.0;
-/// The width the expanded view renders at: wider than the measure, inside the thread column
-/// of a default window.
-const EXPANDED: u32 = 800;
-/// The tallest the expanded view's body gets before it scrolls.
-const EXPANDED_MAX: f32 = 600.0;
 /// The tallest a visual draws inline; taller ones show the top and expand to the rest.
 const INLINE_MAX: f32 = 720.0;
 /// The placeholder's height when the agent gave no hint.
@@ -116,9 +112,11 @@ pub struct VisualUi {
     waker: Option<rune::Waker>,
     /// Blobs fetched off the UI thread, for [`poll`] to decode.
     fetched: Arc<Mutex<Vec<Fetched>>>,
-    /// The visual open full size, and the width its card was last laid out at.
-    pub expanded: Option<TurnItemId>,
-    pub expanded_width: f32,
+    /// The visual open full size.
+    pub(crate) expanded: Option<(TurnItemId, Arc<Source>)>,
+    show_source: bool,
+    copying: Option<Key>,
+    copy_error: Option<String>,
     saving: Option<Saving>,
     /// A link to open in the browser, for [`poll`], which has the `Tx` to open it.
     opening: Option<String>,
@@ -133,6 +131,14 @@ impl VisualUi {
     pub fn set_cache(&mut self, cache: ImageCache, waker: rune::Waker) {
         self.cache = Some(cache);
         self.waker = Some(waker);
+    }
+
+    fn inline_width(&self) -> f32 {
+        if self.width > 0. {
+            self.width
+        } else {
+            size::MEASURE
+        }
     }
 
     /// The width to render at for a card `width` points wide.
@@ -160,7 +166,10 @@ impl VisualUi {
                 height,
                 cut,
                 ..
-            } if image.is_ready() && image.error().is_none() => Some((image, *width, *height, *cut)),
+            } if image.is_ready() && image.error().is_none() => {
+                self.draws.set(self.draws.get() + 1);
+                Some((image, *width, *height, *cut))
+            }
             _ => None,
         }
     }
@@ -359,7 +368,13 @@ impl State {
 
     /// Opens the visual full size, or closes it.
     pub fn expand_visual(&mut self, item: Option<TurnItemId>) {
-        self.visuals.expanded = item;
+        self.visuals.expanded = item.and_then(|id| {
+            let source = self.visual_source(&id)?;
+            Some((id, Arc::new(source)))
+        });
+        self.visuals.show_source = false;
+        self.visuals.copying = None;
+        self.visuals.copy_error = None;
     }
 
     /// Opens the visual in the system browser, from a short-lived commander link.
@@ -378,11 +393,7 @@ impl State {
         let Some(source) = self.visual_source(&item) else {
             return;
         };
-        let width = VisualUi::bucket(if self.visuals.width > 0.0 {
-            self.visuals.width
-        } else {
-            size::MEASURE
-        });
+        let width = VisualUi::bucket(self.visuals.inline_width());
         let key = self.visual_key(&item, width, dark);
         let name = file_name(source.title());
         self.visuals.saving = Some(Saving {
@@ -470,6 +481,35 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     s.visuals.evict();
+    if let Some(key) = &s.visuals.copying {
+        match s.visuals.renders.get(key) {
+            Some(Render::Shown { bytes, .. }) => {
+                let id = key.item.clone();
+                if let Some(image) = rune::ClipboardImage::from_png(bytes.clone()) {
+                    tx.copy_rich_then(
+                        rune::ClipboardContent::new("").with_image(image),
+                        move |s: &mut State, result, _| {
+                            if s.visuals.expanded.as_ref().is_some_and(|(item, _)| item == &id)
+                                && result.is_err()
+                            {
+                                s.visuals.copy_error = Some(s.tr("Couldn't copy the image.").into());
+                            }
+                        },
+                    );
+                } else {
+                    s.visuals.copy_error = Some(s.tr("Couldn't copy the image.").into());
+                }
+                s.visuals.copying = None;
+                changed = true;
+            }
+            Some(Render::Failed(why)) => {
+                s.visuals.copy_error = Some(why.clone());
+                s.visuals.copying = None;
+                changed = true;
+            }
+            _ => {}
+        }
+    }
     // A save whose bytes are here asks where to put them.
     let ready = s
         .visuals
@@ -551,7 +591,7 @@ pub(crate) fn save_image(s: &mut State, tx: &mut Tx, options: FileDialogOptions,
 /// Escape closes the expanded visual.
 pub fn on_key(s: &mut State, key: &rune::KeyEvent) -> bool {
     if key.key == rune::Key::Escape && s.visuals.expanded.is_some() {
-        s.visuals.expanded = None;
+        s.expand_visual(None);
         return true;
     }
     false
@@ -566,115 +606,244 @@ fn card_action(th: &Theme, key: String, i: &'static rune::Icon, label: &str) -> 
     action(th, key, i, label).group_opacity(0.0, 1.0)
 }
 
-/// The card for a visual item, or `None` when `item` isn't one.
+fn source_text(source: &Source) -> String {
+    match source {
+        Source::Html { html, .. } => html.clone(),
+        Source::Chart { spec, .. } => serde_json::to_string_pretty(spec).unwrap_or_default(),
+    }
+}
+
+fn source_button(th: &Theme, key: &str, open: bool) -> El {
+    let label = if open {
+        th.tr("Hide source")
+    } else {
+        th.tr("View source")
+    };
+    crate::theme::button(th, key, label, parts::Tone::Secondary)
+}
+
+fn code(th: &Theme, key: String, source: &Source) -> El {
+    let p = palette(th);
+    let raw = source_text(source);
+    let mut chars = raw.chars();
+    let mut shown: String = chars.by_ref().take(SOURCE_SHOWN).collect();
+    if chars.next().is_some() {
+        shown.push('…');
+    }
+    motion::folded(
+        col()
+            .key(key)
+            .w_full()
+            .max_h(240.)
+            .px(16.)
+            .py(14.)
+            .fill(p.well)
+            .border(1., p.border)
+            .radius(radius::CHOICE)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .child(
+                text::para(th, shown, brand::CODE)
+                    .color(p.foreground)
+                    .wrap_anywhere()
+                    .selectable(true),
+            ),
+    )
+}
+
+fn copy_source(th: &Theme, id: &TurnItemId, source: &Source) -> El {
+    let copy = source_text(source);
+    card_action(th, format!("visual-copy-{id}"), &icon::COPY, th.tr("Copy source"))
+        .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(copy.clone()))
+}
+
+fn controls(s: &State, th: &Theme, id: &TurnItemId, source: &Source, table: bool) -> El {
+    let dark = th.dark;
+    let (expand, save, browser) = (id.clone(), id.clone(), id.clone());
+    let mut bar = row().gap(10.).center_y();
+    if matches!(source, Source::Html { .. }) {
+        bar = bar.w_full();
+    }
+    if table {
+        bar = bar
+            .child(
+                crate::theme::button(
+                    th,
+                    &format!("visual-open-{id}"),
+                    th.tr("Open in browser"),
+                    parts::Tone::Secondary,
+                )
+                .on_press(move |s: &mut State| s.open_visual(browser.clone(), dark)),
+            )
+            .child(el().grow(1.));
+    } else {
+        if let Source::Html { title, .. } = source {
+            bar = bar.child(
+                text::clipped(th, title, text::ACTIVITY)
+                    .color(palette(th).muted_foreground)
+                    .grow(1.)
+                    .shrink(),
+            );
+        }
+        bar = bar.child(
+            card_action(
+                th,
+                format!("visual-open-{id}"),
+                &icon::EXTERNAL_LINK,
+                th.tr("Open in browser"),
+            )
+            .on_press(move |s: &mut State| s.open_visual(browser.clone(), dark)),
+        );
+    }
+    bar = bar.child(copy_source(th, id, source)).child(
+        card_action(
+            th,
+            format!("visual-save-{id}"),
+            &icon::DOWNLOAD,
+            th.tr("Save as PNG"),
+        )
+        .on_press(move |s: &mut State| s.save_visual(save.clone(), dark)),
+    );
+    if !table && matches!(source, Source::Html { .. }) {
+        let key = format!("visual-source-{id}");
+        bar = bar.child(
+            source_button(th, &key, s.transcript.is_expanded(&key))
+                .on_press(move |s: &mut State| s.toggle(&key)),
+        );
+    }
+    bar.child(
+        action(
+            th,
+            format!("visual-expand-{id}"),
+            &icon::MAXIMIZE_2,
+            th.tr("Expand"),
+        )
+        .on_press(move |s: &mut State| s.expand_visual(Some(expand.clone()))),
+    )
+}
+
+/// A visual replaces its tool row in the transcript.
 pub fn item(item: &TurnItem, s: &State, th: &Theme) -> Option<El> {
     let source = source(&item.body)?;
     let TurnItemBody::Tool { output, .. } = &item.body else {
         return None;
     };
-    let id = item.id.clone();
-    let dark = th.dark;
-    let title = source.title().trim().to_owned();
-    let mut head = row()
-        .key(format!("visual-head-{id}"))
+    let id = &item.id;
+    let width = s.visuals.inline_width();
+    let figure = col()
+        .key(format!("visual-{id}"))
+        .role("figure")
+        .label(source.title().trim().to_owned())
         .w_full()
-        .h(size::BAR - space::X2)
-        .pl(space::X4)
-        .pr(space::X2)
-        .gap(space::X1)
-        .center_y()
-        .border_sides(glass::BOTTOM, th.line)
-        .child(
-            text::clipped(th, title.clone(), text::UI_STRONG)
-                .color(th.ink)
-                .grow(1.0)
-                .shrink(),
-        );
-    let width = if s.visuals.width > 0.0 {
-        s.visuals.width
-    } else {
-        size::MEASURE
-    };
-    // A render that failed offers only its source: there is nothing to expand, save or open.
-    let broken = match &source {
-        Source::Html { .. } => s
-            .visuals
-            .failed(th, &s.visual_key(&item.id, VisualUi::bucket(width), dark))
-            .is_some(),
-        Source::Chart { spec, .. } => ftll_chart::Spec::checked(spec).is_err(),
-    };
-    if item.status == ItemStatus::Completed {
-        let (a, b, c) = (id.clone(), id.clone(), id.clone());
-        let copy = match &source {
-            Source::Html { html, .. } => html.clone(),
-            Source::Chart { spec, .. } => serde_json::to_string_pretty(spec).unwrap_or_default(),
-        };
-        if !broken {
-            head = head.child(
-                card_action(
-                    th,
-                    format!("visual-expand-{id}"),
-                    &icon::MAXIMIZE_2,
-                    th.tr("Expand"),
-                )
-                .on_press(move |s: &mut State| s.expand_visual(Some(a.clone()))),
-            );
-        }
-        head = head.child(
-            card_action(th, format!("visual-copy-{id}"), &icon::COPY, th.tr("Copy source"))
-                .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(copy.clone())),
-        );
-        if !broken {
-            head = head
-                .child(
-                    card_action(
-                        th,
-                        format!("visual-save-{id}"),
-                        &icon::DOWNLOAD,
-                        th.tr("Save as PNG"),
-                    )
-                    .on_press(move |s: &mut State| s.save_visual(b.clone(), dark)),
-                )
-                .child(
-                    card_action(
-                        th,
-                        format!("visual-open-{id}"),
-                        &icon::EXTERNAL_LINK,
-                        th.tr("Open in browser"),
-                    )
-                    .on_press(move |s: &mut State| s.open_visual(c.clone(), dark)),
-                );
-        }
-    }
-    let body = match item.status {
+        .gap(24.)
+        .hover_group()
+        .on_layout(|s: &mut State, rect: [f32; 4]| {
+            if (rect[2] - s.visuals.width).abs() >= 1. {
+                s.visuals.width = rect[2];
+            }
+        });
+    let content = match item.status {
         ItemStatus::Running => placeholder(th, &source, th.tr("Posting")),
         ItemStatus::Failed => failed(
             s,
             th,
-            &id,
+            id,
             output.as_deref().unwrap_or(th.tr("The agent's call failed.")),
             &source,
         ),
-        ItemStatus::Completed => body(s, th, &id, &source, width, dark),
-    };
-    let card = glass::card(
-        th,
-        col()
-            .key(format!("visual-{id}"))
-            .role("figure")
-            .label(title)
-            .w_full()
-            .hover_group()
-            .clip_rounded(radius::CARD)
-            .on_layout(|s: &mut State, rect: [f32; 4]| {
-                if (rect[2] - s.visuals.width).abs() >= 1.0 {
-                    s.visuals.width = rect[2];
+        ItemStatus::Completed => match &source {
+            Source::Chart { spec, title } => match ftll_chart::Spec::checked(spec) {
+                Err(why) => failed(s, th, id, &why, &source),
+                Ok(spec) => {
+                    let p = palette(th);
+                    let counts = chart::counts(th, id.as_str(), &spec, width);
+                    let head = row()
+                        .w_full()
+                        .gap(12.)
+                        .center_y()
+                        .child(
+                            text::clipped(th, title, brand::SECTION)
+                                .color(p.foreground)
+                                .grow(1.)
+                                .shrink(),
+                        )
+                        .child(controls(s, th, id, &source, false))
+                        .children(counts.as_ref().and(spec.x.label.as_ref()).map(|label| {
+                            text::clipped(th, label, text::TURN_META)
+                                .color(p.muted_foreground)
+                                .shrink()
+                        }));
+                    col()
+                        .key(format!("visual-chart-{id}"))
+                        .w_full()
+                        .gap(24.)
+                        .child(head)
+                        .child(counts.unwrap_or_else(|| {
+                            chart::view(th, id.as_str(), &ftll_chart::layout(&spec, width))
+                        }))
                 }
-            })
-            .child(head)
-            .child(body),
-    );
-    Some(col().key(format!("item-{}", item.id)).w_full().child(card))
+            },
+            Source::Html { html, .. } => {
+                let key = s.visual_key(id, VisualUi::bucket(width), th.dark);
+                if let Some(why) = s.visuals.failed(th, &key) {
+                    failed(s, th, id, &why, &source)
+                } else {
+                    s.visuals.want(&key, &source);
+                    let table = html
+                        .as_bytes()
+                        .windows(6)
+                        .any(|tag| tag.eq_ignore_ascii_case(b"<table"));
+                    let width = width.min(if table { 692. } else { 755. });
+                    let picture = s.visuals.shown(&key).map_or_else(
+                        || placeholder(th, &source, th.tr("Rendering")),
+                        |(image, w, h, cut)| {
+                            inline_picture(th, id, image, width, h as f32 * width / w as f32, cut)
+                        },
+                    );
+                    col()
+                        .w(width)
+                        .gap(24.)
+                        .child(picture)
+                        .child(controls(s, th, id, &source, table))
+                        .children(
+                            s.transcript
+                                .is_expanded(&format!("visual-source-{id}"))
+                                .then(|| code(th, format!("visual-code-{id}"), &source)),
+                        )
+                }
+            }
+        },
+    };
+    Some(
+        col()
+            .key(format!("item-{id}"))
+            .w_full()
+            .child(figure.child(content)),
+    )
+}
+
+fn inline_picture(th: &Theme, id: &TurnItemId, image: &Image, width: f32, height: f32, cut: bool) -> El {
+    let picture = col()
+        .key(format!("visual-picture-{id}"))
+        .w_full()
+        .h(height.min(INLINE_MAX))
+        .clip_rounded(0.)
+        .child(
+            el().w(width)
+                .h(height)
+                .pixels_fit(image.pixels(), SurfaceFit::Fit), // design: a rendered visual
+        );
+    if !cut && height <= INLINE_MAX {
+        return picture;
+    }
+    let more = if cut {
+        th.tr("Cut at the tallest FTLL renders. Open it in the browser to see the rest.")
+    } else {
+        th.tr("Expand to see all of it.")
+    };
+    col()
+        .w_full()
+        .child(picture)
+        .child(text::para(th, more, text::UI).color(th.ink3))
 }
 
 fn placeholder(th: &Theme, source: &Source, what: &str) -> El {
@@ -692,149 +861,60 @@ fn placeholder(th: &Theme, source: &Source, what: &str) -> El {
 }
 
 fn failed(s: &State, th: &Theme, id: &TurnItemId, why: &str, source: &Source) -> El {
+    let p = palette(th);
     let key = format!("visual-source-{id}");
     let open = s.transcript.is_expanded(&key);
-    let label = if open {
-        th.tr("Hide source")
-    } else {
-        th.tr("Show source")
-    };
+    let mut message = row()
+        .w_full()
+        .gap(14.)
+        .py(18.)
+        .center_y()
+        .border_sides(glass::HORIZONTAL, p.border)
+        .child(parts::lamp(th, parts::Lamp::Signal, 7.))
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .gap(3.)
+                .child(text::line(th, th.tr("Preview unavailable"), text::SCRIPT_TITLE).color(p.foreground))
+                .child(
+                    text::para(th, why, text::ACTIVITY)
+                        .color(p.muted_foreground)
+                        .wrap_anywhere(),
+                ),
+        );
+    if !open {
+        message = message.child(copy_source(th, id, source));
+    }
     col()
         .key(format!("visual-failed-{id}"))
         .w_full()
-        .padding(space::X4)
-        .gap(space::X3)
-        .child(
-            row()
-                .gap(space::X2)
-                .center_y()
-                .child(parts::mark(th, Status::Failed))
-                .child(
-                    text::para(
-                        th,
-                        localized!(
-                            th,
-                            "This visual couldn't be shown: {why}",
-                            "No se pudo mostrar el gráfico: {why}"
-                        ),
-                        text::UI,
-                    )
-                    .color(th.ink)
-                    .grow(1.0)
-                    .shrink(),
-                ),
-        )
-        .child(
-            row().child(
-                crate::theme::button(th, &key, label, parts::Tone::Secondary)
-                    .on_press(move |s: &mut State| s.toggle(&key)),
-            ),
-        )
+        .gap(24.)
+        .child(message.child(source_button(th, &key, open).on_press(move |s: &mut State| s.toggle(&key))))
         .children(open.then(|| {
-            let pretty;
-            let raw = match source {
-                Source::Html { html, .. } => html,
-                Source::Chart { spec, .. } => {
-                    pretty = serde_json::to_string_pretty(spec).unwrap_or_default();
-                    &pretty
-                }
-            };
-            let mut chars = raw.chars();
-            let mut shown: String = chars.by_ref().take(SOURCE_SHOWN).collect();
-            if chars.next().is_some() {
-                shown.push('…');
-            }
-            glass::well(
-                th,
-                col()
-                    .key(format!("visual-code-{id}"))
-                    .w_full()
-                    .max_h(240.0)
-                    .px(space::X3)
-                    .py(space::X2)
-                    .scroll(rune::ScrollSpec { stick_bottom: false })
-                    .child(
-                        text::para(th, shown, text::CODE)
-                            .color(th.ink2)
-                            .wrap_anywhere()
-                            .selectable(true),
+            let raw = source_text(source);
+            col()
+                .w_full()
+                .gap(16.)
+                .child(code(th, format!("visual-code-{id}"), source))
+                .child(
+                    row().child(
+                        crate::theme::button(
+                            th,
+                            &format!("visual-copy-{id}"),
+                            th.tr("Copy source"),
+                            parts::Tone::Secondary,
+                        )
+                        .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(raw.clone())),
                     ),
-                radius::CONTROL,
-            )
+                )
         }))
-}
-
-fn body(s: &State, th: &Theme, id: &TurnItemId, source: &Source, width: f32, dark: bool) -> El {
-    match source {
-        Source::Chart { spec, .. } => match ftll_chart::Spec::checked(spec) {
-            Ok(spec) => {
-                let inner = (width - 2.0 * space::X5).max(160.0);
-                let plot = ftll_chart::layout(&spec, inner);
-                col()
-                    .key(format!("visual-chart-{id}"))
-                    .w_full()
-                    .padding(space::X5)
-                    .child(chart::view(th, id.as_str(), &plot))
-            }
-            Err(why) => failed(s, th, id, &why, source),
-        },
-        Source::Html { .. } => {
-            let key = s.visual_key(id, VisualUi::bucket(width), dark);
-            s.visuals.want(&key, source);
-            if let Some((image, w, h, cut)) = s.visuals.shown(&key) {
-                let draw = s.visuals.draws.get() + 1;
-                s.visuals.draws.set(draw);
-                // Drawn at the card's width; the render is within a step of it.
-                let scale = width / (w as f32 / ftll_visual_scale());
-                let full = h as f32 / ftll_visual_scale() * scale;
-                let shown = full.min(INLINE_MAX);
-                let mut body = col()
-                    .key(format!("visual-picture-{id}"))
-                    .w_full()
-                    .h(shown)
-                    .clip_rounded(0.0)
-                    .child(
-                        el().w(width).h(full).pixels_fit(image.pixels(), SurfaceFit::Fit), // design: a rendered visual, not texture
-                    );
-                if cut || full > INLINE_MAX {
-                    let more = if cut {
-                        th.tr("Cut at the tallest FTLL renders. Open it in the browser to see the rest.")
-                    } else {
-                        th.tr("Expand to see all of it.")
-                    };
-                    body = col().w_full().child(body).child(
-                        row()
-                            .w_full()
-                            .px(space::X4)
-                            .h(size::ROW + space::X1)
-                            .center_y()
-                            .border_sides(glass::TOP, th.line)
-                            .child(text::line(th, more, text::UI).color(th.ink3)),
-                    );
-                }
-                body
-            } else if let Some(why) = s.visuals.failed(th, &key) {
-                failed(s, th, id, &why, source)
-            } else {
-                placeholder(th, source, th.tr("Rendering"))
-            }
-        }
-    }
-}
-
-/// The renderer's scale (device pixels per point), as the commander reports it.
-fn ftll_visual_scale() -> f32 {
-    2.0
 }
 
 /// What a visual card's memo must change with: its render's state and the card's width.
 pub fn memo_key(s: &State, item: &TurnItem, dark: bool) -> Option<(u8, u32, u32)> {
     let source = source(&item.body)?;
-    let width = if s.visuals.width > 0.0 {
-        s.visuals.width
-    } else {
-        size::MEASURE
-    };
+    let width = s.visuals.inline_width();
     let state = match source {
         Source::Html { .. } => s
             .visuals
@@ -844,100 +924,155 @@ pub fn memo_key(s: &State, item: &TurnItem, dark: bool) -> Option<(u8, u32, u32)
     Some((state, VisualUi::bucket(width), width.round() as u32))
 }
 
-/// The expanded visual over the transcript, on the scrim; a press outside closes it.
-pub fn expanded(s: &State, th: &Theme) -> Option<El> {
-    let id = s.visuals.expanded.as_ref()?;
-    let source = s.visual_source(id)?;
-    // As wide as the column allows, up to `EXPANDED`; laid out at the width the card got.
-    let width = if s.visuals.expanded_width > 0.0 {
-        s.visuals.expanded_width.min(EXPANDED as f32)
-    } else {
-        EXPANDED as f32
-    };
-    let content = match &source {
+pub fn expanded(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    let panel =
+        viewer(s, th, window).map(|panel| crate::widgets::below_picker(th, panel.motion(motion::GLIDE)));
+    crate::widgets::modal_layer(th, "visual-zoom", panel)
+}
+
+fn viewer(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
+    let (id, source) = s.visuals.expanded.as_ref()?;
+    let p = palette(th);
+    let width = (window.0 - 48.).clamp(240., 1110.);
+    let inner = width - 56.;
+    let max_height = (window.1 - 216.).max(100.);
+    let mut key = s.visual_key(id, VisualUi::bucket(inner), th.dark);
+    let (content, height) = match source.as_ref() {
         Source::Chart { spec, .. } => {
             let spec = ftll_chart::Spec::checked(spec).ok()?;
-            let plot = ftll_chart::layout(&spec, width - 2.0 * space::X5);
-            col()
-                .padding(space::X5)
-                .child(chart::view(th, &format!("{id}-expanded"), &plot))
+            let plot = ftll_chart::layout(&spec, inner);
+            (chart::view(th, &format!("{id}-expanded"), &plot), plot.height)
         }
         Source::Html { .. } => {
-            let key = s.visual_key(id, EXPANDED, th.dark);
-            s.visuals.want(&key, &source);
-            // The card's render stands in until the wide one lands.
-            let small = s.visual_key(
-                id,
-                VisualUi::bucket(s.visuals.width.max(size::MEASURE_MIN)),
-                th.dark,
-            );
-            match s.visuals.shown(&key).or_else(|| s.visuals.shown(&small)) {
-                Some((image, w, h, _)) => {
-                    let scale = width / (w as f32 / ftll_visual_scale());
-                    el().w(width)
-                        .h(h as f32 / ftll_visual_scale() * scale)
-                        .pixels_fit(image.pixels(), SurfaceFit::Fit) // design: a rendered visual, not texture
-                }
-                None => placeholder(th, &source, th.tr("Rendering")),
+            let small = s.visual_key(id, VisualUi::bucket(s.visuals.inline_width()), th.dark);
+            if s.outbox.is_some() {
+                s.visuals.want(&key, source);
+            } else if s.visuals.shown(&key).is_none() {
+                key = small.clone();
+            }
+            if let Some((image, w, h, cut)) = s.visuals.shown(&key).or_else(|| s.visuals.shown(&small)) {
+                let height = h as f32 * inner / w as f32;
+                let picture = el()
+                    .key("visual-wide-picture")
+                    .w(inner)
+                    .h(height)
+                    .pixels_fit(image.pixels(), SurfaceFit::Fit); // design: a rendered visual
+                let warning = cut.then(|| {
+                    let message =
+                        th.tr("Cut at the tallest FTLL renders. Open it in the browser to see the rest.");
+                    text::para(th, message, text::UI).color(p.muted_foreground)
+                });
+                (
+                    col().w_full().child(picture).children(warning),
+                    if cut { max_height } else { height },
+                )
+            } else if let Some(why) = s.visuals.failed(th, &key) {
+                (text::para(th, why, brand::BODY).color(p.destructive), max_height)
+            } else {
+                (placeholder(th, source, th.tr("Rendering")), max_height)
             }
         }
     };
+    let show = s.visuals.show_source;
     let title = source.title().trim().to_owned();
-    let card = glass::card(
-        th,
-        col()
-            .key("visual-expanded")
-            .role("dialog")
-            .label(title.clone())
-            .w_full()
-            .max_w(EXPANDED as f32)
-            .clip_rounded(radius::CARD)
-            .on_layout(|s: &mut State, rect: [f32; 4]| {
-                if (rect[2] - s.visuals.expanded_width).abs() >= 1.0 {
-                    s.visuals.expanded_width = rect[2];
-                }
-            })
-            .on_press(|_: &mut State| {})
-            .child(
-                row()
-                    .w_full()
-                    .h(size::BAR - space::X2)
-                    .pl(space::X4)
-                    .pr(space::X2)
-                    .center_y()
-                    .border_sides(glass::BOTTOM, th.line)
-                    .child(
-                        text::clipped(th, title, text::UI_STRONG)
-                            .color(th.ink)
-                            .grow(1.0)
-                            .shrink(),
-                    )
-                    .child(
-                        action(th, "visual-close".into(), &icon::X, th.tr("Close"))
-                            .on_press(|s: &mut State| s.expand_visual(None)),
-                    ),
-            )
-            .child(
-                col()
-                    .key("visual-expanded-body")
-                    .w_full()
-                    .max_h(EXPANDED_MAX)
-                    .scroll(rune::ScrollSpec::default())
-                    .child(content),
-            ),
-    );
+    // A wide image plus its source can cover most of a small display.
+    let body = if show || s.visuals.copy_error.is_some() {
+        max_height
+    } else {
+        height.min(max_height)
+    };
+    let chrome =
+        2. * (28. + 21. + 1.) + th.text(text::IMAGE_TITLE).line_height.max(size::ICON_BUTTON) + size::CONTROL;
+    let solid = width * (body + chrome) >= ftll_design::audit::render::MAX_BLUR_SPAN * window.0 * window.1;
+    let close = |s: &mut State| s.expand_visual(None);
     Some(
-        col()
-            .key("visual-zoom")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .center()
-            .px(space::X8)
-            .fill(th.scrim)
-            .on_press(|s: &mut State| s.expand_visual(None))
-            .child(card),
+        glass::dialog(
+            &th.solid(solid),
+            col()
+                .key("visual-expanded")
+                .role("dialog")
+                .label(title.clone())
+                .w(width)
+                .padding(28.)
+                .gap(21.)
+                .modal(true, close),
+        )
+        .child(
+            row()
+                .key("visual-heading")
+                .w_full()
+                .center_y()
+                .gap(12.)
+                .child(
+                    text::clipped(th, title, text::IMAGE_TITLE)
+                        .color(p.foreground)
+                        .grow(1.)
+                        .shrink(),
+                )
+                .child(
+                    parts::icon_button(th, &icon::X, th.tr("Close"))
+                        .key("visual-close")
+                        .on_press(close),
+                ),
+        )
+        .child(
+            col()
+                .key("visual-expanded-body")
+                .w_full()
+                .gap(21.)
+                .max_h(max_height)
+                .scroll(rune::ScrollSpec { stick_bottom: false })
+                .children(show.then(|| code(th, "visual-wide-code".into(), source)))
+                .child(content),
+        )
+        .child(viewer_actions(s, th, key, source.clone()))
+        .children(
+            s.visuals
+                .copy_error
+                .as_ref()
+                .map(|why| text::para(th, why, text::UI).color(p.destructive)),
+        ),
     )
+}
+
+fn viewer_actions(s: &State, th: &Theme, key: Key, source: Arc<Source>) -> El {
+    let show = s.visuals.show_source;
+    let raw = show.then(|| source_text(&source));
+    row()
+        .key("visual-viewer-actions")
+        .w_full()
+        .gap(10.)
+        .center_y()
+        .child(
+            source_button(th, "visual-wide-source", show)
+                .on_press(|s: &mut State| s.visuals.show_source = !s.visuals.show_source),
+        )
+        .children(raw.map(|raw| {
+            crate::theme::button(
+                th,
+                "visual-wide-copy",
+                th.tr("Copy source"),
+                parts::Tone::Secondary,
+            )
+            .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(raw.clone()))
+        }))
+        .child(el().grow(1.))
+        .child(
+            crate::theme::button(
+                th,
+                "visual-copy-image",
+                th.tr("Copy image"),
+                parts::Tone::Secondary,
+            )
+            .disabled(
+                s.visuals.copying.is_some() || (s.outbox.is_none() && !s.visuals.renders.contains_key(&key)),
+            )
+            .on_press(move |s: &mut State| {
+                s.visuals.copy_error = None;
+                s.visuals.copying = Some(key.clone());
+                s.visuals.want(&key, &source);
+            }),
+        )
 }
 
 /// A note under the transcript when a save or an open failed.

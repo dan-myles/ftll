@@ -271,6 +271,10 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Archiva el proyecto para ocultarlo de la barra lateral. Se conservan sus hilos."
         }
         "Show source" => "Mostrar código fuente",
+        "Preview unavailable" => "Vista previa no disponible",
+        "View source" => "Ver código fuente",
+        "Copy image" => "Copiar imagen",
+        "Couldn't copy the image." => "No se pudo copiar la imagen.",
         "Hide source" => "Ocultar código fuente",
         "Ask the orchestrator to turn your goal into tasks." => {
             "Pide al orquestador que divida tu objetivo en tareas."

@@ -1514,6 +1514,12 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         }
     };
     vec![
+        ("visual-diagram", "expand visual", |s, _| {
+            s.expand_visual(s.visuals.expanded.is_none().then(|| "v1".into()));
+        }),
+        ("visual-failed", "view source", |s, _| {
+            s.toggle("visual-source-v1")
+        }),
         ("state-accounts-failed", "retry", |s, _| {
             let accounts = &mut s.settings.accounts;
             accounts.loading = accounts.loading.is_none().then(|| "account-list".into());

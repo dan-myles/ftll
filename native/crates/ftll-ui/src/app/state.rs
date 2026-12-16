@@ -499,6 +499,7 @@ impl State {
         if !self.sidebar.tabs.contains(&thread) {
             self.sidebar.tabs.push(thread.clone());
         }
+        self.expand_visual(None);
         self.selected = Some(thread);
         self.composer.reset();
         // Dogfood follow-ups (F3): an opened thread's composer takes the keys, as T3's does,

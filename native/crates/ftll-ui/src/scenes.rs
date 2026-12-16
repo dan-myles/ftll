@@ -353,6 +353,7 @@ pub const SCENES: &[Scene] = &[
     ("motion-images", crate::thread::images::inspect),
     ("motion-image-retry", crate::thread::images::recover),
     // Agents' visuals (V1)
+    ("visual-totals", crate::visual::scenes::totals),
     ("visual-chart", crate::visual::scenes::chart),
     ("visual-html", crate::visual::scenes::html),
     ("visual-diagram", crate::visual::scenes::diagram),

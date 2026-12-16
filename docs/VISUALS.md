@@ -158,10 +158,13 @@ its own. An SVG with no `fill` takes the text colour, so unfilled text stays rea
 
 ## In the transcript
 
-A visual is a card: its title and four actions, then the visual at the card's width. The
-card carries the title, so the guide tells agents not to repeat it as a heading.
+A chart shows its title above the plot. For two complete series of stacked counts, the
+app shows each series total and their sum below the bars. Hover a bar to read both values.
+Tables offer **Open in browser** below the preview. Diagrams show the title and **View source**.
 
-- **Expand** opens it full size over the transcript (HTML re-rendered at 960 pt; escape closes).
+- **Expand** opens a sheet over the window. The inline image stays visible while the
+  construct renders at the new width. Press Escape to close the sheet.
+- **Copy image** puts the expanded PNG on the clipboard.
 - **Copy source** copies the HTML or the chart's spec.
 - **Save as PNG** saves the render in the theme on screen, through the system's save panel
   (Rune's file handle; the app itself reads and writes no files).
@@ -171,10 +174,14 @@ card carries the title, so the guide tells agents not to repeat it as a heading.
   served beside it.
 
 While it renders the card holds a quiet placeholder of the height the agent hinted. A failed
-render explains why. Show source opens a selectable preview. Copy source keeps the full text.
+render explains why. View source opens a selectable preview. Copy source keeps the full text.
 A theme flip or a resize (in 40 pt steps) asks for a new
 render; results are bound to the item, theme and width they were asked for. Visuals never fold
 into a finished turn's "Worked for" log: they stay, like the run's last reply.
+
+Run `scripts/e2e/macos.sh up::artifacts::review_thread_visuals` to post a chart, a table,
+a diagram and a failed visual in disposable threads and inspect them in the desktop app.
+Set `FTLL_BRIEF_MOTION=1` to run with the system motion preference.
 
 ## Cost
 

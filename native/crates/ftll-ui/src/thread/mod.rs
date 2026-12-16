@@ -151,8 +151,6 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         };
     }
     thread
-        // Agents' visuals (V1)
-        .children(crate::visual::expanded(s, th))
 }
 
 /// The open thread's title row: the title (unless the open tab already names it), its project,
@@ -984,7 +982,7 @@ fn byline<'a>(s: &'a State, view: &'a ftll_client::ThreadView, i: usize) -> Opti
                     | TurnItemBody::Subagent { .. }
                     | TurnItemBody::TodoList { .. }
                     | TurnItemBody::FileChange { .. }
-            ) =>
+            ) || crate::visual::is_visual(&view.items[index].body) =>
         {
             view.items[index].started_at
         }
