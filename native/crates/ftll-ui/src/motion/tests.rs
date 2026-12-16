@@ -941,6 +941,7 @@ fn the_beats_spring_without_snapping() {
             }
             assert!(run.rt.find("memory-sheet-glass").is_none());
             assert!(run.rt.find("memory-habit-2").is_some());
+            assert!(run.rt.state.notice.is_none());
         }
         if name == "motion-drive-history" {
             for key in ["/drive-revision-2", "/drive-revision-text", "/drive-files"] {
@@ -1103,10 +1104,11 @@ fn the_beats_spring_without_snapping() {
                     "workspace-question/",
                     "hub-event-",
                     "workspace-outbox/",
+                    "hub-tabs/",
                 ],
-                "motion-swarm-filters" => &["swarms-list/", "named-swarm-glass/"],
+                "motion-swarm-filters" => &["swarms-list/", "named-swarm-glass/", "swarm-actions-"],
                 "motion-batch-options" => &["batch-start-form/"],
-                "motion-batch-review" => &["batch-item-", "batch-overview/"],
+                "motion-batch-review" => &["batch-item-", "batch-overview/", "batch-view-head/"],
                 "motion-swarms" => &["swarms-list/", "swarms-working.", "named-swarm-glass/"],
                 "motion-frame" => &["chief-summary.", "tab-row/"],
                 "motion-home" => &["home-request-", "home-headline/", "home-detail-"],
@@ -1167,6 +1169,7 @@ fn the_beats_spring_without_snapping() {
                 "motion-backup" => &["backup-control."],
                 "motion-pulls" => &["pulls-actions", "pulls-said", "pulls-rows/"],
                 name if name.starts_with("motion-batch") => &[
+                    "batch-view-head/",
                     "batch-landed-",
                     "batch-foot.",
                     "batch-count.",

@@ -66,7 +66,9 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
                         .child(head(s, th))
                         .child(motion::screen(body))
                         .children(has_repo(s).then(|| {
-                            row()
+                            // A different filter can put several rows where these actions were.
+                            // Let the actions change places with the results, never through them.
+                            motion::page(th, row().key(format!("swarm-actions-{:?}", s.swarms.filter)))
                                 .center_y()
                                 .gap(space::X3)
                                 .flex_wrap()

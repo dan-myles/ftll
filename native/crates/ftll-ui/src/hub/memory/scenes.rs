@@ -158,6 +158,9 @@ fn conflict(s: &mut State) {
 pub fn compare(s: &mut State) {
     use crate::motion::{Feed, Step};
     rules(s);
+    // Picking Habits asks for a fresh listing. Keep the existing one
+    // visible while the request is in flight.
+    s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
     let toggle = || {
         Step::Act(|s| {
             if let Some(edit) = &mut s.hub.memory.editing {

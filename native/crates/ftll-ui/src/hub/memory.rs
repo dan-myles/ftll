@@ -703,8 +703,9 @@ pub fn tabs(s: &State, th: &Theme, width: f32) -> El {
             })
             .child(strip),
     );
-    row()
-        .key("hub-tabs-head")
+    // Opening chat replaces the wide strip with one beside the overview.
+    // Clear the old labels before either column can draw underneath.
+    motion::cut(row().key("hub-tabs-head"))
         .w_full()
         .h(if compact { size::BAR } else { 54. })
         .px(if compact { space::X2 } else { 24. })
@@ -895,7 +896,7 @@ pub(super) fn reader_head(th: &Theme, name: &str, meta: String, action: Option<E
                         .color(th.ink3),
                 ),
         )
-        .children(action.map(motion::cut))
+        .children(action.map(motion::screen))
 }
 
 pub(super) fn quiet(th: &Theme, key: &str, words: &str) -> El {

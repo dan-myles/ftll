@@ -538,7 +538,8 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
         let id = batch.id.clone();
         let confirm = s.hub.batches.confirm_cancel;
         head = head.child(
-            theme::button(
+            // The title can use this space as soon as the batch settles.
+            motion::cut(theme::button(
                 th,
                 "batch-cancel",
                 if confirm {
@@ -547,7 +548,7 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
                     th.tr("Cancel…")
                 },
                 if confirm { Tone::Primary } else { Tone::Quiet },
-            )
+            ))
             .on_press(move |s: &mut State| s.cancel_batch(id.clone())),
         );
     }
