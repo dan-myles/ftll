@@ -9,7 +9,9 @@
 //! Each machine's roles and labels come with the fleet (`FleetMachine::host`); a switch on a
 //! tile is a `settings.set` for that machine, shown once the commander's fleet says so.
 
+// The fleet map (V2)
 pub mod keyboard;
+pub mod map;
 pub mod mirror;
 pub mod scenes;
 pub mod view;
@@ -34,17 +36,20 @@ pub const LOG_LINES: usize = 400;
 /// The Machines screen's tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Tab {
+    // The fleet map (V2): the first tab, and the one the screen opens on.
     #[default]
+    Map,
     Machines,
     Builds,
     Devices,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Machines, Tab::Builds, Tab::Devices];
+    pub const ALL: [Tab; 4] = [Tab::Map, Tab::Machines, Tab::Builds, Tab::Devices];
 
     pub fn name(self) -> &'static str {
         match self {
+            Tab::Map => "Map",
             Tab::Machines => "Machines",
             Tab::Builds => "Builds",
             Tab::Devices => "Devices",
@@ -57,6 +62,8 @@ impl Tab {
 pub struct Fleet {
     pub activity: Activity,
     pub tab: Tab,
+    // The fleet map (V2)
+    pub map: map::Map,
     /// The picture each lease's mirror shows, by lease id.
     pub pictures: HashMap<String, mirror::Picture>,
     /// The last lines of each running build's log, by build id.
@@ -172,6 +179,11 @@ pub fn any_role(s: &State) -> bool {
 
 impl State {
     pub fn fleet_tab(&mut self, tab: Tab) {
+        // The fleet map (V2): it opens fitted, on the whole fleet.
+        if tab == Tab::Map && self.fleet.tab != Tab::Map {
+            self.fleet.map.zoom = 1.0;
+            self.fleet.map.pan = [0.0, 0.0];
+        }
         self.fleet.tab = tab;
         self.fleet.focus = None;
     }

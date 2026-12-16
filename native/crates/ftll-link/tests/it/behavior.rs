@@ -406,8 +406,15 @@ async fn a_notification_retries_the_same_bytes_once_the_queue_has_room() {
             .unwrap();
         assert_eq!(raw.recv().await, Some(Frame::Notify(vec![1, 2, 3])));
         assert_eq!(raw.recv().await, Some(Frame::Notify(vec![0, 42, 255])));
+        let before = link.traffic();
+        assert_eq!(before.out_messages[0], 2, "only queued messages count");
+        link.notify_traffic(ftll_link::Payload::new(vec![4]), Duration::from_millis(20))
+            .await
+            .unwrap();
+        assert_eq!(raw.recv().await, Some(Frame::Notify(vec![4])));
         raw.send(&Frame::Ping(1)).await;
         assert_eq!(raw.recv().await, Some(Frame::Pong(1)));
+        assert_eq!(link.traffic(), before, "a quiet map cannot feed itself");
     })
     .await
     .unwrap();

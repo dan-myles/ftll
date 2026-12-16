@@ -25,7 +25,7 @@ use super::{Commander, Relays, lock};
 use crate::core::{Core, ShellStart, ThreadStart};
 
 /// How long a subscription waits before trying again when the link's queue is full.
-const BACKED_UP: Duration = Duration::from_millis(20);
+pub(crate) const BACKED_UP: Duration = Duration::from_millis(20);
 
 /// What a subscription follows.
 #[derive(Debug, Clone)]

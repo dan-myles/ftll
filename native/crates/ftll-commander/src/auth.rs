@@ -522,6 +522,21 @@ impl Trust {
             .collect()
     }
 
+    // The fleet map (V2)
+    /// Each paired app's live links, by its device.
+    pub(crate) fn client_links(&self) -> Vec<(DeviceId, u64, Link)> {
+        lock(&self.state)
+            .links
+            .iter()
+            .flat_map(|(device, links)| {
+                links
+                    .iter()
+                    .map(move |(&id, link)| (device.clone(), id, link.clone()))
+            })
+            .filter(|(_, _, link)| link.remote().role == Role::Client && !link.is_closed())
+            .collect()
+    }
+
     fn live(state: &State, device: &DeviceId) -> u32 {
         state
             .links

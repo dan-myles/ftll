@@ -4,7 +4,7 @@ use std::fmt;
 
 use rune::{Color, ElementInfo, ResolvedTextStyle, TextStyle};
 
-use crate::theme::dither::{TRACE, TRACE_HOLE, TRACE_ONBOARDING};
+use crate::theme::dither::{MAP_STAGE, TRACE, TRACE_HOLE, TRACE_MAP, TRACE_ONBOARDING};
 use crate::theme::glass::{self, Surface};
 use crate::theme::text::{LABEL, LABEL_TRACE, UI};
 use crate::theme::{Theme, blur, icon, over, radius, size, text};
@@ -17,8 +17,7 @@ pub const MAX_TRANSIENT_BLURS: usize = 1;
 pub const MAX_LOOPS: usize = 0;
 /// No blurred surface spans this share of the window or more.
 pub const MAX_BLUR_SPAN: f32 = 0.5;
-/// In-app dither slots together cover less than this share of the window. Only onboarding has a
-/// full-width field.
+/// Decorative slots share this budget. The map field has its own bounds below the tabs.
 pub const MAX_DITHER_SHARE: f32 = 0.10;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,7 +61,7 @@ fn near(a: f32, b: f32) -> bool {
 fn slot(e: &ElementInfo) -> Option<bool> {
     match e.trace_name {
         Some(TRACE) => Some(true),
-        Some(TRACE_ONBOARDING) => Some(false),
+        Some(TRACE_ONBOARDING | TRACE_MAP) => Some(false),
         _ => None,
     }
 }
@@ -334,6 +333,17 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
         .count();
     if loops > MAX_LOOPS {
         tally(format!("{loops} elements loop, more than {MAX_LOOPS}"));
+    }
+    // A single static field can fill the map. It still has to shield every label above it.
+    let mut fields = slots.iter().filter(|(_, s)| s.trace_name == Some(TRACE_MAP));
+    if let Some((_, field)) = fields.next() {
+        let stage = field.parent.and_then(|i| elements.get(i));
+        if !stage.is_some_and(|s| s.key.as_deref() == Some(MAP_STAGE) && inside(field.visible, s.visible)) {
+            tally("the fleet field must stay within the map".into());
+        }
+        if fields.next().is_some() {
+            tally("more than one fleet field".into());
+        }
     }
     let dither: f32 = slots
         .iter()

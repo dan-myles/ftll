@@ -144,6 +144,23 @@ fn every_scene_renders_with_tokens_only_and_holds_its_layout() {
 }
 
 #[test]
+fn the_map_field_must_stay_inside_its_stage() {
+    let rt = open("machines-map", true);
+    let mut elements = rt.elements();
+    let field = elements
+        .iter_mut()
+        .find(|e| e.trace_name == Some(ftll_design::theme::dither::TRACE_MAP))
+        .unwrap();
+    // A field escaping above its viewport would spill into the tab strip.
+    field.visible[1] -= 8.0;
+    assert!(
+        render::lint(&Theme::new(true), &elements, WINDOW, false)
+            .iter()
+            .any(|p| p.what == "the fleet field must stay within the map")
+    );
+}
+
+#[test]
 fn amber_shows_only_where_something_waits() {
     for dark in [true, false] {
         let th = Theme::new(dark);
@@ -191,6 +208,25 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
             continue;
         }
         let mut rt = open(scene, true);
+        // Exercise the live canvas first. Stop traffic before measuring the same scene at rest.
+        if matches!(
+            *scene,
+            "machines-map" | "machines-map-link" | "machines-map-node" | "machines-map-one"
+        ) {
+            let before = fingerprint(&rt, false);
+            rt.frame(1.0 / 30.0);
+            assert_ne!(before, fingerprint(&rt, false), "{scene}: traffic should move");
+            rt.update(|s: &mut State, _| {
+                for link in &mut s.store.flows.as_mut().expect("map sample").links {
+                    link.rates.clear();
+                }
+            });
+            rt.frame(0.0);
+            rt.settle_all();
+            for _ in 0..15 {
+                rt.frame(0.1);
+            }
+        }
         let loops = rt.elements().iter().filter(|e| e.loop_phase.is_some()).count();
         if loops > 0 {
             wrong.push(format!("{scene}: {loops} elements loop"));

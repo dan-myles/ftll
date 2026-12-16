@@ -120,6 +120,12 @@ pub trait Outbox: Send + Sync {
     fn watch_board(&self, view: Option<ftll_protocol::hub::board::BoardView>) {
         let _ = view;
     }
+    // The fleet map (V2)
+    /// Follows the commander's link traffic while `on`. Samples arrive as [`Update::Stream`]s on
+    /// [`Topic::Flows`]; a link that drops starts it again on the next.
+    fn watch_flows(&self, on: bool) {
+        let _ = on;
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -176,6 +182,8 @@ enum Op {
     StopGrep(RequestId),
     // Board
     Board(Option<ftll_protocol::hub::board::BoardView>),
+    // The fleet map (V2)
+    Flows(bool),
     // Build hosts and device mirrors (F1)
     Screen(
         String,
@@ -283,6 +291,11 @@ impl Outbox for Client {
     // Board
     fn watch_board(&self, view: Option<ftll_protocol::hub::board::BoardView>) {
         let _ = self.ops.send(Op::Board(view));
+    }
+
+    // The fleet map (V2)
+    fn watch_flows(&self, on: bool) {
+        let _ = self.ops.send(Op::Flows(on));
     }
 
     fn send(&self, command: Command) -> RequestId {
@@ -506,6 +519,9 @@ struct State {
     // Board
     /// The Board page followed, started again on each link.
     board: Option<ftll_protocol::hub::board::BoardView>,
+    // The fleet map (V2)
+    /// Whether the map watches the commander's links, started again on each link.
+    flows: bool,
 }
 
 enum Blob {
@@ -530,6 +546,9 @@ struct Live {
     // Board
     /// The subscription following the Board page, on this link.
     board: Option<RequestId>,
+    // The fleet map (V2)
+    /// The subscription following the commander's links, on this link.
+    flows: Option<RequestId>,
     /// Whether this link's other side is a commander.
     commander: bool,
 }
@@ -638,6 +657,8 @@ impl Session for Connection {
             // Board: and the page the app watches.
             self.live.commander = true;
             self.subscribe(Topic::Board, None)?;
+            // The fleet map (V2): and its links' traffic, while the map is watched.
+            self.subscribe(Topic::Flows, None)?;
         }
         let watched: Vec<_> = self
             .state
@@ -835,6 +856,14 @@ impl Connection {
             }
             // Files panel: searches start with `start_grep`, never here.
             Topic::Grep(_) => return Ok(()),
+            // The fleet map (V2): only while the map is on screen.
+            Topic::Flows => {
+                if !self.state.flows {
+                    return Ok(());
+                }
+                self.live.flows = Some(id.clone());
+                Request::SubscribeFlows
+            }
             // Board: the page the app watches, if any.
             Topic::Board => match self.state.board.clone() {
                 Some(view) => {
@@ -993,6 +1022,34 @@ impl Connection {
                 };
                 if result.is_ok() && self.live.commander {
                     self.subscribe(Topic::Board, None)
+                } else {
+                    result
+                }
+            }
+            // The fleet map (V2): on starts the subscription, off ends it.
+            Op::Flows(on) => {
+                if on == self.state.flows {
+                    return;
+                }
+                self.state.flows = on;
+                let result = match self.live.flows.take() {
+                    Some(subscription) => {
+                        self.live.subscriptions.remove(&subscription);
+                        match self.link() {
+                            Some(link) => {
+                                let body = Request::Unsubscribe { subscription };
+                                link.start_request(request(new_request_id(), body), REQUEST_WAIT)
+                                    .map(|reply| {
+                                        tokio::spawn(reply.reply());
+                                    })
+                            }
+                            None => Ok(()),
+                        }
+                    }
+                    None => Ok(()),
+                };
+                if result.is_ok() && self.live.commander && on {
+                    self.subscribe(Topic::Flows, None)
                 } else {
                     result
                 }
@@ -1207,7 +1264,9 @@ impl Connection {
             | StreamItem::Hub(_)
             | StreamItem::Automations(_)
             | StreamItem::Queue(_)
-            | StreamItem::Board(_) => {
+            | StreamItem::Board(_)
+            // The fleet map (V2): nor are link samples.
+            | StreamItem::Flows(_) => {
                 emit(&self.sink, Update::Stream { topic, item });
                 return;
             }
@@ -1222,8 +1281,13 @@ impl Connection {
         };
         match &topic {
             Topic::Shell => self.state.shell = Some(seq),
-            Topic::Fleet | Topic::Hub | Topic::Grep(_) | Topic::Automations | Topic::Queue | Topic::Board => {
-            }
+            Topic::Fleet
+            | Topic::Hub
+            | Topic::Grep(_)
+            | Topic::Automations
+            | Topic::Queue
+            | Topic::Board
+            | Topic::Flows => {}
             Topic::Thread(thread) => {
                 if let Some(cursor) = self.state.watched.get_mut(thread) {
                     *cursor = Some(seq);
