@@ -1930,6 +1930,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Small" => "Pequeño",
         "Smallest" => "Más pequeños",
         "Snooze thread until…" => "Posponer hilo hasta…",
+        "I couldn’t read that time." => "No se reconoce esa hora.",
         "Snooze until" => "Posponer hasta",
         "Snooze until…" => "Posponer hasta…",
         "Snooze" => "Posponer",
