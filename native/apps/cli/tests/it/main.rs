@@ -39,6 +39,7 @@ mod e2e_sidebar;
 mod e2e_swarm;
 mod e2e_transcript;
 mod e2e_two_satellites;
+mod e2e_vault;
 // Agents' visuals (V1)
 mod e2e_visual;
 mod fleet;
