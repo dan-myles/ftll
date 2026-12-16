@@ -102,14 +102,10 @@ pub(super) fn approval(s: &State, th: &Theme, item: &TurnItem, key: String, diff
     };
     let p = palette(th);
     let thread = s.store.shell.thread(&item.thread);
-    let by = subagent
+    let requested_by = subagent
         .as_deref()
-        .or_else(|| thread.map(|t| t.backend.as_str()))
-        .filter(|name| !name.is_empty());
-    let who = by.map_or_else(
-        || localized!(th, "Permission requested", "Se solicita permiso"),
-        |name| localized!(th, "{name} needs permission", "{name} necesita permiso"),
-    );
+        .filter(|name| !name.is_empty())
+        .map(|name| localized!(th, "Requested by {name}", "Solicitud de {name}"));
     let place = thread.and_then(|t| t.workspace.as_ref().map(|w| w.path.as_str()));
     let target = if resources.is_empty() {
         action.clone()
@@ -119,18 +115,12 @@ pub(super) fn approval(s: &State, th: &Theme, item: &TurnItem, key: String, diff
     let mut body = col()
         .w_full()
         .gap(size::NEW_THREAD_GAP)
-        .child(
-            col().w_full().border_sides(glass::TOP, p.border).child(
-                col()
-                    .w_full()
-                    .gap(3.)
-                    .py(18.)
-                    .border_sides(glass::BOTTOM, p.border)
-                    .child(text::para(th, who, text::HOME_ROW).color(p.foreground))
-                    .children(reason.as_ref().map(|why| {
-                        text::para(th, why, brand::geist(14., 400., 21.)).color(p.muted_foreground)
-                    })),
-            ),
+        .children(requested_by.map(|by| text::para(th, by, text::HOME_ROW).color(p.foreground)))
+        .children(
+            reason
+                .as_ref()
+                .filter(|why| !why.is_empty())
+                .map(|why| text::para(th, why, brand::geist(14., 400., 21.)).color(p.muted_foreground)),
         )
         .child(
             col()

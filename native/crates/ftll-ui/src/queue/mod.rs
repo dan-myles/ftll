@@ -143,7 +143,12 @@ pub fn place(s: &State, e: &Entry) -> String {
 }
 
 /// What it asks, in a line.
-pub fn ask_line(language: crate::theme::Language, e: &Entry) -> String {
+pub fn ask_line(s: &State, e: &Entry) -> String {
+    if e.key.starts_with("alert:breaker:") && e.title == "Stopped" {
+        let swarm = asker(s, e);
+        return localized!(s, "{swarm} stopped", "Se detuvo {swarm}");
+    }
+    let language = s.language();
     if let Some(name) = &e.secret_name {
         return localized!(
             language,
@@ -244,7 +249,7 @@ impl State {
                 } else {
                     asker(self, &e)
                 },
-                body: ask_line(self.language(), &e),
+                body: ask_line(self, &e),
             })
             .chain(digest.map(|d| Note {
                 id: format!("{NOTE_PREFIX}digest"),

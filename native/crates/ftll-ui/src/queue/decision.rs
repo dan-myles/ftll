@@ -9,8 +9,17 @@ use crate::app::State;
 use crate::i18n::Translate;
 use crate::theme::{Status, Theme, glass, motion, parts, space, text};
 
-fn evidence(th: &Theme, entry: &Entry, index: usize, link: &Evidence) -> El {
-    let label = link.label().to_owned();
+fn evidence(s: &State, th: &Theme, entry: &Entry, index: usize, link: &Evidence) -> El {
+    let label = match link {
+        Evidence::Source { label } if label == "Source thread" => entry
+            .thread
+            .as_ref()
+            .and_then(|id| s.store.shell.thread(id))
+            .map(|thread| thread.title.clone())
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| th.tr("Open thread").to_owned()),
+        _ => link.label().to_owned(),
+    };
     let line = row()
         .key(format!("decision-link-{index}"))
         .role("link")
@@ -90,6 +99,23 @@ pub(super) fn summary(s: &State, th: &Theme, entry: &Entry) -> Option<El> {
     let card = entry.decision_card.as_ref()?;
     let brief = s.queue.open.as_deref() == Some(super::BRIEF);
     let inline = !brief && inline_choices(entry).is_some();
+    // A command already names the thread and has an Open thread button.
+    let linked_in_header = !brief
+        && entry.kind == ftll_protocol::queue::Kind::Approval
+        && !entry.swarm
+        && !super::from_chief(s, entry)
+        && entry
+            .thread
+            .as_ref()
+            .is_some_and(|id| s.store.shell.thread(id).is_some());
+    let mut links = card
+        .links
+        .iter()
+        .enumerate()
+        .filter(|(_, link)| {
+            !(linked_in_header && matches!(link, Evidence::Source { label } if label == "Source thread"))
+        })
+        .peekable();
     let mut body = col()
         .key("decision-summary")
         .w_full()
@@ -107,14 +133,13 @@ pub(super) fn summary(s: &State, th: &Theme, entry: &Entry) -> Option<El> {
             (brief || card.context != card.question)
                 .then(|| text::para(th, &card.context, brand::BODY).color(palette(th).muted_foreground)),
         )
-        .child(
-            row().w_full().wrap().gap(space::X3).children(
-                card.links
-                    .iter()
-                    .enumerate()
-                    .map(|(i, link)| evidence(th, entry, i, link)),
-            ),
-        );
+        .children(links.peek().is_some().then(|| {
+            row()
+                .w_full()
+                .wrap()
+                .gap(space::X3)
+                .children(links.map(|(i, link)| evidence(s, th, entry, i, link)))
+        }));
     body = body.children(super::candidate::view(s, th, entry));
     for (i, option) in card.options.iter().enumerate().filter(|_| !inline) {
         let mut choice = row()

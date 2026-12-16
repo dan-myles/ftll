@@ -179,7 +179,7 @@ fn entries() -> Vec<Entry> {
         let (context, why, changes) = match e.key.as_str() {
             "approval:t-proto:per_7" => (
                 "The tests run in the current worktree on studio.",
-                "This thread needs your permission to run commands.",
+                "This command falls outside the rules you set for this thread.",
                 [
                     "Run this command now.",
                     "Remember this rule for this thread.",

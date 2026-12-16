@@ -122,10 +122,7 @@ fn request(s: &State, th: &Theme, e: &Entry, until: Option<&str>) -> El {
                 .shrink()
                 .w(0.)
                 .gap(3.)
-                .child(
-                    text::clipped(th, super::ask_line(th.language, e), text::NEW_THREAD_TITLE)
-                        .color(p.foreground),
-                )
+                .child(text::clipped(th, super::ask_line(s, e), text::NEW_THREAD_TITLE).color(p.foreground))
                 .children(
                     (!source.is_empty())
                         .then(|| text::clipped(th, source, text::NEW_THREAD_META).color(p.muted_foreground)),

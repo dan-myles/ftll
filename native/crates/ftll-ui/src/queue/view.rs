@@ -47,12 +47,14 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
     );
     memo(key.clone(), version, || {
         let what = if e.urgent {
-            localized!(th, "Urgent · {}", "Urgente · {}", ask_line(th.language, e))
+            localized!(th, "Urgent · {}", "Urgente · {}", ask_line(s, e))
         } else {
-            ask_line(th.language, e)
+            ask_line(s, e)
         };
         let p = brand::palette(th);
-        let meta = if source.is_empty() || e.swarm {
+        let meta = if e.key.starts_with("alert:breaker:") && !e.detail.is_empty() {
+            &e.detail
+        } else if source.is_empty() || e.swarm {
             &title
         } else {
             &source
@@ -320,12 +322,13 @@ fn head(s: &State, th: &Theme, e: &Entry) -> El {
                 th.tr("Run this command?").into()
             }
         }
+        _ if e.key.starts_with("alert:breaker:") => ask_line(s, e),
         _ => e
             .decision_card
             .as_ref()
             .filter(|card| !card.question.trim().is_empty())
             .map(|card| card.question.clone())
-            .unwrap_or_else(|| ask_line(th.language, e)),
+            .unwrap_or_else(|| ask_line(s, e)),
     };
     overview::heading(th, title, source(s, e), action).key("queue-source")
 }

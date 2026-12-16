@@ -686,7 +686,7 @@ fn more(th: &Theme, count: usize) -> El {
 
 fn request(s: &State, th: &Theme, entry: &Entry) -> El {
     let asker = crate::queue::asker(s, entry);
-    let ask = crate::queue::ask_line(th.language, entry);
+    let ask = crate::queue::ask_line(s, entry);
     let place = crate::queue::place(s, entry);
     let detail = if place.is_empty() {
         ask

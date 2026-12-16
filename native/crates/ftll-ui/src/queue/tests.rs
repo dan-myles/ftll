@@ -125,6 +125,8 @@ fn a_swarm_question_answered_by_its_recommended_option_gives_way_to_the_next() {
     // The commander clears it on every device: the next decision opens, urgent first.
     queue_now(&mut rt, |q| q.entries.retain(|e| e.key != "notice:n:merge"));
     assert_eq!(rt.state.queue.open.as_deref(), Some("alert:breaker:p-ftll:1"));
+    let stopped = super::entry(&rt.state, "alert:breaker:p-ftll:1").unwrap();
+    assert_eq!(super::ask_line(&rt.state, stopped), "ftll swarm stopped");
     assert!(
         rt.find("queue-notice:n:merge").is_none(),
         "its row left the Inbox"
