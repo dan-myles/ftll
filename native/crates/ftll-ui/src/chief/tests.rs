@@ -1,0 +1,156 @@
+use ftll_client::Outbox;
+use ftll_protocol::{Command, Delivery, RequestId, ThreadId};
+use rune::{Env, Runtime};
+use std::sync::{Arc, Mutex};
+
+use super::scenes;
+use crate::app::{self, State};
+use crate::view;
+
+#[derive(Default)]
+struct Recorder(Mutex<Vec<Command>>);
+
+impl Outbox for Recorder {
+    fn send(&self, command: Command) -> RequestId {
+        let mut sent = self.0.lock().unwrap();
+        sent.push(command);
+        RequestId(format!("r{}", sent.len()))
+    }
+
+    fn resend(&self, _: RequestId, _: Command, _: Delivery) {}
+
+    fn watch(&self, _: ThreadId) {}
+
+    fn unwatch(&self, _: ThreadId) {}
+}
+
+fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
+    let recorder = Arc::new(Recorder::default());
+    let mut state = State::default();
+    scene(&mut state);
+    state.outbox = Some(recorder.clone());
+    let mut rt = Runtime::new(
+        state,
+        view,
+        (1440.0, 900.0),
+        Env {
+            system_dark: true,
+            scale: 2.0,
+        },
+    );
+    rt.on_key = Some(app::on_key);
+    rt.poll = Some(app::poll);
+    rt.frame(0.0);
+    (rt, recorder)
+}
+
+fn press(rt: &mut Runtime<State>, key: &str) {
+    assert!(rt.find(key).is_some(), "{key} is on screen");
+    rt.click(key);
+    rt.frame(1.0 / 60.0);
+}
+
+use ftll_client::{Topic, Update};
+use ftll_protocol::{ErrorCode, Reply, RpcError, StreamItem, captain, chief as wire};
+use rune::{Key, KeyEvent, Mods};
+
+#[test]
+fn shortcut_waits_for_placement_and_a_late_reply_cannot_steal_focus() {
+    let (mut rt, sent) = runtime(crate::scenes::projects);
+    rt.key(KeyEvent {
+        key: Key::Command('0'),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    });
+    rt.frame(1. / 60.);
+    assert!(matches!(
+        sent.0.lock().unwrap().last(),
+        Some(Command::Chief(wire::Command::Open))
+    ));
+    let mut placed = State::default();
+    scenes::today(&mut placed);
+    rt.update(|s: &mut State, _| {
+        s.select("t-copy".into());
+        s.apply(Update::Replied {
+            request: s.chief.control.clone().unwrap(),
+            reply: Reply::Chief(wire::Reply::Chief(Box::new(
+                placed.chief.snapshot.clone().unwrap(),
+            ))),
+        });
+        s.apply(Update::Stream {
+            topic: Topic::Hub,
+            item: StreamItem::Hub(Box::new(placed.store.hubs.clone())),
+        });
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.selected, Some("t-copy".into()));
+    press(&mut rt, "chief-open");
+    assert_eq!(rt.state.selected, Some("chief-chat".into()));
+    assert!(rt.find("chief-inspector").is_some());
+    press(&mut rt, "chief-pause");
+    press(&mut rt, "chief-keep");
+    assert!(matches!(
+        sent.0.lock().unwrap().last(),
+        Some(Command::Chief(wire::Command::Pause { stop_work: false }))
+    ));
+}
+
+#[test]
+fn edits_keep_their_base_revision_and_survive_a_conflict() {
+    let (mut rt, sent) = runtime(scenes::memory);
+    press(&mut rt, "chief-edit-0");
+    rt.update(|s: &mut State, _| {
+        s.chief.edit.as_mut().unwrap().draft = rune::TextEdit::new("Keep this edit.")
+    });
+    rt.frame(1. / 60.);
+    press(&mut rt, "chief-save");
+    assert!(
+        matches!(sent.0.lock().unwrap().last(), Some(Command::Captain(captain::Command::DriveWrite {
+        path, expected_revision: 2, text, ..
+    })) if path == wire::PROFILE && text == "Keep this edit.")
+    );
+    let request = rt.state.chief.edit.as_ref().unwrap().saving.clone().unwrap();
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Failed {
+            request: request.clone(),
+            command: None,
+            error: RpcError::new(ErrorCode::Conflict, "changed"),
+        })
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(
+        rt.state.chief.edit.as_ref().unwrap().draft.text,
+        "Keep this edit."
+    );
+    press(&mut rt, "chief-discard");
+    press(&mut rt, "chief-tab-2");
+    assert!(matches!(
+        sent.0.lock().unwrap().last(),
+        Some(Command::Chief(wire::Command::Activity))
+    ));
+}
+
+#[test]
+fn asking_from_swarms_waits_for_the_thread_and_leaves_an_unsent_draft() {
+    let (mut rt, _) = runtime(crate::swarms::scenes::empty);
+    press(&mut rt, "swarms-ask-commander");
+    let mut placed = State::default();
+    scenes::today(&mut placed);
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Hub,
+            item: StreamItem::Hub(Box::new(placed.store.hubs.clone())),
+        });
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.composer.draft.text, "Start a swarm for …");
+    rt.update(|s: &mut State, _| {
+        s.composer.set_draft("I’m still writing");
+        s.open_swarms();
+    });
+    rt.frame(1. / 60.);
+    press(&mut rt, "swarms-ask-commander");
+    assert_eq!(rt.state.composer.draft.text, "I’m still writing");
+}

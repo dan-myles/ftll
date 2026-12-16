@@ -38,6 +38,7 @@ pub mod app;
 // Baku (B1)
 pub mod three_d;
 // Swarms on the rail (B1)
+pub mod chief;
 pub mod swarms;
 // N2: read aloud and dictation, through the host.
 pub mod speech;

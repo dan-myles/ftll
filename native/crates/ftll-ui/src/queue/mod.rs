@@ -66,8 +66,19 @@ pub fn entry<'a>(s: &'a State, key: &str) -> Option<&'a Entry> {
     s.store.queue.as_ref()?.entries.iter().find(|e| e.key == key)
 }
 
+/// Both approval requests and Outbox notices can come from Commander.
+pub(crate) fn from_chief(s: &State, e: &Entry) -> bool {
+    e.key.starts_with("chief:")
+        || (e.swarm
+            && e.project.is_some()
+            && e.project.as_ref() == s.store.hubs.chief.as_ref().and_then(|p| p.project.as_ref()))
+}
+
 /// Who asks: the swarm, the thread, or FTLL itself.
 pub fn asker(s: &State, e: &Entry) -> String {
+    if from_chief(s, e) {
+        return "Commander".into();
+    }
     if e.swarm {
         return crate::hub::outbox::swarm_name(s, e.project.as_ref());
     }
@@ -360,6 +371,7 @@ impl State {
         }
         self.queue.presence = Some(now);
         self.send(Command::Queue(queue::Command::Seen));
+        self.chief_presence();
     }
 
     /// A reply or failure for one of this module's commands.

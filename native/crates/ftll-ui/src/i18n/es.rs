@@ -2,6 +2,34 @@
 
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
+        // Commander (C1)
+        "Open Commander" => "Abrir Commander",
+        "Ask Commander to start one" => "Pedirle a Commander que inicie uno",
+        "Overview" => "Resumen",
+        "Pause Commander" => "Pausar Commander",
+        "Commander won’t start new work until you resume. What should happen to its running threads?" => {
+            "Commander no iniciará más trabajo hasta que lo reanudes. ¿Qué quieres hacer con los hilos en curso?"
+        }
+        "Keep them running" => "Dejarlos en marcha",
+        "Stop running work" => "Detener el trabajo en curso",
+        "No captain host is online." => "No hay equipos para capitanes en línea.",
+        "Commander couldn’t open." => "No se pudo abrir Commander.",
+        "Opening Commander…" => "Abriendo Commander…",
+        "Activity" => "Actividad",
+        "Needs you" => "Te necesita",
+        "Open issues" => "Incidencias abiertas",
+        "Fleet health" => "Estado de los equipos",
+        "All machines reachable" => "Todos los equipos disponibles",
+        "Daily budget" => "Presupuesto diario",
+        "Standing orders" => "Instrucciones permanentes",
+        "About you" => "Sobre ti",
+        "Nothing saved yet." => "Aún no hay nada guardado.",
+        "No activity yet." => "Aún no hay actividad.",
+        "Sent a notice" => "Aviso enviado",
+        "Started a thread" => "Hilo iniciado",
+        "Started an errand" => "Encargo iniciado",
+        "Paused Commander" => "Commander en pausa",
+        "Resumed Commander" => "Commander reanudado",
         // Repos, not folders (G1)
         "Add a repo…" => "Añadir un repositorio…",
         "Add repo" => "Añadir repositorio",

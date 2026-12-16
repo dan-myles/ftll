@@ -112,7 +112,9 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     && !crate::queue::view::showing(s)
                     && crate::thread::header_in_bar(s))
                 .then(|| {
-                    let title = if s.selected.is_none() {
+                    let title = if s.chief_selected() {
+                        crate::chief::view::header(s, th, window)
+                    } else if s.selected.is_none() {
                         row().px(space::X5).center_y().child(
                             text::line(th, localized!(th, "Home", "Inicio"), text::READ_STRONG).color(th.ink),
                         )

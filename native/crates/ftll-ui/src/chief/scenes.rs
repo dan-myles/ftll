@@ -1,0 +1,146 @@
+//! Commander scenes for the desktop snapshots and Runtime tests.
+
+use ftll_client::{Topic, Update};
+use ftll_protocol::chief::{Activity, Chief, Presence, State as Phase, Today};
+use ftll_protocol::{
+    ItemStatus, Run, RunStatus, Seq, StreamItem, ThreadSnapshot, ThreadStatus, TurnItem, TurnItemBody,
+};
+
+use super::Tab;
+use crate::app::State;
+use crate::scenes::{SCENE_EPOCH, scene_thread};
+
+pub fn today(s: &mut State) {
+    crate::scenes::projects(s);
+    crate::queue::scenes::swarm_ask(s);
+    s.sidebar.clock = Some(SCENE_EPOCH);
+    let mut thread = scene_thread("chief-chat", "chief-project", "Commander", ThreadStatus::Idle);
+    thread.machine = Some("this-mac".into());
+    let mut scratch = s.store.shell.projects[0].clone();
+    scratch.id = thread.project.clone();
+    scratch.sidebar.scratch = true;
+    s.store.shell.projects.push(scratch);
+    s.store.shell.threads.push(thread.clone());
+    for (worker, title, machine) in [
+        (0, "Port the diff view", "stapler"),
+        (1, "Measure text on Metal", "forge"),
+        (2, "Build the base image", "forge"),
+    ] {
+        let job = &mut s.store.shell.threads[worker];
+        job.status = ThreadStatus::Running;
+        job.title = title.into();
+        job.machine = Some(machine.into());
+    }
+    s.store.hubs.chief = Some(Presence {
+        state: Phase::Idle,
+        thread: Some(thread.id.clone()),
+        project: Some(thread.project.clone()),
+        machine: thread.machine.clone(),
+        drive_revision: 2,
+        audit_revision: 4,
+    });
+    s.chief.snapshot = Some(Chief {
+        state: Phase::Idle,
+        thread: Some(thread.id.clone()),
+        project: Some(thread.project.clone()),
+        machine: thread.machine.clone(),
+        at: SCENE_EPOCH,
+        today: Today {
+            running: vec![("ftll".into(), 3)],
+            waiting_on_you: 1,
+            issues: vec![
+                (42, 1, "Simulator image missing".into()),
+                (39, 2, "Build cache keeps expiring".into()),
+            ],
+            online: 3,
+            budget: 2_000_000,
+            tokens: 736_000,
+            reserved: 50_000,
+            ..Today::default()
+        },
+    });
+    s.select(thread.id.clone());
+    let items = [
+        TurnItemBody::UserMessage { text: "What needs my attention before I leave?".into(), attachments: Vec::new() },
+        TurnItemBody::AssistantMessage { text: "One decision is holding up the protocol split. Both branches touch `rpc.rs`. I’d merge the split first so the event log can rebase on it.\n\nThe diff view and text layout tests are running. Forge is building the base image. I’ll flag any failures here.".into(), streaming: false },
+    ].into_iter().enumerate().map(|(i, body)| TurnItem {
+        id: format!("item-{i}").into(), thread: thread.id.clone(), run: Some("r1".into()), ordinal: i as u64,
+        status: ItemStatus::Completed, body, parent: None, started_at: Some(SCENE_EPOCH - 60_000), ended_at: None,
+    }).collect();
+    s.apply(Update::Stream {
+        topic: Topic::Thread(thread.id.clone()),
+        item: StreamItem::Thread(ThreadSnapshot {
+            seq: Seq(4),
+            runs: vec![Run {
+                id: "r1".into(),
+                thread: thread.id.clone(),
+                status: RunStatus::Completed,
+                started_at: SCENE_EPOCH - 60_000,
+                ended_at: Some(SCENE_EPOCH),
+            }],
+            thread,
+            items,
+            log: None,
+            queue: Vec::new(),
+            usage: None,
+            session_from: None,
+            undelivered: Vec::new(),
+        }),
+    });
+}
+
+pub fn memory(s: &mut State) {
+    today(s);
+    s.chief.tab = Tab::Memory;
+    s.chief.files = [
+        Some((2, "Use forge for Linux builds. The macOS simulator only runs on stapler.\n\nFor UI changes, include a short test summary and a screenshot.".into())),
+        Some((1, "Wait for all checks to pass and ask me before merging.\n\nHold routine updates between 9 PM and 7 AM Central.".into())),
+    ];
+}
+
+pub fn activity(s: &mut State) {
+    today(s);
+    s.chief.tab = Tab::Activity;
+    s.chief.activity = [
+        (
+            "notify_user",
+            "Merge the protocol split first?",
+            "Both changes touch rpc.rs.",
+            "attention",
+        ),
+        (
+            "thread.launch",
+            "Build the base image",
+            "The simulator needs a new image.",
+            "started",
+        ),
+        (
+            "thread.launch",
+            "Measure text on Metal",
+            "Check the layout on forge.",
+            "started",
+        ),
+        (
+            "thread.launch",
+            "Port the diff view",
+            "The review needs a side-by-side diff.",
+            "started",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (action, target, reason, outcome))| Activity {
+        action: action.into(),
+        summary: action.into(),
+        target: Some(target.into()),
+        reason: reason.into(),
+        outcome: outcome.into(),
+        at: SCENE_EPOCH - (i as i64 * 12 + 1) * 60_000,
+    })
+    .collect();
+}
+
+pub fn pause(s: &mut State) {
+    today(s);
+    s.chief.pause = true;
+}

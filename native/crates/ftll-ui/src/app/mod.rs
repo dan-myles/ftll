@@ -59,6 +59,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         } else if s.queue.open.is_some() {
             // Outbox and the decision queue: the open decision, or the catch-up brief.
             crate::queue::view::page(s, &th)
+        } else if s.chief_selected() {
+            crate::chief::view::conversation(s, &th, window)
         } else {
             thread::view(s, &th, window)
         }));
@@ -86,6 +88,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Projects and scripts: the scripts menu, the clone dialog and the restore confirmation.
     overlays.extend(crate::scripts::view::overlays(s, under));
     // Named swarms (H7): the create sheet.
+    overlays.push(crate::chief::view::pause(s, under));
     overlays.push(crate::captains::create::overlay(s, under));
     // Batches (H10): the start sheet.
     overlays.push(crate::captains::swarm::start::overlay(s, under));
@@ -172,7 +175,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if s.onboarding.open {
         return crate::onboarding::on_key(s, key, tx);
     }
-    crate::settings::on_key(s, key, tx)
+    crate::chief::view::escape(s, key) || crate::settings::on_key(s, key, tx)
         // Projects and scripts: Escape closes the scripts menu or its dialogs.
         || crate::scripts::view::on_key(s, key, tx)
         // Named swarms (H7): Escape closes the create sheet.

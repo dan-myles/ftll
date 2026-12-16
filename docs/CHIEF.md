@@ -452,6 +452,14 @@ What is reuse (the captain machinery, §4) and what is new:
   `ftll-commander`.
 - **3. The UI**: Commander at the top of the sidebar, the conversation, Today/Memory/Activity,
   Pause, the catch-up brief (can start after 1a). Runtime tests and snapshots, dark and light.
+  *As built:* ⌘0 or the sidebar opens the current captain thread. The composer sends normal
+  thread messages. The hub stream carries placement, state, and Drive and audit revisions.
+  The open screen reads `chief.snapshot` on changes and the foreground heartbeat. Activity
+  reads the last 100 entries through `chief.activity`. Memory edits `memory/USER.md` and
+  `AGENTS.md` through the Drive with the revision the user opened. Only a person may change
+  either file after setup. Commander owns its Outbox notices across session rotations and
+  receives each answer once. Swarms can open an unsent draft. The catch-up brief and memory
+  proposals follow in 4.
 - **4. The commander dream and the catch-up brief.** Test: a dream run proposes a `USER.md` change
   and a standing order; a brief is posted on return.
 - **5. The real gateway e2e** (§15), with a first run after 1b.

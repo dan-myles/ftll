@@ -101,14 +101,35 @@ pub fn view(s: &State, th: &Theme) -> El {
                         .py(space::X6)
                         .gap(space::X5)
                         .child(head(s, th))
+                        .children(has_repo(s).then(|| {
+                            row().child(
+                                theme::button(
+                                    th,
+                                    "swarms-ask-commander",
+                                    th.tr("Ask Commander to start one"),
+                                    Tone::Quiet,
+                                )
+                                .on_press(|s: &mut State| {
+                                    s.ask_commander_for_swarm();
+                                }),
+                            )
+                        }))
                         .child(body),
                 ),
         )
 }
 
+fn has_repo(s: &State) -> bool {
+    s.store
+        .shell
+        .projects
+        .iter()
+        .any(|p| !p.sidebar.scratch && !p.sidebar.archived)
+}
+
 /// The heading, and the two ways to start something when there is a repo to start it in.
 fn head(s: &State, th: &Theme) -> El {
-    let repos = !s.store.shell.projects.is_empty();
+    let repos = has_repo(s);
     let swarms = !s.orchestrators.is_empty();
     let mut actions = row().gap(space::X2).center_y();
     if swarms {
@@ -141,7 +162,7 @@ fn head(s: &State, th: &Theme) -> El {
 /// No swarm yet: what a swarm and a batch are, then the next step. With no repo, adding one is the
 /// next step, so this never ends in a dead end.
 fn empty(s: &State, th: &Theme) -> El {
-    let repos = !s.store.shell.projects.is_empty();
+    let repos = has_repo(s);
     let next = if repos {
         theme::button(th, "swarms-empty-new", th.tr("New swarm"), Tone::Primary)
             .on_press(State::new_swarm_anywhere)
