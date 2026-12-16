@@ -1,9 +1,13 @@
-//! Read one user-selected export on the device worker. Don't scan agent data directories.
+//! Read only the file or folder the user chose. Never discover agent directories automatically.
 //! Each format has its own allowlist. In particular, Codex also logs system instructions,
 //! tool calls and a second representation of the same assistant text.
 
 use ftll_protocol::transcript::{self, MAX_MESSAGES, MAX_TEXT, Message, Role};
 use serde_json::Value;
+
+mod folder;
+pub(crate) use folder::list;
+pub use folder::{Batch, Session, Sessions};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conversation {
