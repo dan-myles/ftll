@@ -64,6 +64,56 @@ fn press(rt: &mut Runtime<State>, key: &str) {
 }
 
 #[test]
+fn mounted_sheets_rest_and_release_the_blur_when_hidden_or_closed() {
+    use crate::captains::swarm;
+    use crate::git::{actions_scenes, actions_view};
+
+    let settle = |rt: &mut Runtime<State>| {
+        for _ in 0..90 {
+            rt.frame(1. / 60.);
+        }
+    };
+    for (scene, glass, close) in [
+        (
+            actions_scenes::create_pr as fn(&mut State),
+            actions_view::SHEET_GLASS,
+            "git-sheet-cancel",
+        ),
+        (
+            swarm::scenes::repositories,
+            swarm::start::GLASS,
+            "batch-start-close",
+        ),
+    ] {
+        let (mut rt, _) = runtime(scene);
+        rt.poll = Some(crate::app::poll);
+        rt.set_system_reduced_motion(true);
+        rt.check_live_only(false);
+        settle(&mut rt);
+        assert_eq!(rt.state.appearance.blur.holder(), Some(glass));
+        let commits = rt.stats.commits;
+        for _ in 0..10 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rt.stats.commits, commits, "{glass} rebuilt at rest");
+
+        if glass == actions_view::SHEET_GLASS {
+            // Settings hides the sheet without discarding the draft.
+            rt.update(|s, _| s.sidebar.settings = true);
+            settle(&mut rt);
+            assert!(rt.state.git.actions.sheet.is_some());
+            assert_eq!(rt.state.appearance.blur.holder(), None);
+            rt.update(|s, _| s.sidebar.settings = false);
+            settle(&mut rt);
+            assert_eq!(rt.state.appearance.blur.holder(), Some(glass));
+        }
+        press(&mut rt, close);
+        settle(&mut rt);
+        assert_eq!(rt.state.appearance.blur.holder(), None);
+    }
+}
+
+#[test]
 fn an_empty_app_says_how_to_start() {
     let (mut rt, _) = runtime(scenes::empty);
     assert!(rt.find("no-projects").is_some());
