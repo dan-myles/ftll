@@ -260,11 +260,11 @@ async fn tell(
             return client
                 .try_command(command)
                 .await
-                .map(|reply| reply.expect("the commander's answer"));
+                .map(|reply| reply.expect("the construct's answer"));
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "the commander never linked for {command:?}\n{}",
+            "the construct never linked for {command:?}\n{}",
             std::fs::read_to_string(log).unwrap_or_default()
         );
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -377,7 +377,7 @@ async fn a_commander_takes_its_channels_release_and_its_satellite_follows_to_the
         }
     };
     until(
-        "the commander and its satellite on the next patch",
+        "the construct and its satellite on the next patch",
         &log,
         on(next),
     )
@@ -407,7 +407,7 @@ async fn a_commander_takes_its_channels_release_and_its_satellite_follows_to_the
     )
     .await;
     until(
-        "the commander and its satellite on the nightly",
+        "the construct and its satellite on the nightly",
         &log,
         on(nightly),
     )

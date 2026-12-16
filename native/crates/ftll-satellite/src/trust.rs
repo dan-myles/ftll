@@ -57,7 +57,7 @@ pub fn target_in(
             }
             if joined.name != config.machine {
                 return Err(io::Error::other(format!(
-                    "this satellite joined its commander as {}, so it must run as that machine: start it with \
+                    "this satellite joined its construct as {}, so it must run as that machine: start it with \
                      `--name {}`, or join again",
                     joined.name, joined.name
                 )));
@@ -71,7 +71,7 @@ pub fn target_in(
                 })?;
                 let missing = |what: &str| {
                     io::Error::other(format!(
-                        "this satellite joined the commander {}, but its {what} is missing from {}; join again",
+                        "this satellite joined the construct {}, but its {what} is missing from {}; join again",
                         joined.commander,
                         keychain.store().describe()
                     ))
@@ -94,13 +94,13 @@ pub fn target_in(
             }
             let pin = joined.pin().ok_or_else(|| {
                 io::Error::other(format!(
-                    "the commander fingerprint in {} is damaged; join again",
+                    "the construct fingerprint in {} is damaged; join again",
                     config.data_dir.join(pairing::JOINED).display()
                 ))
             })?;
             let token = keychain.get(&joined.account())?.ok_or_else(|| {
                 io::Error::other(format!(
-                    "this satellite joined the commander at {}, but its token is missing from {}; join again",
+                    "this satellite joined the construct at {}, but its token is missing from {}; join again",
                     joined.commander,
                     keychain.store().describe()
                 ))
@@ -126,7 +126,7 @@ pub fn target_in(
                 }
             }
             Err(io::Error::other(format!(
-                "no local token for the commander at {addr} (looked in {}); start the commander first, or \
+                "no local token for the construct at {addr} (looked in {}); start the construct first, or \
                  pair this satellite with `ftll pair` and `ftll join`",
                 candidates
                     .iter()
@@ -136,7 +136,7 @@ pub fn target_in(
             )))
         }
         (Some(addr), None) => Err(io::Error::other(format!(
-            "this satellite hasn't paired with the commander at {addr}: run `ftll pair` on the commander, then \
+            "this satellite hasn't paired with the construct at {addr}: run `ftll pair` on the construct, then \
              `ftll join <link>` here"
         ))),
     }

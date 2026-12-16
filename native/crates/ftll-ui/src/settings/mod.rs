@@ -583,8 +583,8 @@ impl State {
                 self.settings.error = Some(match asked {
                     Asked::Get => localized!(
                         self,
-                        "Could not read the commander's settings: {}",
-                        "No se pudieron leer los ajustes del coordinador: {}",
+                        "Could not read the construct's settings: {}",
+                        "No se pudieron leer los ajustes del constructo: {}",
                         error.message
                     ),
                     Asked::Set { key, .. } => localized!(

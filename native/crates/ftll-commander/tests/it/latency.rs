@@ -157,7 +157,7 @@ async fn the_commander_adds_under_2_ms_at_p99_to_a_streamed_delta() {
         if commander.read(move |core| core.thread_log(&id).is_some()).await {
             break;
         }
-        assert!(Instant::now() < deadline, "the thread reaches the commander");
+        assert!(Instant::now() < deadline, "the thread reaches the construct");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     let (_direct, direct) = watch(daemon.addr, None, thread.id.clone(), "direct");
@@ -165,7 +165,7 @@ async fn the_commander_adds_under_2_ms_at_p99_to_a_streamed_delta() {
         commander_addr,
         Some(local),
         thread.id.clone(),
-        "through the commander",
+        "through the construct",
     );
 
     let key = format!("text:{run}");
@@ -200,7 +200,7 @@ async fn the_commander_adds_under_2_ms_at_p99_to_a_streamed_delta() {
     total.sort_unstable();
     let p99 = percentile(&added, 0.99);
     println!(
-        "commander delta latency over {DELTAS} deltas: added p50 {} µs, p99 {p99} µs, max {} µs; backend to app through the commander p50 {} µs, p99 {} µs",
+        "construct delta latency over {DELTAS} deltas: added p50 {} µs, p99 {p99} µs, max {} µs; backend to app through the construct p50 {} µs, p99 {} µs",
         percentile(&added, 0.5),
         added[added.len() - 1],
         percentile(&total, 0.5),
@@ -208,6 +208,6 @@ async fn the_commander_adds_under_2_ms_at_p99_to_a_streamed_delta() {
     );
     assert!(
         p99 < BUDGET,
-        "the commander added {p99} µs at p99, over {BUDGET} µs"
+        "the construct added {p99} µs at p99, over {BUDGET} µs"
     );
 }

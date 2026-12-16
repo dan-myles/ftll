@@ -277,12 +277,12 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
                     .px(space::X1)
                     .py(space::X3)
                     .gap(space::X3)
-                    .child(text::line(th, th.tr("Who can reach this commander"), text::UI_STRONG).color(th.ink))
+                    .child(text::line(th, th.tr("Who can reach this construct"), text::UI_STRONG).color(th.ink))
                     .child(crate::machines::reach::control(s, th)),
                 action_row(
                 th,
                 th.tr("Open Machines"),
-                th.tr("Pair machines, see their load and backend, approve devices and connect to another commander."),
+                th.tr("Pair machines, see their load and backend, approve devices and connect to another construct."),
                 theme::button(th, "settings-open-machines", th.tr("Open"), Tone::Secondary).on_press(
                     |s: &mut State| {
                         s.close_settings();
@@ -379,8 +379,8 @@ fn github_budget(s: &State, th: &Theme, budget: &ftll_protocol::repos::GitHubBud
         &localized!(th, "GitHub API requests", "Solicitudes a la API de GitHub"),
         &localized!(
             th,
-            "All machines share the commander's limit.",
-            "Todas las máquinas comparten el límite del comandante."
+            "All machines share the construct's limit.",
+            "Todas las máquinas comparten el límite del constructo."
         ),
         Some(text::para(th, details.join(" · "), text::UI).color(th.ink3)),
         col()
@@ -718,7 +718,7 @@ fn source(s: &State, th: &Theme, def: &'static Def) -> El {
         return line.child(parts::state(th, Status::Running, th.tr("Saving")));
     }
     let Some(resolved) = super::resolved(s, def.key) else {
-        return line.child(text::line(th, th.tr("Waiting for the commander"), text::UI).color(th.ink3));
+        return line.child(text::line(th, th.tr("Waiting for the construct"), text::UI).color(th.ink3));
     };
     let words = match &resolved.from {
         None => th.tr("Default").to_owned(),
@@ -1076,19 +1076,19 @@ fn general(s: &State, th: &Theme) -> Vec<El> {
     let talks_to = match (&commander, &remote) {
         (Some(name), None) => localized!(
             th,
-            "This app talks to the commander {name}, on this Mac.",
-            "La aplicación se conecta al coordinador {name} en este Mac."
+            "This app connects to your construct on this Mac ({name}).",
+            "Esta aplicación se conecta a tu constructo en este Mac ({name})."
         ),
         (Some(name), Some(_)) => localized!(
             th,
-            "This app talks to the commander {name}, on another machine.",
-            "La aplicación se conecta al coordinador {name} en otro equipo."
+            "This app connects to your construct on {name}.",
+            "Esta aplicación se conecta a tu constructo en {name}."
         ),
         (None, _) => th
-            .tr("This app is waiting for its commander to answer.")
+            .tr("This app is waiting for its construct to answer.")
             .to_owned(),
     };
-    let here = commander.unwrap_or_else(|| th.tr("the commander").into());
+    let here = commander.unwrap_or_else(|| th.tr("the construct").into());
     vec![
         card(
             th,
@@ -1097,9 +1097,9 @@ fn general(s: &State, th: &Theme) -> Vec<El> {
                 language_row(th),
                 action_row(
                     th,
-                    th.tr("Commander"),
+                    th.tr("Construct"),
                     &talks_to,
-                    theme::button(th, "settings-connect", th.tr("Connect to a commander…"), Tone::Secondary)
+                    theme::button(th, "settings-connect", th.tr("Connect to a construct…"), Tone::Secondary)
                         .on_press(State::open_connect),
                 ),
             ],
@@ -1111,7 +1111,7 @@ fn general(s: &State, th: &Theme) -> Vec<El> {
             vec![action_row(
                 th,
                 th.tr("Set up again"),
-                th.tr("The commander, the agent check, your setup, tools, a project and other machines."),
+                th.tr("The construct, the agent check, your setup, tools, a project and other machines."),
                 theme::button(th, "settings-setup-again", th.tr("Set up again"), Tone::Secondary)
                     .on_press(|s: &mut State| s.onboarding_again()),
             )],
@@ -1130,7 +1130,7 @@ fn general(s: &State, th: &Theme) -> Vec<El> {
                     th,
                     &localized!(th, "On {here}", "En {here}"),
                     th.tr("Models, providers turned off, tools, branch names and when threads settle. Set everywhere, or for one machine or project, which wins."),
-                    text::line(th, th.tr("Commander"), text::FIGURE).color(th.ink3),
+                    text::line(th, th.tr("Construct"), text::FIGURE).color(th.ink3),
                 ),
             ],
         ),
@@ -1558,7 +1558,7 @@ fn tools_page(s: &State, th: &Theme) -> Vec<El> {
         vec![action_row(
             th,
             th.tr("One server for every tool"),
-            th.tr("Executor keeps your MCP servers and their keys on the commander, and every machine gets one executor server that finds tools when an agent needs them. Add a server to Executor to sign in to its service there."),
+            th.tr("Executor keeps your MCP servers and their keys on the construct, and every machine gets one executor server that finds tools when an agent needs them. Add a server to Executor to sign in to its service there."),
             el(),
         )],
     )];
@@ -1568,7 +1568,7 @@ fn tools_page(s: &State, th: &Theme) -> Vec<El> {
     let rows: Vec<El> = match &t.servers {
         None => vec![action_row(
             th,
-            th.tr("Asking the commander"),
+            th.tr("Asking the construct"),
             th.tr("The catalog shows once it answers."),
             el(),
         )],
@@ -1727,7 +1727,7 @@ pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: boo
         .as_ref()
         .or_else(|| crate::machines::home(s))
         .map_or_else(
-            || th.tr("the commander's machine").to_owned(),
+            || th.tr("the machine running the construct").to_owned(),
             |m| crate::machines::name_of(s, m),
         );
     let body = col()
@@ -1747,7 +1747,7 @@ pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: boo
         .child(
             text::para(
                 th,
-                localized!(th, "OpenCode on {machine} runs the sign-in. The commander keeps the login and gives it to every machine.", "OpenCode inicia la sesión en {machine}. El coordinador la guarda y la comparte con todos los equipos."
+                localized!(th, "OpenCode on {machine} runs the sign-in. The construct keeps the login and gives it to every machine.", "OpenCode inicia la sesión en {machine}. El constructo la guarda y la comparte con todos los equipos."
                 ),
                 text::UI,
             )
@@ -1941,7 +1941,7 @@ fn tool_form(th: &Theme, form: &tools::Form) -> El {
         .child(
             text::para(
                 th,
-                "A command runs on each machine that uses the server; an https:// address is reached over the network. Keys go in as commander secrets (ftll secret set), never here.",
+                "A command runs on each machine that uses the server; an https:// address is reached over the network. Keys go in as construct secrets (ftll secret set), never here.",
                 text::UI,
             )
             .color(th.ink3),

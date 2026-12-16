@@ -273,7 +273,7 @@ pub fn new_issue(s: &mut State) {
     } else {
         let mut issue = page.issues[0].clone();
         issue.seq = top + 1;
-        issue.title = "Port 7420 already taken when two commanders start".into();
+        issue.title = "Port 7420 already taken when two constructs start".into();
         issue.status = ftll_protocol::feedback::Status::Triage;
         issue.reports = 1;
         issue.comments = 0;

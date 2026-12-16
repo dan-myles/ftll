@@ -137,7 +137,7 @@ async fn start_a_linked_thread_from_an_issue() {
         }
     })
     .await
-    .expect("link in the commander's shell");
+    .expect("link in the construct's shell");
     assert_ne!(linked, seed.id);
     assert!(contains(&draft, &format!("title-of-{linked}")));
     let log = snapshot(&mut app, &linked).await;

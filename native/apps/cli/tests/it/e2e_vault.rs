@@ -472,7 +472,7 @@ async fn exercise(
     } else {
         assert!(before == after, "a refused command ran");
         let reason = match expected {
-            Expected::Offline => "The commander isn't reachable. FTLL can't use secrets. Nothing ran.",
+            Expected::Offline => "The construct isn't reachable. FTLL can't use secrets. Nothing ran.",
             Expected::Denied => "scope does not allow",
             Expected::Revoked => "missing or was removed",
             Expected::Verified(_) => unreachable!(),

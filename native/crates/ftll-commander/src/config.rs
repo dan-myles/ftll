@@ -13,7 +13,7 @@ pub const FOLDER: &str = "commander";
 /// Held while a commander runs, so two never share a data folder.
 pub const LOCK: &str = "commander.lock";
 
-pub const USAGE: &str = "ftll commander [--listen lan|ADDR] [--port N] [--data-dir PATH] [--name NAME] \
+pub const USAGE: &str = "ftll construct [--listen lan|ADDR] [--port N] [--data-dir PATH] [--name NAME] \
      [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N] [--override]";
 
 #[derive(Debug, Clone)]

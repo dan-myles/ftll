@@ -475,7 +475,7 @@ async fn read(
             (_, false) if message.get("id").is_some() => {
                 let refusal = json!({
                     "jsonrpc": "2.0", "id": message["id"],
-                    "error": { "code": -32601, "message": "FTLL's commander doesn't answer this" },
+                    "error": { "code": -32601, "message": "FTLL's construct doesn't answer this" },
                 });
                 let _ = write_line(&stdin, &refusal).await;
             }

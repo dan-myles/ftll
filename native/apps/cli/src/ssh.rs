@@ -120,11 +120,11 @@ async fn add_over_ssh(local: &Local, add: SshAdd) -> Result<(), Failure> {
     let subscribe = ClientRequest::new(subscription.clone(), Request::SubscribeFleet);
     link.request::<_, Reply>(&subscribe)
         .await
-        .map_err(|error| failed(format!("the commander didn't answer: {error}")))?;
+        .map_err(|error| failed(format!("the construct didn't answer: {error}")))?;
     // A finished add of the same target from before is not this one's outcome.
     let before = next_fleet(&mut incoming, &subscription)
         .await
-        .ok_or_else(|| failed("the commander closed the link"))?;
+        .ok_or_else(|| failed("the construct closed the link"))?;
     let stale = before
         .ssh
         .iter()
@@ -157,7 +157,7 @@ async fn add_over_ssh(local: &Local, add: SshAdd) -> Result<(), Failure> {
                 return Ok(job.clone());
             }
         }
-        Err(failed("the commander closed the link before the add ended"))
+        Err(failed("the construct closed the link before the add ended"))
     })
     .await
     .map_err(|_| failed(format!("the add took over {} minutes", PATIENCE.as_secs() / 60)))??;
@@ -173,7 +173,7 @@ fn finish(job: &SshJob) -> Result<(), Failure> {
             if job.install {
                 "Its service dials back on its own, after the SSH session too."
             } else {
-                "The commander keeps its SSH session open and opens it again when it drops."
+                "The construct keeps its SSH session open and opens it again when it drops."
             }
         );
         return Ok(());

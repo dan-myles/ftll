@@ -169,10 +169,10 @@ fn batches(core: &Core, now: Millis) -> crate::Result<u32> {
 /// Whether the chief may launch `launch` now: refused with the reason the chief reads.
 pub fn check(core: &Core, launch: Launch, now: Millis) -> Result<(), String> {
     let conn = core.conn();
-    let failed = |e: crate::Error| format!("FTLL's commander failed: {e}");
+    let failed = |e: crate::Error| format!("FTLL's construct failed: {e}");
     if let Some(why) = paused(conn).map_err(failed)? {
         return Err(format!(
-            "Commander is paused ({why}); it starts nothing until a person resumes it."
+            "Construct is paused ({why}); it starts nothing until a person resumes it."
         ));
     }
     let threads = match launch {

@@ -346,7 +346,7 @@ async fn maybe_apply(commander: &Arc<Commander>) {
     live.state().phase = Phase::Applying {
         version: version.to_string(),
     };
-    tracing::info!(%version, "applying a release; this commander restarts");
+    tracing::info!(%version, "applying a release; this construct restarts");
     let applied = {
         let version = version.clone();
         tokio::task::spawn_blocking(move || apply.apply(&new, &version)).await
@@ -366,7 +366,7 @@ async fn maybe_apply(commander: &Arc<Commander>) {
                 if matches!(state.phase, Phase::Applying { .. }) {
                     // Where the CLI's updater writes, in the commander's data folder.
                     let log = dir.with_file_name("update.log");
-                    tracing::error!(%version, "the updater didn't restart this commander");
+                    tracing::error!(%version, "the updater didn't restart this construct");
                     state.forced = false;
                     state.failed = Some(version);
                     state.phase = Phase::Failed {
@@ -445,7 +445,7 @@ async fn follow(commander: &Arc<Commander>) {
         );
         let (commander, tag, api) = (commander.clone(), tag.clone(), source.api().to_owned());
         tokio::spawn(async move {
-            tracing::info!(machine = %machine.id, %tag, "a machine takes the commander's release");
+            tracing::info!(machine = %machine.id, %tag, "a machine takes the construct's release");
             let id = RequestId(format!("update-release-{}-{tag}", machine.id));
             let outcome = forward(
                 &commander,
@@ -503,7 +503,7 @@ pub async fn status(commander: &Arc<Commander>) -> Status {
     let machines = commander.read(|core| core.machines()).await;
     let live = commander.releases();
     let unsupported = match live.apply.get().map(|apply| apply.target()) {
-        None => Some("this commander can't put a release in place itself".to_owned()),
+        None => Some("this construct can't put a release in place itself".to_owned()),
         Some(Err(reason)) => Some(reason),
         Some(Ok(_)) => None,
     };
@@ -552,7 +552,7 @@ pub async fn command(commander: &Arc<Commander>, command: Command) -> Result<Rep
             }
             let live = commander.releases();
             if let Some(reason) = live.apply.get().map_or(
-                Some("this commander can't put a release in place itself".to_owned()),
+                Some("this construct can't put a release in place itself".to_owned()),
                 |apply| apply.target().err(),
             ) {
                 return Err(RpcError::new(ErrorCode::Unsupported, reason));

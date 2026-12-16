@@ -140,7 +140,7 @@ impl Builds {
             Command::Stop { build } => Ok(Reply::Status(self.host.stop(&build).await?)),
             Command::Cancel { .. } | Command::Logs { .. } => Err(RpcError::new(
                 ErrorCode::Unsupported,
-                "a build's cancel and log are the commander's, not a machine's",
+                "a build's cancel and log are the construct's, not a machine's",
             )),
         }
     }

@@ -139,10 +139,10 @@ impl Updater {
             Ok(Reply::Blob { size: offered, .. }) => {
                 return Err(RpcError::new(
                     ErrorCode::BadRequest,
-                    format!("the commander's binary is {offered} bytes, not {size}"),
+                    format!("the construct's binary is {offered} bytes, not {size}"),
                 ));
             }
-            Ok(other) => return Err(internal(format!("the commander answered with {other:?}"))),
+            Ok(other) => return Err(internal(format!("the construct answered with {other:?}"))),
             Err(ftll_link::LinkError::Remote(error)) => return Err(error),
             Err(error) => return Err(internal(error)),
         };
@@ -349,7 +349,7 @@ impl Updater {
             Err(error) => Err(refused(error)),
         };
         let _ = tokio::fs::remove_dir_all(self.data_dir.join("updates")).await;
-        tracing::info!(version = %release.version, ok = put.is_ok(), "took the commander's release");
+        tracing::info!(version = %release.version, ok = put.is_ok(), "took the construct's release");
         put
     }
 }

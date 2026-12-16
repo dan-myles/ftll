@@ -54,15 +54,15 @@ async fn ask(slot: &UplinkSlot, thread: &ThreadId) -> Option<Option<ftll_protoco
     match tokio::time::timeout(ASK, link.request::<_, Reply>(&uplink)).await {
         Ok(Ok(Reply::HubContext { context })) => Some(context),
         Ok(Ok(other)) => {
-            tracing::debug!(?other, "the commander answered hub.context oddly");
+            tracing::debug!(?other, "the construct answered hub.context oddly");
             None
         }
         Ok(Err(error)) => {
-            tracing::debug!(%error, "the commander couldn't say a thread's hub context");
+            tracing::debug!(%error, "the construct couldn't say a thread's hub context");
             None
         }
         Err(_) => {
-            tracing::debug!(%thread, "the commander took too long to say a thread's hub context");
+            tracing::debug!(%thread, "the construct took too long to say a thread's hub context");
             None
         }
     }

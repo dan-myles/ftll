@@ -322,7 +322,7 @@ pub(crate) async fn github_repos(commander: &Commander) -> Reply {
         Err(github::Error::Http { status: 401, .. }) => (
             Vec::new(),
             Some(
-                "The commander isn't signed in to GitHub. Run gh auth login there, or add a github.token secret."
+                "The construct isn't signed in to GitHub. Run gh auth login there, or add a github.token secret."
                     .to_owned(),
             ),
         ),

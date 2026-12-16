@@ -42,7 +42,7 @@ async fn online(fleet: &Fleet, names: &[&str]) -> Vec<machine::Machine> {
     loop {
         let Ok(Reply::Machines { machines }) = client.command(Command::Machine(machine::Command::List)).await
         else {
-            panic!("the commander lists machines")
+            panic!("the construct lists machines")
         };
         let up = names.iter().all(|name| {
             machines
@@ -492,7 +492,7 @@ fn iroh_link(fleet: &Fleet) -> ftll_link::pairing::IrohLink {
     let output = local(fleet, "pair", &[]);
     assert!(output.status.success(), "ftll pair: {}", out(&output.stderr));
     let stdout = out(&output.stdout);
-    assert!(stdout.contains("Commander key:"), "{stdout}");
+    assert!(stdout.contains("Construct key:"), "{stdout}");
     let line = stdout
         .lines()
         .find_map(|line| {
@@ -661,7 +661,7 @@ async fn a_satellite_joined_over_iroh_streams_and_resumes_after_restarts() {
         }
         assert!(
             Instant::now() < deadline,
-            "commander.json kept {record:?}; the commander is at {now}"
+            "commander.json kept {record:?}; the construct is at {now}"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }

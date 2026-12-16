@@ -108,7 +108,7 @@ fn home() -> Result<PathBuf, RpcError> {
     std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| {
         RpcError::new(
             ErrorCode::Unsupported,
-            "this commander has no HOME to read setups from",
+            "this construct has no HOME to read setups from",
         )
     })
 }
@@ -302,7 +302,7 @@ impl import::Sink for Here<'_> {
         let id = RequestId::from(format!("{}/{step}", self.id).as_str());
         match crate::loadout::command(self.commander, id, command).await {
             Ok(ftll_protocol::Reply::Config(reply)) => Ok(reply),
-            Ok(other) => Err(format!("the commander answered {other:?}")),
+            Ok(other) => Err(format!("the construct answered {other:?}")),
             Err(error) => Err(error.message),
         }
     }

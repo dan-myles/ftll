@@ -16,7 +16,7 @@ the issues become the to-do list for the harness and the machines.
 
 Issues are not Board tasks. A task is project work an orchestrator assigns; an issue is friction a
 worker reports. They link: an issue can become a Board task (PR 3). They are not GitHub issues
-either (`ftll_protocol::issues`, N3): these stay on the commander.
+either (`ftll_protocol::issues`, N3): these stay on the construct.
 
 ## 2. The agent's side: `ftll_issue`
 
@@ -37,14 +37,14 @@ thread ids, never the conversation) and asks the agent to redact only secrets.
 - The caller's thread, project and machine come from the link.
 - The satellite reads the checkout (folder, branch and abbreviated revision) when it forwards an
   `ftll_issue` call (`ToolCall::checkout`). Arguments can't set it.
-- The commander adds the backend and model, the named swarm if any, and the machine's health at
+- The construct adds the backend and model, the named swarm if any, and the machine's health at
   that moment (its status and its backend's last health line).
 - The conversation is never attached.
 
 **Dedup.** A report whose title shares at least 60% of its words with an open issue's (word
 overlap, after dropping short and common words) is added to that issue as another report, and the
 reply names it. Its workaround becomes a comment marked as one. The duplicate check and the write
-run in one transaction under the commander's lock, so two agents reporting at once end on one issue.
+run in one transaction under the construct's lock, so two agents reporting at once end on one issue.
 
 **Rate.** A thread files at most 6 reports and comments in 10 minutes. Past that, the tool says so
 and tells the agent to carry on with its task.
@@ -56,7 +56,7 @@ carry on.
 ## 3. Secrets out, traces in
 
 Before anything is stored, every text field of a report or comment is scrubbed:
-1. **Known values.** Every secret the commander holds: those kept by reference (K2's store), the
+1. **Known values.** Every secret the construct holds: those kept by reference (K2's store), the
    accounts' keys and tokens (BYOK), and the loadouts' secrets, each replaced by `[redacted]`
    wherever it appears. If the secret store holds references but won't answer (locked,
    unavailable, not authorised), the report is refused rather than stored unchecked. The agent is
@@ -123,7 +123,7 @@ issues span every project and machine.
 
 - **Exporting an issue to GitHub.** It's outward-facing, so it would happen only when a person
   presses it, only to the project's own repository, and never automatically.
-- **Sharing issues across commanders.** One commander's issues stay on that commander.
+- **Sharing issues across constructs.** One construct's issues stay on that construct.
 
 ## 8. Tests
 
@@ -142,9 +142,9 @@ issues span every project and machine.
   issue lands in its inbox and fires `issue_filed`. The PM, given triage, triages and merges,
   while a worker is refused. Make a task runs once, and the task finishing shows on the issue.
 - `cargo test -p ftll-commander --lib feedback::` covers the scrubber's shapes, and what it keeps.
-- **Real** (`scripts/e2e/issues.sh`, `e2e_issues::`): `ftll commander` and a satellite with its
+- **Real** (`scripts/e2e/issues.sh`, `e2e_issues::`): `ftll construct` and a satellite with its
   own `opencode serve`, on the user's gateway through BYOK.
-  - A worker runs a deliberately broken `check.sh` that prints a secret the commander keeps, and
+  - A worker runs a deliberately broken `check.sh` that prints a secret the construct keeps, and
     files one issue with a workaround.
   - A second worker joins it as a second report.
   - The canary is in no reply and no issue row; the host and path stay.

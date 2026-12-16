@@ -103,7 +103,7 @@ impl Driver {
             if !by_intent && !by_id {
                 tracing::info!(
                     vm = vm.id,
-                    "a VM labelled for this commander has no intent; leaving it"
+                    "a VM labelled for this construct has no intent; leaving it"
                 );
                 report.orphans.push(vm);
             }

@@ -69,7 +69,7 @@ fn a_moved_commander_resolves_once_authorised_and_a_revoked_one_cannot() {
     let refused = new.resolve(&carried).unwrap_err();
     assert_eq!(
         refused.to_string(),
-        "this commander isn't authorised on the vault: commander new isn't authorised: run fake-authorise new"
+        "this construct isn't authorised on the vault: commander new isn't authorised: run fake-authorise new"
     );
 
     // The operator authorises the new commander, on the vault's side, and revokes the old one.

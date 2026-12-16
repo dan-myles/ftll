@@ -35,7 +35,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 th.tr("Couldn’t load accounts"),
                 a.error
                     .as_deref()
-                    .unwrap_or(th.tr("The commander hasn't answered")),
+                    .unwrap_or(th.tr("The construct hasn't answered")),
                 State::list_accounts,
             )
             .key("accounts-failed"),
@@ -595,7 +595,7 @@ fn home_words(s: &State) -> String {
             "OpenCode en {}",
             crate::machines::name_of(s, home)
         ),
-        None => s.tr("OpenCode on the commander's machine").into(),
+        None => s.tr("OpenCode on the machine running the construct").into(),
     }
 }
 
@@ -619,7 +619,7 @@ fn key_form(s: &State, th: &Theme) -> El {
             .child(
                 text::para(
                     th,
-                    localized!(th, "A machine checks it with {name} before the commander keeps it. FTLL never shows it again.", "Un equipo comprobará la clave con {name} antes de guardarla en el coordinador. FTLL no volverá a mostrarla."
+                    localized!(th, "A machine checks it with {name} before the construct keeps it. FTLL never shows it again.", "Un equipo comprobará la clave con {name} antes de guardarla en el constructo. FTLL no volverá a mostrarla."
                     ),
                     text::UI,
                 )
@@ -890,7 +890,7 @@ pub fn add_body(s: &State, th: &Theme, inline: bool) -> El {
             .child(
                 text::para(
                     th,
-                    th.tr("The commander keeps it and gives it to every machine you add."),
+                    th.tr("The construct keeps it and gives it to every machine you add."),
                     text::UI,
                 )
                 .color(th.ink3),

@@ -274,7 +274,7 @@ impl State {
         let id = self.send(command);
         if id.is_none() {
             self.onboarding.error = Some(
-                self.tr("FTLL isn't connected to this Mac's commander yet.")
+                self.tr("FTLL isn't connected to this Mac's construct yet.")
                     .into(),
             );
         }
@@ -817,7 +817,7 @@ impl State {
         if self.onboarding.applying.busy() {
             self.onboarding.applying = Ask::default();
             self.onboarding.error = Some(
-                self.tr("Stopped waiting. Whatever the commander already copied stays in the loadout.")
+                self.tr("Stopped waiting. Whatever the construct already copied stays in the loadout.")
                     .into(),
             );
         }

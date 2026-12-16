@@ -57,7 +57,7 @@ pub fn config(args: Vec<String>) -> std::io::Result<Up> {
     let args = rest;
     if args.iter().any(|arg| arg == "--commander") {
         return Err(invalid(
-            "`ftll up` runs its own commander; use `ftll satellite --commander`",
+            "`ftll up` runs its own construct; use `ftll satellite --commander`",
         ));
     }
     let mut satellite = ftll_satellite::Config::from_args(args)?;
@@ -97,7 +97,7 @@ pub async fn run(mut up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Res
     // machine's satellite beside it: it belongs to the new commander now.
     ftll_commander::backup::check_start(&commander_dir, up.override_moved).map_err(|error| {
         std::io::Error::other(format!(
-            "{error}. This machine can still run threads for the new commander: `ftll join` its pairing link"
+            "{error}. This machine can still run threads for the new construct: `ftll join` its pairing link"
         ))
     })?;
     let home = MachineId(up.satellite.machine.clone());

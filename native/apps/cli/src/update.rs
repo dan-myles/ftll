@@ -148,10 +148,10 @@ fn rollback(exe: &Path, program: &[String], ready: &Path) -> ExitCode {
 
 /// `ftll update`'s usage.
 pub const USAGE: &str = "ftll update --from BINARY|CHECKOUT [--label LABEL]
-  Puts another build in place of the one this machine's service runs (the commander's, on the
-  commander), keeping the old one as <binary>.prev, and restarts the service. A checkout is built
+  Puts another build in place of the one this machine's service runs (the construct's, on the
+  construct), keeping the old one as <binary>.prev, and restarts the service. A checkout is built
   first (cargo build --release -p ftll-cli). If the service doesn't run again within a minute,
-  the old build goes back. The commander then offers its new build to its machines.";
+  the old build goes back. The construct then offers its new build to its machines.";
 
 /// `ftll update --from SRC`: the commander's own update, from a binary or a checkout.
 pub fn from(args: Vec<String>) -> ExitCode {

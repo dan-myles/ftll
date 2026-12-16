@@ -53,7 +53,7 @@ pub async fn start(
     let machine = commander.home().cloned().ok_or_else(|| {
         RpcError::new(
             ErrorCode::Unreachable,
-            "An errand needs the commander's home satellite.",
+            "An errand needs the construct's home satellite.",
         )
     })?;
     let id = crate::blobs::hex(&Sha256::digest(request.as_str().as_bytes())[..16]);
@@ -107,7 +107,7 @@ pub async fn start(
                 .ok_or_else(|| {
                     RpcError::new(
                         ErrorCode::Conflict,
-                        "Open Commander and wait for its thread first.",
+                        "Open Construct and wait for its thread first.",
                     )
                 })?;
             let now = core.now();
@@ -120,11 +120,11 @@ pub async fn start(
                 )
                 .map_err(internal)?;
             let check = if active >= SLOTS {
-                Err("Commander already has two errands in progress. Wait for one to finish.".to_owned())
+                Err("Construct already has two errands in progress. Wait for one to finish.".to_owned())
             } else if drive::summary(conn, &super::id()).map_err(internal)?.files as usize + active
                 >= ftll_protocol::captain::MAX_FILES
             {
-                Err("Commander's Drive has no room for another errand result.".to_owned())
+                Err("Construct's Drive has no room for another errand result.".to_owned())
             } else {
                 guard::check(core, launch, now)
             };
@@ -430,7 +430,7 @@ pub async fn execute(commander: &Arc<Commander>, job: Job, step: Step) -> bool {
                 |file| format!("Write the result as text in {file}."),
             );
             let text = format!(
-                "[FTLL: Commander sent this errand, not the user. Work only in this scratch folder. \
+                "[FTLL: Construct sent this errand, not the user. Work only in this scratch folder. \
                  No git. {output} Limit: {} turns, deadline {} ms since Unix epoch.]\n\n{}",
                 job.turns, job.deadline, job.brief
             );

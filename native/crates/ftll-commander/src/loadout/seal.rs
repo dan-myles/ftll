@@ -112,7 +112,7 @@ impl Sealer {
             .open_in_place(nonce, Aad::from(name.as_bytes()), &mut body)
             .map_err(|_| {
                 std::io::Error::other(format!(
-                    "the secret {name} can't be opened with this commander's key; set it again"
+                    "the secret {name} can't be opened with this construct's key; set it again"
                 ))
             })?;
         String::from_utf8(plain.to_vec())

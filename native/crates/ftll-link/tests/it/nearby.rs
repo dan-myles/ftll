@@ -28,7 +28,7 @@ async fn a_commander_on_the_lan_is_found_by_name() {
         loop {
             match browser.next().await {
                 Some(Seen::Found(nearby)) if nearby.id == commander.id() => break nearby,
-                Some(Seen::Found(nearby)) => assert_ne!(nearby.id, other.id(), "not a commander"),
+                Some(Seen::Found(nearby)) => assert_ne!(nearby.id, other.id(), "not a construct"),
                 Some(Seen::Gone(_)) => {}
                 None => panic!("the watch ended"),
             }

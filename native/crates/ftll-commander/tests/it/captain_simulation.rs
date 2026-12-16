@@ -379,7 +379,7 @@ impl World {
                 let now = self.now;
                 wake::sent(self.core(), wake_id, attempt, outcome, now).unwrap();
             }
-            Action::Errand { .. } => panic!("a named swarm cannot start a Commander errand"),
+            Action::Errand { .. } => panic!("a named swarm cannot start a Construct errand"),
             Action::Delete { .. } => {}
         }
     }
@@ -671,7 +671,7 @@ fn an_errand_keeps_its_turn_limit_and_result_across_restarts() {
         wire::Command::Create {
             captain: chief.clone(),
             project: PROJECT.into(),
-            name: "Commander".into(),
+            name: "Construct".into(),
             settings: Default::default(),
             runs_on: RunsOn::Any,
         },

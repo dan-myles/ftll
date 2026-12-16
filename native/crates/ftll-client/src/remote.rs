@@ -132,7 +132,7 @@ impl Dialer for RemoteDialer {
     fn describe(&self) -> String {
         match self {
             RemoteDialer::Tls(tls) => tls.describe(),
-            RemoteDialer::Iroh(iroh) => format!("the commander {}", iroh.target.id.fmt_short()),
+            RemoteDialer::Iroh(iroh) => format!("the construct {}", iroh.target.id.fmt_short()),
         }
     }
 }
@@ -159,7 +159,7 @@ pub fn check(link: &str) -> Result<(), String> {
     match link.trim().parse::<Join>() {
         Ok(Join::Link(_) | Join::Iroh(_)) => Ok(()),
         Ok(Join::Ask(_) | Join::IrohAsk(_)) => Err(
-            "That link has no pairing code. On the commander, open Machines, choose Pair a machine, then App, and copy that link."
+            "That link has no pairing code. On the construct, open Machines, choose Pair a machine, then App, and copy that link."
                 .into(),
         ),
         Err(error) => Err(sentence(&error.0)),
@@ -205,7 +205,7 @@ pub fn load_in(dir: &Path, keychain: &Keychain) -> io::Result<Option<Remote>> {
     }
     let pin = joined
         .pin()
-        .ok_or_else(|| io::Error::other("the commander's fingerprint is damaged; connect again"))?;
+        .ok_or_else(|| io::Error::other("the construct's fingerprint is damaged; connect again"))?;
     Ok(Some(Remote {
         commander: joined.commander.clone(),
         via: Via::Tls(Pinned::new(joined.commander, pin)),
@@ -358,7 +358,7 @@ pub async fn join_in(
                     .await
                     .map_err(|_| {
                         format!(
-                            "The commander {} didn't answer within {}s.",
+                            "The construct {} didn't answer within {}s.",
                             target.id.fmt_short(),
                             3 * CONNECT.as_secs()
                         )
@@ -450,7 +450,7 @@ pub async fn ask_in(
         }
         if tokio::time::Instant::now() >= deadline {
             break Err(format!(
-                "No one approved this Mac on the commander within {} minutes.",
+                "No one approved this Mac on the construct within {} minutes.",
                 ASK_PATIENCE.as_secs() / 60
             ));
         }
@@ -459,7 +459,7 @@ pub async fn ask_in(
                 .await
                 .map_err(|_| {
                     LinkError::closed(format!(
-                        "the commander {} didn't answer within {}s",
+                        "the construct on {} didn't answer within {}s",
                         target.id.fmt_short(),
                         3 * CONNECT.as_secs()
                     ))
@@ -542,7 +542,7 @@ pub fn watch_nearby(
                 let mut browser = match ftll_link::nearby::Browser::start().await {
                     Ok(browser) => browser,
                     Err(error) => {
-                        tracing::warn!(%error, "could not look for commanders on the LAN");
+                        tracing::warn!(%error, "could not look for constructs on the LAN");
                         return;
                     }
                 };

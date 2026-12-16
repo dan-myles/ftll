@@ -290,13 +290,13 @@ fn decide(
     {
         return Err(RpcError::new(
             ErrorCode::Forbidden,
-            "Only you can edit Commander’s profile and standing orders.",
+            "Only you can edit Construct’s profile and standing orders.",
         ));
     }
     if path.starts_with("errands/")
         && (signed.actor != Actor::Errand || signed.captain.as_str() != crate::chief::ID)
     {
-        return Err(bad("Only Commander can record an errand result.".into()));
+        return Err(bad("Only Construct can record an errand result.".into()));
     }
     let conn = core.conn();
     if super::load(conn, &signed.captain).map_err(internal)?.is_none() {

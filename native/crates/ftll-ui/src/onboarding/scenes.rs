@@ -137,7 +137,7 @@ pub fn connect_asking(s: &mut State) {
 /// `mini` refused this Mac: what happened, and Ask again.
 pub fn connect_refused(s: &mut State) {
     connect_asking(s);
-    s.joined(1, Err("The commander denied this device.".into()));
+    s.joined(1, Err("The construct denied this device.".into()));
 }
 
 pub fn welcome_starting(s: &mut State) {

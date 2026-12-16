@@ -83,7 +83,7 @@ impl DeadboltStore {
 
     fn authorise_hint(&self) -> String {
         format!(
-            "run `deadbolt join` on this commander, then `deadbolt approve <code> --vault {}` on a device that has the vault",
+            "run `deadbolt join` on this construct, then `deadbolt approve <code> --vault {}` on a device that has the vault",
             self.config.vault
         )
     }
@@ -102,7 +102,7 @@ impl DeadboltStore {
         match output.code {
             Some(0) => Ok(output),
             Some(3) => Err(SecretError::Locked {
-                hint: "run `deadbolt unlock` on this commander".into(),
+                hint: "run `deadbolt unlock` on this construct".into(),
             }),
             Some(4) => Err(SecretError::NotAuthorized {
                 hint: format!("Deadbolt refused this caller: {}", output.hint),

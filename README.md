@@ -2,7 +2,7 @@
 
 The last harness.
 
-One commander. Many machines. Agents that keep working when you look away.
+Your construct is the AI that manages your fleet. Its agents keep working when you close the app.
 
 This is a very experimental harness. It changes daily and it will break.
 

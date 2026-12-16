@@ -57,7 +57,7 @@ fn tasks() -> Vec<Task> {
     list.push(t);
     let mut t = task(
         10_402,
-        "Page the Board on the commander",
+        "Page the Board on the construct",
         TaskStatus::InReview,
         1,
         &["board", "perf"],
@@ -198,7 +198,7 @@ fn summarize(s: &mut State) {
             items: vec![
                 Waiting::Grant {
                     seq: 10_402,
-                    title: "Page the Board on the commander".into(),
+                    title: "Page the Board on the construct".into(),
                 },
                 Waiting::Post {
                     post: 44,
@@ -323,7 +323,7 @@ pub fn posts(s: &mut State) {
             43,
             PostKind::Decision,
             "ftll swarm",
-            "Leases run on the commander's clock, never a worker's.",
+            "Leases run on the construct's clock, never a worker's.",
             "general",
             false,
             18,

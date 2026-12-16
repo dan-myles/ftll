@@ -40,7 +40,7 @@ impl super::Git {
             .ok_or_else(|| {
                 RpcError::new(
                     ErrorCode::Unreachable,
-                    "Connect to the commander to sync this repository",
+                    "Connect to the construct to sync this repository",
                 )
             })?;
         Ok(Some(link))
@@ -67,7 +67,7 @@ impl<B: Backend> Orchestrator<B> {
         if pr && RepoKey::parse(&origin).is_none_or(|key| key.parts().0 != "github.com") {
             return Err(RpcError::new(
                 ErrorCode::Unsupported,
-                "The commander opens pull requests on GitHub",
+                "The construct opens pull requests on GitHub",
             ));
         }
         let managed = Managed {
@@ -90,7 +90,7 @@ impl Managed {
         match self.link.request::<_, Reply>(&Uplink::RepoForge).await {
             Ok(Reply::Forge { forge }) => Ok(forge),
             Err(LinkError::Remote(error)) => Err(error),
-            _ => Err(conflict("The commander didn't report its GitHub sign-in")),
+            _ => Err(conflict("The construct didn't report its GitHub sign-in")),
         }
     }
 
@@ -111,7 +111,7 @@ impl Managed {
                 .as_ref()
                 .is_some_and(|up| up.strip_prefix("origin/").is_none_or(|name| !branch_ok(name)))
         {
-            return Err(conflict("The commander can only push to the recorded origin"));
+            return Err(conflict("The construct can only push to the recorded origin"));
         }
         Ok(())
     }
@@ -137,9 +137,9 @@ impl Managed {
             Err(LinkError::Remote(error)) => Err(error),
             Err(error) => Err(RpcError::new(
                 ErrorCode::Unreachable,
-                format!("The commander didn't confirm the git action: {error}"),
+                format!("The construct didn't confirm the git action: {error}"),
             )),
-            _ => Err(conflict("The commander didn't confirm the git action")),
+            _ => Err(conflict("The construct didn't confirm the git action")),
         }
     }
 

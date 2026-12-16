@@ -67,7 +67,7 @@ async fn online(client: &mut Client, name: &str) {
     loop {
         let Ok(Reply::Machines { machines }) = client.command(Command::Machine(machine::Command::List)).await
         else {
-            panic!("the commander lists machines")
+            panic!("the construct lists machines")
         };
         if machines
             .iter()

@@ -184,7 +184,7 @@ fn title(th: &Theme, words: impl Into<String>) -> El {
 
 fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
     let commander =
-        super::fleet(s).map_or_else(|| th.tr("this commander").to_owned(), |f| f.commander.clone());
+        super::fleet(s).map_or_else(|| th.tr("this construct").to_owned(), |f| f.commander.clone());
     let field = text_input(&sheet.target, th.text(text::CODE))
         .key("ssh-target")
         .label(th.tr("Machine"))
@@ -249,7 +249,7 @@ fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
                                 if sheet.install {
                                     th.tr("It dials back on its own and keeps running after the SSH session ends.")
                                 } else {
-                                    th.tr("Off: this commander keeps the SSH session open and opens it again when it drops.")
+                                    th.tr("Off: this construct keeps the SSH session open and opens it again when it drops.")
                                 },
                                 text::UI,
                             )
@@ -340,7 +340,7 @@ fn steps(s: &State, th: &Theme, job: Option<&SshJob>) -> El {
             th,
             0,
             StepState::Running,
-            th.tr("Asking the commander"),
+            th.tr("Asking the construct"),
             None,
         )],
         Some(job) => job
@@ -374,8 +374,8 @@ fn progress(s: &State, th: &Theme, sheet: &SshSheet, stage: &Stage) -> El {
             } else {
                 localized!(
                     th,
-                    "{name} stays linked while this commander runs, and links again when it starts. Add it again with Install turned on to keep it running on its own.",
-                    "{name} seguirá conectado mientras el coordinador esté activo y volverá a conectarse al reiniciarlo. Para que funcione por su cuenta, añádelo otra vez con la instalación activada."
+                    "{name} stays linked while this construct runs, and links again when it starts. Add it again with Install turned on to keep it running on its own.",
+                    "{name} seguirá conectado mientras el constructo esté activo y volverá a conectarse al reiniciarlo. Para que funcione por su cuenta, añádelo otra vez con la instalación activada."
                 )
             },
         ),
@@ -385,7 +385,7 @@ fn progress(s: &State, th: &Theme, sheet: &SshSheet, stage: &Stage) -> El {
         ),
         _ => (
             localized!(th, "Adding {target}", "Añadiendo {target}"),
-            th.tr("This keeps going on the commander if you close the sheet.")
+            th.tr("This keeps going on the construct if you close the sheet.")
                 .to_owned(),
         ),
     };

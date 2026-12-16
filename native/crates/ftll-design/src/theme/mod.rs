@@ -234,6 +234,7 @@ impl Language {
             "Always in this thread" => "Siempre en este hilo",
             "Cancel" => "Cancelar",
             "Command palette" => "Paleta de comandos",
+            "Construct" => "Constructo",
             "Copy" => "Copiar",
             "Denied" => "Denegado",
             "Deny" => "Denegar",

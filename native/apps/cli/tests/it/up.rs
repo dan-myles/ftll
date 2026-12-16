@@ -93,7 +93,7 @@ async fn ftll_up_is_a_commander_with_its_satellite_beside_it() {
     assert_eq!(
         client.welcome.role,
         Role::Commander,
-        "the app links to the commander"
+        "the app links to the construct"
     );
     let home = home_online(&mut client).await;
     assert_eq!(home.os, std::env::consts::OS);
@@ -162,7 +162,7 @@ async fn ftll_up_moves_a_satellite_from_before_the_commander_and_keeps_its_threa
         }
         assert!(
             Instant::now() < deadline,
-            "the old project never reached the commander"
+            "the old project never reached the construct"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }

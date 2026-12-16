@@ -223,7 +223,7 @@ async fn serve(listener: TcpListener, commander: Weak<Commander>) {
                 async move {
                     let response = match commander.upgrade() {
                         Some(commander) => answer(&commander, request).await,
-                        None => plain(StatusCode::SERVICE_UNAVAILABLE, "the commander stopped"),
+                        None => plain(StatusCode::SERVICE_UNAVAILABLE, "the construct stopped"),
                     };
                     Ok::<_, Infallible>(response)
                 }

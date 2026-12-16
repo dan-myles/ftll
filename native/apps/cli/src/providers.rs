@@ -50,7 +50,7 @@ fn ask(args: &Args, command: provider::Command) -> Result<provider::Reply, Failu
         Reply::Accepted => Ok(provider::Reply::SignInState {
             state: SignInState::Expired,
         }),
-        other => Err(Failure::failed(format!("the commander answered {other:?}"))),
+        other => Err(Failure::failed(format!("the construct answered {other:?}"))),
     }
 }
 

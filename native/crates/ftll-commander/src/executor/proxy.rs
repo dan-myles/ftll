@@ -119,7 +119,7 @@ pub async fn forward(
                 502,
                 id,
                 &format!(
-                    "FTLL's commander couldn't reach Executor: {}",
+                    "FTLL's construct couldn't reach Executor: {}",
                     crate::catalog::client::describe(&error)
                 ),
             );
@@ -130,11 +130,11 @@ pub async fn forward(
     if status == 401 || status == 403 {
         // Executor's own sign-in challenge would send OpenCode looking for OAuth: the credential is
         // the commander's to fix, not the agent's.
-        tracing::warn!(status, "Executor refused the commander's credential");
+        tracing::warn!(status, "Executor refused the construct's credential");
         return McpResponse::error(
             502,
             id,
-            "Executor refused FTLL's commander's credential. Check it with `ftll mcp executor status`.",
+            "Executor refused FTLL's construct's credential. Check it with `ftll mcp executor status`.",
         );
     }
     let headers: Vec<(String, String)> = response

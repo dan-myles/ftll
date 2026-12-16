@@ -83,7 +83,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                         "match": (score * 100.0).round() / 100.0,
                     })).collect::<Vec<_>>(),
                 }))),
-                Err(error) => refused(format!("FTLL's commander failed: {error}")),
+                Err(error) => refused(format!("FTLL's construct failed: {error}")),
             }
         }
         Args::Report {
@@ -210,7 +210,7 @@ async fn triaged(ctx: &Ctx, op: Op) -> Done {
             "Only a swarm's orchestrator given triage (its triage_issues setting) can triage issues. Report or \
 comment instead; a person triages on the Issues screen.",
         ),
-        Err(error) => refused(format!("FTLL's commander failed: {error}")),
+        Err(error) => refused(format!("FTLL's construct failed: {error}")),
     }
 }
 

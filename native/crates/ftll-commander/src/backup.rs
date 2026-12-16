@@ -98,12 +98,12 @@ pub fn check_start(dir: &Path, override_moved: bool) -> io::Result<()> {
         return Ok(());
     };
     if override_moved {
-        tracing::warn!(to = %marker.to, "starting a commander that was moved away (--override); make sure the other one is stopped");
+        tracing::warn!(to = %marker.to, "starting a construct that was moved away (--override); make sure the other one is stopped");
         std::fs::remove_file(dir.join(MOVED))?;
         return sync_dir(dir);
     }
     Err(io::Error::other(format!(
-        "this commander was moved (exported to {}). It won't start here, so two commanders never run one fleet. \
+        "this construct was moved (exported to {}). It won't start here, so two constructs never run one fleet. \
          Run the imported one on the new machine, or start this one with --override if the move was undone",
         marker.to
     )))
@@ -361,7 +361,7 @@ pub fn restore(dir: &Path, name: &str, at_swap: impl FnOnce()) -> io::Result<Res
     }
     let _lock = crate::lock(dir).map_err(|_| {
         io::Error::other(
-            "a restore needs the commander stopped: quit FTLL, or stop its service, and restore again",
+            "a restore needs the construct stopped: quit FTLL, or stop its service, and restore again",
         )
     })?;
     let restored = list(dir)?

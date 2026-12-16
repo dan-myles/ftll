@@ -153,7 +153,7 @@ pub async fn command(
     use config::Command as C;
     let reply = match command {
         C::Apply { .. } => {
-            return Err(bad("only a commander sends config.apply, to its own satellites"));
+            return Err(bad("only a construct sends config.apply, to its own satellites"));
         }
         C::LoadoutList => commander.read(list).await?,
         C::LoadoutGet { name } => commander.read(move |core| get(core, &name)).await?,
@@ -408,7 +408,7 @@ fn plan_change(
                 return Ok(None);
             }
             if existing.is_none() && rows.len() >= MAX_LOADOUTS {
-                return Err(bad(format!("a commander keeps at most {MAX_LOADOUTS} loadouts")));
+                return Err(bad(format!("a construct keeps at most {MAX_LOADOUTS} loadouts")));
             }
             let mut catalog = store::catalog(&rows);
             catalog.insert(loadout.name.clone(), loadout.clone());
@@ -430,7 +430,7 @@ fn plan_change(
                     for file in &skill.files {
                         if !blobs.has(&file.blob) {
                             return Err(bad(format!(
-                                "skill:{}: {} ({}) isn't on the commander yet; store it with blob.put first",
+                                "skill:{}: {} ({}) isn't on the construct yet; store it with blob.put first",
                                 skill.name, file.path, file.blob
                             )));
                         }
@@ -521,7 +521,7 @@ fn plan_change(
         Change::SecretSet { name, value, write } => {
             let secrets = store::secrets(conn).map_err(internal)?;
             if !secrets.contains_key(&name) && secrets.len() >= MAX_SECRETS {
-                return Err(bad(format!("a commander keeps at most {MAX_SECRETS} secrets")));
+                return Err(bad(format!("a construct keeps at most {MAX_SECRETS} secrets")));
             }
             use crate::secrets::delivery;
             let reference = match write {
@@ -677,7 +677,7 @@ fn check_target(core: &Core, scope: &Scope) -> Result<(), RpcError> {
             } else {
                 Err(RpcError::new(
                     ErrorCode::NotFound,
-                    format!("this commander has never seen a machine {machine}"),
+                    format!("this construct has never seen a machine {machine}"),
                 ))
             }
         }
@@ -978,7 +978,7 @@ async fn sync(commander: &Arc<Commander>, machine: Option<MachineId>) -> Result<
         Some(machine) => {
             return Err(RpcError::new(
                 ErrorCode::NotFound,
-                format!("this commander has never seen a machine {machine}"),
+                format!("this construct has never seen a machine {machine}"),
             ));
         }
         None => known,

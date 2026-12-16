@@ -4,18 +4,18 @@
 
 - [CONTRIBUTING.md](CONTRIBUTING.md): build, run, test, the repository layout, how a change lands
 - [STYLE.md](STYLE.md): how the code and the words are written
-- [HEADLESS.md](HEADLESS.md): a commander or satellite without a screen, and a Mac that only connects to one
+- [HEADLESS.md](HEADLESS.md): a construct or satellite without a screen, and a Mac that only connects to one
 - [THIRD-PARTY.md](THIRD-PARTY.md): fonts, images and code FTLL ships under their own licences
 
 ## How it works
 
-- [ARCHITECTURE.md](ARCHITECTURE.md): the app, the commander, satellites and the links between them
-- [COMMANDER.md](COMMANDER.md): the commander machine: projects, swarms, memory, loadouts, updates
+- [ARCHITECTURE.md](ARCHITECTURE.md): the app, the construct, satellites and the links between them
+- [COMMANDER.md](COMMANDER.md): the machine running the construct: projects, swarms, memory, loadouts, updates
 - [AUTOPILOT.md](AUTOPILOT.md) explains how a thread takes a pull request through checks and review.
 - [FLEET.md](FLEET.md): build hosts, simulator hosts and device mirrors
 - [BOAT.md](BOAT.md): Linux machines rented from Boat, joined as satellites
-- [BYOK.md](BYOK.md): accounts and keys on the commander, for every machine
-- [SECRETS.md](SECRETS.md): secrets by reference, the operator's vault, and moving a commander
+- [BYOK.md](BYOK.md): accounts and keys on the construct, for every machine
+- [SECRETS.md](SECRETS.md): secrets by reference, the operator's vault, and moving a construct
 - [ISSUES.md](ISSUES.md): issues agents file about friction they hit, and how people triage them
 - [MCP.md](MCP.md): FTLL's own tools for agents
 - [VISUALS.md](VISUALS.md): charts, pictures and artifacts in chat

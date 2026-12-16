@@ -371,7 +371,7 @@ impl IrohTarget {
 
     fn parse(authority: &str, query: Option<&str>) -> Result<Self, BadLink> {
         let id = crate::iroh::parse_id(authority.trim_end_matches('/')).ok_or_else(|| {
-            BadLink("the commander's key in the link is damaged; copy the whole link again".into())
+            BadLink("the construct's key in the link is damaged; copy the whole link again".into())
         })?;
         let mut relay = RelayHint::Off;
         let mut addrs = Vec::new();
@@ -661,7 +661,7 @@ impl Joined {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
-                        "{} is damaged ({error}); join the commander again",
+                        "{} is damaged ({error}); join the construct again",
                         path.display()
                     ),
                 )
@@ -693,7 +693,7 @@ impl Joined {
         let endpoint = self.endpoint.as_deref()?;
         Some((|| {
             let id = crate::iroh::parse_id(endpoint)
-                .ok_or_else(|| BadLink(format!("the commander key {endpoint:?} is damaged")))?;
+                .ok_or_else(|| BadLink(format!("the construct key {endpoint:?} is damaged")))?;
             let relay = RelayHint::parse(self.relay.as_deref().unwrap_or("off"))?;
             let addrs = self.addrs.iter().filter_map(|addr| addr.parse().ok()).collect();
             Ok(IrohTarget { id, relay, addrs })

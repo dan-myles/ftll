@@ -257,7 +257,7 @@ async fn secrets_move_by_reference_and_resolve_once_the_vault_trusts_the_new_com
     assert_eq!(
         page.store,
         helper(&vault),
-        "the choice of vault moved with the commander"
+        "the choice of vault moved with the construct"
     );
     assert_eq!(page.unreadable(), 2, "{page:?}");
     assert!(matches!(&page.status, Status::NotAuthorized { hint } if hint.contains("fake-authorise hq")));
@@ -896,7 +896,7 @@ async fn dispatch_uses_the_link_scope_and_latest_value_and_keeps_only_scrubbed_o
     let revoked = run(job("after-revoke")).await;
     assert!(revoked.error && revoked.text.contains("removed"));
     let offline = forward(&UplinkSlot::default(), job("offline"), WAIT, Duration::ZERO).await;
-    assert!(offline.error && offline.text.contains("commander"));
+    assert!(offline.error && offline.text.contains("construct"));
     let Reply::Secret(secret::Reply::Policy { scope, recent, .. }) = app
         .command(Command::Secret(secret::Command::Policy { name: name.into() }))
         .await

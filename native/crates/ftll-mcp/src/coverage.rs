@@ -19,7 +19,7 @@ pub enum Cover {
 use Cover::{Action, Excluded};
 
 const TRUST: Cover = Excluded(
-    "pairing and trust stay with a person at the commander (`ftll pair`, `ftll devices`): an agent never \
+    "pairing and trust stay with a person at the construct (`ftll pair`, `ftll devices`): an agent never \
 mints, approves or revokes a device",
 );
 const SIGN_IN: Cover = Excluded(
@@ -35,23 +35,23 @@ them in the app",
 // Boat machines (V1)
 const RENT: Cover = Excluded(
     "rents, stops or deletes machines that cost the person money at Boat; the person decides that at the \
-commander (`ftll machines boat`, the Machines screen). Agents see a rented machine once it joins, in `machine list`",
+construct (`ftll machines boat`, the Machines screen). Agents see a rented machine once it joins, in `machine list`",
 );
 // Portable secrets (K2)
 const VAULT: Cover = Excluded(
-    "changes where the commander keeps its own secrets, or forgets one; the person does that in the app",
+    "changes where the construct keeps its own secrets, or forgets one; the person does that in the app",
 );
 const PRESENCE: Cover = Excluded("the person's own presence at the app, which an agent can't stand in for");
 // Builds (F2)
 const REPOS_STEP: Cover = Excluded(
-    "the commander's own step to carry a repository to or from one of its machines, never a client's",
+    "the construct's own step to carry a repository to or from one of its machines, never a client's",
 );
 const BUILD_STEP: Cover = Excluded(
-    "a step of a build, which only the commander sends the machines involved; agents build with the build tool",
+    "a step of a build, which only the construct sends the machines involved; agents build with the build tool",
 );
 // Thread transfer (H9)
 const TRANSFER_STEP: Cover = Excluded(
-    "a step of a move, which only the commander sends its satellites; agents move a thread with `thread move`",
+    "a step of a move, which only the construct sends its satellites; agents move a thread with `thread move`",
 );
 
 /// Commands that are not one action each ([`crate::tools::commands::ROWS`] holds those).
@@ -113,7 +113,7 @@ pub const COMMANDS: &[(&str, Cover)] = &[
     (
         "files.exist",
         Excluded(
-            "the commander's check of the paths and identifiers memory cites, which a dream gets as `drift`; agents read files with `files`",
+            "the construct's check of the paths and identifiers memory cites, which a dream gets as `drift`; agents read files with `files`",
         ),
     ),
     (
@@ -128,7 +128,7 @@ pub const COMMANDS: &[(&str, Cover)] = &[
     (
         "machine.reach",
         Excluded(
-            "opening the commander to other machines is a person's decision about their network, as \
+            "opening the construct to other machines is a person's decision about their network, as \
 pairing is; agents read it with `machine network`",
         ),
     ),
@@ -151,7 +151,7 @@ about their machines, as pairing is; agents see the machines with `machine list`
     ),
     (
         "config.apply",
-        Excluded("the commander's own command to a satellite"),
+        Excluded("the construct's own command to a satellite"),
     ),
     ("automation.rotate_secret", SECRET),
     ("provider.sign_in", SIGN_IN),
@@ -188,7 +188,7 @@ decides when, in the app's Machines screen",
     ),
     (
         "update.apply",
-        Excluded("the commander's own step to its satellites, never a client's"),
+        Excluded("the construct's own step to its satellites, never a client's"),
     ),
     (
         "update.app",
@@ -205,13 +205,13 @@ person decides when, in the app's Machines screen",
     (
         "update.now",
         Excluded(
-            "restarts the commander and then every machine on a new release; the person decides when, in \
+            "restarts the construct and then every machine on a new release; the person decides when, in \
 Settings › Updates",
         ),
     ),
     (
         "update.release",
-        Excluded("the commander's own step to its satellites, never a client's"),
+        Excluded("the construct's own step to its satellites, never a client's"),
     ),
     ("transfer.abandon", TRANSFER_STEP),
     // Builds (F2): the app's cancel and log reads, and the commander's own steps.
@@ -237,11 +237,11 @@ Settings › Updates",
     ),
     (
         "scratch.create",
-        Excluded("only the Commander makes scratch projects"),
+        Excluded("only the Construct makes scratch projects"),
     ),
     (
         "project.promote",
-        Excluded("only the Commander makes scratch projects"),
+        Excluded("only the Construct makes scratch projects"),
     ),
     // Repos, not folders (G1): the commander's own steps to its machines.
     ("repos.heads", REPOS_STEP),
@@ -267,15 +267,15 @@ Settings › Updates",
     ("chief.errand", Action("chief", "errand")),
     (
         "chief.open",
-        Excluded("turning Commander on is the person's, the first time they open it in the app"),
+        Excluded("turning Construct on is the person's, the first time they open it in the app"),
     ),
     (
         "chief.pause",
-        Excluded("pausing Commander is the person's control over it; an agent never pauses or resumes it"),
+        Excluded("pausing Construct is the person's control over it; an agent never pauses or resumes it"),
     ),
     (
         "chief.resume",
-        Excluded("pausing Commander is the person's control over it; an agent never pauses or resumes it"),
+        Excluded("pausing Construct is the person's control over it; an agent never pauses or resumes it"),
     ),
     // Issues agents file (I1): agents search and comment through `ftll_issue`; triage is a person's.
     ("feedback.list", Action("issue", "search")),
@@ -383,7 +383,7 @@ pub const REQUESTS: &[(&str, Cover)] = &[
     ),
     (
         "subscribe_log",
-        Excluded("a satellite's log, for its commander only"),
+        Excluded("a satellite's log, for its construct only"),
     ),
 ];
 
@@ -449,7 +449,7 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("thread.jump.8", VIEW),
     ("thread.jump.9", VIEW),
     ("chief.open", VIEW),
-    ("chief.pause", Excluded("only a person may pause Commander")),
+    ("chief.pause", Excluded("only a person may pause Construct")),
     ("navigation.back", VIEW),
     ("navigation.forward", VIEW),
     ("view.inbox", Action("queue", "list")),

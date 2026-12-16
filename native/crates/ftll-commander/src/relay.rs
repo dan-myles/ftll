@@ -58,7 +58,7 @@ impl AccessControl for Devices {
         } else {
             tracing::debug!(key = %request.endpoint_id().fmt_short(), "the relay refused a stranger");
             Access::Deny {
-                reason: Some("this relay carries only its commander's own devices".into()),
+                reason: Some("this relay carries only its construct's own devices".into()),
             }
         }
     }

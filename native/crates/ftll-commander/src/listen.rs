@@ -21,7 +21,7 @@ use ftll_link::transport::tcp::TcpListener;
 
 /// The warning on a pairing link when nothing outside this machine can reach it. A sentence, as
 /// the app shows it under the link and `ftll pair` prints it.
-pub const LOOPBACK_ONLY: &str = "Only this machine can use this link: the commander listens on 127.0.0.1 alone. \
+pub const LOOPBACK_ONLY: &str = "Only this machine can use this link: the construct listens on 127.0.0.1 alone. \
      To pair another machine, let other machines reach it in the app (Settings, Machines), or start it \
      with --listen lan.";
 

@@ -51,7 +51,7 @@ pub fn target(core: &Core, caller: &Caller, thread: &ThreadId, need: Need) -> Re
         return Err(unknown(thread));
     };
     let child = parent(core, thread)
-        .map_err(|error| ToolResult::error(format!("FTLL's commander failed: {error}")))?
+        .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))?
         .as_ref()
         == Some(caller.id());
     let allowed = match need {

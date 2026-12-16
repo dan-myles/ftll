@@ -24,10 +24,10 @@ fn bad(message: impl Into<String>) -> RpcError {
 pub async fn command(commander: &Arc<Commander>, id: RequestId, command: Command) -> Result<Reply, RpcError> {
     match command {
         Command::Machine { machine } => update_machine(commander, id, machine).await,
-        Command::Apply { .. } => Err(bad("only a commander sends update.apply, to its own satellites")),
+        Command::Apply { .. } => Err(bad("only a construct sends update.apply, to its own satellites")),
         // Auto-updates (U7)
         Command::Release { .. } => Err(bad(
-            "only a commander sends update.release, to its own satellites",
+            "only a construct sends update.release, to its own satellites",
         )),
         Command::Status | Command::Check | Command::Now => crate::release::command(commander, command).await,
         Command::App => app_bundle(commander).await,
@@ -73,7 +73,7 @@ async fn offer(commander: &Arc<Commander>) -> Result<(BlobId, u64), RpcError> {
         let source = match std::env::var_os(OFFER) {
             Some(path) => std::path::PathBuf::from(path),
             None => build::exe()
-                .ok_or_else(|| std::io::Error::other("this commander can't tell which binary it runs"))?
+                .ok_or_else(|| std::io::Error::other("this construct can't tell which binary it runs"))?
                 .to_owned(),
         };
         let digest = build::file_digest(&source)?;
@@ -120,12 +120,12 @@ fn own_bundle() -> Option<std::path::PathBuf> {
 /// `update.app`: this commander's app bundle, zipped into the blob store once per build.
 async fn app_bundle(commander: &Arc<Commander>) -> Result<Reply, RpcError> {
     let build = build::digest()
-        .ok_or_else(|| RpcError::new(ErrorCode::Unsupported, "this commander can't read its own binary"))?
+        .ok_or_else(|| RpcError::new(ErrorCode::Unsupported, "this construct can't read its own binary"))?
         .to_owned();
     let Some(bundle) = own_bundle().filter(|_| cfg!(target_os = "macos")) else {
         return Err(RpcError::new(
             ErrorCode::Unsupported,
-            "this commander doesn't run from FTLL.app, so it has no app to hand out",
+            "this construct doesn't run from FTLL.app, so it has no app to hand out",
         ));
     };
     let blobs = commander.loadouts().blobs().clone();
@@ -179,7 +179,7 @@ async fn update_machine(
         return Err(RpcError::new(
             ErrorCode::Unsupported,
             format!(
-                "{} is {} on {}; this commander's build is for {os} on {arch}",
+                "{} is {} on {}; this construct's build is for {os} on {arch}",
                 found.display_name(),
                 found.os,
                 found.arch

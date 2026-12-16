@@ -10,8 +10,8 @@ and uses `captain` for the persistent orchestrator machinery.
 
 ## 0. The ask
 
-> "we should have a way to start threads on the commander that have no project, but this is more of
-> a bot system, we need to be able to TALK to our commander! this is a master thread sort of like a
+> "we should have a way to start threads on the construct that have no project, but this is more of
+> a bot system, we need to be able to TALK to our construct! this is a master thread sort of like a
 > swarm that coordinates our swarms, that also dreams etc, its basically as swarm for our swarms or
 > what a chief of staff would be like, think about this thoroughly please, has to be done well!"
 > (the user, 2026-12-15)

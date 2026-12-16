@@ -158,12 +158,12 @@ pub fn notify(
     let chief = crate::chief::is_chief(conn, thread).map_err(internal)?
         && crate::chief::project(conn).map_err(internal)?.as_ref() == Some(project);
     if chief && crate::chief::guard::paused(conn).map_err(internal)?.is_some() {
-        return Err(RpcError::new(ErrorCode::Conflict, "Commander is paused."));
+        return Err(RpcError::new(ErrorCode::Conflict, "Construct is paused."));
     }
     if !chief && leads.as_ref() != Some(project) {
         return Err(RpcError::new(
             ErrorCode::Forbidden,
-            "Only Commander or a swarm's lead thread can notify the user. To ask the user something, call `ftll_ask_user`.",
+            "Only Construct or a swarm's lead thread can notify the user. To ask the user something, call `ftll_ask_user`.",
         ));
     }
     let mut ask = ask.check().map_err(|e| RpcError::new(ErrorCode::BadRequest, e))?;

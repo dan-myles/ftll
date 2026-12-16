@@ -262,7 +262,7 @@ impl<B: Backend> Server<B> {
             {
                 let _ = incoming.fail(RpcError::new(
                     ErrorCode::BadRequest,
-                    "only this machine's commander moves threads",
+                    "only the construct on this machine moves threads",
                 ));
                 return;
             }
@@ -282,7 +282,7 @@ impl<B: Backend> Server<B> {
                     Some(_) => {
                         let _ = incoming.fail(RpcError::new(
                             ErrorCode::BadRequest,
-                            "only this machine's commander carries repositories",
+                            "only the construct on this machine carries repositories",
                         ));
                     }
                     None => {
@@ -303,7 +303,7 @@ impl<B: Backend> Server<B> {
                     Some(_) => {
                         let _ = incoming.fail(RpcError::new(
                             ErrorCode::BadRequest,
-                            "only this machine's commander runs builds",
+                            "only the construct on this machine runs builds",
                         ));
                     }
                     None => {
@@ -339,7 +339,7 @@ impl<B: Backend> Server<B> {
                 if link.remote().role != Role::Commander {
                     let _ = incoming.fail(RpcError::new(
                         ErrorCode::BadRequest,
-                        "only this machine's commander installs its agent",
+                        "only the construct on this machine installs its agent",
                     ));
                     return;
                 }
@@ -451,7 +451,7 @@ impl<B: Backend> Server<B> {
             Request::SubscribeFleet => {
                 let _ = incoming.fail(RpcError::new(
                     ErrorCode::Unsupported,
-                    "a satellite has no fleet; its commander does",
+                    "a satellite has no fleet; its construct does",
                 ));
                 return;
             }
@@ -459,7 +459,7 @@ impl<B: Backend> Server<B> {
             Request::SubscribeHub => {
                 let _ = incoming.fail(RpcError::new(
                     ErrorCode::Unsupported,
-                    "a satellite has no project hubs; its commander does",
+                    "a satellite has no project hubs; its construct does",
                 ));
                 return;
             }
@@ -467,7 +467,7 @@ impl<B: Backend> Server<B> {
             Request::SubscribeAutomations => {
                 let _ = incoming.fail(RpcError::new(
                     ErrorCode::Unsupported,
-                    "a satellite has no automations; its commander does",
+                    "a satellite has no automations; its construct does",
                 ));
                 return;
             }
@@ -475,7 +475,7 @@ impl<B: Backend> Server<B> {
             Request::SubscribeQueue => {
                 let _ = incoming.fail(RpcError::new(
                     ErrorCode::Unsupported,
-                    "a satellite has no decision queue; its commander does",
+                    "a satellite has no decision queue; its construct does",
                 ));
                 return;
             }
@@ -483,7 +483,7 @@ impl<B: Backend> Server<B> {
             Request::SubscribeBoard { .. } => {
                 let _ = incoming.fail(RpcError::new(
                     ErrorCode::Unsupported,
-                    "a satellite has no Boards; its commander does",
+                    "a satellite has no Boards; its construct does",
                 ));
                 return;
             }
@@ -491,7 +491,7 @@ impl<B: Backend> Server<B> {
             Request::SubscribeFlows => {
                 let _ = incoming.fail(RpcError::new(
                     ErrorCode::Unsupported,
-                    "a satellite has one link; its commander has the fleet's",
+                    "a satellite has one link; its construct has the fleet's",
                 ));
                 return;
             }
@@ -623,7 +623,7 @@ impl<B: Backend> Server<B> {
         at: Option<ftll_protocol::Millis>,
     ) {
         if link.remote().role != Role::Commander {
-            let error = RpcError::new(ErrorCode::BadRequest, "only a commander may follow this log");
+            let error = RpcError::new(ErrorCode::BadRequest, "only a construct may follow this log");
             let _ = incoming.fail(error);
             return;
         }
@@ -763,7 +763,7 @@ impl<B: Backend> Server<B> {
         if link.remote().role != Role::Commander {
             let _ = incoming.fail(RpcError::new(
                 ErrorCode::BadRequest,
-                "only this machine's commander gives it accounts",
+                "only the construct on this machine gives it accounts",
             ));
             return;
         }
@@ -777,7 +777,7 @@ impl<B: Backend> Server<B> {
         tokio::spawn(async move {
             let outcome = credentials.push(push).await;
             if let Err(error) = &outcome {
-                tracing::warn!(%error, "could not take the commander's accounts");
+                tracing::warn!(%error, "could not take the construct's accounts");
             }
             let _ = answer(incoming, outcome);
         });
@@ -790,7 +790,7 @@ impl<B: Backend> Server<B> {
         if link.remote().role != Role::Commander {
             let _ = incoming.fail(RpcError::new(
                 ErrorCode::BadRequest,
-                "only this machine's commander updates it",
+                "only the construct on this machine updates it",
             ));
             return;
         }
@@ -832,7 +832,7 @@ impl<B: Backend> Server<B> {
         if link.remote().role != Role::Commander {
             let _ = incoming.fail(RpcError::new(
                 ErrorCode::BadRequest,
-                "only this machine's commander updates it",
+                "only the construct on this machine updates it",
             ));
             return;
         }
@@ -869,7 +869,7 @@ impl<B: Backend> Server<B> {
         if link.remote().role != Role::Commander {
             let error = RpcError::new(
                 ErrorCode::BadRequest,
-                "only this machine's commander pushes config",
+                "only the construct on this machine pushes config",
             );
             let _ = incoming.fail(error);
             return;
@@ -891,7 +891,7 @@ impl<B: Backend> Server<B> {
                 })
             });
             if let Err(error) = &outcome {
-                tracing::warn!(%error, "could not apply the commander's config");
+                tracing::warn!(%error, "could not apply the construct's config");
             }
             let _ = answer(incoming, outcome);
         });

@@ -1,5 +1,5 @@
 //! Dogfood follow-ups (F3): who can reach the commander, changed while it runs. A real
-//! `ftll commander` on a throwaway folder starts on this machine only; a satellite on this
+//! `ftll construct` on a throwaway folder starts on this machine only; a satellite on this
 //! machine links; the app's `machine.reach` opens it to the LAN with no restart; a second
 //! satellite then pairs over the LAN address with `ftll pair` and `ftll join` and comes online,
 //! while the first satellite's link and the app's own stay up. Every piece is its own process,
@@ -45,11 +45,11 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// `ftll commander` on a port the OS picks, with `flags`: with no `--listen`, where the app chose,
+/// `ftll construct` on a port the OS picks, with `flags`: with no `--listen`, where the app chose,
 /// at first this machine only. Returns it and its loopback address once it listens.
 fn commander(dir: &Path, flags: &[&str]) -> (Running, SocketAddr) {
     let mut child = Process::new(FTLL)
-        .args(["commander", "--port", "0", "--name", "commander"])
+        .args(["construct", "--port", "0", "--name", "commander"])
         .args(flags)
         .arg("--data-dir")
         .arg(dir)
@@ -59,7 +59,7 @@ fn commander(dir: &Path, flags: &[&str]) -> (Running, SocketAddr) {
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .expect("ftll commander starts");
+        .expect("ftll construct starts");
     let stdout = child.stdout.take().unwrap();
     let (found, address) = mpsc::channel();
     std::thread::spawn(move || {
@@ -75,7 +75,7 @@ fn commander(dir: &Path, flags: &[&str]) -> (Running, SocketAddr) {
     let running = Running(child);
     let addr = address
         .recv_timeout(WAIT)
-        .expect("the commander says where it listens")
+        .expect("the construct says where it listens")
         .parse()
         .expect("an address");
     (running, addr)
@@ -94,7 +94,7 @@ async fn online(client: &mut Client, name: &str) {
     loop {
         let Ok(Reply::Machines { machines }) = client.command(Command::Machine(machine::Command::List)).await
         else {
-            panic!("the commander lists machines")
+            panic!("the construct lists machines")
         };
         if machines
             .iter()

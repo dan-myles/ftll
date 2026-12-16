@@ -1,7 +1,7 @@
 [
-  {"t": 0.5, "type": "mark", "name": "welcome"},
-  {"t": 1.0, "type": "click", "key": "role-commander", "wait_s": 60},
-  {"t": 1.5, "type": "click", "key": "onboarding-continue", "wait_s": 60},
+  {"t": 2.0, "type": "move", "key": "welcome-roles", "wait_s": 60},
+  {"t": 2.3, "type": "click", "key": "role-commander", "wait_s": 60},
+  {"t": 2.9, "type": "click", "key": "onboarding-continue", "wait_s": 60},
   {"t": 4.0, "type": "mark", "name": "agent"},
   {"t": 4.5, "type": "move", "key": "checks", "wait_s": 60},
   {"t": 4.7, "type": "mark", "name": "agent-failed"},
@@ -38,9 +38,10 @@
   {"t": 16.5, "type": "move", "key": "pairing-command", "wait_s": 30},
   {"t": 17.0, "type": "mark", "name": "pairing"},
   {"t": 17.5, "type": "key", "name": "Enter"},
-  {"t": 18.5, "type": "mark", "name": "done"},
   {"t": 19.0, "type": "move", "key": "done-facts", "wait_s": 30},
-  {"t": 19.5, "type": "click", "key": "open-ftll", "wait_s": 30},
+  {"t": 19.4, "type": "click", "key": "done-login", "wait_s": 60},
+  {"t": 20.0, "type": "mark", "name": "done"},
+  {"t": 20.2, "type": "click", "key": "open-ftll", "wait_s": 30},
   {"t": 20.5, "type": "move", "key": "composer-input", "wait_s": 60},
   {"t": 21.0, "type": "mark", "name": "first-thread"}
 ]

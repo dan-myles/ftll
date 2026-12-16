@@ -119,10 +119,10 @@ pub async fn upload<B: Backend>(
             path: path.to_owned(),
         }),
         Err(LinkError::Remote(error)) => {
-            Err(format!("FTLL's commander refused the upload: {}", error.message))
+            Err(format!("FTLL's construct refused the upload: {}", error.message))
         }
         Err(error) => Err(format!(
-            "The upload to FTLL's commander didn't finish ({error}). Publish again."
+            "The upload to FTLL's construct didn't finish ({error}). Publish again."
         )),
     }
 }

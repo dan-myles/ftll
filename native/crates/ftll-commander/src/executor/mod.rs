@@ -47,8 +47,8 @@ fn internal(error: impl std::fmt::Display) -> RpcError {
 /// The built-in loadout: the one `executor` MCP server, reached through each satellite's tunnel.
 pub fn builtin() -> Loadout {
     Loadout {
-        description: "Executor, the one MCP server: the commander's Executor, reached through FTLL. \
-                      Credentials stay on the commander and agents load tools on demand."
+        description: "Executor, the one MCP server: the construct's Executor, reached through FTLL. \
+                      Credentials stay on the construct and agents load tools on demand."
             .into(),
         items: vec![Item::Mcp(McpServer {
             name: protocol::SERVER.into(),
@@ -255,7 +255,7 @@ impl Executor {
                 .await
                 .is_err()
             {
-                return Err("FTLL's commander is still starting Executor; try again in a moment.".into());
+                return Err("FTLL's construct is still starting Executor; try again in a moment.".into());
             }
         }
     }
@@ -288,9 +288,9 @@ impl Executor {
 
 fn not_ready(live: &Live) -> String {
     let mut message = match (&live.mode, live.state) {
-        (Mode::Off, _) => "Executor isn't set up on FTLL's commander.".to_owned(),
-        (_, State::NotInstalled) => "Executor isn't installed on FTLL's commander.".to_owned(),
-        _ => "FTLL's commander can't reach Executor right now.".to_owned(),
+        (Mode::Off, _) => "Executor isn't set up on FTLL's construct.".to_owned(),
+        (_, State::NotInstalled) => "Executor isn't installed on FTLL's construct.".to_owned(),
+        _ => "FTLL's construct can't reach Executor right now.".to_owned(),
     };
     if let Some(detail) = &live.detail {
         message.push(' ');
@@ -342,7 +342,7 @@ async fn apply(commander: &Arc<Commander>, mode: Mode) {
             let Some(binary) = supervise::binary(&dir) else {
                 set(
                     State::NotInstalled,
-                    Some(format!("Executor {PINNED} isn't installed on this commander")),
+                    Some(format!("Executor {PINNED} isn't installed on this construct")),
                     Some("ftll mcp executor install"),
                     None,
                 );

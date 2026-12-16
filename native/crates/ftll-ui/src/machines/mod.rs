@@ -506,8 +506,8 @@ impl State {
                     Ok(other) => {
                         pair.error = Some(localized!(
                             language,
-                            "The commander answered {other:?}.",
-                            "El coordinador respondió {other:?}."
+                            "The construct answered {other:?}.",
+                            "El constructo respondió {other:?}."
                         ))
                     }
                     Err(error) => pair.error = Some(error.message.clone()),
@@ -705,7 +705,7 @@ impl State {
         let Some(connector) = connector else {
             connect.error = Some(
                 language
-                    .tr("This app can't reach another commander from here.")
+                    .tr("This app can't reach another construct from here.")
                     .into(),
             );
             return;
@@ -736,8 +736,8 @@ impl State {
                 }
                 self.notice = Some(localized!(
                     self,
-                    "Connected to the commander {commander}.",
-                    "Conectado al coordinador {commander}."
+                    "Connected to your construct on {commander}.",
+                    "Conectado a tu constructo en {commander}."
                 ));
             }
             Err(error) => connect.error = Some(error),

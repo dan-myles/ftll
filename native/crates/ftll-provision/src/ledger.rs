@@ -258,9 +258,9 @@ pub struct Request {
 pub enum LedgerError {
     #[error(transparent)]
     Refused(#[from] Refusal),
-    #[error("the commander's database failed: {0}")]
+    #[error("the construct's database failed: {0}")]
     Db(#[from] rusqlite::Error),
-    #[error("the commander's database failed: {0}")]
+    #[error("the construct's database failed: {0}")]
     Store(String),
     #[error("no such machine")]
     NotFound,

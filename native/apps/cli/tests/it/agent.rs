@@ -401,7 +401,7 @@ async fn desktop_and_mcp_share_project_settings_but_not_device_preferences() {
         panic!("settings")
     };
     assert!(!values.entries.iter().any(|e| e.key == "git.branch_prefix"));
-    println!("The desktop reopened in Spanish. Reset restored ftll/ and removed the commander override.");
+    println!("The desktop reopened in Spanish. Reset restored ftll/ and removed the construct override.");
 }
 
 #[cfg(unix)]

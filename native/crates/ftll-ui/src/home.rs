@@ -70,13 +70,13 @@ pub(crate) fn route(config: &ftll_client::ClientConfig) -> String {
 fn contact(s: &State, th: &Theme) -> El {
     let target = match &s.store.connection {
         ftll_client::Connection::Connected { machine } => machine.to_string(),
-        _ if s.first_contact == FirstContact::Unreachable => th.tr("the commander").into(),
+        _ if s.first_contact == FirstContact::Unreachable => th.tr("the construct").into(),
         _ => s
             .machines
             .connector
             .as_ref()
             .and_then(|c| c.remote())
-            .unwrap_or_else(|| th.tr("the commander").into()),
+            .unwrap_or_else(|| th.tr("the construct").into()),
     };
     let failed = s.first_contact == FirstContact::Unreachable;
     let title = if failed {
@@ -143,7 +143,7 @@ fn contact(s: &State, th: &Theme) -> El {
                         theme::button(
                             th,
                             "switch-commander",
-                            th.tr("Connect to another commander…"),
+                            th.tr("Connect to another construct…"),
                             Tone::Quiet,
                         )
                         .on_press(State::open_connect)

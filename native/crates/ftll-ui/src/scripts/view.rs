@@ -516,11 +516,11 @@ fn where_it_goes(s: &State, th: &Theme, machine: Option<&ftll_protocol::MachineI
     match name {
         Some(name) => localized!(
             th,
-            "{name} clones it from the commander's copy. You can start threads on any machine.",
-            "{name} lo clona desde la copia del coordinador. Puedes iniciar hilos en cualquier equipo."
+            "{name} clones it from the construct's copy. You can start threads on any machine.",
+            "{name} lo clona desde la copia del constructo. Puedes iniciar hilos en cualquier equipo."
         ),
         None => th
-            .tr("The commander keeps a copy, and any machine can run it.")
+            .tr("The construct keeps a copy, and any machine can run it.")
             .to_owned(),
     }
 }

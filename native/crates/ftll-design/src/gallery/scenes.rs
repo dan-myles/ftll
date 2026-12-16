@@ -91,7 +91,7 @@ fn type_sample(th: &Theme) -> El {
                     .child(line(th, "01", brand::pixel(48., 400., 56.)).color(p.foreground))
                     .child(
                         col()
-                            .child(line(th, "Commander", brand::TITLE).color(p.foreground))
+                            .child(line(th, "Construct", brand::TITLE).color(p.foreground))
                             .child(line(th, "this-mac", brand::CODE).color(p.muted_foreground)),
                     ),
             )
@@ -302,9 +302,9 @@ fn kit_scene(th: &Theme, s: &G, which: &str, frame: &mut Frame) -> El {
                         .build(&k),
                 ))
                 .child(field(
-                    "Commander",
+                    "Construct",
                     TextInput::new(&TextEdit::new(""))
-                        .label("Commander")
+                        .label("Construct")
                         .placeholder("Set by stapler")
                         .disabled(true)
                         .build(&k),
@@ -383,7 +383,7 @@ fn labels(th: &Theme) -> El {
             .gap(space::X4)
             .child(parts::label(th, "Waiting on you", th.signal))
             .child(parts::label(th, "Machines", th.ink2))
-            .child(parts::label(th, "The commander", th.ink3))
+            .child(parts::label(th, "The construct", th.ink3))
             .child(
                 row()
                     .gap(space::X3)
@@ -443,7 +443,7 @@ fn dither_mode(th: &Theme, s: &G, which: &str) -> El {
                 row()
                     .w_full()
                     .gap(space::X3)
-                    .child(col().grow(1.0).shrink().w(0.0).child(fixtures::machine(th, id::METER, MachineState::Online, "stapler", "commander")))
+                    .child(col().grow(1.0).shrink().w(0.0).child(fixtures::machine(th, id::METER, MachineState::Online, "stapler", "construct")))
                     .child(col().grow(1.0).shrink().w(0.0).child(fixtures::machine(th, id::METER + 1, MachineState::Busy, "forge", "linux, 32 cores"))),
             )
             .child(
@@ -498,7 +498,7 @@ fn texture(th: &Theme) -> El {
                 id::METER,
                 MachineState::Online,
                 "stapler",
-                "commander",
+                "construct",
             )),
     )
 }
@@ -717,6 +717,13 @@ scenes! {
     "pixel/brand/mark" => |th, _, _| hug(th, On::Base, parts::brand(th)),
 
     "brand/identity" => |th, _, _| identity(th),
+    "brand/construct" => |th, _, _| hug(th, On::Base, col().items_center().gap(space::X6)
+        .child(row().center_y().gap(space::X6)
+            .children([16., 22., 24., 32., 48., 64.].map(|size| brand::construct(th, size))))
+        .child(row().center_y().gap(space::X6)
+            .child(brand::construct(th, 110.))
+            .child(brand::construct(th, 360.))
+            .child(brand::maya(th, 205.)))),
     "brand/type" => |th, _, _| type_sample(th),
     "brand/wind" => |th, _, _| brand::launch(th, 0.1 / brand::LAUNCH_SECONDS as f32, false),
     "brand/storm" => |th, _, _| brand::launch(th, 0.4 / brand::LAUNCH_SECONDS as f32, false),
@@ -750,7 +757,7 @@ scenes! {
     "transcript/user-message/rest" => |th, _, _| specimen(th, On::Base, size::MEASURE, user_message(th, "When I answer a decision in the Outbox the captain never hears about it. Find where the answer is dropped and wire it through.", MessageState::Rest)),
     "transcript/user-message/hover" => |th, _, _| specimen(th, On::Base, size::MEASURE, user_message(th, "When I answer a decision in the Outbox the captain never hears about it. Find where the answer is dropped and wire it through.", MessageState::Hover)),
     "transcript/user-message/editing" => |th, _, _| specimen(th, On::Base, size::MEASURE, user_message(th, "When I answer a decision in the Outbox the captain never hears about it. Find where the answer is dropped and wire it through.", MessageState::Editing)),
-    "transcript/user-message/queued" => |th, _, _| specimen(th, On::Base, size::MEASURE, user_message(th, "Then run the commander tests and open the pull request.", MessageState::Queued)),
+    "transcript/user-message/queued" => |th, _, _| specimen(th, On::Base, size::MEASURE, user_message(th, "Then run the construct tests and open the pull request.", MessageState::Queued)),
     "transcript/markdown/settled" => |th, s, l| kit_scene(th, s, "markdown", l),
     "transcript/markdown/streaming" => |th, _, _| specimen(th, On::Base, size::MEASURE, rune::text(data::streamed(data::MID_STREAM)).key("streaming").font(th.text(text::READ)).color(th.ink).wrap().max_w(size::PROSE).reveal(motion::reveal(th) as f32)),
     "transcript/running/writing" => |th, s, _| specimen(th, On::Base, size::MEASURE, col().gap(space::X2).child(para(th, data::streamed(data::MID_STREAM), text::READ).color(th.ink).max_w(size::PROSE)).child(parts::running(th, id::THINKING, s.pacer.tick(), "Writing"))),

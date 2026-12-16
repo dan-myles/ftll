@@ -52,7 +52,7 @@ async fn run(ctx: &Ctx, action: Action) -> Done {
                          memory.",
                     );
                 }
-                Err(error) => return refused(format!("FTLL's commander failed: {error}")),
+                Err(error) => return refused(format!("FTLL's construct failed: {error}")),
             };
             let conn = core.conn();
             let answer = |result: Result<serde_json::Value, ftll_protocol::RpcError>| match result {

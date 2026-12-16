@@ -206,7 +206,7 @@ pub(super) fn base(commander: &Commander) -> Result<String, RpcError> {
     let endpoint = commander.trust().advertised().ok_or_else(|| {
         RpcError::new(
             ErrorCode::Unsupported,
-            "this commander serves no pages: it isn't listening on a port",
+            "this construct serves no pages: it isn't listening on a port",
         )
     })?;
     let host = if endpoint.host.contains(':') {

@@ -247,7 +247,7 @@ impl Driver {
         let now = self.now();
         if !vm.owned_by(&self.commander) || vm.intent() != Some(id) {
             return Err(DriveError::Failed(
-                "The provider answered with a machine this commander didn't ask for.".into(),
+                "The provider answered with a machine this construct didn't ask for.".into(),
             ));
         }
         let mut ledger = self.ledger();

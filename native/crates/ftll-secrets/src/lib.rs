@@ -230,7 +230,7 @@ pub enum SecretError {
     Locked { hint: String },
     #[error("the vault is unavailable: {reason}")]
     Unavailable { reason: String },
-    #[error("this commander isn't authorised on the vault: {hint}")]
+    #[error("this construct isn't authorised on the vault: {hint}")]
     NotAuthorized { hint: String },
     #[error("the secret {name} isn't in the vault")]
     NotFound { name: SecretName },

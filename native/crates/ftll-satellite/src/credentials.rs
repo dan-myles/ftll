@@ -92,7 +92,7 @@ impl Up for crate::mcp::UplinkSlot {
                     break link;
                 }
                 if !matches!(tokio::time::timeout(LINK_WAIT, links.changed()).await, Ok(Ok(()))) {
-                    return Err("the commander is unreachable".into());
+                    return Err("the construct is unreachable".into());
                 }
             };
             match link
@@ -956,10 +956,10 @@ impl Credentials {
                 .await?
             {
                 Reply::Account(CReply::Kept { id, version }) => {
-                    tracing::info!(account = %id, version, "handed a new login to the commander");
+                    tracing::info!(account = %id, version, "handed a new login to the construct");
                     kept += 1;
                 }
-                other => return Err(format!("the commander answered a capture with {other:?}")),
+                other => return Err(format!("the construct answered a capture with {other:?}")),
             }
         }
         self.attempts
@@ -991,7 +991,7 @@ pub async fn after_sign_in(
         Err(error) => Ok(Reply::Provider(provider::Reply::SignInState {
             state: provider::SignInState::Failed {
                 message: format!(
-                    "Signed in on this machine, but the login didn't reach the commander ({error}). Import it from Accounts."
+                    "Signed in on this machine, but the login didn't reach the construct ({error}). Import it from Accounts."
                 ),
             },
         })),

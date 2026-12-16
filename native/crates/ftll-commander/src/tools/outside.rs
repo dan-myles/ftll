@@ -189,7 +189,7 @@ pub async fn http(
             );
         }
         Ok(Err(refusal)) => return plain(StatusCode::UNAUTHORIZED, &refusal.reason),
-        Err(_) => return plain(StatusCode::INTERNAL_SERVER_ERROR, "FTLL's commander failed"),
+        Err(_) => return plain(StatusCode::INTERNAL_SERVER_ERROR, "FTLL's construct failed"),
     };
     if request.method() != Method::POST {
         let mut response = plain(StatusCode::METHOD_NOT_ALLOWED, "post JSON-RPC messages");

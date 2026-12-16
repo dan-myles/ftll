@@ -30,7 +30,7 @@ impl Handler for BoardTool {
 }
 
 fn failed(error: impl std::fmt::Display) -> Done {
-    Done::fresh(ToolResult::error(format!("FTLL's commander failed: {error}")))
+    Done::fresh(ToolResult::error(format!("FTLL's construct failed: {error}")))
 }
 
 fn refused(text: impl Into<String>) -> Done {

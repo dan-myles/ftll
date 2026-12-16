@@ -314,8 +314,8 @@ pub fn mismatch(peer: &str, presented: Fingerprint, expected: Fingerprint) -> io
     io::Error::new(
         io::ErrorKind::PermissionDenied,
         format!(
-            "the commander at {peer} presented certificate fingerprint {presented}, but this \
-             device expects {expected}. The link is for another commander, the commander's \
+            "the construct at {peer} presented certificate fingerprint {presented}, but this \
+             device expects {expected}. The link is for another construct, the construct's \
              identity was reset, or something is in between; ask for a new pairing link"
         ),
     )

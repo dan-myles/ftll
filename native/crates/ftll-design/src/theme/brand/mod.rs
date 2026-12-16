@@ -110,6 +110,40 @@ pub fn symbol(_th: &Theme, size: f32) -> El {
     image(p).size(size, size)
 }
 
+/// Paper uses a separate pixel drawing for compact avatars. The larger wisp
+/// has a denser version for diagrams and the original particles for full-size art.
+pub fn construct(_th: &Theme, size: f32) -> El {
+    let art = el().role("presentation").size(size, size);
+    if size <= 64. {
+        // The boundaries are the midpoints between Paper's pixel drawings.
+        let p = match size {
+            ..19. => artwork!("construct-16"),
+            ..23. => artwork!("construct-22"),
+            ..28. => artwork!("construct-24"),
+            ..40. => artwork!("construct-32"),
+            ..56. => artwork!("construct-48"),
+            _ => artwork!("construct-64"),
+        };
+        return art.pixels(p).image_filter(ImageFilter::Nearest);
+    }
+    let p = if size <= 220. {
+        artwork!("construct-small")
+    } else {
+        artwork!("construct")
+    };
+    art.pixels(p)
+}
+
+/// The second construct in the shared-work illustration.
+pub fn maya(_th: &Theme, size: f32) -> El {
+    let p = if size <= 220. {
+        artwork!("maya-small")
+    } else {
+        artwork!("maya")
+    };
+    el().role("presentation").pixels(p).size(size, size)
+}
+
 pub fn app_icon(size: f32, beta: bool) -> El {
     let p = if beta { artwork!("beta") } else { artwork!("app") };
     image(p)

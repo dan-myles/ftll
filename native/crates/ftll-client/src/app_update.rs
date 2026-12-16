@@ -50,7 +50,7 @@ pub fn install(zip: &[u8], build: &str) -> Result<(), String> {
         .map_err(|e| format!("ditto: {e}"))?;
     if !unpacked.success() {
         cleanup(&stage);
-        return Err("the commander's app didn't unpack".into());
+        return Err("the construct's app didn't unpack".into());
     }
     // The zip holds the bundle under the commander's name for it; take whichever `.app` it is.
     let new = std::fs::read_dir(&stage)
@@ -58,12 +58,12 @@ pub fn install(zip: &[u8], build: &str) -> Result<(), String> {
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .find(|path| path.extension().is_some_and(|ext| ext == "app"))
-        .ok_or("the commander's zip holds no app")?;
+        .ok_or("the construct's zip holds no app")?;
     let inside =
         ftll_link::build::file_digest(&new.join("Contents/MacOS/ftll")).map_err(|e| e.to_string())?;
     if inside != build {
         cleanup(&stage);
-        return Err("the commander's app isn't the build it named".into());
+        return Err("the construct's app isn't the build it named".into());
     }
     let mut prev_name = name.clone();
     prev_name.push(".prev");

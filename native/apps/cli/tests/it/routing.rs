@@ -37,7 +37,7 @@ fn fleet(root: &Path, satellites: usize) -> Fleet {
 async fn machines(client: &mut Client) -> Vec<machine::Machine> {
     let Ok(Reply::Machines { machines }) = client.command(Command::Machine(machine::Command::List)).await
     else {
-        panic!("the commander lists machines")
+        panic!("the construct lists machines")
     };
     machines
 }
@@ -698,7 +698,7 @@ async fn app_route_becomes(owner: &mut Client, name: &str, want: machine::Route)
     loop {
         let Ok(Reply::Network { network }) = owner.command(Command::Machine(machine::Command::Network)).await
         else {
-            panic!("the commander reports its network")
+            panic!("the construct reports its network")
         };
         let route = network
             .links
@@ -739,12 +739,12 @@ async fn the_direct_path_dies_mid_turn_and_the_turn_finishes_once_through_the_co
         }))
         .await
     else {
-        panic!("the commander issues a link")
+        panic!("the construct issues a link")
     };
     let link: IrohLink = pairing.link.parse().unwrap();
     assert!(matches!(link.target.relay, RelayHint::Commander(_)), "{link:?}");
     // The commander's endpoint is IPv4 loopback only; the app's will be IPv6 loopback only.
-    let upstream = *link.target.addrs.first().expect("the commander's direct address");
+    let upstream = *link.target.addrs.first().expect("the construct's direct address");
     assert!(upstream.is_ipv4(), "{upstream}");
     let proxy = UdpProxy::start(upstream).await.unwrap();
 
@@ -811,7 +811,7 @@ async fn the_direct_path_dies_mid_turn_and_the_turn_finishes_once_through_the_co
     let events = events_in(&satellite_db(root.path(), "sat-0"), None);
     assert_eq!(user_messages(&events, &thread.id, "drip 400"), 1, "one turn");
     saw_exactly(&roaming, &thread.id, &events);
-    println!("The direct path died mid-turn; the turn finished once through the commander's relay.");
+    println!("The direct path died mid-turn; the turn finished once through the construct's relay.");
     drop(roaming);
     drop(proxy);
     fleet.stop().unwrap();

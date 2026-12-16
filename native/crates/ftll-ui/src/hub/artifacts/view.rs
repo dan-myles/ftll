@@ -633,7 +633,7 @@ fn sharing(th: &Theme, panel: &super::SharePanel, now: i64) -> El {
             || url.starts_with("http://[::1]")
             || url.starts_with("http://localhost:")
         {
-            th.tr("This link works only on the commander.")
+            th.tr("This link works only on the construct.")
         } else {
             th.tr("Anyone on this network with the link can read this version.")
         };
@@ -643,8 +643,8 @@ fn sharing(th: &Theme, panel: &super::SharePanel, now: i64) -> El {
                     th,
                     localized!(
                         th,
-                        "{who} Expires {until} or when the commander restarts.",
-                        "{who} Caduca {until} o al reiniciar el coordinador."
+                        "{who} Expires {until} or when the construct restarts.",
+                        "{who} Caduca {until} o al reiniciar el constructo."
                     ),
                     text::UI,
                 )
@@ -671,7 +671,7 @@ fn sharing(th: &Theme, panel: &super::SharePanel, now: i64) -> El {
                     ),
             );
     } else {
-        let note = th.tr("Anyone who can reach the commander with this link can read this version for up to 24 hours. Check for private details. FTLL scans for common secrets.");
+        let note = th.tr("Anyone who can reach the construct with this link can read this version for up to 24 hours. Check for private details. FTLL scans for common secrets.");
         area = area
             .child(text::para(th, note, text::UI).color(th.ink2))
             .child(row().w_full().child(

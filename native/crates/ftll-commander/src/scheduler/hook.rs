@@ -279,19 +279,19 @@ async fn answer(
         Ok(_) => return unauthorized(),
         Err(error) => {
             tracing::error!(%error, "could not read an automation for its webhook");
-            return refused(StatusCode::INTERNAL_SERVER_ERROR, "the commander failed");
+            return refused(StatusCode::INTERNAL_SERVER_ERROR, "the construct failed");
         }
     };
     let sealer = match commander.loadouts().sealer().await {
         Ok(sealer) => sealer,
         Err(error) => {
             tracing::error!(%error, "the secrets key, for a webhook");
-            return refused(StatusCode::INTERNAL_SERVER_ERROR, "the commander failed");
+            return refused(StatusCode::INTERNAL_SERVER_ERROR, "the construct failed");
         }
     };
     let Ok(secret) = sealer.open(&sealed_name(&id), &sealed) else {
         tracing::error!(automation = %id, "a webhook's secret could not be opened");
-        return refused(StatusCode::INTERNAL_SERVER_ERROR, "the commander failed");
+        return refused(StatusCode::INTERNAL_SERVER_ERROR, "the construct failed");
     };
     if aws_lc_rs::constant_time::verify_slices_are_equal(secret.as_bytes(), given.as_bytes()).is_err() {
         tracing::info!(automation = %id, "a webhook call with the wrong secret was refused");
@@ -347,7 +347,7 @@ async fn answer(
         }
         Err(error) => {
             tracing::error!(%error, "could not claim a webhook's fire");
-            refused(StatusCode::INTERNAL_SERVER_ERROR, "the commander failed")
+            refused(StatusCode::INTERNAL_SERVER_ERROR, "the construct failed")
         }
     }
 }

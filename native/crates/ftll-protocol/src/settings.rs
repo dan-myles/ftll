@@ -184,13 +184,13 @@ impl Page {
     /// The line under the page's title.
     pub fn about(self) -> &'static str {
         match self {
-            Page::General => "This app, the commander it talks to, and where each setting is kept.",
+            Page::General => "This app, the construct it talks to, and where each setting is kept.",
             Page::Chat => "How new conversations start.",
             Page::Threads => "How threads sit in the sidebar and when they settle.",
             // BYOK (K1)
             Page::Usage => "Token counts and estimated API costs for finished runs across your machines.",
             Page::Accounts => {
-                "Keys, subscription logins and endpoints. The commander keeps them and gives them to every machine."
+                "Keys, subscription logins and endpoints. The construct keeps them and gives them to every machine."
             }
             // Portable secrets (K2)
             Page::Secrets => {
@@ -198,7 +198,7 @@ impl Page {
             }
             Page::Providers => "The model providers each machine's OpenCode can use, and their models.",
             Page::Tools => {
-                "MCP servers for agents: one catalog on the commander, synced to the machines that use them."
+                "MCP servers for agents: one catalog on the construct, synced to the machines that use them."
             }
             Page::SourceControl => "Branches FTLL makes for threads.",
             Page::Diffs => "How the diff panel lays changes out.",
@@ -215,10 +215,10 @@ impl Page {
             }
             // Export, import, backup (P3)
             Page::Backups => {
-                "Copies of the commander's projects, threads, memory, Board and settings, kept on its machine."
+                "Copies of the construct's projects, threads, memory, Board and settings, kept on its machine."
             }
             // Auto-updates (U7)
-            Page::Updates => "New FTLL releases from GitHub, for the commander and every machine with it.",
+            Page::Updates => "New FTLL releases from GitHub, for the construct and every machine with it.",
             // Diagnostics (N3/S5)
             Page::Diagnostics => "What ftll doctor finds on each machine, and what FTLL sends anywhere.",
             // Outbox and the decision queue
@@ -687,7 +687,7 @@ pub static DEFS: &[Def] = &[
         page: Page::Providers,
         section: "OpenCode",
         title: "Server password",
-        about: "The commander secret holding its password (ftll secret set NAME). The value never shows here.",
+        about: "The secret that holds its password in the construct’s vault (ftll secret set NAME). The value never shows here.",
         control: Control::Secret,
         default: Default::Str(""),
         scope: Scope::Commander,
@@ -794,7 +794,7 @@ pub static DEFS: &[Def] = &[
         page: Page::Notifications,
         section: "Slack",
         title: "Connect to Slack",
-        about: "Let one person wake a swarm from Slack and answer its notices. FTLL shares notice titles and options in your Slack Home tab. Requires SLACK_APP_TOKEN and SLACK_BOT_TOKEN in the commander vault.",
+        about: "Let one person wake a swarm from Slack and answer its notices. FTLL shares notice titles and options in your Slack Home tab. Requires SLACK_APP_TOKEN and SLACK_BOT_TOKEN in the construct’s vault.",
         control: Control::Toggle,
         default: Default::Bool(false),
         scope: Scope::Commander,
@@ -877,7 +877,7 @@ pub static DEFS: &[Def] = &[
         page: Page::Backups,
         section: "Schedule",
         title: "Back up every night",
-        about: "The commander copies its databases at about 3:00 each night, while it keeps running.",
+        about: "The construct copies its databases at about 3:00 each night, while it keeps running.",
         control: Control::Toggle,
         default: Default::Bool(true),
         scope: Scope::Commander,
@@ -921,7 +921,7 @@ pub static DEFS: &[Def] = &[
         page: Page::Updates,
         section: "Releases",
         title: "Update automatically",
-        about: "The commander looks every 6 hours, downloads and checks a new release, and puts it in place. Machines follow.",
+        about: "The construct looks every 6 hours, downloads and checks a new release, and puts it in place. Machines follow.",
         control: Control::Toggle,
         default: Default::Bool(true),
         scope: Scope::Commander,
@@ -1038,7 +1038,7 @@ pub static DEFS: &[Def] = &[
         page: Page::Notifications,
         section: "Quiet hours",
         title: "Timezone",
-        about: "The timezone quiet hours keep, as Europe/Berlin. Empty, the commander's own.",
+        about: "The timezone quiet hours keep, as Europe/Berlin. Empty, the construct's own.",
         control: Control::Text {
             placeholder: "Europe/Berlin",
         },
@@ -1689,7 +1689,7 @@ pub fn check_set(key: &str, level: &Level, value: Option<&Value>) -> Result<&'st
     }
     let def = def(key).ok_or_else(|| format!("FTLL has no setting {key:?}"))?;
     if def.scope != Scope::Commander {
-        return Err(format!("{} belongs to each device, not the commander", def.title));
+        return Err(format!("{} belongs to each device, not the construct", def.title));
     }
     if key == REPOSITORIES {
         let Level::Project { project } = level else {
@@ -1732,7 +1732,7 @@ mod tests {
             }
             assert!(
                 def.scope == Scope::Commander || def.levels == Levels::NONE,
-                "{}: only commander settings have overrides",
+                "{}: only construct settings have overrides",
                 def.key
             );
         }
@@ -1772,7 +1772,7 @@ mod tests {
         assert!(check_set("models.text", &Level::Project { project: p.clone() }, None).is_err());
         assert!(
             check_set("appearance.theme", &Level::Global, None).is_err(),
-            "device settings aren't the commander's"
+            "device settings aren't the construct's"
         );
         assert!(check_set("git.branch_prefix", &Level::Global, Some(&"../x".into())).is_err());
         let machine = values.for_machine(&m, std::slice::from_ref(&p));

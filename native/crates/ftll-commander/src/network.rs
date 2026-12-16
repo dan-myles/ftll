@@ -180,7 +180,7 @@ fn reachability(
         _ => String::new(),
     };
     Some(format!(
-        "Machines on this network reach this commander directly. From outside it, forward UDP {port}{relay} \
+        "Machines on this network reach this construct directly. From outside it, forward UDP {port}{relay} \
          to this machine, or start it with --relay auto or --relay n0 ({}).",
         quic::N0_LIMITS
     ))
@@ -547,7 +547,7 @@ async fn recheck(commander: std::sync::Weak<Commander>, network: Arc<Network>) {
             from = %current,
             to = %mode,
             address = %advertise,
-            "relay auto: other machines {} reach this commander now; switching relays",
+            "relay auto: other machines {} reach this construct now; switching relays",
             if mode == RelayChoice::Commander { "can" } else { "can't" }
         );
         place.advertise = advertise;

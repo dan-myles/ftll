@@ -10,7 +10,7 @@ pub const NAME: &str = "chief";
 
 pub const SPEC: ToolSpec = ToolSpec {
     name: NAME,
-    description: "Commander's own tool, for the Chief of Staff's thread only. `today`: what is going on across \
+    description: "Construct's own tool, for the Chief of Staff's thread only. `today`: what is going on across \
 every repository and machine now (threads running per project, batches, what waits on the user, the newest open \
 issues, machines online, tokens spent of today's budget). `activity` (limit): what you have done, newest first, \
 with your reasons. `errand` starts work without a repository. Give a brief, optional output file name, \

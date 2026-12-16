@@ -117,7 +117,7 @@ pub fn explain(code: i32) -> &'static str {
             "OpenCode's package didn't match its pinned checksum, so nothing was installed."
         }
         exit::OPENCODE_VERSION => "OpenCode installed but reports another version.",
-        exit::JOIN => "The machine couldn't pair with this commander.",
+        exit::JOIN => "The machine couldn't pair with this construct.",
         exit::SERVICE => "The FTLL service didn't install or start.",
         exit::UNPACK => "The FTLL release couldn't be unpacked.",
         _ => "The setup script failed.",
@@ -204,7 +204,7 @@ pub fn script(
     let _ = writeln!(w, "#!/usr/bin/env bash");
     let _ = writeln!(
         w,
-        "# FTLL satellite setup. Sent by the commander; nothing here is a provider key."
+        "# FTLL satellite setup. Sent by the construct; nothing here is a provider key."
     );
     let _ = writeln!(w, "set -euo pipefail");
     let _ = writeln!(w, "umask 077");

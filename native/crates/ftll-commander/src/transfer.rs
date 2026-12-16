@@ -416,7 +416,7 @@ pub async fn command(commander: &Arc<Commander>, id: RequestId, command: Command
     else {
         return Err(RpcError::new(
             ErrorCode::BadRequest,
-            "only a commander sends transfer.*, to its own satellites",
+            "only a construct sends transfer.*, to its own satellites",
         ));
     };
     let (known, destination) = (thread.clone(), to.clone());
@@ -539,7 +539,7 @@ async fn drive(commander: Arc<Commander>, thread: ThreadId) {
                 return;
             }
             Err(Stopped::Broken(error)) => {
-                tracing::error!(%thread, %error, "a move can't go on until the commander restarts");
+                tracing::error!(%thread, %error, "a move can't go on until the construct restarts");
                 return;
             }
         }
@@ -760,7 +760,7 @@ async fn switch_over(commander: &Arc<Commander>, found: &Row) -> Result<(), Stop
         }
         if Instant::now() >= deadline {
             return Err(Stopped::Failed(format!(
-                "{} imported the thread, but it never reached the commander",
+                "{} imported the thread, but it never reached the construct",
                 current.to
             )));
         }

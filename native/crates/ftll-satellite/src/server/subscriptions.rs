@@ -222,7 +222,7 @@ pub async fn start_log<B: Backend>(
         return Err(RpcError::new(
             ErrorCode::Conflict,
             format!(
-                "this machine's log ends at {}, before the {} events the commander mirrored: it was restored from an older backup",
+                "this machine's log ends at {}, before the {} events the construct mirrored: it was restored from an older backup",
                 last.0, after.0
             ),
         ));
@@ -234,7 +234,7 @@ pub async fn start_log<B: Backend>(
         return Err(RpcError::new(
             ErrorCode::Conflict,
             format!(
-                "this machine's log was rewritten at event {}, which the commander mirrored before: it was restored from an older backup",
+                "this machine's log was rewritten at event {}, which the construct mirrored before: it was restored from an older backup",
                 after.0
             ),
         ));

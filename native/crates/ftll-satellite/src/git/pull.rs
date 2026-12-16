@@ -121,11 +121,11 @@ pub(crate) async fn fetch_tip(
             ftll_link::LinkError::Remote(error) => error,
             _ => RpcError::new(
                 ErrorCode::Unreachable,
-                format!("Could not fetch from the commander: {error}"),
+                format!("Could not fetch from the construct: {error}"),
             ),
         })?;
     if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(conflict("The commander returned an invalid commit"));
+        return Err(conflict("The construct returned an invalid commit"));
     }
     Ok(oid)
 }

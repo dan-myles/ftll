@@ -65,7 +65,7 @@ fn provider_mark(state: &str) -> Status {
 fn health_words(th: &Theme, health: &str) -> String {
     match health {
         "pending" => localized!(th, "Not set up yet", "Sin configurar"),
-        "pairing" => localized!(th, "Joining this commander", "Uniéndose al coordinador"),
+        "pairing" => localized!(th, "Joining this construct", "Uniéndose al constructo"),
         "registered" => localized!(th, "Joined, checking OpenCode", "Unida, comprobando OpenCode"),
         "healthy" => localized!(th, "Healthy", "Sana"),
         "degraded" => localized!(th, "Joined, failing its check", "Unida, falla la comprobación"),
@@ -685,8 +685,8 @@ pub fn settings_card(s: &State, th: &Theme) -> Option<El> {
     let state_line = if p.connected {
         localized!(
             th,
-            "Connected with a scoped key in this commander's vault",
-            "Conectado con una clave limitada en el almacén del coordinador"
+            "Connected with a scoped key in this construct's vault",
+            "Conectado con una clave limitada en el almacén del constructo"
         )
     } else {
         localized!(th, "Not connected", "Sin conectar")
@@ -729,7 +729,7 @@ pub fn settings_card(s: &State, th: &Theme) -> Option<El> {
                 .px(space::X1)
                 .py(space::X2)
                 .gap(space::X2)
-                .child(text::para(th, localized!(th, "Paste a Boat API key made with only these actions: sandbox.create, sandbox.read, sandbox.update, sandbox.stop, sandbox.resume, sandbox.delete-own and exec. It stays in this commander's vault; machines never see it.", "Pega una clave de API de Boat con solo estas acciones: sandbox.create, sandbox.read, sandbox.update, sandbox.stop, sandbox.resume, sandbox.delete-own y exec. Queda en el almacén del coordinador; las máquinas nunca la ven."), text::UI).color(th.ink2))
+                .child(text::para(th, localized!(th, "Paste a Boat API key made with only these actions: sandbox.create, sandbox.read, sandbox.update, sandbox.stop, sandbox.resume, sandbox.delete-own and exec. It stays in this construct's vault; machines never see it.", "Pega una clave de API de Boat con solo estas acciones: sandbox.create, sandbox.read, sandbox.update, sandbox.stop, sandbox.resume, sandbox.delete-own y exec. Queda en el almacén del constructo; las máquinas nunca la ven."), text::UI).color(th.ink2))
                 .child(
                     row()
                         .w_full()

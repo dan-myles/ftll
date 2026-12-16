@@ -26,7 +26,7 @@ impl Handler for ChiefTool {
 }
 
 fn failed(error: impl std::fmt::Display) -> Done {
-    Done::fresh(ToolResult::error(format!("FTLL's commander failed: {error}")))
+    Done::fresh(ToolResult::error(format!("FTLL's construct failed: {error}")))
 }
 
 async fn run(ctx: &Ctx, args: Args) -> Done {
@@ -37,7 +37,7 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
         .await;
     match chief {
         Ok(true) => {}
-        Ok(false) => return Done::fresh(ToolResult::error("ftll_chief is Commander's own tool.")),
+        Ok(false) => return Done::fresh(ToolResult::error("ftll_chief is Construct's own tool.")),
         Err(error) => return failed(error),
     }
     match args {

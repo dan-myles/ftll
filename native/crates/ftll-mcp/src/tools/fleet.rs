@@ -35,7 +35,7 @@ pub const PROJECT_SPEC: ToolSpec = spec(
     PROJECT,
     "The user's projects, each a git repository. `list` lists them with their checkouts; `add` adds the \
 repository at `url` (https://host/owner/repo or git@host:owner/repo), cloned onto `machine` through the \
-commander, which alone talks to the host; `import` creates a thread with `messages` (user and assistant text, up to 512 messages and 256 KB in total) above a fresh session. The model does not see that history automatically. \
+construct, which alone talks to the host; `import` creates a thread with `messages` (user and assistant text, up to 512 messages and 256 KB in total) above a fresh session. The model does not see that history automatically. \
  `pin`, \
 `archive`, `trust` change one; `identity` sets its display `name` and `icon` (omit to clear); `models` and `slash_commands` list what its agent harness offers, `usage_limits` the \
 account's allowance; `worktrees` \
@@ -49,7 +49,7 @@ assigned, created, closed; `query`), `issue` (`number`), and `issue_act` (`numbe
 close with `reason` completed or not_planned; reopen; labels or assignees with `add` and `remove`). `clone` (`url`, optional `parent`, `machine`) \
 clones a repository on a machine as a new project, in the background: `clones` shows its progress, \
 `clone_cancel` (`job`) stops it, `repos` lists the machine's GitHub repositories. `init` makes the project's \
-folder a git repository with an optional `remote`. `github_budget` reads the commander's last GitHub API limits. `scripts` (`thread`) lists the repository's own scripts (ftll.json or t3.json) and \
+folder a git repository with an optional `remote`. `github_budget` reads the construct's last GitHub API limits. `scripts` (`thread`) lists the repository's own scripts (ftll.json or t3.json) and \
 the ports a running one listens on; `run_script` and `stop_script` (`thread`, `script`) run and stop one, once \
 the user trusted the project.",
     project_schema,
@@ -388,7 +388,7 @@ pub const SETTINGS_SPEC: ToolSpec = spec(
     SETTINGS,
     "FTLL's settings, as Settings shows them. `get` reads every value with where it is set; `set` \
 changes one (`key`, `value`, `level`) and needs an admin device; `default_runtime_mode` is the mode new \
-threads start in; `mcp_assignments` and `mcp_assign` place MCP servers; `backups` lists the commander's \
+threads start in; `mcp_assignments` and `mcp_assign` place MCP servers; `backups` lists the construct's \
 backups and where they live, and `backup_now` takes one. `updates` shows the fleet's FTLL versions, channel and any newer release; `update_check` looks for one now. `slack_list` lets an admin browse the bot's workspace, channels or members by name. Pass `next` back as `cursor` for another page. `usage` reports tokens and costs by model over `days`. Set `worktrees.repositories` at project level to two to eight {project, folder} entries, owner first. Use registered project IDs and non-overlapping relative folders. Set `usage.prices` to a list of {model, input, output, cache_read, cache_write} in USD per million tokens.",
     settings_schema,
 );
@@ -412,7 +412,7 @@ pub const ACCOUNT_TYPED: &[&str] = &["list"];
 pub const ACCOUNT_SPEC: ToolSpec = spec(
     ACCOUNT,
     "The providers and accounts agents use, by name and state only, never a key. `list` gives a machine's \
-providers and their accounts, whether each is ready and in use; `vault` lists the commander's accounts and \
+providers and their accounts, whether each is ready and in use; `vault` lists the construct's accounts and \
 their state; `local` what a machine's OpenCode holds that FTLL doesn't manage. Adding, signing in to, \
 switching and removing accounts happen in the app, never through tools.",
     account_schema,

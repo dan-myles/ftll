@@ -41,7 +41,7 @@ impl std::fmt::Debug for Resolved {
 fn missing(name: &str) -> RpcError {
     RpcError::new(
         ErrorCode::NotFound,
-        format!("the commander has no secret {name}; set it with `ftll secret set {name}`"),
+        format!("the construct has no secret {name}; set it with `ftll secret set {name}`"),
     )
 }
 
@@ -67,7 +67,7 @@ fn substitute(value: &str, values: &BTreeMap<String, String>) -> Result<String, 
                     ErrorCode::Unsupported,
                     format!(
                         "{reference} is a deadbolt reference, which each satellite resolves from its own vault; \
-                         the commander can't. Store the value with `ftll secret set` and name it as secret:NAME."
+                         the construct can't. Store the value with `ftll secret set` and name it as secret:NAME."
                     ),
                 ));
             }
@@ -82,7 +82,7 @@ pub async fn resolve(commander: &Arc<Commander>, server: &McpServer) -> Result<R
         return Err(RpcError::new(
             ErrorCode::Unsupported,
             format!(
-                "{} uses deadbolt's broker, which runs on satellites; the commander can't start it",
+                "{} uses deadbolt's broker, which runs on satellites; the construct can't start it",
                 server.name
             ),
         ));
@@ -124,7 +124,7 @@ pub async fn resolve(commander: &Arc<Commander>, server: &McpServer) -> Result<R
         }),
         Transport::Executor => Err(RpcError::new(
             ErrorCode::BadRequest,
-            format!("{} isn't a server the commander can start or reach", server.name),
+            format!("{} isn't a server the construct can start or reach", server.name),
         )),
     }
 }

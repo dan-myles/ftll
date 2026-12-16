@@ -9,7 +9,7 @@ pub const SPEC: ToolSpec = ToolSpec {
     name: NAME,
     description: "List vault names and scopes or run a shell command in this thread's checkout. \
 Use env like {\"TOKEN\":\"secret:DEPLOY_TOKEN\"}. Only that child receives the values. \
-Never print or save credentials. Output is scrubbed and bounded. Requires a live commander.",
+Never print or save credentials. Output is scrubbed and bounded. Requires a live construct.",
     schema: || {
         json!({
             "type":"object","additionalProperties":false,"required":["action"],

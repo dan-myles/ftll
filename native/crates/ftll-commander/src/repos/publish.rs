@@ -186,7 +186,7 @@ pub async fn pull_request(
     if host != "github.com" {
         return Err(RpcError::new(
             ErrorCode::Unsupported,
-            "The commander opens pull requests on GitHub",
+            "The construct opens pull requests on GitHub",
         ));
     }
     let found = github

@@ -697,13 +697,13 @@ fn network(port: u16, data_dir: &Path) -> Vec<Finding> {
     };
     let mut findings = match checkup.network {
         Err(error) => vec![note(format!(
-            "The commander didn't say how other machines reach it: {error}."
+            "The construct didn't say how other machines reach it: {error}."
         ))],
         Ok(network) => network_findings(&network),
     };
     // S5
     findings.extend(match checkup.accounts {
-        Err(error) => vec![note(format!("The commander didn't list its accounts: {error}."))],
+        Err(error) => vec![note(format!("The construct didn't list its accounts: {error}."))],
         Ok(accounts) => account_findings(&accounts),
     });
     findings
@@ -715,7 +715,7 @@ fn account_findings(accounts: &[ftll_protocol::credential::Account]) -> Vec<Find
     use ftll_protocol::credential::{Applied, State, provider_name};
     if accounts.is_empty() {
         return vec![ok(
-            "The commander keeps no provider accounts; agents use what each machine's OpenCode has. \
+            "The construct keeps no provider accounts; agents use what each machine's OpenCode has. \
              Add one with `ftll accounts add-key PROVIDER`."
                 .into(),
         )];
@@ -762,7 +762,7 @@ fn network_findings(network: &ftll_protocol::machine::Network) -> Vec<Finding> {
     let mut findings = Vec::new();
     match &network.endpoint {
         None => findings.push(note(
-            "Other machines link to this commander over TCP and TLS (`--transport tcp`); iroh is off.".into(),
+            "Other machines link to this construct over TCP and TLS (`--transport tcp`); iroh is off.".into(),
         )),
         Some(key) => {
             let over = if network.transport == "iroh" {
@@ -770,7 +770,7 @@ fn network_findings(network: &ftll_protocol::machine::Network) -> Vec<Finding> {
             } else {
                 "pairing links still name TCP (`--transport tcp`)"
             };
-            findings.push(ok(format!("The commander's iroh key is {key}; {over}.")));
+            findings.push(ok(format!("The construct's iroh key is {key}; {over}.")));
             let relay = network.relay.as_deref().unwrap_or("off");
             let url = network.relay_url.as_deref().unwrap_or("");
             let mode = relay.trim_start_matches("auto (").trim_end_matches(')');
@@ -778,11 +778,11 @@ fn network_findings(network: &ftll_protocol::machine::Network) -> Vec<Finding> {
             let prefix = if auto { "Relay mode auto" } else { "Relay mode" };
             match (mode, network.relay_connected) {
                 ("off", _) => findings.push(note(format!(
-                    "{prefix} off: other machines reach this commander only by its address or on the LAN."
+                    "{prefix} off: other machines reach this construct only by its address or on the LAN."
                 ))),
                 ("n0", connected) => {
                     let why = if auto {
-                        " because other machines can't reach this commander's own relay"
+                        " because other machines can't reach this construct's own relay"
                     } else {
                         ""
                     };
@@ -796,7 +796,7 @@ fn network_findings(network: &ftll_protocol::machine::Network) -> Vec<Finding> {
                     )));
                 }
                 (_, Some(true)) => findings.push(ok(format!(
-                    "{prefix}: {}, at {url}; the commander is connected to it.",
+                    "{prefix}: {}, at {url}; the construct is connected to it.",
                     if mode == "commander" {
                         "its own relay"
                     } else {
@@ -804,7 +804,7 @@ fn network_findings(network: &ftll_protocol::machine::Network) -> Vec<Finding> {
                     }
                 ))),
                 (_, Some(false)) => findings.push(fail(format!(
-                    "{prefix}: the commander can't reach its relay at {url}{}.",
+                    "{prefix}: the construct can't reach its relay at {url}{}.",
                     network
                         .relay_error
                         .as_deref()
@@ -827,7 +827,7 @@ fn network_findings(network: &ftll_protocol::machine::Network) -> Vec<Finding> {
         match (link.route, link.relayed_secs) {
             (Some(Route::RelayedN0), Some(secs)) if secs >= 60 => findings.push(note(format!(
                 "{who}: this link is going through n0's free relay because a direct path couldn't be made; \
-                 terminals and large transfers may be slow. To fix it, open a port on the commander (UDP {}) or \
+                 terminals and large transfers may be slow. To fix it, open a port on the machine running the construct (UDP {}) or \
                  point `--relay <url>` at your own relay.",
                 network
                     .addrs
@@ -1353,7 +1353,7 @@ mod tests {
             .map(|f| f.sentence)
             .collect();
         assert!(
-            lines[1].contains("can't reach this commander's own relay") && lines[1].contains("rate-limited"),
+            lines[1].contains("can't reach this construct's own relay") && lines[1].contains("rate-limited"),
             "{lines:?}"
         );
 

@@ -78,12 +78,12 @@ fn conflict(message: &str) -> RpcError {
 }
 
 fn failed(_: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, "Could not save the secret on the commander.")
+    RpcError::new(ErrorCode::Internal, "Could not save the secret on the construct.")
 }
 
 const SAVED: &str = "Saved to the FTLL vault.";
 const UNREADABLE: &str =
-    "Could not read this reference. Check the 1Password CLI on the commander and unlock the vault.";
+    "Could not read this reference. Check the 1Password CLI on the construct and unlock the vault.";
 
 fn find_op(path: &std::ffi::OsStr) -> Option<std::path::PathBuf> {
     std::env::split_paths(path)

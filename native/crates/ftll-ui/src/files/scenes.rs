@@ -98,7 +98,7 @@ impl Command {
 const MARKDOWN: &str = "# FTLL\n\nA native client for coding agents. Run agents from any provider, using any of your \
 subscriptions, on any of your machines, from one fast, polished app.\n\n## Develop\n\nThe toolchain is pinned in \
 `rust-toolchain.toml`; rustup installs it on first use.\n\n```sh\ncargo build --workspace\ncargo desktop\n```\n\n\
-- `ftll up` runs this machine's commander and satellite.\n- `ftll doctor` checks OpenCode, the port and the data folder.\n";
+- `ftll up` runs the construct on this machine and satellite.\n- `ftll doctor` checks OpenCode, the port and the data folder.\n";
 
 fn open(s: &mut State, path: &str, body: Body, size: u64) {
     tree(s);

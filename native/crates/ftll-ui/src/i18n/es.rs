@@ -64,16 +64,16 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "No GitHub repositories found. Paste a repository address." => {
             "No se encontraron repositorios de GitHub. Pega la dirección de un repositorio."
         }
-        "The commander keeps a copy, and any machine can run it." => {
-            "El coordinador guarda una copia y cualquier equipo puede usarlo."
+        "The construct keeps a copy, and any machine can run it." => {
+            "El constructo guarda una copia y cualquier equipo puede usarlo."
         }
         "Add a repo, then start a swarm for it here or from its menu." => {
             "Añade un repositorio e inicia un enjambre aquí o desde su menú."
         }
         // Auto-updates (U7)
         "Updates" => "Actualizaciones",
-        "New FTLL releases from GitHub, for the commander and every machine with it." => {
-            "Nuevas versiones de FTLL desde GitHub, para el coordinador y todos sus equipos."
+        "New FTLL releases from GitHub, for the construct and every machine with it." => {
+            "Nuevas versiones de FTLL desde GitHub, para el constructo y todos sus equipos."
         }
         "Releases" => "Versiones",
         "Channel" => "Canal",
@@ -82,8 +82,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         }
         "Stable" => "Estable",
         "Update automatically" => "Actualizar automáticamente",
-        "The commander looks every 6 hours, downloads and checks a new release, and puts it in place. Machines follow." => {
-            "El coordinador busca cada 6 horas, descarga y verifica una versión nueva y la instala. Los equipos la siguen."
+        "The construct looks every 6 hours, downloads and checks a new release, and puts it in place. Machines follow." => {
+            "El constructo busca cada 6 horas, descarga y verifica una versión nueva y la instala. Los equipos la siguen."
         }
         "Apply" => "Instalar",
         "Updates never interrupt a running turn. They wait for every turn to end, and with At night, for 3:00 too." => {
@@ -91,14 +91,14 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         }
         "Once nothing runs" => "Cuando nada se ejecute",
         "At night" => "De noche",
-        "This commander" => "Este coordinador",
+        "This construct" => "Este constructo",
         "Check now" => "Comprobar ahora",
         "Update now" => "Actualizar ahora",
         "Downloading" => "Descargando",
         "Waiting for turns" => "Esperando turnos",
         "Didn't update" => "No se actualizó",
         "Up to date" => "Al día",
-        "Follows the commander" => "Sigue al coordinador",
+        "Follows the construct" => "Sigue al constructo",
         "This release has no notes." => "Esta versión no tiene notas.",
         // Build hosts and device mirrors (F1)
         "Stream interrupted" => "Transmisión interrumpida",
@@ -136,7 +136,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "No machines yet. Pair one on the Machines screen." => {
             "Aún no hay equipos. Empareja uno en la pantalla Equipos."
         }
-        "Waiting for the commander's settings…" => "Esperando los ajustes del commander…",
+        "Waiting for the construct's settings…" => "Esperando los ajustes del constructo…",
         // Baku (B1)
         "3D" => "3D",
         "Drag to orbit" => "Arrastra para girar",
@@ -430,8 +430,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Anyone on this network with the link can read this version." => {
             "Cualquiera en esta red con el enlace puede leer esta versión."
         }
-        "Anyone who can reach the commander with this link can read this version for up to 24 hours. Check for private details. FTLL scans for common secrets." => {
-            "Quien tenga el enlace y acceso al coordinador podrá leer esta versión durante un máximo de 24 horas. Revisa los datos privados. FTLL busca secretos habituales."
+        "Anyone who can reach the construct with this link can read this version for up to 24 hours. Check for private details. FTLL scans for common secrets." => {
+            "Quien tenga el enlace y acceso al constructo podrá leer esta versión durante un máximo de 24 horas. Revisa los datos privados. FTLL busca secretos habituales."
         }
         "App" => "Aplicación",
         "Appearance" => "Apariencia",
@@ -461,10 +461,10 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Asked" => "Preguntó",
         "Asking GitHub on this project's machine." => "Consultando GitHub en el equipo del proyecto.",
         "Asking OpenCode for its providers" => "Consultando los proveedores de OpenCode",
-        "Asking the commander for a link…" => "Solicitando un enlace al coordinador…",
-        "Asking the commander when it fires." => "Consultando al coordinador cuándo se activará.",
-        "Asking the commander where it listens." => "Consultando dónde escucha el coordinador.",
-        "Asking the commander" => "Consultando al coordinador",
+        "Asking the construct for a link…" => "Solicitando un enlace al constructo…",
+        "Asking the construct when it fires." => "Consultando al constructo cuándo se activará.",
+        "Asking the construct where it listens." => "Consultando dónde escucha el constructo.",
+        "Asking the construct" => "Consultando al constructo",
         "Asking" => "Preguntando",
         "Asks before commands and file edits." => {
             "Pide permiso antes de ejecutar comandos o editar archivos."
@@ -526,7 +526,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Shared service" => "Servicio compartido",
         "No recorded uses." => "No hay usos registrados.",
         "Recent use" => "Uso reciente",
-        "Waiting for commander" => "Esperando al coordinador",
+        "Waiting for construct" => "Esperando al constructo",
         "Secret name" => "Nombre del secreto",
         "Name, e.g. DEPLOY_TOKEN" => "Nombre, p. ej. DEPLOY_TOKEN",
         "New value" => "Valor nuevo",
@@ -543,8 +543,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         }
         "This name has no active agent secret." => "No hay ningún secreto de agente activo con este nombre.",
         "Reopen this secret to check access." => "Abre el secreto de nuevo para comprobar el acceso.",
-        "The commander unlocks the Vault at startup. Exports protect it with a passphrase." => {
-            "El coordinador abre la bóveda al arrancar. Una contraseña protege las exportaciones."
+        "The construct unlocks the Vault at startup. Exports protect it with a passphrase." => {
+            "El constructo abre la bóveda al arrancar. Una contraseña protege las exportaciones."
         }
         "Replace this secret to keep it in the current store." => {
             "Reemplaza este secreto para guardarlo en el almacén actual."
@@ -555,8 +555,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Missing from the vault" => "Falta en la bóveda",
         "Kept elsewhere" => "En otro almacén",
         "Can't read" => "No se puede leer",
-        "Give this commander access in your vault, then check again." => {
-            "Da acceso a tu bóveda a este coordinador y vuelve a comprobarlo."
+        "Give this construct access in your vault, then check again." => {
+            "Da acceso a tu bóveda a este constructo y vuelve a comprobarlo."
         }
         "Import your sealed export or replace the missing secrets here." => {
             "Importa tu copia cifrada o reemplaza aquí los secretos que faltan."
@@ -606,7 +606,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Changes" => "Cambios",
         "Changing assignees" => "Cambiando responsables",
         "Changing labels" => "Cambiando etiquetas",
-        "Changing where the commander listens." => "Cambiando dónde escucha el coordinador.",
+        "Changing where the construct listens." => "Cambiando dónde escucha el constructo.",
         "Channel ID" => "ID del canal",
         "Channels" => "Canales",
         "Chat" => "Chat",
@@ -639,7 +639,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Choose" => "Elegir",
         "Choosing a folder" => "Elegir carpeta",
         "Choosing how tools run" => "Elegir cómo ejecutar las herramientas",
-        "Choosing the commander" => "Elegir coordinador",
+        "Choosing the construct" => "Elegir constructo",
         "Choosing what to bring" => "Elegir qué importar",
         "Cleanup" => "Limpieza",
         "Click to close. Right-click to save or copy." => {
@@ -666,7 +666,10 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Command or address" => "Comando o dirección",
         "Command palette" => "Paleta de comandos",
         "Command" => "Comando",
-        "Commander" => "Coordinador",
+        "Your construct" => "Tu constructo",
+        "your construct" => "tu constructo",
+        "Runs your construct and threads" => "Ejecuta tu constructo e hilos",
+        "Construct relay" => "Relé del constructo",
         "Commands" => "Comandos",
         "Comment on the whole document" => "Comentar todo el documento",
         "Comment on these lines" => "Comentar estas líneas",
@@ -692,14 +695,14 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Composer" => "Redactor",
         "Connect an account" => "Conectar cuenta",
         "Connect to Slack" => "Conectar con Slack",
-        "Connect to a commander you already run" => "Conectarse a un coordinador existente",
-        "Connect to a commander" => "Conectarse a un coordinador",
-        "Connect to a commander…" => "Conectarse a un coordinador…",
-        "Connect to another commander…" => "Conectar con otro coordinador…",
-        "Connect to the commander to browse Slack." => "Conecta con el coordinador para explorar Slack.",
+        "Connect to a construct you already run" => "Conectarse a un constructo existente",
+        "Connect to a construct" => "Conectarse a un constructo",
+        "Connect to a construct…" => "Conectarse a un constructo…",
+        "Connect to another construct…" => "Conectar con otro constructo…",
+        "Connect to the construct to browse Slack." => "Conecta con el constructo para explorar Slack.",
         "Connect" => "Conectar",
         "Connecting one, if you want" => "Conectar una cuenta opcional",
-        "Connecting to another commander" => "Conectando con otro coordinador",
+        "Connecting to another construct" => "Conectando con otro constructo",
         "Connecting" => "Conectando",
         "Context window used" => "Contexto utilizado",
         "Continue when it finishes" => "Continuar al terminar",
@@ -716,8 +719,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Manage provider keys and agent secrets. Choose who can use each agent secret and see when they used it." => {
             "Gestiona las claves de proveedores y los secretos de agentes. Elige quién puede usar cada secreto y consulta cuándo lo usó."
         }
-        "Copies of the commander's projects, threads, memory, Board and settings, kept on its machine." => {
-            "Copias de proyectos, hilos, memoria, tablero y ajustes guardadas en el equipo del coordinador."
+        "Copies of the construct's projects, threads, memory, Board and settings, kept on its machine." => {
+            "Copias de proyectos, hilos, memoria, tablero y ajustes guardadas en el equipo del constructo."
         }
         "Copy branch name" => "Copiar nombre de rama",
         "Copy code" => "Copiar código",
@@ -869,8 +872,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Executor holds your tools" => "Executor gestiona tus herramientas",
         "Executor is installed, but it isn't answering." => "Executor está instalado pero no responde.",
         "Executor is running" => "Executor está en marcha",
-        "Executor keeps your MCP servers and their keys on the commander, and every machine gets one executor server that finds tools when an agent needs them. Add a server to Executor to sign in to its service there." => {
-            "Executor guarda tus servidores MCP y sus claves en el coordinador. Cada equipo recibe un servidor de Executor que busca herramientas cuando un agente las necesita. Añade un servidor a Executor para iniciar sesión allí."
+        "Executor keeps your MCP servers and their keys on the construct, and every machine gets one executor server that finds tools when an agent needs them. Add a server to Executor to sign in to its service there." => {
+            "Executor guarda tus servidores MCP y sus claves en el constructo. Cada equipo recibe un servidor de Executor que busca herramientas cuando un agente las necesita. Añade un servidor a Executor para iniciar sesión allí."
         }
         "Executor, through each machine's tunnel" => "Executor, por el túnel de cada equipo",
         "Expand to see all of it." => "Amplía para verlo completo.",
@@ -879,14 +882,14 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "FTLL checks its branch out in a new worktree and opens a thread there." => {
             "FTLL abre la rama en un árbol de trabajo nuevo e inicia allí un hilo."
         }
-        "FTLL encrypts this value on the commander. Configurations that use this name can access it. The agent receives only the outcome." => {
-            "FTLL cifra este valor en el coordinador. Las configuraciones que usan este nombre pueden acceder al valor. El agente solo recibe el resultado."
+        "FTLL encrypts this value on the construct. Configurations that use this name can access it. The agent receives only the outcome." => {
+            "FTLL cifra este valor en el constructo. Las configuraciones que usan este nombre pueden acceder al valor. El agente solo recibe el resultado."
         }
-        "FTLL has no hosted telemetry. DO_NOT_TRACK=1 or OTEL_SDK_DISABLED=true on the commander disables local export too." => {
-            "FTLL no envía telemetría a un servicio externo. DO_NOT_TRACK=1 u OTEL_SDK_DISABLED=true en el coordinador también desactivan la exportación local."
+        "FTLL has no hosted telemetry. DO_NOT_TRACK=1 or OTEL_SDK_DISABLED=true on the construct disables local export too." => {
+            "FTLL no envía telemetría a un servicio externo. DO_NOT_TRACK=1 u OTEL_SDK_DISABLED=true en el constructo también desactivan la exportación local."
         }
-        "FTLL isn't connected to this Mac's commander yet." => {
-            "FTLL aún no está conectado al coordinador de este Mac."
+        "FTLL isn't connected to this Mac's construct yet." => {
+            "FTLL aún no está conectado al constructo de este Mac."
         }
         "FTLL runs its own opencode serve, or uses one you run. Takes effect when FTLL next starts on that machine." => {
             "FTLL ejecuta opencode serve o usa tu servidor. El cambio se aplica al reiniciar FTLL en ese equipo."
@@ -999,8 +1002,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "In a worktree" => "En un árbol de trabajo",
         "In progress" => "En curso",
         "In review" => "En revisión",
-        "In the app on the other device, choose Connect to a commander and paste this link, or scan it." => {
-            "En el otro dispositivo, elige Conectarse a un coordinador y pega o escanea este enlace."
+        "In the app on the other device, choose Connect to a construct and paste this link, or scan it." => {
+            "En el otro dispositivo, elige Conectarse a un constructo y pega o escanea este enlace."
         }
         "In the folder" => "En la carpeta",
         "In the project's folder, or in a worktree of their own. A project where you chose otherwise keeps its choice." => {
@@ -1014,8 +1017,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Install and continue" => "Instalar y continuar",
         "Install it as a service" => "Instalar como servicio",
         "Install the ftll command in your terminal" => "Instalar el comando ftll en el terminal",
-        "Install this commander's build on it and restart it; it goes back to its own if the new one doesn't start" => {
-            "Instalar la versión de este coordinador y reiniciar. Si falla, se recuperará la anterior"
+        "Install this construct's build on it and restart it; it goes back to its own if the new one doesn't start" => {
+            "Instalar la versión de este constructo y reiniciar. Si falla, se recuperará la anterior"
         }
         "Installing Executor" => "Instalando Executor",
         "Installing the ftll command…" => "Instalando el comando ftll…",
@@ -1089,8 +1092,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Key" => "Clave",
         "Keybindings" => "Atajos de teclado",
         "Keyboard shortcuts." => "Atajos de teclado.",
-        "Keys, subscription logins and endpoints. The commander keeps them and gives them to every machine." => {
-            "Claves, suscripciones y servidores. El coordinador los guarda y los distribuye a cada equipo."
+        "Keys, subscription logins and endpoints. The construct keeps them and gives them to every machine." => {
+            "Claves, suscripciones y servidores. El constructo los guarda y los distribuye a cada equipo."
         }
         "Labels changed" => "Etiquetas actualizadas",
         "Labels" => "Etiquetas",
@@ -1106,8 +1109,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Leave a comment" => "Dejar un comentario",
         "Leave a comment, or say what to change" => "Deja un comentario o explica qué cambiar",
         "Leave empty to ask the endpoint" => "Déjalo en blanco para consultar el servidor",
-        "Let one person wake a swarm from Slack and answer its notices. FTLL shares notice titles and options in your Slack Home tab. Requires SLACK_APP_TOKEN and SLACK_BOT_TOKEN in the commander vault." => {
-            "Permite que una persona active un enjambre desde Slack y responda a sus avisos. FTLL comparte títulos y opciones en la pestaña Inicio de Slack. Requiere SLACK_APP_TOKEN y SLACK_BOT_TOKEN en la bóveda del coordinador."
+        "Let one person wake a swarm from Slack and answer its notices. FTLL shares notice titles and options in your Slack Home tab. Requires SLACK_APP_TOKEN and SLACK_BOT_TOKEN in the construct’s vault." => {
+            "Permite que una persona active un enjambre desde Slack y responda a sus avisos. FTLL comparte títulos y opciones en la pestaña Inicio de Slack. Requiere SLACK_APP_TOKEN y SLACK_BOT_TOKEN en la bóveda del constructo."
         }
         "Light" => "Claro",
         "Line comment" => "Comentario de línea",
@@ -1139,8 +1142,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Buscando tus repositorios de GitHub en este equipo."
         }
         "Lookout" => "Lookout",
-        "MCP servers for agents: one catalog on the commander, synced to the machines that use them." => {
-            "Servidores MCP para agentes. El coordinador sincroniza su catálogo con los equipos que los usan."
+        "MCP servers for agents: one catalog on the construct, synced to the machines that use them." => {
+            "Servidores MCP para agentes. El constructo sincroniza su catálogo con los equipos que los usan."
         }
         "Machine name" => "Nombre del equipo",
         "Machine" => "Equipo",
@@ -1214,7 +1217,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Morning standup" => "Reunión matinal",
         "Motion" => "Movimiento",
         "Move crates to edition 2024" => "Migrar crates a la edición 2024",
-        "Move the commander" => "Trasladar el coordinador",
+        "Move the construct" => "Trasladar el constructo",
         "Move thread to another machine" => "Mover el hilo a otro equipo",
         "Move thread" => "Mover hilo",
         "Move to group" => "Mover a un grupo",
@@ -1428,8 +1431,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Now" => "Ahora",
         "Number or URL" => "Número o URL",
         "Off" => "Desactivado",
-        "Off: this commander keeps the SSH session open and opens it again when it drops." => {
-            "Si se desactiva, el coordinador mantiene la sesión SSH y la vuelve a abrir si se interrumpe."
+        "Off: this construct keeps the SSH session open and opens it again when it drops." => {
+            "Si se desactiva, el constructo mantiene la sesión SSH y la vuelve a abrir si se interrumpe."
         }
         "Offline" => "Sin conexión",
         "Older version" => "Versión anterior",
@@ -1452,8 +1455,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         }
         "One server for every tool" => "Un servidor para todas las herramientas",
         "One you run" => "Gestionado por ti",
-        "Only apps on this Mac connect. Other machines can't reach the commander." => {
-            "Solo se conectan las aplicaciones de este Mac. Los demás equipos no pueden acceder al coordinador."
+        "Only apps on this Mac connect. Other machines can't reach the construct." => {
+            "Solo se conectan las aplicaciones de este Mac. Los demás equipos no pueden acceder al constructo."
         }
         "Only events from this Slack workspace reach FTLL." => {
             "FTLL solo acepta eventos de este espacio de Slack."
@@ -1523,7 +1526,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "OpenCode hasn't listed its providers" => "OpenCode aún no ha indicado sus proveedores",
         "OpenCode isn't answering" => "OpenCode no responde",
         "OpenCode needs installing" => "Hace falta instalar OpenCode",
-        "OpenCode on the commander's machine" => "OpenCode en el equipo del coordinador",
+        "OpenCode on the machine running the construct" => "OpenCode en el equipo del constructo",
         "OpenCode server" => "Servidor de OpenCode",
         "OpenCode" => "OpenCode",
         "OpenTelemetry" => "OpenTelemetry",
@@ -1557,8 +1560,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         }
         "Pair a machine" => "Vincular un equipo",
         "Pair an app" => "Vincular una aplicación",
-        "Pair machines, see their load and backend, approve devices and connect to another commander." => {
-            "Vincula equipos, consulta su carga y su motor, autoriza dispositivos y conéctate a otro coordinador."
+        "Pair machines, see their load and backend, approve devices and connect to another construct." => {
+            "Vincula equipos, consulta su carga y su motor, autoriza dispositivos y conéctate a otro constructo."
         }
         "Pairing link" => "Enlace de vinculación",
         "Panel" => "Panel",
@@ -1567,8 +1570,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Passed" => "Correcta",
         "Passing" => "Correctas",
         "Paste a key" => "Pegar clave",
-        "Paste a link from the other commander's Machines screen (Pair a machine, then App). This app then shows that commander's machines and threads. The link names the commander's key, so nothing else can stand in for it." => {
-            "Pega el enlace de la pantalla Equipos del otro coordinador (Vincular un equipo, luego Aplicación). Verás sus equipos e hilos. El enlace identifica su clave para impedir suplantaciones."
+        "Paste a link from the other construct's Machines screen (Pair a machine, then App). This app then shows that construct's machines and threads. The link names the construct's key, so nothing else can stand in for it." => {
+            "Pega el enlace de la pantalla Equipos del otro constructo (Vincular un equipo, luego Aplicación). Verás sus equipos e hilos. El enlace identifica su clave para impedir suplantaciones."
         }
         "Paste a link" => "Pegar enlace",
         "Paste the code the page shows" => "Pega el código que muestra la página",
@@ -1707,7 +1710,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Regular expression" => "Expresión regular",
         "Related" => "Relacionado",
         "Relayed through n0" => "Mediante n0",
-        "Relayed through the commander" => "Mediante el coordinador",
+        "Relayed through the construct" => "Mediante el constructo",
         "Relayed" => "Mediante relé",
         "Reload" => "Volver a cargar",
         "Remaining changes" => "Cambios restantes",
@@ -1809,8 +1812,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Saving…" => "Guardando…",
         "Say how often, as a whole number." => "Indica la frecuencia con un número entero.",
         "Schedule" => "Programación",
-        "Schedules, webhooks and finished threads that start work on your machines. The commander keeps the time, so they fire while this app is closed." => {
-            "Los horarios, los webhooks y los hilos que terminan pueden iniciar tareas en tus equipos. El coordinador controla los horarios aunque cierres la aplicación."
+        "Schedules, webhooks and finished threads that start work on your machines. The construct keeps the time, so they fire while this app is closed." => {
+            "Los horarios, los webhooks y los hilos que terminan pueden iniciar tareas en tus equipos. El constructo controla los horarios aunque cierres la aplicación."
         }
         "Scratch" => "Temporal",
         "Scripts" => "Scripts",
@@ -1910,8 +1913,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Sign in with a subscription, paste a key or connect an endpoint. Every machine gets it." => {
             "Inicia sesión con una suscripción, pega una clave o conecta un servidor. La cuenta se comparte con cada equipo."
         }
-        "Sign in with a subscription, paste an API key or connect your own endpoint. The commander keeps it, and every machine you add gets it. OpenCode's free models work without one." => {
-            "Inicia sesión con una suscripción, pega una clave de API o conecta tu propio servicio. El coordinador guarda la cuenta y la comparte con cada equipo que añadas. Los modelos gratuitos de OpenCode funcionan sin cuenta."
+        "Sign in with a subscription, paste an API key or connect your own endpoint. The construct keeps it, and every machine you add gets it. OpenCode's free models work without one." => {
+            "Inicia sesión con una suscripción, pega una clave de API o conecta tu propio servicio. El constructo guarda la cuenta y la comparte con cada equipo que añadas. Los modelos gratuitos de OpenCode funcionan sin cuenta."
         }
         "Sign in" => "Iniciar sesión",
         "Skill" => "Habilidad",
@@ -1995,16 +1998,16 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Stop thread" => "Detener hilo",
         "Stop waiting" => "Dejar de esperar",
         "Stop" => "Detener",
-        "Stopped waiting. Whatever the commander already copied stays in the loadout." => {
-            "Se dejó de esperar. Se conserva lo que ya copió el coordinador."
+        "Stopped waiting. Whatever the construct already copied stays in the loadout." => {
+            "Se dejó de esperar. Se conserva lo que ya copió el constructo."
         }
         "Stopped" => "Detenido",
         "Stopped, waiting on you" => "Detenido, pendiente de ti",
         "Stopped. Its memory, Board and threads stay; starting it again picks them up." => {
             "Detenido. Se conservan su memoria, tablero e hilos para cuando lo reinicies."
         }
-        "Stored encrypted on the commander, never shown." => {
-            "Se guardan cifrados en el coordinador y no se muestran."
+        "Stored encrypted on the construct, never shown." => {
+            "Se guardan cifrados en el constructo y no se muestran."
         }
         "Stored in" => "Ubicación",
         "Submit" => "Enviar",
@@ -2043,8 +2046,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "That prompt link's prompt is longer than a message can be." => {
             "El texto del enlace supera el límite de un mensaje."
         }
-        "That thread isn't on this commander, or it was deleted." => {
-            "El hilo no está en este coordinador o se ha eliminado."
+        "That thread isn't on this construct, or it was deleted." => {
+            "El hilo no está en este constructo o se ha eliminado."
         }
         "That thread link is not one FTLL wrote." => "FTLL no creó ese enlace de hilo.",
         "That time has passed." => "Esa hora ya pasó.",
@@ -2085,22 +2088,22 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         }
         "The catalog shows once it answers." => "El catálogo aparecerá cuando responda.",
         "The check didn't run" => "No se ejecutó la comprobación",
-        "The commander copies its databases at about 3:00 each night, while it keeps running." => {
-            "El coordinador copia sus bases de datos hacia las 3:00 sin dejar de funcionar."
+        "The construct copies its databases at about 3:00 each night, while it keeps running." => {
+            "El constructo copia sus bases de datos hacia las 3:00 sin dejar de funcionar."
         }
-        "The commander hasn't answered" => "El coordinador no ha respondido",
-        "The commander holds your projects, threads and keys. Every other machine you add runs threads for it." => {
-            "El coordinador guarda los proyectos, hilos y claves. Los demás equipos ejecutan hilos para él."
+        "The construct hasn't answered" => "El constructo no ha respondido",
+        "The construct holds your projects, threads and keys. Every other machine you add runs threads for it." => {
+            "El constructo guarda los proyectos, hilos y claves. Los demás equipos ejecutan hilos para él."
         }
-        "The commander keeps it and gives it to every machine you add." => {
-            "El coordinador la guarda y la comparte con cada equipo que añadas."
+        "The construct keeps it and gives it to every machine you add." => {
+            "El constructo la guarda y la comparte con cada equipo que añadas."
         }
-        "The commander secret holding its password (ftll secret set NAME). The value never shows here." => {
-            "Secreto del coordinador que contiene la contraseña (ftll secret set NOMBRE). Aquí no se muestra su valor."
+        "The secret that holds its password in the construct’s vault (ftll secret set NAME). The value never shows here." => {
+            "Secreto del constructo que contiene la contraseña (ftll secret set NOMBRE). Aquí no se muestra su valor."
         }
-        "The commander" => "El coordinador",
-        "The commander, the agent check, your setup, tools, a project and other machines." => {
-            "El coordinador, la verificación del agente, tus ajustes, herramientas, un proyecto y otros equipos."
+        "The construct" => "El constructo",
+        "The construct, the agent check, your setup, tools, a project and other machines." => {
+            "El constructo, la verificación del agente, tus ajustes, herramientas, un proyecto y otros equipos."
         }
         "The editor a file's Open in button uses, where its machine has it. Otherwise the last one you picked." => {
             "Editor que se usa al pulsar Abrir en si está disponible en el equipo. Si no, se usa el último que elegiste."
@@ -2168,8 +2171,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "El hilo que publicó esto ya no existe. No se puede abrir su copia de trabajo."
         }
         "The thread's model is writing a message" => "El modelo del hilo está redactando un mensaje",
-        "The timezone quiet hours keep, as Europe/Berlin. Empty, the commander's own." => {
-            "Zona horaria del silencio, como Europe/Madrid. En blanco se usa la del coordinador."
+        "The timezone quiet hours keep, as Europe/Berlin. Empty, the construct's own." => {
+            "Zona horaria del silencio, como Europe/Madrid. En blanco se usa la del constructo."
         }
         "The worktree has uncommitted changes" => "Hay cambios sin confirmar en el árbol de trabajo",
         "Their delegates" => "Sus delegados",
@@ -2189,19 +2192,19 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "This app can't install the ftll command from here." => {
             "Esta aplicación no puede instalar el comando ftll desde aquí."
         }
-        "This app can't reach another commander from here." => {
-            "La aplicación no puede acceder a otro coordinador desde aquí."
+        "This app can't reach another construct from here." => {
+            "La aplicación no puede acceder a otro constructo desde aquí."
         }
         "This app can't update itself." => "Esta aplicación no puede actualizarse sola.",
         "This app has no data folder to keep the pairing in." => {
             "La aplicación no tiene una carpeta de datos para guardar la vinculación."
         }
-        "This app is waiting for its commander to answer." => {
-            "La aplicación espera una respuesta del coordinador."
+        "This app is waiting for its construct to answer." => {
+            "La aplicación espera una respuesta del constructo."
         }
         "This app" => "Esta aplicación",
-        "This app, the commander it talks to, and where each setting is kept." => {
-            "Esta aplicación, su coordinador y dónde se guarda cada ajuste."
+        "This app, the construct it talks to, and where each setting is kept." => {
+            "Esta aplicación, su constructo y dónde se guarda cada ajuste."
         }
         "This branch has no changes from its base." => "La rama no tiene cambios respecto a su base.",
         "This changed since you opened it. Reading the other version…" => {
@@ -2210,8 +2213,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "This changed somewhere else first. It shows as it is now." => {
             "Esto cambió antes en otro lugar. Se muestra la versión actual."
         }
-        "This commander doesn't have the linked project." => {
-            "Este coordinador no tiene el proyecto del enlace."
+        "This construct doesn't have the linked project." => {
+            "Este constructo no tiene el proyecto del enlace."
         }
         "This diff has no files." => "No hay archivos en esta comparación.",
         "This draft is too long for a link" => "El borrador es demasiado largo para un enlace",
@@ -2230,12 +2233,12 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "This is the base branch. Make a branch for the work first." => {
             "Esta es la rama base. Crea otra rama para trabajar."
         }
-        "This keeps going on the commander if you close the sheet." => {
-            "Si cierras este panel, el proceso continuará en el coordinador."
+        "This keeps going on the construct if you close the sheet." => {
+            "Si cierras este panel, el proceso continuará en el constructo."
         }
         "This link has an invalid project name." => "El nombre del proyecto del enlace no es válido.",
         "This link repeats a prompt or project." => "El enlace repite un mensaje o proyecto.",
-        "This link works only on the commander." => "Este enlace solo funciona en el coordinador.",
+        "This link works only on the construct." => "Este enlace solo funciona en el constructo.",
         "This machine" => "Este equipo",
         "This message started no turn whose files can go back" => {
             "Este mensaje no inició un turno con archivos que se puedan restaurar"
@@ -2373,7 +2376,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Use suggested prompt, Tab" => "Usar la sugerencia, Tab",
         "Use the dark appearance" => "Usar tema oscuro",
         "Use the light appearance" => "Usar tema claro",
-        "Use this machine's commander" => "Usar el coordinador de este equipo",
+        "Use the construct on this machine" => "Usar el constructo de este equipo",
         "Used" => "Usó",
         "User" => "Usuario",
         "Using" => "Usando",
@@ -2396,7 +2399,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Waiting for a machine to join" => "Esperando a que se conecte un equipo",
         "Waiting for the agent to finish its own work." => "El agente aún está trabajando.",
         "Loading machines…" => "Cargando equipos…",
-        "Waiting for the commander" => "Esperando al coordinador",
+        "Waiting for the construct" => "Esperando al constructo",
         "Waiting for the project's machine." => "Esperando al equipo del proyecto.",
         "Waiting for you to finish in the browser" => "Esperando a que termines en el navegador",
         "Waiting for you" => "Pendiente de ti",
@@ -2452,7 +2455,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Where this thread runs" => "Dónde se ejecuta este hilo",
         "While notifications were paused" => "Mientras las notificaciones estaban en pausa",
         "While you were away" => "Durante tu ausencia",
-        "Who can reach this commander" => "Quién puede acceder a este coordinador",
+        "Who can reach this construct" => "Quién puede acceder a este constructo",
         "Window" => "Ventana",
         "With an API key" => "Con una clave de API",
         "Without its config, agents still get the project's AGENTS.md. Subagents get it shortly after they start." => {
@@ -2653,9 +2656,9 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "task" => "tarea",
         "tasks on its Board" => "tareas del tablero",
         "tasks" => "tareas",
-        "the commander answered something else" => "el coordinador respondió otra cosa",
-        "the commander" => "el coordinador",
-        "the commander's machine" => "el equipo del coordinador",
+        "the construct answered something else" => "el constructo respondió otra cosa",
+        "the construct" => "el constructo",
+        "the machine running the construct" => "el equipo del constructo",
         "the connection closed" => "se cerró la conexión",
         "the default" => "el valor predeterminado",
         "the level below" => "el nivel inferior",
@@ -2664,7 +2667,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "thing" => "elemento",
         "things" => "elementos",
         "this Mac" => "este Mac",
-        "this commander" => "este coordinador",
+        "this construct" => "este constructo",
         "this connection can't fetch pictures" => "esta conexión no permite descargar imágenes",
         "this machine" => "este equipo",
         "this machine's GitHub account" => "la cuenta de GitHub de este equipo",

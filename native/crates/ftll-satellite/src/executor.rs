@@ -47,7 +47,7 @@ const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 type Body = BoxBody<Bytes, Infallible>;
 
 /// What the satellite's endpoint says when there is no link to the commander.
-pub const UNREACHABLE: &str = "FTLL's commander is unreachable from this machine right now, so Executor \
+pub const UNREACHABLE: &str = "FTLL's construct is unreachable from this machine right now, so Executor \
 can't be reached and nothing ran. Retry in a moment.";
 
 /// Serves the `executor` tunnel on `listener` for clients presenting `token`, resolving callers
@@ -256,11 +256,11 @@ pub async fn tunnel(uplink: &UplinkSlot, request: McpRequest, id: Value) -> (Mcp
             Ok(reply) => match reply.decode::<Reply>() {
                 Ok(Reply::ExecutorMcp { response }) => (response, Some(link)),
                 Ok(other) => (
-                    McpResponse::error(502, id, &format!("FTLL's commander answered {other:?}")),
+                    McpResponse::error(502, id, &format!("FTLL's construct answered {other:?}")),
                     None,
                 ),
                 Err(error) => (
-                    McpResponse::error(502, id, &format!("FTLL's commander answered badly: {error}")),
+                    McpResponse::error(502, id, &format!("FTLL's construct answered badly: {error}")),
                     None,
                 ),
             },
@@ -284,7 +284,7 @@ pub async fn tunnel(uplink: &UplinkSlot, request: McpRequest, id: Value) -> (Mcp
                     McpResponse::error(
                         502,
                         id,
-                        "The link to FTLL's commander dropped while Executor ran this, so it may or may not have \
+                        "The link to FTLL's construct dropped while Executor ran this, so it may or may not have \
                          run. Check before calling again.",
                     ),
                     None,

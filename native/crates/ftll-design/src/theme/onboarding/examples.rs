@@ -17,7 +17,7 @@ pub(super) fn picture(th: &Theme, tour: Tour, mac: &str, scale: f32) -> El {
         Tour::Scenes => scenes(th),
         Tour::Review => review(th, scale),
         Tour::Dreams => el()
-            .child(layer!("dreams").absolute(118., 38.).size(674., 674.))
+            .child(brand::construct(th, 674.).absolute(118., 38.))
             .child(label(
                 th,
                 455.,
@@ -76,7 +76,7 @@ fn setup(th: &Theme, scale: f32) -> El {
             col()
                 .gap(6.)
                 .child(text::line(th, "stapler", brand::TITLE).color(th.ink))
-                .child(data(th, "Commander")),
+                .child(data(th, "Construct")),
         ),
     );
     for (title, detail, icon) in [
@@ -121,7 +121,10 @@ fn setup(th: &Theme, scale: f32) -> El {
     let routes=Shape::new()
         .stroke_svg("M466 449H718 M578 449Q600 449 600 427V262Q600 240 622 240H718 M578 449Q600 449 600 471V636Q600 658 622 658H718",1.5,LineCap::Round,th.ink2)
         .stroke_svg("M653 240H667 M626 449H640 M672 658H686",3.,LineCap::Round,th.live);
-    let mut art = el().child(paths(routes)).child(mark(122., 261., 84.)).child(card);
+    let mut art = el()
+        .child(paths(routes))
+        .child(brand::construct(th, 82.).absolute(82., 217.))
+        .child(card);
     for (dev, y, title) in [
         (Device::Server, 240., "forge"),
         (Device::Studio, 449., "studio"),
@@ -151,10 +154,10 @@ fn direct(th: &Theme, mac: &str) -> El {
         );
     el().child(paths(lines))
         .child(Device::Mac.at(157., 414., 96.))
-        .child(mark(448., 422., 205.))
+        .child(brand::construct(th, 200.).absolute(350., 312.))
         .child(Device::Server.at(744., 413., 78.))
         .child(label(th, 157., 472., mac, "Viewer"))
-        .child(label(th, 450., 512., "stapler", "Commander"))
+        .child(label(th, 450., 512., "stapler", "Construct"))
         .child(label(th, 744., 472., "forge", "Build host"))
         .child(note(th, 294., 357., "Direct · 32 ms", th.live))
         .child(note(th, 626., 357., "Direct · 8 ms", th.live))
@@ -184,8 +187,8 @@ fn orchestration(th: &Theme, decision: bool) -> El {
         .child(trail(flow, 1.))
         .child(Device::Mac.at(147., 191., 76.))
         .child(label(th, 147., 234., "You", ""))
-        .child(mark(453., 180., 150.))
-        .child(label(th, 454., 250., "Commander", "All projects"));
+        .child(brand::construct(th, 148.).absolute(381., 100.))
+        .child(label(th, 454., 250., "Construct", "All projects"));
     for (x, title) in [(244., "Desktop swarm"), (666., "iOS swarm")] {
         art = art
             .child(Device::Terminal.at(x, 445., 64.))
@@ -222,8 +225,8 @@ fn routing(th: &Theme) -> El {
     let p = brand::palette(th);
     let mut art = el()
         .child(trail(layer!("project-flow"), 1.))
-        .child(layer!("flutter-1").absolute(369., 297.).size(172., 172.))
-        .child(label(th, 455., 460., "Commander", ""));
+        .child(brand::construct(th, 172.).absolute(369., 297.))
+        .child(label(th, 455., 460., "Construct", ""));
     for (x, y, title, task, color, image) in [
         (260., 113., "Chat", "", p.chart_3, layer!("chat")),
         (650., 113., "FTLL MCP", "", th.live, layer!("mcp")),
@@ -500,10 +503,10 @@ fn review(th: &Theme, scale: f32) -> El {
 
 fn sharing(th: &Theme) -> El {
     el().child(trail(layer!("maya-hive-braid-1"), 1.))
-        .child(layer!("flutter-1").absolute(108., 190.).size(205., 205.))
-        .child(layer!("maya").absolute(597., 190.).size(205., 205.))
-        .child(label(th, 210., 392., "Your Commander", ""))
-        .child(label(th, 699., 392., "Maya’s Commander", ""))
+        .child(brand::construct(th, 205.).absolute(109., 191.))
+        .child(brand::maya(th, 205.).absolute(596., 191.))
+        .child(label(th, 210., 392., "Your construct", ""))
+        .child(label(th, 699., 392., "Maya’s construct", ""))
         .child(
             sheet(164., 500.)
                 .child(rule(th))
@@ -516,7 +519,7 @@ fn sharing(th: &Theme) -> El {
                 .child(
                     col()
                         .gap(8.)
-                        .child(data(th, "Maya’s Commander").color(th.live))
+                        .child(data(th, "Maya’s construct").color(th.live))
                         .child(name(
                             th,
                             "Yes. The Mac build passed all 28 checks. I can send you the link.",
@@ -572,13 +575,12 @@ fn brief(th: &Theme) -> El {
     let why_human = "Sync would send private drafts to our servers before users hit Send. You decide whether that should happen by default.";
     let mut card = sheet(155., 154.)
         .child(
-            col()
-                .h(120.)
-                .pl(138.)
-                .justify_center()
-                .gap(8.)
-                .child(text::line(th, "While you were away", text::DISPLAY).color(th.ink))
-                .child(lead(th, "Since yesterday at 5:30 PM")),
+            row().center_y().gap(10.).child(brand::construct(th, 128.)).child(
+                col()
+                    .gap(8.)
+                    .child(text::line(th, "While you were away", text::DISPLAY).color(th.ink))
+                    .child(lead(th, "Since yesterday at 5:30 PM")),
+            ),
         )
         .child(rule(th))
         .child(
@@ -599,7 +601,7 @@ fn brief(th: &Theme) -> El {
             ),
         );
     }
-    el().child(mark(216., 214., 128.)).child(
+    el().child(
         card.child(rule(th)).child(
             col()
                 .gap(6.)

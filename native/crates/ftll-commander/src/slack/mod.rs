@@ -112,7 +112,7 @@ pub(crate) async fn choices(
         return Err(bad("Invalid Slack page."));
     }
     let (_, bot) = tokens(commander).await.ok_or_else(|| {
-        bad("Save SLACK_APP_TOKEN and SLACK_BOT_TOKEN in the commander vault, or enter the ID.")
+        bad("Save SLACK_APP_TOKEN and SLACK_BOT_TOKEN in the construct’s vault, or enter the ID.")
     })?;
     let unavailable = || bad("Could not read Slack. Check the bot's permissions or enter the ID.");
     socket::Api::slack()

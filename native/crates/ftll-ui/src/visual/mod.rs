@@ -327,7 +327,7 @@ impl State {
             (Asked::Render(key), Ok(_)) => {
                 self.visuals.renders.insert(
                     key,
-                    Render::Failed(language.tr("the commander answered something else").into()),
+                    Render::Failed(language.tr("the construct answered something else").into()),
                 );
             }
             (Asked::Render(key), Err(error)) => {

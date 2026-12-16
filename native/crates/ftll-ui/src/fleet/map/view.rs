@@ -698,7 +698,7 @@ fn bar(s: &State, th: &Theme, w: f32, h: f32) -> El {
                         [
                             parts::separator(th),
                             legend(Stroke::Solid, "Direct"),
-                            legend(Stroke::Dashed, "Commander relay"),
+                            legend(Stroke::Dashed, "Construct relay"),
                             legend(Stroke::Dotted, "Public relay"),
                         ]
                     })
@@ -757,7 +757,16 @@ fn side_card(s: &State, th: &Theme, w: f32, h: f32) -> El {
                                 .on_press(|s: &mut State| s.map_select(None)),
                         ),
                 )
-                .child(body),
+                // Keep Close in reach when the header wraps or the window is short.
+                .child(
+                    col()
+                        .key("map-side-body")
+                        .w_full()
+                        .shrink()
+                        .min_h(0.0)
+                        .scroll(rune::ScrollSpec { stick_bottom: false })
+                        .child(body),
+                ),
         ),
     )
 }

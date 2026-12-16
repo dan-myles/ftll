@@ -110,12 +110,12 @@ async fn ask(
         )));
     };
     let payload = ftll_link::Payload::json(&ClientRequest::new(act.derived(step), request))
-        .map_err(|error| ToolResult::error(format!("FTLL's commander failed: {error}")))?;
+        .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))?;
     match linked.link.request_raw(payload, ASK).await {
         Ok(reply) => reply
             .decode::<Reply>()
             .map(|reply| (linked.link.clone(), reply))
-            .map_err(|error| ToolResult::error(format!("FTLL's commander failed: {error}"))),
+            .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}"))),
         Err(LinkError::Remote(error)) => Err(agent::refused(error)),
         Err(error) => Err(agent::refused(RpcError::new(
             ErrorCode::Unreachable,
@@ -142,7 +142,7 @@ async fn list(act: &Act, thread: ThreadId) -> Done {
             ToolResult::json(&json!({ "terminals": terminals })).into()
         }
         Ok((_, other)) => {
-            ToolResult::error(format!("FTLL's commander failed: the machine answered {other:?}")).into()
+            ToolResult::error(format!("FTLL's construct failed: the machine answered {other:?}")).into()
         }
         Err(result) => result.into(),
     }
@@ -210,13 +210,13 @@ async fn attach(
     } = reply
     else {
         return ToolResult::error(
-            "FTLL's commander failed: the machine answered an attach with something else.",
+            "FTLL's construct failed: the machine answered an attach with something else.",
         )
         .into();
     };
     let lane = match link.accept_lane(&ticket).await {
         Ok(lane) => lane,
-        Err(error) => return ToolResult::error(format!("FTLL's commander failed: {error}")).into(),
+        Err(error) => return ToolResult::error(format!("FTLL's construct failed: {error}")).into(),
     };
     let (mut tx, mut rx) = lane.split();
     let mut screen = Screen::new(from);

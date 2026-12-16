@@ -739,7 +739,7 @@ impl KeyPinned {
     fn public(&self) -> Result<&Arc<dyn ServerCertVerifier>, rustls::Error> {
         self.public.as_ref().ok_or_else(|| {
             rustls::Error::General(format!(
-                "this relay is not the commander {}: its key differs",
+                "this relay is not the construct {}: its key differs",
                 self.owner.fmt_short()
             ))
         })
@@ -772,7 +772,7 @@ impl ServerCertVerifier for KeyPinned {
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
         if self.carries_owner(cert) {
             return Err(rustls::Error::General(
-                "the commander's relay speaks TLS 1.3 only".into(),
+                "the construct's relay speaks TLS 1.3 only".into(),
             ));
         }
         self.public()?.verify_tls12_signature(message, cert, dss)
@@ -789,7 +789,7 @@ impl ServerCertVerifier for KeyPinned {
         }
         if dss.scheme != SignatureScheme::ED25519 {
             return Err(rustls::Error::General(
-                "the relay did not sign with the commander's Ed25519 key".into(),
+                "the relay did not sign with the construct's Ed25519 key".into(),
             ));
         }
         let signature: [u8; 64] = dss
@@ -801,7 +801,7 @@ impl ServerCertVerifier for KeyPinned {
             .map(|()| HandshakeSignatureValid::assertion())
             .map_err(|_| {
                 rustls::Error::General(format!(
-                    "this relay is not the commander {}: its key differs",
+                    "this relay is not the construct {}: its key differs",
                     self.owner.fmt_short()
                 ))
             })

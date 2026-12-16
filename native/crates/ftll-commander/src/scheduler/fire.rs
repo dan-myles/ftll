@@ -689,7 +689,7 @@ fn claim_due(core: &mut Core, row: &Row, slot: Millis, now: Millis) -> crate::Re
     let next = row.schedule().and_then(|s| schedule::next_after(s, slot, now));
     let key = format!("{}/at/{slot}", row.id);
     let reason = if now - slot > LATE_MS {
-        "missed while the commander was down, so it fired once now"
+        "missed while the construct was down, so it fired once now"
     } else {
         "on schedule"
     };

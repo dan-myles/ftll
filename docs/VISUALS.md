@@ -7,7 +7,7 @@ JavaScript.
 ## How it works
 
 ```text
-agent ── ftll_visual ──▶ satellite's `ftll` MCP server ──▶ commander (checks, renders, caches)
+agent ── ftll_visual ──▶ satellite's `ftll` MCP server ──▶ construct (checks, renders, caches)
                                                               │
 transcript card ◀── blob (PNG) ◀── visual.render ◀── app ─────┘
 ```
@@ -18,19 +18,19 @@ transcript card ◀── blob (PNG) ◀── visual.render ◀── app ─�
   Every runtime mode lets it through; it shows the user something and changes nothing else.
 - **Charts are data.** `action: "chart"` carries a spec (`ftll-chart`). The app lays it out and
   draws it with Rune, in the theme's colours, so it is pixel-exact and flips with the theme
-  for free. The commander lays out the same chart as SVG with HTML labels for a saved PNG and
+  for free. The construct lays out the same chart as SVG with HTML labels for a saved PNG and
   for the browser.
-- **HTML is rendered by the commander.** `action: "html"` is rendered with
+- **HTML is rendered by the construct.** `action: "html"` is rendered with
   [Blitz](https://github.com/DioxusLabs/blitz) (Stylo for CSS, Taffy for layout, Vello's CPU
-  renderer), pinned at `0.3.0-beta.6` in `ftll-visual`, which only the commander links. The app
+  renderer), pinned at `0.3.0-beta.6` in `ftll-visual`, which only the construct links. The app
   asks `visual.render { source, dark, width }`, gets a blob id, fetches the PNG on a lane and
   decodes it off the UI thread. Stylo never runs in the app's frame.
 - **Cached by content.** A render is keyed by the SHA-256 of the source, the theme, the width
   and the stylesheet's version. One key renders once, also when two clients ask at the same
-  moment. Renders are blobs in the commander's blob store. Failures are remembered too, so a
+  moment. Renders are blobs in the construct's blob store. Failures are remembered too, so a
   document that is too slow isn't tried on every redraw.
 - **Collected.** A transcript names a visual by its source, so a render is only a cache. The
-  commander records each render's blob and when it was last rendered or served, and every six
+  construct records each render's blob and when it was last rendered or served, and every six
   hours (and when it opens) removes those unused for a week. A render whose bytes are also an
   artifact's body or a skill file stays. Asked for again, a collected render renders again.
 - **Text in FTLL's faces.** Blitz hands inline SVG to usvg with the machine's own fonts, so
@@ -140,7 +140,7 @@ its own. An SVG with no `fill` takes the text colour, so unfilled text stays rea
   <tr><td><code>ftll-ui</code></td><td class="num">9.4 s</td></tr>
 </table>
 <div class="flow">
-  <div class="node">Agent</div><span class="arrow">→</span><div class="node live">Commander</div>
+  <div class="node">Agent</div><span class="arrow">→</span><div class="node live">Construct</div>
 </div>
 ```
 
@@ -165,8 +165,8 @@ card carries the title, so the guide tells agents not to repeat it as a heading.
 - **Copy source** copies the HTML or the chart's spec.
 - **Save as PNG** saves the render in the theme on screen, through the system's save panel
   (Rune's file handle; the app itself reads and writes no files).
-- **Open in browser** asks the commander for a short-lived page (`visual.open`): read-only,
-  served at `GET /visual/<token>` on the commander's port for ten minutes, to this machine and
+- **Open in browser** asks the construct for a short-lived page (`visual.open`): read-only,
+  served at `GET /visual/<token>` on the construct's port for ten minutes, to this machine and
   nearby networks, under `Content-Security-Policy: default-src 'none'`, with FTLL's fonts
   served beside it.
 
@@ -182,7 +182,7 @@ Measured on this Mac (Apple M5 Max), release:
 
 - A render takes 2 to 4 ms warm (the six samples), 30 ms for a 4,000 pt page, plus about 170 ms
   once per process for Stylo and the font database.
-- Build: `ftll-visual` sits behind the commander only (`ftll-ui` and `native/apps/desktop` don't link
+- Build: `ftll-visual` sits behind the construct only (`ftll-ui` and `native/apps/desktop` don't link
   it). See the PR for the clean and incremental build deltas.
 
 # The Artifact Studio (H1)
@@ -229,12 +229,12 @@ reader ── El::native_view(slot) ── ftll-webview (wry → WKWebView) ─�
 ftll-ui studio ◀──── inbox ◀──── bridge.js: window.ftll v1
    │ artifact.kv (read, write)
    ▼
-commander: artifact_kv (SQLite), Summary::kv moves ──▶ every client re-reads
+construct: artifact_kv (SQLite), Summary::kv moves ──▶ every client re-reads
 ```
 
 - **Crates.** `ftll-webview` (wry, macOS) is linked only by `native/apps/desktop`. `ftll-ui` reaches it
   through `hub::artifacts::studio::Host`, given in `ftll_ui::Platform::studio`. With no host
-  (another platform, headless, scenes) HTML stays the commander's static preview. The host is the
+  (another platform, headless, scenes) HTML stays the construct's static preview. The host is the
   studio's capability flag.
 - **Alive only while it shows.** The slot exists while the open artifact is an HTML version and
   the Artifacts reader is what the window shows. The webview opens once the slot is in a window,
@@ -299,9 +299,9 @@ The page declares the live data it reads:
 
 - First values are in the document before its scripts run. After that a topic is sent again only
   when its value changed, so a resting studio sends nothing.
-- **The store** is the commander's (`artifact.kv`, `artifact` migration step 2), per artifact slug
+- **The store** is the construct's (`artifact.kv`, `artifact` migration step 2), per artifact slug
   across versions: 128-byte keys, 16 KB values as JSON, 256 keys and 256 KB per artifact. Writes
-  are serialized under the commander's lock. A write that changes nothing moves no revision, so a
+  are serialized under the construct's lock. A write that changes nothing moves no revision, so a
   page echoing what it was sent never loops. Each change moves the hub's `Summary::kv`, and every
   client showing the artifact reads it again. Agents read and write it with `project_artifact`
   `store_read` and `store_write` (outside agents: the fleet `artifact` tool's `kv`), so an agent can

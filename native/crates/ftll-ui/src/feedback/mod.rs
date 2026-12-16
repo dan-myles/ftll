@@ -259,8 +259,8 @@ impl State {
             (_, Err(error)) => {
                 issues.error = Some(localized!(
                     language,
-                    "The commander said: {}",
-                    "El coordinador dijo: {}",
+                    "The construct said: {}",
+                    "El constructo dijo: {}",
                     error.message
                 ));
                 false

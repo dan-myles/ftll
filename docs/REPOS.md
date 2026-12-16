@@ -1,15 +1,15 @@
 # Repos, not folders (G1)
 
 A project is a git repository, named by its remote, that any machine can run a thread on. The
-commander keeps one mirror of each repository and is the only machine that talks to the host
-(GitHub) for it. Satellites get their copy from the commander over the link, and their pushes go
-back the same way. Credentials never leave the commander.
+construct keeps one mirror of each repository and is the only machine that talks to the host
+(GitHub) for it. Satellites get their copy from the construct over the link, and their pushes go
+back the same way. Credentials never leave the construct.
 
 ## 0. The ask
 
 > "i guess we dont really want project folders we really want some way to just do git repos so that
 > we cn clone them to every machine even if the machine doesnt have them, sort of like that! where
-> we can use the commanders git authentication to check this etc, but github ratelimits are a bit
+> we can use the constructs git authentication to check this etc, but github ratelimits are a bit
 > rough so keep that in mind" (the user, 2026-12-15)
 
 ## 1. What others do
@@ -79,21 +79,21 @@ no surface opens a folder. A repository on a disk is `file:///srv/git/org/app.gi
 
 **A folder from before that isn't a repository** shows as "Not a git repo", with one action:
 make it a repo (`git.init`, with an optional remote that becomes its `origin`, and with it its
-name), or remove it from FTLL. It takes no new thread until it is one; the commander refuses with
+name), or remove it from FTLL. It takes no new thread until it is one; the construct refuses with
 what to do. A repository with no remote stays on its own machine.
 
-**Scratch projects are the Commander's.** The chief of staff (unit C1) runs its own thread and its
-errands in scratch projects (`sidebar.scratch`), which only the commander makes. They are exempt
+**Scratch projects are the Construct's.** The chief of staff (unit C1) runs its own thread and its
+errands in scratch projects (`sidebar.scratch`), which only the construct makes. They are exempt
 from every repo-only rule, never offered to people, and hidden from the repo list, pickers and the
 sidebar's repositories.
 
-### 2.2 The commander's mirror
+### 2.2 The construct's mirror
 
 - One bare mirror per repository under `<commander data>/repos/<host>/<owner>/<repo>.git`, cloned
   with explicit refspecs `+refs/heads/*:refs/heads/*` and `+refs/tags/*:refs/tags/*`. Not
   `--mirror`: on GitHub that also fetches every `refs/pull/*`, which a mirror for our own threads
   doesn't need.
-- **Only the commander fetches from the host**, with its own git auth: the user's git config on
+- **Only the construct fetches from the host**, with its own git auth: the user's git config on
   that machine (a credential helper such as `gh auth git-credential` or the OS keychain, or an SSH
   agent). `GIT_TERMINAL_PROMPT=0`, so a missing credential is an error that says what to set up,
   never a prompt.
@@ -106,15 +106,15 @@ sidebar's repositories.
 - A failed fetch backs off (1 minute, doubling to 30) and the mirror keeps serving what it has,
   saying how old it is.
 
-### 2.3 Satellites get their copy from the commander, as bundles
+### 2.3 Satellites get their copy from the construct, as bundles
 
 A satellite never talks to the host for a repository FTLL manages. Its copy comes from the
-commander's mirror as **git bundles over the blob lane**, the way builds (F2) and thread transfer
+construct's mirror as **git bundles over the blob lane**, the way builds (F2) and thread transfer
 (H9) already carry code:
 
 1. The satellite says which commits it has (its heads for that repository, none on the first
    clone).
-2. The commander makes a bundle of what the satellite lacks (`git bundle create` of the wanted
+2. The construct makes a bundle of what the satellite lacks (`git bundle create` of the wanted
    refs, `^` each head the satellite has), stores it as a blob, and carries it over.
 3. The satellite clones from the bundle the first time, fetches from it after that, and keeps
    per-thread worktrees as today.
@@ -123,39 +123,39 @@ Why bundles, not a partial clone or git's protocol over the link: a blobless clo
 promisor remote reachable for every missing blob afterwards, so the satellite would need a git
 remote helper speaking over the link, fetching blob by blob. Bundles are proven in FTLL already,
 leave the satellite a complete repository that works offline, and cost the host nothing: the
-bytes go commander to satellite, over the LAN or iroh. A first bundle is the size of the repository;
+bytes go construct to satellite, over the LAN or iroh. A first bundle is the size of the repository;
 the blob lane already streams in chunks, and the bundle is capped at the blob store's limit with an
 error that says so.
 
 The checkout lives in the satellite's data folder (`repos/<host>/<owner>/<repo>`). Its `origin` is
 the upstream URL, so `git remote -v` and tools read true, but fetches and pushes for FTLL go
-through the commander. A shell command uses the shell's own Git configuration. Use `ftll_git` for
-the commander's authentication. FTLL rejects addresses with embedded HTTP credentials or SSH
+through the construct. A shell command uses the shell's own Git configuration. Use `ftll_git` for
+the construct's authentication. FTLL rejects addresses with embedded HTTP credentials or SSH
 passwords. Existing checkouts outside the managed directory keep their own Git and forge settings.
 
-### 2.4 Pushes and pull requests go through the commander
+### 2.4 Pushes and pull requests go through the construct
 
-- A satellite pushes a thread's branch by bundling the commits the commander's mirror lacks and
-  sending them up the link. The commander fetches the bundle into
+- A satellite pushes a thread's branch by bundling the commits the construct's mirror lacks and
+  sending them up the link. The construct fetches the bundle into
   `refs/ftll/machines/<machine>/heads/<branch>`, a namespace per machine so two machines never
   overwrite each other. Only the machine running the pending git action can complete it. The
-  commander checks that the bundle contains the reviewed commit and that it descends from the
+  construct checks that the bundle contains the reviewed commit and that it descends from the
   upstream tip. A lease prevents a concurrent push from being overwritten.
 - The satellite runs approved pre-push hooks against a temporary local receiver. It advertises the
   last known upstream tip. The hook sees a local destination. The satellite updates its tracking
-  ref only after the commander confirms the push.
-- The commander checks GitHub's branch tip and looks up an open pull request before creating
+  ref only after the construct confirms the push.
+- The construct checks GitHub's branch tip and looks up an open pull request before creating
   one. A retry after a lost reply finds the existing pull request. Further pushes update it.
-- Credentials, tokens and SSH keys stay on the commander. A satellite holds none.
+- Credentials, tokens and SSH keys stay on the construct. A satellite holds none.
 
-### 2.5 One GitHub client, on the commander
+### 2.5 One GitHub client, on the construct
 
-The repo picker, opening a GitHub PR and a managed thread's PR sync share one commander client.
+The repo picker, opening a GitHub PR and a managed thread's PR sync share one construct client.
 The separate project review and issue browsers still use their machine's forge CLI.
 - **Conditional requests.** It keeps each GET's `etag` (and `last-modified`) in a cache shared by
   every machine and app, keyed by URL and token, and sends `if-none-match`; a 304 costs nothing
   and returns the cached body.
-- **Serial.** The commander sends one request at a time.
+- **Serial.** The construct sends one request at a time.
 - **Batches.** A single GraphQL query gets a PR, the viewer, up to 100 checks on the current
   commit, the last 50 reviews and the last 50 comments. Background reads share the result for
   a minute. A manual refresh replaces it. Mutations and preflight checks always go to GitHub.
@@ -163,11 +163,11 @@ The separate project review and issue browsers still use their machine's forge C
   a minute, doubling, then it stops and says so. Never a tight loop.
 - **No tight polling.** An active or watched thread checks its open PR once a minute. Idle
   threads check every ten minutes. Sync stops when the PR closes.
-- **Budget on show.** Settings, Source control shows how many requests the commander has left
+- **Budget on show.** Settings, Source control shows how many requests the construct has left
   across all machines and when the budget resets. A separate wait can apply while requests remain
   if GitHub asks FTLL to slow down.
 - **Token.** FTLL's own secret `github.token` (Settings, Secrets) if set, else `gh auth token` on
-  the commander, else unauthenticated (60 an hour, and Settings says so).
+  the construct, else unauthenticated (60 an hour, and Settings says so).
 
 ### 2.6 The model and migration
 
@@ -184,11 +184,11 @@ The separate project review and issue browsers still use their machine's forge C
 
 A thread on a repository project can go to any machine that runs threads (F1's roles). A machine
 that already has a checkout goes first (it is warm), then the least busy; one without a checkout
-gets a clone from the commander before the thread starts, and the thread says "Cloning on forge".
+gets a clone from the construct before the thread starts, and the thread says "Cloning on forge".
 
 ### 2.8 UI
 
-- **Add a repo:** paste a URL, or pick from the commander's GitHub repositories (cached, conditional
+- **Add a repo:** paste a URL, or pick from the construct's GitHub repositories (cached, conditional
   requests).
 - The sidebar groups threads by repository.
 - Each machine's tile lists the repositories it has, with clone progress the first time.
@@ -203,23 +203,23 @@ One protocol change for the model and the satellite steps, at main's number plus
 - No test talks to GitHub. A local bare repository stands in for the upstream (counting fetches
   with a `reference-transaction` or `pre-receive` hook and the server's log), and a fake GitHub API
   server serves REST and GraphQL with `etag`, 304 and a 429 with `retry-after`.
-- **The e2e:** a throwaway commander and two satellites. Add a repository; a thread on a satellite
-  that lacks it clones from the commander, and the upstream sees one fetch; a second thread on the
+- **The e2e:** a throwaway construct and two satellites. Add a repository; a thread on a satellite
+  that lacks it clones from the construct, and the upstream sees one fetch; a second thread on the
   other satellite within the freshness window adds none; the agent commits and pushes, the branch
-  lands upstream through the commander, and no satellite holds a credential.
+  lands upstream through the construct, and no satellite holds a credential.
 - **Rate limit:** the fake API answers 429 with `retry-after`; FTLL waits that long, Settings says
   so, and no request is retried in a loop.
 
 ## 4. Plan
 
-1. This document; the commander's mirror with coalesced fetches; the GitHub client with conditional
+1. This document; the construct's mirror with coalesced fetches; the GitHub client with conditional
    requests and backoff. **Built:** `ftll_protocol::repos::RepoKey`, `ftll-commander/src/repos/`
    (`mirror.rs`, `github.rs`), the `github.token` secret read through K2's store; tests
    `repos::a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more` (six asks, one
    upstream fetch counted by its `upload-pack`) and
    `repos::the_github_client_asks_conditionally_and_waits_out_a_limit_without_asking`.
-2. Satellite clone and fetch from the commander; pushes through the commander. **Built:** the
-   commander's steps `repos.heads`, `repos.receive` and `repos.send` (protocol 106),
+2. Satellite clone and fetch from the construct; pushes through the construct. **Built:** the
+   construct's steps `repos.heads`, `repos.receive` and `repos.send` (protocol 106),
    `ftll-commander/src/repos/carry.rs` (`ensure`, `push`), `ftll-satellite/src/repos.rs` (copies
    under `<data>/repos/`). The mirror is a bare clone, so its HEAD names the upstream's default
    branch, which a new copy checks out. Test
@@ -230,10 +230,10 @@ One protocol change for the model and the satellite steps, at main's number plus
    `remote` and `repo`; `placement.repo_add`; `git.init` with a remote; the one-time look
    (`ftll_satellite::repos::migrate`); placement refusing a folder that isn't a repository and
    cloning a repository onto the machine a thread goes to (`ftll_commander::repos::copy_for_thread`);
-   `ftll_project add` takes a `url`, and its `scratch` and `promote` are gone (the Commander's alone).
+   `ftll_project add` takes a `url`, and its `scratch` and `promote` are gone (the Construct's alone).
    Test `repos::a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go`.
    **3b, Add a repo.** Open the sheet with the sidebar's +, Home, Swarms or ⌘K. Paste a URL,
-   type `owner/name` or pick a GitHub repository. The commander lists the 100 most recently pushed
+   type `owner/name` or pick a GitHub repository. The construct lists the 100 most recently pushed
    repositories through its shared client (`placement.github_repos`, protocol 111). Typing filters
    the list locally. When GitHub limits API requests, the sheet shows the retry time and still
    accepts an address. Setup takes an address for the first project. Both paths send
@@ -243,13 +243,13 @@ One protocol change for the model and the satellite steps, at main's number plus
    which machines need a clone. Machines lists each checkout and shows the first copy being
    prepared on a chosen machine until the shell reports it or the request ends. A migrated folder
    offers Make it a repo, with an optional origin. Settings, Source control and
-   `ftll_project github_budget` read the commander’s last rate limit and retry time through
+   `ftll_project github_budget` read the construct’s last rate limit and retry time through
    `placement.github_budget` (protocol 116). Opening Settings sends nothing to GitHub.
 4. Managed git actions and the end-to-end test. The satellite asks over its existing link
-   (`repos.publish`, `repos.fetch`, `repos.forge`, `repos.pull_read`). The commander resolves the
+   (`repos.publish`, `repos.fetch`, `repos.forge`, `repos.pull_read`). The construct resolves the
    project and upstream. Manual and automatic pulls, PR worktrees and transfer recovery get
    objects from its mirror. Warm launches refresh existing mirrors in the background. The
-   commander also refreshes mirrors with thread activity in the last day every 30 minutes.
+   construct also refreshes mirrors with thread activity in the last day every 30 minutes.
    `repos::a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go` races two adds,
    counts one upstream fetch for two threads, approves a hook, retries a push, rejects another
    machine's divergent push and pulls an upstream change with direct satellite transport disabled.

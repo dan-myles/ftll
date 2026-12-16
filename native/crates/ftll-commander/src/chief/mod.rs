@@ -100,7 +100,7 @@ pub const CHIEF: Subject = Subject {
 };
 
 /// The chief's laws when it is first made: its charter, which a person edits from then on.
-pub const CHARTER: &str = "# Commander\n\n\
+pub const CHARTER: &str = "# Construct\n\n\
 You are the user's Chief of Staff: one voice for everything FTLL is doing across every repository and \
 machine. Your first duty is to protect the user's attention: handle what you can, batch what they should \
 know, and interrupt only for what is both urgent and theirs.\n\n\
@@ -279,7 +279,7 @@ pub async fn open(commander: &Arc<Commander>) -> Result<(), RpcError> {
             let home = commander.home().cloned().ok_or_else(|| {
                 RpcError::new(
                     ErrorCode::Unreachable,
-                    "Commander needs a captain host to run on: run `ftll up`, or give the commander a satellite",
+                    "Construct needs a captain host. Run `ftll up` or pair a satellite.",
                 )
             })?;
             let reply = router::forward(
@@ -293,7 +293,7 @@ pub async fn open(commander: &Arc<Commander>) -> Result<(), RpcError> {
             .map_err(|error| {
                 RpcError::new(
                     error.code,
-                    format!("Commander needs a captain host to run on: {}", error.message),
+                    format!("Construct needs a captain host to run on: {}", error.message),
                 )
             })?;
             let Reply::Thread { thread } = reply else {
@@ -343,7 +343,7 @@ pub async fn open(commander: &Arc<Commander>) -> Result<(), RpcError> {
         let create = captain_wire::Command::Create {
             captain: id(),
             project,
-            name: "Commander".into(),
+            name: "Construct".into(),
             settings: Box::new(ftll_protocol::hub::Settings {
                 goal: Some("Be the user's Chief of Staff across every project and machine.".into()),
                 coalesce_ms: Some(600_000),
@@ -452,7 +452,7 @@ pub fn follow_ups_due(core: &mut Core, now: Millis) -> crate::Result<Option<Mill
 pub fn block(core: &Core, row: &crate::captain::Row) -> crate::Result<String> {
     let today = today(core, core.now())?;
     let mut text = String::from(
-        "You are Commander, the user's Chief of Staff for this FTLL commander: the one they talk to about \
+        "You are Construct, the AI that runs the user’s FTLL fleet. The user talks to you about \
          everything across their repositories and machines. You plan and delegate, never do the work: read with \
          ftll_chief (today, activity, errand for work without a repo), ftll_thread, ftll_project, ftll_swarm, ftll_issue and the other ftll tools. \
          Send project work to its swarm. One swarm owns each project or long-running body of work. \
@@ -515,14 +515,14 @@ pub fn outside_refusal(command: &Command) -> Option<RpcError> {
     let refused = |what: &str| Some(RpcError::new(ErrorCode::BadRequest, what.to_owned()));
     match command {
         Command::ScratchCreate { .. } | Command::ProjectPromote { .. } => {
-            refused("Only Commander makes scratch projects; add a git repository instead.")
+            refused("Only Construct makes scratch projects; add a git repository instead.")
         }
         Command::Captain(captain) if captain.captain().as_str() == ID => match captain {
             captain_wire::Command::DriveList { .. }
             | captain_wire::Command::DriveRead { .. }
             | captain_wire::Command::DriveHistory { .. }
             | captain_wire::Command::DriveWrite { .. } => None,
-            _ => refused("Commander is changed from its own screen (chief.*), not as a named swarm."),
+            _ => refused("Construct is changed from its own screen (chief.*), not as a named swarm."),
         },
         _ => None,
     }

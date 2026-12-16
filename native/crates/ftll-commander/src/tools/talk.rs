@@ -154,7 +154,7 @@ pub async fn next_hop(act: &Act) -> Result<u32, ToolResult> {
             act.commander
                 .read(move |core| hop_of(core, &caller))
                 .await
-                .map_err(|error| ToolResult::error(format!("FTLL's commander failed: {error}")))?
+                .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))?
         }
         Agent::Outside(_) => 0,
     };
@@ -170,7 +170,7 @@ pub async fn next_hop(act: &Act) -> Result<u32, ToolResult> {
 
 /// Counts one message from `sender` to `target` against their limit, or says it is over.
 pub fn count(core: &Core, sender: &str, target: &str, now: Millis) -> Result<(), ToolResult> {
-    let internal = |error: rusqlite::Error| ToolResult::error(format!("FTLL's commander failed: {error}"));
+    let internal = |error: rusqlite::Error| ToolResult::error(format!("FTLL's construct failed: {error}"));
     let sent: u32 = core
         .conn()
         .query_row(
@@ -236,9 +236,9 @@ pub async fn mail(act: &Act, to: &ThreadId, text: String) -> Done {
         .with(move |inner| {
             let core = &inner.core;
             let now = ftll_store::now();
-            let internal = |error: rusqlite::Error| ToolResult::error(format!("FTLL's commander failed: {error}"));
+            let internal = |error: rusqlite::Error| ToolResult::error(format!("FTLL's construct failed: {error}"));
             if !may_answer(core, caller.id(), &address, now)
-                .map_err(|error| ToolResult::error(format!("FTLL's commander failed: {error}")))?
+                .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))?
             {
                 return Err(ToolResult::error(format!(
                     "There is no {address} you can answer: an agent outside FTLL gets messages only from the threads \
@@ -398,7 +398,7 @@ async fn read(act: &Act, agent: &str, after: Option<i64>, limit: u32) -> Result<
             Ok::<_, crate::Error>(mail)
         })
         .await
-        .map_err(|error| ToolResult::error(format!("FTLL's commander failed: {error}")))
+        .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))
 }
 
 #[cfg(test)]

@@ -427,7 +427,7 @@ impl MachineProvider for BoatProvider {
                 }
             }
             Err(ProviderError::Transient(format!(
-                "Boat listed more than {} sandboxes for this commander",
+                "Boat listed more than {} sandboxes for this construct",
                 LIST_PAGES * 200
             )))
         })

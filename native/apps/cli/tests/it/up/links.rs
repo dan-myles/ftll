@@ -135,7 +135,7 @@ async fn control_traffic_continues_during_blob_transfers() {
     let download = timeout(WAIT, transfer(&mut app, &dir, &bytes)).await.unwrap();
     gateway_turn(&mut app, &thread.id, "Reply only with pong. No tools.").await;
     timeout(WAIT, drain(download, &bytes)).await.unwrap();
-    println!("Commander delivered a complete gateway turn while a multi-window download was unread.");
+    println!("Construct delivered a complete gateway turn while a multi-window download was unread.");
 
     let mut fleet = Fleet::new(FTLL, root.path().join("fleet"));
     let index = fleet.add_satellite().unwrap();

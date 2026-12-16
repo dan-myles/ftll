@@ -750,7 +750,7 @@ mod iroh_links {
             }
         })
         .await
-        .expect("the commander is listed");
+        .expect("the construct is listed");
         assert_eq!(nearby.name, "hq");
         drop(browser);
 
@@ -969,7 +969,7 @@ mod iroh_links {
         let hq = hq(settings(RelayChoice::Commander)).await;
         let link = pair(&hq);
         let RelayHint::Commander(url) = &link.target.relay else {
-            panic!("the link names the commander's relay: {link:?}")
+            panic!("the link names the construct's relay: {link:?}")
         };
         assert_eq!(url.host_str(), Some("127.0.0.1"));
         assert_eq!(link.target.id, hq.commander.trust().iroh_id());
@@ -978,7 +978,7 @@ mod iroh_links {
         let endpoint = hq.network.endpoint();
         assert!(
             relay_connected(&endpoint).await,
-            "the commander reaches its own relay"
+            "the construct reaches its own relay"
         );
         assert_eq!(relay_urls(&endpoint), vec![url.to_string()]);
         assert_eq!(
@@ -1110,7 +1110,7 @@ mod iroh_links {
             .unwrap_err();
         match error {
             LinkError::Refused(refusal) => {
-                assert!(refusal.reason.contains("revoked on the commander"), "{refusal}")
+                assert!(refusal.reason.contains("revoked on the construct"), "{refusal}")
             }
             other => panic!("expected the gate's refusal, got {other}"),
         }
@@ -1162,7 +1162,7 @@ mod iroh_links {
         let endpoint = hq.network.endpoint();
         assert!(
             relay_connected(&endpoint).await,
-            "the commander is on the stand-in relay"
+            "the construct is on the stand-in relay"
         );
         assert_eq!(relay_urls(&endpoint), vec![standin.to_string()]);
 
