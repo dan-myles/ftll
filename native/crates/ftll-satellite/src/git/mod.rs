@@ -261,12 +261,17 @@ impl<B: Backend> Orchestrator<B> {
                 let (refs, truncated) = ops::refs(&target, query.as_deref(), limit).await?;
                 Ok(Reply::GitRefs { refs, truncated })
             }
-            Command::GitBranchCreate { thread, name, from } => {
+            Command::GitBranchCreate {
+                thread,
+                name,
+                from,
+                stay,
+            } => {
                 let target = self.git_target(&thread).await?;
                 let repo = self.git.repo_lock(&target.common);
                 let _held = repo.lock().await;
                 self.git_checkout_free(&target).await?;
-                let done = ops::create_branch(&target, &name, from.as_deref()).await;
+                let done = ops::create_branch(&target, &name, from.as_deref(), stay).await;
                 self.git.watch.refresh(&target.dir);
                 done.map(|()| Reply::Accepted)
             }
@@ -279,9 +284,16 @@ impl<B: Backend> Orchestrator<B> {
                 self.git.watch.refresh(&target.dir);
                 done.map(|()| Reply::Accepted)
             }
-            Command::GitWorktrees { project } => {
+            Command::GitWorktrees { project, thread } => {
                 let project = self
-                    .read(move |store| store.project(&project))
+                    .read(move |store| {
+                        if let Some(id) = thread
+                            && store.thread(&id)?.is_none_or(|t| t.project != project)
+                        {
+                            return Ok(None);
+                        }
+                        store.project(&project)
+                    })
                     .await
                     .map_err(crate::orchestrator::internal)?
                     .ok_or_else(|| crate::orchestrator::not_found("that project"))?;

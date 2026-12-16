@@ -389,6 +389,7 @@ fn the_branch_picker_lists_switches_and_makes_branches() {
         remote: None,
         current,
         worktree: None,
+        tracking: None,
         upstream: None,
         at: 0,
     };

@@ -187,7 +187,7 @@ impl MachineCommand {
             | C::ProjectIdentity { project, .. }
             | C::ProjectPin { project, .. }
             | C::ProjectArchive { project, .. }
-            | C::GitWorktrees { project }
+            | C::GitWorktrees { project, thread: None }
             // Approvals
             | C::ProjectTrustSet { project, .. }
             // Composer
@@ -219,6 +219,7 @@ impl MachineCommand {
             | C::GitRefs { thread, .. }
             | C::GitBranchCreate { thread, .. }
             | C::GitSwitch { thread, .. }
+            | C::GitWorktrees { thread: Some(thread), .. }
             | C::GitWorktreeRemove { thread, .. }
             | C::GitDiff { thread, .. }
             | C::GitCommits { thread, .. }

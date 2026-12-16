@@ -550,6 +550,7 @@ fn the_inspector_rechecks_sign_in_opens_the_create_sheet_and_routes_to_the_linke
         remote: Some("origin".into()),
         current: false,
         worktree: None,
+        tracking: None,
         upstream: None,
         at: 0,
     };

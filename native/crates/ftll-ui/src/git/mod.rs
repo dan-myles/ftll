@@ -174,7 +174,7 @@ enum Pending {
     Diff { thread: ThreadId, generation: u64 },
     Commits { thread: ThreadId, generation: u64 },
     Refs { thread: ThreadId, query: String },
-    Worktrees { project: ProjectId },
+    Worktrees { thread: ThreadId },
     Checkout { thread: ThreadId },
     Remove { thread: ThreadId, force: bool },
     Replace { old: ThreadId, draft: String },
@@ -206,7 +206,8 @@ pub struct GitState {
     pub find: Option<DiffFind>,
     pub picker: Option<Picker>,
     pub menu: Option<Menu>,
-    pub worktrees: HashMap<ProjectId, Vec<WorktreeInfo>>,
+    pub worktrees: Vec<WorktreeInfo>,
+    trees_request: Option<RequestId>,
     /// Where New thread puts a project's threads, as the user last chose.
     pub defaults: HashMap<ProjectId, WorkspaceChoice>,
     pub remove: Option<Remove>,
@@ -252,7 +253,8 @@ impl Default for GitState {
             find: None,
             picker: None,
             menu: None,
-            worktrees: HashMap::new(),
+            worktrees: Vec::new(),
+            trees_request: None,
             defaults: HashMap::new(),
             remove: None,
             pending: HashMap::new(),
@@ -549,6 +551,8 @@ impl State {
         self.git.chosen = None;
         self.git.chosen_turn = None;
         self.git.overview = None;
+        self.git.worktrees.clear();
+        self.git.trees_request = None;
         self.git.reveal = None;
         self.clear_patch();
         self.git.commits = None;
@@ -686,9 +690,14 @@ impl State {
                     picker.failed = true;
                 }
             }
-            Pending::Worktrees { project } => {
+            Pending::Worktrees { thread } => {
+                if self.selected.as_ref() != Some(&thread) || self.git.trees_request.as_ref() != Some(request)
+                {
+                    return;
+                }
+                self.git.trees_request = None;
                 if let Ok(Reply::Worktrees { worktrees }) = reply {
-                    self.git.worktrees.insert(project, worktrees.clone());
+                    self.git.worktrees.clone_from(worktrees);
                 }
             }
             Pending::Checkout { thread } => {
@@ -980,6 +989,7 @@ impl State {
         }
         self.git_send(
             Command::GitBranchCreate {
+                stay: false,
                 thread: thread.clone(),
                 name,
                 from: None,
@@ -1024,14 +1034,16 @@ impl State {
         if !self.repositories().is_empty() {
             return;
         }
-        let Some(project) = self.selected_project() else {
+        let (Some(project), Some(thread)) = (self.selected_project(), self.selected.clone()) else {
             return;
         };
-        self.git_send(
+        self.git.worktrees.clear();
+        self.git.trees_request = self.git_send(
             Command::GitWorktrees {
-                project: project.clone(),
+                thread: Some(thread.clone()),
+                project,
             },
-            Pending::Worktrees { project },
+            Pending::Worktrees { thread },
         );
     }
 

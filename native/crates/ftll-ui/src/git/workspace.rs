@@ -274,16 +274,12 @@ fn workspace_entries(s: &State) -> Vec<Entry<State>> {
             s.move_workspace(ftll_protocol::WorkspaceChoice::NewWorktree { base: None });
         },
     ));
-    let project = s.selected_project();
-    let listed = project.as_ref().and_then(|p| s.git.worktrees.get(p));
-    let others: Vec<_> = listed
-        .map(|l| l.iter().filter(|w| !w.main).collect())
-        .unwrap_or_default();
-    if !others.is_empty() {
+    let mut others = s.git.worktrees.iter().filter(|w| !w.main).peekable();
+    if others.peek().is_some() {
         entries.push(Entry::Separator);
         entries.push(Entry::Heading(s.tr("Previous worktrees").into()));
     }
-    for (i, w) in others.into_iter().enumerate() {
+    for (i, w) in others.enumerate() {
         let folder = w.path.rsplit('/').next().unwrap_or(&w.path).to_owned();
         let label = match &w.branch {
             Some(branch) => format!("{folder} ({branch})"),

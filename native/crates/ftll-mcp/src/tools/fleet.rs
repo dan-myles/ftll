@@ -39,7 +39,7 @@ Construct. Pass `destination` with an optional `parent` path and `folder` name f
  `pin`, \
 `archive`, `trust` change one; `identity` sets its display `name` and `icon` (omit to clear); `models` and `slash_commands` list what its agent harness offers, `usage_limits` the \
 account's allowance; `worktrees` \
-lists its git worktrees; `resolve_pr` looks up a pull request. Its pull requests on GitHub, through `gh` on \
+lists its git worktrees on the machine of an optional `thread`; `resolve_pr` looks up a pull request. Its pull requests on GitHub, through `gh` on \
 its machine: `prs` (`filter`: open, review_requested, mine, closed; `query` in GitHub's search syntax, optional `captain` id for a named swarm's linked PRs among the first 100 matches), `pr` \
 (`number`) reads one with its checks, reviews, inline comments, stack and files, `pr_diff` (`number`, optional reviewed `head`) its diff, `pr_guide` (`number`, `head`, `thread` in this project) uses the text model for a review guide, and `pr_act` \
 (`number`, `act`: comment with `body`; line_comment with reviewed `head`, `path`, `side` LEFT or RIGHT, `line`, optional first line `start`, and `body`; line_reply with the thread root `parent` id and `body`; review with `verdict` approve, request_changes or comment and `body`; \
@@ -223,7 +223,7 @@ pub const GIT_SPEC: ToolSpec = spec(
     GIT,
     "Git in a thread's workspace, on its machine. `status` (branch, ahead and behind, changed files), \
 `diff` (`diff`: uncommitted by default, or branch, turn, commit), `commits`, `refs`, `branch` (`name`, \
-`from`), `switch` (`branch`), `remove_worktree`, `draft_message` (`git_action`: the thread's model writes the \
+`from`, `stay` to keep the current checkout), `switch` (`branch`), `remove_worktree`, `draft_message` (`git_action`: the thread's model writes the \
 commit or PR text), `act` (`git_action`: commit, push, create_pr, commit_push, commit_push_pr, with `commit` and \
 `pr` texts), `forge`, `pr` (its linked pull request's state), `link_pr`, `unlink_pr`, `watch_pr`, \
 `refresh_pr`, `refresh`, `pull` (fast-forward only). `restore_plan` (`run`) lists what putting the files \
@@ -236,7 +236,10 @@ fn git_schema() -> Value {
     commands::schema(
         GIT,
         GIT_TYPED,
-        json!({ "thread": { "type": "string", "description": "The thread whose workspace it is." } }),
+        json!({
+            "thread": { "type": "string", "description": "The thread whose workspace it is." },
+            "stay": { "type": "boolean", "description": "branch: create the branch without switching to it." }
+        }),
         &[
             "query",
             "limit",

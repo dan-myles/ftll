@@ -264,6 +264,7 @@ async fn branches_are_listed_made_and_switched_and_a_dirty_tree_refuses_a_switch
 
     let created = client
         .command(Command::GitBranchCreate {
+            stay: false,
             thread: thread.id.clone(),
             name: "feat/x".into(),
             from: None,
@@ -273,6 +274,7 @@ async fn branches_are_listed_made_and_switched_and_a_dirty_tree_refuses_a_switch
     status_where(&mut client, |s| s.branch.as_deref() == Some("feat/x")).await;
     let again = client
         .command(Command::GitBranchCreate {
+            stay: false,
             thread: thread.id.clone(),
             name: "feat/x".into(),
             from: None,
@@ -281,6 +283,7 @@ async fn branches_are_listed_made_and_switched_and_a_dirty_tree_refuses_a_switch
     assert_eq!(again.unwrap_err().code, ErrorCode::Conflict);
     let bad = client
         .command(Command::GitBranchCreate {
+            stay: false,
             thread: thread.id.clone(),
             name: "--force".into(),
             from: None,
@@ -302,6 +305,10 @@ async fn branches_are_listed_made_and_switched_and_a_dirty_tree_refuses_a_switch
     let names: Vec<_> = refs.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names[0], "feat/x", "the current branch comes first: {names:?}");
     assert_eq!(names[1], "main", "then the base: {names:?}");
+    assert_eq!(
+        refs[1].tracking,
+        Some(ftll_protocol::git::Tracking { ahead: 0, behind: 0 })
+    );
     assert!(names.contains(&"origin/theirs"));
     assert!(
         !names.contains(&"origin/main"),
@@ -319,6 +326,23 @@ async fn branches_are_listed_made_and_switched_and_a_dirty_tree_refuses_a_switch
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::Conflict);
     assert_eq!(refused.message, DIRTY_SWITCH);
+    let created = client
+        .command(Command::GitBranchCreate {
+            thread: thread.id.clone(),
+            name: "save-for-later".into(),
+            from: Some("origin/theirs".into()),
+            stay: true,
+        })
+        .await;
+    assert_eq!(created, Ok(Reply::Accepted));
+    assert_eq!(
+        sh(&work, &["rev-parse", "save-for-later"]),
+        sh(&work, &["rev-parse", "origin/theirs"])
+    );
+    assert_eq!(
+        std::fs::read_to_string(work.join("README.md")).unwrap(),
+        "# changed\n"
+    );
     assert_eq!(sh(&work, &["branch", "--show-current"]).trim(), "feat/x");
     std::fs::write(work.join("README.md"), "# app\n").unwrap();
 
@@ -458,6 +482,7 @@ async fn worktrees_are_made_for_threads_listed_reused_and_removed_only_when_clea
 
     let Ok(Reply::Worktrees { worktrees }) = client
         .command(Command::GitWorktrees {
+            thread: Some(thread.id.clone()),
             project: project.id.clone(),
         })
         .await
@@ -1340,6 +1365,7 @@ mod actions {
         // On a new branch with no upstream: commit, push (setting it) and open a pull request.
         client
             .command(Command::GitBranchCreate {
+                stay: false,
                 thread: thread.id.clone(),
                 name: "feat/x".into(),
                 from: None,
@@ -1516,6 +1542,7 @@ mod actions {
         let thread = thread_in(&mut client, &project, WorkspaceChoice::Local).await;
         client
             .command(Command::GitBranchCreate {
+                stay: false,
                 thread: thread.id.clone(),
                 name: "feat/x".into(),
                 from: None,
@@ -1956,6 +1983,7 @@ mod actions {
         let thread = thread_in(&mut client, &project, WorkspaceChoice::Local).await;
         client
             .command(Command::GitBranchCreate {
+                stay: false,
                 thread: thread.id.clone(),
                 name: "feat/x".into(),
                 from: None,
@@ -2783,6 +2811,19 @@ async fn grouped_worktrees_share_a_root_and_keep_each_repository_in_status_and_d
         1
     );
     let thread = thread_in(&mut client, &owner, None, layout(other.id.as_str())).await;
+    let list = |project| Command::GitWorktrees {
+        thread: Some(thread.id.clone()),
+        project,
+    };
+    assert_eq!(
+        client.command(list(other.id.clone())).await.unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    let Ok(Reply::Worktrees { worktrees }) = client.command(list(owner.id.clone())).await else {
+        panic!("missing worktrees");
+    };
+    assert_eq!(worktrees.len(), 1, "the group's private worktree stays hidden");
+    assert!(worktrees[0].main);
     let ws = thread.workspace.as_ref().unwrap();
     assert_eq!(ws.repositories.len(), 2);
     let root = Path::new(&ws.path);
