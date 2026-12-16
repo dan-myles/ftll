@@ -632,7 +632,12 @@ pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
     let version = version(s, th);
     Some(rune::memo(
         "sidebar-panel",
-        (version, s.motion.horizon, s.motion.routes.header.playing()),
+        (
+            version,
+            s.keys.remembered.hide_connection_activity,
+            s.motion.horizon,
+            s.motion.routes.header.playing(),
+        ),
         || {
             let lookout = picture == Some(ftll_design::theme::backdrop::Backdrop::Lookout);
             let title = if lookout {

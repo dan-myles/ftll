@@ -2081,6 +2081,17 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("settings-source-control", "project-prefix", project_override),
         ("settings-worktrees", "project-layout", project_override),
         ("settings-diffs", "split", |s, _| s.set_split(!s.git.split())),
+        ("settings-keybindings", "conflict", |s, _| {
+            if s.keys.keymap.conflicts.is_empty() {
+                let chord = rune::Chord::parse("mod+k").unwrap();
+                s.set_keybindings(s.keys.keymap.rebound("thread.pin", &chord));
+            } else {
+                s.set_keybindings(s.keys.keymap.reset("thread.pin"));
+            }
+        }),
+        ("settings-appearance", "theme-picker", |s, _| {
+            s.settings.toggle_preference("appearance.theme");
+        }),
         ("settings-usage", "empty-period", |s, _| {
             if s.settings.usage.models.as_ref().is_some_and(Vec::is_empty) {
                 crate::settings::scenes::usage(s);

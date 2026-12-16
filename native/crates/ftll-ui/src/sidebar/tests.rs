@@ -1575,8 +1575,16 @@ fn the_rails_gear_opens_settings_where_texture_grouping_and_the_backdrop_are_set
     assert!(rt.find("settings").is_some());
     // Settings and providers: the screen's pages hold what the sheet did.
     press(&mut rt, "settings-nav-appearance");
+    press(&mut rt, "choose-appearance.texture");
     press(&mut rt, "choice-appearance.texture-Quiet");
     assert_eq!(rt.state.appearance.texture, crate::theme::Texture::Quiet);
+    assert!(rt.find("connection-flow").is_some());
+    press(&mut rt, "toggle-connection-activity");
+    assert!(rt.find("connection-flow").is_none());
+    assert!(rt.find("connection-lamp").is_some());
+    press(&mut rt, "toggle-connection-activity");
+    assert!(rt.find("connection-flow").is_some());
+    press(&mut rt, "choose-appearance.backdrop");
     // Changing the picture rebuilds the panel even if the shell has not moved.
     press(&mut rt, "settings-backdrop-4");
     assert_eq!(

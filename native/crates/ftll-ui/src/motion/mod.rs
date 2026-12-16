@@ -203,7 +203,9 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
         && !matches!(&s.store.connection, ftll_client::Connection::Connected { machine: old } if old == machine)
     {
         s.motion.connected = Some(tx.clock());
-        s.motion.header_until = Some(tx.clock() + 3.6);
+        if !s.keys.remembered.hide_connection_activity {
+            s.motion.header_until = Some(tx.clock() + 3.6);
+        }
         tx.request_poll();
     }
     let before = crossing_candidate(s, &update);
@@ -594,6 +596,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     const HEADER: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"link-end"));
     if let Some(end) = s.motion.header_until {
         if now < end
+            && !s.keys.remembered.hide_connection_activity
             && show_horizon(s, tx)
             && matches!(s.store.connection, ftll_client::Connection::Connected { .. })
         {

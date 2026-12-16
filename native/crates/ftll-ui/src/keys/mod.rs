@@ -27,7 +27,7 @@ pub use keymap::Keymap;
 
 use crate::app::State;
 
-/// Every action, in the order Settings lists them.
+/// Every action, indexed in registry order.
 pub fn registry() -> &'static [&'static Action] {
     static ALL: OnceLock<Vec<&'static Action>> = OnceLock::new();
     ALL.get_or_init(|| actions::AREAS.iter().flat_map(|area| area.iter()).collect())
@@ -90,6 +90,7 @@ pub struct Remembered {
     pub recents: Vec<String>,
     pub pull_views: Vec<crate::pulls::saved::Saved>,
     pub scheme: Scheme,
+    pub hide_connection_activity: bool,
     // Files panel
     /// The right panel's last tab and dragged width.
     pub panel_tab: Option<String>,
@@ -180,6 +181,7 @@ impl Remembered {
             recents,
             pull_views: crate::pulls::saved::parse(&v["pull_views"]),
             scheme,
+            hide_connection_activity: v["hide_connection_activity"].as_bool().unwrap_or(false),
             panel_tab,
             panel_width,
             workspaces,
@@ -207,6 +209,9 @@ impl Remembered {
         }
         m.insert("recents".into(), json!(self.recents));
         m.insert("scheme".into(), json!(self.scheme.name()));
+        if self.hide_connection_activity {
+            m.insert("hide_connection_activity".into(), json!(true));
+        }
         // Files panel
         if self.panel_tab.is_some() || self.panel_width.is_some() {
             m.insert(
@@ -261,6 +266,7 @@ pub struct Keys {
     pub page: bool,
     /// The action whose new keys the next press sets.
     pub recording: Option<usize>,
+    pub filter: rune::TextEdit,
 }
 
 impl Default for Keys {
@@ -278,6 +284,7 @@ impl Default for Keys {
             moved_at: None,
             page: false,
             recording: None,
+            filter: Default::default(),
         }
     }
 }

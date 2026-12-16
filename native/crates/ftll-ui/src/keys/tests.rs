@@ -111,12 +111,28 @@ fn a_rebind_in_settings_persists_and_a_conflict_is_flagged() {
         s.open_settings(true);
     });
     rt.frame(1.0 / 60.0);
+    rt.click("keys-thread.rename");
+    rt.frame(1.0 / 60.0);
+    rt.click("keys-filter");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.keys.recording.is_none());
+    rt.paste("missing command");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("keys-empty").is_some());
+    rt.click("keys-filter-clear");
+    press(&mut rt, Key::Command('f'), CMD);
+    rt.paste("pin thread");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("keys-palette.toggle").is_none());
     // Pin goes to ⌘K, which the palette has.
     rt.click("keys-thread.pin");
     rt.frame(1.0 / 60.0);
     assert!(rt.find("keys-recording").is_some(), "the row waits for keys");
     press(&mut rt, Key::Command('k'), CMD);
     assert!(rt.state.keys.recording.is_none());
+    assert!(rt.find("keys-clash-reset").is_some());
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.sidebar.settings && rt.state.keys.filter.text.is_empty());
     assert!(rt.find("keys-conflict-thread.pin").is_some());
     assert!(
         rt.find("keys-conflict-palette.toggle").is_some(),
@@ -169,6 +185,31 @@ fn a_rebind_in_settings_persists_and_a_conflict_is_flagged() {
             .map(ToString::to_string)
             .collect::<Vec<_>>(),
         ["mod+shift+p"]
+    );
+
+    rt.click("keys-thread.rename");
+    press(&mut rt, Key::Function(7), Mods::default());
+    rt.click("keys-thread.pin");
+    press(&mut rt, Key::Command('k'), CMD);
+    rt.click("keys-clash-reset");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.keys.keymap.conflicts.is_empty());
+    let rename = find("thread.rename").unwrap();
+    let saved_map = || Keymap::from_file(&saved.last(ftll_client::userdata::KEYBINDINGS).unwrap());
+    assert_eq!(saved_map().chords(rename).next().unwrap().to_string(), "f7");
+    rt.click("keys-defaults");
+    rt.frame(1.0 / 60.0);
+    rt.click("keys-cancel");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("keys-reset-thread.rename").is_some());
+    rt.click("keys-defaults");
+    rt.frame(1.0 / 60.0);
+    rt.click("keys-restore");
+    rt.frame(1.0 / 60.0);
+    assert!(saved_map().rules.is_empty());
+    assert_eq!(
+        rt.state.keys.keymap.chords(rename).next().unwrap().to_string(),
+        "f2"
     );
 }
 

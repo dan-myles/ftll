@@ -73,7 +73,7 @@ pub struct Settings {
     reveal: Option<&'static str>,
     /// All settings has its own field so Escape returns to the previous search.
     directory: Option<TextEdit>,
-    preference: Option<&'static str>,
+    pub(crate) preference: Option<&'static str>,
     /// The commander's values, as it last confirmed them; `None` until it answered.
     pub commander: Option<Values>,
     /// This device's values.
@@ -115,7 +115,7 @@ pub struct Settings {
 const SCOPED_FIELDS: [&str; 2] = ["models.default", "git.branch_prefix"];
 
 impl Settings {
-    fn toggle_preference(&mut self, key: &'static str) {
+    pub(crate) fn toggle_preference(&mut self, key: &'static str) {
         self.preference = (self.preference != Some(key)).then_some(key);
     }
 
@@ -312,6 +312,7 @@ impl State {
         // Palette, keys and notifications: a row recording keys stops.
         self.keys.page = false;
         self.keys.recording = None;
+        self.keys.filter = TextEdit::default();
     }
 
     /// Drafts and manual titles belong to the thread's machine, even when the title
@@ -379,6 +380,7 @@ impl State {
         self.settings.error = None;
         self.keys.page = page == Page::Keybindings;
         self.keys.recording = None;
+        self.keys.filter = TextEdit::default();
         match page {
             Page::SourceControl if self.outbox.is_some() => {
                 self.settings.github_request = self.send(Command::Placement(
@@ -800,6 +802,25 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// Escape leaves a sheet, then a search, then the screen. (⌘, is the keys module's.)
 pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.sidebar.settings
+        && s.keys.page
+        && s.settings.directory.is_none()
+        && !s.settings.searching()
+        && !s.palette.open
+    {
+        if s.keys.recording.is_some() {
+            return crate::keys::settings::on_key_preview(s, key, tx);
+        }
+        if rune::Chord::parse("mod+f").expect("find command").matches(key) {
+            tx.scroll_into_view("keys-filter");
+            tx.focus("keys-filter", false);
+            return true;
+        }
+        if key.key == rune::Key::Escape && !s.keys.filter.text.is_empty() {
+            s.keys.filter = TextEdit::default();
+            return true;
+        }
+    }
     // ↵ runs the open sheet's primary action.
     if s.sidebar.settings && key.key == rune::Key::Enter && !key.mods.cmd {
         if s.settings.secrets.replacing.is_some() {

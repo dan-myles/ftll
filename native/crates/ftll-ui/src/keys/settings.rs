@@ -4,11 +4,13 @@
 //! user's `keybindings.json`, which can also be edited by hand.
 
 use crate::i18n::Translate;
-use rune::{Chord, El, Key, KeyEvent, Tx, col, el, row};
+use crate::settings::view::notice;
+use ftll_design::theme::brand;
+use rune::{Chord, El, Key, KeyEvent, Tx, col, row, text_input};
 
 use super::{Group, registry};
 use crate::app::State;
-use crate::theme::{self, Theme, parts, size, space, text};
+use crate::theme::{self, Theme, glass, icon, motion, parts, parts::Tone, space, text};
 
 /// The chord a press names, for recording: `None` for a press that can't be a binding (a
 /// modifier alone, or a bare key that types).
@@ -100,25 +102,57 @@ fn caps(s: &State, th: &Theme, action: usize) -> El {
             .key("keys-recording")
             .gap(space::X1)
             .center_y()
-            .child(text::line(th, th.tr("Press keys"), text::UI).color(th.ink))
+            .px(12.)
+            .py(6.)
+            .border(1., brand::palette(th).input)
+            .radius(brand::RADIUS_FIELD)
+            .child(
+                text::line(
+                    th,
+                    localized!(th, "Press keys…", "Pulsa las teclas…"),
+                    brand::geist(14., 500., 21.),
+                )
+                .color(th.ink),
+            )
             .child(parts::cursor(th, 14.0 * th.text_scale));
     }
-    let chords: Vec<String> = s.keys.keymap.chords(action).map(Chord::label).collect();
-    if chords.is_empty() {
+    let map = &s.keys.keymap;
+    let mut chords = map.chords(action).peekable();
+    if chords.peek().is_none() {
         return text::line(th, th.tr("Not bound"), text::UI).color(th.ink3);
     }
     row()
         .gap(space::X1)
         .center_y()
-        .children(chords.iter().map(|c| parts::key_cap_label(th, c)))
+        .flex_wrap()
+        .children(chords.map(|chord| {
+            let conflict = map.conflicts.iter().any(|c| {
+                (c.actions.0 == action || c.actions.1 == action)
+                    && Chord::parse(&c.chord)
+                        .is_ok_and(|other| chord.same_keys(&other, rune::KeyPlatform::current()))
+            });
+            row()
+                .px(8.)
+                .py(3.)
+                .border(1., th.line)
+                .radius(theme::radius::EXCERPT)
+                .child(
+                    text::line(th, chord.label(), brand::mono(12., 400., 18.)).color(if conflict {
+                        brand::palette(th).signal
+                    } else {
+                        th.ink2
+                    }),
+                )
+        }))
 }
 
 fn action_row(s: &State, th: &Theme, index: usize) -> El {
     let a = registry()[index];
-    let others: Vec<usize> = s.keys.keymap.conflicts_of(index).collect();
-    let conflicts: Vec<&str> = others
-        .iter()
-        .map(|&other| th.tr(registry()[other].title))
+    let conflicts: Vec<&str> = s
+        .keys
+        .keymap
+        .conflicts_of(index)
+        .map(|other| th.tr(registry()[other].title))
         .collect();
     let changed = s.keys.keymap.rules.iter().any(|r| r.target() == a.id);
     let recording = s.keys.recording == Some(index);
@@ -126,7 +160,7 @@ fn action_row(s: &State, th: &Theme, index: usize) -> El {
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .child(text::clipped(th, th.tr(a.title), text::UI).color(th.ink));
+        .child(text::clipped(th, th.tr(a.title), brand::geist(15., 500., 23.)).color(th.ink));
     // A shared key isn't a failure (the first binding wins), so it is said plainly, with the
     // one fix beside it.
     if !conflicts.is_empty() {
@@ -173,31 +207,34 @@ fn action_row(s: &State, th: &Theme, index: usize) -> El {
         .focusable(true)
         .hit()
         .w_full()
-        .min_h(size::ROW)
-        // Under its group's label: the same inset.
-        .px(space::X3)
+        .min_h(58.)
+        .border_sides(glass::TOP, th.line)
         .py(space::X1)
-        .gap(space::X3)
+        .gap(13.)
         .center_y()
-        .radius(theme::radius::CONTROL);
+        .help(th.tr("Press an action, then its new keys. Backspace leaves it unbound, esc keeps what it had. The same list is in keybindings.json in FTLL's data folder."));
     let line = if recording {
         theme::glass::lit(th, line)
     } else {
         theme::motion::hover(line, th.hover)
     };
-    line.on_press(move |s: &mut State| s.keys.recording = Some(index))
-        .child(info)
-        .children(changed.then(|| {
-            parts::Button::new(th.tr("Reset"))
-                .tone(parts::Tone::Quiet)
-                .build(th)
-                .key(format!("keys-reset-{id}"))
-                .on_press(move |s: &mut State| {
-                    let rules = s.keys.keymap.reset(id);
-                    s.set_keybindings(rules);
-                })
-        }))
-        .child(caps(s, th, index))
+    line.on_press(move |s: &mut State| {
+        s.settings.preference = None;
+        s.keys.recording = Some(index);
+    })
+    .child(info)
+    .children(changed.then(|| {
+        parts::Button::new(th.tr("Reset"))
+            .tone(parts::Tone::Quiet)
+            .build(th)
+            .key(format!("keys-reset-{id}"))
+            .on_press(move |s: &mut State| {
+                let rules = s.keys.keymap.reset(id);
+                s.keys.recording = None;
+                s.set_keybindings(rules);
+            })
+    }))
+    .child(caps(s, th, index))
 }
 
 impl State {
@@ -224,20 +261,193 @@ impl State {
             };
             rules = with.without(registry()[other].id, &chord);
         }
+        self.keys.recording = None;
         self.set_keybindings(rules);
     }
 }
 
-/// The page: a line on how it works, what the file had wrong, then every action by group.
+fn heading(s: &State, th: &Theme) -> El {
+    let about = if cfg!(target_os = "macos") {
+        localized!(th, "Shortcuts on this Mac.", "Atajos en este Mac.")
+    } else {
+        localized!(th, "Shortcuts on this device.", "Atajos en este dispositivo.")
+    };
+    let changed = !s.keys.keymap.rules.is_empty() || !s.keys.keymap.problems.is_empty();
+    row()
+        .w_full()
+        .center_y()
+        .gap(12.)
+        .flex_wrap()
+        .child(
+            col()
+                .grow(1.)
+                .gap(6.)
+                .child(text::line(th, th.tr("Keybindings"), brand::PAGE_TITLE).color(th.ink))
+                .child(text::para(th, about, brand::geist(15., 400., 23.)).color(th.ink2)),
+        )
+        .child(
+            parts::Button::new(localized!(
+                th,
+                "Restore defaults",
+                "Restaurar valores predeterminados"
+            ))
+            .tone(Tone::Secondary)
+            .look(if changed {
+                parts::Look::Rest
+            } else {
+                parts::Look::Disabled
+            })
+            .build(th)
+            .key("keys-defaults")
+            .on_press(move |s: &mut State| {
+                if changed {
+                    s.keys.recording = None;
+                    s.settings.toggle_preference("keys-defaults");
+                }
+            }),
+        )
+}
+
+fn filter(s: &State, th: &Theme) -> El {
+    let edit = &s.keys.filter;
+    let hint = localized!(th, "Find a command", "Buscar un comando");
+    glass::well(th, row(), brand::RADIUS_FIELD)
+        .w_full()
+        .h(46.)
+        .px(14.)
+        .gap(12.)
+        .center_y()
+        .child(rune::icon(&icon::SEARCH, icon::QUERY).color(th.ink2))
+        .child(
+            text_input(edit, th.text(brand::geist(15., 400., 23.)))
+                .key("keys-filter")
+                .label(&hint)
+                .placeholder(hint, th.ink2)
+                .color(th.ink)
+                .grow(1.)
+                .min_w(0.)
+                .single_line()
+                .on_focus_change(|s: &mut State, focused, _| {
+                    if focused {
+                        s.keys.recording = None;
+                    }
+                })
+                .on_edit(|s: &mut State| &mut s.keys.filter),
+        )
+        .children(crate::search::clear_button(th, "keys-filter", edit, |s| {
+            s.keys.recording = None;
+            s.keys.filter = Default::default();
+        }))
+        .child(
+            text::line(
+                th,
+                if cfg!(target_os = "macos") {
+                    "⌘ F"
+                } else {
+                    "Ctrl F"
+                },
+                brand::mono(12., 400., 18.),
+            )
+            .color(th.ink2),
+        )
+}
+
+fn conflict(s: &State, th: &Theme) -> Option<El> {
+    // User bindings precede defaults, most recent first. Reset only the winning command.
+    let clash = s.keys.keymap.conflicts.first()?;
+    let chord = Chord::parse(&clash.chord).ok()?.label();
+    let (first, second) = clash.actions;
+    let id = registry()[first].id;
+    let a = th.tr(registry()[first].title);
+    let b = th.tr(registry()[second].title);
+    let reset = theme::button(th, "keys-clash-reset", th.tr("Reset"), Tone::Secondary)
+        .label(localized!(th, "Reset {a}", "Restablecer {a}"))
+        .on_press(move |s: &mut State| {
+            s.keys.recording = None;
+            s.set_keybindings(s.keys.keymap.reset(id));
+        });
+    Some(motion::unfold(
+        notice(
+            th,
+            parts::Lamp::Signal,
+            &localized!(th, "{chord} is already in use", "{chord} ya está en uso"),
+            &localized!(
+                th,
+                "{a} and {b} share this shortcut.",
+                "{a} y {b} comparten este atajo."
+            ),
+            reset,
+        )
+        .key("keys-clash"),
+    ))
+}
+
+fn confirm_restore(th: &Theme) -> El {
+    let actions = row()
+        .gap(8.)
+        .child(
+            theme::button(th, "keys-cancel", th.tr("Cancel"), Tone::Quiet)
+                .on_press(|s: &mut State| s.settings.preference = None),
+        )
+        .child(
+            theme::button(th, "keys-restore", th.tr("Reset"), Tone::Secondary).on_press(|s: &mut State| {
+                s.settings.preference = None;
+                s.keys.recording = None;
+                s.set_keybindings(Vec::new());
+            }),
+        );
+    motion::unfold(notice(
+        th,
+        parts::Lamp::Signal,
+        &localized!(th, "Reset all shortcuts?", "¿Restablecer todos los atajos?"),
+        &localized!(
+            th,
+            "This removes all custom rules from keybindings.json.",
+            "Se eliminarán todas las reglas personalizadas de keybindings.json."
+        ),
+        actions,
+    ))
+}
+
 pub fn page(s: &State, th: &Theme) -> El {
-    let mut list = col().key("keys-list").w_full();
-    let mut group: Option<Group> = None;
+    let query = s
+        .keys
+        .filter
+        .text
+        .trim()
+        .chars()
+        .take(ftll_protocol::settings::MAX_QUERY)
+        .collect::<String>()
+        .to_lowercase();
+    let mut groups = std::collections::BTreeMap::new();
+    const FIRST: [&str; 6] = [
+        "thread.new",
+        "thread.pin",
+        "thread.rename",
+        "thread.archive",
+        super::actions::PALETTE,
+        "thread.find",
+    ];
     for (index, a) in registry().iter().enumerate() {
-        if group != Some(a.group) {
-            group = Some(a.group);
-            list = list.child(parts::list_group(th, th.tr(a.group.title())));
+        if !query.is_empty()
+            && !query
+                .split_whitespace()
+                .all(|word| th.tr(a.title).to_lowercase().contains(word))
+            && !a.id.to_lowercase().contains(&query)
+            && !s
+                .keys
+                .keymap
+                .chords(index)
+                .any(|c| c.label().to_lowercase().contains(&query) || c.to_string().contains(&query))
+        {
+            continue;
         }
-        list = list.child(action_row(s, th, index));
+        let rank = FIRST.iter().position(|&id| id == a.id);
+        let group = if rank.is_some() { Group::Threads } else { a.group };
+        groups
+            .entry((group != Group::Threads, group))
+            .or_insert_with(Vec::new)
+            .push((rank.unwrap_or(FIRST.len()), index));
     }
     let problems = s.keys.keymap.problems.iter().map(|p| {
         text::para(
@@ -251,28 +461,41 @@ pub fn page(s: &State, th: &Theme) -> El {
     col()
         .key("keys-page")
         .w_full()
-        .gap(space::X2)
+        .gap(23.)
         .on_key_preview(on_key_preview)
-        .child(
+        .child(heading(s, th))
+        .child(filter(s, th))
+        .children(problems)
+        .children(if s.settings.preference == Some("keys-defaults") {
+            Some(confirm_restore(th))
+        } else {
+            conflict(s, th)
+        })
+        .children(groups.is_empty().then(|| {
             text::para(
                 th,
-                th.tr(
-                    "Press an action, then its new keys. Backspace leaves it unbound, esc keeps what it had. \
-                 The same list is in keybindings.json in FTLL's data folder.",
-                ),
+                localized!(th, "No matching commands", "Ningún comando coincide"),
                 text::UI,
             )
-            .color(th.ink3),
-        )
-        .children(problems)
+            .key("keys-empty")
+            .color(th.ink2)
+        }))
         .child(
             col()
+                .key("keys-list")
                 .w_full()
-                .max_h(420.0)
-                .shrink()
-                .min_h(0.0)
-                .scroll(rune::ScrollSpec { stick_bottom: false })
-                .child(list),
+                .gap(23.)
+                .children(groups.into_iter().map(|((_, group), mut entries)| {
+                    entries.sort_unstable();
+                    col()
+                        .gap(13.)
+                        .w_full()
+                        .child(text::line(th, th.tr(group.title()), brand::SECTION).color(th.ink))
+                        .child(
+                            col()
+                                .w_full()
+                                .children(entries.into_iter().map(|(_, i)| action_row(s, th, i))),
+                        )
+                })),
         )
-        .child(el().h(0.0))
 }

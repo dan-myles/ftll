@@ -62,7 +62,14 @@ pub(super) fn choice(s: &State, th: &Theme, def: &'static Def, about: &str) -> E
         .position(|c| Some(c.value) == selected.as_str())
         .unwrap_or(0);
     let key = def.key;
-    let action = picker(th, &format!("choose-{key}"), th.tr(choices[on].label))
+    let label = |at: usize| {
+        if key == "appearance.texture" && choices[at].value == "quiet" {
+            localized!(th, "Subtle", "Sutil")
+        } else {
+            th.tr(choices[at].label).to_owned()
+        }
+    };
+    let action = picker(th, &format!("choose-{key}"), &label(on))
         .on_press(move |s: &mut State| s.settings.toggle_preference(key));
     col()
         .w_full()
@@ -77,7 +84,7 @@ pub(super) fn choice(s: &State, th: &Theme, def: &'static Def, about: &str) -> E
                         theme::button(
                             th,
                             &format!("choice-{key}-{}", c.label),
-                            th.tr(c.label),
+                            &label(at),
                             if at == on { Tone::Secondary } else { Tone::Quiet },
                         )
                         .on_press(move |s: &mut State| {
@@ -437,4 +444,115 @@ pub(super) fn threads(s: &State, th: &Theme) -> Vec<El> {
         ),
         context_picker(s, th),
     ]
+}
+
+pub(super) fn appearance(s: &State, th: &Theme) -> Vec<El> {
+    let rows = settings::on_page(Page::Appearance).map(|def| {
+        let about = match def.key {
+            "appearance.theme" => localized!(
+                th,
+                "Follow the system or choose a theme.",
+                "Sigue el sistema o elige un tema."
+            ),
+            "appearance.motion" => localized!(
+                th,
+                "Spring transitions and dither reveals.",
+                "Transiciones elásticas y apariciones con tramado."
+            ),
+            "appearance.texture" => localized!(th, "Dither intensity.", "Intensidad del tramado."),
+            "appearance.text_size" => localized!(
+                th,
+                "Interface and transcript text.",
+                "Texto de la interfaz y la conversación."
+            ),
+            "appearance.spellcheck" => localized!(
+                th,
+                "Underline misspelled words in the composer.",
+                "Subraya las faltas de ortografía al escribir."
+            ),
+            _ => th.tr(def.about).to_owned(),
+        };
+        match def.control {
+            Control::Choice(_) => choice(s, th, def, &about),
+            Control::Backdrop => backdrop(s, th, def),
+            _ => preference(th, th.tr(def.title), &about, control(s, th, def).0)
+                .key(format!("setting-{}", def.key)),
+        }
+    });
+    vec![col().w_full().children(rows), preview(s, th)]
+}
+
+fn backdrop(s: &State, th: &Theme, def: &'static Def) -> El {
+    let on = !s.keys.remembered.hide_connection_activity;
+    let switch = parts::switch(th, "toggle-connection-activity", on)
+        .label(th.tr(def.title))
+        .checked(on)
+        .on_press(|s: &mut State| {
+            s.keys.remembered.hide_connection_activity = !s.keys.remembered.hide_connection_activity;
+            s.save_remembered();
+        });
+    let pictures = theme::button(
+        th,
+        "choose-appearance.backdrop",
+        &localized!(th, "Picture", "Imagen"),
+        Tone::Quiet,
+    )
+    .on_press(|s: &mut State| s.settings.toggle_preference("appearance.backdrop"));
+    let actions = row().gap(12.).center_y().child(pictures).child(switch);
+    col()
+        .key("setting-appearance.backdrop")
+        .w_full()
+        .child(preference(
+            th,
+            th.tr(def.title),
+            &localized!(
+                th,
+                "Show connection activity behind the heading.",
+                "Muestra la actividad de la conexión detrás del encabezado."
+            ),
+            actions,
+        ))
+        .children((s.settings.preference == Some(def.key)).then(|| motion::unfold(super::backdrops(s, th))))
+}
+
+fn preview(s: &State, th: &Theme) -> El {
+    let title = s
+        .current_thread()
+        .map(|t| t.title.trim())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| th.tr("New thread"));
+    let (status, mut detail) = crate::connection::lamp_line(s, th);
+    let lamp = match status {
+        Status::Online => {
+            detail = crate::connection::commander(s);
+            if let Some(ms) = s.store.link.as_ref().and_then(|link| link.rtt_ms) {
+                detail.push_str(&format!(" · {ms} ms"));
+            }
+            parts::Lamp::Live
+        }
+        Status::Offline => parts::Lamp::Offline,
+        _ => parts::Lamp::Off,
+    };
+    let link = row()
+        .center_y()
+        .gap(10.)
+        .shrink()
+        .min_w(0.)
+        .child(
+            text::clipped(th, &detail, brand::mono(12., 400., 18.))
+                .key("appearance-preview-link")
+                .shrink()
+                .color(th.ink2)
+                .help(detail),
+        )
+        .child(parts::lamp(th, lamp, 7.));
+    preference_row(
+        th,
+        th.tr("Preview"),
+        title,
+        link,
+        Some(rune::icon(&theme::icon::GIT_BRANCH, 16.).color(th.ink2)),
+    )
+    .key("appearance-preview")
+    .min_h(70.)
 }

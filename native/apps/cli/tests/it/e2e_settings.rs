@@ -414,3 +414,72 @@ async fn usage_changes_the_chart_and_provider_totals_together() {
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop and OpenCode, run scripts/e2e/settings-ui.sh personal"]
+async fn window_shortcuts_and_display_choices_stay_on_this_device() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut client) = start(data.path()).await;
+    let project = add_project(&mut client, folder.path()).await;
+    let script = json!([
+        {"t":0.1,"type":"move","key":format!("project-header-{}",project.id),"wait_s":60},
+        {"t":0.2,"key":"rail-settings","wait_s":60},
+        {"t":0.5,"key":"settings-nav-keybindings","wait_s":60},
+        {"t":0.8,"type":"key","name":"f","cmd":true},
+        {"t":1.0,"type":"paste","text":"thread.pin"},
+        {"t":1.2,"key":"keys-thread.pin","wait_s":60},
+        {"t":1.4,"type":"move","key":"keys-recording","wait_s":60},
+        {"t":1.6,"type":"key","name":"k","cmd":true},
+        {"t":1.8,"type":"move","key":"keys-clash-reset","wait_s":60},
+        {"t":2.1,"type":"mark","name":"before"},
+        {"t":2.3,"key":"keys-clash-reset","wait_s":60},
+        {"t":2.6,"key":"settings-nav-appearance","wait_s":60},
+        {"t":2.9,"key":"choose-appearance.motion","wait_s":60},
+        {"t":3.2,"key":"choice-appearance.motion-Reduced","wait_s":60},
+        {"t":3.5,"key":"choose-appearance.texture","wait_s":60},
+        {"t":3.8,"key":"choice-appearance.texture-Quiet","wait_s":60},
+        {"t":4.1,"key":"toggle-connection-activity","wait_s":60},
+        {"t":4.4,"key":"toggle-appearance.spellcheck","wait_s":60},
+        {"t":4.7,"type":"move","key":"appearance-preview","wait_s":60},
+        {"t":5.0,"type":"mark","name":"after"}
+    ]);
+    let (conflict, appearance) = run_desktop_at_size(data.path(), up.1, script, "1440x1050").await;
+    assert!(
+        conflict
+            .iter()
+            .any(|e| e["key"] == "keys-filter" && e["text"] == "thread.pin")
+    );
+    assert!(
+        conflict
+            .iter()
+            .any(|e| e["text"] == "Pin or unpin thread and Command palette share this shortcut.")
+    );
+    assert!(!conflict.iter().any(|e| e["key"] == "keys-palette.toggle"));
+    assert!(
+        appearance
+            .iter()
+            .any(|e| e["key"] == "choose-appearance.texture" && e["label"] == "Subtle")
+    );
+    assert!(appearance.iter().any(|e| e["key"] == "connection-lamp"));
+    assert!(!appearance.iter().any(|e| e["key"] == "connection-flow"));
+    let read = |name: &str| std::fs::read_to_string(data.path().join("client").join(name)).unwrap();
+    let rules: serde_json::Value = serde_json::from_str(&read("keybindings.json")).unwrap();
+    assert_eq!(rules, json!([]));
+    let window: serde_json::Value = serde_json::from_str(&read("window.json")).unwrap();
+    assert_eq!(window["hide_connection_activity"], true);
+    let settings = Values::device(&read("settings.json"));
+    for (key, value) in [
+        ("motion", json!("reduced")),
+        ("texture", json!("quiet")),
+        ("spellcheck", json!(false)),
+    ] {
+        assert_eq!(
+            settings.get(&format!("appearance.{key}"), &Level::Global),
+            Some(&value)
+        );
+    }
+    println!(
+        "Filtered to Pin, recorded ⌘K, saw the conflict with Command palette and reset it. Saved reduced motion, subtle texture, hidden activity and spelling off. The connection lamp stayed visible."
+    );
+}

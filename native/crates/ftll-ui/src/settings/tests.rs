@@ -225,6 +225,7 @@ fn search_finds_a_nested_setting_and_device_settings_change_at_once_and_are_kept
     press(&mut rt, "open-setting-appearance.texture");
     assert_eq!(rt.state.settings.page, Page::Appearance);
     // A device setting changes now, and is kept in the app's settings file.
+    press(&mut rt, "choose-appearance.texture");
     press(&mut rt, "choice-appearance.texture-Quiet");
     assert_eq!(rt.state.appearance.texture, crate::theme::Texture::Quiet);
     let kept = saved.0.lock().unwrap().last().cloned().expect("saved");
@@ -234,7 +235,36 @@ fn search_finds_a_nested_setting_and_device_settings_change_at_once_and_are_kept
         kept.get("appearance.texture", &Level::Global),
         Some(&json!("quiet"))
     );
+    press(&mut rt, "toggle-connection-activity");
+    let window = saved.0.lock().unwrap().last().cloned().expect("window saved");
+    assert_eq!(window.0, ftll_client::userdata::WINDOW);
+    assert!(crate::keys::Remembered::parse(&window.1).hide_connection_activity);
+    let preview = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("appearance-preview-link"))
+            .and_then(|e| e.text)
+            .unwrap()
+    };
+    rt.update(|s, _| {
+        s.apply(ftll_client::Update::Link(ftll_client::LinkInfo {
+            name: "Studio".into(),
+            software: None,
+            route: None,
+            rtt_ms: Some(28),
+        }))
+    });
+    step(&mut rt);
+    assert!(preview(&rt).ends_with(" · 28 ms"));
+    rt.update(|s, _| {
+        s.apply(ftll_client::Update::Disconnected {
+            reason: "lost".into(),
+        })
+    });
+    step(&mut rt);
+    assert!(!preview(&rt).contains("28 ms"));
     // Light or dark goes through the window's scheme, as the palette's actions do.
+    press(&mut rt, "choose-appearance.theme");
     press(&mut rt, "choice-appearance.theme-Light");
     assert_eq!(rt.state.keys.remembered.scheme, crate::keys::Scheme::Light);
     rt.key(KeyEvent {

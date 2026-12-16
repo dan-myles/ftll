@@ -785,7 +785,19 @@ pub const SCENES: &[Scene] = &[
     // Dogfood follow-ups (F3)
     ("settings-machines-fixed", crate::settings::scenes::machines_fixed),
     ("settings-keybindings", crate::settings::scenes::keybindings),
+    (
+        "settings-keybindings-empty",
+        crate::settings::scenes::keybindings_empty,
+    ),
+    (
+        "settings-keybindings-restore",
+        crate::settings::scenes::keybindings_restore,
+    ),
     ("settings-appearance", crate::settings::scenes::appearance),
+    (
+        "settings-appearance-pictures",
+        crate::settings::scenes::appearance_pictures,
+    ),
     ("settings-search", crate::settings::scenes::search),
     // terminal
     ("terminal-prompt", crate::terminal::scenes::prompt),

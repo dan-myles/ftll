@@ -5,8 +5,9 @@ cd "$(dirname "$0")/../.."
 [[ $(uname -s) == Darwin ]] || { echo "Settings UI requires macOS" >&2; exit 1; }
 case "${1:-}" in
   "") tests=e2e_settings:: ;;
+  personal) tests=e2e_settings::window_shortcuts_and_display_choices_stay_on_this_device ;;
   usage) tests=e2e_settings::usage_changes_the_chart_and_provider_totals_together ;;
-  *) echo "Usage: $0 [usage]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [personal|usage]" >&2; exit 2 ;;
 esac
 command -v opencode >/dev/null
 command -v python3 >/dev/null

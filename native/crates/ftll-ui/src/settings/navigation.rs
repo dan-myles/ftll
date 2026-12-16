@@ -59,7 +59,10 @@ pub(super) fn bar(s: &State, th: &Theme) -> El {
         .border_sides(glass::RIGHT, th.line)
         .child(menu)
         .child(text::line(th, all(th), brand::geist(14., 400., 21.)).color(th.ink))
-        .on_press(|s: &mut State| s.settings.directory = Some(TextEdit::default()));
+        .on_press(|s: &mut State| {
+            s.keys.recording = None;
+            s.settings.directory = Some(TextEdit::default());
+        });
     let tabs = row()
         .role("tablist")
         .label(th.tr("Settings sections"))
@@ -113,6 +116,7 @@ pub(super) fn bar(s: &State, th: &Theme) -> El {
             parts::icon_button(th, &icon::SEARCH, th.tr("Search settings"))
                 .key("settings-find")
                 .on_press_tx(|s: &mut State, tx: &mut rune::Tx| {
+                    s.keys.recording = None;
                     s.settings.query.get_or_insert_default();
                     tx.focus("settings-search", false);
                 }),

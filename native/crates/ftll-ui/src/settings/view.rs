@@ -131,7 +131,13 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
     if s.settings.searching()
         || !matches!(
             s.settings.page,
-            Page::Accounts | Page::Backups | Page::Secrets | Page::ThisMac | Page::Updates | Page::Usage
+            Page::Accounts
+                | Page::Backups
+                | Page::Secrets
+                | Page::ThisMac
+                | Page::Updates
+                | Page::Usage
+                | Page::Keybindings
         )
     {
         let (title, about) = if s.settings.searching() {
@@ -156,6 +162,16 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         } else {
             let page = s.settings.page;
             let about = match page {
+                Page::Appearance if cfg!(target_os = "macos") => localized!(
+                    th,
+                    "Display preferences on this Mac.",
+                    "Preferencias de visualización en este Mac."
+                ),
+                Page::Appearance => localized!(
+                    th,
+                    "Display preferences on this device.",
+                    "Preferencias de visualización en este dispositivo."
+                ),
                 Page::General => localized!(
                     th,
                     "This app and the construct it connects to.",
@@ -223,15 +239,6 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         }
         return out;
     }
-    // Accounts are the commander's, for every machine: no place to show them for.
-    if s.settings.page == Page::Accounts {
-        out.extend(
-            super::accounts_view::page(s, th)
-                .into_iter()
-                .map(theme::motion::screen),
-        );
-        return out;
-    }
     let page = s.settings.page;
     // Outbox and the decision queue: only where a setting can be overridden (Notifications are
     // everywhere-only).
@@ -241,12 +248,17 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
     if commander
         && !matches!(
             page,
-            Page::Chat | Page::Threads | Page::SourceControl | Page::Worktrees
+            Page::Chat | Page::Threads | Page::SourceControl | Page::Worktrees | Page::Accounts
         )
     {
         out.push(context_picker(s, th));
     }
     match page {
+        Page::Accounts => out.extend(
+            super::accounts_view::page(s, th)
+                .into_iter()
+                .map(theme::motion::screen),
+        ),
         Page::General => out.extend(preferences::general(s, th)),
         Page::Chat => out.extend(preferences::chat(s, th)),
         Page::Threads => out.extend(preferences::threads(s, th)),
@@ -314,7 +326,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
             ));
             out.extend(schema_cards(s, th, page));
         }
-        _ => out.extend(schema_cards(s, th, page)),
+        Page::Appearance => out.extend(preferences::appearance(s, th)),
     }
     out
 }
@@ -1722,7 +1734,7 @@ fn tools_page(s: &State, th: &Theme) -> Vec<El> {
 
 // Sheets
 
-pub(super) fn notice(th: &Theme, lamp: parts::Lamp, title: &str, detail: &str, action: El) -> El {
+pub(crate) fn notice(th: &Theme, lamp: parts::Lamp, title: &str, detail: &str, action: El) -> El {
     row()
         .role("status")
         .w_full()

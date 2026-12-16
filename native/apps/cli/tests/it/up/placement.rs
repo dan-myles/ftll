@@ -58,18 +58,24 @@ async fn preferences(data: &Path, up: &Up) {
     let script = json!([
         {"t":0.2,"key":"rail-settings","wait_s":60},
         {"t":0.4,"key":"settings-nav-appearance","wait_s":60},
-        {"t":0.6,"key":"choice-appearance.theme-Light","wait_s":60},
-        {"t":0.8,"key":"choice-appearance.motion-Reduced","wait_s":60},
-        {"t":1.0,"key":"choice-appearance.texture-Quiet","wait_s":60},
-        {"t":1.2,"type":"mark","name":"before"},
-        {"t":1.4,"key":"settings-nav-keybindings","wait_s":60},
-        {"t":1.6,"key":"keys-settings.open","wait_s":60},
-        {"t":1.8,"type":"move","key":"keys-recording","wait_s":60},
-        {"t":2.0,"type":"key","name":"j","cmd":true,"shift":true},
-        {"t":2.2,"type":"key","name":"Escape"},
-        {"t":2.4,"type":"key","name":"j","cmd":true,"shift":true},
-        {"t":2.6,"type":"move","key":"settings-find","wait_s":60},
-        {"t":2.8,"type":"mark","name":"after"}
+        {"t":0.6,"key":"choose-appearance.theme","wait_s":60},
+        {"t":0.8,"key":"choice-appearance.theme-Light","wait_s":60},
+        {"t":1.0,"key":"choose-appearance.motion","wait_s":60},
+        {"t":1.2,"key":"choice-appearance.motion-Reduced","wait_s":60},
+        {"t":1.4,"key":"choose-appearance.texture","wait_s":60},
+        {"t":1.6,"key":"choice-appearance.texture-Quiet","wait_s":60},
+        {"t":1.8,"type":"mark","name":"before"},
+        {"t":2.0,"key":"settings-nav-keybindings","wait_s":60},
+        {"t":2.2,"focus_key":"keys-filter","wait_s":60},
+        {"t":2.4,"type":"paste","text":"settings.open"},
+        {"t":2.6,"key":"keys-settings.open","wait_s":60},
+        {"t":2.8,"type":"move","key":"keys-recording","wait_s":60},
+        {"t":3.0,"type":"key","name":"j","cmd":true,"shift":true},
+        {"t":3.2,"key":"keys-filter-clear","wait_s":60},
+        {"t":3.4,"type":"key","name":"Escape"},
+        {"t":3.6,"type":"key","name":"j","cmd":true,"shift":true},
+        {"t":3.8,"type":"move","key":"settings-find","wait_s":60},
+        {"t":4.0,"type":"mark","name":"after"}
     ]);
     let (before, after) = run_desktop(data, up.addr, script).await;
     element(&before, "setting-appearance.theme");

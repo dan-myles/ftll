@@ -863,8 +863,25 @@ pub fn keybindings(s: &mut State) {
     on(s, Page::Keybindings);
 }
 
+pub fn keybindings_empty(s: &mut State) {
+    keybindings(s);
+    s.keys.filter = TextEdit::new("switch keyboard");
+}
+
+pub fn keybindings_restore(s: &mut State) {
+    keybindings(s);
+    s.load_keybindings(Some(r#"[{"command":"-thread.rename"}]"#));
+    s.settings.toggle_preference("keys-defaults");
+}
+
+pub fn appearance_pictures(s: &mut State) {
+    appearance(s);
+    s.settings.toggle_preference("appearance.backdrop");
+}
+
 pub fn appearance(s: &mut State) {
-    on(s, Page::Appearance);
+    crate::connection::scene_client(s);
+    s.open_settings_page(Page::Appearance);
 }
 
 /// A search that finds a setting two pages deep.
