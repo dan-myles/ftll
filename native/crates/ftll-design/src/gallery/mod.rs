@@ -84,7 +84,6 @@ pub struct G {
     /// panel's dithered edge). Rendered for comparison and judged not clean, so off by default.
     pub presence: bool,
     pub texture: Texture,
-    pub capitals: bool,
     /// The onboarding step on screen (`n` moves on).
     pub step: onboarding::Step,
     /// Frames polled since launch: the hero's card mounts on the second, because Rune lands an
@@ -116,7 +115,6 @@ impl Default for G {
             brand: BrandPlace::default(),
             presence: false,
             texture: Texture::Full,
-            capitals: false,
             step: onboarding::Step::Hero,
             polls: 0,
             no_blur: false,
@@ -155,7 +153,6 @@ impl G {
             "dither/texture/off" => Texture::Off,
             _ => Texture::Full,
         };
-        self.capitals = capitals(scene);
         self.step = match scene {
             "onboarding/providers" => onboarding::Step::Providers,
             "onboarding/installing" | "perf/live" => onboarding::Step::Installing,
@@ -187,10 +184,10 @@ impl G {
     }
 }
 
-/// The theme for this view: the system's, with the scene's texture and label case, unless the
+/// The theme for this view: the system's, with the scene's texture, unless the
 /// run prices the glass.
 pub fn theme(s: &G, cx: &Cx<G>) -> Theme {
-    let th = Theme::from_cx(cx).texture(s.texture).capitals(s.capitals);
+    let th = Theme::from_cx(cx).texture(s.texture);
     if s.no_blur { th.without_blur() } else { th }
 }
 
@@ -284,14 +281,20 @@ pub fn app(init: fn() -> G, look: WindowLook) -> App<G> {
 /// The window size a scene is drawn at; `ftll-gallery --scene-sizes` lists them.
 pub fn size(scene: &str) -> (f32, f32) {
     let area = |p: &str| scene.starts_with(p);
-    if scene == "logo/app-icon" {
+    if matches!(scene, "logo/app-icon" | "logo/beta-icon") {
         let side = crate::theme::logo::ICON_CANVAS;
         (side, side)
     } else if scene.starts_with("logo/") {
         (1200.0, 400.0)
     } else if scene.starts_with("screen/thread-narrow") {
         (1000.0, 760.0)
-    } else if area("screen/") || area("perf/") || area("float/") || area("motion/") || area("onboarding/") {
+    } else if area("brand/")
+        || area("screen/")
+        || area("perf/")
+        || area("float/")
+        || area("motion/")
+        || area("onboarding/")
+    {
         (1440.0, 900.0)
     } else if area("kit/markdown/")
         || area("kit/code/")
@@ -316,12 +319,6 @@ pub fn size(scene: &str) -> (f32, f32) {
     } else {
         (560.0, 240.0)
     }
-}
-
-/// Whether `scene` shows labels in v3's mono capitals (the Settings option) rather than v3.1's
-/// sentence case.
-pub fn capitals(scene: &str) -> bool {
-    matches!(scene, "pixel/label/caps" | "pixel/label/decode")
 }
 
 /// The gallery's window: v3's flush plane, so its screens stay the specimens they were drawn as.

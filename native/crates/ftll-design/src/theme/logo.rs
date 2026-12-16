@@ -1,6 +1,4 @@
-//! FTLL's logo: the candidates the v3.1 logo tournament judged (docs/DESIGN.md §13), each drawn
-//! natively (vector paths, pixel rects or Space Grotesk set by hand), and the winner, [`WINNER`], which
-//! the brand slot, the app icon and the onboarding hero draw.
+//! Earlier logo studies, kept in the gallery. The current icons and marks live in [`super::brand`].
 //!
 //! Every candidate has the same three renderings: [`lockup`] (the sidebar's brand slot, a line of
 //! text tall), [`app_icon`] (a rounded tile, always on the dark ground) and [`hero`] (onboarding).
@@ -12,9 +10,9 @@ use super::{Theme, mark, space};
 /// A logo direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Candidate {
-    /// "FTLL" in Space Grotesk 650, tracked in: the name, set with care, nothing else.
+    /// "FTLL" in Geist 650, tracked in: the name, set with care, nothing else.
     Wordmark,
-    /// "ftll" in Space Grotesk 600, tracked tight: quieter, closer to a command.
+    /// "ftll" in Geist 600, tracked tight: quieter, closer to a command.
     Lower,
     /// An italic F of three slanted bars beside the wordmark: the letter leaning forward.
     ItalicF,
@@ -59,8 +57,7 @@ impl Candidate {
 /// The tournament's finalists, marked on the contact sheet.
 pub const FINALISTS: &[Candidate] = &[Candidate::Streaks, Candidate::Tile, Candidate::PixelF];
 
-/// The logo FTLL ships. The tournament's winner: the pixel letters as the wordmark, the pixel F
-/// with its dithered trail as the app icon.
+/// The winner of the earlier logo studies.
 pub const WINNER: Candidate = Candidate::PixelF;
 
 /// The italic F: a slanted stem and two slanted arms, on a 24 grid.
@@ -73,9 +70,9 @@ fn path(d: &'static str, c: Color, side: f32) -> El {
     canvas(Shape::new().view_box(24.0, 24.0).fill_svg(d, c)).size(side, side)
 }
 
-/// The wordmark at cap height `h`, in `c`: Space Grotesk set by hand, so it tracks with its size.
+/// The wordmark at cap height `h`, in `c`: Geist set by hand, so it tracks with its size.
 fn word(text: &str, h: f32, weight: f32, track: f32, c: Color) -> El {
-    // Space Grotesk's cap height is 0.70 of its size.
+    // The studies used an approximate 70% cap height.
     let size = h / 0.70;
     rune::text(text)
         .font(TextStyle::new(size, weight).lh(size).tracking(size * track))
@@ -233,11 +230,6 @@ pub fn app_icon(c: Candidate, side: f32) -> El {
 /// The onboarding hero's logo: the lockup at display size.
 pub fn hero(th: &Theme, c: Candidate) -> El {
     lockup(c, 56.0, th.ink, th.ink2)
-}
-
-/// The brand slot's logo in `th`, `h` tall.
-pub fn brand(th: &Theme, h: f32) -> El {
-    lockup(WINNER, h, th.ink, th.ink2)
 }
 
 /// The width the hero lockup takes beside its gap, for layouts that centre it.

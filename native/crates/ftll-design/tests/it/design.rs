@@ -127,7 +127,7 @@ fn every_scene_renders_with_tokens_only() {
             settle(&mut rt);
             let size = gallery::size(scene);
             let specimen = size != (1440.0, 900.0);
-            let th = theme(dark).capitals(gallery::capitals(scene));
+            let th = theme(dark);
             for p in render::lint(&th, &rt.elements(), size, specimen) {
                 problems.push(format!("{scene} ({}): {p}", if dark { "dark" } else { "light" }));
             }
@@ -393,6 +393,32 @@ fn live_dither_steps_at_12fps() {
 }
 
 #[test]
+fn launch_uses_the_host_clock_and_settles_immediately_with_reduced_motion() {
+    use ftll_design::theme::{brand, dither};
+    let seconds = || dither::registered(dither::id::SAND).expect("launch field").seed;
+    let mut rt = open("brand/storm", false);
+    assert!((seconds() - 0.4).abs() < 0.001);
+    rt.state.open("brand/coalesce");
+    rt.invalidate();
+    rt.frame(0.);
+    assert!((seconds() - 0.95).abs() < 0.001);
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    assert_eq!(seconds(), brand::LAUNCH_SECONDS as f32);
+    let wordmark = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("brand-launch-wordmark"))
+        .expect("settled wordmark");
+    assert_eq!(wordmark.opacity, 1.);
+    for (actual, expected) in wordmark.rect.into_iter().zip([501., 96., 438., 162.]) {
+        assert!((actual - expected).abs() < 0.5, "wordmark at {:?}", wordmark.rect);
+    }
+    let _explicit = open("brand/reduced", true);
+    assert_eq!(seconds(), brand::LAUNCH_SECONDS as f32);
+}
+
+#[test]
 fn dither_reveals_end() {
     use ftll_design::theme::dither::{Reveals, id, registered};
     let rt = render("onboarding/hero", (1440.0, 900.0), 1.0, false);
@@ -453,7 +479,6 @@ fn no_amber_when_nothing_waits() {
 
 #[test]
 fn mark_is_ftll() {
-    use ftll_design::theme::mark;
     for scene in [
         "screen/fleet",
         "screen/fleet-brand-title-row",
@@ -467,7 +492,7 @@ fn mark_is_ftll() {
             .find(|e| e.key.as_deref() == Some("brand") && !e.exiting)
             .unwrap_or_else(|| panic!("{scene} draws the brand"));
         assert_eq!(brand.label.as_deref(), Some("FTLL"));
-        let (w, h) = mark::size(mark::BRAND);
+        let (w, h) = (60., 60. * 80. / 202.);
         assert!(
             (brand.rect[2] - w).abs() < 0.5 && (brand.rect[3] - h).abs() < 0.5,
             "{:?}",
@@ -499,7 +524,11 @@ fn bundled_families_are_registered_and_used() {
     let registered: Vec<Vec<String>> = FONTS.iter().map(|f| rt.add_font(f.to_vec())).collect();
     assert_eq!(
         registered,
-        [vec![FAMILIES.0.to_string()], vec![FAMILIES.1.to_string()]]
+        [
+            vec!["Geist".to_string()],
+            vec!["Geist Mono".to_string()],
+            vec!["Geist Pixel".to_string()]
+        ]
     );
     assert_eq!(rt.font_families(), FAMILIES);
     settle(&mut rt);
@@ -511,10 +540,10 @@ fn bundled_families_are_registered_and_used() {
             .unwrap_or_else(|| panic!("{text:?} is drawn"));
         e.text_style.as_ref().and_then(|s| s.family.clone())
     };
-    assert_eq!(family_of("Edited").as_deref(), Some("Space Grotesk"), "a UI line");
+    assert_eq!(family_of("Edited").as_deref(), Some("Geist"), "a UI line");
     assert_eq!(
         family_of("crates/ftll-commander/src/outbox.rs").as_deref(),
-        Some("JetBrains Mono"),
+        Some("Geist Mono"),
         "a CODE line"
     );
 }

@@ -1135,7 +1135,7 @@ pub static DEFS: &[Def] = &[
         page: Page::Appearance,
         section: "Text",
         title: "Text size",
-        about: "Scale Space Grotesk and JetBrains Mono relative to the system text size.",
+        about: "Scale app text relative to the system text size.",
         control: Control::Choice(&[
             choice("small", "Small"),
             choice("default", "Default"),

@@ -9,12 +9,12 @@ use rune::{Color, TextStyle, oklch};
 
 use super::{Theme, mix};
 
-/// Terminal text: JetBrains Mono at the code size, on a line just tall enough for box drawing to
+/// Terminal text: Geist Mono at the code size, on a line just tall enough for box drawing to
 /// join up.
 pub const TEXT: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(17.0);
 /// Bold terminal text.
 pub const TEXT_BOLD: TextStyle = TextStyle::new(12.0, 600.0).mono().lh(17.0);
-/// JetBrains Mono's advance, in ems: every glyph is 600 units of 1000 wide.
+/// Geist Mono's advance, in ems: every glyph is 600 units of 1000 wide.
 pub const ADVANCE: f32 = 0.6;
 /// What the rendered lint knows terminal output by: its colours are the program's, so they are
 /// checked against no role.

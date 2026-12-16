@@ -497,7 +497,7 @@ impl State {
             html: document(text, dark, &first),
             cdns: shows.cdns.clone(),
             bridge: BRIDGE,
-            fonts: [ftll_design::window::FONTS[0], ftll_design::window::FONTS[1]],
+            fonts: ftll_design::window::STUDIO_FONTS,
             background: {
                 let b = |x: f32| (rune::theme::srgb_encode(x.clamp(0.0, 1.0)) * 255.0).round() as u8;
                 [b(ground.r), b(ground.g), b(ground.b), 255]

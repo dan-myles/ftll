@@ -2,8 +2,10 @@
 
 ## Fonts
 
-Both variable fonts ship unmodified under the SIL Open Font License 1.1.
+All five variable fonts ship unmodified under the SIL Open Font License 1.1.
 
+- [Geist and Geist Mono](https://github.com/vercel/geist-font), copyright 2024 The Geist Project Authors. See `fonts/geist-OFL.txt`.
+- [Geist Pixel](https://github.com/vercel/geist-font), copyright 2026 The Geist Project Authors. See `fonts/geist-OFL.txt`.
 - [Space Grotesk](https://github.com/google/fonts/tree/main/ofl/spacegrotesk), copyright 2020 The Space Grotesk Project Authors. See `fonts/spacegrotesk-OFL.txt`.
 - [JetBrains Mono](https://github.com/google/fonts/tree/main/ofl/jetbrainsmono), copyright 2020 The JetBrains Mono Project Authors. See `fonts/jetbrainsmono-OFL.txt`.
 

@@ -6,7 +6,7 @@ use rune::{Color, ElementInfo, ResolvedTextStyle, TextStyle};
 
 use crate::theme::dither::{MAP_STAGE, TRACE, TRACE_HOLE, TRACE_MAP, TRACE_ONBOARDING};
 use crate::theme::glass::{self, Surface};
-use crate::theme::text::{LABEL, LABEL_TRACE, UI};
+use crate::theme::text::{LABEL_TRACE, UI};
 use crate::theme::{Theme, blur, icon, over, radius, size, text};
 
 /// Nothing persistent blurs: bars, panes, cards and the dock are flat or opaque.
@@ -242,31 +242,20 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
             }
             let labelled = e.trace_name == Some(LABEL_TRACE);
             let caption = e.trace_name == Some(text::CAPTION_TRACE);
-            if caption
-                && ((style.size - th.text(text::CAPTION).size).abs() > 0.05
-                    || (style.tracking - th.text(text::CAPTION).tracking).abs() > 0.01
-                    || !style
-                        .family
-                        .as_deref()
-                        .is_some_and(|family| family.contains("Mono")))
-            {
-                problem(e, "instrument caption must use the mono caption style".into());
+            if style.tracking > 0.01 {
+                problem(e, "is tracked out: keep labels and captions untracked".into());
             }
-            if style.tracking > 0.01 && !labelled && !caption {
-                problem(
-                    e,
-                    "is tracked out without being a label: mono capitals only through `label()`".into(),
-                );
-            }
-            if labelled && !th.capitals && style.family.as_deref().is_some_and(|f| f.contains("Mono")) {
-                problem(
-                    e,
-                    "is a section label in mono: v3.1 sets labels in sentence-case Space Grotesk".into(),
-                );
-            }
-            let label_size = if th.capitals { LABEL.size } else { UI.size };
-            if labelled && (style.size - label_size * th.text_scale).abs() > 0.05 {
-                problem(e, format!("is a label at {} pt, not the label size", style.size));
+            if caption || labelled {
+                let expected = if caption { text::CAPTION } else { UI };
+                if style.family.as_deref().is_some_and(|f| f.contains("Mono")) {
+                    problem(e, "is a section label in mono: use sentence-case Geist".into());
+                }
+                if (style.size - th.text(expected).size).abs() > 0.05 {
+                    problem(e, format!("is a label at {} pt, outside its style", style.size));
+                }
+                if style.tracking.abs() > 0.01 {
+                    problem(e, "label tracking must be zero".into());
+                }
             }
             for (si, s) in &slots {
                 if *si > index || ancestors(e).iter().any(|(i, _)| i == si) {

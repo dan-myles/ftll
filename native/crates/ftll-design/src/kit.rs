@@ -2,7 +2,7 @@
 //!
 //! [`kit`] maps every `Kit` token onto a [`Theme`] role: radii onto the scale, elevations onto
 //! `lift`, overlay surfaces onto the `Float` glass with its blur, buttons onto the control radius, type onto
-//! Space Grotesk, springs onto the motion classes. [`markdown`] does the same for Markdown, code fences
+//! Geist, springs onto the motion classes. [`markdown`] does the same for Markdown, code fences
 //! and diffs. Views take both from here and never start from `Kit::neutral`.
 //!
 //! Colour stays meaningful through the bridge: the kit's accent (links, checks, focus, the

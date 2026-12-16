@@ -1,11 +1,7 @@
-//! Type: Space Grotesk for everything you read, JetBrains Mono for code, figures and the label voice. The
-//! system text scale multiplies every size.
-//!
-//! [`caption`] sets instrument annotations. [`label`] handles the optional capital letters that
-//! name a section, a state or a step. The source lint fails `.text_case(` and `.tracking(`
-//! anywhere outside this module.
+//! Geist for words, Geist Mono for code and data, Geist Pixel for display figures.
+//! The system text scale multiplies every size. Labels and captions keep their original case.
 
-use rune::{El, TextCase, TextStyle};
+use rune::{El, TextStyle};
 
 use super::Theme;
 
@@ -32,21 +28,31 @@ pub const DISPLAY: TextStyle = TextStyle::new(32.0, 640.0).lh(38.0).tracking(-1.
 pub const HERO: TextStyle = TextStyle::new(56.0, 650.0).lh(56.0).tracking(-2.4).features(TNUM);
 /// Code, diff, terminal, paths, refs, commands, model ids.
 pub const CODE: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(20.0);
-/// The label voice: JetBrains Mono, tracked +0.1 em, set in capitals by [`label`].
-pub const LABEL: TextStyle = TextStyle::new(11.0, 500.0).mono().lh(16.0).tracking(1.1);
+/// A caption in sentence case, as in the Paper guide.
+pub const CAPTION: TextStyle = TextStyle::new(12.5, 500.0).lh(18.0).features(TNUM);
 /// Compact prose, key hints and tabular figures in tight layouts.
 pub const FIGURE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).features(TNUM);
 /// Short instrument readings and timestamps.
 pub const READING: TextStyle = TextStyle::new(11.0, 500.0).mono().lh(16.0);
 
 /// Every size the type scale allows, before the system text scale.
-pub const SIZES: [f32; 7] = [
+pub const SIZES: [f32; 16] = [
+    // Paper heading, onboarding, body and Pixel specimens.
+    14.,
+    18.,
+    40.,
+    44.,
+    48.,
+    72.,
+    96.,
+    120.,
     UI.size,
     READ.size,
     TITLE.size,
     DISPLAY.size,
     HERO.size,
-    LABEL.size,
+    CAPTION.size,
+    READING.size,
     FIGURE.size,
 ];
 
@@ -70,29 +76,15 @@ pub fn display(th: &Theme, s: impl Into<String>) -> El {
     para(th, s, DISPLAY)
 }
 
-/// A section's name, a waiting thing's label, a step name, a palette group. Never a sentence,
-/// never a button. Since v3.1 it is quiet sentence case in Space Grotesk at `UI` size (the caller gives
-/// it `ink3`, or `signal` for what waits): hierarchy comes from colour and space, not capitals.
-/// With [`Theme::capitals`] on (Settings, "Mono labels in capitals") it is v3's JetBrains Mono
-/// capitals, tracked.
-///
-/// Each label carries the trace name `label`, which is how the rendered lint knows capitals
-/// came from here.
+/// A section name, step or palette group. The caller supplies the colour.
 pub fn label(th: &Theme, s: impl Into<String>) -> El {
-    let t = rune::text(s).trace_name(LABEL_TRACE).nowrap();
-    if th.capitals {
-        t.font(th.text(LABEL)).text_case(TextCase::Uppercase)
-    } else {
-        t.font(th.text(UI))
-    }
+    line(th, s, UI).trace_name(LABEL_TRACE)
 }
 
 /// The trace name every [`label`] carries.
 pub const LABEL_TRACE: &str = "label";
 
-/// A short instrument caption, with just enough spacing to separate the figures.
-pub const CAPTION_TRACE: &str = "instrument-caption";
-pub const CAPTION: TextStyle = READING.tracking(0.35);
+pub const CAPTION_TRACE: &str = "caption";
 
 pub fn caption(th: &Theme, s: impl Into<String>) -> El {
     clipped(th, s, CAPTION).trace_name(CAPTION_TRACE).color(th.ink3)
@@ -101,5 +93,5 @@ pub fn caption(th: &Theme, s: impl Into<String>) -> El {
 /// A caption for a figure (a time, a count, a number) that holds its width: the words around it
 /// give way first, and it never truncates.
 pub fn figure(th: &Theme, s: impl Into<String>) -> El {
-    line(th, s, CAPTION).trace_name(CAPTION_TRACE).color(th.ink3)
+    line(th, s, READING).color(th.ink3)
 }

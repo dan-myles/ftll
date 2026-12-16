@@ -1,31 +1,66 @@
-# FTLL design system, version 6
+# FTLL design system
 
-## Industrial instrument
+## Brand
 
-The rail, sidebar and header form a fixed frame. The reading column sits on a plain
-ground. The Home strip and Machines meters show live counts. The phase portrait on
-the setup cover is an illustration. Keep these large display elements out of the transcript.
+Paper’s FTLL / Desktop file, page “00 Brand guide”, defines the night palette and
+the artwork. Use `ftll_design::theme::brand` for new screens. The light palette uses
+warm paper, dark ink and deeper versions of the same status colours. Both appearances
+live in `theme/brand/palette.rs`. Keep the launch and app icons on their night ground.
 
 ### Colour and type
 
-Use the roles in `ftll_design::theme`. Warm white and graphite switch places between
-appearances. Use `well` for a recess, `raised` for a document or decision, `panel` for
-the list and `bubble` for the user's own words.
+Use `brand::palette(th)`. The field names follow Paper’s CSS names in snake case.
+Pair `primary`, `card` and `sidebar` with their matching foregrounds. Use `well` for
+recessed content, `accent` for a selected row and `ring` for keyboard focus. Reserve
+`signal` for a request that needs an answer and `live` for work in progress. Give
+each state a shape or label. Set secondary text in `muted_foreground` and keep
+`faint_foreground` for decoration or disabled controls. Use 2 pt corners for keys,
+6 pt for cards and 12 pt for sheets.
 
-| Role | Use |
+Set titles in Geist 20/28, body text in 15/24 and captions in 12.5/18. Keep labels
+and captions in sentence case without letter spacing. Use Geist Mono 13/20 for code
+and paths, and Geist Pixel for display figures. Pass the styles through `Theme::text`
+for system text scaling. Wrap long prose and keep the reading column within 704 pt.
+Saved Studio documents continue to use the fonts named in their stylesheets.
+
+### Marks and launch
+
+Use `brand::wordmark` for the name and `brand::symbol` for the Lorenz attractor.
+At 112 pt wide or smaller on a light surface, the wordmark starts in ink and drops
+the offset shadow. The Beta app uses the Möbius icon. Run `scripts/app-icon.sh` on macOS with Pillow and
+NumPy to regenerate the marks, both icon sets and the grain positions. The six colours
+in the chrome ramp belong to the artwork. Keep product text and controls off the art.
+
+Mount `brand::launch` across the window. Pass elapsed time divided by
+`brand::LAUNCH_SECONDS` and stop the host clock at 1.6 seconds. The grains settle
+into the attractor and the wordmark appears above it. Reduce Motion shows the final
+frame immediately. Inspect the five stages in the gallery under `brand/wind`,
+`brand/storm`, `brand/swirl`, `brand/coalesce` and `brand/launch`.
+
+### Screen migration
+
+The existing frame still uses the earlier `Theme` roles. Move each screen to the
+matching palette fields and shared parts in this order.
+
+| Surface | What to check in both appearances |
 | --- | --- |
-| `action` with `on_action` | Primary button, selected rail key and active switches. |
-| `select` | Current row or tab. Keep the title legible when the pointer leaves. |
-| `live` | Running work and online machines. Show a mark or words alongside it. |
-| `signal` | Amber only when someone needs to answer. |
-| `ok`, `fail`, `merged` | Diffs, errors, checks and pull request state. |
+| Launch and onboarding | Check the handoff to role selection, the optional tour and the still frame with Reduce Motion. |
+| Rail, title bar, sidebar and search | Check selection, focus, unread rows, long names and collapsed navigation. |
+| Home and Inbox | Keep unanswered requests easy to find in empty and busy queues. |
+| Machines and the fleet map | Check local and remote viewers, offline nodes and moving traffic. |
+| Thread, approvals and composer | Check long replies, streaming, code, diffs and the narrow composer. |
+| Side panels, files, terminal and builds | Check docking, keyboard focus and the program’s own terminal colours. |
+| Swarms, Board, Commander and Studio | Check dense lists, empty states and existing documents. |
+| Settings, menus, sheets and dialogs | Check disabled actions, error copy, reduced transparency and large text. |
 
-Space Grotesk uses tabular figures. Use 13/20 for controls, 15/24 for messages and
-the composer, 20/28 for titles, 32/38 for a page and 56/56 for the greeting. Compact
-prose sits at 12/16. Use JetBrains Mono at 12/20 for code and paths. Instrument captions,
-section numbers and timestamps use `text::caption` at 11/16 with 0.35 pt tracking.
-Both families ship as variable fonts with their SIL Open Font License notices.
-Scale through `Theme::text`, wrap long prose and keep the reading column at most 704 pt.
+Compare each change with dark and light snapshots. Run the layout and motion audits
+and measure frame times and idle wakes on the affected screens. Retire the old roles
+when the last screen has moved.
+
+## Existing frame
+
+The rail, sidebar and header form a fixed frame. The reading column sits on a plain
+ground. The Home strip and Machines meters show live counts.
 
 ### Controls and motion
 
@@ -246,9 +281,8 @@ count only when the fleet is known.
 Swarms come first in the list, followed by Threads grouped by project. A plain thread fits its
 title and time on one 36 pt line. For a branch, pull request, remote machine or a state
 that needs explaining, use a 48 pt row. Align times on the right and thread names on the
-left. A project name and a fine rule divide groups. Use mono captions for the
-project, state, branch and count. Keep conversation titles and search excerpts in
-Space Grotesk. The active search hit, palette entry and filled thread selection share
+left. A project name and a fine rule divide groups. Set project names, state labels, conversation titles and search excerpts in Geist.
+Use Geist Mono for branches and counts. The active search hit, palette entry and filled thread selection share
 one square outline. The last 24 pt fade into the footer as you scroll. Dragging uses the list's
 cached row heights. A drop applies only while the section still has the same threads in
 the same order.

@@ -703,11 +703,7 @@ pub fn list_group(th: &Theme, name: &str) -> El {
         .pt(space::X1)
         .center_y()
         .gap(space::X2)
-        .child(if th.capitals {
-            label(th, name, th.ink3)
-        } else {
-            text::caption(th, name)
-        })
+        .child(text::caption(th, name))
         .child(el().grow(1.0).h(1.0).fill(th.line))
 }
 
