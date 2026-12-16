@@ -24,8 +24,8 @@ Every thread agent on every satellite gets it, listed with the other `ftll_*` to
 
 | Action | Takes | Does |
 | --- | --- | --- |
-| `report` | `title` (≤ 200), `intent` (≤ 1000), `details` (≤ 8000), `workaround` (≤ 4000, optional), `priority` 0 to 3, `tags` | Files an issue, or joins an open one like it |
-| `search` | `query` | Open issues like it, best first |
+| `report` | `title` (≤ 200), `intent` (≤ 1000), `details` (≤ 8000), `workaround` (≤ 4000, optional), `priority` 0 to 3, `tags`, optional `cause`, `decision` and `regression` | Files an issue, joins a match or returns its merged fix |
+| `search` | `query` | Open issues and merged fixes in this repository, best first |
 | `comment` | `issue`, `body` | Adds a comment |
 | `workaround` | `issue`, `body` | Adds a comment marked as a workaround |
 
@@ -41,13 +41,14 @@ thread ids, never the conversation) and asks the agent to redact only secrets.
   that moment (its status and its backend's last health line).
 - The conversation is never attached.
 
-**Dedup.** A report whose title shares at least 60% of its words with an open issue's (word
+**Dedup.** A report in the same repository with the same cause, or a title that shares at least 60% of its words with an open issue's (word
 overlap, after dropping short and common words) is added to that issue as another report, and the
 reply names it. Its workaround becomes a comment marked as one. The duplicate check and the write
 run in one transaction under the commander's lock, so two agents reporting at once end on one issue.
 
 **Rate.** A thread files at most 6 reports and comments in 10 minutes. Past that, the tool says so
-and tells the agent to carry on with its task.
+and tells the agent to carry on with its task. If the fix already merged, a new report gets the
+PR link. Set `regression` only after reproducing the problem on a revision with that fix.
 
 **The nudge.** Every thread's per-turn context, next to F1's fleet line, carries one line: report
 friction outside your task once with `ftll_issue`, with the workaround if you found one, then
@@ -114,9 +115,8 @@ issues span every project and machine.
   always triage on the Issues screen.
 - **A Board task.** "Make a task" on an issue's page makes it a task on the Board of the project
   that first hit it. The task is titled `Issue #N: …`, with the intent, the details quoted and the
-  workaround in its body, and labelled `issue` plus the issue's tags. It runs once per issue: the
-  Board change goes under a request id made from the issue, so a second press, or a resend after
-  a crash between the task and the link, lands on the same task. The issue shows `Board task #N`,
+  workaround in its body, and labelled `issue` plus the issue's tags. The Board commits
+  the task and the issue link together. A second press or a resend lands on the same task. The issue shows `Board task #N`,
   and once that task is done, the page offers to close the issue.
 
 ### Automatic cleanup
@@ -127,9 +127,11 @@ priority one step. P0 and P1 qualify for cleanup, as do three independent report
 stay in the digest. Reports about spending or architectural changes go straight to a decision.
 The card links the evidence and explains what each choice changes. Only a person can answer.
 
-Automatic cleanup defaults to on. The Chief must be running. Pause holds new work, and switching
-a project's swarm off keeps it off. The Chief creates the project swarm on first need with the goal
-"fix the friction agents report". An existing swarm keeps its goal. Each accepted issue gets one
+Automatic cleanup defaults to on. The Chief must be running. Pause holds new work. If the
+project swarm is asleep, the Chief asks once to activate cleanup for that repository. The card
+lists the waiting issues and daily cap. Approval covers future reports. Declining turns automatic
+cleanup off. The Chief creates the project swarm with the goal "fix the friction agents report"
+when it first has work. An existing swarm keeps its goal. Each accepted issue gets one
 low-priority Board task and one project-owned batch. Its single worker gets a fresh worktree and
 the usual PR review. Cleanup admits at most two starts per repo per UTC day, within the Chief's
 own limits. A budget decision can defer work or leave it for manual triage. It cannot raise a cap.
