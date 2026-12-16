@@ -279,7 +279,7 @@ The first launch plays the 1.6 s sandstorm. A click or Return skips it. Reduce M
 the role choice immediately. Neither path starts a daemon.
 
 The Onboarding page in Paper pairs a diagram on the left with a form on the right.
-The artwork uses the same Lorenz field, chrome construct, viewer and paths as the artboards.
+The artwork pairs the Lorenz field and network paths with the shared blue Construct and green Maya illustrations.
 Rune lays out the labels and controls. On a narrow window the diagram gives way to the form.
 Short windows scroll. Arrow keys change roles, Return takes the primary action, Escape goes
 back and ⌘. skips an optional step. The final page lists what the construct confirmed.
