@@ -877,8 +877,10 @@ fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
         1
     );
     let activation = cards.iter().find(|e| e.key == key).unwrap();
-    assert!(activation.detail.contains("#1 Slow CI"));
-    assert!(activation.detail.contains("#3 Compiler cache misses"));
+    let card = activation.decision_card.as_ref().expect("activation card");
+    assert!(card.context.contains("2 cleanup starts") && !card.links.is_empty());
+    assert_eq!(card.options[0].label, activation.options[0]);
+    assert!(card.context.contains("#1 Slow CI") && card.context.contains("#3 Compiler cache misses"));
     feedback::apply_in(
         world.core(),
         "withdraw".into(),
@@ -912,6 +914,7 @@ fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
         .find(|e| e.key.starts_with("cleanup:2:"))
         .unwrap();
     assert!(feedback::issue(&db, 2).unwrap().unwrap().summary.task.is_none());
+    assert!(entry.decision_card.as_ref().unwrap().options[1].diagram.is_some());
     let manual = Answer::Text {
         text: entry.options[0].clone(),
     };
