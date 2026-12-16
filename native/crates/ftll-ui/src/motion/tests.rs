@@ -605,6 +605,23 @@ fn the_beats_spring_without_snapping() {
             );
             assert!(run.rt.find("step-Done").is_some());
         }
+        if name == "motion-accounts" {
+            // Adding a provider leaves the existing account mounted. Ready
+            // reveals the second account only after the list reply.
+            let track = |key: &str| run.rec.tracks.iter().find(|t| t.path.ends_with(key)).expect(key);
+            let saved = track("/ob-saved-work");
+            assert!(saved.frames.len() > 90);
+            assert!(saved.frames.windows(2).all(|w| w[1].0 == w[0].0 + 1));
+            let other = track("/done-account-claude");
+            assert!(
+                other
+                    .frames
+                    .iter()
+                    .any(|(_, sample)| sample.op > 0. && sample.op < 1.)
+            );
+            assert!(run.rt.find("done-account-work").is_some());
+            assert!(run.rt.find("done-account-claude").is_some());
+        }
         if name == "motion-pairing-retry" {
             let mut grids = vec![0; run.rec.frames];
             for track in &run.rec.tracks {
@@ -731,6 +748,14 @@ fn the_beats_spring_without_snapping() {
                     "topology-link/",
                     "connect-",
                     "nearby-ask-",
+                ],
+                "motion-accounts" => &[
+                    "step-scroll-",
+                    "ob-provider-",
+                    "ob-saved-",
+                    "done-account-",
+                    "done-facts/",
+                    "onboarding-foot/",
                 ],
                 "motion-tour" => &["step-scroll-", "tour-", "topology-"],
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
@@ -2261,6 +2286,25 @@ fn an_answered_act_is_a_beat_and_an_unasked_reply_is_not() {
         !super::ui_beat(&s, &replied("elsewhere")),
         "a reply nobody waits on"
     );
+}
+
+#[test]
+fn only_the_visible_setup_list_moves_when_its_answer_arrives() {
+    let mut s = State::default();
+    crate::onboarding::scenes::done_one(&mut s);
+    s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+    let answer = |s: &State| Update::Replied {
+        request: s.settings.accounts.loading.clone().unwrap(),
+        reply: ftll_protocol::Reply::Account(ftll_protocol::credential::Reply::Accounts { accounts: vec![] }),
+    };
+    s.list_accounts();
+    let stale = answer(&s);
+    s.list_accounts();
+    let current = answer(&s);
+    assert!(!super::ui_beat(&s, &stale));
+    assert!(super::ui_beat(&s, &current));
+    s.onboarding_continue();
+    assert!(!super::ui_beat(&s, &current), "the tour covers Ready");
 }
 
 /// An approval holding the run: once the card has landed the agent isn't working, so the

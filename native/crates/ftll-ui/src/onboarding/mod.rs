@@ -299,6 +299,28 @@ pub fn machine(s: &State) -> String {
 }
 
 impl State {
+    /// The tour and the pairing receipt cover the local account summary.
+    pub(crate) fn shows_setup_answer(&self, request: &RequestId) -> bool {
+        use crate::settings::first_model::FirstModel;
+        let ob = &self.onboarding;
+        if !ob.open
+            || ob.tour.is_some()
+            || ob.paired
+            || self.login_page_open()
+            || !matches!(ob.step, Step::Accounts | Step::Done)
+        {
+            return false;
+        }
+        let settings = &self.settings;
+        settings.accounts.loading.as_ref() == Some(request)
+            || settings.providers.loading.as_ref() == Some(request)
+            || (ob.connect()
+                && matches!(
+                    &settings.first_model,
+                    FirstModel::Setting { request: pending, .. } if pending == request
+                ))
+    }
+
     fn ob_ask(&mut self, command: Command) -> Ask {
         let id = self.send(command);
         if id.is_none() {

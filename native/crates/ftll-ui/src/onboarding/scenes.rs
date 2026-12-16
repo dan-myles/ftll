@@ -591,6 +591,14 @@ pub fn first_run(s: &mut State) {
         (3.7, Step::Act(State::onboarding_continue)),
         (4.4, Step::Act(crate::machines::scenes::found)),
         (
+            4.8,
+            Step::Act(|s| {
+                let mut known = s.machines.connect.as_ref().unwrap().nearby[1].clone();
+                known.discovery_time = Some(std::time::Duration::from_millis(18));
+                s.nearby_seen(Seen::Found(known));
+            }),
+        ),
+        (
             5.1,
             Step::Act(|s| {
                 if let Some(first) = s.machines.connect.as_ref().and_then(|c| c.nearby.first()) {
@@ -738,8 +746,12 @@ pub fn accounts_more(s: &mut State) {
 }
 
 pub fn accounts_chatgpt(s: &mut State) {
-    use crate::settings::providers::{Flow, Step as Phase};
     accounts(s);
+    browser_wait(s);
+}
+
+fn browser_wait(s: &mut State) {
+    use crate::settings::providers::{Flow, Step as Phase};
     s.settings.providers.sign_in = Some(Flow {
         provider: "openai".into(),
         name: "OpenAI".into(),
@@ -785,4 +797,45 @@ pub fn done_both(s: &mut State) {
         subscription("claude", "anthropic", "Personal"),
         subscription("work", "openai", "Work"),
     ]);
+}
+
+/// A browser sign-in returns to the saved list. A second subscription
+/// arrives as setup finishes. No login service runs in this scene.
+pub fn subscriptions(s: &mut State) {
+    use crate::motion::{Feed, Step as Beat};
+    accounts(s);
+    s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+    s.motion.play(Feed::new(vec![
+        (0.4, Beat::Act(browser_wait)),
+        (
+            1.1,
+            Beat::Act(|s| {
+                s.settings.providers.sign_in = None;
+                s.settings.accounts.list = Some(vec![subscription("work", "openai", "Work")]);
+            }),
+        ),
+        (1.8, Beat::Act(|s| s.onboarding.more_accounts = true)),
+        (2.5, Beat::Act(|s| s.onboarding.more_accounts = false)),
+        (
+            3.2,
+            Beat::Act(|s| {
+                s.onboarding.step = Step::Done;
+                s.list_accounts();
+            }),
+        ),
+        (
+            3.9,
+            Beat::Answer(|s| {
+                Some(ftll_client::Update::Replied {
+                    request: s.settings.accounts.loading.clone()?,
+                    reply: ftll_protocol::Reply::Account(ftll_protocol::credential::Reply::Accounts {
+                        accounts: vec![
+                            subscription("claude", "anthropic", "Personal"),
+                            subscription("work", "openai", "Work"),
+                        ],
+                    }),
+                })
+            }),
+        ),
+    ]));
 }

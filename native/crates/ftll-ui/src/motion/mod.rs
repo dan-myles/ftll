@@ -252,6 +252,7 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         return true;
     }
     if s.shows_account_listing(request)
+        || s.shows_setup_answer(request)
         || s.artifact_beat(request, reply.is_some())
         || s.shows_root_listing(request)
         || s.composer.popover.expects_results(request)

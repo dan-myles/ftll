@@ -166,6 +166,7 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
         "running"
     } else {
         match ob.step {
+            Step::Accounts => accounts::form(s),
             Step::Project if !ob.another_repo && super::chosen_project(s).is_some() => "chosen",
             Step::Import if ob.imported.is_some() => "imported",
             Step::Machines if ob.joined_machine().is_some() => "joined",
@@ -694,11 +695,14 @@ fn pair(s: &State, th: &Theme) -> El {
                             .min_w(0.),
                     )
                     .children(show_key.then(|| {
-                        text::line(th, key, brand::CODE)
-                            .key(format!("nearby-key-{id}"))
-                            .color(th.ink2)
+                        motion::words(
+                            th,
+                            text::line(th, key, brand::CODE)
+                                .key(format!("nearby-key-{id}"))
+                                .color(th.ink2),
+                        )
                     }))
-                    .children(time)
+                    .children(time.map(|line| motion::words(th, line)))
                     .hit(),
                 th.hover,
             )
@@ -770,11 +774,17 @@ fn stepped(s: &State, th: &Theme, step: Step) -> El {
     } else {
         format!("step-{step:?}")
     };
+    let heading = if step == Step::Accounts {
+        let key = format!("accounts-title.{title}");
+        motion::words(th, header(th, title, lead).key(key))
+    } else {
+        header(th, title, lead)
+    };
     col()
         .key(key)
         .w_full()
         .gap(space::X6)
-        .child(header(th, title, lead))
+        .child(heading)
         .child(content)
         .children(error(s, th))
         .child(foot(s, th, primary))
@@ -1324,7 +1334,7 @@ fn connect(s: &State, th: &Theme) -> Page {
     let endpoint = accounts::first_endpoint(s).is_some();
     let first_model = crate::settings::first_model::line(s)
         .filter(|_| !endpoint && !list.is_empty())
-        .map(|line| crate::settings::accounts_view::first_model_line(th, line));
+        .map(|line| motion::unfold_late(crate::settings::accounts_view::first_model_line(th, line)));
     let content = col().w_full().gap(space::X6).children(first_model).child(body);
     let primary = if choosing && list.is_empty() {
         if accounts::free_models(s) {
@@ -1411,7 +1421,8 @@ fn ready_page(s: &State, th: &Theme) -> El {
         localized!(th, "FTLL is ready.", "FTLL está listo.")
     };
     let (lead, summary) = if ob.paired {
-        let lead = if matches!(s.store.connection, ftll_client::Connection::Connected { .. }) {
+        let connected = matches!(s.store.connection, ftll_client::Connection::Connected { .. });
+        let lead = if connected {
             let name = machine(s);
             localized!(
                 th,
@@ -1425,7 +1436,10 @@ fn ready_page(s: &State, th: &Theme) -> El {
                 "Este Mac está emparejado. Esperando a que tu constructo vuelva a conectarse."
             )
         };
-        (lead, None)
+        (
+            paper::lead(th, lead).key(format!("paired-lead.{connected}")),
+            None,
+        )
     } else {
         let (lead, rows) = accounts::ready(s, th);
         (lead, Some(rows))
@@ -1444,15 +1458,20 @@ fn ready_page(s: &State, th: &Theme) -> El {
         .key("step-Done")
         .w_full()
         .gap(size::ROW)
-        .child(if ob.paired {
+        .child(
             col()
                 .w_full()
                 .gap(14.)
-                .child(paper::greeting(th, title).key("step-title"))
-                .child(paper::lead(th, lead))
-        } else {
-            header(th, title, lead)
-        })
+                .child(
+                    if ob.paired {
+                        paper::greeting(th, title)
+                    } else {
+                        paper::heading(th, title)
+                    }
+                    .key("step-title"),
+                )
+                .child(motion::words(th, lead)),
+        )
         .children(summary)
         .children(error(s, th))
         .child(
