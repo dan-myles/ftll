@@ -926,6 +926,52 @@ pub fn account_usage(s: &mut State) {
     show_limits(s, "acc_work", "acc_chatgpt");
 }
 
+/// The subscription view keeps the same account identities as the full list.
+pub fn subscriptions(s: &mut State) {
+    account_manager(s);
+    s.settings.accounts.subscriptions = true;
+}
+
+pub fn accounts_empty(s: &mut State) {
+    crate::connection::scene_client(s);
+    s.open_settings_page(Page::Accounts);
+    s.settings.providers.catalog = Some(catalog());
+    s.settings.accounts.list = Some(Vec::new());
+}
+
+pub fn accounts_failed(s: &mut State) {
+    accounts_empty(s);
+    s.settings.accounts.list = None;
+    s.settings.accounts.error = Some("Timed out.".into());
+}
+
+pub fn account_manager(s: &mut State) {
+    crate::connection::scene_client(s);
+    s.open_settings_page(Page::Accounts);
+    s.settings.providers.catalog = Some(catalog());
+    let mut list = Vec::new();
+    for (provider, label, id) in [
+        ("anthropic", "Work", "claude"),
+        ("openai", "Work", "work"),
+        ("openai", "Personal", "personal"),
+        ("google-antigravity", "Studio", "studio"),
+        ("opencode", "Work", "console"),
+    ] {
+        let mut login = account(id, provider, label, Kind::Oauth);
+        if id == "studio" {
+            login.state = credential::State::NeedsSignIn {
+                reason: "Sign-in expired".into(),
+            };
+        }
+        login.active = id != "personal";
+        login.machines.truncate(1);
+        login.machines[0].active = login.active;
+        list.push(login);
+    }
+    s.settings.accounts.list = Some(list);
+    show_limits(s, "personal", "work");
+}
+
 pub fn onboarding_usage(s: &mut State) {
     crate::onboarding::scenes::accounts_choose(s);
     show_limits(s, "personal", "work");

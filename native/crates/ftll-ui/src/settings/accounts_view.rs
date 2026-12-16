@@ -1,9 +1,10 @@
-//! The Accounts page and its sheets (`docs/BYOK.md` §4.4). A card per provider, a row per
+//! The Accounts page and its sheets (`docs/BYOK.md` §4.4). A row per
 //! account: its name, what kind it is, the active marker, how each machine's copy stands, and
 //! what the user can do with it. The add sheet's body is also onboarding's "Connect an account"
 //! step ([`add_body`] with `inline`).
 
 use crate::i18n::Translate;
+use ftll_design::theme::{brand, provider};
 use ftll_protocol::credential::{Account, Applied, Kind, Scope, State as Standing, Where};
 use ftll_protocol::provider::Provider;
 use rune::{El, TextEdit, col, el, row, text_input};
@@ -18,81 +19,211 @@ const LISTED: usize = 6;
 
 // The page
 
+fn notice(th: &Theme, lamp: parts::Lamp, title: &str, detail: &str, action: El) -> El {
+    row()
+        .role("status")
+        .w_full()
+        .gap(14.)
+        .py(18.)
+        .center_y()
+        .border_sides([1., 0., 1., 0.], th.line)
+        .child(parts::lamp(th, lamp, 7.))
+        .child(
+            col()
+                .min_w(0.)
+                .grow(1.)
+                .gap(3.)
+                .child(text::para(th, title, brand::geist(15., 510., 23.)).color(th.ink))
+                .child(
+                    text::para(th, detail, brand::geist(14., 400., 21.))
+                        .color(th.ink2)
+                        .wrap_anywhere(),
+                ),
+        )
+        .child(action)
+}
+
 pub fn page(s: &State, th: &Theme) -> Vec<El> {
     let a = &s.settings.accounts;
+    let subscriptions = a.subscriptions;
+    let home = crate::connection::commander(s);
+    let title: String = if subscriptions {
+        localized!(th, "Subscriptions", "Suscripciones")
+    } else {
+        th.tr("Accounts").into()
+    };
+    let populated = a.list.as_ref().is_some_and(|list| !list.is_empty());
+    let detail = if subscriptions {
+        localized!(
+            th,
+            "Add as many accounts as you like. Your construct stores them on {home}.",
+            "Añade las cuentas que quieras. Tu constructo las guarda en {home}."
+        )
+    } else if populated {
+        localized!(
+            th,
+            "{home} shares these accounts across your fleet.",
+            "{home} comparte estas cuentas con tu flota."
+        )
+    } else {
+        localized!(
+            th,
+            "Subscriptions, keys and endpoints.",
+            "Suscripciones, claves y endpoints."
+        )
+    };
+    let add = || {
+        theme::button(th, "account-add", th.tr("Add account"), Tone::Primary)
+            .on_press(|s: &mut State| s.add_account(Path::SignIn, None))
+    };
+    let import = || {
+        theme::button(th, "account-import", th.tr("Import from a machine"), Tone::Quiet)
+            .on_press(|s: &mut State| s.add_account(Path::Import, None))
+    };
+    let switch = || {
+        theme::button(
+            th,
+            "account-subscriptions",
+            &if subscriptions {
+                localized!(th, "All accounts", "Todas las cuentas")
+            } else {
+                localized!(th, "Subscriptions", "Suscripciones")
+            },
+            Tone::Quiet,
+        )
+        .on_press(|s: &mut State| s.settings.accounts.subscriptions = !s.settings.accounts.subscriptions)
+    };
+    let header = row()
+        .key("accounts-actions")
+        .w_full()
+        .gap(12.)
+        .center_y()
+        .flex_wrap()
+        .child(
+            col()
+                .grow(1.)
+                .min_w(200.)
+                .gap(6.)
+                .child(text::line(th, title, brand::PAGE_TITLE).color(th.ink))
+                .child(text::para(th, detail, brand::geist(15., 400., 23.)).color(th.ink2)),
+        )
+        .children(populated.then(add));
+    let mut out = vec![header];
     let Some(list) = &a.list else {
         if a.loading.is_some() {
-            return vec![
+            out.push(
                 text::line(th, th.tr("Loading accounts…"), text::UI)
                     .color(th.ink2)
                     .key("accounts-loading"),
-            ];
-        }
-        return vec![
-            crate::widgets::retry(
+            );
+        } else {
+            let message = localized!(
                 th,
-                "accounts-retry",
-                th.tr("Couldn’t load accounts"),
-                a.error
-                    .as_deref()
-                    .unwrap_or(th.tr("The construct hasn't answered")),
-                State::list_accounts,
-            )
-            .key("accounts-failed"),
-        ];
+                "Check the connection to {home}.",
+                "Comprueba la conexión a {home}."
+            );
+            out.push(
+                notice(
+                    th,
+                    parts::Lamp::Signal,
+                    &localized!(
+                        th,
+                        "Couldn’t reach the account store",
+                        "No se pudo acceder a las cuentas"
+                    ),
+                    &message,
+                    theme::button(th, "accounts-retry", th.tr("Retry"), Tone::Secondary)
+                        .on_press(State::list_accounts),
+                )
+                .key("accounts-failed")
+                .help(a.error.clone().unwrap_or(message)),
+            );
+        }
+        return out;
     };
-    let mut out = Vec::new();
     if let Some(error) = &a.error {
         out.push(super::view::failure(th, "accounts-error", error));
     }
-    let empty = list.is_empty();
-    if empty {
-        out.push(
-            text::line(th, th.tr("No accounts yet"), text::READ_STRONG)
-                .color(th.ink)
-                .key("accounts-empty"),
-        );
-    }
-    out.push(
-        row()
-            .key("accounts-actions")
-            .gap(space::X2)
-            .center_y()
-            .child(
-                theme::button(
-                    th,
-                    "account-add",
-                    th.tr("Add account"),
-                    if empty { Tone::Primary } else { Tone::Secondary },
-                )
-                .on_press(|s: &mut State| s.add_account(Path::SignIn, None)),
+    let rows: Vec<_> = list
+        .iter()
+        .filter(|a| !subscriptions || a.kind == Kind::Oauth)
+        .map(|a| account_row(s, th, a))
+        .collect();
+    if rows.is_empty() {
+        let title: String = if subscriptions {
+            localized!(
+                th,
+                "No subscriptions connected",
+                "No hay suscripciones conectadas"
             )
-            .child(
-                theme::button(th, "account-import", th.tr("Import from a machine"), Tone::Quiet)
-                    .on_press(|s: &mut State| s.add_account(Path::Import, None)),
-            ),
-    );
-    if empty {
-        return out;
-    }
-    let mut providers: Vec<(String, String)> = Vec::new();
-    for account in list {
-        if !providers.iter().any(|(id, _)| *id == account.integration) {
-            providers.push((
-                account.integration.clone(),
-                acc::provider_name(s, &account.integration),
+        } else {
+            localized!(th, "No accounts connected", "No hay cuentas conectadas")
+        };
+        out.push(
+            notice(
+                th,
+                parts::Lamp::Offline,
+                &title,
+                &localized!(
+                    th,
+                    "Add a subscription or use free models through OpenCode.",
+                    "Añade una suscripción o usa modelos gratuitos de OpenCode."
+                ),
+                if populated { switch() } else { add() },
+            )
+            .key("accounts-empty"),
+        );
+    } else {
+        out.push(
+            col()
+                .key(if subscriptions {
+                    "subscriptions-list"
+                } else {
+                    "accounts-list"
+                })
+                .w_full()
+                .children(rows),
+        );
+        if subscriptions {
+            let heading = localized!(th, "Choosing an account", "Elegir una cuenta");
+            let detail = localized!(
+                th,
+                "If you reach a usage limit, switch accounts or wait for the limit to reset.",
+                "Si alcanzas un límite de uso, cambia de cuenta o espera a que se restablezca."
+            );
+            out.push(
+                col()
+                    .w_full()
+                    .border_sides(glass::TOP, th.line)
+                    .pt(23.)
+                    .gap(9.)
+                    .child(text::para(th, heading, brand::geist(16., 520., 24.)).color(th.ink))
+                    .child(
+                        text::para(th, detail, brand::geist(14., 400., 22.))
+                            .max_w(680.)
+                            .color(th.ink2),
+                    )
+                    .child(row().child(switch())),
+            );
+        } else {
+            out.push(notice(
+                th,
+                parts::Lamp::Live,
+                &localized!(th, "Account selection", "Selección de cuenta"),
+                &localized!(
+                    th,
+                    "You choose when to switch accounts, including when you reach a limit.",
+                    "Tú eliges cuándo cambiar de cuenta, incluso cuando llegas a un límite."
+                ),
+                switch(),
             ));
         }
     }
-    providers.sort_by_key(|(_, name)| name.to_lowercase());
-    for (id, name) in providers {
-        let rows = list
-            .iter()
-            .filter(|a| a.integration == id)
-            .map(|a| account_row(s, th, a))
-            .collect();
-        out.push(super::view::card(th, &name, rows).key(format!("accounts-{id}")));
+    let mut footer = row().w_full().flex_wrap().child(import());
+    if !populated && subscriptions {
+        footer = footer.child(switch());
     }
+    out.push(footer);
     // Dogfood follow-ups (F3): the first account made the default model its own.
     out.extend(super::first_model::line(s).map(|line| first_model_line(th, line)));
     out
@@ -140,47 +271,18 @@ fn standing(th: &Theme, account: &Account) -> (Option<Status>, Option<String>) {
 fn account_row(s: &State, th: &Theme, a: &Account) -> El {
     let id = a.id.clone();
     let (mark, said) = standing(th, a);
-    let mut meta = vec![th.tr(acc::kind_words(a.kind)).to_owned()];
-    if let Some(endpoint) = &a.endpoint {
-        meta.push(endpoint.base_url.clone());
-    }
-    if let (Some(now), Some(used)) = (s.sidebar.clock.or(s.settings.clock), a.last_used_at) {
-        meta.push(localized!(
-            th,
-            "used {} ago",
-            "se usó hace {}",
-            crate::machines::ago(th.language, now, used)
-        ));
-    }
     let title = row()
         .gap(space::X2)
         .center_y()
-        .child(text::line(th, &a.label, text::UI_STRONG).color(th.ink))
+        .flex_wrap()
+        .child(
+            text::para(th, acc::login_label(s, a), brand::geist(16., 500., 22.))
+                .color(th.ink)
+                .wrap_anywhere()
+                .shrink(),
+        )
         .children(a.active.then(|| {
             parts::chip(th, th.tr("Active"), false, Look::Rest).key(format!("account-active-{}", a.id))
-        }));
-    let machines = row()
-        .key(format!("account-machines-{}", a.id))
-        .flex_wrap()
-        .gap(space::X3)
-        .children(a.machines.iter().map(|m| {
-            let status = match &m.applied {
-                Applied::Applied => Status::Done,
-                Applied::Pending if crate::machines::is_offline(s, &m.machine) => Status::Offline,
-                Applied::Pending => Status::Running,
-                Applied::Failed { .. } => Status::Failed,
-            };
-            let mut name = crate::machines::name_of(s, &m.machine);
-            if m.active && !a.active {
-                name.push_str(th.tr(", active here"));
-            }
-            row()
-                .key(format!("account-on-{}-{}", a.id, m.machine))
-                .label(format!("{name}: {}", applied_words(th, &m.applied)))
-                .gap(space::X1)
-                .center_y()
-                .child(parts::mark(th, status))
-                .child(text::line(th, name, text::UI).color(th.ink2))
         }));
     let failures = a.machines.iter().filter_map(|m| match &m.applied {
         Applied::Failed { reason } => Some(
@@ -200,7 +302,7 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
         ),
         _ => None,
     });
-    let again = matches!(a.state, Standing::NeedsSignIn { .. }).then(|| {
+    let again = (a.kind == Kind::Oauth && matches!(a.state, Standing::NeedsSignIn { .. })).then(|| {
         let id = id.clone();
         theme::button(
             th,
@@ -234,30 +336,16 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
             )
             .on_press(move |s: &mut State| s.manage_account(&id)),
         );
-    // The name line carries the actions; what is said of it runs the card's width below.
-    let head = row()
-        .w_full()
-        .min_h(size::CONTROL)
-        .gap(space::X3)
-        .center_y()
-        .child(
-            el().w(size::MARK)
-                .center()
-                .children(mark.map(|m| parts::mark(th, m))),
-        )
-        .child(title.grow(1.0).shrink().min_w(0.0))
-        .child(actions);
     let usage = acc::usage_line(s, a);
-    let details = col()
-        .w_full()
-        .pl(size::MARK + space::X3)
-        .gap(space::X1)
-        .child(
-            text::clipped(th, meta.join(" · "), text::UI)
-                .key(format!("account-meta-{}", a.id))
-                .color(th.ink3)
-                .w_full(),
-        )
+    let limited = matches!(
+        acc::current_meter(s, a).map(|m| m.reading),
+        Some(ftll_protocol::credential::Reading::Allowance { limited: true, .. })
+    );
+    let status = col()
+        .min_w(0.)
+        .grow(1.)
+        .gap(3.)
+        .child(title)
         // Keep the reporting key for automation. An unchanged reading
         // stays put when the next background request finishes.
         .child(motion::words(
@@ -266,31 +354,91 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
                 .w_full()
                 .key(format!("reading-{}", rune::memo::digest(&usage).0))
                 .child(motion::cut(
-                    text::para(th, usage, text::UI)
+                    text::para(th, usage, brand::geist(13., 400., 18.))
                         .key(if s.settings.accounts.usage_request.is_some() {
                             format!("account-usage-pending-{}", a.id)
                         } else {
                             format!("account-usage-{}", a.id)
                         })
-                        .color(th.ink2)
+                        .color(if limited {
+                            brand::palette(th).signal
+                        } else {
+                            th.ink2
+                        })
                         .wrap_anywhere(),
                 )),
         ))
         .children(said.map(|w| {
-            text::para(th, w, text::UI)
-                .key(format!("account-state-{}", a.id))
-                .color(th.ink2)
+            row()
+                .gap(6.)
+                .center_y()
+                .children(mark.map(|m| parts::mark(th, m)))
+                .child(
+                    text::para(th, w, brand::geist(13., 400., 18.))
+                        .key(format!("account-state-{}", a.id))
+                        .color(th.ink2)
+                        .shrink(),
+                )
         }))
-        .children((!a.machines.is_empty()).then_some(machines))
         .children(failures);
-    col()
+    row()
         .key(format!("account-{}", a.id))
         .w_full()
-        .px(space::X5)
-        .py(space::X3)
-        .gap(space::X1)
-        .child(head)
-        .child(details)
+        .py(15.)
+        .gap(12.)
+        .center_y()
+        .border_sides(glass::TOP, th.line)
+        .children(provider::mark(th, &a.integration, 28.))
+        .child(status)
+        .child(actions.flex_wrap().shrink())
+}
+
+fn machine_details(s: &State, th: &Theme, a: &Account) -> El {
+    let mut meta = vec![th.tr(acc::kind_words(a.kind)).to_owned()];
+    if let Some(endpoint) = &a.endpoint {
+        meta.push(endpoint.base_url.clone());
+    }
+    if let (Some(now), Some(used)) = (s.sidebar.clock.or(s.settings.clock), a.last_used_at) {
+        meta.push(localized!(
+            th,
+            "used {} ago",
+            "se usó hace {}",
+            crate::machines::ago(th.language, now, used)
+        ));
+    }
+    let machines = row()
+        .key(format!("account-machines-{}", a.id))
+        .flex_wrap()
+        .gap(space::X3)
+        .children(a.machines.iter().map(|m| {
+            let status = match &m.applied {
+                Applied::Applied => Status::Done,
+                Applied::Pending if crate::machines::is_offline(s, &m.machine) => Status::Offline,
+                Applied::Pending => Status::Running,
+                Applied::Failed { .. } => Status::Failed,
+            };
+            let mut name = crate::machines::name_of(s, &m.machine);
+            if m.active && !a.active {
+                name.push_str(th.tr(", active here"));
+            }
+            row()
+                .key(format!("account-on-{}-{}", a.id, m.machine))
+                .label(format!("{name}: {}", applied_words(th, &m.applied)))
+                .gap(space::X1)
+                .center_y()
+                .child(parts::mark(th, status))
+                .child(text::line(th, name, text::UI).color(th.ink2))
+        }));
+    col()
+        .w_full()
+        .gap(6.)
+        .child(
+            text::para(th, meta.join(" · "), text::UI)
+                .key(format!("account-meta-{}", a.id))
+                .color(th.ink2)
+                .wrap_anywhere(),
+        )
+        .children((!a.machines.is_empty()).then_some(machines))
 }
 
 fn applied_words(th: &Theme, applied: &Applied) -> String {
@@ -1156,6 +1304,7 @@ fn manage(s: &State, th: &Theme, account: &Account, removing: bool) -> El {
                     .color(th.ink3),
                 ),
         )
+        .child(machine_details(s, th, account))
         .child(section(th.tr("Name"), name))
         .child(section(th.tr("Goes to"), goes))
         .child(section(th.tr("Active"), active))
