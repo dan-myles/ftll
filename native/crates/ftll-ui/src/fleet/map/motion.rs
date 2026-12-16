@@ -79,6 +79,33 @@ impl Ring {
     }
 }
 
+/// Fraction of the inspector's width reserved on the stage. The camera can
+/// still pan and zoom independently, even while the inspector opens.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Fit {
+    pub fraction: f32,
+    from: f32,
+    to: f32,
+    start: f64,
+}
+
+impl Fit {
+    pub fn step(&mut self, open: bool, now: f64, instant: bool) -> bool {
+        let to = if open { 1.0 } else { 0.0 };
+        if to != self.to {
+            self.from = self.fraction;
+            self.to = to;
+            self.start = now;
+        }
+        if self.fraction == to {
+            return false;
+        }
+        let x = GLIDE.sample(self.from, 0.0, to, (now - self.start) as f32).0;
+        self.fraction = if instant || (x - to).abs() < 0.0001 { to } else { x };
+        true
+    }
+}
+
 /// One direction of one traffic kind. A sample changes speed from the current
 /// position along the link, so a burst or a zoom never reverses the dots.
 /// A quiet lane takes six pulse lengths to cross. The busiest takes two.

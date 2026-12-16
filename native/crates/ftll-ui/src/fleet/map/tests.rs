@@ -110,18 +110,49 @@ fn the_map_opens_on_the_fleet_follows_its_traffic_and_opens_what_is_pressed() {
     assert!(tip.contains("38 ms"), "{tip}");
 
     // Pressing a node opens its tile in the side card; Close puts it away.
+    let pi = rt.find("map-node-m-pi").unwrap().0;
     press(&mut rt, "map-node-m-studio");
+    for _ in 0..45 {
+        rt.frame(1.0 / 60.0);
+    }
     assert_eq!(rt.state.fleet.map.selected, Some(Node::Machine("studio".into())));
     assert!(
         rt.find("machine-studio").is_some(),
         "studio's tile, in the side card"
     );
     press(&mut rt, "map-side-close");
+    for _ in 0..45 {
+        rt.frame(1.0 / 60.0);
+    }
     assert!(rt.find("map-side").is_none());
+    assert!((rt.find("map-node-m-pi").unwrap().0 - pi).abs() < 0.5);
 
     // A link's readout opens its lanes.
     press(&mut rt, "map-link-m-studio");
+    for _ in 0..45 {
+        rt.frame(1.0 / 60.0);
+        let elements = rt.elements();
+        let rect = |key: &str| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let pi = rect("map-node-m-pi");
+        assert!(pi[0] + pi[2] <= rect("map-side")[0], "pi stays clear of the card");
+    }
     assert!(rt.find("map-link-card-m-studio").is_some());
+    let elements = rt.elements();
+    let route = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("map-link-route"))
+        .unwrap();
+    assert!(
+        route.rect[3] > crate::theme::text::CAPTION.line_height,
+        "the round trip wraps"
+    );
+    assert!(!elements.iter().any(|e| e.text.as_deref() == Some("0 B/s")));
 
     // A filter hides a kind from the dots and the readouts.
     press(&mut rt, "map-filter-Devices");

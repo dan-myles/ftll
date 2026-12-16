@@ -21,6 +21,11 @@ const GHOST_CARD: [f32; 2] = [248.0, 70.0];
 const COMMANDER_CARD: [f32; 2] = [236.0, 92.0];
 /// The side card's width.
 const SIDE: f32 = 340.0;
+
+/// Width left for the ring, including during an interrupted open or close.
+pub(super) fn stage_width(w: f32, fraction: f32) -> f32 {
+    (w - fraction * (SIDE + 2.0 * space::X4)).max(1.0)
+}
 /// How far the dither field reaches past the stage, so panning reveals no edge.
 const FIELD_MARGIN: f32 = 80.0;
 /// The length of a dot's trail in points.
@@ -133,12 +138,17 @@ pub fn view(s: &State, th: &Theme) -> El {
     let rect = s.fleet.map.rect;
     let (w, h) = (rect[2].max(320.0), rect[3].max(320.0));
     let (pan, zoom) = s.fleet.map.view();
-    let nodes = placed(s, [w / 2.0, h / 2.0]);
+    // Keep the full height of the ring. On a narrow stage, scale the cards
+    // together only once two machines and the commander no longer fit across.
+    let room = stage_width(w, s.fleet.map.fit.fraction);
+    let across = 2.0 * CARD[0] + COMMANDER_CARD[0] + 4.0 * space::X5;
+    let scale = (room / across).min(1.0);
+    let nodes = placed(s, [room / (2.0 * scale), h / 2.0]);
     let flows = s.store.flows.as_ref();
     let reduced = s.motion.reduced();
     let place = |p: &Placed| {
         [
-            w / 2.0 + pan[0] + p.at[0] * zoom,
+            room / 2.0 + pan[0] + p.at[0] * zoom * scale,
             h / 2.0 + pan[1] + p.at[1] * zoom,
         ]
     };
@@ -213,9 +223,11 @@ pub fn view(s: &State, th: &Theme) -> El {
         }
     }
     // The camera may move a node beyond the stage. Keep its link, but never half a label.
-    let visible = nodes.iter().filter(|p| fits(place(p), card_size(p.kind), [w, h]));
+    let visible = nodes
+        .iter()
+        .filter(|p| fits(place(p), card_size(p.kind).map(|n| n * scale), [w, h]));
     let order: Vec<Node> = visible.clone().map(|p| p.node.clone()).collect();
-    let cards = visible.map(|p| card(s, th, p, place(p)));
+    let cards = visible.map(|p| card(s, th, p, place(p)).scale(scale));
     // The field drifts a quarter as far as the map pans: depth, without a seam.
     let drift = |v: f32| (v * 0.25).clamp(-FIELD_MARGIN, FIELD_MARGIN);
     let field = dither::slot(
@@ -248,15 +260,22 @@ pub fn view(s: &State, th: &Theme) -> El {
         .on_magnify(|s: &mut State, ev, _: &mut Tx| s.map_magnify(&ev))
         .on_key(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| keys(s, k, &order, tx))
         .child(field)
-        .child(canvas(lines).key("map-links").absolute(0.0, 0.0).size(w, h))
-        .children(
-            (!lanes.is_empty())
-                .then(|| theme::motion::appear(traffic(s, th, lanes).absolute(0.0, 0.0).size(w, h))),
+        // Exiting children paint last among their siblings. Keep the dots inside
+        // the links layer so their fade never crosses a card or its lettering.
+        .child(
+            canvas(lines)
+                .key("map-links")
+                .absolute(0.0, 0.0)
+                .size(w, h)
+                .children(
+                    (!lanes.is_empty())
+                        .then(|| theme::motion::appear(traffic(s, th, lanes).absolute(0.0, 0.0).size(w, h))),
+                ),
         )
         .children(chips)
         .children(cards)
         .child(bar(s, th, w, h))
-        .children(side.then(|| theme::motion::page(th, side_card(s, th, w, h))))
+        .children(side.then(|| theme::motion::appear(side_card(s, th, w, h))))
 }
 
 fn keys(s: &mut State, k: &KeyEvent, order: &[Node], tx: &mut Tx) -> bool {
@@ -722,7 +741,7 @@ fn side_card(s: &State, th: &Theme, w: f32, h: f32) -> El {
             th,
             col()
                 .key("map-side")
-                .absolute(w - SIDE - space::X4, space::X4)
+                .absolute(w - (SIDE + space::X4) * map.fit.fraction, space::X4)
                 .w(SIDE)
                 .max_h(h - 2.0 * space::X4)
                 .border(1.0, th.line)
@@ -811,10 +830,17 @@ fn link_card(s: &State, th: &Theme, node: &Node) -> El {
             )
             .color(th.ink),
         )
-        .child(text::caption(
-            th,
-            route_words(th, route, link.and_then(|l| l.rtt_ms)),
-        ));
+        .child(
+            text::para(
+                th,
+                route_words(th, route, link.and_then(|l| l.rtt_ms)),
+                text::CAPTION,
+            )
+            .trace_name(text::CAPTION_TRACE)
+            .key("map-link-route")
+            .w_full()
+            .color(th.ink3),
+        );
     let head = |a: &str, b: &str, c: &str| {
         row()
             .w_full()
@@ -825,6 +851,10 @@ fn link_card(s: &State, th: &Theme, node: &Node) -> El {
             .child(text::caption(th, c.to_owned()).w(80.0))
     };
     body = body.child(head(th.tr("Kind"), th.tr("Out"), th.tr("In")));
+    let figure = |bytes: Option<u64>| {
+        let words = bytes.filter(|b| *b > 0).map_or_else(|| "·".into(), rate_words);
+        text::figure(th, words).w(80.0)
+    };
     for kind in FlowKind::ALL {
         let r = link.and_then(|l| l.rate(kind));
         body = body.child(
@@ -837,8 +867,8 @@ fn link_card(s: &State, th: &Theme, node: &Node) -> El {
                 .border_sides(glass::BOTTOM, th.line)
                 .child(canvas(dot(Shape::new(), [4.0, 4.0], 3.0, kind_ink(th, kind))).size(8.0, 8.0))
                 .child(text::caption(th, th.tr(kind.label())).color(th.ink).grow(1.0))
-                .child(text::figure(th, r.map_or("·".into(), |r| rate_words(r.out_bytes))).w(80.0))
-                .child(text::figure(th, r.map_or("·".into(), |r| rate_words(r.in_bytes))).w(80.0)),
+                .child(figure(r.map(|r| r.out_bytes)))
+                .child(figure(r.map(|r| r.in_bytes))),
         );
     }
     body

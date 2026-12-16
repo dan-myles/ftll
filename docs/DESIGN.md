@@ -417,7 +417,9 @@ between nodes and Return opens a card. Drag to pan, pinch or use the wheel to zo
 to fit. The filters follow the transport channels. Turns includes control messages and loadout
 pushes. Files includes build artifacts and updates. Logs, Terminals, Devices and 3D each have their
 own lanes. Under Reduce Motion, figures and steady line weights carry the rates. The map stops
-following traffic when you leave it or hide the window.
+following traffic when you leave it or hide the window. Opening a card fits the ring beside
+it. Close gives the ring the full stage again. The route and round trip wrap in the link card.
+A dot marks each idle direction, including kinds absent from the latest sample.
 
 When a machine joins or leaves, the other nodes glide straight to their new places on
 `GLIDE`. Each curve, rate and card follows the same position. A second change starts from the
