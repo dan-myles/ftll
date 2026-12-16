@@ -348,10 +348,8 @@ fn the_pull_request_tab_links_watches_and_works_on_one() {
     assert!(rt.state.git.actions.work.is_none());
 }
 
-/// Without the GitHub CLI the menu says why in one line and offers no pull request; a push
-/// alone runs straight away, with no sheet.
 #[test]
-fn without_gh_the_menu_says_why_and_a_push_needs_no_sheet() {
+fn a_push_without_gh_waits_for_the_current_preview_and_sends_its_digest() {
     let (mut rt, sent) = runtime(|s| {
         actions_scenes::no_gh(s);
         // Committed already: only a push is left.
@@ -365,18 +363,74 @@ fn without_gh_the_menu_says_why_and_a_push_needs_no_sheet() {
     assert!(menu, "the menu is open");
     assert!(rt.find("git-action-create-pull-request").is_none());
     assert!(rt.find("git-work-on-pr").is_none());
+    press(&mut rt, "git-connect");
+    assert!(rt.find("git-verify").is_some());
+    press(&mut rt, "git-sheet-cancel");
+    press(&mut rt, "git-actions-more");
     press(&mut rt, "git-action-push");
-    let (_, push) = sent.last(|c| matches!(c, Command::GitAction { .. }));
+    let (old, _) = sent.last(|c| matches!(c, Command::GitPushPreview { .. }));
+    press(&mut rt, "git-sheet-cancel");
+    rt.update(|s, _| s.git_act(GitAction::Push));
+    let (new, _) = sent.last(|c| matches!(c, Command::GitPushPreview { .. }));
+    reply(
+        &mut rt,
+        &old,
+        Reply::GitPushPreview {
+            preview: actions_scenes::outgoing(),
+        },
+    );
+    assert!(rt.find("push-facts").is_none());
+    assert!(
+        !sent
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, c)| matches!(c, Command::GitAction { .. }))
+    );
+    reply(
+        &mut rt,
+        &new,
+        Reply::GitPushPreview {
+            preview: actions_scenes::outgoing(),
+        },
+    );
+    assert!(rt.find("push-commit-1").is_some());
+    press(&mut rt, "git-sheet-run");
+    let (id, push) = sent.last(|c| matches!(c, Command::GitAction { .. }));
     assert!(matches!(
-        push,
+        &push,
         Command::GitAction {
             action: GitAction::Push,
             commit: None,
             pr: None,
+            reviewed:Some(digest),
             ..
-        }
+        } if digest == &actions_scenes::outgoing().digest
     ));
-    assert!(rt.state.git.actions.sheet.is_none());
+    assert!(rt.state.git.actions.sheet.as_ref().unwrap().running);
+    rt.update(move |s, _| {
+        s.apply(Update::Failed {
+            request: id,
+            command: Some(push),
+            error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::Conflict, "Review the push again."),
+        })
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("git-sheet-run").is_none());
+    press(&mut rt, "push-reload");
+    let (fresh, _) = sent.last(|c| matches!(c, Command::GitPushPreview { .. }));
+    assert_ne!(fresh, new);
+    assert!(rt.find("push-facts").is_none());
+    assert_eq!(
+        sent.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, c)| matches!(c, Command::GitAction { .. }))
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -673,4 +727,40 @@ fn allow_submits_only_the_commit_displayed_for_the_open_decision() {
         })
         .collect();
     assert_eq!(answers, [(key, &ap::allow(&oid))]);
+}
+
+#[test]
+fn manual_commit_keeps_its_selection_and_ignores_an_older_draft() {
+    let (mut rt, sent) = runtime(actions_scenes::menu);
+    press(&mut rt, "git-action-commit");
+    let (msg, _) = sent.last(|c| matches!(c, Command::GitMessage { .. }));
+    let (read, _) = sent.last(|c| matches!(c, Command::GitDiff { .. }));
+    press(&mut rt, "git-manual");
+    press(&mut rt, "git-subject");
+    rt.paste("Keep my words");
+    reply(&mut rt, &msg, drafted("Earlier draft"));
+    assert!(!rt.state.git.actions.sheet.as_ref().unwrap().ready());
+    reply(
+        &mut rt,
+        &read,
+        Reply::Diff {
+            diff: Box::new(ftll_protocol::git::Diff {
+                kind: ftll_protocol::git::DiffKind::Uncommitted,
+                from: "HEAD".into(),
+                to: "Working tree".into(),
+                files: super::scenes::files(super::scenes::PATCH)
+                    .into_iter()
+                    .take(2)
+                    .collect(),
+                blob: None,
+            }),
+        },
+    );
+    press(&mut rt, "git-file-1");
+    press(&mut rt, "git-sheet-run");
+    let (_, action) = sent.last(|c| matches!(c, Command::GitAction { .. }));
+    assert!(
+        matches!(action,Command::GitAction{paths:Some(paths),commit:Some(message),..}
+        if message.subject=="Keep my words" && paths==["crates/ftll-commander/src/outbox.rs"])
+    );
 }

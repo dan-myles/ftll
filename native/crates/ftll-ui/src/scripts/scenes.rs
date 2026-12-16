@@ -256,7 +256,7 @@ pub fn running(s: &mut State) {
 }
 
 pub fn restore(s: &mut State) {
-    crate::scenes::streaming(s);
+    crate::git::actions_scenes::review_changes(s);
     let run = s
         .thread()
         .and_then(|v| v.runs.last())
@@ -268,6 +268,7 @@ pub fn restore(s: &mut State) {
         yours,
     };
     s.scripts.restore = Some(Restore {
+        excluded: ["notes/plan.md".to_string()].into_iter().collect(),
         thread: THREAD.into(),
         run: run.clone(),
         asking: None,
@@ -276,19 +277,8 @@ pub fn restore(s: &mut State) {
             now: "4b825dc".into(),
             files: vec![
                 file("notes/plan.md", FileChange::Modified, true),
-                file("crates/ftll-commander/src/outbox.rs", FileChange::Modified, false),
-                file(
-                    "crates/ftll-commander/src/captain.rs",
-                    FileChange::Modified,
-                    false,
-                ),
-                file(
-                    "crates/ftll-protocol/src/decision.rs",
-                    FileChange::Modified,
-                    false,
-                ),
-                file("docs/outbox.md", FileChange::Deleted, false),
-                file("docs/old-outbox.md", FileChange::Added, false),
+                file("git/panel.rs", FileChange::Modified, false),
+                file("git/panel_tests.rs", FileChange::Modified, false),
             ],
             more: 0,
             yours: 1,
@@ -322,4 +312,18 @@ pub fn review(s: &mut State) {
         field: TextEdit::new("Name the field"),
     });
     s.review_sync();
+}
+
+pub fn comments(s: &mut State) {
+    crate::git::actions_scenes::review_changes(s);
+    s.composer.set_draft("Tighten these before we ship.");
+    s.scripts.review.draft = Some(super::review::Draft {
+        thread: THREAD.into(),
+        path: "git/panel.rs".into(),
+        range: LineRange::line(0, LineRef::new(Side::New, 127)),
+        field: TextEdit::new("Can the anchor point into a folded line?"),
+    });
+    s.review_save();
+    s.open_review();
+    s.scripts.review.sheet.as_mut().unwrap().note = TextEdit::new("Please cover folded lines in the test.");
 }

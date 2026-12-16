@@ -729,7 +729,14 @@ fn edit_with_files_restores_the_files_then_rewinds() {
     let plan = repo::RestorePlan {
         run: "r1".into(),
         now: "4b825dc".into(),
-        files: Vec::new(),
+        files: ["src/lib.rs", "src/db.rs"]
+            .into_iter()
+            .map(|path| repo::RestoreFile {
+                path: path.into(),
+                change: ftll_protocol::git::FileChange::Modified,
+                yours: false,
+            })
+            .collect(),
         more: 0,
         yours: 0,
         later_turns: 0,
@@ -740,9 +747,16 @@ fn edit_with_files_restores_the_files_then_rewinds() {
         rt.state.composer.draft.text, "",
         "nothing rewinds before the files are back"
     );
-    rt.update(|s: &mut State, _| s.confirm_restore());
+    rt.click("restore-yes");
+    rt.frame(1. / 60.);
     let (restoring, command) = recorder.last();
-    assert!(matches!(command, Command::Repo(repo::Command::GitRestore { .. })));
+    let Command::Repo(repo::Command::GitRestore {
+        paths: Some(paths), ..
+    }) = command
+    else {
+        panic!("expected a restore with the selected files");
+    };
+    assert_eq!(paths, ["src/lib.rs", "src/db.rs"]);
     let restored = repo::Restored {
         files: 2,
         kept: "refs/ftll/restores/t-sqlite/1".into(),

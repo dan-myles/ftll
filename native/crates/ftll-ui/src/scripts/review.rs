@@ -58,6 +58,9 @@ pub struct Draft {
 
 #[derive(Debug, Default)]
 pub struct Review {
+    pub(super) sheet: Option<Comments>,
+    sending: HashMap<ftll_protocol::RequestId, (Comments, Vec<Comment>)>,
+    notes: HashMap<ThreadId, TextEdit>,
     pub comments: HashMap<ThreadId, Vec<Comment>>,
     pub draft: Option<Draft>,
     next: u64,
@@ -164,6 +167,7 @@ impl State {
     pub fn review_clear(&mut self) {
         if let Some(thread) = &self.selected {
             self.scripts.review.comments.remove(thread);
+            self.scripts.review.notes.remove(thread);
         }
         self.review_sync();
     }
@@ -240,6 +244,7 @@ impl State {
     /// The message carrying the thread's comments went: they are let go of.
     pub(crate) fn review_sent(&mut self, thread: &ThreadId) {
         if self.scripts.review.comments.remove(thread).is_some() {
+            self.scripts.review.notes.remove(thread);
             self.review_sync();
         }
     }
@@ -331,6 +336,10 @@ pub fn chip(s: &State, th: &Theme) -> Option<El> {
             th,
             row()
                 .key("review-chip")
+                .role("button")
+                .focusable(true)
+                .hit()
+                .on_press(State::open_review)
                 .label(localized!(th, "Review, {label}", "Revisión, {label}"))
                 .h(size::PILL)
                 .pl(space::X2)
@@ -355,5 +364,184 @@ pub fn chip(s: &State, th: &Theme) -> Option<El> {
             .child(parts::glyph(parts::Glyph::Close, th.ink3))
             .on_press(State::review_clear),
         ),
+    )
+}
+
+/// Sending just the review leaves the composer's draft and attachments alone.
+#[derive(Debug)]
+pub(super) struct Comments {
+    thread: ThreadId,
+    pub(super) note: TextEdit,
+    error: Option<String>,
+}
+
+impl State {
+    pub(crate) fn open_review(&mut self) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        if !self.scripts.review.of(&thread).is_empty() && self.scripts.review.sheet.is_none() {
+            let note = self.scripts.review.notes.remove(&thread).unwrap_or_default();
+            self.scripts.review.sheet = Some(Comments {
+                thread,
+                note,
+                error: None,
+            });
+        }
+    }
+
+    pub(super) fn close_review(&mut self) {
+        self.scripts.review.sheet = None;
+    }
+
+    pub(super) fn send_review(&mut self) {
+        use ftll_protocol::{
+            Command,
+            composer::{Delivery, MAX_PROMPT_CHARS},
+        };
+        let Some(dialog) = self.scripts.review.sheet.as_ref() else {
+            return;
+        };
+        if self.selected.as_ref() != Some(&dialog.thread) || self.scripts.review.of(&dialog.thread).is_empty()
+        {
+            return;
+        }
+        let thread = dialog.thread.clone();
+        let text = self.review_text(&thread, dialog.note.text.trim().to_owned());
+        if text.chars().count() > MAX_PROMPT_CHARS {
+            let error = localized!(
+                self,
+                "Shorten the review to {MAX_PROMPT_CHARS} characters.",
+                "Acorta la revisión a {MAX_PROMPT_CHARS} caracteres."
+            );
+            self.scripts.review.sheet.as_mut().unwrap().error = Some(error);
+            return;
+        }
+        let Some(request) = self.send(Command::MessageSend {
+            thread: thread.clone(),
+            text,
+            attachments: Vec::new(),
+            delivery: Delivery::Queue,
+        }) else {
+            self.scripts.review.sheet.as_mut().unwrap().error = self.notice.clone();
+            return;
+        };
+        // The link retries unanswered requests on reconnect. While the outcome is
+        // unknown, keep these comments out of subsequent composer messages.
+        let review = &mut self.scripts.review;
+        let dialog = review.sheet.take().unwrap();
+        let comments = review.comments.remove(&thread).unwrap_or_default();
+        review.sending.insert(request, (dialog, comments));
+        self.review_sync();
+    }
+
+    pub(crate) fn review_reply(
+        &mut self,
+        request: &ftll_protocol::RequestId,
+        reply: Option<&ftll_protocol::Reply>,
+    ) {
+        let review = &mut self.scripts.review;
+        let Some((dialog, mut comments)) = review.sending.remove(request) else {
+            return;
+        };
+        if reply.is_none() {
+            let waiting = review.comments.entry(dialog.thread.clone()).or_default();
+            comments.append(waiting);
+            *waiting = comments;
+            review.notes.insert(dialog.thread, dialog.note);
+            self.review_sync();
+        }
+    }
+}
+
+pub(super) fn comments(s: &State, th: &Theme) -> Option<El> {
+    use ftll_design::theme::brand;
+    let dialog = s.scripts.review.sheet.as_ref()?;
+    let title = localized!(th, "Review comments", "Comentarios de revisión");
+    let mut list = col()
+        .w_full()
+        .key("review-list")
+        .max_h(210.)
+        .scroll(rune::ScrollSpec { stick_bottom: false });
+    for comment in s.scripts.review.of(&dialog.thread) {
+        let path = &comment.path;
+        let line = comment.start;
+        list = list.child(
+            col()
+                .key(format!("review-note-{}", comment.id))
+                .w_full()
+                .py(12.)
+                .min_h(70.)
+                .gap(3.)
+                .border_sides(glass::TOP, th.line)
+                .child(
+                    text::clipped(
+                        th,
+                        localized!(th, "You · {path}:{line}", "Tú · {path}:{line}"),
+                        text::TURN_TITLE,
+                    )
+                    .color(th.ink),
+                )
+                .child(
+                    text::para(th, comment.text.clone(), text::TURN_DETAIL)
+                        .wrap_anywhere()
+                        .color(th.ink2),
+                ),
+        );
+    }
+    let note = localized!(th, "Comment", "Comentario");
+    let input = text_input(&dialog.note, th.text(text::ACTIVITY))
+        .key("review-note")
+        .label(note.clone())
+        .w_full()
+        .min_h(100.)
+        .max_h(140.)
+        .px(14.)
+        .py(11.)
+        .color(th.ink)
+        .on_edit(|s: &mut State| match &mut s.scripts.review.sheet {
+            Some(sheet) => &mut sheet.note,
+            None => &mut s.git.scratch,
+        })
+        .on_submit(|s: &mut State, _| s.send_review());
+    Some(
+        col()
+            .key("review-sheet")
+            .w(520.)
+            .padding(4.)
+            .gap(21.)
+            .child(text::para(th, title, text::IMAGE_TITLE).color(th.ink))
+            .child(list)
+            .child(
+                col()
+                    .w_full()
+                    .gap(8.)
+                    .child(text::line(th, note, brand::geist(14., 500., 21.)).color(th.ink))
+                    .child(glass::well(th, row().w_full(), brand::RADIUS_FIELD).child(input)),
+            )
+            .children(
+                dialog
+                    .error
+                    .as_ref()
+                    .map(|error| text::para(th, error.clone(), text::ACTIVITY).color(th.fail)),
+            )
+            .child(
+                crate::git::workspace::footer(th)
+                    .child(
+                        theme::button(th, "review-close", th.tr("Cancel"), Tone::Quiet)
+                            .on_press(State::close_review),
+                    )
+                    .child(
+                        theme::button_keys(
+                            th,
+                            "review-send",
+                            &localized!(th, "Send to thread", "Enviar al hilo"),
+                            Tone::Primary,
+                            parts::Keys::CmdReturn,
+                        )
+                        .disabled(s.selected.as_ref() != Some(&dialog.thread))
+                        .on_press(State::send_review),
+                    ),
+            ),
     )
 }

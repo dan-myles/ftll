@@ -44,7 +44,13 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
     } else {
         place(s, e)
     };
+    let push = e
+        .push_hooks
+        .as_ref()
+        .and_then(|h| h.preview.as_deref())
+        .map(|p| p.count);
     let version = (
+        push,
         &source,
         &title,
         s.queue.version,
@@ -54,7 +60,9 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
         theme::key(th),
     );
     memo(key.clone(), version, || {
-        let mut what = if private {
+        let mut what = if let Some(count) = push {
+            crate::git::review_push::push_label(th, count)
+        } else if private {
             localized!(th, "Provide a secret", "Proporcionar un secreto")
         } else {
             ask_line(s, e)
@@ -336,6 +344,9 @@ fn head(s: &State, th: &Theme, e: &Entry) -> El {
                 th.tr("Run this command?").into()
             }
         }
+        _ if e.push_hooks.as_ref().is_some_and(|h| h.preview.is_some()) => {
+            localized!(th, "Push these commits?", "¿Subir estos commits?")
+        }
         _ if e.key.starts_with("alert:breaker:") => ask_line(s, e),
         _ => e
             .decision_card
@@ -361,7 +372,9 @@ fn decision(s: &State, th: &Theme, e: &Entry) -> El {
         let decline = key.clone();
         let answer = key.clone();
         crate::approvals::waiting_request(th, format!("push-{key}"))
-            .child(text::para(th, th.tr("Run Git hooks for this push?"), text::READ_STRONG).color(th.ink))
+            .children(hooks.preview.is_none().then(|| {
+                text::para(th, th.tr("Run Git hooks for this push?"), text::READ_STRONG).color(th.ink)
+            }))
             .child(crate::git::actions_view::hook_prompt(
                 s,
                 th,

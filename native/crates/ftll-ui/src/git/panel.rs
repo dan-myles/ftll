@@ -538,6 +538,13 @@ fn diff_tab(s: &State, th: &Theme, width: f32) -> El {
 }
 
 fn review(s: &mut State, tx: &mut Tx) {
+    if s.selected
+        .as_ref()
+        .is_some_and(|thread| !s.scripts.review.of(thread).is_empty())
+    {
+        s.open_review();
+        return;
+    }
     let diff = &mut s.git.diff;
     let range = diff
         .selection()
