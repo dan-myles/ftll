@@ -837,6 +837,25 @@ fn approvals_and_questions_rest_while_waiting_for_an_answer() {
     }
 }
 
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::approvals_ -- --nocapture --test-threads=1"
+)]
+fn approvals_wait_for_permission_or_private_input_without_redrawing() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("mode-picker", "runtime-mode-menu"),
+        ("trust", "trust-card"),
+        ("prompt-review", "prompt-preview"),
+        ("secret-manual", "secret-input"),
+        ("secret-request", "secret-source-1Password"),
+        ("secret-reference", "secret-source-Enter a value"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+}
+
 /// Measure the whole window. A mixed list changes how many titles and machine
 /// labels have to enter on each scroll. A finished conversation stays in view.
 fn sidebar(threads: usize) -> Runtime<State> {
