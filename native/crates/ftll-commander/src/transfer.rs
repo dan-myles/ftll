@@ -27,13 +27,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use ftll_link::{Link, LinkError};
-use ftll_protocol::lane::{BlobId, LaneKind, MAX_BLOB};
+use ftll_link::Link;
+use ftll_protocol::lane::{BlobId, MAX_BLOB};
 use ftll_protocol::placement::{Delivery, MAX_TTL};
 use ftll_protocol::transfer::{self, Command, Move, Reply as TransferReply, SHOWN_FOR, Step};
 use ftll_protocol::{
-    Command as MachineCommand, ErrorCode, Event, LogId, MachineId, Millis, Reply, Request, RequestId,
-    RpcError, ThreadId,
+    Command as MachineCommand, ErrorCode, Event, LogId, MachineId, Millis, Reply, RequestId, RpcError,
+    ThreadId,
 };
 use ftll_store::Subject;
 use rusqlite::{OptionalExtension, params};
@@ -827,13 +827,5 @@ async fn roll_back(commander: &Arc<Commander>, found: &Row, error: String) {
         .await;
     if let Err(error) = recorded {
         tracing::error!(%error, "could not record a failed move");
-    }
-}
-
-fn from_link(error: LinkError) -> RpcError {
-    match error {
-        LinkError::Remote(error) => error,
-        other if other.is_link_lost() => RpcError::new(ErrorCode::Unreachable, other.to_string()),
-        other => internal(other),
     }
 }
