@@ -74,14 +74,16 @@ impl Repos {
             }
             Command::FinishClone { job, source } => {
                 let source = match source {
-                    Ok(source) => self
-                        .blob(&source.bundle.blob)
-                        .await
-                        .map(|path| crate::clone::Source {
+                    Ok(source) => {
+                        let path = match source.bundle {
+                            Some(bundle) => self.blob(&bundle.blob).await.map(Some).map_err(|e| e.message),
+                            None => Ok(None),
+                        };
+                        path.map(|path| crate::clone::Source {
                             path,
                             branch: source.default_branch,
                         })
-                        .map_err(|error| error.message),
+                    }
                     Err(why) => Err(why),
                 };
                 let job = orchestrator.finish_clone(job, source).await?;

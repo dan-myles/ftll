@@ -234,10 +234,10 @@ async fn a_clone_shows_progress_becomes_a_project_and_a_cancel_or_a_restart_leav
     let blob = BlobId::parse(&format!("{:x}", Sha256::digest(&bytes))).unwrap();
     std::fs::rename(&bundle, blobs.join(blob.as_str())).unwrap();
     let source = CloneSource {
-        bundle: BlobRef {
+        bundle: Some(BlobRef {
             blob,
             size: bytes.len() as u64,
-        },
+        }),
         default_branch: Some("main".into()),
     };
     repos
@@ -275,6 +275,30 @@ async fn a_clone_shows_progress_becomes_a_project_and_a_cancel_or_a_restart_leav
         .await;
     assert_eq!(again.unwrap_err().code, ErrorCode::Conflict);
     assert!(Path::new(&added.path).join("README.md").exists());
+
+    let Answer::Clone { job: empty } = repos
+        .command(&daemon.orchestrator, prepare("zero", "empty"))
+        .await
+        .unwrap()
+    else {
+        panic!("expected an empty checkout");
+    };
+    let finish = Step::FinishClone {
+        job: empty.id,
+        source: Ok(CloneSource {
+            bundle: None,
+            default_branch: Some("trunk".into()),
+        }),
+    };
+    let Answer::Clone { job: initialized } = repos.command(&daemon.orchestrator, finish).await.unwrap()
+    else {
+        panic!("expected a registered repository");
+    };
+    assert_eq!(initialized.state, CloneState::Done);
+    assert_eq!(
+        sh(Path::new(&empty.path), &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "trunk"
+    );
 
     // A clone that never gets an answer: cancelled, its folder goes.
     let Answer::Clone { job: slow } = repos

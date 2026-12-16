@@ -127,7 +127,8 @@ impl From<RepoKey> for String {
 /// The initial bundle for a reserved checkout, already delivered over the blob lane.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloneSource {
-    pub bundle: crate::build::BlobRef,
+    /// An empty upstream has no commits to bundle.
+    pub bundle: Option<crate::build::BlobRef>,
     pub default_branch: Option<String>,
 }
 

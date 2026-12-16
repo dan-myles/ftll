@@ -595,6 +595,10 @@ async fn a_background_checkout_uses_the_mirror_and_keeps_the_chosen_folder() {
         let folder = into.canonicalize().unwrap().join("upstream");
         assert_eq!(Path::new(&job.path), folder);
         assert_eq!(git(&folder, &["remote", "get-url", "origin"]), url);
+        assert_eq!(
+            git(&folder, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]),
+            "origin/main"
+        );
         assert_eq!(std::fs::read_to_string(folder.join("a.txt")).unwrap(), "one\n");
     }
     assert_eq!(fetches(&count), 1);

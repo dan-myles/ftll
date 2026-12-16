@@ -92,9 +92,7 @@ pub(super) async fn initial(
             .await
             .map_err(failed_from)??
     };
-    let bundle = send_bundle(commander, machine, key, &[], None)
-        .await?
-        .ok_or_else(|| failed("The repository has no commits to clone"))?;
+    let bundle = send_bundle(commander, machine, key, &[], None).await?;
     Ok(ftll_protocol::repos::CloneSource {
         bundle,
         default_branch: commander.repos().mirrors.default_branch(key).await,

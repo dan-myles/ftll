@@ -25,7 +25,7 @@ pub const DEFAULT_PARENT: &str = "Developer";
 const DELIVERY_DEADLINE: Duration = Duration::from_secs(30 * 60);
 
 pub(crate) struct Source {
-    pub path: PathBuf,
+    pub path: Option<PathBuf>,
     pub branch: Option<String>,
 }
 
@@ -466,15 +466,8 @@ impl<B: Backend> Orchestrator<B> {
                     job.stage = CloneStage::Receiving;
                     job.detail = Some("Reading the mirror bundle".into());
                 });
-                self.checkout_bundle(id, &git, &path, source, &mut cancelled)
-                    .await
+                self.checkout_bundle(id, &git, &job, source, &mut cancelled).await
             }
-            Err(why) => Err(why),
-        };
-        let outcome = match outcome {
-            Ok(()) => crate::repos::git(&path, &["remote", "set-url", "origin", &job.url])
-                .await
-                .map(drop),
             Err(why) => Err(why),
         };
         // Shutdown leaves the durable job for restart recovery. Only a
@@ -522,18 +515,30 @@ impl<B: Backend> Orchestrator<B> {
         &self,
         id: &str,
         git: &Path,
-        path: &Path,
+        job: &CloneJob,
         source: Source,
         cancelled: &mut watch::Receiver<bool>,
     ) -> Result<(), String> {
+        use crate::repos::git as local;
+        let path = Path::new(&job.path);
+        let branch = source.branch.filter(|b| ftll_protocol::repos::branch_ok(b));
+        let Some(bundle) = source.path else {
+            local(path, &["init", "--quiet"]).await?;
+            if let Some(branch) = branch {
+                local(path, &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")]).await?;
+            }
+            return local(path, &["remote", "add", "origin", &job.url])
+                .await
+                .map(drop);
+        };
         let mut command = tokio::process::Command::new(git);
         command.args(["clone", "--progress"]);
-        if let Some(branch) = source.branch.filter(|b| ftll_protocol::repos::branch_ok(b)) {
+        if let Some(branch) = &branch {
             command.arg("--branch").arg(branch);
         }
         command
             .arg("--")
-            .arg(source.path)
+            .arg(bundle)
             .arg(path)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_ALLOW_PROTOCOL", "file")
@@ -628,7 +633,13 @@ impl<B: Backend> Orchestrator<B> {
                     Err(String::new())
                 }
             }
+        }?;
+        local(path, &["remote", "set-url", "origin", &job.url]).await?;
+        // A bundle advertises the branch tips but has no symbolic HEAD of its own.
+        if let Some(branch) = branch {
+            local(path, &["remote", "set-head", "origin", &branch]).await?;
         }
+        Ok(())
     }
 
     async fn register_clone(&self, mut job: CloneJob, project: Option<ProjectId>) -> Result<(), RpcError> {
