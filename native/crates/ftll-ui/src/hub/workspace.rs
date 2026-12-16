@@ -279,6 +279,10 @@ fn question(s: &State, th: &Theme, entry: &Entry, selected: Option<usize>) -> El
 }
 
 pub(super) fn agent(s: &State, th: &Theme, worker: &Worker) -> El {
+    agent_row(s, th, worker, "hub-agent")
+}
+
+pub(crate) fn agent_row(s: &State, th: &Theme, worker: &Worker, prefix: &str) -> El {
     let p = palette(th);
     let mut detail = Vec::new();
     let thread = worker.thread.clone();
@@ -316,7 +320,7 @@ pub(super) fn agent(s: &State, th: &Theme, worker: &Worker) -> El {
         ThreadStatus::Interrupted => (Status::Idle, "Stopped"),
     };
     let line = row()
-        .key(format!("hub-agent-{thread}"))
+        .key(format!("{prefix}-{thread}"))
         .w_full()
         .min_h(theme::size::SWARM_AGENT)
         .gap(13.)

@@ -585,6 +585,8 @@ pub const SCENES: &[Scene] = &[
     ("motion-artifacts-retry", crate::hub::artifacts::scenes::retry),
     ("swarms", crate::hub::scenes::sidebar),
     // Named swarms (H7)
+    ("named-directory", crate::captains::scenes::directory),
+    ("named-create", crate::captains::scenes::named_create),
     ("named-swarms", crate::captains::scenes::sidebar),
     ("named-swarm", crate::captains::scenes::page),
     ("named-swarm-drive", crate::captains::scenes::drive),

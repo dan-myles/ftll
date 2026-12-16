@@ -50,6 +50,8 @@ pub struct Create {
     // Swarms on the rail (B1)
     /// Opened from the Swarms screen, where no project is chosen yet: the sheet asks for the repo.
     pub choose: bool,
+    /// The dedicated named-swarm sheet shows every available repo. First selected is home.
+    pub(super) repositories: Option<Vec<ProjectId>>,
     picker: Option<Picker>,
     placement: bool,
 }
@@ -95,6 +97,7 @@ impl State {
             error: None,
             sent: None,
             choose: false,
+            repositories: None,
             picker: None,
             placement: true,
         });
@@ -118,6 +121,48 @@ impl State {
         if let Some(create) = &mut self.hub.captains.create {
             create.choose = true;
             create.placement = false;
+        }
+    }
+
+    pub(crate) fn new_named_across_projects(&mut self) {
+        let Some(home) = self
+            .store
+            .shell
+            .projects
+            .iter()
+            .find(|p| eligible(p))
+            .map(|p| p.id.clone())
+        else {
+            self.open_clone();
+            return;
+        };
+        self.new_named_swarm(home);
+        if let Some(create) = &mut self.hub.captains.create {
+            create.repositories = Some(Vec::new());
+            create.placement = false;
+        }
+    }
+
+    pub(super) fn toggle_create_repository(&mut self, id: ProjectId) {
+        let Some(create) = &mut self.hub.captains.create else {
+            return;
+        };
+        if create.sent.is_some() {
+            return;
+        }
+        let home = create.project().clone();
+        let Some(extra) = &mut create.repositories else {
+            return;
+        };
+        if id == home {
+            if !extra.is_empty() {
+                let next = extra.remove(0);
+                self.create_project(next);
+            }
+        } else if extra.contains(&id) {
+            extra.retain(|p| *p != id);
+        } else {
+            extra.push(id);
         }
     }
 
@@ -164,6 +209,7 @@ impl State {
             error: None,
             sent: None,
             choose: false,
+            repositories: None,
             picker: None,
             placement: true,
         });
@@ -198,10 +244,27 @@ impl State {
     /// Sends the create (or the promote). Its page opens once the stream has it.
     pub fn create_submit(&mut self) {
         let now = self.sidebar.now();
+        let language = self.language();
         let Some(create) = &mut self.hub.captains.create else {
             return;
         };
         if create.sent.is_some() {
+            return;
+        }
+        if let Some(extra) = &create.repositories
+            && !std::iter::once(create.project()).chain(extra).all(|id| {
+                self.store
+                    .shell
+                    .projects
+                    .iter()
+                    .any(|repo| &repo.id == id && eligible(repo))
+            })
+        {
+            create.error = Some(localized!(
+                language,
+                "A selected repo is no longer available. Reopen the form to choose again.",
+                "Un repositorio seleccionado ya no está disponible. Vuelve a abrir el formulario."
+            ));
             return;
         }
         let name = match wire::check_name(&create.name.text) {
@@ -229,7 +292,7 @@ impl State {
         let id = new_id(&name, now);
         let command = match &create.making {
             Making::New(project) => wire::Command::Create {
-                repositories: Vec::new(),
+                repositories: create.repositories.clone().unwrap_or_default(),
                 captain: id.clone(),
                 project: project.clone(),
                 name,
@@ -353,6 +416,74 @@ fn lead(s: &State, th: &Theme, create: &Create, default: &str) -> El {
         }))
 }
 
+fn eligible(p: &ftll_protocol::Project) -> bool {
+    !p.sidebar.scratch && !p.sidebar.archived && p.git != Some(false)
+}
+
+fn repositories(s: &State, th: &Theme, create: &Create, extra: &[ProjectId]) -> El {
+    let p = palette(th);
+    let rows = s
+        .store
+        .shell
+        .projects
+        .iter()
+        .filter(|repo| eligible(repo))
+        .map(|repo| {
+            let id = repo.id.clone();
+            let home = create.project() == &id;
+            let on = home || extra.contains(&id);
+            let key = format!("named-create-repo-{id}");
+            let check = el()
+                .size(16., 16.)
+                .center()
+                .radius(brand::RADIUS_KEY)
+                .border(1., if on { p.foreground } else { p.input })
+                .fill(if on { p.foreground } else { p.background })
+                .children(on.then(|| icon::small(&icon::CHECK, p.background)));
+            let line = row()
+                .key(key)
+                .w_full()
+                .center_y()
+                .gap(10.)
+                .min_h(32.)
+                .role("checkbox")
+                .checked(on)
+                .hit()
+                .focusable(true)
+                .label(repo.name.clone())
+                .child(check)
+                .child(
+                    text::clipped(th, &repo.name, brand::geist(14., 400., 22.))
+                        .color(p.foreground)
+                        .grow(1.)
+                        .shrink()
+                        .min_w(0.),
+                )
+                .children(home.then(|| {
+                    text::line(
+                        th,
+                        localized!(th, "Home repo", "Repositorio principal"),
+                        brand::geist(12., 400., 18.),
+                    )
+                    .color(p.muted_foreground)
+                }));
+            motion::hover(line, p.accent)
+                .disabled(
+                    create.sent.is_some()
+                        || (home && extra.is_empty())
+                        || (!on && extra.len() + 1 >= ftll_protocol::swarm::MAX_ITEMS),
+                )
+                .on_press(move |s: &mut State| s.toggle_create_repository(id.clone()))
+        });
+    col()
+        .key("named-create-repos")
+        .w_full()
+        .gap(3.)
+        .max_h(144.)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .children(rows)
+}
+
 fn body(s: &State, th: &Theme) -> Option<El> {
     let create = s.hub.captains.create.as_ref()?;
     let project = s.store.shell.projects.iter().find(|p| &p.id == create.project());
@@ -366,7 +497,10 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         Some(model) => format!("{} (default)", model.rsplit('/').next().unwrap_or(model)),
         None => th.tr("The machine's default").to_owned(),
     };
-    let title = if promote {
+    let across = create.repositories.is_some();
+    let title = if across {
+        th.tr("New named swarm")
+    } else if promote {
         th.tr("Make it a swarm")
     } else {
         th.tr("New swarm")
@@ -374,7 +508,18 @@ fn body(s: &State, th: &Theme) -> Option<El> {
     let heading = row()
         .w_full()
         .center_y()
-        .child(text::line(th, title, brand::geist(25., 510., 37.)).color(palette(th).foreground))
+        .child(
+            text::line(
+                th,
+                title,
+                if across {
+                    brand::geist(24., 480., 36.)
+                } else {
+                    brand::geist(25., 510., 37.)
+                },
+            )
+            .color(palette(th).foreground),
+        )
         .child(el().grow(1.))
         .child(
             parts::icon_button(th, &icon::X, th.tr("Cancel"))
@@ -383,7 +528,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         );
     let mut form = col()
         .key("named-swarm-form")
-        .w(508.)
+        .w(if across { 530. } else { 508. })
         .max_h(572.)
         .scroll(ScrollSpec { stick_bottom: false })
         .gap(if create.placement { space::X3 } else { 22. })
@@ -432,7 +577,9 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         |s| &mut s.hub.captains.create.as_mut().expect("open sheet").goal,
         State::create_submit,
     )));
-    if !promote && create.choose {
+    if let Some(extra) = &create.repositories {
+        form = form.child(repositories(s, th, create, extra));
+    } else if !promote && create.choose {
         form = form.child(lead(s, th, create, &default_model));
     }
     if create.choose {
@@ -533,20 +680,24 @@ fn body(s: &State, th: &Theme) -> Option<El> {
     .key("named-swarm-create")
     .on_press(|s: &mut State| s.create_submit());
     Some(
-        col().w(508.).gap(space::X4).child(form).child(
-            parts::sheet_actions(th)
-                .child(
-                    theme::button_keys(
-                        th,
-                        "named-swarm-cancel",
-                        th.tr("Cancel"),
-                        Tone::Quiet,
-                        Keys::Text("esc"),
+        col()
+            .w(if across { 530. } else { 508. })
+            .gap(space::X4)
+            .child(form)
+            .child(
+                parts::sheet_actions(th)
+                    .child(
+                        theme::button_keys(
+                            th,
+                            "named-swarm-cancel",
+                            th.tr("Cancel"),
+                            Tone::Quiet,
+                            Keys::Text("esc"),
+                        )
+                        .on_press(State::close_create),
                     )
-                    .on_press(State::close_create),
-                )
-                .child(go),
-        ),
+                    .child(go),
+            ),
     )
 }
 

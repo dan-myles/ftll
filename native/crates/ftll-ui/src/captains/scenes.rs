@@ -150,8 +150,8 @@ fn chat(s: &mut State) {
                 id: "r1".into(),
                 thread: LEAD.into(),
                 status: RunStatus::Completed,
-                started_at: 0,
-                ended_at: Some(1),
+                started_at: SCENE_EPOCH - 9 * 60_000,
+                ended_at: Some(SCENE_EPOCH - 9 * 60_000 + 18_000),
             }],
             items,
             log: None,
@@ -194,11 +194,52 @@ pub fn sidebar(s: &mut State) {
     });
 }
 
+pub fn directory(s: &mut State) {
+    base(s);
+    s.store.hubs.captains[0].repositories = vec!["p-site".into()];
+    let mut paused = captain();
+    paused.id = "release".into();
+    paused.name = "Installer checks".into();
+    paused.settings.goal = Some("Check the desktop installer before release.".into());
+    paused.thread = None;
+    paused.sessions.clear();
+    paused.crew.clear();
+    paused.wakes.clear();
+    paused.state = HubState::Waiting;
+    paused.alert = Some(ftll_protocol::hub::Alert {
+        kind: ftll_protocol::hub::AlertKind::Failures,
+        message: "The last three checks failed.".into(),
+        at: SCENE_EPOCH,
+        until: None,
+    });
+    s.store.hubs.captains.push(paused);
+    s.open_swarms();
+    s.swarms.named = true;
+}
+
+pub fn named_create(s: &mut State) {
+    directory(s);
+    s.new_named_across_projects();
+    s.toggle_create_repository("p-site".into());
+    if let Some(create) = &mut s.hub.captains.create {
+        create.name = TextEdit::new("Desktop release".to_owned());
+        create.goal = TextEdit::new("Prepare the next desktop release and report any blockers.".to_owned());
+    }
+}
+
 /// The named swarm's page: its agents beside its chat.
 pub fn page(s: &mut State) {
     base(s);
     s.open_captain(ID.into());
     chat(s);
+    crate::queue::scenes::swarm_ask(s);
+    if let Some(queue) = s.store.queue.as_mut() {
+        let question = &mut queue.entries[0];
+        question.thread = Some(LEAD.into());
+        question.title = "Which shortcut should open the palette?".into();
+        question.detail = "The current shortcut also opens quick search.".into();
+        question.options = vec!["Keep the current shortcut".into(), "Use Command + K".into()];
+    }
 }
 
 /// Its Drive, on the rules its threads get.
@@ -226,9 +267,7 @@ pub fn drive(s: &mut State) {
     drive.shown = Some((
         "CREW.md".into(),
         3,
-        "# Rules for every agent\n\n- Keep each change to one PARITY.md row.\n- Run `scripts/parity.sh` before you \
-         report, and paste its last line.\n- Never edit `docs/DESIGN.md`; ask the orchestrator instead.\n- Your last \
-         message is your report: what changed, what you ran, what's left.\n"
+        "## Before changing a shortcut\n\nCheck the keybindings table for conflicts on macOS and Linux.\n\n## Before opening a pull request\n\nRun the parity checker and include the affected rows in the report.\n"
             .into(),
     ));
 }

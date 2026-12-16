@@ -12,6 +12,7 @@
 //! Every change is a `captain.*` command; what changed comes back on the stream.
 
 pub mod create;
+pub(crate) mod directory;
 pub mod drive;
 mod form;
 mod repositories;

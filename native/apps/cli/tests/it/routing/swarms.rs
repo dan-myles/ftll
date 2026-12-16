@@ -171,3 +171,89 @@ async fn desktop_pauses_the_project_then_resumes_and_opens_its_threads() {
     );
     fleet.stop().unwrap();
 }
+
+#[tokio::test]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/named-swarms.sh"]
+async fn desktop_creates_a_named_swarm_and_reads_the_rules_it_saved() {
+    use ftll_protocol::{Reply, captain, hub};
+
+    let root = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    git(repo.path(), &["init", "-q", "-b", "main"]);
+    git(repo.path(), &["commit", "--allow-empty", "-qm", "initial"]);
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (project, _) = thread_on(&mut client, repo.path(), "sat-0").await;
+    client
+        .command(Command::Hub(hub::Command::Enable {
+            project: project.id.clone(),
+            goal: None,
+            machine: Some("sat-0".into()),
+        }))
+        .await
+        .unwrap();
+    let rule = "Read the release notes before changing build flags.";
+    let script = json!([
+        {"t":0.1,"type":"move","key":format!("orchestrator-{}",project.id),"wait_s":60},
+        {"t":0.3,"key":"rail-swarms","wait_s":60},
+        {"t":0.6,"key":"swarms-by-type","wait_s":60},
+        {"t":0.9,"key":"directory-new","wait_s":60},
+        {"t":1.2,"key":"named-swarm-name","wait_s":60},
+        {"t":1.3,"paste":"Rust upgrades"},
+        {"t":1.5,"key":"named-swarm-goal","wait_s":60},
+        {"t":1.6,"paste":"Check dependency upgrades."},
+        {"t":1.9,"type":"mark","name":"before"},
+        {"t":2.1,"key":"named-swarm-create","wait_s":60},
+        {"t":2.5,"type":"move","key":"named-agents","wait_s":60},
+        {"t":2.8,"key":"panel-tab-named-drive","wait_s":60},
+        {"t":3.1,"key":"drive-edit","wait_s":60},
+        {"t":3.4,"key":"drive-editor","wait_s":60},
+        {"t":3.5,"paste":rule},
+        {"t":3.7,"key":"drive-save","wait_s":60},
+        {"t":4.0,"key":"drive-history-open","wait_s":60},
+        {"t":4.3,"key":"drive-revision-1","wait_s":60},
+        {"t":4.5,"type":"move","key":"drive-revision-text","wait_s":60},
+        {"t":4.6,"key":"drive-tab-rules","wait_s":60},
+        {"t":5.0,"type":"move","key":"drive-text","wait_s":60},
+        {"t":5.4,"type":"mark","name":"after"}
+    ]);
+    let (form, rules) = run_desktop_at_size(root.path(), fleet.commander().addr, script, "1440x900").await;
+    assert!(
+        form.iter()
+            .any(|e| e["key"] == "named-create-repos" && e["exiting"] != true)
+    );
+    assert!(
+        rules
+            .iter()
+            .any(|e| e["key"] == "drive-history-open" && e["exiting"] != true)
+    );
+    client.request(Request::SubscribeHub).await.unwrap();
+    let lead = tokio::time::timeout(WAIT, async {
+        loop {
+            if let StreamItem::Hub(hubs) = client.next_item_within(WAIT).await
+                && let Some(c) = hubs.captains.iter().find(|c| c.name == "Rust upgrades")
+            {
+                break c.clone();
+            }
+        }
+    })
+    .await
+    .expect("new swarm");
+    assert_eq!(lead.project, project.id);
+    let reply = client
+        .command(Command::Captain(captain::Command::DriveRead {
+            captain: lead.id,
+            path: captain::CREW.into(),
+            revision: Some(1),
+        }))
+        .await
+        .unwrap();
+    assert!(
+        matches!(reply, Reply::Captain(captain::Reply::File { text, revision: 1, .. }) if text.trim()==rule)
+    );
+    println!(
+        "Desktop created Rust upgrades, saved a Drive rule and opened its history. Construct returned the same rule at revision 1."
+    );
+    fleet.stop().unwrap();
+}

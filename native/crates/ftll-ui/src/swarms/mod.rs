@@ -30,6 +30,7 @@ pub struct SwarmsUi {
     /// The screen takes the main column.
     pub open: bool,
     filter: Filter,
+    pub(crate) named: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -46,6 +47,7 @@ impl State {
     pub fn open_swarms(&mut self) {
         self.swarms.open = true;
         self.swarms.filter = Filter::All;
+        self.swarms.named = false;
         self.machines.open = false;
         self.feedback.open = false;
         self.sidebar.settings = false;

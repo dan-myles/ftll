@@ -314,6 +314,10 @@ pub fn section(s: &State, th: &Theme, project: &ProjectId, owner: &Owner) -> Vec
                 .child(card(th, batch, now)),
         );
     }
+    // A named swarm can launch a batch from its title bar in every tab.
+    if matches!(owner, Owner::Named { .. }) {
+        return if any { out } else { Vec::new() };
+    }
     let (project, owner) = (project.clone(), owner.clone());
     if !any {
         out.push(quiet(

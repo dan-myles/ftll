@@ -105,6 +105,49 @@ fn a_named_swarms_row_opens_its_page_whose_tabs_and_buttons_send_its_commands() 
             text: "Run the checker.".into(),
         }),
     );
+    press(&mut rt, "drive-tab-files");
+    assert!(rt.find("drive-edit").is_none());
+    press(&mut rt, "drive-file-CREW.md");
+    press(&mut rt, "drive-history-open");
+    assert!(
+        matches!(last(&recorder), Command::Captain(wire::Command::DriveHistory { path, .. }) if path == "CREW.md")
+    );
+    let history = sent(&recorder).len();
+    reply(
+        &mut rt,
+        history,
+        Reply::Captain(wire::Reply::History {
+            captain: ID.into(),
+            path: wire::CREW.into(),
+            revisions: vec![wire::DriveRevision {
+                revision: 1,
+                actor: ftll_protocol::hub::memory::Actor::User,
+                thread: None,
+                at: 1,
+                bytes: 4,
+            }],
+        }),
+    );
+    press(&mut rt, "drive-revision-1");
+    let preview = sent(&recorder).len();
+    assert!(matches!(
+        last(&recorder),
+        Command::Captain(wire::Command::DriveRead {
+            revision: Some(1),
+            ..
+        })
+    ));
+    press(&mut rt, "drive-tab-rules");
+    reply(
+        &mut rt,
+        preview,
+        Reply::Captain(wire::Reply::File {
+            captain: ID.into(),
+            path: wire::CREW.into(),
+            revision: 1,
+            text: "Old.".into(),
+        }),
+    );
     press(&mut rt, "drive-edit");
     rt.click("drive-editor");
     rt.paste(" Then report.");
@@ -120,7 +163,10 @@ fn a_named_swarms_row_opens_its_page_whose_tabs_and_buttons_send_its_commands() 
         panic!("a Drive write");
     };
     assert_eq!((path.as_str(), expected_revision), ("CREW.md", 2));
-    assert!(text.contains("Then report."), "{text}");
+    assert!(
+        text.contains("Then report.") && text.contains("Run the checker.") && !text.contains("Old."),
+        "{text}"
+    );
 
     // The stable key still opens the Board with just this swarm's tasks.
     assert!(rt.elements().iter().any(|e| {
@@ -236,4 +282,30 @@ fn the_create_sheet_makes_a_named_swarm_and_its_page_opens_once_the_stream_has_i
     };
     assert_eq!(thread.as_str(), "t-stream");
     assert!(!name.is_empty(), "its title is its name");
+}
+
+#[test]
+fn the_directory_selects_repositories_before_creating_a_named_swarm() {
+    let (mut rt, recorder) = runtime(scenes::directory);
+    assert!(rt.find("directory-named-release").is_some());
+    press(&mut rt, "directory-back");
+    press(&mut rt, "swarms-by-type");
+    press(&mut rt, "directory-new");
+    press(&mut rt, "named-swarm-name");
+    rt.paste("Check release");
+    rt.frame(1. / 60.);
+    press(&mut rt, "named-create-repo-p-site");
+    press(&mut rt, "named-create-repo-p-ftll");
+    press(&mut rt, "named-create-repo-p-ftll");
+    press(&mut rt, "named-swarm-create");
+    let Command::Captain(wire::Command::Create {
+        project,
+        repositories,
+        ..
+    }) = last(&recorder)
+    else {
+        panic!("expected creation")
+    };
+    assert_eq!(project.as_str(), "p-site");
+    assert_eq!(repositories, [ftll_protocol::ProjectId::from("p-ftll")]);
 }
