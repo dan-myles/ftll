@@ -17,6 +17,10 @@ pub(super) struct Cause {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Observation {
+    #[serde(default)]
+    pub updated: Option<i64>,
+    #[serde(default)]
+    pub pending_checks: bool,
     pub id: String,
     pub head: String,
     pub base: String,
@@ -70,15 +74,14 @@ fn failure(error: Error) -> Read {
     }
 }
 
-pub(super) async fn read(github: &GitHub, binding: &Binding, started: i64, class: Class) -> Read {
+pub(super) async fn read(github: &GitHub, binding: &Binding, started: i64, class: Class, wake: bool) -> Read {
     let (_, owner, repo) = binding.repo.parts();
-    let result = github
-        .pull(
-            Shape::Autopilot,
-            json!({"owner":owner, "repo":repo, "number":binding.number}),
-            class,
-        )
-        .await;
+    let args = json!({"owner":owner, "repo":repo, "number":binding.number});
+    let result = if wake && class == Class::Watch {
+        github.wake_pull(args).await
+    } else {
+        github.pull(Shape::Autopilot, args, class).await
+    };
     let data = match result {
         Ok(value) if value.get("errors").is_none() => value,
         Ok(_) => return Read::Incomplete,
@@ -249,6 +252,7 @@ fn parse(
             return None;
         }
     }
+    let mut pending_checks = false;
     let mut passed = 0;
     let mut checks = 0;
     if !rollup.is_null() {
@@ -277,6 +281,7 @@ fn parse(
                 (name.to_string(), string(check, "state")?)
             };
             match result {
+                "PENDING" | "EXPECTED" => pending_checks = true,
                 "SUCCESS" => passed += 1,
                 "FAILURE" | "ERROR" | "TIMED_OUT" | "STARTUP_FAILURE" | "ACTION_REQUIRED" => {
                     causes.push(Cause {
@@ -304,6 +309,10 @@ fn parse(
         }
     }
     Some(Observation {
+        updated: string(pr, "updatedAt")
+            .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+            .map(|t| t.as_millisecond()),
+        pending_checks,
         id: string(pr, "id")?.into(),
         head,
         base,

@@ -89,17 +89,21 @@ sidebar's repositories.
 
 ### 2.2 The construct's mirror
 
-- One bare mirror per repository under `<commander data>/repos/<host>/<owner>/<repo>.git`, cloned
-  with explicit refspecs `+refs/heads/*:refs/heads/*` and `+refs/tags/*:refs/tags/*`. Not
-  `--mirror`: on GitHub that also fetches every `refs/pull/*`, which a mirror for our own threads
-  doesn't need.
+- One bare mirror per repository under `<commander data>/repos/<host>/<owner>/<repo>.git`.
+  It fetches branches and tags. On GitHub the same fetch brings in PR heads through
+  `+refs/pull/*/head:refs/remotes/origin/pr/*`. Existing mirrors pick up the refspec on
+  their next fetch. GitHub's synthetic merge refs stay upstream. Ordinary bundles include
+  only branches and tags. Checking out a fork adds the requested PR head to that bundle.
 - **Only the construct fetches from the host**, with its own git auth: the user's git config on
   that machine (a credential helper such as `gh auth git-credential` or the OS keychain, or an SSH
   agent). `GIT_TERMINAL_PROMPT=0`, so a missing credential is an error that says what to set up,
   never a prompt.
 - **On demand, coalesced.** A fetch runs when a thread starts on the repository, when a satellite
   asks for a newer base, when someone presses Refresh, and on a slow schedule for repositories with
-  a thread in the last day (every 30 minutes). Per repository, one fetch at a time (single flight):
+  a thread in the last day (every 30 minutes). An open GitHub PR brings the mirror into
+  the minute sweep. The Construct indexes up to 8,192 recent PR numbers per mirror. A
+  different head in a newer fetch triggers a fingerprint read regardless of the feed.
+  Per repository, one fetch at a time (single flight):
   a request that arrives while one runs waits for it, and a request within the freshness window
   (30 s) after one finished takes its result. Across repositories, at most two fetches at once,
   per GitHub's advice to be serial.
@@ -164,6 +168,16 @@ Construct. The separate project review and issue browsers still use their machin
   takes up to 25 PRs in 10 ms. Branch discovery takes up to 50 heads in 50 ms on demand or
   25 in 500 ms in the background. Each alias gets its own result and errors. Credentials,
   cache revisions and traffic classes never share a batch.
+- **Change feeds.** Linked PRs and Autopilot share one conditional events request per
+  public repository. Private repositories first share the account's notifications feed
+  with `If-Modified-Since`. If the token lacks access, the Construct tries repository
+  events. It honors `X-Poll-Interval`, including after a restart. Both feeds are hints.
+  A full page or an unavailable feed triggers a fingerprint check. Otherwise the Construct
+  checks PRs named by a new event, PRs whose git heads moved and PRs with CI in progress.
+- **Polling.** Check a PR every minute while CI runs or for 30 minutes after an update,
+  then every five minutes. Try a missing PR or branch again in 15 minutes. Stop at merge
+  or a day after closure. Failed reads back off from one minute to 15. A user refresh
+  bypasses those timers.
 - **Changes since the last read.** A full observation includes the head and base, check
   counts, review and comment activity, and merge state. Later sweeps compare those fields
   before fetching details. A full read every 30 minutes catches edits outside the summary.

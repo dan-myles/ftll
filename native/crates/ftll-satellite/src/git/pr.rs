@@ -3,10 +3,9 @@
 //! - **Linking.** A pull request a git action opens (or finds open for the branch) links at once.
 //!   One whose head is the thread's branch links when the satellite finds it. The user links or
 //!   unlinks one by hand; an unlinked one is never linked again by its branch.
-//! - **Sync.** Only linked pull requests that are still open are read, and only while the
-//!   satellite runs: every minute while the thread is active or watched, every ten once it has
-//!   been idle an hour. A read that fails backs off, doubling up to half an hour; GitHub's rate
-//!   limit pauses every read for a quarter of an hour. Merged and closed ones aren't read again.
+//! - **Sync.** Check active PRs and running CI every minute, quiet ones every five.
+//!   Check for a missing PR every fifteen minutes. Stop a day after closure or at merge.
+//!   The Construct shares change feeds and applies GitHub's quota and retry deadlines.
 //! - **Watch.** A watched pull request's new failing checks and new reviews and comments become a
 //!   follow-up message to the thread's agent. What a follow-up reports is marked in the same
 //!   transaction that records the follow-up, so each failure or remark is told once. Follow-ups
@@ -25,6 +24,7 @@ use ftll_backend::Backend;
 use ftll_protocol::git::{PrState, ThreadPr};
 use ftll_protocol::repos::{PullRead, PullSelector};
 use ftll_protocol::{Command, ErrorCode, Event, ProjectId, Reply, RequestId, RpcError, Thread, ThreadId};
+use futures_util::{StreamExt, stream};
 use tokio::sync::Notify;
 
 use super::forge::{Detail, Forge, ForgeError, Gh, Outcome, Remark, selector};
@@ -60,7 +60,7 @@ impl super::Git {
             return match reply {
                 PullRead::Found { login, view } => Ok((login, Some(super::forge::detail(&view)?))),
                 PullRead::Missing => Ok((None, None)),
-                PullRead::Limited => Err(ForgeError::RateLimited),
+                PullRead::Limited => Err(ForgeError::GatewayLimited),
             };
         }
         let forge = self.forge_for(dir).await;
@@ -105,9 +105,9 @@ impl super::Git {
 pub struct Timing {
     /// How often the loop looks for work: reads due, follow-ups to deliver.
     pub tick: Duration,
-    /// Between reads of an open pull request while its thread is active or watched.
+    /// Between reads of an active pull request or one with checks running.
     pub open: Duration,
-    /// Between reads once the thread has been idle for `idle_after`.
+    /// Between reads once the pull request has been idle for `idle_after`.
     pub idle: Duration,
     pub idle_after: Duration,
     /// The longest a failing read backs off.
@@ -127,13 +127,13 @@ impl Default for Timing {
         Self {
             tick: Duration::from_secs(5),
             open: Duration::from_secs(60),
-            idle: Duration::from_secs(10 * 60),
-            idle_after: Duration::from_secs(60 * 60),
-            backoff_max: Duration::from_secs(30 * 60),
+            idle: Duration::from_secs(5 * 60),
+            idle_after: Duration::from_secs(30 * 60),
+            backoff_max: Duration::from_secs(15 * 60),
             rate_pause: Duration::from_secs(15 * 60),
-            discover: Duration::from_secs(10 * 60),
+            discover: Duration::from_secs(15 * 60),
             discover_within: Duration::from_secs(24 * 60 * 60),
-            reads_per_tick: 10,
+            reads_per_tick: 50,
         }
     }
 }
@@ -142,6 +142,28 @@ impl Default for Timing {
 struct Due {
     at: Instant,
     failures: u32,
+}
+
+enum SyncResult {
+    Linked { open: bool, active: bool },
+    Missing,
+    Done,
+}
+
+fn closed_mark(id: &ThreadId, pr: &Detail) -> Row {
+    let key = format!("closed:{}:", pr.number);
+    if pr.state == PrState::Closed {
+        Row::Mark {
+            thread: id.clone(),
+            key,
+            at: pr.closed_at.unwrap_or_else(now),
+        }
+    } else {
+        Row::Unmark {
+            thread: id.clone(),
+            prefix: key,
+        }
+    }
 }
 
 /// What the satellite keeps for pull requests.
@@ -246,7 +268,9 @@ pub(crate) fn forge_error(error: ForgeError) -> RpcError {
             ErrorCode::Unsupported,
             ftll_protocol::git::Forge::Missing.why().unwrap_or_default(),
         ),
-        ForgeError::RateLimited => RpcError::new(ErrorCode::Conflict, error.to_string()),
+        ForgeError::RateLimited | ForgeError::GatewayLimited => {
+            RpcError::new(ErrorCode::Conflict, error.to_string())
+        }
         ForgeError::Timeout(_) => RpcError::new(ErrorCode::Backend, error.to_string()),
         ForgeError::Failed(message) => RpcError::new(ErrorCode::Conflict, message),
     }
@@ -365,6 +389,15 @@ impl<B: Backend> Orchestrator<B> {
 
     /// Links `detail` to `thread`. Relinking the one already linked updates it and keeps its watch.
     pub(crate) async fn pr_link(&self, thread: &ThreadId, detail: &Detail) -> Result<ThreadPr, RpcError> {
+        self.link_detail(thread, detail, false).await
+    }
+
+    async fn link_detail(
+        &self,
+        thread: &ThreadId,
+        detail: &Detail,
+        discovered: bool,
+    ) -> Result<ThreadPr, RpcError> {
         let held = self.git.prs.thread_lock(thread);
         let _held = held.lock().await;
         let (id, detail) = (thread.clone(), detail.clone());
@@ -376,6 +409,17 @@ impl<B: Backend> Orchestrator<B> {
                     .map_err(internal)?
                     .ok_or_else(|| not_found(format!("thread {id}")))?
                     .pr;
+                // A branch lookup may finish after a manual link or unlink.
+                if discovered
+                    && (current.is_some()
+                        || inner
+                            .store
+                            .pr_mark(&id, &ignore_key(detail.number))
+                            .map_err(internal)?
+                            .is_some())
+                {
+                    return Err(bad("The pull request link changed during discovery"));
+                }
                 let same = current.as_ref().is_some_and(|c| c.number == detail.number);
                 let pr = detail.thread_pr(same && current.as_ref().is_some_and(|c| c.watch));
                 let event = match &current {
@@ -393,6 +437,7 @@ impl<B: Backend> Orchestrator<B> {
                     thread: id.clone(),
                     prefix: ignore_key(detail.number),
                 }];
+                prs.push(closed_mark(&id, &detail));
                 if let Some(old) = current.filter(|c| c.number != detail.number) {
                     prs.push(Row::Unmark {
                         thread: id.clone(),
@@ -544,18 +589,26 @@ impl<B: Backend> Orchestrator<B> {
     }
 
     /// Reads `thread`'s pull request and records what changed, with any follow-up its watch owes.
-    /// Only an open one, unless `forced`. Returns whether it is still open.
+    /// Returns whether the PR is still open.
     pub async fn pr_sync(&self, thread: &ThreadId, forced: bool) -> Result<bool, ForgeError> {
+        match self.sync_link(thread, forced).await? {
+            SyncResult::Missing => Err(ForgeError::Failed("The linked pull request is gone".into())),
+            SyncResult::Linked { open, .. } => Ok(open),
+            SyncResult::Done => Ok(false),
+        }
+    }
+
+    async fn sync_link(&self, thread: &ThreadId, forced: bool) -> Result<SyncResult, ForgeError> {
         let held = self.git.prs.thread_lock(thread);
         let _held = held.lock().await;
         let Ok(found) = self.load_thread(thread).await else {
-            return Ok(false);
+            return Ok(SyncResult::Done);
         };
         let Some(current) = found.pr.clone() else {
-            return Ok(false);
+            return Ok(SyncResult::Done);
         };
-        if !forced && !current.state.is_open() {
-            return Ok(false);
+        if !forced && current.state == PrState::Merged {
+            return Ok(SyncResult::Done);
         }
         let target = self
             .git_target(thread)
@@ -576,25 +629,29 @@ impl<B: Backend> Orchestrator<B> {
             )
             .await?;
         let Some(detail) = detail else {
-            return Err(ForgeError::Failed(format!(
-                "pull request #{} is gone",
-                current.number
-            )));
+            return Ok(SyncResult::Missing);
         };
+        let timing = self.git.prs.timing();
+        let active = detail
+            .checks
+            .iter()
+            .any(|check| check.outcome == Outcome::Pending)
+            || now().saturating_sub(detail.updated_at.unwrap_or(found.updated_at))
+                < i64::try_from(timing.idle_after.as_millis()).unwrap_or(i64::MAX);
         let (id, number) = (thread.clone(), current.number);
         // Thread extras (U4)
         let keep_merged = !self
             .settings
             .settle_on_merge()
             .unwrap_or(!self.options.keep_merged);
-        let open = self
-            .with(move |inner, live| -> Result<bool, RpcError> {
+        let result = self
+            .with(move |inner, live| -> Result<SyncResult, RpcError> {
                 // Re-read under the store lock: a delete may have come in meanwhile.
                 let Some(now_thread) = inner.store.thread(&id).map_err(internal)? else {
-                    return Ok(false);
+                    return Ok(SyncResult::Done);
                 };
                 let Some(current) = now_thread.pr.filter(|p| p.number == number) else {
-                    return Ok(false);
+                    return Ok(SyncResult::Done);
                 };
                 let ended = !detail.state.is_open();
                 // Thread extras (U4): settle on merge, once, as it merges, if it's on the shelf
@@ -610,6 +667,9 @@ impl<B: Backend> Orchestrator<B> {
                 let mut pr = detail.thread_pr(current.watch && !ended);
                 pr.watch = current.watch && !ended;
                 let mut rows = Vec::new();
+                if current.state != pr.state {
+                    rows.push(closed_mark(&id, &detail));
+                }
                 let mut lines = Vec::new();
                 if current.watch {
                     let since = match inner.store.pr_mark(&id, &watch_key(number)).map_err(internal)? {
@@ -685,11 +745,18 @@ impl<B: Backend> Orchestrator<B> {
                         },
                     )?;
                 }
-                Ok(pr.state.is_open())
+                Ok(if pr.state == PrState::Merged {
+                    SyncResult::Done
+                } else {
+                    SyncResult::Linked {
+                        open: pr.state.is_open(),
+                        active,
+                    }
+                })
             })
             .await
             .map_err(|e| ForgeError::Failed(e.message))?;
-        Ok(open)
+        Ok(result)
     }
 
     /// Sends the follow-ups owed to agents that are free now.
@@ -761,56 +828,55 @@ impl<B: Backend> Orchestrator<B> {
             .read(move |store| store.threads_without_prs(since))
             .await
             .unwrap_or_default();
-        for thread in threads.into_iter().take(20) {
-            let Ok(target) = self.git_target(&thread.id).await else {
-                continue;
-            };
-            let status = ops::status(&target.dir, target.worktree).await;
-            let Some(branch) = status.branch.clone() else {
-                continue;
-            };
-            let head = match (&status.upstream, &status.remote) {
-                (Some(up), Some(remote)) => up
-                    .strip_prefix(&format!("{remote}/"))
-                    .unwrap_or(&branch)
-                    .to_owned(),
-                _ => continue,
-            };
-            let base = status.base.as_deref().map(|b| b.rsplit('/').next().unwrap_or(b));
-            if base == Some(head.as_str()) {
-                continue;
-            }
-            self.git
-                .prs
-                .reads
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let (_, detail) = self
-                .git
-                .read_pr(
-                    &target.project,
-                    &target.dir,
-                    &target.common,
-                    PullSelector::Branch(head.clone()),
-                    false,
-                )
-                .await?;
-            let Some(detail) = detail else {
-                continue;
-            };
-            if !detail.state.is_open() || detail.head != head {
-                continue;
-            }
-            let (id, key) = (thread.id.clone(), ignore_key(detail.number));
-            let ignored = self
-                .read(move |store| store.pr_mark(&id, &key))
-                .await
-                .ok()
-                .flatten()
-                .is_some();
-            if !ignored {
-                let _ = self.pr_link(&thread.id, &detail).await;
-            }
+        let mut reads = stream::iter(threads.into_iter().take(20))
+            .map(|thread| self.discover_thread(thread))
+            .buffer_unordered(5);
+        while let Some(result) = reads.next().await {
+            result?;
         }
+        Ok(())
+    }
+
+    async fn discover_thread(&self, thread: Thread) -> Result<(), ForgeError> {
+        let Ok(target) = self.git_target(&thread.id).await else {
+            return Ok(());
+        };
+        let status = ops::status(&target.dir, target.worktree).await;
+        let Some(branch) = status.branch.clone() else {
+            return Ok(());
+        };
+        let head = match (&status.upstream, &status.remote) {
+            (Some(up), Some(remote)) => up
+                .strip_prefix(&format!("{remote}/"))
+                .unwrap_or(&branch)
+                .to_owned(),
+            _ => return Ok(()),
+        };
+        let base = status.base.as_deref().map(|b| b.rsplit('/').next().unwrap_or(b));
+        if base == Some(head.as_str()) {
+            return Ok(());
+        }
+        self.git
+            .prs
+            .reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (_, detail) = self
+            .git
+            .read_pr(
+                &target.project,
+                &target.dir,
+                &target.common,
+                PullSelector::Branch(head.clone()),
+                false,
+            )
+            .await?;
+        let Some(detail) = detail else {
+            return Ok(());
+        };
+        if !detail.state.is_open() || detail.head != head {
+            return Ok(());
+        }
+        let _ = self.link_detail(&thread.id, &detail, true).await;
         Ok(())
     }
 
@@ -825,7 +891,7 @@ impl<B: Backend> Orchestrator<B> {
             return 0;
         }
         let threads = self
-            .read(|store| store.threads_with_open_prs())
+            .read(|store| store.threads_with_live_prs(now() - 24 * 60 * 60 * 1000))
             .await
             .unwrap_or_default();
         let open: HashSet<ThreadId> = threads.iter().map(|t| t.id.clone()).collect();
@@ -849,51 +915,54 @@ impl<B: Backend> Orchestrator<B> {
         };
         due.sort_by_key(|(at, _)| *at);
         let mut reads = 0;
-        for (_, thread) in due.into_iter().take(timing.reads_per_tick) {
+        let mut pending = stream::iter(due.into_iter().take(timing.reads_per_tick))
+            .map(|(at, thread)| async move {
+                let result = self.sync_link(&thread.id, false).await;
+                (at, thread.id, result)
+            })
+            .buffer_unordered(25);
+        while let Some((at, id, result)) = pending.next().await {
             reads += 1;
-            let active =
-                now() - thread.updated_at < i64::try_from(timing.idle_after.as_millis()).unwrap_or(i64::MAX);
-            let watched = thread.pr.as_ref().is_some_and(|p| p.watch);
-            let every = if active || watched {
-                timing.open
-            } else {
-                timing.idle
-            };
-            let result = self.pr_sync(&thread.id, false).await;
             let mut table = lock(&prs.due);
-            match result {
-                Ok(true) => {
-                    table.insert(
-                        thread.id,
-                        Due {
-                            at: Instant::now() + every,
-                            failures: 0,
-                        },
-                    );
+            // A concurrent relink or Watch has already requested an earlier read.
+            let Some(due) = table.get_mut(&id).filter(|due| due.at == at) else {
+                continue;
+            };
+            let wait = match result {
+                Ok(SyncResult::Done) => {
+                    table.remove(&id);
+                    continue;
                 }
-                Ok(false) => {
-                    table.remove(&thread.id);
+                Ok(result) => {
+                    due.failures = 0;
+                    match result {
+                        SyncResult::Linked {
+                            active: true,
+                            open: true,
+                        } => timing.open,
+                        SyncResult::Missing => timing.discover,
+                        _ => timing.idle,
+                    }
                 }
+                // The shared gateway owns Retry-After and the credential's quota.
+                // A managed PR must not pause unrelated forges on this satellite.
+                Err(ForgeError::GatewayLimited) => timing.open,
                 Err(ForgeError::RateLimited) => {
                     *lock(&prs.paused_until) = Some(Instant::now() + timing.rate_pause);
                     tracing::warn!("forge rate limit reached, pausing pull request reads");
-                    break;
+                    timing.rate_pause
                 }
                 Err(error) => {
-                    let failures = table.get(&thread.id).map_or(0, |d| d.failures) + 1;
-                    let wait = every
-                        .saturating_mul(1u32 << failures.min(16))
+                    let wait = timing
+                        .open
+                        .saturating_mul(1u32 << due.failures.min(16))
                         .min(timing.backoff_max);
-                    tracing::debug!(thread = %thread.id, %error, ?wait, "a pull request read failed");
-                    table.insert(
-                        thread.id,
-                        Due {
-                            at: Instant::now() + wait,
-                            failures,
-                        },
-                    );
+                    due.failures = due.failures.saturating_add(1);
+                    tracing::debug!(thread = %id, %error, ?wait, "a pull request read failed");
+                    wait
                 }
-            }
+            };
+            due.at = Instant::now() + wait;
         }
         let discover = {
             let mut last = lock(&prs.discovered_at);
@@ -903,7 +972,10 @@ impl<B: Backend> Orchestrator<B> {
             }
             due
         };
-        if discover && let Err(ForgeError::RateLimited) = self.pr_discover(timing.discover_within).await {
+        if discover
+            && !prs.paused()
+            && let Err(ForgeError::RateLimited) = self.pr_discover(timing.discover_within).await
+        {
             *lock(&prs.paused_until) = Some(Instant::now() + timing.rate_pause);
         }
         // A follow-up a read just recorded goes out now if the agent is free.

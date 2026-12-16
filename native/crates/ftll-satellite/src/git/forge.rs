@@ -34,6 +34,8 @@ pub enum ForgeError {
     Missing,
     #[error("The forge reached its rate limit. FTLL will try again later.")]
     RateLimited,
+    #[error("The Construct is waiting for GitHub. FTLL will try again later.")]
+    GatewayLimited,
     #[error("The forge CLI took longer than {0:?}")]
     Timeout(Duration),
     #[error("{0}")]
@@ -93,6 +95,8 @@ pub struct Remark {
 /// Everything FTLL reads of a pull request.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Detail {
+    pub updated_at: Option<i64>,
+    pub closed_at: Option<i64>,
     pub number: u64,
     pub url: String,
     pub title: String,
@@ -326,7 +330,7 @@ impl Gh {
 }
 
 /// The fields `gh pr view --json` is asked for.
-pub const FIELDS: &str = "number,url,title,state,isDraft,headRefName,baseRefName,headRefOid,reviewDecision,reviewRequests,statusCheckRollup,reviews,comments,author,body,isCrossRepository,additions,deletions,changedFiles";
+pub const FIELDS: &str = "number,url,title,state,updatedAt,closedAt,isDraft,headRefName,baseRefName,headRefOid,reviewDecision,reviewRequests,statusCheckRollup,reviews,comments,author,body,isCrossRepository,additions,deletions,changedFiles";
 
 impl Forge for Gh {
     fn status(&self) -> BoxFuture<'_, ForgeState> {
@@ -583,6 +587,8 @@ async fn read_capped(mut from: impl AsyncRead + Unpin, cap: usize) -> std::io::R
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct View {
+    updated_at: Option<String>,
+    closed_at: Option<String>,
     number: u64,
     url: String,
     #[serde(default)]
@@ -830,6 +836,8 @@ pub fn detail(json: &str) -> Result<Detail, ForgeError> {
     let checks = checks_of(v.status_check_rollup.unwrap_or_default());
     let remarks = remarks_of(v.reviews.unwrap_or_default(), v.comments.unwrap_or_default());
     Ok(Detail {
+        updated_at: v.updated_at.as_deref().and_then(utc_millis),
+        closed_at: v.closed_at.as_deref().and_then(utc_millis),
         requested: v
             .review_requests
             .unwrap_or_default()

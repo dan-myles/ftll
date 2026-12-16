@@ -81,12 +81,12 @@ pub(crate) async fn fetch(
             (format!("refs/heads/{branch}"), None)
         }
         FetchRef::Pull(number) if number > 0 && key.parts().0 == "github.com" => {
-            (format!("refs/ftll/pr/{number}"), Some(number))
+            (format!("refs/remotes/origin/pr/{number}"), Some(number))
         }
         _ => return Err(RpcError::new(ErrorCode::BadRequest, "Invalid upstream ref")),
     };
     let mirrors = &commander.repos().mirrors;
-    if refresh {
+    if refresh || pull.is_some() {
         mirrors.refresh(&key, &url).await
     } else {
         mirrors.fetch(&key, &url).await
@@ -94,24 +94,16 @@ pub(crate) async fn fetch(
     .map_err(unreachable_host)?;
     let _held = mirrors.state(&key).lock_owned().await;
     let path = mirrors.path(&key);
-    if let Some(number) = pull {
-        git(
-            &path,
-            &[
-                "fetch",
-                "--quiet",
-                "--no-tags",
-                "origin",
-                &format!("+refs/pull/{number}/head:{name}"),
-            ],
-        )
-        .await
-        .map_err(unreachable_host)?;
-    }
     let tip = git(&path, &["rev-parse", "--verify", &name])
         .await
         .map_err(|_| RpcError::new(ErrorCode::NotFound, format!("No {name} on {key}")))?;
     let extra = pull.map(|number| format!("refs/ftll/pr/{number}"));
+    if let Some(reference) = &extra {
+        // Only the explicitly requested PR can travel in this bundle.
+        git(&path, &["update-ref", reference, tip.trim()])
+            .await
+            .map_err(failed)?;
+    }
     copy(commander, machine, &key, &url, extra.as_deref()).await?;
     Ok(tip.trim().to_owned())
 }

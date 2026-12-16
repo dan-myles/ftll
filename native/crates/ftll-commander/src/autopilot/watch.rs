@@ -5,6 +5,7 @@ use std::sync::Weak;
 use std::time::Duration;
 
 use crate::repos::github::Class;
+use futures_util::{StreamExt, stream};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::observe::{self, Read};
@@ -84,9 +85,16 @@ pub(crate) fn reschedule(tx: &Connection, now: Millis) -> crate::Result<()> {
     Ok(())
 }
 
+struct Due {
+    binding: Binding,
+    revision: i64,
+    started: Millis,
+    wake: bool,
+}
+
 enum Next {
     Sleep(Millis),
-    Read(Binding, i64, Millis),
+    Read(Vec<Due>),
 }
 
 fn next(core: &Core) -> crate::Result<Next> {
@@ -107,14 +115,27 @@ fn next(core: &Core) -> crate::Result<Next> {
     if wait > 0 {
         return Ok(Next::Sleep(wait.min(10 * MINUTE)));
     }
-    let (json, revision): (String, i64) = conn.query_row(
-        "SELECT job,revision FROM autopilot a WHERE active=1 AND due=?1 AND NOT EXISTS
-            (SELECT 1 FROM autopilot_work w WHERE w.repo=a.repo AND w.number=a.number) LIMIT 1",
-        [due],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+    let mut stmt = conn.prepare(
+        "SELECT job,revision,due FROM autopilot a WHERE active=1 AND due<=?1 AND NOT EXISTS
+            (SELECT 1 FROM autopilot_work w WHERE w.repo=a.repo AND w.number=a.number)
+            ORDER BY due LIMIT 25",
     )?;
-    let job: Job = serde_json::from_str(&json)?;
-    Ok(Next::Read(job.binding, revision, job.started))
+    let mut rows = stmt.query([core.now()])?;
+    let mut reads = Vec::new();
+    while let Some(row) = rows.next()? {
+        let job: Job = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        let due: Millis = row.get(2)?;
+        // The SQL deadline moves independently of the saved job on an event.
+        // An answer, resume or completed action also requests an immediate read.
+        let wake = job.sweep != Some(due) || job.awaiting.is_some() || job.errors > 0;
+        reads.push(Due {
+            binding: job.binding,
+            revision: row.get(1)?,
+            started: job.started,
+            wake,
+        });
+    }
+    Ok(Next::Read(reads))
 }
 
 pub(crate) async fn drive(commander: Weak<Commander>) {
@@ -124,27 +145,45 @@ pub(crate) async fn drive(commander: Weak<Commander>) {
     while let Some(c) = commander.upgrade() {
         let wait = match c.read(next).await {
             Ok(Next::Sleep(wait)) => wait,
-            Ok(Next::Read(binding, revision, started)) => {
-                let target = binding.clone();
-                let current = c
-                    .read(move |core| Binding::resolve(core, &target.thread).ok() == Some(target))
-                    .await;
-                let result = if current {
-                    Some(observe::read(&c.repos().github, &binding, started, Class::Watch).await)
-                } else {
-                    None
-                };
-                let scale = c.repos().github.interval_scale();
-                match c
-                    .with(move |inner| finish(&mut inner.core, &binding, revision, result, scale))
-                    .await
-                {
-                    Ok(()) => continue,
-                    Err(error) => {
+            Ok(Next::Read(reads)) => {
+                let owner = &c;
+                let mut results = stream::iter(reads)
+                    .map(|due| async move {
+                        let Due {
+                            binding,
+                            revision,
+                            started,
+                            wake,
+                        } = due;
+                        let target = binding.clone();
+                        let current = owner
+                            .read(move |core| Binding::resolve(core, &target.thread).ok() == Some(target))
+                            .await;
+                        let result = if current {
+                            Some(
+                                observe::read(&owner.repos().github, &binding, started, Class::Watch, wake)
+                                    .await,
+                            )
+                        } else {
+                            None
+                        };
+                        let scale = owner.repos().github.interval_scale();
+                        owner
+                            .with(move |inner| finish(&mut inner.core, &binding, revision, result, scale))
+                            .await
+                    })
+                    .buffer_unordered(25);
+                let mut failed = false;
+                while let Some(result) = results.next().await {
+                    if let Err(error) = result {
                         tracing::warn!(%error,"could not save an Autopilot observation");
-                        MINUTE
+                        failed = true;
                     }
                 }
+                if !failed {
+                    continue;
+                }
+                MINUTE
             }
             Err(error) => {
                 tracing::warn!(%error,"could not schedule an Autopilot observation");
@@ -195,6 +234,7 @@ fn finish(
         job.stop("The thread or pull request changed");
     }
     let complete = complete && job.active && job.errors == 0 && job.observed == Some(now);
+    job.sweep = complete.then_some(job.due);
     let mut difference = false;
     core.write(vec![], |tx| {
         if complete {
@@ -233,7 +273,7 @@ impl Job {
             }
             Read::Incomplete => {
                 self.errors = self.errors.saturating_add(1);
-                self.interval = (self.interval * 2).min(10 * MINUTE);
+                self.interval = (MINUTE << self.errors.saturating_sub(1).min(4)).min(15 * MINUTE);
                 self.due = now + self.interval;
                 self.summary = "GitHub did not confirm the branch, checks and reviews".into();
                 self.state = State::Waiting;
@@ -253,10 +293,11 @@ impl Job {
                 self.awaiting = None;
                 self.errors = 0;
                 self.observed = Some(now);
-                self.interval = if self.view.as_ref() == Some(&view) {
-                    (self.interval * 2).min(10 * MINUTE)
-                } else {
+                self.interval = if view.pending_checks || view.updated.is_none_or(|at| at > now - 30 * MINUTE)
+                {
                     MINUTE
+                } else {
+                    5 * MINUTE
                 };
                 self.due = now + self.interval;
                 self.scope.get_or_insert_with(|| view.files.clone());

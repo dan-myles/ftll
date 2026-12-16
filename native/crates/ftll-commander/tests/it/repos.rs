@@ -82,8 +82,10 @@ async fn a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more() {
     let (bare, work, count, script) = upstream(root.path());
     let mirrors = &commander.repos().mirrors;
     mirrors.set_upload_pack(Some(script));
-    let key = RepoKey::parse("example.com/org/app").unwrap();
+    let key = RepoKey::parse("github.com/org/app").unwrap();
     let url = bare.to_str().unwrap().to_owned();
+    git(&bare, &["update-ref", "refs/pull/42/head", "main"]);
+    git(&bare, &["update-ref", "refs/pull/42/merge", "main"]);
 
     // Six threads start on the repository at once: one fetch, the rest join it.
     let asks = (0..6).map(|_| mirrors.fetch(&key, &url));
@@ -94,7 +96,14 @@ async fn a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more() {
     assert_eq!(fetches(&count), 1, "the host saw one fetch");
     let head = git(&work, &["rev-parse", "HEAD"]);
     let refs = mirrors.refs(&key).await.unwrap();
-    assert!(refs.contains(&("refs/heads/main".to_owned(), head)), "{refs:?}");
+    assert_eq!(refs, [("refs/heads/main".to_owned(), head.clone())]);
+    let mirror = mirrors.path(&key);
+    let pr = "refs/remotes/origin/pr/42";
+    assert_eq!(git(&mirror, &["rev-parse", pr]), head);
+    assert_eq!(
+        git(&mirror, &["for-each-ref", "--format=%(refname)"]),
+        format!("refs/heads/main\n{pr}")
+    );
 
     // Asked again soon after: answered by the fetch that just ran.
     assert_eq!(mirrors.fetch(&key, &url).await, Ok(Fetched::Joined));
@@ -104,6 +113,12 @@ async fn a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more() {
     std::fs::write(work.join("a.txt"), "two\n").unwrap();
     git(&work, &["commit", "-qam", "two"]);
     git(&work, &["push", "-q", "origin", "main"]);
+    // Simulate a mirror created before the PR refspec was added.
+    git(
+        &mirror,
+        &["config", "--unset-all", "remote.origin.fetch", "refs/pull/"],
+    );
+    git(&bare, &["update-ref", "refs/pull/42/head", "main"]);
     let presses = (0..3).map(|_| mirrors.refresh(&key, &url));
     let answers = futures_util::future::join_all(presses).await;
     assert_eq!(
@@ -113,6 +128,7 @@ async fn a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more() {
     );
     assert_eq!(fetches(&count), 2);
     let head = git(&work, &["rev-parse", "HEAD"]);
+    assert_eq!(git(&mirror, &["rev-parse", pr]), head);
     assert!(
         mirrors
             .refs(&key)

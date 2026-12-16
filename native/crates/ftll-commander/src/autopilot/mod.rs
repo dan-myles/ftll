@@ -116,6 +116,8 @@ struct Job {
     observed: Option<Millis>,
     due: Millis,
     interval: Millis,
+    #[serde(default)]
+    sweep: Option<Millis>,
     errors: u8,
     view: Option<Observation>,
     scope: Option<Vec<String>>,
@@ -153,6 +155,7 @@ impl Job {
             observed: None,
             due: now,
             interval: 60_000,
+            sweep: None,
             errors: 0,
             view: None,
             scope: None,

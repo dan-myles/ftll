@@ -74,7 +74,9 @@ bytes and time, treat missing pages or permission errors as incomplete and surfa
 Only use GitHub API paths derived from the bound repository and numeric ids. Never follow URLs in
 logs or comments with the Construct's credentials.
 
-Start at one minute, double after unchanged observations to ten minutes. A push, a linked-PR
+Read up to 25 due jobs together. Check each minute during CI or within 30 minutes of an
+update, then every five minutes. The [shared change feeds](REPOS.md#25-one-github-client-on-the-construct)
+can skip unchanged PRs. An incomplete read backs off from one minute to 15. A push, a linked-PR
 event or an explicit resume schedules one fresh read. Coalesce these signals and respect
 Retry-After and the shared backoff even on wake. Never replay missed ticks after sleep.
 The satellite's existing PR sync still updates the thread. A watched PR and Autopilot must not
