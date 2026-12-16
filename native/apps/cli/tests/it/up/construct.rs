@@ -24,7 +24,7 @@ async fn snapshot(app: &mut Client) -> chief::Chief {
     *snapshot
 }
 
-async fn capture(desktop: &mut Desktop, key: &str, name: &str) {
+pub(super) async fn capture(desktop: &mut Desktop, key: &str, name: &str) {
     desktop.wait("main", key).await;
     if let Some(dir) = std::env::var_os("FTLL_KEEP_UI_RUN") {
         std::fs::create_dir_all(&dir).unwrap();
@@ -35,11 +35,15 @@ async fn capture(desktop: &mut Desktop, key: &str, name: &str) {
     println!("Construct {name} showed {key}");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires a macOS desktop and ftll-desktop next to ftll"]
-async fn route_an_idea_and_review_the_brief() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+/// The model follows the scripted satellite. The native client and all links are real.
+pub(super) async fn fleet(
+    root: &Path,
+) -> (
+    std::sync::Arc<ftll_commander::Commander>,
+    Daemon,
+    Client,
+    std::net::SocketAddr,
+) {
     let commander = ftll_commander::Commander::open_with(&root.join("commander"), "hq", Some("sat-1".into()))
         .await
         .unwrap();
@@ -74,6 +78,15 @@ async fn route_an_idea_and_review_the_brief() {
     );
     let mut app = Client::connect_as(addr, Some(auth)).await;
     online(&mut app).await;
+    (commander, sat, app, addr)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a macOS desktop and ftll-desktop next to ftll"]
+async fn route_an_idea_and_review_the_brief() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (commander, _sat, mut app, addr) = fleet(&root).await;
     let website = project(&mut app, &root.join("website")).await;
     app.command(Command::Hub(hub::Command::Enable {
         project: website.id,
@@ -87,6 +100,7 @@ async fn route_an_idea_and_review_the_brief() {
     desktop.click("main", "chief-open").await;
     desktop.wait("main", "chief-ideas").await;
     let thread = snapshot(&mut app).await.thread.unwrap();
+    desktop.wait("main", "composer-input").await;
     let Reply::ToolResult { result } = app
         .command(Command::Tool(tool::Command::Call {
             tool: ftll_mcp::tools::commander::NAME.into(),
@@ -190,9 +204,11 @@ async fn route_an_idea_and_review_the_brief() {
         loop {
             if let Some(answer) = commander
                 .read(|core| {
-                    ftll_commander::hub::outbox::notices(core).unwrap()[0]
-                        .answer
-                        .clone()
+                    ftll_commander::hub::outbox::notices(core)
+                        .unwrap()
+                        .into_iter()
+                        .find(|notice| notice.title == "Publish the website today?")
+                        .and_then(|notice| notice.answer)
                 })
                 .await
             {
