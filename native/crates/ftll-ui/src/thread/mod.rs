@@ -903,10 +903,12 @@ fn footer(s: &State, th: &Theme) -> El {
     // Fleet UI: the thread's machine is offline.
     let transfer = crate::machines::transfer::line(s, th);
     let offline = crate::machines::thread::strip(s, th);
-    let over_text = frost && transfer.is_none() && offline.is_none();
+    let script = crate::scripts::running::view(s, th);
+    let over_text = frost && transfer.is_none() && offline.is_none() && script.is_none();
     footer
         .children(transfer)
         .children(offline)
+        .children(script)
         .child(composer::view(s, th, over_text))
 }
 

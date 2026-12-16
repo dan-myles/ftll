@@ -532,3 +532,73 @@ fn review_comments_wait_in_the_composer_and_ride_the_next_message_once() {
     assert!(rt.find("review-chip").is_none(), "sent once, then gone");
     assert!(rt.state.git.diff.annotations().is_empty());
 }
+
+#[test]
+fn script_shortcut_uses_the_first_manual_entry_and_edit_opens_its_config() {
+    use ftll_protocol::files::{self, Body, FileContent};
+    let (mut rt, sent) = runtime(super::scenes::menu);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Command('r'),
+        mods: rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    step(&mut rt);
+    let (_, command) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::ScriptsRun { .. })));
+    assert!(matches!(command, Command::Repo(repo::Command::ScriptsRun { script, .. }) if script == "dev"));
+    press(&mut rt, "scripts-edit");
+    let (read, command) = sent.last(|c| matches!(c, Command::Files(files::Command::Read { .. })));
+    assert!(matches!(command, Command::Files(files::Command::Read { path, .. }) if path == "ftll.json"));
+    answer(
+        &mut rt,
+        &read,
+        Ok(Reply::Workspace(files::Reply::Content {
+            file: FileContent {
+                path: "ftll.json".into(),
+                hash: "original".into(),
+                size: 2,
+                body: Body::Text { text: "{}".into() },
+            },
+        })),
+    );
+    assert!(rt.find("files-editor").is_some());
+}
+
+#[test]
+fn script_output_follows_the_running_pane_and_opens_it_without_launching_a_shell() {
+    let (mut rt, sent) = runtime(super::scenes::running);
+    let last = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("script-line-2"))
+            .and_then(|e| e.text.clone())
+    };
+    assert_eq!(last(&rt).as_deref(), Some("Running target/debug/ftll-desktop"));
+    rt.update(|s, _| {
+        let pane = s
+            .terminal
+            .threads
+            .get_mut(s.selected.as_ref().unwrap())
+            .unwrap()
+            .panes
+            .values_mut()
+            .next()
+            .unwrap();
+        pane.session.feed(b"\x1b[32mReady\x1b[0m on port 8000\r\n");
+    });
+    step(&mut rt);
+    assert_eq!(last(&rt).as_deref(), Some("Ready on port 8000"));
+    press(&mut rt, "script-output");
+    assert_eq!(rt.state.git.tab, crate::git::Tab::Terminal);
+    let group = &rt.state.terminal.threads[rt.state.selected.as_ref().unwrap()];
+    assert_eq!(group.panes.len(), 1);
+    assert_eq!(group.focused().unwrap().terminal.as_str(), "script-dev");
+    press(&mut rt, "script-running-stop");
+    sent.last(|c| {
+        is_repo(
+            c,
+            |r| matches!(r, repo::Command::ScriptsStop { script, .. } if script == "dev"),
+        )
+    });
+}

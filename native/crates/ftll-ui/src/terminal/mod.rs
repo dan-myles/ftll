@@ -448,17 +448,23 @@ impl State {
 
 // Projects and scripts
 impl State {
-    /// A script's terminal started: a thread whose terminals this app already shows gets it as a
-    /// tab. One not loaded yet attaches it with the rest when its tab first shows.
+    /// Attach an existing script PTY for the output above the composer. Keep
+    /// the user's current pane and let the Terminal tab list other PTYs later.
     pub(crate) fn terminal_adopt(&mut self, thread: &ThreadId, terminal: &TerminalId) {
-        let missing = self
-            .terminal
-            .threads
-            .get(thread)
-            .is_some_and(|g| g.loaded && !g.panes.values().any(|p| &p.terminal == terminal));
-        if missing {
-            self.attach_in_background(thread, [terminal.clone()]);
+        if let Some(group) = self.terminal.threads.get_mut(thread)
+            && let Some(pane) = group.panes.values().find(|p| &p.terminal == terminal)
+        {
+            if !matches!(
+                pane.session.screen.status,
+                emulator::Status::Exited(_) | emulator::Status::Closed | emulator::Status::Failed(_)
+            ) {
+                return;
+            }
+            // Running the same script again reuses its terminal ID.
+            let id = pane.id;
+            drop_pane(group, id);
         }
+        self.attach_in_background(thread, [terminal.clone()]);
     }
 
     /// Shows `terminal`'s tab focused, attaching it first when this app hasn't yet.

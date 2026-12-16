@@ -387,3 +387,73 @@ esac
     );
     up.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, Git, OpenCode and the e2e gateway. Run scripts/e2e/project-scripts.sh"]
+async fn run_and_stop_a_project_script_from_the_desktop() {
+    use crate::e2e_composer::run_desktop_at_size;
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let checkout = root.join("project");
+    git(&root, &["init", "-q", "-b", "main", "project"]);
+    git(&checkout, &["config", "user.name", "Test"]);
+    git(&checkout, &["config", "user.email", "test@example.com"]);
+    let command = "printf 'Starting\\nListening\\nJuniper %s\\n' ready; read -r answer";
+    let config = json!({"scripts":[{"name":"Run desktop", "command":command}]});
+    std::fs::write(checkout.join("ftll.json"), config.to_string()).unwrap();
+    git(&checkout, &["add", "ftll.json"]);
+    git(&checkout, &["commit", "-qm", "Start project"]);
+    let (up, mut app, thread) = super::gateway_thread(&data, &checkout).await;
+    app.command(Command::ProjectTrustSet {
+        project: thread.project.clone(),
+        trust: ftll_protocol::ProjectTrust::Trusted,
+    })
+    .await
+    .unwrap();
+    let (live, edit) = run_desktop_at_size(
+        &data,
+        up.addr,
+        json!([
+            {"t":0.1, "key":format!("thread-{}",thread.id), "wait_s":60},
+            {"t":0.2, "key":"scripts-control", "wait_s":60},
+            {"t":0.3, "key":"script-run-run-desktop", "wait_s":60},
+            {"t":0.4, "type":"move", "key":"script-line-2", "wait_s":60},
+            {"t":0.5, "type":"mark", "name":"before"},
+            {"t":0.6, "key":"script-output", "wait_s":60},
+            {"t":0.7, "type":"move", "key":"terminal", "wait_s":60},
+            {"t":0.8, "key":"script-running-stop", "wait_s":60},
+            {"t":0.9, "key":"scripts-control", "wait_s":60},
+            {"t":1.0, "type":"move", "key":"script-run-run-desktop", "wait_s":60},
+            {"t":1.1, "key":"scripts-edit", "wait_s":60},
+            {"t":1.2, "type":"move", "key":"files-editor", "wait_s":60},
+            {"t":1.3, "type":"mark", "name":"after"}
+        ]),
+        "1440x900",
+    )
+    .await;
+    assert!(
+        live.iter().any(|e| e["text"] == "Juniper ready"),
+        "the PTY output reached the composer"
+    );
+    assert!(edit.iter().any(|e| e["key"] == "files-editor"));
+    assert!(
+        !edit
+            .iter()
+            .any(|e| e["key"] == "script-running-stop" && e["exiting"] != true)
+    );
+    let Reply::Repo(repo::Reply::Scripts { scripts }) = app
+        .command(Command::Repo(repo::Command::ScriptsList { thread: thread.id }))
+        .await
+        .unwrap()
+    else {
+        panic!("expected the thread's scripts")
+    };
+    assert!(scripts.runs.is_empty(), "Stop ended the script");
+    up.stop();
+    println!(
+        "Ran Run desktop, saw Juniper ready from the PTY, opened its terminal, stopped it and opened ftll.json for editing."
+    );
+}

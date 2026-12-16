@@ -20,6 +20,7 @@
 use crate::i18n::Translate;
 pub mod keys;
 pub mod review;
+pub(crate) mod running;
 pub mod scenes;
 pub mod view;
 
@@ -52,6 +53,8 @@ pub struct ScriptsUi {
     pub(crate) asked: Option<(ThreadId, f64)>,
     /// The scripts menu is open.
     pub menu: bool,
+    /// Edit only the viewer opened by the menu, once its read finishes.
+    editing: Option<(ThreadId, u64)>,
     /// Runs, stops and pulls on their way, by request: the thread they were for.
     acting: HashMap<RequestId, ThreadId>,
     /// What the last action said, under the scripts in the menu.
@@ -209,6 +212,34 @@ impl State {
 
     pub fn close_scripts_menu(&mut self) {
         self.scripts.menu = false;
+    }
+
+    pub(crate) fn edit_scripts(&mut self) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        let Some(file) = self
+            .scripts
+            .listed
+            .get(&thread)
+            .and_then(|l| l.config.as_ref())
+            .map(|c| c.file.clone())
+        else {
+            return;
+        };
+        self.close_scripts_menu();
+        if self.files.viewer.as_ref().is_some_and(|v| v.edit.is_some()) {
+            self.git.open = true;
+            self.git.tab = crate::git::Tab::Files;
+            self.files.notice = Some(localized!(
+                self,
+                "Save or discard your changes first.",
+                "Guarda o descarta los cambios primero."
+            ));
+            return;
+        }
+        self.files_open(&file, None);
+        self.scripts.editing = self.files.viewer.as_ref().map(|v| (thread, v.file));
     }
 
     /// Runs `script` in the selected thread. Until the project is trusted, the trust card asks
@@ -578,21 +609,32 @@ impl State {
         if ui.listing.as_ref().is_some_and(|(r, _)| r == request) {
             let (_, thread) = ui.listing.take().expect("checked");
             if let Some(repo::Reply::Scripts { scripts }) = repo_reply(reply) {
-                ui.listed.insert(thread, scripts.clone());
+                ui.listed.insert(thread.clone(), scripts.clone());
+                if self.selected.as_ref() == Some(&thread)
+                    && let Some(run) = scripts.runs.iter().rev().find(|r| r.status == Status::Running)
+                {
+                    self.terminal_adopt(&thread, &run.terminal);
+                }
             }
             return;
         }
         if let Some(thread) = ui.acting.remove(request) {
+            // A listing requested before this action may arrive after it.
+            if ui.listing.as_ref().is_some_and(|(_, t)| t == &thread) {
+                ui.listing = None;
+            }
+            let selected = self.selected.as_ref() == Some(&thread);
             match repo_reply(reply) {
                 Some(repo::Reply::ScriptRun { run }) => {
                     let listed = ui.listed.entry(thread.clone()).or_default();
                     listed.runs.retain(|r| r.script != run.script);
                     listed.runs.push(run.clone());
-                    // The Terminal tab already showing this thread's terminals gets it too.
-                    let terminal = run.terminal.clone();
-                    self.terminal_adopt(&thread, &terminal);
+                    if selected {
+                        ui.menu = false;
+                        self.terminal_adopt(&thread, &run.terminal);
+                    }
                 }
-                Some(repo::Reply::Pulled { pulled }) => {
+                Some(repo::Reply::Pulled { pulled }) if selected => {
                     ui.said = Some(if pulled.changed() {
                         localized!(
                             language,
@@ -771,13 +813,32 @@ fn short(sha: &str) -> &str {
 /// Asks for the selected thread's scripts when it opens, and again while its menu is open or a
 /// script of it runs; asks for clones once connected and while one runs. True when anything
 /// drawn changed.
-pub fn poll(s: &mut State, now: f64, _: &mut Tx) -> bool {
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let previous = s.scripts.now;
     s.scripts.now = now;
+    let mut changed = false;
+    if let Some((thread, file)) = s.scripts.editing.take()
+        && s.selected.as_ref() == Some(&thread)
+        && s.git.open
+        && s.git.tab == crate::git::Tab::Files
+        && let Some(v) = s.files.viewer.as_ref().filter(|v| v.file == file)
+    {
+        if v.shown == crate::files::viewer::Shown::Loading {
+            s.scripts.editing = Some((thread, file));
+        } else if v.editable() {
+            s.files_edit(tx);
+            changed = true;
+        }
+    }
     if s.outbox.is_none() || !matches!(s.store.connection, ftll_client::Connection::Connected { .. }) {
-        return false;
+        return changed;
     }
     if let Some(thread) = s.selected.clone() {
         let live = s.scripts.menu || s.scripts.running(&thread).next().is_some();
+        if live {
+            tx.wake_at(now.floor() + SCRIPTS_EVERY);
+            changed |= previous.floor() != now.floor();
+        }
         let due = match &s.scripts.asked {
             Some((asked, at)) if *asked == thread => live && now - at >= SCRIPTS_EVERY,
             _ => true,
@@ -791,7 +852,7 @@ pub fn poll(s: &mut State, now: f64, _: &mut Tx) -> bool {
     if (!s.scripts.clones_known || cloning) && due {
         s.ask_clones();
     }
-    false
+    changed
 }
 
 #[cfg(test)]

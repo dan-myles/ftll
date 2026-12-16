@@ -138,38 +138,23 @@ pub fn clone_progress(s: &mut State) {
 fn config() -> RepoConfig {
     RepoConfig {
         file: "ftll.json".into(),
-        scripts: vec![
-            Script {
-                id: "setup".into(),
-                name: "Setup".into(),
-                command: "pnpm install".into(),
-                icon: Icon::Configure,
-                run_on_worktree_create: true,
-                run_on_settle: false,
-                stop_on_settle: false,
-                preview_url: None,
-            },
-            Script {
-                id: "dev".into(),
-                name: "Dev".into(),
-                command: "pnpm dev --port 5173".into(),
-                icon: Icon::Play,
-                run_on_worktree_create: false,
-                run_on_settle: false,
-                stop_on_settle: true,
-                preview_url: Some("http://localhost:5173".into()),
-            },
-            Script {
-                id: "test".into(),
-                name: "Test".into(),
-                command: "cargo test --workspace".into(),
-                icon: Icon::Test,
-                run_on_worktree_create: false,
-                run_on_settle: false,
-                stop_on_settle: false,
-                preview_url: None,
-            },
-        ],
+        scripts: [
+            ("dev", "Run desktop", "cargo desktop", Icon::Play),
+            ("test", "Test workspace", "cargo test --workspace", Icon::Test),
+            ("lint", "Lint", "cargo lint", Icon::Lint),
+        ]
+        .into_iter()
+        .map(|(id, name, command, icon)| Script {
+            id: id.into(),
+            name: name.into(),
+            command: command.into(),
+            icon,
+            run_on_worktree_create: false,
+            run_on_settle: false,
+            stop_on_settle: false,
+            preview_url: None,
+        })
+        .collect(),
         skipped: Vec::new(),
     }
 }
@@ -191,37 +176,39 @@ fn listed(s: &mut State, runs: Vec<ScriptRun>) {
 }
 
 pub fn menu(s: &mut State) {
-    listed(
-        s,
-        vec![ScriptRun {
-            script: "setup".into(),
-            name: "Setup".into(),
-            terminal: TerminalId::parse("script-setup").expect("an id"),
-            status: Status::Exited { code: Some(0) },
-            ports: Vec::new(),
-            preview_url: None,
-            why: Why::WorktreeCreated,
-            started_at: crate::scenes::SCENE_EPOCH,
-        }],
-    );
+    listed(s, vec![]);
     s.scripts.menu = true;
 }
 
 pub fn running(s: &mut State) {
+    let terminal = TerminalId::parse("script-dev").expect("an id");
+    let started_at = crate::scenes::SCENE_EPOCH;
     listed(
         s,
         vec![ScriptRun {
             script: "dev".into(),
-            name: "Dev".into(),
-            terminal: TerminalId::parse("script-dev").expect("an id"),
+            name: "Run desktop".into(),
+            terminal: terminal.clone(),
             status: Status::Running,
-            ports: vec![5173, 24678],
-            preview_url: Some("http://localhost:5173".into()),
+            ports: vec![],
+            preview_url: None,
             why: Why::User,
-            started_at: crate::scenes::SCENE_EPOCH,
+            started_at,
         }],
     );
-    s.scripts.menu = true;
+    let thread: ThreadId = THREAD.into();
+    s.sidebar.clock = Some(started_at + 18_000);
+    s.store.threads.get_mut(&thread).unwrap().thread.machine = Some("stapler".into());
+    let pane = s
+        .terminal
+        .add_offline(&thread, ftll_protocol::terminal::Size::new(80, 24), None);
+    let pane = s.terminal.pane_mut(pane).unwrap();
+    pane.terminal = terminal;
+    pane.session.feed(
+        b"Compiling ftll-ui v0.1.0\r\nFinished dev profile in 15.8s\r\nRunning target/debug/ftll-desktop\r\n",
+    );
+    pane.session.refresh();
+    pane.session.screen.label = "cargo desktop".into();
 }
 
 pub fn restore(s: &mut State) {
