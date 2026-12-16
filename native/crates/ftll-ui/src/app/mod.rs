@@ -77,7 +77,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // solid under it (Q2): one frosted over its rows would blur again each frame they change.
     let under = &th.solid(s.palette.open);
     // Sidebar & thread management
-    let mut overlays = sidebar::overlays(s, under);
+    let mut overlays = Vec::new();
+    overlays.extend(crate::connection::card(s, under, window));
+    overlays.extend(sidebar::overlays(s, under));
     overlays.extend(crate::pulls::view::swarm_menu(s, under));
     overlays.extend(crate::feedback::view::sort_menu(s, under));
     overlays.extend(crate::settings::view::overlay(s, under));
@@ -307,9 +309,8 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
         );
     }
     // Connection lamp (O2): "Back" for a moment once the link returns.
-    if crate::connection::phase(s) == crate::connection::Phase::Back
-        && let Some((status, words)) = crate::connection::strip_words(s, th)
-    {
+    if crate::connection::phase(s) == crate::connection::Phase::Back {
+        let words = crate::connection::back_message(s, th);
         return Some(
             motion::unfold(row())
                 .key("banner")
@@ -320,7 +321,7 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
                 .gap(space::X2)
                 .center_y()
                 .border_sides(glass::BOTTOM, th.line)
-                .child(parts::mark(th, status))
+                .child(parts::mark(th, Status::Online))
                 .child(
                     motion::words(th, text::para(th, words, text::UI))
                         .key("connection-back")
@@ -328,85 +329,8 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
                 ),
         );
     }
-    if let Some(name) = s.disconnected_commander() {
-        if first_contact {
-            return None;
-        }
-        // Connection lamp (O2): reconnecting with its count, or offline and what still works.
-        let (status, message) = crate::connection::strip_words(s, th).unwrap_or_else(|| {
-            (
-                Status::Offline,
-                localized!(
-                    th,
-                    "Can’t reach {name}. FTLL will keep trying.",
-                    "No se puede conectar con {name}. FTLL seguirá intentándolo."
-                ),
-            )
-        });
-        return Some(
-            motion::unfold(col())
-                .key("banner")
-                .w_full()
-                .border_sides(glass::BOTTOM, th.line)
-                .px(space::X5)
-                .py(space::X2)
-                .gap(space::X2)
-                .child(
-                    motion::words(th, row().key(format!("connection-state.{status:?}")))
-                        .w_full()
-                        .center_y()
-                        .gap(space::X2)
-                        // Connection lamp (O2): a reconnect is work under way: the thinking
-                        // strip steps; offline is the dotted mark, still.
-                        .child(if status == Status::Running {
-                            parts::thinking(
-                                th,
-                                crate::theme::dither::id::HOST,
-                                s.appearance.pacer.tick(),
-                                th.ink3,
-                            )
-                        } else {
-                            parts::mark(th, status)
-                        })
-                        .child(
-                            text::para(th, message, text::UI)
-                                .key("connection-strip")
-                                .color(th.ink)
-                                .grow(1.0)
-                                .shrink()
-                                .wrap_anywhere(),
-                        )
-                        .child(
-                            thread::items::details_button(th, "connection-details", s.offline.details)
-                                .on_press(|s: &mut State| s.offline.details = !s.offline.details),
-                        )
-                        .child(
-                            theme::button(th, "retry-connection", th.tr("Try again"), parts::Tone::Secondary)
-                                .on_press(|s: &mut State| {
-                                    if s.offline.reason.is_some()
-                                        && let Some(outbox) = &s.outbox
-                                    {
-                                        outbox.reconnect();
-                                    }
-                                }),
-                        ),
-                )
-                .children(
-                    s.offline
-                        .reason
-                        .as_ref()
-                        .filter(|_| s.offline.details)
-                        .map(|reason| {
-                            motion::unfold(
-                                text::para(th, reason.clone(), text::CODE)
-                                    .key("connection-error")
-                                    .color(th.ink2)
-                                    .wrap_anywhere()
-                                    .selectable(true),
-                            )
-                        }),
-                ),
-        );
+    if !first_contact && let Some(strip) = crate::connection::banner(s, th) {
+        return Some(strip);
     }
     let message = match (&s.sidebar.title_error, &s.notice, &s.store.last_error) {
         // Commander: a message for an offline machine, with its one action.

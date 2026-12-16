@@ -1748,6 +1748,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Related" => "Relacionado",
         "Relayed through n0" => "Mediante n0",
         "Relayed through the construct" => "Mediante el constructo",
+        "Relay" => "Relé",
         "Relayed" => "Mediante relé",
         "Reload" => "Volver a cargar",
         "Remaining changes" => "Cambios restantes",

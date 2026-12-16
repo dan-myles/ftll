@@ -110,7 +110,7 @@ fn return_queues_the_follow_up_during_a_commander_reconnect() {
     let (mut rt, recorder) = runtime(crate::scenes::states::disconnected);
     typed(&mut rt, "later");
     assert!(rt.find("offline-send-hint").is_some());
-    assert!(super::input::send_help(&rt.state).contains("studio"));
+    assert!(super::input::send_help(&rt.state).contains("stapler"));
     press(&mut rt, Key::Enter, Mods::default());
     assert_eq!(sends(&recorder), [("later".to_owned(), Delivery::Queue)]);
     assert!(rt.state.composer.draft.text.is_empty());

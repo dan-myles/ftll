@@ -44,17 +44,22 @@ pub fn nav_version(s: &State) -> (bool, u8, u32, usize) {
 pub fn nav(s: &State, th: &Theme) -> El {
     let (selected, _, running, waiting) = nav_version(s);
     let state = s.store.hubs.chief.as_ref().map_or(status(s), |p| p.state);
-    let offline = s.store.app_upgrade.is_some();
-    let waiting = if offline { 0 } else { waiting };
-    let mut line = match state {
-        _ if offline => localized!(th, "Offline", "Sin conexión"),
+    use crate::connection::Phase;
+    let link = match crate::connection::phase(s) {
+        Phase::Here | Phase::Connected | Phase::Back => None,
+        Phase::Reconnecting { .. } => Some(th.tr("Reconnecting…").to_owned()),
+        Phase::Connecting => Some(localized!(th, "Connecting…", "Conectando…")),
+        Phase::Paused | Phase::Offline | Phase::UpdateRequired { .. } => Some(th.tr("Offline").to_owned()),
+    };
+    let waiting = if link.is_some() { 0 } else { waiting };
+    let mut line = link.unwrap_or_else(|| match state {
         wire::State::NoHost => localized!(th, "No host online", "Sin servidor en línea"),
         wire::State::Paused => th.tr("Paused").into(),
         wire::State::Starting => th.tr("Starting…").into(),
         _ if running > 0 => localized!(th, "{running} running", "{running} en curso"),
         wire::State::Working => th.tr("Working").into(),
         _ => th.tr("Ready").into(),
-    };
+    });
     if waiting > 0 {
         line.push_str(&localized!(
             th,
