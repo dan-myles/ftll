@@ -84,11 +84,12 @@ pub fn nav(s: &State, th: &Theme) -> El {
                 .w(0.)
                 .gap(1.)
                 .child(text::line(th, name, text::LIST_STRONG).color(th.ink))
-                .child(text::clipped(th, line, text::FIGURE).color(if waiting > 0 {
-                    th.signal
-                } else {
-                    th.ink3
-                })),
+                .child(motion::words(
+                    th,
+                    text::clipped(th, &line, text::FIGURE)
+                        .key(format!("chief-summary.{line}"))
+                        .color(if waiting > 0 { th.signal } else { th.ink3 }),
+                )),
         )
         .children(
             s.keys
@@ -106,7 +107,7 @@ pub fn nav(s: &State, th: &Theme) -> El {
         .px(size::LIST_MARGIN)
         .pt(space::X1)
         .pb(space::X2)
-        .child(entry)
+        .child(motion::press_only(entry))
 }
 
 fn compact(s: &State, width: f32) -> bool {

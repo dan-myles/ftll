@@ -17,7 +17,7 @@ use crate::widgets::MenuAt;
 
 /// A 22 pt square button holding one glyph, washed under the pointer.
 pub fn icon_button(th: &Theme, key: String, label: &str, glyph: El) -> El {
-    motion::hover(
+    motion::press(motion::hover(
         row()
             .key(key)
             .role("button")
@@ -28,7 +28,7 @@ pub fn icon_button(th: &Theme, key: String, label: &str, glyph: El) -> El {
             .center()
             .radius(radius::CHIP),
         th.hover,
-    )
+    ))
     .child(glyph)
 }
 

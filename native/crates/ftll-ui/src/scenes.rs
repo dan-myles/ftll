@@ -430,6 +430,7 @@ pub const SCENES: &[Scene] = &[
     // Hub core
     // Motion (A1): each plays a scripted feed after it opens; `motion-` scenes end at rest.
     ("motion-sidebar", motion::sidebar),
+    ("motion-frame", motion::frame),
     ("motion-search", motion::search),
     ("motion-inbox", motion::inbox),
     ("motion-thread", motion::thread),
@@ -440,6 +441,7 @@ pub const SCENES: &[Scene] = &[
     ),
     ("motion-onboarding", motion::onboarding),
     ("motion-first-run", crate::onboarding::scenes::first_run),
+    ("motion-pairing-retry", crate::onboarding::scenes::pairing_retry),
     ("motion-tour", crate::onboarding::scenes::tour),
     ("motion-board", crate::hub::board::scenes::progress),
     ("motion-board-review", crate::hub::board::scenes::review),

@@ -108,7 +108,12 @@ pub fn hover(e: El, fill: rune::Color) -> El {
 
 /// Pressed: scale down at once on `HAND`, released with `PRESS`.
 pub fn press(e: El) -> El {
-    press_to(e, PRESS_SCALE)
+    press_only(e.motion(HAND))
+}
+
+/// Give a row press feedback without changing how its selection moves.
+pub fn press_only(e: El) -> El {
+    e.press_scale(PRESS_SCALE).press_motion(HAND, PRESS)
 }
 
 pub fn press_to(e: El, scale: f32) -> El {
@@ -344,9 +349,14 @@ pub fn screen(e: El) -> El {
 /// a cross-fade would show two cards through each other. Motion checks read it as a cut.
 pub fn replace(e: El) -> El {
     // Whole, children too: a card inside that would rise on its own lands with it.
+    cut(e).instant_entrances()
+}
+
+/// Swap a container at full contrast. Items added inside it later still
+/// enter on their own springs, such as a status beside a title.
+pub fn cut(e: El) -> El {
     e.transition(Transition::opacity())
         .transition_motion(Anim::INSTANT, Anim::INSTANT)
-        .instant_entrances()
         .motion_intent(rune::MotionIntent::CUT)
 }
 

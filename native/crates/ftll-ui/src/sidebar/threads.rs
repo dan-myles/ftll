@@ -561,6 +561,11 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         } else {
             (size::THREAD - LINE) / 2.0
         });
+    let base = if dragging || renaming {
+        base
+    } else {
+        motion::press_only(base)
+    };
     let mut line = if dragging {
         glass::lit(th, base)
     } else if selected {

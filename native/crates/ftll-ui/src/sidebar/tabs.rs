@@ -148,7 +148,10 @@ fn tab(s: &State, th: &Theme, thread: &Thread) -> El {
         icon::small(&icon::X, th.ink2),
     )
     .on_press(move |s: &mut State| s.close_tab(&close));
-    base.on_press(move |s: &mut State| s.open_thread(open.clone()))
+    // The closed title clears before its neighbour slides across the gap.
+    motion::screen(motion::press_only(base))
+        .frame_motion(motion::SNAP)
+        .on_press(move |s: &mut State| s.open_thread(open.clone()))
         .children(glance.and_then(|g| g.shows_mark().then(|| g.mark(th))))
         .child(
             text::clipped(th, thread.title.clone(), text::BAR_TITLE)

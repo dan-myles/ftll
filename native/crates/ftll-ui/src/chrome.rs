@@ -6,7 +6,7 @@ use rune::{El, el, row};
 
 use crate::app::State;
 use crate::sidebar::{TOGGLE_X, tabs, toggle};
-use crate::theme::{Theme, glass, icon, parts, size, space, text};
+use crate::theme::{Theme, icon, motion, parts, size, space, text};
 
 /// The bar, `window` points big.
 pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
@@ -44,22 +44,35 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
         // Closed: the tabs run from past the cluster, then the main column's own buttons.
         bar = bar
             .child(left)
-            .child(tabs::tab_row(s, th).grow(1.0).shrink().w(0.0));
+            .child(motion::cut(tabs::tab_row(s, th)).grow(1.0).shrink().w(0.0));
     } else {
         // Open: the cluster spans the rail and the sidebar; the title row sits over the main
         // column, its left edge on the column's.
-        bar = bar
-            .child(
-                left.w(open_width)
-                    .border_sides(glass::RIGHT, th.line)
-                    .child(el().grow(1.0))
-                    .child(
-                        parts::icon_button(th, &icon::PLUS, th.tr("New thread"))
-                            .key("brand-new-thread")
-                            .mr(space::X3)
-                            .on_press(|s: &mut State| s.new_thread_here()),
-                    ),
-            )
+        bar = bar.child(
+            left.w(open_width)
+                .child(motion::appear(
+                    el().key("bar-rule")
+                        .pin(None, Some(0.), Some(0.), Some(0.))
+                        .w(1.)
+                        .fill(th.line),
+                ))
+                .child(el().grow(1.0))
+                .child(
+                    parts::icon_button(th, &icon::PLUS, th.tr("New thread"))
+                        .key("brand-new-thread")
+                        .mr(space::X3)
+                        .on_press(|s: &mut State| s.new_thread_here()),
+                ),
+        );
+        // Swap the ink at full contrast while the sidebar moves. A fade through
+        // the bar background would blink where a tab and the title share a line.
+        let titles = row()
+            .key("bar-titles")
+            .h_full()
+            .grow(1.)
+            .shrink()
+            .w(0.)
+            .center_y()
             // Fleet UI: the Machines screen's own title row.
             .children(
                 (s.machines.open && !s.sidebar.settings)
@@ -118,15 +131,16 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     let title = if s.chief_selected() {
                         crate::chief::view::header(s, th, window)
                     } else if s.selected.is_none() {
-                        row().px(space::X5).center_y().child(
+                        motion::screen(row().key("bar-home").px(space::X5).center_y().child(
                             text::line(th, localized!(th, "Home", "Inicio"), text::BAR_TITLE).color(th.ink),
-                        )
+                        ))
                     } else {
-                        crate::thread::header(s, th, window, true)
+                        motion::cut(crate::thread::header(s, th, window, true))
                     };
                     title.grow(1.0).shrink().w(0.0)
                 }),
             );
+        bar = bar.child(motion::cut(titles));
     }
     bar.min_w(size::RAIL)
 }

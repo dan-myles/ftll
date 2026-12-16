@@ -553,7 +553,10 @@ fn pair(s: &State, th: &Theme) -> El {
         .motion(motion::SNAP)
         .w_full()
         .gap(size::ROW)
-        .child(header(th, title, lead));
+        .child(motion::words(
+            th,
+            header(th, title, lead).key(format!("connect-heading-{nearby}")),
+        ));
     if busy {
         return form.child(parts::running(
             th,
@@ -623,7 +626,7 @@ fn pair(s: &State, th: &Theme) -> El {
         .fill(th.well)
         .border(1., th.line_strong)
         .child(field)
-        .child(button);
+        .child(motion::words(th, button));
     let found = col()
         .key("connect-nearby")
         .w_full()
@@ -714,7 +717,9 @@ fn pair(s: &State, th: &Theme) -> El {
             // The index changes when a preceding machine drops off the network.
             motion::unfold(ask.frame_motion(motion::SNAP))
         }));
-    let found = motion::unfold_late(found);
+    // A paste trades the list and field's positions. Keep the secure
+    // field mounted and retire the old list before the field crosses it.
+    let found = motion::after_room(col().key(format!("nearby-place-{nearby}")).w_full().child(found));
     let form = if nearby {
         form.child(found).child(input)
     } else {

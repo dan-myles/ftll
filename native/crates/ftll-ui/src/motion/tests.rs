@@ -597,6 +597,19 @@ fn the_beats_spring_without_snapping() {
             );
             assert!(run.rt.find("step-Done").is_some());
         }
+        if name == "motion-pairing-retry" {
+            let mut grids = vec![0; run.rec.frames];
+            for track in &run.rec.tracks {
+                if track.path.ends_with("/pairing-phrase") {
+                    for &(i, sample) in &track.frames {
+                        grids[i] += usize::from(sample.op > 0.);
+                    }
+                }
+            }
+            grids.dedup();
+            assert_eq!(grids, [1, 0, 1, 0], "only the current phrase should be visible");
+            assert!(run.rt.find("connect-link").is_some());
+        }
         if name == "motion-tour" {
             assert!(run.rt.find("tour-Brief").is_some());
         }
@@ -689,6 +702,7 @@ fn the_beats_spring_without_snapping() {
                     "artifact-versions/",
                 ],
                 "motion-swarms" => &["swarms-list/", "swarms-working.", "named-swarm-glass/"],
+                "motion-frame" => &["chief-summary.", "tab-row/"],
                 "motion-connection" => &[
                     "connection-lamp/",
                     "connection-card/",
@@ -703,7 +717,7 @@ fn the_beats_spring_without_snapping() {
                     "artifact-send-reply-",
                 ],
                 "motion-onboarding" => &["ledger-", "onboarding-progress", "checks-ok/"],
-                "motion-first-run" => &[
+                "motion-first-run" | "motion-pairing-retry" => &[
                     "step-scroll-",
                     "pairing-caption-",
                     "topology-link/",
@@ -1850,6 +1864,65 @@ fn a_ready_print_resolves_once_per_theme_and_never_under_reduced_motion() {
     rt.frame(0.);
     assert!(rt.find("backdrop").is_none());
     assert_eq!(mask(&rt), None);
+}
+
+#[test]
+fn the_horizon_sweeps_once_without_rebuilding_the_list_or_replaying_when_hidden() {
+    let connect = |rt: &mut Runtime<State>| {
+        rt.update(|s, tx| {
+            super::apply(
+                s,
+                Update::Connected {
+                    machine: "this-mac".into(),
+                    log: "log_demo".into(),
+                },
+                tx,
+            )
+        });
+        rt.frame(1. / 120.);
+    };
+    for reduced in [false, true] {
+        let mut rt = open(
+            |s| {
+                crate::scenes::empty(s);
+                s.appearance.look = crate::APP_LOOK;
+                s.store.connection = ftll_client::Connection::Connecting;
+            },
+            reduced,
+        );
+        rt.frame(0.);
+        connect(&mut rt);
+        let builds = || crate::sidebar::BUILDS.with(std::cell::Cell::get);
+        let before = builds();
+        let mut offsets = vec![rt.state.motion.horizon];
+        for _ in 0..90 {
+            rt.frame(1. / 120.);
+            offsets.push(rt.state.motion.horizon);
+        }
+        offsets.dedup();
+        assert_eq!(
+            offsets,
+            if reduced {
+                vec![0]
+            } else {
+                vec![1, 2, 3, 4, 3, 2, 1, 0]
+            }
+        );
+        assert_eq!(builds(), before);
+        connect(&mut rt);
+        assert!(
+            rt.state.motion.connected.is_none(),
+            "a duplicate update replayed the sweep"
+        );
+        rt.update(|s, _| s.store.connection = ftll_client::Connection::Connecting);
+        connect(&mut rt);
+        rt.set_live_visible(false);
+        rt.frame(0.1);
+        rt.set_live_visible(true);
+        rt.frame(0.1);
+        assert_eq!(rt.state.motion.horizon, 0);
+        assert_eq!(play_out(&mut rt), (0, None));
+    }
 }
 
 #[test]

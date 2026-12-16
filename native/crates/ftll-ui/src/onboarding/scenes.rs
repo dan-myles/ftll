@@ -606,6 +606,36 @@ pub fn first_run(s: &mut State) {
     ]));
 }
 
+/// A refusal retires all six words. A retry gets a new phrase, then
+/// the user cancels the request and pastes a link over the nearby list.
+pub fn pairing_retry(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    connect_asking(s);
+    s.motion.play(Feed::new(vec![
+        (
+            0.4,
+            Step::Act(|s| s.joined(1, Err("The construct denied this device.".into()))),
+        ),
+        (1.1, Step::Act(State::ask_again)),
+        (
+            1.8,
+            Step::Act(|s| s.asked_phrase(2, "copper lantern ocean hazel raven rose".into())),
+        ),
+        (2.5, Step::Act(State::stop_asking)),
+        (
+            3.2,
+            Step::Act(|s| {
+                s.machines.connect.as_mut().unwrap().link =
+                    rune::TextEdit::new("ftll://pair/example").secure();
+            }),
+        ),
+        (
+            3.9,
+            Step::Act(|s| s.machines.connect.as_mut().unwrap().link = rune::TextEdit::default().secure()),
+        ),
+    ]));
+}
+
 /// The same Next and Back actions as the buttons, through every enabled page.
 pub fn tour(s: &mut State) {
     use crate::motion::{Feed, Step};
