@@ -106,6 +106,8 @@ impl Activity {
                 let progress = self.threads.entry(run.thread.clone()).or_default();
                 progress.runs.push((run.id.clone(), BTreeMap::new()));
                 progress.waiting = false;
+                // Skip very short runs and respect the interval across back-to-back runs.
+                progress.next = Some(Instant::now() + INTERVAL);
                 progress.shown = None;
                 &run.thread
             }
@@ -282,9 +284,11 @@ mod tests {
             status,
             activity: label.map(str::to_owned),
         };
-        let now = Instant::now();
         activity.observe(&Event::RunStarted { run: run.clone() });
         activity.observe(&item(1, ItemStatus::Running, "one.rs"));
+        let now = Instant::now() + INTERVAL;
+        assert_eq!(activity.due(Instant::now()), (vec![], Some(now)));
+        tokio::time::advance(INTERVAL).await;
         let first = status(ThreadStatus::Running, Some("Writing one.rs"));
         assert_eq!(activity.due(now), (vec![first.clone()], None));
         activity.observe(&first);
