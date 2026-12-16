@@ -40,6 +40,7 @@ use crate::theme::Theme;
 #[derive(Debug, Default)]
 pub struct Ui {
     pub picker_open: bool,
+    managing_grants: bool,
     /// Answers being put together, per question request.
     drafts: HashMap<ApprovalId, Draft>,
     /// Sent answers still unconfirmed, by command; their drafts stay until the daemon took them.
@@ -56,7 +57,7 @@ pub struct Ui {
     /// A project waiting for the user's choice about its config, and what to do once they chose.
     pub trust: Option<trust::Ask>,
     /// The choice on its way, and what to retry once the daemon took it.
-    deciding: Option<(RequestId, Command)>,
+    deciding: Option<(RequestId, trust::Ask)>,
     /// A request came in waiting since the last frame: its card rises in.
     arrived: bool,
     // Agent questions (U6)
@@ -81,7 +82,7 @@ impl Ui {
 
     /// Drops a draft once the daemon took its answer, and keeps it when the answer failed. Returns
     /// a command to send again: the one a project's plugins held up, once the user chose.
-    pub fn on_update(&mut self, update: &Update) -> Option<Command> {
+    pub(crate) fn on_update(&mut self, update: &Update, prompt: Option<String>) -> Option<trust::Ask> {
         if let Some(checked) = self.remember.as_deref() {
             let changed = match update {
                 Update::Disconnected { .. } => true,
@@ -138,6 +139,7 @@ impl Ui {
                     )
                 {
                     self.trust = Some(trust::Ask {
+                        prompt,
                         message: error.message.clone(),
                         retry: command.clone(),
                     });
@@ -278,9 +280,9 @@ pub fn waiting_label(s: &State) -> Option<String> {
 
 fn mode_label(mode: RuntimeMode) -> &'static str {
     match mode {
-        RuntimeMode::ApprovalRequired => "Approval required",
-        RuntimeMode::AutoAcceptEdits => "Auto-accept edits",
-        RuntimeMode::Auto => "Auto",
+        RuntimeMode::ApprovalRequired => "Ask before changes",
+        RuntimeMode::AutoAcceptEdits => "Accept edits",
+        RuntimeMode::Auto => "Automatic",
         RuntimeMode::FullAccess => "Full access",
     }
 }
@@ -613,7 +615,7 @@ impl State {
             project,
             trust: choice,
         }) {
-            self.approvals.deciding = Some((request, ask.retry));
+            self.approvals.deciding = Some((request, ask));
         }
     }
 
@@ -630,9 +632,12 @@ impl State {
     }
 
     /// Sends again what a project's config held up.
-    pub(crate) fn retry(&mut self, command: Command) {
-        match command {
-            Command::ThreadCreate { project, .. } => self.new_thread(project),
+    pub(crate) fn retry(&mut self, ask: trust::Ask) {
+        match ask.retry {
+            Command::ThreadCreate { project, .. } => match ask.prompt {
+                Some(prompt) => self.start_draft(project, prompt),
+                None => self.new_thread(project),
+            },
             // Projects and scripts: its answer shows in the scripts menu.
             Command::Repo(ftll_protocol::repo::Command::ScriptsRun { thread, script }) => {
                 self.run_script_in(thread, &script);
@@ -657,6 +662,7 @@ impl State {
     }
 
     pub fn toggle_mode_picker(&mut self) {
+        self.approvals.managing_grants = false;
         self.approvals.picker_open = !self.approvals.picker_open && self.selected.is_some();
     }
 }

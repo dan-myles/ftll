@@ -192,15 +192,16 @@ impl State {
                 self.prompt_landed(request);
             }
         }
+        let mut held_prompt = None;
         if let Update::Failed { request, .. } = &update
             && self.opens_on(request)
         {
             self.open_on_reply = None;
-            if matches!(
-                self.prompt_link,
-                Some(crate::prompt_links::Pending::Opening { .. })
-            ) {
-                self.prompt_link = None;
+            use crate::prompt_links::Pending;
+            if matches!(&self.prompt_link, Some(Pending::Opening { request: id, .. }) if id == request)
+                && let Some(Pending::Opening { prompt, .. }) = self.prompt_link.take()
+            {
+                held_prompt = Some(prompt);
             }
         }
         // Transcript
@@ -221,7 +222,7 @@ impl State {
         self.search_update(&update);
         self.details_update(&update);
         let log = self.store.log.clone();
-        let retry = self.approvals.on_update(&update);
+        let retry = self.approvals.on_update(&update, held_prompt);
         // Palette, keys and notifications: what the update touches, before the store takes it.
         let touch = crate::notify::Touch::of(&update);
         // Hub core: the swarms' rows follow the hubs and the projects' names; what a swarm's
@@ -300,8 +301,8 @@ impl State {
         if queue {
             self.queue_update();
         }
-        if let Some(command) = retry {
-            self.retry(command);
+        if let Some(ask) = retry {
+            self.retry(ask);
         }
         if log.is_some() && self.store.log != log {
             // The selection named a thread in a log that's gone.

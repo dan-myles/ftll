@@ -443,7 +443,10 @@ fn push_hooks_in_the_inbox_answer_only_the_open_request() {
 
 #[test]
 fn secret_requests_wipe_the_masked_field_on_switch_submit_and_dismiss() {
-    let (mut rt, sent, _) = runtime(super::scenes::secret_request);
+    let (mut rt, sent, _) = runtime(|s| {
+        super::scenes::secret_request(s);
+        s.queue.private = Default::default();
+    });
     press(&mut rt, "secret-input");
     rt.paste("never-print-this");
     rt.frame(1.0 / 60.0);
@@ -451,7 +454,14 @@ fn secret_requests_wipe_the_masked_field_on_switch_submit_and_dismiss() {
     assert!(field.is_secure() && !field.is_revealed());
     assert_eq!(field.text, "never-print-this");
     assert!(!format!("{field:?}").contains("never-print-this"));
-    press(&mut rt, "secret-reference");
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("never-print-this"))
+    );
+    press(&mut rt, "secret-source-Enter a value");
+    assert_eq!(rt.state.queue.private.value.text, "never-print-this");
+    press(&mut rt, "secret-source-1Password");
     assert!(rt.state.queue.private.value.text.is_empty());
     press(&mut rt, "secret-input");
     rt.paste("op://demo/registry/token");
@@ -466,13 +476,13 @@ fn secret_requests_wipe_the_masked_field_on_switch_submit_and_dismiss() {
     );
     assert!(!format!("{cmds:?}").contains("op://"));
     let (mut rt, sent, _) = runtime(super::scenes::secret_manual);
-    assert!(rt.find("secret-reference").is_none());
+    assert!(rt.find("secret-source-1Password").is_none());
     queue_now(&mut rt, |q| q.one_password_available = true);
-    press(&mut rt, "secret-reference");
+    press(&mut rt, "secret-source-1Password");
     press(&mut rt, "secret-input");
     rt.paste("op://demo/registry/token");
     queue_now(&mut rt, |q| q.one_password_available = false);
-    assert!(rt.find("secret-reference").is_none());
+    assert!(rt.find("secret-source-1Password").is_none());
     assert!(rt.state.queue.private.value.text.is_empty());
     assert!(!rt.state.queue.private.reference);
     press(&mut rt, "secret-input");

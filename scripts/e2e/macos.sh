@@ -21,6 +21,12 @@ if [[ ${1:-} == up::construct::* || ${1:-} == up::home::* || ${1:-} == up::inbox
         environment+=(--env "FTLL_KEEP_UI_RUN=$FTLL_KEEP_UI_RUN")
     fi
 fi
+if [[ ${1:-} == up::approvals::review_project_and_private_input ]]; then
+    mkdir "$root/bin"
+    printf '%s\n' '#!/bin/sh' 'exit 1' >"$root/bin/op"
+    chmod 700 "$root/bin/op"
+    PATH="$root/bin:$PATH"
+fi
 open -n -g -W -a "$bin" "${environment[@]}" --env PATH="$PATH" \
     --stdout "$root/out" --stderr "$root/err" \
     --args "${1:-up::macos::dock_and_window_on_a_live_thread}" --exact --ignored --nocapture

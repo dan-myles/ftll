@@ -520,6 +520,7 @@ pub fn prompt_link(s: &mut State) {
                 s.follow_link("ftll://new?project=p-site&prompt=Check+the+home+page+on+a+narrow+screen.")
             }),
         ),
+        (0.65, Step::Act(State::open_prompt_draft)),
         (0.95, Step::Act(State::place_picked)),
         (
             1.25,

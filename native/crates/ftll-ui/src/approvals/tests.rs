@@ -718,6 +718,8 @@ fn stop_is_sent_when_only_a_subagents_request_is_left() {
 #[test]
 fn the_picker_lists_the_thread_grants_and_removes_one() {
     let (mut rt, recorder) = runtime(scenes::mode_picker);
+    assert!(rt.find("grant-0").is_none());
+    press(&mut rt, "manage-grants");
     assert!(rt.find("grant-0").is_some() && rt.find("grant-1").is_some());
     press(&mut rt, "grant-0-revoke");
     let git_push = ftll_protocol::PermissionGrant {
@@ -812,6 +814,10 @@ fn a_held_message_asks_about_the_folders_config_and_goes_once_the_user_chose() {
         attachments: Vec::new(),
         delivery: ftll_protocol::composer::Delivery::Queue,
     };
+    held(&mut rt, "cancelled", message.clone());
+    bare(&mut rt, Key::Escape, false);
+    assert!(rt.find("trust-card").is_none());
+    assert!(recorder.take().is_empty());
     held(&mut rt, "earlier", message.clone());
     assert!(rt.find("trust-card").is_some());
     assert!(
@@ -830,13 +836,10 @@ fn a_held_message_asks_about_the_folders_config_and_goes_once_the_user_chose() {
     replied(&mut rt, "r1");
     assert_eq!(recorder.take(), [message], "the held message goes again");
 
-    let create = Command::ThreadCreate {
-        project: project.clone(),
-        title: None,
-        model: None,
-        workspace: Default::default(),
-    };
-    held(&mut rt, "later", create.clone());
+    rt.update(|s, _| s.start_draft(project.clone(), "Review this patch".into()));
+    let [create]: [Command; 1] = recorder.take().try_into().expect("one thread create");
+    let request = rt.state.opening().unwrap();
+    held(&mut rt, request.as_str(), create.clone());
     press(&mut rt, "trust-yes");
     assert_eq!(
         recorder.take(),
@@ -847,6 +850,11 @@ fn a_held_message_asks_about_the_folders_config_and_goes_once_the_user_chose() {
     );
     replied(&mut rt, "r1");
     assert_eq!(recorder.take(), [create], "and a held thread starts");
+    assert!(matches!(
+        &rt.state.prompt_link,
+        Some(crate::prompt_links::Pending::Opening { request, prompt })
+            if rt.state.opens_on(request) && prompt == "Review this patch"
+    ));
 }
 
 // Review 5: the folder's choice can be changed for new threads, from the permissions menu.

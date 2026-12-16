@@ -771,6 +771,7 @@ pub const SCENES: &[Scene] = &[
     ("trust", crate::approvals::scenes::trust),
     // Composer
     ("prompt-link", crate::prompt_links::scene),
+    ("prompt-review", crate::prompt_links::review_scene),
     ("composer-suggestion", crate::composer::scenes::suggestion),
     ("composer-goal", crate::composer::scenes::goal),
     ("composer-compare", crate::composer::scenes::compare),

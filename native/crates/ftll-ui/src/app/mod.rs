@@ -32,8 +32,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let column = column
         .children(banner(s, &th))
-        // Approvals: a project's config waits for the user's trust choice.
-        .children(approvals::trust_card(s, &th))
         // Fleet UI: the Machines screen takes the main column while it shows.
         // Motion (A1): a screen taking the column fades in; the one it replaces goes at once.
         .child(theme::motion::screen(if s.sidebar.settings {
@@ -107,6 +105,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.extend(thread::quote::overlay(s, under, cx));
     overlays.push(thread::images::zoomed(s, under, window));
     overlays.push(crate::palette::view::view(s, &th, window));
+    overlays.push(crate::prompt_links::sheet(s, under));
+    overlays.push(approvals::trust_card(s, under));
     // The L frame (v4): the rail and the top bar one L of chrome, the sidebar panel and the main
     // row inset in it.
     if s.appearance.look.frame == ftll_design::window::Frame::L {

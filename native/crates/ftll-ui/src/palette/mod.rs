@@ -729,10 +729,10 @@ impl State {
         if let Some(query) = self.palette_draft() {
             let prompt = query.to_owned();
             self.close_palette();
-            self.follow_prompt(crate::prompt_links::PromptLink {
-                project: None,
-                prompt,
-            });
+            // The user just typed this text and chose New thread.
+            if let Some(project) = self.new_thread_destination() {
+                self.start_draft(project, prompt);
+            }
             return;
         }
         let at = at.unwrap_or(self.palette.cursor);

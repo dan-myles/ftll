@@ -178,3 +178,90 @@ async fn review_a_changed_request_and_answer_the_agent() {
     println!("One file grant and both question answers reached the satellite.");
     desktop.quit().await;
 }
+
+/// The test launcher offers a non-reading local stand-in for the 1Password CLI.
+/// No vault is touched. The operator dismisses the request after switching sources.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run scripts/e2e/macos.sh up::approvals::review_project_and_private_input"]
+async fn review_project_and_private_input() {
+    use ftll_protocol::{Request, StreamItem};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (_commander, _sat, mut app, addr) = fleet(&root).await;
+    let folder = root.join("garden");
+    super::git::git(&root, &["init", "-q", "-b", "main", "garden"]);
+    std::fs::write(folder.join("opencode.json"), "{}").unwrap();
+    let garden = project(&mut app, &folder).await;
+    let mut desktop = open_desktop(&root, addr).await;
+    desktop.click("main", "home-new-thread").await;
+    capture(&mut desktop, "trust-card", "project-trust").await;
+    desktop.click("main", "trust-without").await;
+    desktop.click("main", "runtime-mode").await;
+    capture(&mut desktop, "runtime-mode-menu", "permission-mode").await;
+    desktop.click("main", "mode-approval-required").await;
+    timeout(WAIT, async {
+        loop {
+            desktop.wait("main", "runtime-mode").await;
+            let tree = desktop.call("tree", json!({"window":"main"})).await;
+            if !tree["tree"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["exiting"] != true && e["key"] == "runtime-mode-menu")
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("permission mode menu closed");
+    app.request(Request::SubscribeQueue).await.unwrap();
+    let args = json!({"name":"GARDEN_DEMO", "reason":"Check the private planting calendar."});
+    ask(&mut app, &garden.id, &format!("tool request_secret {args}")).await;
+    let key = timeout(WAIT, async {
+        loop {
+            if let StreamItem::Queue(q) = app.next_item().await
+                && let Some(e) = q
+                    .entries
+                    .iter()
+                    .find(|e| e.secret_name.as_deref() == Some("GARDEN_DEMO"))
+            {
+                assert!(q.one_password_available);
+                break e.key.clone();
+            }
+        }
+    })
+    .await
+    .expect("private request in the Inbox");
+    desktop.log_until("ftll-desktop: Dock 1").await;
+    desktop.click("main", "rail-inbox").await;
+    let row = format!("queue-{key}");
+    capture(&mut desktop, &row, "private-inbox").await;
+    desktop.click("main", &row).await;
+    desktop.wait("main", &format!("private-{key}")).await;
+    desktop.click("main", "secret-input").await;
+    let sample = "fictional-input";
+    desktop
+        .call("input", json!({"window":"main","type":"type","text":sample}))
+        .await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(!tree.to_string().contains(sample));
+    capture(&mut desktop, "secret-save", "private-input").await;
+    desktop.click("main", "secret-source-1Password").await;
+    capture(&mut desktop, "secret-source-Enter a value", "private-reference").await;
+    desktop.click("main", "secret-decline").await;
+    timeout(WAIT, async {
+        loop {
+            if let StreamItem::Queue(q) = app.next_item().await
+                && q.entries.iter().all(|e| e.key != key)
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("request dismissed");
+    println!("Ran without local config, chose Ask before changes and dismissed the masked request.");
+    desktop.quit().await;
+}
