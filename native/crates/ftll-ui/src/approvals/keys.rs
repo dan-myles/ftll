@@ -49,10 +49,6 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.cancel_prompt();
             return true;
         }
-        if ev.key == Key::Enter && ev.mods == Default::default() && tx.focused() != Some("prompt-cancel") {
-            s.open_prompt_draft();
-            return true;
-        }
         return false;
     }
     if ev.mods.cmd && ev.mods.shift && ev.key == Key::Command('a') {

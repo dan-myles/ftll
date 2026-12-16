@@ -96,11 +96,13 @@ pub(crate) fn sheet(s: &State, th: &Theme) -> El {
                             .child(row().grow(1.))
                             .child(
                                 theme::button(th, "prompt-cancel", th.tr("Cancel"), Tone::Quiet)
+                                    .press_on_return()
                                     .on_press(State::cancel_prompt),
                             )
                             .child(
                                 theme::button_keys(th, "prompt-open", &label, Tone::Primary, Keys::Return)
                                     .autofocus()
+                                    .default_button()
                                     .on_press(State::open_prompt_draft),
                             ),
                     ),

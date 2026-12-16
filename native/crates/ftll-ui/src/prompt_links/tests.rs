@@ -195,7 +195,12 @@ fn a_picker_keeps_its_prompt_across_an_earlier_create_reply() {
     rt.frame(1. / 60.);
     assert!(rt.find("prompt-review").is_some());
     assert!(rt.find("picker-panel").is_none());
-    rt.click("prompt-cancel");
+    rt.update(|_, tx| tx.focus("prompt-cancel", false));
+    rt.frame(1. / 60.);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: Default::default(),
+    });
     rt.frame(1. / 60.);
     assert!(rt.state.prompt_link.is_none());
     assert_eq!(rt.state.opening().as_ref(), Some(&prior));

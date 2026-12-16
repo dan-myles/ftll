@@ -1538,12 +1538,14 @@ async fn a_prompt_link_changes_the_window_and_leaves_an_unsent_draft() {
     let script = json!([
         {"t":0.1,"type":"move","key":format!("project-header-{}",project.id),"wait_s":60},
         {"t":0.2,"type":"mark","name":"before"},
-        {"t":0.3,"open_url":format!("ftll://new?project={}&prompt=Check+Juniper%20%26%20Sage%0ASecond+line",project.id)},
-        {"t":0.4,"type":"move","key":"prompt-review","wait_s":60},
-        {"t":0.5,"key":"prompt-open","wait_s":60},
-        {"t":0.6,"type":"move","key":"transcript-empty","wait_s":60},
-        {"t":0.7,"type":"move","key":"send","wait_s":60},
-        {"t":0.8,"type":"mark","name":"after"}
+        {"t":0.3,"open_url":format!("ftll://new?project={}&prompt=Discard+this+draft",project.id)},
+        {"t":0.4,"key":"prompt-cancel","wait_s":60},
+        {"t":0.5,"open_url":format!("ftll://new?project={}&prompt=Check+Juniper%20%26%20Sage%0ASecond+line",project.id)},
+        {"t":0.6,"type":"move","key":"prompt-open","wait_s":60},
+        {"t":0.7,"type":"key","name":"Enter"},
+        {"t":0.8,"type":"move","key":"transcript-empty","wait_s":60},
+        {"t":0.9,"type":"move","key":"send","wait_s":60},
+        {"t":1.0,"type":"mark","name":"after"}
     ]);
     let (before, after) = desktop_trees(&data, up.1, script, "1180x760").await.unwrap();
     assert_eq!(before["title"], "FTLL");
