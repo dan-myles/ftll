@@ -1,7 +1,7 @@
 //! A generation binds the answer to the choice the person actually saw. No answer raises
 //! a budget, authorizes an expense or approves a merge.
 
-use ftll_protocol::queue::{Answer, Entry, Kind};
+use ftll_protocol::queue::{Answer, Decision, Diagram, Entry, Evidence, Kind, OptionChange};
 use ftll_protocol::{ErrorCode, Millis, ProjectId, RpcError, ThreadId};
 use rusqlite::{Connection, params};
 
@@ -86,7 +86,14 @@ fn activations(conn: &Connection) -> crate::Result<Vec<Entry>> {
         let no = "Leave these issues open. No automatic work starts until you turn cleanup on again.";
         entry.options = vec![ACTIVATE.into(), OFF.into()];
         entry.recommended = Some(0);
-        entry.detail = format!("{context}\n{why}\n{ACTIVATE}. {yes}\n{OFF}. {no}");
+        let links = sources
+            .into_iter()
+            .map(|(seq, thread)| Evidence::Thread {
+                label: format!("Issue #{seq} · reporting thread"),
+                thread,
+            })
+            .collect();
+        explain(&mut entry, context, why, links, [yes, no], false)?;
         out.push(entry);
     }
     Ok(out)
@@ -105,7 +112,7 @@ pub(super) fn ask(
             decision = ?2, updated = ?3, budget_reason = ?4 WHERE seq = ?1",
             params![seq, reason, now, budget],
         )?;
-        audit(tx, seq, "Waiting for a decision", reason, now)
+        audit(tx, seq, "Waiting for a decision", budget.unwrap_or(reason), now)
     })?;
     core.queue_signal().bump();
     Ok(())
@@ -158,11 +165,70 @@ pub(crate) fn entries(conn: &Connection) -> crate::Result<Vec<Entry>> {
         let manual = "Leave the issue open for you. The Chief will start no more work on it.";
         entry.options = vec![MANUAL.into(), choice.into()];
         entry.recommended = Some(u32::from(choice != CLOSE));
-        entry.detail =
-            format!("Issue #{seq} · {count}\n{title}\n{why}\n{MANUAL}. {manual}\n{choice}. {effect}");
+        let mut links: Vec<_> = sources
+            .into_iter()
+            .map(|source| Evidence::Thread {
+                label: format!("Issue #{seq} · {count}"),
+                thread: source.thread,
+            })
+            .collect();
+        if let Some(thread) = worker {
+            links.push(Evidence::Thread {
+                label: format!("Issue #{seq} · cleanup worker"),
+                thread,
+            });
+        }
+        let context = format!("Issue #{seq} · {count}\n{}", crate::swarm::cut(&title, 800));
+        explain(
+            &mut entry,
+            context,
+            &why,
+            links,
+            [manual, effect],
+            reason == "architecture",
+        )?;
         entries.push(entry);
     }
     Ok(entries)
+}
+
+fn explain(
+    entry: &mut Entry,
+    context: String,
+    why: &str,
+    links: Vec<Evidence>,
+    changes: [&str; 2],
+    architecture: bool,
+) -> crate::Result<()> {
+    const SCOPE_CHECK: &str = "flowchart LR
+  Report --> Scope{Changes package boundaries?}
+  Scope -->|Yes| Stop[Ask for architecture review]
+  Scope -->|No| PR[Propose localized fix]";
+    let options = entry
+        .options
+        .iter()
+        .zip(changes)
+        .enumerate()
+        .map(|(i, (label, consequence))| OptionChange {
+            label: label.clone(),
+            consequence: consequence.into(),
+            diagram: (architecture && i == 1).then(|| Diagram::Mermaid {
+                source: SCOPE_CHECK.into(),
+            }),
+        })
+        .collect();
+    let mut card = Decision {
+        question: entry.title.clone(),
+        context,
+        why_human: why.into(),
+        links,
+        options,
+        recommendation: entry.recommended.map(|i| entry.options[i as usize].clone()),
+    };
+    ftll_mcp::tools::decision::check(&mut card, Some(&entry.title), &entry.options)
+        .map_err(|error| std::io::Error::other(error.text))?;
+    entry.decision_card = Some(Box::new(card));
+    Ok(())
 }
 
 pub(crate) fn answer(core: &mut Core, key: &str, answer: &Answer, now: Millis) -> Result<Answered, RpcError> {
@@ -245,7 +311,7 @@ pub(crate) fn answer(core: &mut Core, key: &str, answer: &Answer, now: Millis) -
             );
         }
         tx.execute(
-            "UPDATE issues SET route = ?2, due = ?3, decision = NULL, risk = NULL,
+            "UPDATE issues SET route = ?2, due = ?3, decision = NULL, risk = CASE WHEN decision = 'budget' THEN risk END,
             status = CASE WHEN ?4 THEN 'closed' ELSE 'todo' END, updated = ?5 WHERE seq = ?1",
             params![
                 seq,
