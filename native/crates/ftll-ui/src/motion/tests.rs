@@ -215,6 +215,12 @@ fn the_activity_clock_stops_and_resumes_with_the_visible_sweep() {
     rt.update(|s, _| s.close_entry());
     check_clock(true, &mut rt);
 
+    rt.click("rail-issues");
+    check_clock(false, &mut rt);
+    assert!(rt.state.running() && rt.find("issues").is_some());
+    rt.click("rail-issues");
+    check_clock(true, &mut rt);
+
     // Scrolling the sweep out of sight must leave the thread running, but
     // the window can sleep until the reader jumps back down.
     rt.update(|s, _| {

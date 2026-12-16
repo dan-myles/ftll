@@ -11,7 +11,7 @@ use rune::Runtime;
 
 use super::{FRAME, budget_alone, emit, emit_spread, runtime};
 
-fn window(scene: impl FnOnce(&mut State)) -> Runtime<State> {
+pub(super) fn window(scene: impl FnOnce(&mut State)) -> Runtime<State> {
     let mut state = State::default();
     state.appearance.look = ftll_ui::APP_LOOK;
     state.apply_device();
@@ -157,6 +157,298 @@ fn onboarding_tour_changes_pages_within_a_frame_and_rests() {
     assert!(runs[1] < Duration::from_millis(8), "tour {runs:?}");
 }
 
+/// Split the post-launch mark and pairing frames out of the general motion
+/// sweep. At 120 Hz a single slow handoff can disappear from the whole tour's p99.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::onboarding_first_run -- --nocapture --test-threads=1"
+)]
+fn onboarding_first_run_hands_off_the_wordmark_and_pairs() {
+    let _alone = budget_alone();
+    for reduced in [false, true] {
+        let mut worst = [Duration::ZERO; 3];
+        for run in &mut worst {
+            let mut rt = window(scenes::first_run);
+            rt.set_system_reduced_motion(reduced);
+            let stages = [
+                ("welcome", "wordmark"),
+                ("pairing-signal", "pair"),
+                ("topology-Connecting", "connecting"),
+                ("step-Done", "paired"),
+            ];
+            let mut samples = stages.map(|_| Vec::new());
+            let mut next = 0;
+            for frame in 0..1200 {
+                let start = Instant::now();
+                rt.frame(if frame == 0 { 0. } else { FRAME });
+                let elapsed = start.elapsed();
+                if next < stages.len() && rt.find(stages[next].0).is_some() {
+                    next += 1;
+                }
+                if next > 0 {
+                    samples[next - 1].push(elapsed);
+                }
+            }
+            assert!(!rt.state.motion.scripted());
+            assert!(rt.find("step-Done").is_some());
+            for ((key, label), mut frames) in stages.into_iter().zip(samples) {
+                assert!(!frames.is_empty(), "missing {key}");
+                let metric = format!("onboarding.{label}.{}", if reduced { "reduced" } else { "full" });
+                let first = frames[0];
+                emit(&format!("{metric}.first"), 1, first);
+                *run = (*run).max(first).max(emit_spread(&metric, 1, &mut frames).1);
+            }
+            rests(&mut rt, "Paired");
+        }
+        worst.sort();
+        assert!(worst[1] < Duration::from_millis(8), "first run {worst:?}");
+    }
+}
+
+/// Only a pending approval or a live connection attempt should keep waking
+/// the window. A refusal must stop the clock even though the form stays open.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::onboarding_pairing -- --nocapture --test-threads=1"
+)]
+fn onboarding_pairing_pages_only_tick_while_waiting() {
+    let _alone = budget_alone();
+    for (name, key, activity) in [
+        ("ob-connect", "connect-nearby", Activity::Still),
+        ("ob-connect-link", "connect-link", Activity::Still),
+        ("ob-connect-asking", "connect-phrase", Activity::Setup),
+        ("ob-connect-refused", "connect-ask-again", Activity::Still),
+        ("ob-connecting", "connecting", Activity::Setup),
+        ("ob-paired", "step-Done", Activity::Still),
+    ] {
+        page_budget(name, key, activity);
+    }
+}
+
+/// Waiting for a browser or showing a saved subscription needs no live clock.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::onboarding_accounts -- --nocapture --test-threads=1"
+)]
+fn onboarding_accounts_and_ready_pages_paint_and_rest() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("ob-accounts", "account-provider-openai"),
+        ("ob-accounts-key", "account-key"),
+        ("ob-accounts-browser", "sign-in-code"),
+        ("ob-accounts-chatgpt", "sign-in-open"),
+        ("ob-accounts-first-model", "ob-add-account"),
+        ("ob-accounts-choose", "ob-manage-work"),
+        ("ob-accounts-more", "account-provider-openai"),
+        ("ob-done-free", "done-facts"),
+        ("ob-done-one", "done-facts"),
+        ("ob-done-both", "done-facts"),
+        ("ob-done", "step-Done"),
+        ("ob-done-login", "done-login"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::account_usage -- --nocapture --test-threads=1"
+)]
+fn account_usage_in_settings_and_setup_paints_and_rests() {
+    let _alone = budget_alone();
+    page_budget(
+        "settings-account-usage",
+        "account-usage-acc_work",
+        Activity::Still,
+    );
+    page_budget("ob-account-usage", "ob-manage-personal", Activity::Still);
+}
+
+/// A joined machine can sit beside a fresh invitation. The new invitation
+/// keeps the timer running until it expires, even with the join confirmed.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::onboarding_local -- --nocapture --test-threads=1"
+)]
+fn onboarding_local_setup_only_ticks_during_work_or_an_invitation() {
+    let _alone = budget_alone();
+    for (name, key, activity) in [
+        ("ob-welcome-starting", "starting", Activity::Setup),
+        ("ob-agent-checking", "onboarding-progress", Activity::Setup),
+        ("ob-agent", "checks-ok", Activity::Still),
+        ("ob-agent-missing", "checks", Activity::Still),
+        ("ob-agent-restart", "checks", Activity::Still),
+        ("ob-agent-failed", "checks", Activity::Still),
+        ("ob-agent-fixing", "onboarding-progress", Activity::Setup),
+        ("ob-import", "found", Activity::Still),
+        ("ob-import-copying", "onboarding-progress", Activity::Setup),
+        ("ob-import-done", "imported", Activity::Still),
+        ("ob-import-empty", "step-Import", Activity::Still),
+        ("ob-tools", "tools-options", Activity::Still),
+        ("ob-tools-installing", "onboarding-progress", Activity::Setup),
+        ("ob-project", "project-repo", Activity::Still),
+        ("ob-project-chosen", "project-facts", Activity::Still),
+        ("ob-machines", "machine-reach", Activity::Still),
+        ("ob-machines-lan", "machine-reach", Activity::Still),
+        ("ob-machines-pairing", "pairing-command", Activity::Setup),
+        ("ob-machines-joined", "machine-joined", Activity::Setup),
+        ("ob-done-installing", "setup-hide", Activity::Setup),
+    ] {
+        page_budget(name, key, activity);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Activity {
+    Still,
+    Setup,
+    Thread,
+    Clone,
+}
+
+fn finish_thread(rt: &mut Runtime<State>) {
+    assert!(rt.state.running());
+    let view = rt.state.thread().unwrap();
+    let thread = view.thread.id.clone();
+    let done = ftll_ui::motion::event(
+        ftll_client::Topic::Thread(thread.clone()),
+        view.seq.0 + 1,
+        ftll_protocol::Event::ThreadStatusChanged {
+            thread,
+            status: ftll_protocol::ThreadStatus::Idle,
+        },
+    );
+    rt.update(move |s, tx| ftll_ui::motion::apply(s, done, tx));
+    assert!(!rt.state.running());
+}
+
+/// Time first paint separately so one slow frame cannot disappear among the
+/// settling frames. Only pages with visible activity may run the 12 Hz clock.
+fn page_budget(name: &str, key: &str, activity: Activity) {
+    let setup = ftll_ui::scenes::SCENES
+        .iter()
+        .find(|(scene, _)| *scene == name)
+        .unwrap()
+        .1;
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let mut rt = window(setup);
+        let start = Instant::now();
+        rt.frame(0.);
+        let first = start.elapsed();
+        let mut frames = Vec::with_capacity(120);
+        for _ in 0..120 {
+            let start = Instant::now();
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+        }
+        assert!(rt.find(key).is_some(), "{name} never drew {key}");
+        emit(&format!("{name}.first"), 1, first);
+        *run = first.max(emit_spread(name, 1, &mut frames).1);
+        // A clone has its own progress edge. Isolate it from the sweep behind the sheet.
+        if matches!(activity, Activity::Clone) {
+            finish_thread(&mut rt);
+            rt.frame(FRAME);
+        }
+        if !matches!(activity, Activity::Still) {
+            let tick = rt.state.appearance.pacer.tick();
+            for _ in 0..120 {
+                rt.frame(FRAME);
+            }
+            assert_eq!(rt.state.appearance.pacer.tick() - tick, 12, "{name}");
+        }
+        match activity {
+            Activity::Still => {}
+            Activity::Setup => rt.set_system_reduced_motion(true),
+            Activity::Thread => finish_thread(&mut rt),
+            Activity::Clone => rt.update(|s, _| {
+                s.scripts.clones[0].state = ftll_protocol::repo::CloneState::Done;
+            }),
+        }
+        rests(&mut rt, name);
+        assert!(rt.find(key).is_some(), "{name} closed before the idle check");
+        if !rt.state.onboarding.open {
+            pinned_mark(&rt);
+        }
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(8), "{name} {runs:?}");
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::issues_ -- --nocapture --test-threads=1"
+)]
+fn issues_and_cleanup_results_paint_within_a_frame_and_rest() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("fleet-issues", "issue-42"),
+        ("fleet-issues-page", "issue-page-42"),
+        ("fleet-issues-activation", "issue-decision"),
+        ("fleet-issues-decision", "decision-summary"),
+        ("fleet-issues-queued", "issue-cleanup-on"),
+        ("fleet-issues-waiting", "issue-decision"),
+        ("fleet-issues-fixing", "issue-worker"),
+        ("fleet-issues-fixed", "issue-fix"),
+        ("fleet-issues-off", "issue-cleanup-off"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::construct_ -- --nocapture --test-threads=1"
+)]
+fn construct_conversation_and_inspector_paint_and_rest() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("commander", "chief-cleanup"),
+        ("commander-memory", "chief-add-memory"),
+        ("commander-activity", "chief-activity-query"),
+        ("commander-pause", "chief-pause-options"),
+        ("commander-catch-up", "chief-brief-signature"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::map_ -- --nocapture --test-threads=1"
+)]
+fn map_hub_opens_within_a_frame_and_rests_without_remote_traffic() {
+    let _alone = budget_alone();
+    for name in ["machines-map-local", "machines-map-quiet"] {
+        page_budget(name, "map-construct", Activity::Still);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::add_repo_ -- --nocapture --test-threads=1"
+)]
+fn add_repo_sheets_rest_after_the_thread_and_clone_finish() {
+    let _alone = budget_alone();
+    for (name, key, activity) in [
+        ("clone-dialog", "clone-preview", Activity::Thread),
+        ("clone-github", "clone-repo-octocat/Hello-World", Activity::Thread),
+        ("clone-limited", "clone-repos-note", Activity::Thread),
+        ("clone-progress", "clone-progress", Activity::Clone),
+    ] {
+        page_budget(name, key, activity);
+    }
+}
+
 /// Measure the whole window. A mixed list changes how many titles and machine
 /// labels have to enter on each scroll. A finished conversation stays in view.
 fn sidebar(threads: usize) -> Runtime<State> {
@@ -179,8 +471,17 @@ fn sidebar(threads: usize) -> Runtime<State> {
     })
 }
 
+/// The 22 pt drawing stays above the scroll area on every desktop page.
+fn pinned_mark(rt: &Runtime<State>) -> [f32; 4] {
+    let (rect, opacity) = rt.presented("chief-mark").expect("pinned Construct");
+    assert!(opacity > 0.);
+    assert_eq!(rect[2..], [22., 22.]);
+    rect
+}
+
 fn scroll_sidebar(rt: &mut Runtime<State>) -> Vec<Duration> {
     use ftll_design::theme::size;
+    let pinned = pinned_mark(rt);
     let mut seen = std::collections::HashSet::new();
     let mut heights = std::collections::BTreeSet::new();
     let mut times = Vec::with_capacity(240);
@@ -190,6 +491,7 @@ fn scroll_sidebar(rt: &mut Runtime<State>) -> Vec<Duration> {
         rt.frame(FRAME);
         times.push(start.elapsed());
         if step % 10 == 0 {
+            assert_eq!(pinned_mark(rt), pinned, "Construct scrolled with the rows");
             for e in rt.elements() {
                 if (180.0..800.).contains(&e.rect[1])
                     && let Some(k) = e.key.filter(|k| k.starts_with("row-thread-"))
@@ -245,8 +547,6 @@ fn sidebar_scrolls_moves_rows_and_rests() {
     }
 }
 
-/// Time the first paint separately. A single slow result should not disappear
-/// among the following animation frames, most of which do very little work.
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -264,30 +564,7 @@ fn search_and_command_results_paint_within_a_frame_and_rest() {
         ("palette-action", "palette-action-sidebar.toggle"),
         ("palette-no-command", "palette-no-command"),
     ] {
-        let setup = ftll_ui::scenes::SCENES
-            .iter()
-            .find(|(name, _)| *name == scene)
-            .unwrap()
-            .1;
-        let mut worst = [Duration::ZERO; 3];
-        for time in &mut worst {
-            let mut rt = window(setup);
-            let start = Instant::now();
-            rt.frame(0.);
-            let first = start.elapsed();
-            let mut frames = Vec::with_capacity(120);
-            for _ in 0..120 {
-                let start = Instant::now();
-                rt.frame(FRAME);
-                frames.push(start.elapsed());
-            }
-            assert!(rt.find(key).is_some(), "{scene} never drew {key}");
-            emit(&format!("{scene}.first"), 1, first);
-            *time = first.max(emit_spread(scene, 1, &mut frames).1);
-            rests(&mut rt, scene);
-        }
-        worst.sort();
-        assert!(worst[1] < Duration::from_millis(8), "{scene} {worst:?}");
+        page_budget(scene, key, Activity::Still);
     }
 }
 

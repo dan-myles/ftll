@@ -1406,42 +1406,41 @@ fn busy_fleet_map() -> Runtime<State> {
     use ftll_protocol::machine::Route;
     use ftll_ui::fleet::map;
 
-    let mut state = State::default();
-    map::scenes::one(&mut state);
-    let fleet = state.store.fleet.as_mut().unwrap();
-    let mut peers = vec![Peer::Viewer];
-    for i in 0..48 {
-        let mut satellite = fleet.machines[0].clone();
-        let name = format!("busy-{i:02}");
-        satellite.machine.id = name.as_str().into();
-        satellite.machine.name = name;
-        satellite.machine.route = Some(Route::Direct);
-        peers.push(Peer::Machine(satellite.machine.id.clone()));
-        fleet.machines.push(satellite);
-    }
-    let links = peers
-        .into_iter()
-        .map(|peer| LinkFlow {
-            peer,
-            route: Some(Route::Direct),
-            rtt_ms: Some(20),
-            rates: FlowKind::ALL
-                .map(|kind| Rate {
-                    kind,
-                    out_bytes: 200_000_000,
-                    in_bytes: 200_000_000,
-                    out_messages: 10_000,
-                    in_messages: 10_000,
-                })
-                .into(),
-        })
-        .collect();
-    state.apply(Update::Stream {
-        topic: Topic::Flows,
-        item: StreamItem::Flows(Box::new(Flows { at: 1, links })),
+    let mut rt = paper::window(|state| {
+        map::scenes::one(state);
+        let fleet = state.store.fleet.as_mut().unwrap();
+        let mut peers = vec![Peer::Viewer];
+        for i in 0..48 {
+            let mut satellite = fleet.machines[0].clone();
+            let name = format!("busy-{i:02}");
+            satellite.machine.id = name.as_str().into();
+            satellite.machine.name = name;
+            satellite.machine.route = Some(Route::Direct);
+            peers.push(Peer::Machine(satellite.machine.id.clone()));
+            fleet.machines.push(satellite);
+        }
+        let links = peers
+            .into_iter()
+            .map(|peer| LinkFlow {
+                peer,
+                route: Some(Route::Direct),
+                rtt_ms: Some(20),
+                rates: FlowKind::ALL
+                    .map(|kind| Rate {
+                        kind,
+                        out_bytes: 200_000_000,
+                        in_bytes: 200_000_000,
+                        out_messages: 10_000,
+                        in_messages: 10_000,
+                    })
+                    .into(),
+            })
+            .collect();
+        state.apply(Update::Stream {
+            topic: Topic::Flows,
+            item: StreamItem::Flows(Box::new(Flows { at: 1, links })),
+        });
     });
-    let mut rt = runtime(state);
-    rt.track_marks = true;
     for _ in 0..60 {
         rt.frame(MAP_FRAME);
     }
@@ -1465,6 +1464,8 @@ fn the_fleet_map_moves_its_dots_within_2_ms_without_rebuilding_the_page() {
     let mut best = Duration::MAX;
     for _ in 0..3 {
         let mut rt = busy_fleet_map();
+        let hub = rt.presented("map-construct").expect("Construct at the hub");
+        assert!(hub.1 > 0.);
         let before: Vec<_> = rt.instances.iter().map(|i| i.rect).collect();
         let rebuilds = rt.stats.rebuilds;
         let mut frames = Vec::with_capacity(240);
@@ -1482,6 +1483,7 @@ fn the_fleet_map_moves_its_dots_within_2_ms_without_rebuilding_the_page() {
             assert!(rt.state.fleet.map.clock > clock, "the traffic clock advanced");
         }
         assert_eq!(rt.stats.rebuilds, rebuilds, "only the canvas needs to change");
+        assert_eq!(rt.presented("map-construct"), Some(hub));
         let moved = rt
             .instances
             .iter()
