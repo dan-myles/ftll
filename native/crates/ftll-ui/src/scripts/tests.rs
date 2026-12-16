@@ -232,7 +232,8 @@ fn a_repo_is_picked_added_through_the_commander_and_a_running_clone_followed() {
         name: "octocat/Hello-World".into(),
         url: "https://github.com/octocat/Hello-World".into(),
         private: false,
-        ..Default::default()
+        default_branch: Some("trunk".into()),
+        updated_at: Some(rt.state.sidebar.now()),
     }];
     answer(
         &mut rt,
@@ -245,7 +246,38 @@ fn a_repo_is_picked_added_through_the_commander_and_a_running_clone_followed() {
     );
     press(&mut rt, "clone-machine-devbox");
     press(&mut rt, "clone-url");
+    rt.paste("other/repo");
+    step(&mut rt);
+    assert!(rt.find("clone-preview").is_some());
+    press(&mut rt, "clone-github");
+    assert!(rt.find("clone-url").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Public · updated just now"))
+    );
+    press(&mut rt, "clone-query");
     rt.paste("hello");
+    step(&mut rt);
+    press(&mut rt, "clone-repo-octocat/Hello-World");
+    press(&mut rt, "clone-paste");
+    assert_eq!(
+        rt.state.scripts.clone.as_ref().unwrap().address(),
+        Some("other/repo")
+    );
+    press(&mut rt, "clone-github");
+    press(&mut rt, "clone-query");
+    rt.paste("missing");
+    step(&mut rt);
+    assert!(rt.find("clone-repo-octocat/Hello-World").is_none());
+    // Return in the query cannot submit the now-hidden repository.
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: Default::default(),
+    });
+    step(&mut rt);
+    assert!(rt.state.scripts.clone.as_ref().unwrap().starting.is_none());
+    rt.update(|s, _| s.scripts.clone.as_mut().unwrap().query = rune::TextEdit::default());
     step(&mut rt);
     press(&mut rt, "clone-repo-octocat/Hello-World");
     press(&mut rt, "clone-go");

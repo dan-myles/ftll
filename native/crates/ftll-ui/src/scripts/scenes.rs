@@ -53,27 +53,37 @@ pub(crate) fn fleet(s: &mut State) {
     });
 }
 
-fn repos() -> Vec<HostRepo> {
+fn repos(now: i64) -> Vec<HostRepo> {
     vec![
         HostRepo {
             name: "octocat/Hello-World".into(),
             description: "My first repository on GitHub".into(),
             url: "https://github.com/octocat/Hello-World".into(),
             private: false,
-            ..Default::default()
+            default_branch: Some("main".into()),
+            updated_at: Some(now - 8 * 60_000),
         },
         HostRepo {
             name: "octocat/Spoon-Knife".into(),
             description: "This repo is for demonstration purposes only".into(),
             url: "https://github.com/octocat/Spoon-Knife".into(),
             private: false,
-            ..Default::default()
+            default_branch: Some("main".into()),
+            updated_at: Some(now - 120 * 60_000),
         },
         HostRepo {
             name: "octocat/linguist".into(),
             description: "Language savant".into(),
             url: "https://github.com/octocat/linguist".into(),
             private: true,
+            default_branch: Some("main".into()),
+            updated_at: Some(now - 1440 * 60_000),
+        },
+        HostRepo {
+            name: "octocat/hello-wasm".into(),
+            url: "https://github.com/octocat/hello-wasm".into(),
+            default_branch: Some("trunk".into()),
+            updated_at: Some(now - 10 * 86_400_000),
             ..Default::default()
         },
     ]
@@ -102,10 +112,17 @@ pub fn clone_dialog(s: &mut State) {
     crate::scenes::streaming(s);
     fleet(s);
     s.scripts.clone = Some(CloneDialog {
-        url: TextEdit::new("octocat/"),
-        repos: repos(),
+        url: TextEdit::new("https://github.com/octocat/linguist"),
+        repos: repos(s.sidebar.now()),
         ..CloneDialog::default()
     });
+}
+
+pub fn clone_github(s: &mut State) {
+    clone_dialog(s);
+    let dialog = s.scripts.clone.as_mut().unwrap();
+    dialog.github = true;
+    dialog.picked = Some(dialog.repos[0].url.clone());
 }
 
 pub fn clone_limited(s: &mut State) {

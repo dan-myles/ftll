@@ -80,8 +80,21 @@ pub fn sheet<S: 'static>(
     close: fn(&mut S),
     mounted: fn(&mut S),
 ) -> El {
+    sheet_with(th, key, glass_key, content, close, mounted, glass::sheet)
+}
+
+/// Keep focus, admission and dismissal identical for each sheet treatment.
+pub fn sheet_with<S: 'static>(
+    th: &Theme,
+    key: &str,
+    glass_key: &str,
+    content: Option<El>,
+    close: fn(&mut S),
+    mounted: fn(&mut S),
+    surface: fn(&Theme, El) -> El,
+) -> El {
     let panel = content.map(|content| {
-        glass::sheet(
+        surface(
             th,
             el().key(glass_key.to_owned())
                 .on_mount(move |s: &mut S, _: &mut Tx| mounted(s)),
