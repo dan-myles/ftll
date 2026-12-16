@@ -452,6 +452,9 @@ fn issues_and_cleanup_results_paint_within_a_frame_and_rest() {
         ("fleet-issues-fixing", "issue-worker"),
         ("fleet-issues-fixed", "issue-fix"),
         ("fleet-issues-off", "issue-cleanup-off"),
+        ("fleet-issues-empty", "issues-refresh"),
+        ("fleet-issues-assigned", "issue-view-board"),
+        ("fleet-issues-task", "issue-close"),
     ] {
         page_budget(name, key, Activity::Still);
     }
