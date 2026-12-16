@@ -128,10 +128,15 @@ pub(super) fn destination(s: &State, th: &Theme, d: &CloneDialog, window: (f32, 
             .w(0.)
             .py(11.)
             .single_line()
-            .on_edit(move |s: &mut State| match &mut s.scripts.clone {
-                Some(d) if key == "checkout-url" => &mut d.url,
-                Some(d) => d.destination.get_or_insert_default(),
-                None => &mut s.git.scratch,
+            .on_edit(move |s: &mut State| {
+                let Some(dialog) = &mut s.scripts.clone else {
+                    return &mut s.git.scratch;
+                };
+                if key == "checkout-url" {
+                    &mut dialog.url
+                } else {
+                    dialog.destination.get_or_insert_default()
+                }
             })
             .on_submit(|s: &mut State, _| s.start_clone());
         fields = fields.child(labeled(th, label, picker::field(th).child(input)));
