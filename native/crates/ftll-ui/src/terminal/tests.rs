@@ -508,16 +508,18 @@ fn the_buttons_open_and_split() {
     assert!(second[1] > first[1] + first[3]);
     assert!((first[3] - second[3]).abs() <= 1.);
     rt.click("terminal-maximize-2");
-    frames(&mut rt, 5);
-    assert!(rt.presented("terminal-box-1").is_none());
+    until(&mut rt, "the first pane to exit", |rt| {
+        rt.presented("terminal-box-1").is_none()
+    });
     assert!(rt.presented("terminal-box-2").unwrap().0[3] > second[3]);
     typed(&mut rt, "x");
     rt.click("terminal-maximize-2");
-    frames(&mut rt, 5);
+    until(&mut rt, "the restored split", |rt| {
+        rt.presented("terminal-box-1").is_some() && rt.presented_focus_key() == Some("terminal-pane-2")
+    });
     typed(&mut rt, "y");
     assert_eq!(machine.written(1), b"xy");
     assert!(machine.written(0).is_empty());
-    assert!(rt.presented("terminal-box-1").is_some());
     rt.click("terminal-close-2");
     frames(&mut rt, 2);
     assert!(machine.ops(1).contains(&TerminalOp::Close));
