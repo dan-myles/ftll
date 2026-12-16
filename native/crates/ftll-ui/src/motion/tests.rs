@@ -605,6 +605,55 @@ fn the_beats_spring_without_snapping() {
             );
             assert!(run.rt.find("step-Done").is_some());
         }
+        if name == "motion-accounts" {
+            // Adding a provider leaves the existing account mounted. Ready
+            // reveals the second account only after the list reply.
+            let track = |key: &str| run.rec.tracks.iter().find(|t| t.path.ends_with(key)).expect(key);
+            let saved = track("/ob-saved-work");
+            assert!(saved.frames.len() > 90);
+            assert!(saved.frames.windows(2).all(|w| w[1].0 == w[0].0 + 1));
+            let other = track("/done-account-claude");
+            assert!(
+                other
+                    .frames
+                    .iter()
+                    .any(|(_, sample)| sample.op > 0. && sample.op < 1.)
+            );
+            assert!(run.rt.find("done-account-work").is_some());
+            assert!(run.rt.find("done-account-claude").is_some());
+        }
+        if name == "motion-local-setup" {
+            let mut knobs = run
+                .rec
+                .tracks
+                .iter()
+                .filter(|t| t.path.ends_with("/setup-reach.knob"));
+            let knob = knobs.next().expect("local network switch");
+            assert!(knobs.next().is_none(), "the switch remounted");
+            for direction in [-1., 1.] {
+                let steps = knob
+                    .frames
+                    .windows(2)
+                    .filter(|w| (w[1].1.rect[0] - w[0].1.rect[0]) * direction > 0.25)
+                    .count();
+                assert!(steps > 2, "the switch should slide both ways on confirmation");
+            }
+            let qr = run
+                .rec
+                .tracks
+                .iter()
+                .find(|t| t.path.ends_with("/pairing-qr"))
+                .unwrap();
+            let side = qr.frames[0].1.rect[2];
+            assert!(side > 0.);
+            assert!(
+                qr.frames
+                    .iter()
+                    .all(|(_, sample)| sample.rect[2..] == [side, side])
+            );
+            assert!(run.rt.find("done-login").is_none());
+            assert!(run.rt.find("step-Done").is_some());
+        }
         if name == "motion-pairing-retry" {
             let mut grids = vec![0; run.rec.frames];
             for track in &run.rec.tracks {
@@ -732,6 +781,25 @@ fn the_beats_spring_without_snapping() {
                     "connect-",
                     "nearby-ask-",
                 ],
+                "motion-accounts" => &[
+                    "step-scroll-",
+                    "ob-provider-",
+                    "ob-saved-",
+                    "done-account-",
+                    "done-facts/",
+                    "onboarding-foot/",
+                ],
+                "motion-local-setup" => &[
+                    "step-scroll-",
+                    "check-details/",
+                    "found-",
+                    "onboarding-foot/",
+                    "login-detail-",
+                    "machine-online/",
+                ],
+                "motion-usage" | "motion-setup-usage" => {
+                    &["reading-", "account-usage-", "ob-detail-", "ob-saved-"]
+                }
                 "motion-tour" => &["step-scroll-", "tour-", "topology-"],
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
                 "motion-ssh" => &["ssh-step-", "ssh-transfer"],
@@ -2261,6 +2329,51 @@ fn an_answered_act_is_a_beat_and_an_unasked_reply_is_not() {
         !super::ui_beat(&s, &replied("elsewhere")),
         "a reply nobody waits on"
     );
+}
+
+#[test]
+fn closing_accounts_cancels_the_refresh_and_timestamp_timers() {
+    let mut rt = open(
+        |s| {
+            crate::settings::scenes::account_usage(s);
+            s.sidebar.clock = None;
+            s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+        },
+        false,
+    );
+    rt.frame(0.);
+    assert!(rt.next_wake().is_some());
+    rt.update(|s, _| s.close_settings());
+    check_clock(false, &mut rt);
+}
+
+#[test]
+fn only_the_visible_setup_list_moves_when_its_answer_arrives() {
+    let mut s = State::default();
+    crate::onboarding::scenes::done_one(&mut s);
+    s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+    let answer = |s: &State| Update::Replied {
+        request: s.settings.accounts.loading.clone().unwrap(),
+        reply: ftll_protocol::Reply::Account(ftll_protocol::credential::Reply::Accounts { accounts: vec![] }),
+    };
+    s.list_accounts();
+    let stale = answer(&s);
+    s.list_accounts();
+    let current = answer(&s);
+    assert!(!super::ui_beat(&s, &stale));
+    assert!(super::ui_beat(&s, &current));
+    s.onboarding_continue();
+    assert!(!super::ui_beat(&s, &current), "the tour covers Ready");
+
+    let mut s = State::default();
+    crate::settings::scenes::setup_limits(&mut s);
+    let reading = Update::Replied {
+        request: "usage".into(),
+        reply: ftll_protocol::Reply::Account(ftll_protocol::credential::Reply::Usage { reports: vec![] }),
+    };
+    assert!(super::ui_beat(&s, &reading));
+    s.manage_account(&"work".into());
+    assert!(!super::ui_beat(&s, &reading), "Manage covers the readings");
 }
 
 /// An approval holding the run: once the card has landed the agent isn't working, so the

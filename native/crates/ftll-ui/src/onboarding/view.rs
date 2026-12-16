@@ -166,6 +166,7 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
         "running"
     } else {
         match ob.step {
+            Step::Accounts => accounts::form(s),
             Step::Project if !ob.another_repo && super::chosen_project(s).is_some() => "chosen",
             Step::Import if ob.imported.is_some() => "imported",
             Step::Machines if ob.joined_machine().is_some() => "joined",
@@ -694,11 +695,14 @@ fn pair(s: &State, th: &Theme) -> El {
                             .min_w(0.),
                     )
                     .children(show_key.then(|| {
-                        text::line(th, key, brand::CODE)
-                            .key(format!("nearby-key-{id}"))
-                            .color(th.ink2)
+                        motion::words(
+                            th,
+                            text::line(th, key, brand::CODE)
+                                .key(format!("nearby-key-{id}"))
+                                .color(th.ink2),
+                        )
                     }))
-                    .children(time)
+                    .children(time.map(|line| motion::words(th, line)))
                     .hit(),
                 th.hover,
             )
@@ -770,11 +774,17 @@ fn stepped(s: &State, th: &Theme, step: Step) -> El {
     } else {
         format!("step-{step:?}")
     };
+    let heading = if matches!(step, Step::Accounts | Step::Machines) {
+        let key = format!("{step:?}-title.{title}");
+        motion::words(th, header(th, title, lead).key(key))
+    } else {
+        header(th, title, lead)
+    };
     col()
         .key(key)
         .w_full()
         .gap(space::X6)
-        .child(header(th, title, lead))
+        .child(heading)
         .child(content)
         .children(error(s, th))
         .child(foot(s, th, primary))
@@ -1111,6 +1121,7 @@ fn option(th: &Theme, key: &str, chosen: bool, title: &str, detail: &str) -> El 
     let r = row()
         .key(key.to_owned())
         .role("radio")
+        .checked(chosen)
         .label(title.to_owned())
         .w_full()
         .px(space::X5)
@@ -1130,9 +1141,13 @@ fn option(th: &Theme, key: &str, chosen: bool, title: &str, detail: &str) -> El 
                 .child(prose(th, detail, text::UI, th.ink2)),
         );
     if chosen {
-        glass::lit(th, r).child(parts::glyph(parts::Glyph::Check, th.ink))
+        glass::lit(th, r).child(motion::appear(
+            parts::glyph(parts::Glyph::Check, th.ink).key("chosen"),
+        ))
     } else {
-        motion::hover(r.hit(), th.hover).child(el().size(size::GLYPH, size::GLYPH))
+        motion::hover(r.hit(), th.hover)
+            .press_fill(th.select)
+            .child(el().size(size::GLYPH, size::GLYPH))
     }
 }
 
@@ -1231,7 +1246,7 @@ fn tools(s: &State, th: &Theme) -> Page {
                     ),
             );
         } else {
-            content = content.child(glass::well(
+            content = content.child(motion::above_controls(th, glass::well(
                 th,
                 col()
                     .key("tools-command")
@@ -1252,7 +1267,7 @@ fn tools(s: &State, th: &Theme) -> Page {
                         .color(th.ink3),
                     ),
                 radius::CONTROL,
-            ));
+            )));
         }
     }
     if ob.executor_ask.busy() {
@@ -1284,13 +1299,16 @@ fn tools(s: &State, th: &Theme) -> Page {
 pub(super) fn can_add_account(s: &State) -> bool {
     s.onboarding.connect()
         && !s.onboarding.more_accounts
-        && accounts::choosing(s)
-        && !accounts::managing(s)
+        && shows_saved_accounts(s)
         && s.settings
             .accounts
             .list
             .as_ref()
             .is_some_and(|list| !list.is_empty())
+}
+
+pub(super) fn shows_saved_accounts(s: &State) -> bool {
+    accounts::choosing(s) && !accounts::managing(s)
 }
 
 fn connect(s: &State, th: &Theme) -> Page {
@@ -1324,7 +1342,7 @@ fn connect(s: &State, th: &Theme) -> Page {
     let endpoint = accounts::first_endpoint(s).is_some();
     let first_model = crate::settings::first_model::line(s)
         .filter(|_| !endpoint && !list.is_empty())
-        .map(|line| crate::settings::accounts_view::first_model_line(th, line));
+        .map(|line| motion::unfold_late(crate::settings::accounts_view::first_model_line(th, line)));
     let content = col().w_full().gap(space::X6).children(first_model).child(body);
     let primary = if choosing && list.is_empty() {
         if accounts::free_models(s) {
@@ -1411,7 +1429,8 @@ fn ready_page(s: &State, th: &Theme) -> El {
         localized!(th, "FTLL is ready.", "FTLL está listo.")
     };
     let (lead, summary) = if ob.paired {
-        let lead = if matches!(s.store.connection, ftll_client::Connection::Connected { .. }) {
+        let connected = matches!(s.store.connection, ftll_client::Connection::Connected { .. });
+        let lead = if connected {
             let name = machine(s);
             localized!(
                 th,
@@ -1425,7 +1444,10 @@ fn ready_page(s: &State, th: &Theme) -> El {
                 "Este Mac está emparejado. Esperando a que tu constructo vuelva a conectarse."
             )
         };
-        (lead, None)
+        (
+            paper::lead(th, lead).key(format!("paired-lead.{connected}")),
+            None,
+        )
     } else {
         let (lead, rows) = accounts::ready(s, th);
         (lead, Some(rows))
@@ -1444,15 +1466,20 @@ fn ready_page(s: &State, th: &Theme) -> El {
         .key("step-Done")
         .w_full()
         .gap(size::ROW)
-        .child(if ob.paired {
+        .child(
             col()
                 .w_full()
                 .gap(14.)
-                .child(paper::greeting(th, title).key("step-title"))
-                .child(paper::lead(th, lead))
-        } else {
-            header(th, title, lead)
-        })
+                .child(
+                    if ob.paired {
+                        paper::greeting(th, title)
+                    } else {
+                        paper::heading(th, title)
+                    }
+                    .key("step-title"),
+                )
+                .child(motion::words(th, lead)),
+        )
         .children(summary)
         .children(error(s, th))
         .child(
@@ -1750,13 +1777,19 @@ fn login_page(s: &State, th: &Theme) -> El {
                     )
                     .child(
                         parts::switch(th, "done-login", on)
+                            .checked(on)
                             .label(title)
                             .on_press(|s: &mut State| {
                                 s.onboarding.login = Some(!s.login_chosen());
                             }),
                     ),
             )
-            .child(prose(th, &detail, brand::geist(13., 400., 18.), th.ink2).wrap()),
+            .child(motion::above_controls(
+                th,
+                prose(th, &detail, brand::geist(13., 400., 18.), th.ink2)
+                    .wrap()
+                    .key(format!("login-detail-{on}")),
+            )),
     )
     .children(error(s, th))
     .child(

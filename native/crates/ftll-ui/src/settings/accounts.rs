@@ -31,6 +31,7 @@ use ftll_design::theme::text::sentence;
 pub const POLL: f64 = 2.0;
 /// Seconds to keep listing after a sign-in finished, while the commander takes the login in.
 const AFTER_SIGN_IN: f64 = 20.0;
+const ACCOUNT_WAKE: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"accounts"));
 
 /// The ways to add an account, in the order the sheet offers them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -82,6 +83,8 @@ pub struct Accounts {
     pub usage: BTreeMap<AccountId, credential::Usage>,
     pub(super) usage_request: Option<RequestId>,
     usage_due: f64,
+    /// The earlier of the next list and usage refreshes, while visible.
+    wake: Option<f64>,
     /// The list request out now.
     pub loading: Option<RequestId>,
     /// The app clock now, and when the last list was asked.
@@ -129,6 +132,7 @@ impl Default for Accounts {
             usage: BTreeMap::new(),
             usage_request: None,
             usage_due: 0.0,
+            wake: None,
             loading: None,
             now: 0.0,
             asked_at: f64::NEG_INFINITY,
@@ -331,7 +335,11 @@ impl State {
         self.sidebar.settings
             && self.settings.accounts_page()
             && self.settings.query.text.trim().is_empty()
-            && self.settings.accounts.loading.as_ref() == Some(request)
+            && (self.settings.accounts.loading.as_ref() == Some(request) || self.shows_usage(request))
+    }
+
+    pub(crate) fn shows_usage(&self, request: &RequestId) -> bool {
+        self.settings.accounts.usage_request.as_ref() == Some(request)
     }
 
     /// Asks the commander for every account. Without a connection, nothing is asked.
@@ -876,30 +884,42 @@ impl State {
     /// than drawing frames. Nothing is asked without a connection, so scenes stay still.
     pub(crate) fn accounts_poll(&mut self, now: f64, tx: &mut rune::Tx) {
         self.settings.accounts.now = now;
+        let next = self.next_account_poll(now);
+        if self.settings.accounts.wake != next {
+            self.settings.accounts.wake = next;
+            match next {
+                Some(due) => tx.wake_at_key(ACCOUNT_WAKE, due),
+                None => tx.cancel_wake(ACCOUNT_WAKE),
+            }
+        }
+    }
+
+    fn next_account_poll(&mut self, now: f64) -> Option<f64> {
         let signing_in = self.settings.providers.sign_in.is_some();
         if self.outbox.is_none() || !self.accounts_visible() {
-            return;
+            return None;
         }
-        if self
+        let usage = self
             .settings
             .accounts
             .list
             .as_ref()
-            .is_some_and(|list| !list.is_empty())
-        {
+            .is_some_and(|list| !list.is_empty());
+        if usage {
             self.read_account_usage();
-            tx.wake_at(self.settings.accounts.usage_due);
         }
+        let refresh = usage.then_some(self.settings.accounts.usage_due);
         if !self.settings.accounts.settling(now, signing_in) {
-            return;
+            return refresh;
         }
         let due = self.settings.accounts.asked_at + POLL;
-        if self.settings.accounts.loading.is_none() && now >= due {
+        let list = if self.settings.accounts.loading.is_none() && now >= due {
             self.list_accounts();
-            tx.wake_at(now + POLL);
+            now + POLL
         } else {
-            tx.wake_at(due.max(now + 0.05));
-        }
+            due.max(now + 0.05)
+        };
+        Some(refresh.map_or(list, |usage| usage.min(list)))
     }
 }
 

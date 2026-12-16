@@ -47,7 +47,9 @@ fn line(th: &Theme, id: &str, title: String, detail: El, action: El) -> El {
                 .child(text::para(th, title, brand::geist(16., 500., 22.)).color(th.ink))
                 .child(detail),
         )
-        .child(action)
+        // Centre the action on the row's layout spring. The button's shorter
+        // press spring would pull it down as a wrapped reading lifts the row.
+        .child(row().child(motion::screen(action)))
 }
 
 fn available(a: &Account) -> bool {
@@ -94,7 +96,9 @@ fn existing(s: &State, th: &Theme, a: &Account) -> El {
             .on_press(move |s: &mut State| s.manage_account(&id))
     };
     let detail = usage(s, th, a);
-    line(th, &a.integration, label(s, a), detail, action)
+    motion::unfold_late(
+        line(th, &a.integration, label(s, a), detail, action).key(format!("ob-saved-{}", a.id.0)),
+    )
 }
 
 /// Keep the reset on one line. The tooltip and screen reader get the full window.
@@ -131,7 +135,7 @@ fn usage(s: &State, th: &Theme, a: &Account) -> El {
     } else {
         (reading.clone(), th.ink2)
     };
-    text::para(th, words.clone(), brand::geist(13., 400., 18.))
+    let detail = text::para(th, words.clone(), brand::geist(13., 400., 18.))
         .key(format!("ob-usage-{}", a.id))
         .label(if available(a) {
             reading.clone()
@@ -139,7 +143,14 @@ fn usage(s: &State, th: &Theme, a: &Account) -> El {
             format!("{words}. {reading}")
         })
         .help(reading)
-        .color(color)
+        .color(color);
+    motion::words(
+        th,
+        col()
+            .w_full()
+            .key(format!("ob-detail-{}", rune::memo::digest(&words).0))
+            .child(motion::cut(detail)),
+    )
 }
 
 pub(super) fn managing(s: &State) -> bool {
@@ -147,6 +158,20 @@ pub(super) fn managing(s: &State) -> bool {
         &s.settings.accounts.sheet,
         Some(acc::Sheet::Manage { id, .. }) if s.settings.accounts.account(id).is_some()
     )
+}
+
+/// Change the form when its controls change. Typing and adding a second
+/// provider keep the existing fields and accounts mounted.
+pub(super) fn form(s: &State) -> &'static str {
+    if managing(s) {
+        "manage"
+    } else if s.settings.providers.sign_in.is_some() {
+        "sign-in"
+    } else if choosing(s) {
+        "subscriptions"
+    } else {
+        s.settings.accounts.path.label()
+    }
 }
 
 pub(super) fn choosing(s: &State) -> bool {
@@ -200,12 +225,15 @@ pub(super) fn picker(s: &State, th: &Theme) -> El {
             )
             .label(format!("{}. {}", p.name, method.label))
             .on_press(move |s: &mut State| s.pick_account_provider(Some(&id)));
-            rows = rows.child(line(
-                th,
-                &p.id,
-                name(&p.id, p.name.clone()),
-                text::para(th, method.label.clone(), brand::geist(13., 400., 18.)).color(th.ink2),
-                action,
+            rows = rows.child(motion::unfold_late(
+                line(
+                    th,
+                    &p.id,
+                    name(&p.id, p.name.clone()),
+                    text::para(th, method.label.clone(), brand::geist(13., 400., 18.)).color(th.ink2),
+                    action,
+                )
+                .key(format!("ob-provider-{}", p.id)),
             ));
         }
         if !any {
@@ -271,7 +299,7 @@ pub(super) fn foot(s: &State, th: &Theme, label: String, enabled: bool) -> El {
         .center_y()
         .gap(12.)
         .child(action(th, label, enabled, !empty))
-        .child(secondary)
+        .child(motion::screen(secondary))
 }
 
 /// Do not hide a device code, remote instructions, or the URL fallback.
@@ -384,7 +412,7 @@ pub(super) fn free_models(s: &State) -> bool {
     })
 }
 
-pub(super) fn ready(s: &State, th: &Theme) -> (String, El) {
+pub(super) fn ready(s: &State, th: &Theme) -> (El, El) {
     let accounts = s.settings.accounts.list.as_deref();
     let list = accounts.unwrap_or_default();
     let free = free_models(s);
@@ -412,8 +440,9 @@ pub(super) fn ready(s: &State, th: &Theme) -> (String, El) {
             "FTLL es experimental. Te recomendamos hacer un recorrido breve para ver dónde se ejecutan tus agentes y cómo seguir su trabajo."
         )
     };
-    let line = |mark: Option<El>, title: String, detail: String, ok: bool| {
-        row()
+    let line = |key: &str, mark: Option<El>, title: String, detail: String, ok: bool| {
+        let fact = row()
+            .key(key.to_owned())
             .w_full()
             .min_h(48.)
             .center_y()
@@ -440,12 +469,14 @@ pub(super) fn ready(s: &State, th: &Theme) -> (String, El) {
                     .color(th.ink2)
                     .shrink()
                     .min_w(0.),
-            )
+            );
+        motion::unfold_late(fact)
     };
     let mut rows = col().key("done-facts").w_full().border_sides(glass::TOP, th.line);
     if !two && (!list.is_empty() || !free) {
         let connected = matches!(s.store.connection, ftll_client::Connection::Connected { .. });
         rows = rows.child(line(
+            "done-mac",
             None,
             th.tr("This Mac").into(),
             if connected {
@@ -468,6 +499,7 @@ pub(super) fn ready(s: &State, th: &Theme) -> (String, El) {
             label(s, a)
         };
         rows = rows.child(line(
+            &format!("done-account-{}", a.id.0),
             provider::mark(th, &a.integration, 29.),
             title,
             state,
@@ -476,6 +508,7 @@ pub(super) fn ready(s: &State, th: &Theme) -> (String, El) {
     }
     if free && !two {
         rows = rows.child(line(
+            "done-free",
             None,
             localized!(th, "Free models", "Modelos gratuitos"),
             if list.is_empty() {
@@ -490,6 +523,7 @@ pub(super) fn ready(s: &State, th: &Theme) -> (String, El) {
         && let Some(fact) = s.onboarding.fact(Step::Accounts)
     {
         rows = rows.child(line(
+            "done-accounts",
             None,
             th.tr("Accounts").to_owned(),
             fact_text(th, fact),
@@ -498,11 +532,15 @@ pub(super) fn ready(s: &State, th: &Theme) -> (String, El) {
     }
     if accounts.is_some() && list.is_empty() {
         rows = rows.child(line(
+            "done-subscriptions",
             None,
             localized!(th, "Subscriptions", "Suscripciones"),
             localized!(th, "None connected", "Ninguna conectada"),
             false,
         ));
     }
+    let lead = prose(th, &lead, brand::BODY, th.ink2)
+        .wrap()
+        .key(format!("ready-lead.{two}.{}", list.is_empty() && free));
     (lead, rows)
 }

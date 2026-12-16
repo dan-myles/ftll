@@ -299,6 +299,38 @@ pub fn machine(s: &State) -> String {
 }
 
 impl State {
+    /// Only the visible setup form moves when its request finishes.
+    pub(crate) fn shows_setup_answer(&self, request: &RequestId) -> bool {
+        use crate::settings::first_model::FirstModel;
+        let ob = &self.onboarding;
+        if !ob.open || ob.tour.is_some() || ob.paired || self.login_page_open() {
+            return false;
+        }
+        if ob.step == Step::Welcome && ob.started {
+            return ob.state.is(request);
+        }
+        if ob.step == Step::Machines {
+            return self
+                .machines
+                .reach
+                .setting
+                .as_ref()
+                .is_some_and(|(id, _)| id == request);
+        }
+        if !matches!(ob.step, Step::Accounts | Step::Done) {
+            return false;
+        }
+        let settings = &self.settings;
+        (ob.connect() && view::shows_saved_accounts(self) && self.shows_usage(request))
+            || settings.accounts.loading.as_ref() == Some(request)
+            || settings.providers.loading.as_ref() == Some(request)
+            || (ob.connect()
+                && matches!(
+                    &settings.first_model,
+                    FirstModel::Setting { request: pending, .. } if pending == request
+                ))
+    }
+
     fn ob_ask(&mut self, command: Command) -> Ask {
         let id = self.send(command);
         if id.is_none() {
@@ -734,7 +766,7 @@ impl State {
         self.offers_login() && self.onboarding.login.unwrap_or(true)
     }
 
-    fn login_page_open(&self) -> bool {
+    pub(crate) fn login_page_open(&self) -> bool {
         self.onboarding.step == Step::Done
             && !self.onboarding.paired
             && !self.onboarding.login_decided
