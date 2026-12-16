@@ -82,8 +82,13 @@ fn a_typed_wake_time_reads_back_as_you_type_and_return_snoozes_until_it() {
     assert!(recorder.take().is_empty());
     assert!(rt.find("snooze-custom").is_some(), "the dialog stays to fix it");
 
-    // An example fills the field in; what it reads as shows before anything is sent.
-    press(&mut rt, "snooze-example-tomorrow-9am");
+    // Try again selects the invalid text. The next keystrokes replace it.
+    press(&mut rt, "snooze-custom-go");
+    key(&mut rt, Key::Text("tomorrow 9am".into()));
+    let tree = rt.elements();
+    for text in ["Saturday, December 12 at 9 AM", "London time"] {
+        assert!(tree.iter().any(|e| e.text.as_deref() == Some(text)), "{text}");
+    }
     assert!(rt.find("snooze-custom-wakes").is_some());
     assert!(recorder.take().is_empty());
     key(&mut rt, Key::Enter);
@@ -107,7 +112,7 @@ fn a_typed_wake_time_reads_back_as_you_type_and_return_snoozes_until_it() {
     press(&mut rt, "thread-menu-t-hero");
     press(&mut rt, "menu-snooze");
     press(&mut rt, "snooze-custom");
-    key(&mut rt, Key::Text("2h".into()));
+    press(&mut rt, "snooze-example-2h");
     key(&mut rt, Key::Escape);
     assert!(rt.find("snooze-custom").is_none());
     assert!(recorder.take().is_empty());

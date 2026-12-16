@@ -6,6 +6,7 @@ pub mod identity;
 pub mod import;
 pub mod relocate;
 pub mod scenes;
+pub(crate) mod sheet;
 pub mod view;
 pub mod when;
 
@@ -116,15 +117,12 @@ impl State {
     // Thread groups (N1)
 
     /// Every group's name, from the threads in one, sorted, each once (any case).
-    pub fn group_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
+    fn groups_with_counts(&self) -> Vec<(&str, usize)> {
+        let mut counts = std::collections::BTreeMap::new();
         for name in self.store.shell.threads.iter().filter_map(|t| t.group.as_deref()) {
-            if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
-                names.push(name.to_owned());
-            }
+            counts.entry(name.to_ascii_lowercase()).or_insert((name, 0)).1 += 1;
         }
-        names.sort_by_key(|n| n.to_lowercase());
-        names
+        counts.into_values().collect()
     }
 
     /// Opens the group dialog to put `thread` in a group.
@@ -201,10 +199,10 @@ impl State {
         };
         // An existing group's spelling, whatever case was typed.
         let name = self
-            .group_names()
+            .groups_with_counts()
             .into_iter()
-            .find(|n| n.eq_ignore_ascii_case(&name))
-            .unwrap_or(name);
+            .find(|(n, _)| n.eq_ignore_ascii_case(&name))
+            .map_or(name, |(n, _)| n.to_owned());
         match dialog.purpose.clone() {
             GroupFor::Join(thread) => self.join_group(thread, name),
             GroupFor::Rename(old) => {
@@ -226,7 +224,7 @@ impl State {
         let now = self.organize_now();
         Some(
             when::parse(&dialog.field.text, now, zone)
-                .map(|at| (at, when::describe(self.language(), at, now, zone)))
+                .map(|at| (at, when::preview(self.language(), at, now, zone)))
                 .map_err(|msg| self.tr(msg).to_owned()),
         )
     }
