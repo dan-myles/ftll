@@ -60,7 +60,11 @@ fn placeholder(s: &State) -> String {
     } else if s.thread().is_some_and(|v| !v.items.is_empty()) {
         s.tr("Ask for follow-up changes").into()
     } else {
-        s.tr("Ask anything").into()
+        localized!(
+            s,
+            "Describe a change or ask a question…",
+            "Describe un cambio o haz una pregunta…"
+        )
     }
 }
 

@@ -3,6 +3,8 @@
 //! latest threads, in fixed columns. With no project yet, how to start.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
+use ftll_protocol::queue::{Entry, Kind};
 use ftll_protocol::{Thread, ThreadStatus};
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
@@ -10,7 +12,7 @@ use crate::app::State;
 use crate::sidebar::Glance;
 use crate::sidebar::threads::ago;
 use crate::theme::parts::{Keys, Tone};
-use crate::theme::{self, Status, Theme, glass, motion, parts, size, space, text};
+use crate::theme::{self, Status, Theme, glass, icon, motion, parts, size, space, text};
 
 /// Threads listed in each section before the rest are left to the sidebar.
 const LISTED: usize = 5;
@@ -238,6 +240,8 @@ pub fn view(s: &State, th: &Theme) -> El {
         crate::sidebar::list::index(s).version,
         // The commander can change the headline count without changing any thread.
         crate::queue::total(s),
+        s.queue.version,
+        s.store.hubs.chief.as_ref().and_then(|p| p.project.as_ref()),
         // A thread's status or title changes without moving the list's rows.
         s.store.shell.seq,
         crate::theme::key(th),
@@ -245,18 +249,38 @@ pub fn view(s: &State, th: &Theme) -> El {
         s.appearance.look.frame == ftll_design::window::Frame::L,
     )
         .hash(&mut h);
+    hash_row_details(s, &mut h);
     for o in &s.orchestrators {
         (&o.id, &o.name, o.waiting, o.paused, o.running).hash(&mut h);
     }
     rune::memo("home", h.finish(), || build(s, th))
 }
 
+fn hash_row_details(s: &State, h: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    if let Some(fleet) = &s.store.fleet {
+        fleet.home.hash(h);
+        for m in &fleet.machines {
+            (&m.machine.id, m.machine.display_name()).hash(h);
+        }
+    }
+    for pair in &s.sidebar.limited {
+        pair.hash(h);
+    }
+}
+
 fn build(s: &State, th: &Theme) -> El {
     let shell = &s.store.shell;
     let body = if shell.seq.is_none() {
         contact(s, th)
-    } else if shell.projects.is_empty() {
-        start(th)
+    } else if shell
+        .projects
+        .iter()
+        .all(|project| project.sidebar.scratch || project.sidebar.archived)
+        && s.orchestrators.is_empty()
+        && crate::queue::total(s).unwrap_or_default() == 0
+    {
+        start(s, th)
     } else if shell.threads.is_empty()
         && s.orchestrators.is_empty()
         && crate::queue::total(s).unwrap_or_default() == 0
@@ -300,7 +324,7 @@ fn build(s: &State, th: &Theme) -> El {
                     )
             }
             Some(project) => first_thread(th, &project.name),
-            None => start(th),
+            None => start(s, th),
         }
     } else {
         overview(s, th)
@@ -331,29 +355,58 @@ fn build(s: &State, th: &Theme) -> El {
         )
 }
 
-/// No project yet: what a thread is, and the one way to begin.
-fn start(th: &Theme) -> El {
-    let language = th.language;
+/// The first thread can start in an existing repo or a new project.
+fn start(s: &State, th: &Theme) -> El {
+    let detail = if let Some(home) = crate::machines::home(s) {
+        let machine = crate::machines::name_of(s, home);
+        localized!(
+            th,
+            "Add a repository to start a thread, or create a new project on {machine}.",
+            "Añade un repositorio para iniciar un hilo o crea un proyecto en {machine}."
+        )
+    } else {
+        localized!(
+            th,
+            "Add a repository or create a project to start your first thread.",
+            "Añade un repositorio o crea un proyecto para iniciar tu primer hilo."
+        )
+    };
     col()
         .key("empty")
         .w_full()
-        .max_w(size::MEASURE)
-        .gap(space::X3)
-        .child(text::display(th, language.tr("Start with a project")).color(th.ink))
+        .grow(1.)
+        .center()
+        .pb(space::X10)
+        .gap(space::X4)
+        .child(brand::construct(th, size::EMPTY_SYMBOL))
         .child(
             text::para(
                 th,
-                language.tr("A project is a git repository. Add one by its address, and threads on any machine you connect can work in it."),
-                text::READ,
+                localized!(th, "Start with a repo", "Empieza con un repositorio"),
+                text::EMPTY_HEAD,
             )
-            .key("detail")
-            .color(th.ink2),
+            .color(th.ink),
         )
         .child(
-            row().pt(space::X2).child(
-                theme::button(th, "empty-browse", language.tr("Add a repo…"), Tone::Primary)
-                    .on_press(|s: &mut State| s.open_clone()),
-            ),
+            text::para(th, detail, brand::BODY.lh(23.))
+                .key("detail")
+                .max_w(size::EMPTY_COPY)
+                .align(rune::Align::Center)
+                .color(th.ink3),
+        )
+        .child(
+            row()
+                .mt(space::X2 + 2.)
+                .gap(space::X3)
+                .flex_wrap()
+                .child(
+                    theme::button(th, "empty-browse", th.tr("Add a repo"), Tone::Primary)
+                        .on_press(State::open_clone),
+                )
+                .child(
+                    theme::button(th, "empty-create", th.tr("New project"), Tone::Secondary)
+                        .on_press(State::open_new_project),
+                ),
         )
 }
 
@@ -422,10 +475,8 @@ fn overview(s: &State, th: &Theme) -> El {
         s.orchestrators.iter().filter(|o| o.waits()).collect();
     let waits = crate::sidebar::list::waiting_on_you(s);
     let (mut listed, mut running) = (0, Newest::default());
-    // Each machine a thread runs on, at its newest running thread: the order the sorted list of
-    // running threads would name them in.
-    let mut on: std::collections::HashMap<&ftll_protocol::MachineId, (std::cmp::Reverse<i64>, usize)> =
-        std::collections::HashMap::new();
+    let mut on = std::collections::HashSet::new();
+    let mut unknown = false;
     let (mut failed, mut recent) = (Newest::default(), Newest::default());
     for (at, t) in shell.threads.iter().enumerate() {
         if t.sidebar.shelf == ftll_protocol::Shelf::Archived || s.sidebar.hidden.contains(&t.id) {
@@ -440,170 +491,259 @@ fn overview(s: &State, th: &Theme) -> El {
         if t.status == ThreadStatus::Running {
             running.push(at, t);
             if let Some(machine) = &t.machine {
-                let key = (std::cmp::Reverse(t.updated_at), at);
-                on.entry(machine)
-                    .and_modify(|k| *k = (*k).min(key))
-                    .or_insert(key);
+                on.insert(machine);
+            } else {
+                unknown = true;
             }
-        } else if !failing && !waits_at[at] {
+        } else if !failing
+            && !waits_at[at]
+            && !matches!(t.sidebar.shelf, ftll_protocol::Shelf::Snoozed { .. })
+        {
             recent.push(at, t);
         }
     }
-    // The other machines the running threads are on, newest first; this one goes without saying.
-    let mut on: Vec<_> = on.into_iter().collect();
-    on.sort_unstable_by_key(|&(_, key)| key);
-    let mut machines: Vec<String> = Vec::new();
-    for (machine, _) in on {
-        if let Some(name) = machine_name(s, machine)
-            && !machines.contains(&name)
-        {
-            machines.push(name);
-        }
-    }
     let (waiting_count, running_count) = (waiting.count, running.count);
-    let (waiting, running) = (waiting.threads(), running.threads());
+    let waiting = waiting.threads();
     let headline = match (waits, running_count) {
         (0, 0) => th.tr("All quiet").to_owned(),
         (0, n) => localized!(th, "{} working", "{} en curso", plural(th, n, "agent", "agents")),
         (1, _) => localized!(th, "1 waiting on you", "1 pendiente"),
         (n, _) => localized!(th, "{n} waiting on you", "{n} pendientes"),
     };
-    let projects = shell.projects.iter().filter(|p| !p.sidebar.archived).count();
-    let activity = if machines.is_empty() {
-        localized!(th, "Active agents", "Agentes activos")
-    } else {
-        localized!(
+    let projects = shell
+        .projects
+        .iter()
+        .filter(|p| !p.sidebar.archived && !p.sidebar.scratch)
+        .count();
+    let summary = match (waits, running_count) {
+        (0, _) | (_, 0) => localized!(
             th,
-            "Running on {}",
-            "En curso en {}",
-            machines.join(th.tr(" and "))
-        )
+            "{} in {}",
+            "{} en {}",
+            plural(th, listed, "thread", "threads"),
+            plural(th, projects, "project", "projects")
+        ),
+        (_, 1) => localized!(th, "One thread is running.", "Hay un hilo en curso."),
+        (_, n) if on.len() < 2 || unknown => {
+            localized!(th, "{n} threads are running.", "Hay {n} hilos en curso.")
+        }
+        (_, n) => localized!(
+            th,
+            "{n} threads are running across {} machines.",
+            "Hay {n} hilos en curso en {} equipos.",
+            on.len()
+        ),
     };
-    let reading = |n: usize, label: String, ink: rune::Color| {
-        col()
-            .gap(space::X2)
-            .w(0.)
-            .grow(1.)
-            .shrink()
-            .child(theme::instrument::number(th, n, theme::instrument::DISPLAY, ink))
-            .child(
-                text::caption(th, label.clone())
-                    .help(label)
-                    .color(if ink == th.signal { ink } else { th.ink2 }),
-            )
+    // A swarm can pause and an alert can arrive without asking for a decision.
+    let decisions = match s.store.queue.as_ref() {
+        Some(q) => {
+            q.entries.len() == waits
+                && q.entries.iter().all(|e| {
+                    matches!(e.kind, Kind::Approval | Kind::Question) || !e.options.is_empty() || e.other
+                })
+        }
+        None => swarms.is_empty(),
     };
-    let head = theme::instrument::strip(
-        th,
-        row()
-            .key("home-head")
-            .px(space::X4)
-            .py(space::X2)
-            .w_full()
-            .gap(space::X6)
-            .center_y()
-            .flex_wrap()
-            .child(
-                row()
-                    .key("home-headline")
-                    .py(space::X2)
-                    .role("status")
-                    .label(headline)
-                    .grow(1.)
-                    .min_w(size::MACHINE)
-                    .gap(space::X4)
-                    .child(reading(
-                        waits,
-                        th.tr("Inbox").into(),
-                        if waits > 0 { th.signal } else { th.ink2 },
-                    ))
-                    .child(el().w(1.).fill(th.line_strong))
-                    .child(reading(running_count, activity, th.ink))
-                    .child(el().w(1.).fill(th.line_strong))
-                    .child(reading(
-                        listed,
-                        localized!(
+    let title = match (decisions, waits) {
+        (_, 0) => headline.clone(),
+        (true, 1) => localized!(th, "One decision needs you.", "Hay una decisión pendiente."),
+        (true, n) => localized!(th, "{n} decisions need you.", "Hay {n} decisiones pendientes."),
+        (false, 1) => localized!(th, "One item in your Inbox.", "Hay un elemento en tu bandeja."),
+        (false, n) => localized!(th, "{n} items in your Inbox.", "Hay {n} elementos en tu bandeja."),
+    };
+    let head = row()
+        .key("home-head")
+        .w_full()
+        .center_y()
+        .gap(space::X6)
+        .flex_wrap()
+        .child(
+            row()
+                .center_y()
+                .gap(space::X6)
+                .grow(1.)
+                .shrink()
+                .min_w(size::MACHINE)
+                .child(brand::construct(th, size::HOME_SYMBOL))
+                .child(
+                    col()
+                        .key("home-headline")
+                        .role("status")
+                        .label(headline)
+                        .grow(1.)
+                        .shrink()
+                        .min_w(0.)
+                        .gap(space::X1)
+                        .child(motion::words(
                             th,
-                            "Threads in {}",
-                            "Hilos en {}",
-                            plural(th, projects, "project", "projects")
-                        ),
-                        th.ink,
-                    )),
-            )
-            .child(new_thread(th)),
-    );
+                            text::para(th, title.clone(), text::HOME_HEAD)
+                                .key(format!("headline-{title}"))
+                                .color(th.ink),
+                        ))
+                        .child(motion::words(
+                            th,
+                            text::para(th, summary.clone(), brand::BODY)
+                                .key(format!("summary-{summary}"))
+                                .color(th.ink3)
+                                .wrap_anywhere(),
+                        )),
+                ),
+        )
+        .child(new_thread(th));
     let now = s.sidebar.now();
-    let mut list = col().key("empty").w_full().max_w(size::MEASURE).child(head);
-    let (failed_count, recent_count) = (failed.count, recent.count);
-    let (failed, recent) = (failed.threads(), recent.threads());
-    // Each section: what it shows first, and how many it holds.
-    let sections = [
-        (
-            "home-waiting",
-            th.tr("Waiting on you"),
-            waiting.as_slice(),
-            waiting_count,
-        ),
-        (
-            "home-running",
-            th.tr("Running"),
-            running.as_slice(),
-            running_count,
-        ),
-        ("home-failed", th.tr("Failed"), failed.as_slice(), failed_count),
-        ("home-recent", th.tr("Recent"), recent.as_slice(), recent_count),
-    ];
-    let mut section = 0;
-    for (key, name, threads, count) in sections {
-        // Swarms lead the waiting list.
-        let swarm_rows = if key == "home-waiting" {
-            swarms.as_slice()
+    let mut list = col()
+        .key("empty")
+        .w_full()
+        .max_w(size::HOME_WIDTH)
+        .pt(space::X4 + 2.)
+        .gap(space::X8)
+        .child(head);
+    // The queue and the badge describe the same requests. Until it arrives, the
+    // sidebar has the local threads and swarms that can already be opened.
+    if waits > 0 {
+        let mut review = col()
+            .key("home-waiting")
+            .w_full()
+            .border_sides(glass::BOTTOM, th.line);
+        if let Some(q) = &s.store.queue {
+            for entry in q.entries.iter().take(LISTED) {
+                review = review.child(request(s, th, entry));
+            }
+            if waits > q.entries.len().min(LISTED) {
+                review = review.child(
+                    row().py(space::X2).child(
+                        theme::button(
+                            th,
+                            "home-inbox",
+                            &localized!(th, "Open Inbox", "Abrir bandeja"),
+                            Tone::Quiet,
+                        )
+                        .on_press_tx(|s: &mut State, tx: &mut Tx| {
+                            s.sidebar.closed = false;
+                            s.show_view(crate::sidebar::View::Inbox, tx);
+                        }),
+                    ),
+                );
+            }
         } else {
-            &[]
-        };
-        if count == 0 && swarm_rows.is_empty() {
+            for swarm in swarms {
+                review = review.child(swarm_row(th, swarm));
+            }
+            for thread in waiting {
+                review = review.child(row_for(s, th, thread, now, "home-waiting"));
+            }
+            if waiting_count > LISTED {
+                review = review.child(more(th, waiting_count));
+            }
+        }
+        list = list.child(review);
+    }
+    for (key, name, threads) in [
+        ("home-running", th.tr("Running").to_owned(), running),
+        ("home-failed", th.tr("Failed").to_owned(), failed),
+        (
+            "home-recent",
+            localized!(th, "Recent threads", "Hilos recientes"),
+            recent,
+        ),
+    ] {
+        if threads.count == 0 {
             continue;
         }
-        section += 1;
+        let heading = row()
+            .key(key)
+            .w_full()
+            .center_y()
+            .child(text::line(th, name, text::HOME_SECTION).color(th.ink))
+            .child(el().grow(1.))
+            .child(motion::count(
+                th,
+                format!("{key}.count"),
+                plural(th, threads.count, "thread", "threads"),
+                text::NEW_THREAD_TIME,
+                th.ink3,
+            ));
         list = list.child(
-            theme::instrument::heading(th, section, name, key == "home-waiting")
-                .key(key)
-                .mt(space::X3)
+            col()
+                .w_full()
+                .child(heading)
                 .children(
-                    (key == "home-recent" || key == "home-failed")
-                        .then(|| motion::count(th, format!("{key}.count"), count, text::READING, th.ink3)),
-                ),
+                    threads
+                        .shown
+                        .iter()
+                        .map(|(_, _, thread)| row_for(s, th, thread, now, key)),
+                )
+                .children((threads.count > LISTED).then(|| more(th, threads.count))),
         );
-        for swarm in swarm_rows {
-            list = list.child(swarm_row(th, swarm));
-        }
-        for thread in threads.iter().take(LISTED) {
-            list = list.child(row_for(s, th, thread, now, key));
-        }
-        if count > LISTED {
-            list = list.child(
-                row()
-                    .w_full()
-                    .min_h(size::ROW)
-                    .pl(size::GLYPH + space::X3)
-                    .center_y()
-                    .child(
-                        text::line(
-                            th,
-                            localized!(
-                                th,
-                                "{} more in the sidebar",
-                                "{} más en la barra lateral",
-                                count - LISTED
-                            ),
-                            text::UI,
-                        )
-                        .color(th.ink3),
-                    ),
-            );
-        }
     }
     list
+}
+
+fn more(th: &Theme, count: usize) -> El {
+    text::line(
+        th,
+        localized!(
+            th,
+            "{} more in the sidebar",
+            "{} más en la barra lateral",
+            count - LISTED
+        ),
+        text::UI,
+    )
+    .color(th.ink3)
+    .pl(icon::SIZE + space::X3)
+}
+
+fn request(s: &State, th: &Theme, entry: &Entry) -> El {
+    let asker = crate::queue::asker(s, entry);
+    let ask = crate::queue::ask_line(th.language, entry);
+    let place = crate::queue::place(s, entry);
+    let detail = if place.is_empty() {
+        ask
+    } else {
+        format!("{ask} · {place}")
+    };
+    let key = entry.key.clone();
+    let open = move |s: &mut State, tx: &mut Tx| {
+        s.show_view(crate::sidebar::View::Inbox, tx);
+        s.open_entry(key.clone());
+    };
+    motion::enter(
+        row()
+            .key(format!("home-request-{}", entry.key))
+            .w_full()
+            .py(space::X4 + 2.)
+            .gap(space::X3)
+            .center_y()
+            .border_sides(glass::TOP, th.line)
+            .child(
+                el().w(icon::SIZE)
+                    .center()
+                    .child(parts::mark(th, Status::Waiting)),
+            )
+            .child(
+                col()
+                    .w(0.)
+                    .grow(1.)
+                    .shrink()
+                    .child(text::clipped(th, &asker, text::HOME_ROW).color(th.ink))
+                    .child(
+                        text::clipped(th, &detail, text::LIST_TITLE)
+                            .color(th.ink3)
+                            .help(detail.clone()),
+                    ),
+            )
+            .child(
+                theme::button(
+                    th,
+                    &format!("home-review-{}", entry.key),
+                    th.tr("Review"),
+                    Tone::Secondary,
+                )
+                .label(format!("{} · {asker} · {detail}", th.tr("Review")))
+                .on_press_tx(open),
+            ),
+    )
 }
 
 /// The newest [`LISTED`] threads of a list, newest first (a tie goes to the earlier place in the
@@ -638,37 +778,56 @@ impl<'a> Newest<'a> {
     }
 }
 
-/// Reserve the same leading lamp, metadata and clock positions in every bank.
+/// The mark and the time keep their columns when a recent thread starts working.
 fn channel(th: &Theme, key: String, title: &str, status: Option<Status>, meta: String, time: String) -> El {
+    let detail = status.is_some();
     row()
         .key(key)
-        .trace_name(ftll_design::audit::render::PANE_ROW_TRACE)
+        .trace_name(ftll_design::audit::render::HOME_ROW_TRACE)
         .w_full()
-        .h(size::THREAD)
+        .h(if detail {
+            size::HOME_DETAIL
+        } else {
+            size::HOME_RECENT
+        })
         .center_y()
-        .gap(space::X3)
-        .border_sides(glass::BOTTOM, th.line)
+        .gap(space::X3 + 1.)
+        .border_sides(glass::TOP, th.line)
+        .child(el().w(icon::SIZE).center().child(match status {
+            Some(st) => parts::mark(th, st),
+            None => icon::icon(&icon::GIT_BRANCH, th.ink3),
+        }))
         .child(
-            el().w(size::GLYPH)
-                .center()
-                .children(status.map(|st| parts::mark(th, st))),
-        )
-        .child(
-            text::clipped(th, title, text::UI)
-                .color(th.ink)
+            col()
                 .w(0.)
                 .grow(1.)
-                .shrink(),
+                .shrink()
+                .gap(space::X1 - 1.)
+                .child(
+                    text::clipped(th, title, text::HOME_ROW)
+                        .color(th.ink)
+                        .help(title.to_owned()),
+                )
+                .children(detail.then(|| {
+                    text::clipped(th, &meta, text::NEW_THREAD_META)
+                        .color(th.ink3)
+                        .help(meta.clone())
+                })),
         )
-        .child(text::caption(th, meta).color(th.ink3).w(0.).grow(0.6).shrink())
+        .children((!detail).then(|| {
+            text::clipped(th, meta, text::NEW_THREAD_TIME)
+                .color(th.ink3)
+                .max_w(size::MACHINE)
+                .shrink()
+        }))
         .child(
-            row()
-                .w(space::X12)
-                .child(el().grow(1.))
-                .child(text::caption(th, time).color(th.ink2)),
+            text::clipped(th, &time, text::NEW_THREAD_TIME)
+                .color(th.ink3)
+                .max_w(size::MACHINE)
+                .shrink()
+                .help(time.clone()),
         )
 }
-
 /// A swarm that waits on you: its name with the waiting mark, then why. Opens its page.
 fn swarm_row(th: &Theme, swarm: &crate::sidebar::orchestrators::Orchestrator) -> El {
     // Named swarms (H7): a named one opens its own page.
@@ -696,11 +855,28 @@ fn swarm_row(th: &Theme, swarm: &crate::sidebar::orchestrators::Orchestrator) ->
             String::new(),
         ))
         .role("button")
+        .focusable(true)
         .label(swarm.name.clone())
         .hit(),
         th.hover,
     )
     .on_press(move |s: &mut State| opens.open(s))
+}
+
+/// Translate only the satellite's verbs. Keep the file or command as sent.
+fn activity(th: &Theme, line: &str) -> String {
+    if th.language == theme::Language::Spanish {
+        if let Some((verb, detail)) = line.split_once(' ') {
+            match verb {
+                "Reading" => return format!("Leyendo {detail}"),
+                "Writing" => return format!("Escribiendo {detail}"),
+                "Running" if line != "Running code" => return format!("Ejecutando {detail}"),
+                _ => {}
+            }
+        }
+        return crate::i18n::spanish(line).unwrap_or(line).to_owned();
+    }
+    line.to_owned()
 }
 
 /// A thread's row: its title with its state mark at the left, then its project, what it needs or
@@ -715,19 +891,26 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
         _ if thread.status == ThreadStatus::Running => Some(Status::Running),
         _ => None,
     };
-    let project =
-        crate::sidebar::project_label(s, &thread.project).unwrap_or_else(|| th.tr("Scratch").to_owned());
-    let mut meta = vec![project];
-    if let Some(words) = glance
-        .filter(|g| *g != Glance::Failed)
-        .and_then(|g| g.words(th.language))
+    let meta = if thread.status == ThreadStatus::Running
+        && let Some(line) = &thread.activity
     {
-        meta.push(words.into_owned());
-    } else if thread.status == ThreadStatus::Running
-        && let Some(machine) = machine_of(s, thread)
-    {
-        meta.push(machine);
-    }
+        activity(th, line)
+    } else {
+        let project =
+            crate::sidebar::project_label(s, &thread.project).unwrap_or_else(|| th.tr("Scratch").to_owned());
+        match glance
+            .filter(|g| *g != Glance::Failed)
+            .and_then(|g| g.words(th.language))
+        {
+            Some(words) => format!("{project} · {words}"),
+            None => project,
+        }
+    };
+    let age = ago(th.language, now, thread.updated_at);
+    let time = match (&thread.status, &thread.machine) {
+        (ThreadStatus::Running, Some(id)) => format!("{}  {age}", crate::machines::name_of(s, id)),
+        _ => age,
+    };
     let id = thread.id.clone();
     // Fade in on the final baseline once the row below has made room.
     // A thread changing sections keeps one identity across the two lists.
@@ -736,8 +919,8 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
         format!("{section}-thread-{}", thread.id),
         &thread.title,
         status,
-        meta.join(" · "),
-        ago(th.language, now, thread.updated_at),
+        meta,
+        time,
     );
     let entry = if th.reduced_motion {
         motion::replace(entry)
@@ -755,6 +938,7 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
             // A cross-section move spans the page, well beyond a hover wash.
             .matched_motion(motion::GLIDE)
             .role("button")
+            .focusable(true)
             .label(thread.title.clone())
             .hit(),
         th.hover,
@@ -762,17 +946,123 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
     .on_press(move |s: &mut State| s.open_thread(id.clone()))
 }
 
-/// The machine a thread runs on, when it isn't this one.
-fn machine_of(s: &State, thread: &Thread) -> Option<String> {
-    machine_name(s, thread.machine.as_ref()?)
+/// Keep the search out of the draft's edit loop. A Git status can arrive after the shell.
+pub(crate) fn recent(s: &State, th: &Theme, current: &Thread, project: &str) -> El {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let now = s.sidebar.now();
+    (
+        &current.id,
+        &current.project,
+        project,
+        crate::sidebar::list::index(s).version,
+        s.store.shell.seq,
+        theme::key(th),
+        now / 60_000,
+    )
+        .hash(&mut h);
+    hash_row_details(s, &mut h);
+    for (id, git) in &s.store.git {
+        (id, &git.branch, &git.head).hash(&mut h);
+    }
+    rune::memo("project-recents", h.finish(), || {
+        let mut newest = Newest::default();
+        for (at, thread) in s.store.shell.threads_in(&current.project).enumerate() {
+            if thread.id != current.id
+                && !s.sidebar.hidden.contains(&thread.id)
+                && !matches!(
+                    thread.sidebar.shelf,
+                    ftll_protocol::Shelf::Archived | ftll_protocol::Shelf::Snoozed { .. }
+                )
+            {
+                newest.push(at, thread);
+            }
+        }
+        if newest.count == 0 {
+            return el();
+        }
+        let title = localized!(th, "Recent in {project}", "Recientes en {project}");
+        col()
+            .w_full()
+            .child(
+                text::clipped(th, title, text::HOME_SECTION)
+                    .color(th.ink)
+                    .mb(space::X3 + 1.),
+            )
+            .children(
+                newest
+                    .shown
+                    .iter()
+                    .take(3)
+                    .map(|&(_, _, t)| recent_row(s, th, t, now)),
+            )
+    })
 }
 
-/// A machine's name, unless it is this one.
-fn machine_name(s: &State, machine: &ftll_protocol::MachineId) -> Option<String> {
-    match crate::machines::home(s) {
-        Some(home) if home == machine => None,
-        _ => Some(crate::machines::name_of(s, machine)),
-    }
+fn recent_row(s: &State, th: &Theme, thread: &Thread, now: i64) -> El {
+    let glance = s.sidebar.glance(thread);
+    let mark = glance
+        .filter(|g| g.shows_mark())
+        .map_or_else(|| icon::icon(&icon::GIT_BRANCH, th.ink3), |g| g.mark(th));
+    let detail = glance
+        .and_then(|g| g.words(th.language))
+        .map(|w| w.into_owned())
+        .unwrap_or_else(|| {
+            let machine = thread.machine.as_ref().map(|id| crate::machines::name_of(s, id));
+            let branch = s
+                .store
+                .git
+                .get(&thread.id)
+                .and_then(|g| g.branch.as_ref().or(g.head.as_ref()));
+            match (machine, branch) {
+                (Some(m), Some(b)) => format!("{m} · {b}"),
+                (Some(m), None) => m,
+                (None, Some(b)) => b.clone(),
+                (None, None) => thread.backend.clone(),
+            }
+        });
+    let id = thread.id.clone();
+    motion::hover(
+        row()
+            .key(format!("recent-thread-{id}"))
+            .role("button")
+            .label(format!("{} · {detail}", thread.title))
+            .focusable(true)
+            .hit()
+            .w_full()
+            .h(size::NEW_THREAD_ROW)
+            .center_y()
+            .gap(space::X3 + 1.)
+            .border_sides(glass::TOP, th.line)
+            .child(el().w(icon::SIZE).center().child(mark))
+            .child(
+                col()
+                    .w(0.)
+                    .grow(1.)
+                    .shrink()
+                    .gap(space::X1 - 1.)
+                    .child(
+                        text::clipped(th, &thread.title, text::NEW_THREAD_TITLE)
+                            .color(th.ink)
+                            .help(thread.title.clone()),
+                    )
+                    .child(text::clipped(th, detail, text::NEW_THREAD_META).color(th.ink3)),
+            )
+            .child(
+                text::line(
+                    th,
+                    ago(th.language, now, thread.updated_at),
+                    text::NEW_THREAD_TIME,
+                )
+                .color(th.ink3),
+            ),
+        th.hover,
+    )
+    .on_press(move |s: &mut State| {
+        if !s.has_unsent_draft() {
+            s.open_thread(id.clone());
+        }
+    })
 }
 
 #[cfg(test)]

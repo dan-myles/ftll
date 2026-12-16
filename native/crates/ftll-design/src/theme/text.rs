@@ -20,6 +20,15 @@ pub const CONTACT: TextStyle = super::brand::geist(30., 480., 45.).tracking(-0.8
 pub const DIAL: TextStyle = super::brand::geist(26., 450., 39.).tracking(-0.65);
 /// Modal sheet heading in Paper 06.
 pub const SHEET_TITLE: TextStyle = super::brand::geist(25., 510., 37.).tracking(-0.7);
+/// Home and Inbox in Paper.
+pub const HOME_HEAD: TextStyle = super::brand::geist(32., 450., 48.).tracking(-1.12);
+pub const HOME_SECTION: TextStyle = super::brand::SECTION;
+pub const HOME_ROW: TextStyle = super::brand::geist(15., 500., 23.);
+pub const NEW_THREAD_HEAD: TextStyle = HOME_HEAD.lh(40.);
+pub const NEW_THREAD_TITLE: TextStyle = HOME_ROW;
+pub const NEW_THREAD_META: TextStyle = super::brand::geist(13., 400., 20.);
+pub const NEW_THREAD_TIME: TextStyle = super::brand::mono(12., 400., 18.);
+pub const EMPTY_HEAD: TextStyle = super::brand::geist(30., 480., 45.).tracking(-0.84);
 /// Rows, meta, controls.
 pub const UI: TextStyle = TextStyle::new(13.0, 470.0).lh(20.0).features(TNUM);
 /// Names, the selected row, buttons.
@@ -60,7 +69,7 @@ pub const FIGURE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).features(TNUM
 pub const READING: TextStyle = TextStyle::new(11.0, 500.0).mono().lh(16.0);
 
 /// Every size the type scale allows, before the system text scale.
-pub const SIZES: [f32; 26] = [
+pub const SIZES: [f32; 27] = [
     CONTACT.size,
     DIAL.size,
     SHEET_TITLE.size,
@@ -71,6 +80,7 @@ pub const SIZES: [f32; 26] = [
     24.,
     26.,
     34.,
+    EMPTY_HEAD.size,
     // Paper heading, onboarding, body and Pixel specimens.
     14.,
     18.,

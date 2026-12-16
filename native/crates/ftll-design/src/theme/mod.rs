@@ -68,6 +68,17 @@ pub mod size {
     pub const MACHINE: f32 = 300.0;
     /// The icon rail beside the sidebar's list: a 36 pt button and 8 on either side.
     pub const RAIL: f32 = 52.0;
+    /// Home and Inbox in Paper.
+    pub const HOME_WIDTH: f32 = 836.;
+    pub const HOME_SYMBOL: f32 = 110.;
+    pub const HOME_DETAIL: f32 = 66.;
+    pub const HOME_RECENT: f32 = 49.;
+    pub const EMPTY_SYMBOL: f32 = 152.;
+    pub const EMPTY_COPY: f32 = 505.;
+    pub const NEW_THREAD_WIDTH: f32 = 770.;
+    pub const NEW_THREAD_TOP: f32 = 135.;
+    pub const NEW_THREAD_GAP: f32 = 27.;
+    pub const NEW_THREAD_ROW: f32 = 68.;
     pub const LIST_MARGIN: f32 = 10.0;
     pub const LIST_INSET: f32 = 12.0;
     /// From a sidebar section's header to its first row, in every section.

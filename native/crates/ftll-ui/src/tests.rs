@@ -65,13 +65,15 @@ fn press(rt: &mut Runtime<State>, key: &str) {
 
 #[test]
 fn an_empty_app_says_how_to_start() {
-    let (rt, _) = runtime(scenes::empty);
+    let (mut rt, _) = runtime(scenes::empty);
     assert!(rt.find("no-projects").is_some());
     assert!(rt.find("detail").is_some());
     assert!(
         rt.find("add-project").is_some(),
         "the + beside Threads adds a project"
     );
+    press(&mut rt, "empty-create");
+    assert!(rt.find("new-project").is_some());
 }
 
 #[test]
@@ -417,6 +419,11 @@ fn home_lists_what_waits_and_runs_and_opens_a_thread() {
         Some(format!("{waits} waiting on you").as_str()),
         "the home's headline"
     );
+    press(&mut rt, "home-waiting-thread-t-stage");
+    assert_eq!(rt.state.selected, Some("t-stage".into()));
+    rt.update(|s, _| s.deselect());
+    rt.frame(0.);
+    rt.settle_all();
     // A queue snapshot takes over the count without changing the thread list.
     let threads = crate::sidebar::list::index(&rt.state);
     rt.update(|s, _| crate::queue::scenes::swarm_ask(s));
@@ -427,6 +434,98 @@ fn home_lists_what_waits_and_runs_and_opens_a_thread() {
         &threads,
         &crate::sidebar::list::index(&rt.state)
     ));
-    press(&mut rt, "home-waiting-thread-t-stage");
+    rt.settle_all();
+    assert!(
+        rt.find("home-waiting-thread-t-stage").is_none(),
+        "the queue replaces local requests"
+    );
+    press(&mut rt, "home-review-notice:n:merge");
+    assert_eq!(rt.state.queue.open.as_deref(), Some("notice:n:merge"));
+    assert_eq!(rt.state.sidebar.view, crate::sidebar::View::Inbox);
+    assert!(rt.find("queue-page").is_some());
+}
+
+#[test]
+fn home_and_inbox_count_the_same_requests_as_the_sidebar() {
+    let (mut rt, _) = runtime(scenes::hill::home_review);
+    let sidebar = crate::sidebar::list::index(&rt.state);
+    let swarms: usize = rt.state.orchestrators.iter().map(|o| o.waiting as usize).sum();
+    let waits = sidebar.waiting.len() + swarms;
+    assert_eq!(waits, 2);
+    assert_eq!(crate::queue::total(&rt.state), Some(waits));
+    assert_eq!(crate::notify::inbox_count(&rt.state) as usize, waits);
+    let elements = rt.elements();
+    let badge = format!("Inbox, {waits} waiting");
+    let headline = format!("{waits} decisions need you.");
+    assert!(elements.iter().any(|e| e.label.as_ref() == Some(&badge)));
+    assert!(elements.iter().any(|e| e.text.as_ref() == Some(&headline)));
+    assert!(rt.find("home-review-notice:n:merge").is_some());
+    let thread = &rt.state.store.shell.threads[sidebar.waiting[0]];
+    let key = format!("approval:{}:per_7", thread.id);
+    press(&mut rt, &format!("home-review-{key}"));
+    assert_eq!(rt.state.queue.open.as_ref(), Some(&key));
+}
+
+#[test]
+fn home_shows_activity_from_the_shell_without_opening_transcripts() {
+    let (mut rt, recorder) = runtime(scenes::hill::home_review);
+    let visible =
+        |rt: &Runtime<State>, text: &str| rt.elements().iter().any(|el| el.text.as_deref() == Some(text));
+    assert!(visible(&rt, "Reading panel.rs"));
+    rt.update(|s, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(42),
+                at: 0,
+                event: ftll_protocol::Event::ThreadStatusChanged {
+                    thread: "t-hill".into(),
+                    status: ftll_protocol::ThreadStatus::Running,
+                    activity: Some("Writing layout.rs".into()),
+                },
+            }),
+        });
+    });
+    rt.frame(1. / 60.);
+    rt.settle_all();
+    assert!(visible(&rt, "Writing layout.rs"));
+    assert!(!visible(&rt, "Reading panel.rs"));
+    assert!(recorder.watched.lock().unwrap().is_empty());
+}
+
+#[test]
+fn new_thread_opens_a_recent_thread_from_its_own_project() {
+    let (mut rt, _) = runtime(scenes::hill::new_thread);
+    let recent: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.key)
+        .filter(|k| k.starts_with("recent-thread-"))
+        .collect();
+    assert_eq!(recent.len(), 3);
+    assert!(recent.iter().any(|k| k == "recent-thread-t-stage"));
+    assert!(
+        !recent
+            .iter()
+            .any(|k| k == "recent-thread-t-atlas" || k == "recent-thread-t-new")
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("ftll / main"))
+    );
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|e| e.key.as_deref() == Some("composer-input"))
+            .count(),
+        1
+    );
+    rt.update(|s, _| s.composer.set_draft("Add a light theme"));
+    rt.frame(0.);
+    assert!(rt.find("recent-thread-t-stage").is_none());
+    rt.update(|s, _| s.composer.set_draft(""));
+    rt.frame(0.);
+    press(&mut rt, "recent-thread-t-stage");
     assert_eq!(rt.state.selected, Some("t-stage".into()));
 }
