@@ -349,7 +349,7 @@ pub(crate) fn overlay(s: &State, th: &Theme) -> El {
             if d.pending.is_none() && !required.text.trim().is_empty() {
                 save = save.on_press(State::board_save);
             } else {
-                save = save.disabled(true);
+                save = save.disabled(true).opacity(0.6);
             }
             Some(
                 body.child(
@@ -408,7 +408,7 @@ pub(super) fn review(s: &State, th: &Theme, task: &Task) -> Option<El> {
     if d.pending.is_none() && !d.review.text.trim().is_empty() && d.version == Some(version) {
         send = send.on_press(State::board_save);
     } else {
-        send = send.disabled(true);
+        send = send.disabled(true).opacity(0.6);
     }
     let stale = !d.review.text.is_empty() && d.version.is_some_and(|v| v != version);
     let mut area = col()

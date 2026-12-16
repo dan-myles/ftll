@@ -384,8 +384,8 @@ fn columns(th: &Theme, page: &BoardPage) -> El {
             .child(text::para(th, task.title.clone(), brand::geist(16., 400., 25.)).color(p.foreground))
             .child(text::para(th, meta, brand::geist(13., 400., 20.)).color(p.muted_foreground));
         // Changing lanes gives the task a new parent. Clear its old copy
-        // before the next card takes its place.
-        lanes[lane].push(motion::page(
+        // at once and let the rows below make room for it.
+        lanes[lane].push(motion::above_controls(
             th,
             motion::hover(card, th.hover).on_press(move |s: &mut State| s.board_open(Some(seq))),
         ));
