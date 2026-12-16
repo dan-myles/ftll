@@ -485,10 +485,12 @@ path is the guaranteed one and the import is the upgrade.
   from the new log on the same subscription, never the source's delete. `subscribe_thread` names
   the log its cursor belongs to (`log`), so an app that was away during a move gets a snapshot
   instead of resuming the old log's cursor in the new one.
-- **The app.** "Move to machine…" in the thread's menu and the palette (`thread.move`) asks which
-  machine (offline ones shown, not pickable; a working thread is stopped first); a line at the end
-  of the transcript follows the steps on the dithered progress track, then says it moved and how
-  its session came, or why it couldn't, with Try again. Fleet updates are A1 beats.
+- **The app.** "Move to machine…" in the thread menu and palette (`thread.move`) lists the
+  machines with a checkout. Pick a destination, then confirm. A refresh keeps the choice by
+  machine ID. Both ends must be online and a running turn stops only after confirmation.
+  The strip above the composer follows each step, then reports whether the full session
+  moved or the agent started from a brief. If the move fails, it shows where the thread
+  stayed, the error and Retry move.
 - **Not built.** Cloning a checkout on the destination when it has none (refused, saying so);
   commands queued in the outbox for the source while it moved go there and are refused.
 

@@ -23,6 +23,7 @@ use ftll_testkit::{Client, Fleet};
 
 mod changes;
 mod issues;
+mod move_ui;
 mod swarms;
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");

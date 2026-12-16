@@ -46,11 +46,115 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .center_y()
         .child(text::line(th, th.tr("Machines"), brand::geist(14., 540., 21.)).color(th.ink))
         .child(el().grow(1.))
-        .children(pair(s, th))
+        .children((!first_worker(s)).then(|| pair(s, th)).flatten())
+}
+
+/// Keep approvals, paired apps, rental and recovery controls reachable even without a worker.
+pub(crate) fn first_worker(s: &State) -> bool {
+    s.machines.error.is_none()
+        && fleet(s).is_none_or(|f| {
+            f.machines.is_empty()
+                && f.devices.is_empty()
+                && f.ssh.is_empty()
+                && f.rent
+                    .as_ref()
+                    .is_none_or(|r| r.machines.is_empty() && !r.provider.connected)
+        })
+}
+
+fn arrival(s: &State, th: &Theme) -> El {
+    let host = crate::connection::commander(s);
+    let (art, title, detail) = match fleet(s) {
+        None => (
+            brand::construct(th, 84.),
+            th.tr("Loading machines"),
+            localized!(
+                th,
+                "Waiting for {host} to report its fleet.",
+                "Esperando la lista de equipos de {host}."
+            ),
+        ),
+        Some(f) => (
+            el().size(175., 175.)
+                .center()
+                .child(brand::fleet(brand::FleetArt::Direct).size(84., 84.)),
+            if f.admin {
+                th.tr("Add your first machine")
+            } else {
+                th.tr("No machines yet")
+            },
+            if f.admin {
+                localized!(
+                    th,
+                    "Pair a computer or rent a Boat VM to run work outside {host}.",
+                    "Enlaza un equipo o alquila una máquina de Boat para trabajar fuera de {host}."
+                )
+            } else {
+                localized!(
+                    th,
+                    "Ask an administrator to pair a machine with {host} to run threads.",
+                    "Pide a un administrador que enlace un equipo con {host} para ejecutar hilos."
+                )
+            },
+        ),
+    };
+    col()
+        .key("machines")
+        .role("main")
+        .label(th.tr("Machines"))
+        .grow(1.)
+        .shrink()
+        .w_full()
+        .h(0.)
+        .center()
+        .pb(space::X10)
+        .px(space::X6)
+        .gap(space::X4)
+        .child(art)
+        .child(
+            text::para(th, title, text::EMPTY_HEAD)
+                .key("machines-fact")
+                .align(rune::Align::Center)
+                .color(th.ink),
+        )
+        .child(
+            text::para(th, detail, brand::BODY.lh(23.))
+                .key("machines-line")
+                .max_w(size::EMPTY_COPY)
+                .align(rune::Align::Center)
+                .color(th.ink3),
+        )
+        .children(fleet(s).map(|f| {
+            row()
+                .key("machines-actions")
+                .center()
+                .flex_wrap()
+                .mt(10.)
+                .gap(12.)
+                .children(pair(s, th))
+                .children(f.admin.then(|| {
+                    theme::button(th, "add-ssh", th.tr("Add over SSH"), Tone::Secondary)
+                        .on_press(State::open_ssh)
+                }))
+                .children((!s.machines.fixed_commander).then(|| change_construct(th, !f.admin)))
+        }))
+}
+
+fn change_construct(th: &Theme, primary: bool) -> El {
+    theme::button(
+        th,
+        "connect-commander",
+        localized!(th, "Change construct…", "Cambiar de constructo…").as_str(),
+        if primary { Tone::Primary } else { Tone::Quiet },
+    )
+    .on_press(State::open_connect)
 }
 
 /// The screen, filling the main column.
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    if first_worker(s) {
+        return arrival(s, th);
+    }
     let max_width = 1100.;
     let width = (window.0 - s.side_width() - s.git_panel_width(window) - 2.0 * INSET).clamp(0.0, max_width);
     // A standalone commander need not have its own registered machine.
@@ -198,11 +302,7 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
     let client = super::remote_commander(s).is_some();
     let home_only = home_only && !client;
     let (fact, line, count) = match fleet(s) {
-        None => (
-            th.tr("Loading machines…").to_owned(),
-            String::new(),
-            String::new(),
-        ),
+        None => (th.tr("Loading machines").to_owned(), String::new(), String::new()),
         Some(f) => {
             let name = &f.commander;
             let fact = if client {
@@ -293,19 +393,7 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
     };
     let admin = fleet(s).is_some_and(|f| f.admin);
     let empty = fleet(s).is_some_and(|f| f.machines.is_empty());
-    let connect = || {
-        theme::button(
-            th,
-            "connect-commander",
-            localized!(th, "Change construct…", "Cambiar de constructo…").as_str(),
-            if empty && !admin {
-                Tone::Primary
-            } else {
-                Tone::Quiet
-            },
-        )
-        .on_press(State::open_connect)
-    };
+    let connect = || change_construct(th, empty && !admin);
     let ssh =
         || theme::button(th, "add-ssh", th.tr("Add over SSH"), Tone::Secondary).on_press(State::open_ssh);
     let actions = row()
