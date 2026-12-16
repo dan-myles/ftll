@@ -520,7 +520,10 @@ What is reuse (the captain machinery, §4) and what is new:
   wake to summarize them. Dismissing the facts in either place clears them in both.
 - **4b. Route ideas.** The three-project integration test checks two direct deliveries,
   one ambiguous assignment, a proposed swarm, Pause, retries and withdrawal. Rune tests
-  the path from Today to Activity and Undo.
+  the path from Today to Activity and Undo. On macOS, run
+  `scripts/e2e/macos.sh up::construct::route_an_idea_and_review_the_brief` to open the
+  desktop, withdraw an idea, edit and discard a profile, pause and resume, then change a
+  decision in the brief. Set `FTLL_KEEP_UI_RUN` to an absolute directory to save the screens.
 - **5. The real gateway e2e** (§15), with a first run after 1b.
 
 ## 15. The real e2e

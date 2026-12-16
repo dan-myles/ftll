@@ -352,6 +352,8 @@ async fn ftll_up_sends_spans_to_a_receiver_on_this_machine_once_set() {
 
 #[cfg(unix)]
 mod activity;
+#[cfg(target_os = "macos")]
+mod construct;
 #[cfg(unix)]
 mod contexts;
 #[cfg(unix)]

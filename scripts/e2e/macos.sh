@@ -11,8 +11,14 @@ cargo build -p ftll-desktop -p ftll-cli
 cargo test -p ftll-cli --test it --no-run --message-format=json-render-diagnostics >"$root/build"
 bin=$(python3 -c 'import json,sys; print(next(r["executable"] for r in map(json.loads,sys.stdin) if r.get("executable") and r["target"]["name"]=="it"))' <"$root/build")
 touch "$root/out" "$root/err"
-open -n -g -W -a "$bin" --env FTLL_KEYCHAIN=file --env FTLL_DATA_DIR="$FTLL_DATA_DIR" \
-    --env FTLL_CONFIG_DIR="$FTLL_CONFIG_DIR" --env PATH="$PATH" \
+environment=(--env FTLL_KEYCHAIN=file --env "FTLL_DATA_DIR=$FTLL_DATA_DIR" --env "FTLL_CONFIG_DIR=$FTLL_CONFIG_DIR")
+if [[ ${1:-} == up::construct::* ]]; then
+    environment+=(--env "HOME=$root" --env FTLL_PORT=0)
+    if [[ -n ${FTLL_KEEP_UI_RUN:-} ]]; then
+        environment+=(--env "FTLL_KEEP_UI_RUN=$FTLL_KEEP_UI_RUN")
+    fi
+fi
+open -n -g -W -a "$bin" "${environment[@]}" --env PATH="$PATH" \
     --stdout "$root/out" --stderr "$root/err" \
     --args "${1:-up::macos::dock_and_window_on_a_live_thread}" --exact --ignored --nocapture
 cat "$root/out" "$root/err"
