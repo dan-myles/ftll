@@ -437,9 +437,19 @@ pub enum Command {
 }
 
 // Diagnostics (N3/S5)
+/// The part of a machine's health a finding describes, when shown in the summary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingArea {
+    Store,
+    DeviceMirror,
+}
+
 /// One check `ftll doctor` made, in a sentence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<FindingArea>,
     pub verdict: crate::setup::Verdict,
     pub sentence: String,
     /// What FTLL can do about it itself, when it can.

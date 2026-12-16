@@ -550,6 +550,7 @@ pub fn diagnostics(s: &mut State) {
     use ftll_protocol::setup::Verdict;
     on(s, Page::Diagnostics);
     let finding = |verdict, sentence: &str| Finding {
+        area: None,
         verdict,
         sentence: sentence.into(),
         fix: None,

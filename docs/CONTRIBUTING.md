@@ -69,7 +69,7 @@ cargo ftll mcp to-executor github               # agents reach it through the on
 cargo ftll pair --agent claude                  # FTLL's own tools for Claude Code, Codex or a script (MCP.md)
 cargo ftll mcp serve --agent claude             # ...as an MCP server on stdio; `ftll call TOOL '{json}'`, `ftll tools`
 cargo ftll trace summary --since 2h             # local run and tool timings, failures and interruptions
-cargo ftll doctor                               # check OpenCode, the service, the port, the data folder and FTLL.app
+cargo ftll doctor                               # check OpenCode, the service, the port, store integrity and FTLL.app
 ftll path install                               # the `ftll` command in your terminal
 ftll service install                            # run `ftll up` from login (launchd or a systemd user unit)
 ftll service status | logs -f | uninstall       # ...and look after it (`--role commander|satellite`, `--label`)

@@ -662,6 +662,7 @@ fn diagnosis(s: &State, fixed: bool) -> Option<Update> {
     let request = s.settings.diagnostics.request_for(&machine)?.clone();
     let findings = vec![
         Finding {
+            area: None,
             verdict: if fixed { Verdict::Ok } else { Verdict::Fail },
             sentence: if fixed {
                 "OpenCode 2.4.6 is on PATH."
@@ -672,6 +673,7 @@ fn diagnosis(s: &State, fixed: bool) -> Option<Update> {
             fix: None,
         },
         Finding {
+            area: None,
             verdict: Verdict::Ok,
             sentence: "The data folder /Users/you/.ftll is writable.".into(),
             fix: None,

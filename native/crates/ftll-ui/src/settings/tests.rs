@@ -1299,6 +1299,7 @@ fn diagnostics_checks_each_online_machine_once_and_shows_what_doctor_found() {
         matches!(c, Command::Machine(machine::Command::Diagnose { machine: Some(m) }) if m.as_str() == "this-mac")
     });
     let finding = |verdict, sentence: &str| Finding {
+        area: None,
         verdict,
         sentence: sentence.into(),
         fix: None,

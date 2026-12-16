@@ -13,6 +13,8 @@
 //! `--json` prints the findings as one JSON array instead (`ftll_protocol::machine::Finding`):
 //! what a satellite answers `machine.diagnose` with, for the app's Diagnostics page.
 
+mod store;
+
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -36,6 +38,7 @@ use ftll_protocol::setup::Verdict;
 
 fn ok(sentence: String) -> Finding {
     Finding {
+        area: None,
         verdict: Verdict::Ok,
         sentence,
         fix: None,
@@ -44,6 +47,7 @@ fn ok(sentence: String) -> Finding {
 
 fn note(sentence: String) -> Finding {
     Finding {
+        area: None,
         verdict: Verdict::Note,
         sentence,
         fix: None,
@@ -52,6 +56,7 @@ fn note(sentence: String) -> Finding {
 
 fn fail(sentence: String) -> Finding {
     Finding {
+        area: None,
         verdict: Verdict::Fail,
         sentence,
         fix: None,
@@ -130,6 +135,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
     findings.push(github_cli());
     findings.extend(services.findings.iter().map(Finding::clone));
     findings.push(data_dir(&options.data_dir));
+    findings.extend(store::check(&options.data_dir));
     // Auto-updates (U7): a failed update this machine couldn't undo.
     findings.extend(update_broken(&options.data_dir));
     findings.extend(privacy(&options.data_dir));
@@ -150,7 +156,10 @@ pub fn run(args: Vec<String>) -> ExitCode {
         Err(sentence) => note(sentence),
     }));
     // Build hosts and device mirrors (F1): Simlock's own checks, on a machine that has it.
-    findings.extend(simlock(&options.data_dir));
+    findings.extend(simlock(&options.data_dir).into_iter().map(|finding| Finding {
+        area: Some(ftll_protocol::machine::FindingArea::DeviceMirror),
+        ..finding
+    }));
     // Baku (B1)
     findings.extend(baku(&options.data_dir));
     let failed = findings.iter().any(|finding| finding.verdict == Verdict::Fail);
