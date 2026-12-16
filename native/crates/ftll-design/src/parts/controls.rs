@@ -260,6 +260,21 @@ pub fn count(th: &Theme, n: usize) -> El {
         .color(th.signal)
 }
 
+/// Let the active rule travel between tabs whose widths follow their labels.
+pub fn selected_rule(key: &'static str, ink: Color) -> El {
+    el().key(key)
+        .pin(Some(0.), None, Some(0.), Some(0.))
+        .h(2.)
+        .fill(ink)
+        .matched(key)
+        // Across a whole tab strip the first spring step can carry the
+        // rule past its own edge. Ease into the trip from the old tab.
+        .matched_motion(rune::Curve::tween(
+            motion::SNAP.duration,
+            rune::Easing::EASE_IN_OUT,
+        ))
+}
+
 /// View tabs: underlined. The selected one in `ink` with a 2 pt `ink` rule that springs between
 /// tabs on `SNAP`; the rest `ink2`. `hover` and `focus` force those looks on one tab.
 pub fn tabs(

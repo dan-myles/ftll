@@ -456,7 +456,11 @@ fn results(s: &State, th: &Theme, batch: &Batch, now: i64) -> Vec<El> {
             .center_y()
             .trace_name(ftll_design::audit::render::BATCH_ROW_TRACE)
             .border_sides(glass::TOP, p.border)
-            .child(parts::mark(th, mark))
+            .child(motion::swap(
+                "worker-mark",
+                format_args!("{mark:?}"),
+                parts::mark(th, mark),
+            ))
             .child(
                 text::clipped(th, &title, brand::geist(14., 500., 21.))
                     .color(p.foreground)
@@ -483,6 +487,7 @@ fn results(s: &State, th: &Theme, batch: &Batch, now: i64) -> Vec<El> {
         let result = match item.thread.clone() {
             Some(thread) => motion::hover(
                 line.role("button")
+                    .press_fill(th.select)
                     .label(format!("{title}, {word}"))
                     .focusable(true)
                     .hit(),
@@ -533,7 +538,8 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
         let id = batch.id.clone();
         let confirm = s.hub.batches.confirm_cancel;
         head = head.child(
-            theme::button(
+            // The title can use this space as soon as the batch settles.
+            motion::cut(theme::button(
                 th,
                 "batch-cancel",
                 if confirm {
@@ -542,7 +548,7 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
                     th.tr("Cancel…")
                 },
                 if confirm { Tone::Primary } else { Tone::Quiet },
-            )
+            ))
             .on_press(move |s: &mut State| s.cancel_batch(id.clone())),
         );
     }

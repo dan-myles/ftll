@@ -16,7 +16,7 @@ use crate::app::State;
 use crate::hub::memory::Pick;
 use crate::i18n::Translate;
 use crate::theme::{
-    self, Theme, glass,
+    self, Theme, glass, motion,
     parts::{self, Tone},
     text,
 };
@@ -38,7 +38,7 @@ fn line(th: &Theme, name: String, meta: String, action: Option<El>) -> El {
                 .child(text::para(th, name, brand::geist(15., 510., 23.)).color(th.ink))
                 .child(text::para(th, meta, brand::geist(14., 400., 21.)).color(th.ink3)),
         )
-        .children(action)
+        .children(action.map(motion::cut))
 }
 
 pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
@@ -89,12 +89,15 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
         let drift = dither::Spec::drift(th, 3., true, s.appearance.pacer.tick()).intensity(0.8);
         body = body.child(parts::band(th, dither::id::DREAM, drift, parts::BAND));
     }
-    body = body.child(line(th, heading, description, action));
+    body = body.child(line(th, heading, description, action).key("dream-heading"));
     if let Some(summary) = &run.summary {
         body = body.child(
-            text::para(th, summary.clone(), brand::BODY)
-                .color(th.ink2)
-                .pb(16.),
+            motion::above_controls(
+                th,
+                text::para(th, summary.clone(), brand::BODY).key("dream-summary"),
+            )
+            .color(th.ink2)
+            .pb(16.),
         );
     }
     // Each segment is one observed step. The worker discovers files as it goes.
@@ -112,19 +115,23 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
             "{done} de {total} pasos completados"
         );
         body = body
-            .child(
+            .child(motion::words(
+                th,
                 text::line(th, count, brand::geist(13., 400., 20.))
+                    .key(format!("dream-count-{done}-{total}"))
                     .color(th.ink3)
                     .pb(8.),
-            )
+            ))
             .child(
                 row()
                     .w_full()
                     .h(12.)
                     .gap(3.)
                     .mb(16.)
-                    .children(run.steps.iter().map(|step| {
-                        rune::el()
+                    .children(run.steps.iter().enumerate().map(|(index, step)| {
+                        // The worker discovers steps in order. Each segment
+                        // keeps its place and takes its colour on completion.
+                        motion::settle(rune::el().key(format!("dream-segment-{index}")))
                             .grow(1.)
                             .h_full()
                             .fill(if step.state == StepState::Done {
@@ -154,8 +161,7 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
                 StepState::Reading => th.tr("Stopped").to_owned(),
             };
         }
-        let mut item = row()
-            .key(format!("dream-{id}-step-{}", step.path))
+        let mut item = motion::unfold_late(row().key(format!("dream-{id}-step-{}", step.path)))
             .w_full()
             .min_h(47.)
             .center_y()
@@ -168,11 +174,16 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
                     .min_w(0.)
                     .color(th.ink),
             )
-            .child(text::line(th, meta, brand::geist(12., 400., 18.)).color(th.ink3));
+            .child(motion::words(
+                th,
+                text::line(th, meta, brand::geist(12., 400., 18.))
+                    .key(format!("dream-progress-{:?}", step.state))
+                    .color(th.ink3),
+            ));
         if step.after > 0 {
             let path = step.path.clone();
             let revision = step.after;
-            item = item
+            item = motion::hover(item.press_fill(th.select), th.hover)
                 .role("button")
                 .label(path.clone())
                 .hit()
@@ -193,11 +204,15 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
             Tone::Secondary,
         )
         .on_press(|s: &mut State| s.memory_pick(Pick::Habits));
-        body = body.child(line(
+        body = body.child(motion::above_controls(
             th,
-            habit.text.clone(),
-            th.tr("Proposed habit").to_owned(),
-            Some(review),
+            line(
+                th,
+                habit.text.clone(),
+                th.tr("Proposed habit").to_owned(),
+                Some(review),
+            )
+            .key(format!("dream-proposal-{}", habit.id)),
         ));
     }
     for task in &run.tasks {
@@ -213,11 +228,15 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
             s.board_tab(Tab::Tasks);
             s.board_open(Some(seq));
         });
-        body = body.child(line(
+        body = body.child(motion::above_controls(
             th,
-            task.title.clone(),
-            localized!(th, "Task #{seq}", "Tarea #{seq}"),
-            Some(review),
+            line(
+                th,
+                task.title.clone(),
+                localized!(th, "Task #{seq}", "Tarea #{seq}"),
+                Some(review),
+            )
+            .key(format!("dream-task-{seq}")),
         ));
     }
     body

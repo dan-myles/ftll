@@ -548,11 +548,13 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         }
         if s.viewing_project_overview() || s.hub.threads.shown || memory_open(s, project) {
             let body = if memory_open(s, project) {
-                memory::view(s, th)
+                motion::screen(memory::view(s, th))
             } else if s.hub.threads.shown {
-                threads::view(s, th, project)
+                // The scroll surface meets the selected rule. Only the
+                // heading and rows fade in when the split closes.
+                motion::cut(threads::view(s, th, project))
             } else {
-                workspace::view(s, th, hub)
+                motion::screen(workspace::view(s, th, hub))
             };
             return rune::col()
                 .key("hub")
@@ -563,7 +565,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .w_full()
                 .h(0.)
                 .child(memory::tabs(s, th, window.0 - s.side_width()))
-                .child(motion::screen(body));
+                .child(body);
         }
     }
     let right = !artifacts_open(s, project)
@@ -577,17 +579,25 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         } else {
             (overview::view(s, th, project), split_width(s, window.0))
         };
-        // Motion (A1): one column replacing another is a screen: it fades in, the old one goes.
         let resizable = !artifacts_open(s, project);
-        motion::screen(column)
+        // Chat opens its overview on the right. A batch or an index
+        // replaces it on the left without flying across the transcript.
+        let column = if right && !th.reduced_motion {
+            column
+                .transition(rune::Transition::offset(motion::RISE, 0.).combined(rune::Transition::opacity()))
+                .transition_motion(motion::GLIDE, rune::Anim::INSTANT)
+                .motion_intent(rune::MotionIntent::CUT)
+        } else {
+            motion::screen(column)
+        };
+        column
             .w(width)
             .h_full()
             .border_sides(if right { glass::LEFT } else { glass::RIGHT }, th.line)
             // Drag the inner edge to resize the panel.
             .children(resizable.then(|| split_grip(th, width, window.0, right)))
     });
-    let body = rune::col()
-        .key("hub-chat")
+    let body = motion::page(th, rune::col().key("hub-chat"))
         .grow(1.0)
         .shrink()
         .w(0.0)
@@ -598,8 +608,9 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .is_some_and(|h| h.enabled)
                 .then(|| memory::tabs(s, th, chat_width(s, project, window.0))),
         )
-        // Motion (A1): a tab's page replacing another is a screen too.
-        .child(motion::screen(
+        // Give a newly opened conversation its full contrast straight away.
+        .child(motion::page(
+            th,
             if let Some(batch) = s.batch_shown(project, &ftll_protocol::swarm::Owner::Project) {
                 // Batches (H10)
                 crate::captains::swarm::view(s, th, batch)

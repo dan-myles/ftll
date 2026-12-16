@@ -64,9 +64,11 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
                         .py(45.)
                         .gap(26.)
                         .child(head(s, th))
-                        .child(body)
+                        .child(motion::screen(body))
                         .children(has_repo(s).then(|| {
-                            row()
+                            // A different filter can put several rows where these actions were.
+                            // Let the actions change places with the results, never through them.
+                            motion::page(th, row().key(format!("swarm-actions-{:?}", s.swarms.filter)))
                                 .center_y()
                                 .gap(space::X3)
                                 .flex_wrap()
@@ -270,22 +272,21 @@ fn list(s: &State, th: &Theme, wide: bool) -> El {
                     .center_y()
                     .gap(space::X2);
                 let color = if on { p.foreground } else { p.muted_foreground };
-                let tab = if on {
-                    tab.border_sides([0., 0., 2., 0.], color)
-                } else {
-                    motion::hover(tab, p.accent)
-                };
-                tab.child(
-                    text::line(th, label, if on { brand::geist(14., 550., 21.) } else { LABEL }).color(color),
-                )
-                .child(motion::count(
-                    th,
-                    format!("swarms-count-{filter:?}"),
-                    n,
-                    LABEL.features("'tnum' 1"),
-                    color,
-                ))
-                .on_press(move |s: &mut State| s.swarms.filter = filter)
+                let tab = if on { tab } else { motion::hover(tab, p.accent) };
+                tab.press_fill(th.select)
+                    .child(
+                        text::line(th, label, if on { brand::geist(14., 550., 21.) } else { LABEL })
+                            .color(color),
+                    )
+                    .child(motion::count(
+                        th,
+                        format!("swarms-count-{filter:?}"),
+                        n,
+                        LABEL.features("'tnum' 1"),
+                        color,
+                    ))
+                    .children(on.then(|| parts::selected_rule("swarms-filter-rule", color)))
+                    .on_press(move |s: &mut State| s.swarms.filter = filter)
             }),
         );
     let caption = |label: &str| text::line(th, label, text::UI).color(p.muted_foreground);
@@ -316,10 +317,19 @@ fn list(s: &State, th: &Theme, wide: bool) -> El {
         );
     }
     col()
+        .key("swarms-directory")
         .w_full()
         .gap(26.)
         .child(tabs)
-        .child(table.children(visible(s.swarms.filter).map(|a| motion::unfold_late(entry(s, th, a, wide)))))
+        // A filter replaces the result set. Within that set, a new
+        // swarm unfolds among its existing neighbours.
+        .child(
+            table.child(
+                motion::page(th, col().key(format!("swarm-results-{:?}", s.swarms.filter)))
+                    .w_full()
+                    .children(visible(s.swarms.filter).map(|a| motion::unfold_late(entry(s, th, a, wide)))),
+            ),
+        )
 }
 
 fn entry(s: &State, th: &Theme, a: &Activity<'_>, wide: bool) -> El {
@@ -332,16 +342,24 @@ fn entry(s: &State, th: &Theme, a: &Activity<'_>, wide: bool) -> El {
         Filter::Finished => (Status::Done, th.tr("Finished")),
         Filter::All => (Status::Idle, th.tr("Idle")),
     };
-    let status =
-        row()
-            .gap(9.)
-            .center_y()
-            .child(parts::mark(th, mark))
-            .child(text::line(th, label, LABEL).color(if mark == Status::Waiting {
-                p.signal
-            } else {
-                p.foreground
-            }));
+    let status = row()
+        .gap(9.)
+        .center_y()
+        .child(motion::swap(
+            "swarm-mark",
+            format_args!("{mark:?}"),
+            parts::mark(th, mark),
+        ))
+        .child(motion::words(
+            th,
+            text::line(th, label, LABEL)
+                .key(format!("swarm-status-{label}"))
+                .color(if mark == Status::Waiting {
+                    p.signal
+                } else {
+                    p.foreground
+                }),
+        ));
     let now = s.sidebar.now();
     let when = if a.at <= 0 {
         th.tr("No activity yet.").into()
@@ -384,6 +402,7 @@ fn entry(s: &State, th: &Theme, a: &Activity<'_>, wide: bool) -> El {
     let opens = swarm.clone();
     let base = row()
         .key(format!("swarms-row-{}", swarm.id))
+        .press_fill(th.select)
         .role("button")
         .label(swarm.name.clone())
         .hit()
@@ -436,24 +455,46 @@ fn entry(s: &State, th: &Theme, a: &Activity<'_>, wide: bool) -> El {
                 r.done,
                 batch.items.len()
             );
-            row().w_full().px(space::X2).pb(space::X2).child(
-                motion::hover(
-                    row()
-                        .key(format!("batch-card-{id}"))
-                        .role("button")
-                        .label(summary.clone())
-                        .focusable(true)
-                        .hit()
-                        .center_y()
-                        .min_h(32.)
-                        .gap(space::X2)
-                        .shrink()
-                        .min_w(0.)
-                        .child(icon::small(&icon::LIST_TREE, p.muted_foreground))
-                        .child(text::clipped(th, summary, text::UI).shrink().color(p.foreground)),
-                    p.accent,
+            let total = batch.items.len();
+            let done = localized!(th, "of {total} done", "de {total} listas");
+            motion::unfold_late(row().key(format!("swarm-batch-{id}")))
+                .w_full()
+                .px(space::X2)
+                .pb(space::X2)
+                .child(
+                    motion::hover(
+                        row()
+                            .key(format!("batch-card-{id}"))
+                            .role("button")
+                            .label(summary)
+                            .focusable(true)
+                            .hit()
+                            .center_y()
+                            .min_h(32.)
+                            .gap(space::X2)
+                            .shrink()
+                            .min_w(0.)
+                            .child(icon::small(&icon::LIST_TREE, p.muted_foreground))
+                            .press_fill(th.select)
+                            .child(
+                                text::clipped(th, &batch.title, text::UI)
+                                    .min_w(0.)
+                                    .shrink()
+                                    .color(p.foreground),
+                            )
+                            .child(text::line(th, "·", text::UI).color(p.muted_foreground))
+                            .child(motion::tally(
+                                th,
+                                &format!("swarm-done-{id}"),
+                                r.done,
+                                total,
+                                text::UI.features("'tnum' 1"),
+                                p.foreground,
+                            ))
+                            .child(text::line(th, done, text::UI).color(p.foreground)),
+                        p.accent,
+                    )
+                    .on_press(move |s: &mut State| s.open_batch(id.clone())),
                 )
-                .on_press(move |s: &mut State| s.open_batch(id.clone())),
-            )
         }))
 }

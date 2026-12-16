@@ -322,7 +322,7 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         || s.settings.waits_on(request)
         || s.shows_check(request)
         || s.settings.providers.waits_on(request)
-        || s.hub.captains.drive.waits_on(request)
+        || s.shows_drive_answer(request)
         || s.hub.automations.asked.contains_key(request)
         || s.approvals.waits_on(request)
         // Secrets: the page read again (Check again), a value set or a secret removed.

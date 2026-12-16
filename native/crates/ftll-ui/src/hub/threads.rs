@@ -361,6 +361,7 @@ fn thread_row(s: &State, th: &Theme, group: Group, thread: &Thread) -> El {
     let row = row.trace_name(ftll_design::audit::render::SWARM_THREAD_TRACE);
     motion::hover(
         motion::enter(row)
+            .press_fill(th.select)
             .role("button")
             .label(format!("{title}, {}, {words}", th.tr(group.name())))
             .focusable(true)
@@ -417,8 +418,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         .w_full()
         .h(0.0)
         .child(
-            col()
-                .key("hub-threads-list")
+            motion::cut(col().key("hub-threads-list"))
                 .w_full()
                 .grow(1.0)
                 .shrink()
@@ -431,7 +431,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                 .fill(p.background)
                 .scroll(ScrollSpec { stick_bottom: false })
                 .child(
-                    col()
+                    motion::screen(col().key("hub-threads-heading"))
                         .w_full()
                         .max_w(940.)
                         .gap(4.)
@@ -448,7 +448,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                             .color(p.muted_foreground),
                         ),
                 )
-                .child(list),
+                .child(motion::screen(list)),
         )
 }
 

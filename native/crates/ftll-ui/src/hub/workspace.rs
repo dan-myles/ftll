@@ -145,10 +145,15 @@ fn heading(s: &State, th: &Theme, hub: &Hub) -> El {
                 .min_w(0.)
                 .gap(4.)
                 .child(text::para(th, goal, brand::geist(29., 480., 43.)).color(p.foreground))
-                .child(text::para(th, facts.join(" · "), LABEL).color(p.muted_foreground)),
+                .child(motion::words(
+                    th,
+                    text::para(th, facts.join(" · "), LABEL)
+                        .key(format!("workspace-facts-{paused}"))
+                        .color(p.muted_foreground),
+                )),
         )
         .child(
-            theme::button(th, key, label, Tone::Secondary)
+            motion::words(th, theme::button(th, key, label, Tone::Secondary))
                 .on_press(move |s: &mut State| s.pause_swarm(target.clone(), !paused, revision)),
         )
         .child(
@@ -166,15 +171,26 @@ fn notice(th: &Theme, entry: &Entry, answering: bool) -> El {
         .as_ref()
         .map_or(entry.detail.as_str(), |card| card.context.as_str())
         .replace('`', "");
-    let mut buttons = row().center_y().gap(10.).flex_wrap();
+    let mut buttons = row()
+        .key("workspace-actions")
+        .center_y()
+        .gap(10.)
+        .flex_wrap()
+        .frame_motion(rune::Anim::INSTANT);
     if !answering && !entry.options.is_empty() && entry.kind == Kind::Notice {
         buttons = buttons.child(
-            theme::button(th, "workspace-answer", th.tr("Answer"), Tone::Secondary)
-                .on_press(move |s: &mut State| s.inspect_question(&key)),
+            motion::screen(theme::button(
+                th,
+                "workspace-answer",
+                th.tr("Answer"),
+                Tone::Secondary,
+            ))
+            .on_press(move |s: &mut State| s.inspect_question(&key)),
         );
     }
     buttons = buttons.child(
         theme::button(th, "workspace-inbox", th.tr("Open Inbox"), Tone::Secondary)
+            .frame_motion(rune::Anim::INSTANT)
             .on_press(move |s: &mut State| s.open_entry(inbox.clone())),
     );
     row()
@@ -238,19 +254,22 @@ fn question(s: &State, th: &Theme, entry: &Entry, selected: Option<usize>) -> El
                     .border(1., p.muted_foreground)
                     .center()
                     .children(checked.then(|| {
-                        el().size(8., 8.)
+                        motion::screen(el().key("workspace-selected"))
+                            .size(8., 8.)
                             .radius(crate::theme::radius::pill(8.))
                             .fill(p.foreground)
                     })),
             )
             .child(words);
-        body = body.child(motion::hover(option, p.accent).on_press(move |s: &mut State| {
-            if let Page::Question { entry, selected } = &mut s.hub.workspace
-                && entry.key == key
-            {
-                *selected = Some(i);
-            }
-        }));
+        body = body.child(motion::hover(option.press_fill(th.select), p.accent).on_press(
+            move |s: &mut State| {
+                if let Page::Question { entry, selected } = &mut s.hub.workspace
+                    && entry.key == key
+                {
+                    *selected = Some(i);
+                }
+            },
+        ));
     }
     if let Some((key, message)) = &s.queue.error
         && key == &entry.key
@@ -339,14 +358,24 @@ pub(crate) fn agent_row(s: &State, th: &Theme, worker: &Worker, prefix: &str) ->
                 .child(text::clipped(th, &worker.title, NAME).color(p.foreground))
                 .child(text::clipped(th, detail.join(" · "), META).color(p.muted_foreground)),
         )
-        .child(parts::state(th, mark, th.tr(word)));
-    motion::hover(motion::enter(line), p.accent).on_press(move |s: &mut State| s.select(thread.clone()))
+        .child(motion::words(
+            th,
+            row()
+                .key(format!("agent-state-{word}"))
+                .child(parts::state(th, mark, th.tr(word))),
+        ));
+    motion::hover(motion::enter(line.press_fill(th.select)), p.accent)
+        .on_press(move |s: &mut State| s.select(thread.clone()))
 }
 
 pub(super) fn view(s: &State, th: &Theme, hub: &Hub) -> El {
     let p = palette(th);
     let mut page = col()
-        .key("workspace-body")
+        .key(if matches!(s.hub.workspace, Page::Activity { .. }) {
+            "workspace-activity"
+        } else {
+            "workspace-body"
+        })
         .w_full()
         .max_w(1004.)
         .px(32.)
@@ -417,7 +446,7 @@ pub(super) fn view(s: &State, th: &Theme, hub: &Hub) -> El {
                             .on_press(State::show_project_overview),
                     ),
             )
-            .children((!tools_only).then(|| activity::chart(s, th, hub, true)))
+            .children((!tools_only).then(|| motion::unfold_late(activity::chart(s, th, hub, true))))
             .child(activity::events(s, th, hub, true));
     } else {
         page = page.child(heading(s, th, hub));
@@ -451,26 +480,28 @@ pub(super) fn view(s: &State, th: &Theme, hub: &Hub) -> El {
             _ => None,
         };
         if let Some(entry) = ask {
-            page = page.child(notice(th, entry, current.is_some()));
+            page = page.child(motion::unfold_late(notice(th, entry, current.is_some())));
             if let Some(selected) = current {
-                page = page.child(question(s, th, entry, selected));
+                page = page.child(motion::page(th, question(s, th, entry, selected)));
             }
         }
         if current.is_none() {
             if !hub.workers.is_empty() {
-                page = page.child(activity::chart(s, th, hub, false)).child(
-                    col()
-                        .w_full()
-                        .gap(13.)
-                        .child(text::line(th, th.tr("Agents"), brand::SECTION).color(p.foreground))
-                        .child(
-                            col()
-                                .w_full()
-                                .children(hub.workers.iter().take(8).map(|w| agent(s, th, w))),
-                        ),
-                );
+                page = page
+                    .child(motion::screen(activity::chart(s, th, hub, false)))
+                    .child(
+                        motion::screen(col().key("workspace-agents"))
+                            .w_full()
+                            .gap(13.)
+                            .child(text::line(th, th.tr("Agents"), brand::SECTION).color(p.foreground))
+                            .child(
+                                col()
+                                    .w_full()
+                                    .children(hub.workers.iter().take(8).map(|w| agent(s, th, w))),
+                            ),
+                    );
             }
-            page = page.child(activity::events(s, th, hub, false));
+            page = page.child(motion::screen(activity::events(s, th, hub, false)));
             for batch in s.batches_of(&hub.project, &Owner::Project).take(4) {
                 page = page.child(crate::captains::swarm::card(th, batch, s.sidebar.now()));
             }
@@ -484,5 +515,5 @@ pub(super) fn view(s: &State, th: &Theme, hub: &Hub) -> El {
         .h(0.)
         .fill(p.background)
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(row().w_full().justify_center().child(page))
+        .child(row().w_full().justify_center().child(motion::page(th, page)))
 }

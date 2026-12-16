@@ -586,3 +586,50 @@ pub fn sidebar(s: &mut State) {
     s.sidebar.clock = Some(SCENE_EPOCH);
     with_hubs(s, vec![hub()]);
 }
+
+/// A project stays open while the swarm pauses, answers are inspected
+/// and the overview gives way to the chat and its right column.
+pub fn workspace_motion(s: &mut State) {
+    use super::workspace::Page;
+    use crate::motion::{Feed, Step};
+    overview(s);
+    let pause = |paused, revision| {
+        let mut hubs = s.store.hubs.clone();
+        hubs.hubs[0].paused = paused;
+        hubs.hubs[0].pause_revision = revision;
+        Step::update(Update::Stream {
+            topic: Topic::Hub,
+            item: StreamItem::Hub(Box::new(hubs)),
+        })
+    };
+    s.motion.play(Feed::new(vec![
+        (0.4, pause(true, 1)),
+        (1.1, pause(false, 2)),
+        (1.8, Step::Act(|s| s.inspect_question("notice:n:merge"))),
+        (
+            2.5,
+            Step::Act(|s| {
+                if let Page::Question { selected, .. } = &mut s.hub.workspace {
+                    *selected = Some(1)
+                }
+            }),
+        ),
+        (3.2, Step::Act(State::show_project_overview)),
+        (
+            3.9,
+            Step::Act(|s| s.hub.workspace = Page::Activity { tools_only: false }),
+        ),
+        (
+            4.6,
+            Step::Act(|s| s.hub.workspace = Page::Activity { tools_only: true }),
+        ),
+        (
+            5.3,
+            Step::Act(|s| s.hub.workspace = Page::Activity { tools_only: false }),
+        ),
+        (6.0, Step::Act(State::show_project_overview)),
+        (6.7, Step::Act(State::open_chat)),
+        (7.4, Step::Act(|s| s.show_threads(true))),
+        (8.1, Step::Act(State::show_project_overview)),
+    ]));
+}

@@ -912,7 +912,132 @@ fn the_beats_spring_without_snapping() {
             }
             assert!(run.rt.find("artifact-comment-1").is_none(), "the thread resolved");
         }
+        if name == "motion-dream-progress" {
+            for key in [
+                "/dream-7-stop",
+                "/dream-7-revert",
+                "/dream-summary",
+                "/dream-7-habit-2",
+            ] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            assert!(run.rt.find("dream-7-stop").is_none());
+            assert!(run.rt.find("dream-segment-4").is_some());
+        }
+        if name == "motion-memory-compare" {
+            for key in [
+                "/memory-editor",
+                "/memory-mine-full-false",
+                "/memory-mine-full-true",
+                "/memory-habit-draft",
+            ] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            assert!(run.rt.find("memory-sheet-glass").is_none());
+            assert!(run.rt.find("memory-habit-2").is_some());
+            assert!(run.rt.state.notice.is_none());
+        }
+        if name == "motion-drive-history" {
+            for key in ["/drive-revision-2", "/drive-revision-text", "/drive-files"] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            assert!(run.rt.find("drive-text").is_some());
+            assert!(run.rt.find("drive-revision-text").is_none());
+        }
+        if name == "motion-workspace" {
+            for key in [
+                "/workspace-resume",
+                "/workspace-choice-1",
+                "/workspace-activity",
+                "/hub-chat",
+                "/hub-threads",
+            ] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            let surface = run
+                .rec
+                .tracks
+                .iter()
+                .find(|t| t.path.ends_with("/hub-threads-list"))
+                .unwrap();
+            assert_eq!(
+                surface.frames[0].1.op, 1.,
+                "Threads faded its background under the tab rule"
+            );
+            assert!(run.rt.find("workspace-overview").is_some());
+            assert!(run.rt.find("workspace-send").is_none());
+            assert!(run.rt.find("hub-chat").is_none());
+        }
+        if name == "motion-swarm-filters" {
+            let tabs = run
+                .rec
+                .tracks
+                .iter()
+                .find(|t| t.path.ends_with("/swarms-filter-All"))
+                .unwrap();
+            assert_eq!(tabs.frames.len(), run.rec.frames, "filtering replaced the tabs");
+            for key in ["/placement-host", "/placement-workers"] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            assert!(run.rt.find("named-swarm-form").is_none());
+            assert!(run.rt.find("swarms-row-named-snaps").is_some());
+        }
+        if name == "motion-batch-options" {
+            for key in [
+                "/batch-advanced",
+                "/batch-start-parallel-4",
+                "/batch-collect-Review",
+                "/collection-help-Review",
+            ] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            let field = run
+                .rec
+                .tracks
+                .iter()
+                .find(|t| t.path.ends_with("/batch-start-brief"))
+                .unwrap();
+            assert!(
+                field.frames.windows(2).all(|w| w[1].0 == w[0].0 + 1),
+                "disclosure replaced the brief"
+            );
+            assert!(run.rt.find("batch-start-sheet").is_none());
+        }
         if name == "motion-batch-view" {
+            // The final six finish out of order. Keep the row the user is
+            // reaching for in launch order, including after the last reply.
+            let mut results = run
+                .rt
+                .elements()
+                .into_iter()
+                .filter_map(|e| {
+                    let name = e.key.as_deref()?.strip_prefix("batch-item-ftll-")?;
+                    (!name.contains("-meta-")).then(|| (e.rect[1], name.to_owned()))
+                })
+                .collect::<Vec<_>>();
+            results.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert_eq!(
+                results.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>(),
+                ["opencode", "satellite", "commander", "design", "ui", "keychain"]
+            );
             // Both tallies roll through 9 → 10. The words beside each
             // count should hold their left edge for the whole batch.
             for (key, count) in [
@@ -983,6 +1108,17 @@ fn the_beats_spring_without_snapping() {
                     "artifact-head/",
                     "artifact-versions/",
                 ],
+                "motion-drive-history" => &["drive-reader/"],
+                "motion-workspace" => &[
+                    "workspace-heading/",
+                    "workspace-question/",
+                    "hub-event-",
+                    "workspace-outbox/",
+                    "hub-tabs/",
+                ],
+                "motion-swarm-filters" => &["swarms-list/", "named-swarm-glass/", "swarm-actions-"],
+                "motion-batch-options" => &["batch-start-form/"],
+                "motion-batch-review" => &["batch-item-", "batch-overview/", "batch-view-head/"],
                 "motion-swarms" => &["swarms-list/", "swarms-working.", "named-swarm-glass/"],
                 "motion-frame" => &["chief-summary.", "tab-row/"],
                 "motion-home" => &["home-request-", "home-headline/", "home-detail-"],
@@ -1036,11 +1172,14 @@ fn the_beats_spring_without_snapping() {
                     &["reading-", "account-usage-", "ob-detail-", "ob-saved-"]
                 }
                 "motion-tour" => &["step-scroll-", "tour-", "topology-"],
+                "motion-dream-progress" => &["dream-card-7/", "dream-6/", "dream-config/"],
+                "motion-memory-compare" => &["memory-reader/", "memory-conflict/", "memory-habit-form/"],
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
                 "motion-ssh" => &["ssh-step-", "ssh-transfer"],
                 "motion-backup" => &["backup-control."],
                 "motion-pulls" => &["pulls-actions", "pulls-said", "pulls-rows/"],
                 name if name.starts_with("motion-batch") => &[
+                    "batch-view-head/",
                     "batch-landed-",
                     "batch-foot.",
                     "batch-count.",

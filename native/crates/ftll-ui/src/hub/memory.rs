@@ -693,8 +693,19 @@ pub fn tabs(s: &State, th: &Theme, width: f32) -> El {
         strip
     }
     .key("hub-tabs");
-    row()
-        .key("hub-tabs-head")
+    // The full strip and the compact icon strip have different tab orders.
+    let strip = motion::replace(
+        row()
+            .key(if compact {
+                "hub-tabs-compact"
+            } else {
+                "hub-tabs-full"
+            })
+            .child(strip),
+    );
+    // Opening chat replaces the wide strip with one beside the overview.
+    // Clear the old labels before either column can draw underneath.
+    motion::cut(row().key("hub-tabs-head"))
         .w_full()
         .h(if compact { size::BAR } else { 54. })
         .px(if compact { space::X2 } else { 24. })
@@ -813,9 +824,9 @@ pub(crate) fn tab(th: &Theme, key: String, name: &str, selected: bool) -> El {
             }),
         );
     if selected {
-        tab = tab.border_sides([0., 0., 2., 0.], p.foreground);
+        tab = tab.child(parts::selected_rule("memory-rule", p.foreground));
     }
-    motion::hover(tab, p.accent)
+    motion::hover(tab.press_fill(th.select), p.accent)
 }
 
 fn navigation(s: &State, th: &Theme) -> El {
@@ -885,7 +896,7 @@ pub(super) fn reader_head(th: &Theme, name: &str, meta: String, action: Option<E
                         .color(th.ink3),
                 ),
         )
-        .children(action)
+        .children(action.map(motion::screen))
 }
 
 pub(super) fn quiet(th: &Theme, key: &str, words: &str) -> El {
@@ -1086,7 +1097,7 @@ fn history(s: &State, th: &Theme, current: u64) -> Vec<El> {
         let line = if open {
             glass::lit(th, line)
         } else {
-            motion::hover(line, th.hover)
+            motion::hover(line.press_fill(th.select), th.hover)
         };
         out.push(line.on_press(move |s: &mut State| s.memory_pick_revision(n)));
         if !open {
@@ -1118,7 +1129,7 @@ fn history(s: &State, th: &Theme, current: u64) -> Vec<El> {
             }
             _ => body = body.child(waiting(th.tr("Reading…"))),
         }
-        out.push(body);
+        out.push(motion::unfold_late(body));
         if n != current {
             out.push(
                 row().pb(space::X3).child(
@@ -1138,8 +1149,7 @@ fn history(s: &State, th: &Theme, current: u64) -> Vec<El> {
 
 /// A row with its words on the left and its actions on the right.
 fn item_row(th: &Theme, key: String, words: &str, meta: String, actions: Vec<El>) -> El {
-    row()
-        .key(key)
+    motion::unfold_late(row().key(key))
         .w_full()
         .py(space::X3)
         .gap(space::X3)
@@ -1315,7 +1325,7 @@ pub fn view(s: &State, th: &Theme) -> El {
         header = header.child(reader.remove(0));
     }
     if memory.editing.as_ref().is_none_or(|edit| edit.conflict) {
-        header = header.child(navigation(s, th));
+        header = header.child(motion::cut(navigation(s, th)));
     }
     let band_top = 21.;
     if let Some(dream) = super::dreams::card(s, th) {
@@ -1329,6 +1339,17 @@ pub fn view(s: &State, th: &Theme) -> El {
                 .py(space::X2),
         );
     }
+    // Keep the scroll viewport. Its previous page must be gone before
+    // the editor or a different set of rows occupies the same lines.
+    let page = match &memory.pick {
+        Pick::File(_) if memory.history => "history",
+        Pick::File(_) if memory.editing.as_ref().is_some_and(|e| !e.conflict) => "editor",
+        Pick::File(_) => "file",
+        Pick::Files => "files",
+        Pick::Requests => "requests",
+        Pick::Habits => "habits",
+        Pick::Dreams => "dreams",
+    };
     let scroll = col()
         .key("memory-reader")
         .grow(1.0)
@@ -1337,7 +1358,7 @@ pub fn view(s: &State, th: &Theme) -> El {
         .h(0.)
         .scroll(ScrollSpec { stick_bottom: false })
         .child(
-            col()
+            motion::page(th, col().key(format!("memory-content-{page}")))
                 .w_full()
                 .pt(band_top)
                 .max_w(MEASURE + 76.)

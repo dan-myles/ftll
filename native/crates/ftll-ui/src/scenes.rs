@@ -501,8 +501,14 @@ pub const SCENES: &[Scene] = &[
     ("motion-board-review", crate::hub::board::scenes::review),
     ("motion-studio", crate::hub::artifacts::scenes::studio_motion),
     ("motion-named-swarm", motion::named_swarm),
+    ("motion-drive-history", crate::captains::drive::history_scene),
     ("motion-swarm", motion::swarm),
     ("motion-swarms", crate::swarms::scenes::progress),
+    ("motion-swarm-filters", crate::swarms::scenes::filters),
+    (
+        "motion-batch-options",
+        crate::captains::swarm::start::options_scene,
+    ),
     ("motion-connection", crate::connection::scene_motion),
     // Export, import, backup (P3)
     ("motion-backup", motion::backup),
@@ -537,6 +543,8 @@ pub const SCENES: &[Scene] = &[
     ("motion-relocate", crate::organize::relocate::motion_scene),
     // Dreaming (H8): real runs through A1's parts.
     ("motion-dream", crate::hub::dreams::scenes::motion),
+    ("motion-dream-progress", crate::hub::dreams::scenes::progress),
+    ("motion-memory-compare", crate::hub::memory::scenes::compare),
     // Batches (H10): real batches through A1's card.
     ("motion-batch", crate::captains::swarm::scenes::motion),
     ("dream-settled", crate::hub::dreams::scenes::settled),
@@ -557,6 +565,7 @@ pub const SCENES: &[Scene] = &[
     ("hub-all", crate::hub::scenes::all_activity),
     ("hub-split", crate::hub::scenes::split),
     ("hub-overview", crate::hub::scenes::overview),
+    ("motion-workspace", crate::hub::scenes::workspace_motion),
     ("hub-paused", crate::hub::scenes::paused),
     ("hub-decision", crate::hub::scenes::decision),
     ("hub-activity", crate::hub::scenes::activity),
