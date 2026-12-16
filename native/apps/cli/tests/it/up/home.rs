@@ -1,7 +1,7 @@
 //! A real window on an empty fleet, then a Git project and its first two threads.
 //! Run scripts/e2e/macos.sh up::home::start_a_thread_and_return_to_recent_work.
 
-use ftll_protocol::{Command, Reply};
+use ftll_protocol::{Command, Reply, setup};
 
 use super::construct::{capture, fleet, open_desktop};
 use super::git::git;
@@ -13,6 +13,15 @@ async fn start_a_thread_and_return_to_recent_work() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let (_commander, _sat, mut app, addr) = fleet(&root).await;
+    // First project is the empty Home after the user has left setup.
+    app.command(Command::Setup(setup::Command::Save {
+        progress: setup::Progress {
+            finished: true,
+            ..Default::default()
+        },
+    }))
+    .await
+    .unwrap();
     let mut desktop = open_desktop(&root, addr).await;
     capture(&mut desktop, "empty-browse", "first-project").await;
     desktop.click("main", "empty-create").await;
