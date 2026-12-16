@@ -594,6 +594,17 @@ pub fn host_picker(s: &mut State) {
 pub fn offline_thread(s: &mut State) {
     crate::offline::scene(s);
     with_fleet(s, fleet());
+    for project in &mut s.store.shell.projects {
+        if project.id.as_str() == "p-ftll" {
+            project.checkouts = ["this-mac", "pi"]
+                .into_iter()
+                .map(|machine| Checkout {
+                    machine: machine.into(),
+                    path: "/Users/you/src/ftll".into(),
+                })
+                .collect();
+        }
+    }
     for thread in &mut s.store.shell.threads {
         thread.machine = Some(
             if thread.id.as_str() == "t-sqlite" {

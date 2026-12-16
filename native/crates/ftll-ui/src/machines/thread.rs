@@ -11,7 +11,7 @@ use rune::{El, row};
 use super::{is_offline, machine, name_of};
 use crate::app::State;
 use crate::theme::parts::{Look, Tone};
-use crate::theme::{Status, Theme, glass, icon, parts, size, space, text};
+use crate::theme::{Status, Theme, icon, parts, size, space, text};
 
 /// The machine the open thread runs on, when the commander said.
 pub fn of_selected(s: &State) -> Option<MachineId> {
@@ -87,43 +87,32 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
         .build(th)
         .key("send-when-online")
         .on_press(State::send_when_back_now);
-    // Thread transfer (H9): a thread moves from its machine, so not while that one is away.
-    let r#move = parts::Button::new(th.tr("Move"))
-        .tone(Tone::Secondary)
-        .look(Look::Disabled)
+    let title = localized!(th, "{name} is offline", "{name} está sin conexión");
+    let detail = if has_text {
+        th.tr("Queue your message for up to 24 hours.").to_owned()
+    } else {
+        localized!(
+            th,
+            "Last seen {since} ago. Messages wait up to 24 hours.",
+            "Última conexión hace {since}. Los mensajes esperan hasta 24 horas."
+        )
+    };
+    // Inspect destinations now. A transfer still needs the source to export its session.
+    let thread = s.selected.clone()?;
+    let available = !super::transfer::destinations(s, &thread).is_empty();
+    let action = parts::Button::new(th.tr("Move thread"))
+        .look(if available { Look::Rest } else { Look::Disabled })
         .build(th)
         .key("move-thread")
-        .label(localized!(
+        .help(localized!(
             th,
-            "Move to another machine: it can once {name} is back",
-            "Mover a otro equipo cuando {name} vuelva a conectarse"
-        ));
+            "You can move this thread when {name} is back online.",
+            "Podrás mover este hilo cuando {name} vuelva a conectarse."
+        ))
+        .on_press(move |s: &mut State| s.ask_move(thread.clone()));
     Some(
-        glass::card(
-            th,
-            row()
-                .key("machine-offline")
-                .role("status")
-                .label(localized!(th, "{name} is offline", "{name} está sin conexión"))
-                .w_full()
-                .padding(space::X3)
-                .gap(space::X3)
-                .center_y()
-                .child(parts::mark(th, Status::Offline))
-                .child(
-                    text::para(
-                        th,
-                        localized!(th, "Can’t reach {name}. Last seen {since} ago. Messages wait up to 24 hours.", "No se puede conectar con {name}. Última conexión hace {since}. Los mensajes esperan hasta 24 horas."),
-                        text::UI,
-                    )
-                    .color(th.ink2)
-                    .grow(1.0)
-                    .shrink(),
-                )
-                .child(r#move)
-                .children(has_text.then_some(send)),
-        )
-        .w_full()
-        .max_w(size::MEASURE),
+        super::transfer::notice(th, "machine-offline", parts::Lamp::Signal, title, detail)
+            .child(action)
+            .children(has_text.then_some(send)),
     )
 }

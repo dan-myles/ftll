@@ -431,7 +431,8 @@ to fit. The filters follow the transport channels. Turns includes control messag
 pushes. Files includes build artifacts and updates. Logs, Terminals, Devices and 3D each have their
 own lanes. Under Reduce Motion, figures and steady line weights carry the rates. The Machines
 list uses the same link samples for round trips. The animation stops when you leave the map.
-The app drops the subscription when neither tab is visible or the window is hidden. Opening a card fits the ring beside
+The move sheet also uses these samples for destination routes. The app drops the subscription
+when none of these views are visible or the window is hidden. Opening a card fits the ring beside
 it. Close gives the ring the full stage again. The route and round trip wrap in the link card.
 A dot marks each idle direction, including kinds absent from the latest sample.
 
@@ -441,9 +442,9 @@ position on screen. Busier lanes carry more dots and move them faster. A new sam
 their speed without resetting their position. The pulse stays faster than the dots. Only the
 traffic canvas repaints between samples once the map settles. See `motion-fleet-map`.
 
-Show “Loading machines…” until the construct sends its list. When only the home
+Show “Loading machines” until the construct sends its list. When only the home
 machine has registered, show its card before “No other machines yet”. If no machine
-has registered, explain that the construct alone cannot run threads. Give administrators
+has registered, show how to add the first worker. Give administrators
 Pair a machine first. Other users can connect to another construct when the app allows it.
 
 Each machine gets one column in a grid of up to two. A short last row keeps the same

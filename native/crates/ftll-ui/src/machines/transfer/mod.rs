@@ -1,4 +1,4 @@
-//! Thread transfer (H9): moving a thread to another machine, and how its move goes.
+//! Move a thread between machines and follow its progress above the composer.
 //!
 //! "Move to machine…" (the thread's menu, ⌘K) asks which machine, among the others holding a
 //! checkout of its project; offline ones are shown and can't be picked. The commander runs the
@@ -9,21 +9,22 @@
 //! design's springs rather than snapping.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use ftll_protocol::transfer::{self, Carried, Move, Step};
-use ftll_protocol::{Command, MachineId, ThreadId};
+use ftll_protocol::{Command, MachineId, ThreadId, flows::Peer, machine::MachineStatus};
 use rune::{Current, El, Key, KeyEvent, Tx, col, el, row};
 
-use super::{fleet, is_offline, name_of};
+use super::{fleet, name_of};
 use crate::app::State;
-use crate::theme::parts::{Keys, Tone};
-use crate::theme::{self, Status, Theme, dither, glass, icon, motion, parts, radius, size, space, text};
+use crate::theme::parts::{Keys, Look, Tone};
+use crate::theme::{Theme, icon, motion, parts, radius, size, text};
 
 /// The open question: which thread, and which machine is highlighted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mover {
     pub thread: ThreadId,
-    /// Into [`destinations`].
-    pub at: usize,
+    /// Checkouts can reorder while the sheet is open.
+    pub selected: MachineId,
 }
 
 /// The machines `thread` could move to: the others holding a checkout of its project, in the
@@ -44,7 +45,7 @@ pub fn of<'a>(s: &'a State, thread: &ThreadId) -> Option<&'a Move> {
     fleet(s)?.move_of(thread)
 }
 
-/// Whether the open thread is moving now: its line's progress steps with the pacer.
+/// Whether the open thread is moving now. Only a fleet report advances the strip.
 pub fn live(s: &State) -> bool {
     s.selected
         .as_ref()
@@ -66,30 +67,44 @@ fn doing(m: &Move, s: &State) -> String {
     }
 }
 
+fn online(s: &State, id: &MachineId) -> bool {
+    super::machine(s, id).is_some_and(|m| m.machine.status == MachineStatus::Online)
+}
+
+fn can_move(s: &State, thread: &ThreadId, to: &MachineId) -> bool {
+    s.store
+        .shell
+        .thread(thread)
+        .and_then(|t| t.machine.as_ref())
+        .is_some_and(|from| online(s, from))
+        && online(s, to)
+        && destinations(s, thread).contains(to)
+        && of(s, thread).is_none_or(|m| m.step.is_over())
+}
+
 impl State {
-    /// Asks where `thread` moves. Says so instead when no other machine has its project.
     pub fn ask_move(&mut self, thread: ThreadId) {
-        if destinations(self, &thread).is_empty() {
+        let choices = destinations(self, &thread);
+        let Some(selected) = choices
+            .iter()
+            .find(|m| online(self, m))
+            .or_else(|| choices.first())
+        else {
             self.transcript.toast = Some(self.tr("No other machine has a checkout of this project.").into());
             return;
-        }
-        let at = destinations(self, &thread)
-            .iter()
-            .position(|m| !is_offline(self, m))
-            .unwrap_or(0);
-        self.machines.mover = Some(Mover { thread, at });
+        };
+        self.machines.mover = Some(Mover {
+            thread,
+            selected: selected.clone(),
+        });
     }
 
-    /// Moves the thread to the highlighted machine. Its turn stops first when it is working.
+    /// A refresh can remove a checkout or take either end offline while the sheet is open.
     pub fn move_picked(&mut self) {
-        let Some(mover) = self.machines.mover.take() else {
+        let Some(mover) = &self.machines.mover else {
             return;
         };
-        let Some(to) = destinations(self, &mover.thread).get(mover.at).cloned() else {
-            return;
-        };
-        if is_offline(self, &to) {
-            self.machines.mover = Some(mover);
+        if !can_move(self, &mover.thread, &mover.selected) {
             return;
         }
         let interrupt = self
@@ -97,19 +112,13 @@ impl State {
             .shell
             .thread(&mover.thread)
             .is_some_and(|t| t.status.is_running());
-        self.send(Command::Transfer(transfer::Command::Move {
-            thread: mover.thread,
-            to,
+        let command = transfer::Command::Move {
+            thread: mover.thread.clone(),
+            to: mover.selected.clone(),
             interrupt,
-        }));
-    }
-
-    /// Highlights machine `at` and moves the thread there.
-    pub fn move_at(&mut self, at: usize) {
-        if let Some(mover) = &mut self.machines.mover {
-            mover.at = at;
-        }
-        self.move_picked();
+        };
+        self.close_mover();
+        self.send(Command::Transfer(command));
     }
 
     pub fn close_mover(&mut self) {
@@ -117,159 +126,227 @@ impl State {
     }
 
     fn step_mover(&mut self, by: isize) {
-        let Some(thread) = self.machines.mover.as_ref().map(|m| m.thread.clone()) else {
+        let Some(mover) = &self.machines.mover else {
             return;
         };
-        let n = destinations(self, &thread).len() as isize;
+        let choices: Vec<_> = destinations(self, &mover.thread)
+            .into_iter()
+            .filter(|id| online(self, id))
+            .collect();
+        if choices.is_empty() {
+            return;
+        }
+        let n = choices.len() as isize;
+        let next = choices
+            .iter()
+            .position(|m| m == &mover.selected)
+            .map_or(if by > 0 { 0 } else { n - 1 }, |i| {
+                (i as isize + by).rem_euclid(n)
+            });
         if let Some(mover) = &mut self.machines.mover {
-            mover.at = (mover.at as isize + by).rem_euclid(n.max(1)) as usize;
+            mover.selected = choices[next as usize].clone();
         }
     }
 
-    /// Stops showing the line of move `id`.
     pub fn dismiss_move(&mut self, id: String) {
         self.machines.dismissed.insert(id);
     }
 
-    /// Tries a failed move again, to the same machine.
+    /// A new turn might have started after the failed move. Confirm before stopping it.
     pub fn retry_move(&mut self, thread: ThreadId, to: MachineId) {
-        let interrupt = self
+        if !can_move(self, &thread, &to) {
+            return;
+        }
+        if self
             .store
             .shell
             .thread(&thread)
-            .is_some_and(|t| t.status.is_running());
-        self.send(Command::Transfer(transfer::Command::Move {
-            thread,
-            to,
-            interrupt,
-        }));
+            .is_some_and(|t| t.status.is_running())
+        {
+            self.machines.mover = Some(Mover { thread, selected: to });
+        } else {
+            self.send(Command::Transfer(transfer::Command::Move {
+                thread,
+                to,
+                interrupt: false,
+            }));
+        }
     }
 }
 
-fn choice(s: &State, th: &Theme, at: usize, machine: &MachineId, on: bool) -> El {
-    let m = super::machine(s, machine);
-    let offline = is_offline(s, machine);
-    let runs = m.and_then(|m| m.machine.load).map_or(0, |l| l.running_runs);
-    let detail = match (offline, runs) {
-        (true, _) => th.tr("Offline").to_owned(),
-        (false, 0) => th.tr("Idle").to_owned(),
-        (false, 1) => th.tr("1 run going").to_owned(),
-        (false, n) => localized!(th, "{n} runs going", "{n} ejecuciones activas"),
+fn choice(s: &State, th: &Theme, id: &MachineId, on: bool) -> El {
+    let p = brand::palette(th);
+    let enabled = online(s, id);
+    let on = enabled && on;
+    let detail = if enabled {
+        let link = s
+            .store
+            .flows
+            .as_ref()
+            .and_then(|flows| flows.link(&Peer::Machine(id.clone())));
+        let route = link
+            .and_then(|l| l.route)
+            .or_else(|| super::machine(s, id).and_then(|m| m.machine.route));
+        let chip = crate::connection::route_chip(th, route, link.and_then(|l| l.rtt_ms));
+        localized!(th, "Project available · {chip}", "Proyecto disponible · {chip}")
+    } else {
+        th.tr("Offline. Moves need both machines online.").to_owned()
     };
-    let name = name_of(s, machine);
+    let name = name_of(s, id);
     let mut r = row()
-        .key(format!("move-to-{machine}"))
+        .key(format!("move-to-{id}"))
         .role("radio")
-        .label(name.clone())
+        .label(format!("{name} · {detail}"))
         .checked(on)
-        .focusable(!offline)
+        .focusable(enabled)
         .hit()
         .w_full()
-        .min_h(size::ROW_TWO)
-        .px(space::X3)
-        .gap(space::X3)
+        .px(15.)
+        .py(14.)
+        .gap(12.)
         .center_y()
-        .radius(radius::CONTROL);
+        .radius(brand::RADIUS_FIELD)
+        .border(1., if on { p.muted_foreground } else { p.border });
     if on {
-        r = r.fill(th.select).current(Current::True);
-    } else if !offline {
+        r = r.fill(p.card).current(Current::True);
+    } else if enabled {
         r = motion::hover(r, th.hover);
     }
-    if offline {
-        r = r.disabled(true);
+    if enabled {
+        let id = id.clone();
+        r = r.on_press(move |s: &mut State| {
+            if let Some(mover) = &mut s.machines.mover {
+                mover.selected = id.clone();
+            }
+        });
     } else {
-        r = r.on_press(move |s: &mut State| s.move_at(at));
+        r = r.disabled(true).opacity(0.74);
     }
-    r.child(el().size(size::MARK, size::MARK).child(parts::mark(
-        th,
-        if offline { Status::Offline } else { Status::Online },
-    )))
+    let mark = el().size(16., 16.).center();
+    r.child(if enabled {
+        mark.key(format!("move-radio-{id}"))
+            .radius(radius::pill(16.))
+            .border(1., p.muted_foreground)
+            .children(on.then(|| el().size(8., 8.).radius(radius::pill(8.)).fill(p.foreground)))
+    } else {
+        mark.child(parts::lamp(th, parts::Lamp::Offline, 7.))
+    })
     .child(
         col()
-            .grow(1.0)
+            .grow(1.)
             .shrink()
-            .min_w(0.0)
-            .child(text::clipped(th, name, text::UI_STRONG).color(if offline { th.ink3 } else { th.ink }))
-            .child(text::clipped(th, detail, text::UI).color(th.ink3)),
+            .min_w(0.)
+            .gap(3.)
+            .child(text::clipped(th, name, text::TURN_TITLE).color(if enabled {
+                p.foreground
+            } else {
+                p.muted_foreground
+            }))
+            .child(text::para(th, detail, brand::geist(13., 400., 20.)).color(p.muted_foreground)),
     )
-    .children(on.then(|| icon::small(&icon::CHECK, th.ink)))
 }
 
-/// The question, for the Machines sheet.
 pub fn view(s: &State, th: &Theme) -> Option<El> {
     let mover = s.machines.mover.as_ref()?;
     let thread = s.store.shell.thread(&mover.thread)?;
-    let here = thread.machine.as_ref().map(|m| name_of(s, m));
-    let working = thread.status.is_running();
+    let p = brand::palette(th);
     let choices = destinations(s, &mover.thread);
-    let what = match &here {
-        Some(here) => localized!(
-            th,
-            "“{}” leaves {here} with its conversation, its branch and its uncommitted changes. It takes no new work until it lands.",
-            "«{}» saldrá de {here} con la conversación, la rama y los cambios sin confirmar. No aceptará trabajo durante el traslado.",
-            thread.title
-        ),
-        None => localized!(
-            th,
-            "“{}” goes with its conversation, its branch and its uncommitted changes. It takes no new work until it lands.",
-            "«{}» se moverá con la conversación, la rama y los cambios sin confirmar. No aceptará trabajo durante el traslado.",
-            thread.title
-        ),
+    let working = thread.status.is_running();
+    let ready = can_move(s, &mover.thread, &mover.selected);
+    let target = name_of(s, &mover.selected);
+    let label = if working {
+        th.tr("Stop and move").to_owned()
+    } else if ready && target.chars().count() <= 22 {
+        localized!(th, "Move to {target}", "Mover a {target}")
+    } else {
+        th.tr("Move").to_owned()
     };
-    let mut body = col()
-        .key("move-dialog")
-        .role("dialog")
-        .label(th.tr("Move to which machine?"))
-        .w(size::DIALOG)
-        .gap(space::X3)
-        .child(text::para(th, th.tr("Move to which machine?"), text::TITLE).color(th.ink))
-        .child(text::para(th, what, text::READ).color(th.ink2));
-    if working {
-        body = body.child(
-            text::para(
-                th,
-                th.tr("It's working now. Moving stops its turn first."),
-                text::UI,
-            )
-            .color(th.ink3),
-        );
+    let mut go = parts::Button::new(label)
+        .keys(Keys::Return)
+        .tone(Tone::Primary)
+        .large();
+    if !ready {
+        go = go.look(Look::Disabled);
     }
+    let title = th.tr("Move to which machine?");
+    let note = thread.machine.as_ref().map(|id| {
+        let here = name_of(s, id);
+        if !online(s, id) {
+            localized!(
+                th,
+                "You can move this thread when {here} is back online.",
+                "Podrás mover este hilo cuando {here} vuelva a conectarse."
+            )
+        } else if choices.is_empty() {
+            th.tr("No other machine has a checkout of this project.")
+                .to_owned()
+        } else {
+            localized!(
+                th,
+                "The thread currently runs on {here}.",
+                "El hilo se ejecuta en {here}."
+            )
+        }
+    });
     Some(
-        body.child(
-            col()
-                .key("move-choices")
-                .role("radiogroup")
-                .label(th.tr("Machine"))
-                .w_full()
-                .gap(space::X1)
-                .children(
-                    choices
-                        .iter()
-                        .enumerate()
-                        .map(|(i, machine)| choice(s, th, i, machine, i == mover.at)),
-                ),
-        )
-        .child(
-            parts::sheet_actions(th)
-                .child(
-                    theme::button_keys(th, "move-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
-                        .on_press(State::close_mover),
-                )
-                .child(
-                    theme::button_keys(
-                        th,
-                        "move-go",
-                        if working {
-                            th.tr("Stop and move")
-                        } else {
-                            th.tr("Move")
-                        },
-                        Tone::Primary,
-                        Keys::Return,
+        col()
+            .key("move-dialog")
+            .role("dialog")
+            .label(title)
+            .w(502.)
+            .padding(4.)
+            .gap(21.)
+            .child(
+                row()
+                    .center_y()
+                    .w_full()
+                    .gap(12.)
+                    .child(
+                        text::para(th, title, text::IMAGE_TITLE)
+                            .color(p.foreground)
+                            .grow(1.)
+                            .shrink(),
                     )
-                    .on_press(State::move_picked),
-                ),
-        ),
+                    .child(
+                        parts::icon_button(th, &icon::X, th.tr("Close"))
+                            .key("move-close")
+                            .on_press(State::close_mover),
+                    ),
+            )
+            .child(
+                col()
+                    .key("move-choices")
+                    .role("radiogroup")
+                    .label(th.tr("Machine"))
+                    .w_full()
+                    .max_h(320.)
+                    .scroll(rune::ScrollSpec { stick_bottom: false })
+                    .gap(5.)
+                    .children(choices.iter().map(|id| choice(s, th, id, *id == mover.selected))),
+            )
+            .children(note.map(|line| text::para(th, line, text::ACTIVITY).color(p.muted_foreground)))
+            .children(working.then(|| {
+                text::para(
+                    th,
+                    th.tr("It's working now. Moving stops its turn first."),
+                    text::UI,
+                )
+                .color(p.muted_foreground)
+            }))
+            .child(
+                parts::sheet_actions(th)
+                    .pt(18.)
+                    .gap(9.)
+                    .child(
+                        parts::Button::new(th.tr("Cancel"))
+                            .tone(Tone::Quiet)
+                            .large()
+                            .build(th)
+                            .key("move-cancel")
+                            .on_press(State::close_mover),
+                    )
+                    .child(go.build(th).key("move-go").on_press(State::move_picked)),
+            ),
     )
 }
 
@@ -288,8 +365,77 @@ pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
     true
 }
 
-/// The line at the end of the open thread's transcript while it moves, and once it moved or
-/// couldn't, until dismissed.
+/// A settled transfer and an offline host share the same space above the composer.
+pub(super) fn notice(th: &Theme, key: &str, lamp: parts::Lamp, title: String, detail: String) -> El {
+    let p = brand::palette(th);
+    row()
+        .key(key)
+        .role("status")
+        .label(title.clone())
+        .w_full()
+        .max_w(size::MEASURE)
+        .center_y()
+        .gap(14.)
+        .py(18.)
+        .border_sides([1., 0., 1., 0.], p.border)
+        .child(parts::lamp(th, lamp, 7.))
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .min_w(0.)
+                .gap(3.)
+                .child(text::para(th, title, brand::geist(15., 510., 23.)).color(p.foreground))
+                .children(
+                    (!detail.is_empty())
+                        .then(|| text::para(th, detail, text::ACTIVITY).color(p.muted_foreground)),
+                ),
+        )
+}
+
+fn progress(s: &State, th: &Theme, m: &Move, to: &str) -> El {
+    let p = brand::palette(th);
+    let title = localized!(th, "Moving the session to {to}…", "Moviendo la sesión a {to}…");
+    let step = m.step.number();
+    let total = Step::ALL.len();
+    let what = doing(m, s);
+    let detail = localized!(th, "{what} · {step} of {total}", "{what} · {step} de {total}");
+    // Each segment stays put between fleet updates, even during a long copy.
+    const SEGMENTS: usize = 40;
+    let done = SEGMENTS * (step - 1) / total;
+    col()
+        .key("move-line")
+        .role("status")
+        .label(title.clone())
+        .help(detail.clone())
+        .w_full()
+        .gap(14.)
+        .child(
+            row()
+                .center_y()
+                .gap(8.)
+                .child(parts::lamp(th, parts::Lamp::Live, 7.))
+                .child(
+                    text::para(th, title, brand::geist(13., 400., 20.))
+                        .color(p.muted_foreground)
+                        .shrink(),
+                ),
+        )
+        .child(
+            row()
+                .key("move-progress")
+                .role("progressbar")
+                .label(detail)
+                .gap(3.)
+                .w_full()
+                .children((0..SEGMENTS).map(|i| {
+                    let ink = if i < done { p.live } else { p.input };
+                    el().h(12.).grow(1.).fill(ink)
+                })),
+        )
+}
+
+/// One line follows a move from the first freeze through cleanup or rollback.
 pub fn line(s: &State, th: &Theme) -> Option<El> {
     let id = s.selected.as_ref()?;
     let m = of(s, id)?;
@@ -297,16 +443,21 @@ pub fn line(s: &State, th: &Theme) -> Option<El> {
         return None;
     }
     let (from, to) = (name_of(s, &m.from), name_of(s, &m.to));
-    let total = Step::ALL.len();
-    let content = match m.step {
+    let dismiss = || {
+        let id = m.id.clone();
+        parts::icon_button(th, &icon::X, th.tr("Dismiss"))
+            .key("move-dismiss")
+            .on_press(move |s: &mut State| s.dismiss_move(id.clone()))
+    };
+    let (form, content) = match m.step {
         Step::Done => {
             let carried = match m.carried {
-                Some(Carried::Session) => th.tr("Its agent's session came along whole.").to_owned(),
+                Some(Carried::Session) => th.tr("The full agent session came with you.").to_owned(),
                 Some(Carried::Brief) => match &m.note {
                     Some(note) => localized!(
                         th,
-                        "Its agent here starts from a brief of this conversation: {note}.",
-                        "El agente empezará con un resumen de esta conversación: {note}."
+                        "The agent starts from a summary of this thread. {note}",
+                        "El agente empezará con un resumen de este hilo. {note}"
                     ),
                     None => th
                         .tr("Its agent here starts from a brief of this conversation.")
@@ -314,134 +465,46 @@ pub fn line(s: &State, th: &Theme) -> Option<El> {
                 },
                 None => String::new(),
             };
-            let dismiss = m.id.clone();
-            row()
-                .key("move-line")
-                .role("status")
-                .label(localized!(
+            (
+                "moved",
+                notice(
                     th,
-                    "Moved here from {from}",
-                    "Se trasladó aquí desde {from}"
-                ))
-                .w_full()
-                .padding(space::X3)
-                .gap(space::X3)
-                .center_y()
-                .child(parts::mark(th, Status::Done))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .child(
-                            text::para(
-                                th,
-                                localized!(th, "Moved here from {from}.", "Se trasladó aquí desde {from}."),
-                                text::UI_STRONG,
-                            )
-                            .color(th.ink),
-                        )
-                        .children(
-                            (!carried.is_empty()).then(|| text::para(th, carried, text::UI).color(th.ink2)),
-                        ),
+                    "move-line",
+                    parts::Lamp::Live,
+                    localized!(th, "Moved to {to}", "Trasladado a {to}"),
+                    carried,
                 )
-                .child(
-                    theme::button(th, "move-dismiss", th.tr("Dismiss"), Tone::Quiet)
-                        .on_press(move |s: &mut State| s.dismiss_move(dismiss.clone())),
-                )
+                .child(dismiss()),
+            )
         }
         Step::Failed => {
-            let error = m.error.clone().unwrap_or_default();
-            let (dismiss, thread, again) = (m.id.clone(), m.thread.clone(), m.to.clone());
-            row()
-                .key("move-line")
-                .role("status")
-                .label(localized!(th, "Couldn't move to {to}", "No se pudo mover a {to}"))
-                .w_full()
-                .padding(space::X3)
-                .gap(space::X3)
-                .center_y()
-                .child(parts::mark(th, Status::Failed))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .child(
-                            text::para(
-                                th,
-                                localized!(th, "Couldn't move to {to}.", "No se pudo mover a {to}."),
-                                text::UI_STRONG,
-                            )
-                            .color(th.ink),
-                        )
-                        .child(
-                            text::para(
-                                th,
-                                localized!(
-                                    th,
-                                    "{error} It stays on {from}, and works as before.",
-                                    "{error} Sigue en {from} y funciona como antes."
-                                ),
-                                text::UI,
-                            )
-                            .color(th.ink2),
-                        ),
-                )
-                .child(
-                    theme::button(th, "move-dismiss", th.tr("Dismiss"), Tone::Quiet)
-                        .on_press(move |s: &mut State| s.dismiss_move(dismiss.clone())),
-                )
-                .child(
-                    theme::button(th, "move-retry", th.tr("Try again"), Tone::Secondary)
-                        .on_press(move |s: &mut State| s.retry_move(thread.clone(), again.clone())),
-                )
-        }
-        step => {
-            let number = step.number();
-            let value = (number - 1) as f32 / total as f32;
-            col()
-                .key("move-line")
-                .role("status")
-                .label(localized!(th, "Moving to {to}", "Moviendo a {to}"))
-                .w_full()
-                .padding(space::X3)
-                .gap(space::X2)
-                .child(
-                    row()
-                        .w_full()
-                        .gap(space::X3)
-                        .center_y()
-                        .child(parts::mark(th, Status::Running))
-                        .child(
-                            text::line(
-                                th,
-                                localized!(th, "Moving to {to}", "Moviendo a {to}"),
-                                text::UI_STRONG,
-                            )
-                            .color(th.ink),
-                        ),
-                )
-                .child(parts::progress_block(
+            let (thread, again) = (m.thread.clone(), m.to.clone());
+            let enabled = can_move(s, &thread, &again);
+            let retry = parts::Button::new(th.tr("Retry move"))
+                .look(if enabled { Look::Rest } else { Look::Disabled })
+                .build(th)
+                .key("move-retry")
+                .on_press(move |s: &mut State| s.retry_move(thread.clone(), again.clone()));
+            let error = m
+                .error
+                .clone()
+                .unwrap_or_else(|| localized!(th, "Couldn't move to {to}.", "No se pudo mover a {to}."));
+            (
+                "failed",
+                notice(
                     th,
-                    dither::id::PROGRESS,
-                    value,
-                    !th.reduced_motion,
-                    s.appearance.pacer.tick(),
-                    &doing(m, s),
-                    &localized!(th, "{number} of {total}", "{number} de {total}"),
-                ))
+                    "move-line",
+                    parts::Lamp::Signal,
+                    localized!(th, "This thread stayed on {from}", "Este hilo sigue en {from}"),
+                    error,
+                )
+                .child(retry)
+                .child(dismiss()),
+            )
         }
+        _ => ("moving", progress(s, th, m, &to)),
     };
-    // Motion (A1): the card rises in when a move starts. Moving, moved and couldn't are its forms:
-    // each its own screen (the new one rises in, the old one goes at once), so "Moving to studio"
-    // never cross-fades into "Moved here from this-mac". The progress steps inside as the
-    // commander reports them.
-    let form = match m.step {
-        Step::Done => "moved",
-        Step::Failed => "failed",
-        _ => "moving",
-    };
+    // Replace the previous status immediately so two sentences never overlap.
     Some(
         motion::enter(col())
             .key(format!("move-card-{form}"))
@@ -449,7 +512,7 @@ pub fn line(s: &State, th: &Theme) -> Option<El> {
             .max_w(size::MEASURE)
             .transition_motion(motion::ENTER, rune::Anim::INSTANT)
             .motion_intent(rune::MotionIntent::CUT)
-            .child(glass::card(th, content).w_full()),
+            .child(content),
     )
 }
 

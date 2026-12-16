@@ -388,7 +388,9 @@ pub fn rate_words(bytes: u64) -> String {
 
 /// Whether the Map is on screen now.
 pub fn shown(s: &State) -> bool {
-    s.machines.open && crate::fleet::view::shown_tab(s) == crate::fleet::Tab::Map
+    s.machines.open
+        && !crate::machines::view::first_worker(s)
+        && crate::fleet::view::shown_tab(s) == crate::fleet::Tab::Map
 }
 
 /// A link's bytes a second over the kinds not filtered out.
@@ -408,14 +410,16 @@ fn node_of(peer: &Peer) -> Node {
     }
 }
 
-/// Follows `fleet.flows` for the map and the list. Only the map samples bursts and runs the
+/// Follows `fleet.flows` for the map, list and move sheet. Only the map samples bursts and runs the
 /// clock while dots flow, a pulse travels or the camera glides.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let shown = tx.window_visible() && shown(s);
     let watching = shown
         || (tx.window_visible()
-            && s.machines.open
-            && crate::fleet::view::shown_tab(s) == crate::fleet::Tab::Machines);
+            && (s.machines.mover.is_some()
+                || (s.machines.open
+                    && !crate::machines::view::first_worker(s)
+                    && crate::fleet::view::shown_tab(s) == crate::fleet::Tab::Machines)));
     if watching != s.fleet.map.watching {
         s.fleet.map.watching = watching;
         if let Some(outbox) = &s.outbox {

@@ -261,6 +261,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "The agent leases a simulator or emulator with ftll_device when it needs one." => {
             "El agente pide un simulador o emulador con ftll_device cuando lo necesita."
         }
+        "Queue your message for up to 24 hours." => "Puedes dejar tu mensaje en cola hasta 24 horas.",
         "Queue message" => "Poner mensaje en cola",
         "This folder is no longer available." => "Esta carpeta ya no está disponible.",
         "Move this thread to a project with a working checkout." => {
@@ -1490,6 +1491,9 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Off: this construct keeps the SSH session open and opens it again when it drops." => {
             "Si se desactiva, el constructo mantiene la sesión SSH y la vuelve a abrir si se interrumpe."
         }
+        "Offline. Moves need both machines online." => {
+            "Sin conexión. Ambos equipos deben estar conectados para mover un hilo."
+        }
         "Offline" => "Sin conexión",
         "Older version" => "Versión anterior",
         "Oldest" => "Más antiguos",
@@ -1815,6 +1819,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Resume the swarm" => "Reanudar el enjambre",
         "Resume when it resets" => "Reanudar al restablecerse",
         "Resume" => "Reanudar",
+        "Retry move" => "Reintentar traslado",
         "Retry" => "Reintentar",
         "Return to search" => "Volver a la búsqueda",
         "Revert this run" => "Revertir esta ejecución",
@@ -2183,6 +2188,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "The files are already as they were before this turn." => {
             "Los archivos ya están como antes de este turno."
         }
+        "The full agent session came with you." => "Se trasladó la sesión completa del agente.",
         "The first is taken tonight, or now." => {
             "La primera copia se hará esta noche o puedes hacerla ahora."
         }
@@ -2469,6 +2475,9 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         }
         "Waiting for a machine to join" => "Esperando a que se conecte un equipo",
         "Waiting for the agent to finish its own work." => "El agente aún está trabajando.",
+        "Loading machines" => "Cargando equipos",
+        "Add your first machine" => "Añade tu primer equipo",
+        "No machines yet" => "Todavía no hay equipos",
         "Loading machines…" => "Cargando equipos…",
         "Waiting for the construct" => "Esperando al constructo",
         "Waiting for the project's machine." => "Esperando al equipo del proyecto.",

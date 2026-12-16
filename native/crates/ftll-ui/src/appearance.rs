@@ -148,7 +148,7 @@ impl State {
         if self.memory_hides_chat() {
             return crate::hub::dreams::live(self);
         }
-        (self.transcript_live() || crate::machines::transfer::live(self))
+        self.transcript_live()
             && !self.board_hides_chat()
             && !self.artifacts_hide_chat()
             // Hub finish (H11): and so does its Threads tab.

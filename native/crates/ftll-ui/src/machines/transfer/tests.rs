@@ -112,6 +112,12 @@ fn the_menu_and_the_palette_ask_where_and_return_moves_it() {
     assert!(rt.find("move-dialog").is_some());
     assert!(rt.find("move-to-this-mac").is_none(), "not where it is");
     assert!(rt.find("move-to-studio").is_some());
+    assert_eq!(label(&rt, "move-go").as_deref(), Some("Move to studio"));
+    assert!(rt.find("move-radio-pi").is_none());
+    assert_eq!(
+        label(&rt, "move-to-pi").as_deref(),
+        Some("pi · Offline. Moves need both machines online.")
+    );
     // The pi is offline: picking it moves nothing, and the dialog stays.
     press(&mut rt, "move-to-pi");
     assert!(recorder.0.lock().unwrap().is_empty());
@@ -141,14 +147,23 @@ fn the_transcript_follows_the_move_and_a_failed_one_can_go_again() {
     let (mut rt, recorder) = runtime(scenes::base);
     assert!(rt.find("move-line").is_none());
     showing(&mut rt, Step::Carrying, |_| {});
-    assert_eq!(label(&rt, "move-line").as_deref(), Some("Moving to studio"));
-    assert!(rt.state.live(), "its progress steps with the pacer");
-
-    showing(&mut rt, Step::Done, |m| m.carried = Some(Carried::Session));
     assert_eq!(
         label(&rt, "move-line").as_deref(),
-        Some("Moved here from this-mac")
+        Some("Moving the session to studio…")
     );
+    assert_eq!(
+        label(&rt, "move-progress").as_deref(),
+        Some("Copying to studio · 3 of 6")
+    );
+    assert!(!rt.state.live(), "the strip rests between fleet reports");
+    showing(&mut rt, Step::Importing, |_| {});
+    assert_eq!(
+        label(&rt, "move-progress").as_deref(),
+        Some("Unpacking on studio · 4 of 6")
+    );
+
+    showing(&mut rt, Step::Done, |m| m.carried = Some(Carried::Session));
+    assert_eq!(label(&rt, "move-line").as_deref(), Some("Moved to studio"));
     assert!(!rt.state.live());
     press(&mut rt, "move-dismiss");
     assert!(rt.find("move-line").is_none(), "dismissed");
@@ -159,8 +174,70 @@ fn the_transcript_follows_the_move_and_a_failed_one_can_go_again() {
     });
     assert_eq!(
         label(&rt, "move-line").as_deref(),
-        Some("Couldn't move to studio")
+        Some("This thread stayed on this-mac")
     );
     press(&mut rt, "move-retry");
     assert_eq!(recorder.0.lock().unwrap().as_slice(), [moved_to("studio", false)]);
+}
+
+#[test]
+fn selecting_a_destination_survives_checkout_reordering_but_not_removal() {
+    let (mut rt, recorder) = runtime(scenes::dialog);
+    rt.update(|s: &mut State, _| {
+        let mut f = fleet();
+        f.machines[2].machine.status = ftll_protocol::machine::MachineStatus::Online;
+        with_fleet(s, f);
+    });
+    rt.frame(1. / 60.);
+    press(&mut rt, "move-to-pi");
+    assert!(recorder.0.lock().unwrap().is_empty());
+    assert_eq!(label(&rt, "move-go").as_deref(), Some("Move to pi"));
+    rt.update(|s: &mut State, _| {
+        let project = s
+            .store
+            .shell
+            .projects
+            .iter_mut()
+            .find(|p| p.id.as_str() == "p-ftll")
+            .unwrap();
+        project.checkouts.swap(1, 2);
+    });
+    rt.frame(1. / 60.);
+    press(&mut rt, "move-go");
+    assert_eq!(recorder.0.lock().unwrap().as_slice(), [moved_to("pi", false)]);
+
+    rt.update(|s: &mut State, _| {
+        s.ask_move("t-sqlite".into());
+        let project = s
+            .store
+            .shell
+            .projects
+            .iter_mut()
+            .find(|p| p.id.as_str() == "p-ftll")
+            .unwrap();
+        project.checkouts.retain(|c| c.machine.as_str() != "pi");
+    });
+    rt.frame(1. / 60.);
+    key(&mut rt, Key::Enter);
+    assert!(rt.find("move-dialog").is_some());
+    assert_eq!(
+        recorder.0.lock().unwrap().len(),
+        1,
+        "a vanished choice never selects a different machine"
+    );
+    press(&mut rt, "move-to-studio");
+    rt.update(|s: &mut State, _| {
+        let mut f = fleet();
+        f.machines[0].machine.status = ftll_protocol::machine::MachineStatus::Offline;
+        with_fleet(s, f);
+    });
+    rt.frame(1. / 60.);
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        recorder.0.lock().unwrap().len(),
+        1,
+        "the source must export first"
+    );
+    press(&mut rt, "move-close");
+    assert!(rt.find("move-dialog").is_none());
 }

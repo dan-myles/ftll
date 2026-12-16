@@ -102,6 +102,10 @@ fn showing(s: &mut State, step: Step, change: impl FnOnce(&mut Move)) {
 /// "Move to which machine?" over the open thread.
 pub fn dialog(s: &mut State) {
     base(s);
+    s.apply(Update::Stream {
+        topic: Topic::Flows,
+        item: StreamItem::Flows(Box::new(crate::fleet::map::scenes::flows())),
+    });
     s.ask_move("t-sqlite".into());
 }
 

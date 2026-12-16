@@ -238,20 +238,19 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
 #[test]
 fn pairing_shows_the_commanders_link_and_drops_a_stale_answer() {
     let (mut rt, recorder) = runtime(crate::scenes::states::machines_loading);
+    assert_eq!(text(&rt, "machines-fact").as_deref(), Some("Loading machines"));
     assert!(rt.find("pair-machine").is_none());
     rt.update(|s, _| crate::scenes::states::empty_fleet(s));
     rt.frame(0.);
     rt.settle_all();
     assert_eq!(
         text(&rt, "machines-fact").as_deref(),
-        Some("This Mac runs your construct")
+        Some("Add your first machine")
     );
-    assert!(
-        text(&rt, "machines-line").is_some_and(|line| line.contains("It runs no threads itself.")),
-        "{:?}",
-        text(&rt, "machines-line")
-    );
+    assert!(text(&rt, "machines-line").is_some_and(|line| line.contains("studio")));
+    assert!(rt.find("pair-machine").is_some());
     assert!(rt.find("machine-tiles").is_none());
+    assert!(rt.find("map-construct").is_none());
     rt.update(|s, _| crate::scenes::states::home_machine(s));
     rt.frame(0.);
     rt.settle_all();
@@ -580,9 +579,16 @@ fn a_thread_whose_machine_is_offline_waits_for_it_and_move_waits_for_transfer() 
         Some("Runs on pi, offline")
     );
     assert!(rt.find("move-thread").is_some(), "Move is shown");
-    rt.click("move-thread");
-    rt.frame(1.0 / 60.0);
+    press(&mut rt, "move-thread");
+    assert!(rt.find("move-to-this-mac").is_some());
+    key(&mut rt, Key::Enter);
+    assert!(
+        rt.find("move-dialog").is_some(),
+        "the offline source cannot export yet"
+    );
     assert!(recorder.sent.lock().unwrap().is_empty() && recorder.resent.lock().unwrap().is_empty());
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.composer.draft.text, "Ship it once you're back");
 
     // Sending (the composer's own path) goes to wait, never fails first.
     rt.update(|s: &mut State, _| s.send_message());
