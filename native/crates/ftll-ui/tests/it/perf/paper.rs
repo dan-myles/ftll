@@ -227,6 +227,32 @@ fn onboarding_pairing_pages_only_tick_while_waiting() {
     }
 }
 
+/// Waiting for a browser or showing a saved subscription needs no live clock.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::onboarding_accounts -- --nocapture --test-threads=1"
+)]
+fn onboarding_accounts_and_ready_pages_paint_and_rest() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("ob-accounts", "account-provider-openai"),
+        ("ob-accounts-key", "account-key"),
+        ("ob-accounts-browser", "sign-in-code"),
+        ("ob-accounts-chatgpt", "sign-in-open"),
+        ("ob-accounts-first-model", "ob-add-account"),
+        ("ob-accounts-choose", "ob-manage-work"),
+        ("ob-accounts-more", "account-provider-openai"),
+        ("ob-done-free", "done-facts"),
+        ("ob-done-one", "done-facts"),
+        ("ob-done-both", "done-facts"),
+        ("ob-done", "step-Done"),
+        ("ob-done-login", "done-login"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Activity {
     Still,
