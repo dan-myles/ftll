@@ -116,7 +116,7 @@ pub fn question(th: &Theme, answer: Answer) -> El {
 }
 
 /// A machine's last hour, oldest first: steady, busy and light.
-pub const LOAD_STAPLER: [f32; 24] = [
+pub const LOAD_IRIS: [f32; 24] = [
     0.22, 0.3, 0.26, 0.41, 0.38, 0.33, 0.35, 0.52, 0.47, 0.4, 0.31, 0.29, 0.36, 0.44, 0.39, 0.42, 0.38, 0.35,
     0.33, 0.37, 0.41, 0.36, 0.4, 0.38,
 ];
@@ -152,7 +152,7 @@ pub fn machine(th: &Theme, id: u32, state: MachineState, name: &str, kind: &str)
     let (load, figures): (&[f32], [&str; 3]) = match (state, name) {
         (MachineState::Busy, _) | (_, "forge") => (&LOAD_FORGE, ["CPU 91%", "MEM 44G", "7 threads"]),
         (_, "relay-1") => (&LOAD_RELAY, ["CPU 12%", "MEM 3G", "3 threads"]),
-        _ => (&LOAD_STAPLER, ["CPU 38%", "MEM 21G", "4 threads"]),
+        _ => (&LOAD_IRIS, ["CPU 38%", "MEM 21G", "4 threads"]),
     };
     parts::machine_tile(
         th,

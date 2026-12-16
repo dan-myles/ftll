@@ -615,9 +615,6 @@ pub(crate) fn backups_status(running: bool, error: Option<&str>) -> ftll_protoco
 /// Backups: the last one, the schedule, where they live and the list.
 pub fn backups(s: &mut State) {
     on(s, Page::Backups);
-    if let Some(fleet) = &mut s.store.fleet {
-        fleet.commander = "stapler".into();
-    }
     if let Some(values) = &mut s.settings.commander {
         values.put("backups.keep", Level::Global, Some(14.into()));
     }

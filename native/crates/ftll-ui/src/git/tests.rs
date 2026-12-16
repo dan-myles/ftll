@@ -992,7 +992,7 @@ fn opening_another_worktree_keeps_the_original_thread_and_defaults() {
             .iter_mut()
             .find(|t| t.id.as_str() == "t-stream")
             .unwrap()
-            .machine = Some("stapler".into());
+            .machine = Some("Iris".into());
         s.open_repositories();
         s.git
             .overview
@@ -1012,7 +1012,7 @@ fn opening_another_worktree_keeps_the_original_thread_and_defaults() {
     assert!(requests.iter().any(
         |(_, c)| matches!(c,Command::Placement(ftll_protocol::placement::Command::ThreadCreate {
         workspace:WorkspaceChoice::Worktree {path},on:ftll_protocol::placement::Place::Machine {machine},..
-    }) if path.ends_with("/relay") && machine.as_str()=="stapler")
+    }) if path.ends_with("/relay") && machine.as_str()=="Iris")
     ));
     assert!(
         !requests

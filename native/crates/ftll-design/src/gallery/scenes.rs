@@ -92,7 +92,7 @@ fn type_sample(th: &Theme) -> El {
                     .child(
                         col()
                             .child(line(th, "Construct", brand::TITLE).color(p.foreground))
-                            .child(line(th, "this-mac", brand::CODE).color(p.muted_foreground)),
+                            .child(line(th, "Iris", brand::CODE).color(p.muted_foreground)),
                     ),
             )
             .child(line(th, "This Mac runs your threads.", brand::BODY).color(p.foreground))
@@ -226,7 +226,7 @@ fn kit_scene(th: &Theme, s: &G, which: &str, frame: &mut Frame) -> El {
             .trigger(Button::new("forge").build(th))
             .title("forge")
             .description("Linux, 32 cores. 7 threads, 1 waiting on you.")
-            .child(para(th, "Runs FTLL 0.1.0 over SSH from stapler.", text::UI).color(th.ink2))
+            .child(para(th, "Runs FTLL 0.1.0 over SSH from Iris.", text::UI).color(th.ink2))
             .open(true)
             .on_close(noop)
             .build(&k, layer),
@@ -305,7 +305,7 @@ fn kit_scene(th: &Theme, s: &G, which: &str, frame: &mut Frame) -> El {
                     "Construct",
                     TextInput::new(&TextEdit::new(""))
                         .label("Construct")
-                        .placeholder("Set by stapler")
+                        .placeholder("Set by Iris")
                         .disabled(true)
                         .build(&k),
                 ))
@@ -443,7 +443,7 @@ fn dither_mode(th: &Theme, s: &G, which: &str) -> El {
                 row()
                     .w_full()
                     .gap(space::X3)
-                    .child(col().grow(1.0).shrink().w(0.0).child(fixtures::machine(th, id::METER, MachineState::Online, "stapler", "construct")))
+                    .child(col().grow(1.0).shrink().w(0.0).child(fixtures::machine(th, id::METER, MachineState::Online, "Iris", "construct")))
                     .child(col().grow(1.0).shrink().w(0.0).child(fixtures::machine(th, id::METER + 1, MachineState::Busy, "forge", "linux, 32 cores"))),
             )
             .child(
@@ -497,7 +497,7 @@ fn texture(th: &Theme) -> El {
                 th,
                 id::METER,
                 MachineState::Online,
-                "stapler",
+                "Iris",
                 "construct",
             )),
     )
@@ -886,7 +886,7 @@ fn menu_layer(th: &Theme, nested: bool) -> El {
             th,
             "machine-menu",
             vec![
-                parts::menu_row(th, "stapler", false, false, None),
+                parts::menu_row(th, "Iris", false, false, None),
                 parts::menu_row(th, "relay-1", true, false, None),
                 parts::menu_row(th, "attic (offline)", false, false, None),
             ],

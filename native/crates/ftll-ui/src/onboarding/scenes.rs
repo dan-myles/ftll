@@ -99,7 +99,7 @@ fn busy(id: &str) -> Ask {
     }
 }
 
-const COMMANDER: (Step, &str) = (Step::Commander, "Iris is the commander");
+const COMMANDER: (Step, &str) = (Step::Commander, "Iris runs your construct");
 const AGENT: (Step, &str) = (Step::Agent, "OpenCode 2.4.6 is ready");
 const IMPORT: (Step, &str) = (Step::Import, "Brought 7 items from Iris");
 const TOOLS: (Step, &str) = (Step::Tools, "Executor holds your tools");
@@ -121,7 +121,7 @@ pub fn welcome_commander(s: &mut State) {
     s.onboarding.pick = Some(ftll_client::role::Role::Commander);
 }
 
-/// "Connect to my commander": two commanders on this network.
+/// "Connect to my construct": two Constructs on this network.
 pub fn connect(s: &mut State) {
     welcome(s);
     s.machines.connector = Some(std::sync::Arc::new(crate::machines::scenes::Quiet));
@@ -769,7 +769,7 @@ fn browser_wait(s: &mut State) {
             account: None,
         }),
         step: Phase::Waiting(ftll_protocol::provider::SignIn {
-            machine: "this-mac".into(),
+            machine: MACHINE.into(),
             provider: "openai".into(),
             attempt: "fixture".into(),
             url: "https://example.invalid/sign-in".into(),

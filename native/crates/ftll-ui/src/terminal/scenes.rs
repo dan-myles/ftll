@@ -11,7 +11,7 @@ use crate::git::Tab;
 /// Room for a full prompt before the first PTY resize.
 const SIZE: Size = Size::new(75, 32);
 
-const PROMPT: &str = "\x1b[32mdan@stapler ~/Developer/ftll ftll/diff-view\x1b[0m\r\n$ ";
+const PROMPT: &str = "\x1b[32mdan@iris ~/Developer/ftll ftll/diff-view\x1b[0m\r\n$ ";
 const TESTS: &str = "cargo test -p ftll-ui --test it scroll::\r\n\r\n\
     \x1b[34m   Compiling ftll-ui v0.1.0\x1b[0m\r\n\
     \x20   Finished test profile in 2.18s\r\n\

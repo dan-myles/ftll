@@ -75,7 +75,7 @@ pub fn sidebar(th: &Theme, here: Here, place: BrandPlace, calm: bool) -> El {
     let foot = col()
         .w_full()
         .child(group(th, "Machines", "3 of 4"))
-        .child(machine("stapler", Online, "construct"))
+        .child(machine("Iris", Online, "construct"))
         .child(machine("forge", Online, "7"))
         .child(machine("relay-1", Online, "3"))
         .child(machine("attic", Offline, "offline"))
@@ -288,7 +288,7 @@ pub fn fleet(th: &Theme, s: &G, win: (f32, f32)) -> El {
             .child(fixtures::machine(th, id::METER + i, st, name, kind))
     };
     let mut tiles = vec![
-        tile(0, MachineState::Online, "stapler", "construct"),
+        tile(0, MachineState::Online, "Iris", "construct"),
         tile(1, MachineState::Busy, "forge", "linux, 32 cores"),
         tile(2, MachineState::Online, "relay-1", "linux, vps"),
         tile(3, MachineState::Offline, "attic", "linux"),
@@ -334,7 +334,7 @@ pub fn fleet(th: &Theme, s: &G, win: (f32, f32)) -> El {
         "Fleet",
         if roomy(th, w, false) {
             vec![
-                line(th, "stapler runs your construct", text::UI).color(th.ink3),
+                line(th, "Iris runs your construct", text::UI).color(th.ink3),
                 el().grow(1.0),
                 Button::new("New captain").build(th),
                 Button::new("New thread").tone(Tone::Primary).build(th),
@@ -763,7 +763,7 @@ pub fn captain(th: &Theme, s: &G, win: (f32, f32)) -> El {
                 th,
                 Failed,
                 "Checkpoint rollback",
-                "stapler",
+                "Iris",
                 "Stopped: hidden ref already exists",
             ))
             .child(plan_step(
@@ -782,7 +782,7 @@ pub fn captain(th: &Theme, s: &G, win: (f32, f32)) -> El {
         .child(
             para(
                 th,
-                "Three of eight steps are merged. The delivery fix is ready but needs a migration on the construct database, which is yours to allow. Rollback failed on stapler and I have not retried it.",
+                "Three of eight steps are merged. The delivery fix is ready but needs a migration on the construct database, which is yours to allow. Rollback failed on Iris and I have not retried it.",
                 text::READ,
             )
             .color(th.ink)
@@ -938,7 +938,7 @@ pub fn project(th: &Theme, s: &G, win: (f32, f32)) -> El {
                 ),
                 card(Running, "Right panel: diff tab", "Parity on forge", "#45"),
                 card(Running, "Terminal over the protocol", "Parity on relay-1", "#46"),
-                card(Failed, "Checkpoint rollback", "Parity on stapler", "#47"),
+                card(Failed, "Checkpoint rollback", "Parity on Iris", "#47"),
             ],
             false,
         ))
@@ -1166,7 +1166,7 @@ pub fn settings(th: &Theme, s: &G, win: (f32, f32)) -> El {
                 .child(
                     para(
                         th,
-                        "How FTLL looks on stapler. Other machines keep their own.",
+                        "How FTLL looks on Iris. Other machines keep their own.",
                         text::READ,
                     )
                     .color(th.ink2),
@@ -1245,7 +1245,7 @@ pub fn palette_over(th: &Theme, input: El, window: (f32, f32)) -> El {
                 false,
                 Some(Done),
                 "Construct: Outbox store",
-                "thread on stapler",
+                "thread on Iris",
                 None,
             ),
             list_group(th, "Commands"),

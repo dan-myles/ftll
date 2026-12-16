@@ -43,9 +43,12 @@ fn machine(id: &str, name: &str) -> FleetMachine {
 
 pub(crate) fn fleet(s: &mut State) {
     s.store.fleet = Some(Fleet {
-        commander: "studio".into(),
+        commander: crate::scenes::EXAMPLE_HOST.into(),
         home: Some(MachineId("studio".into())),
-        machines: vec![machine("studio", "studio"), machine("devbox", "devbox")],
+        machines: vec![
+            machine("studio", crate::scenes::EXAMPLE_HOST),
+            machine("devbox", "devbox"),
+        ],
         devices: Vec::new(),
         admin: true,
         ssh: Vec::new(),
@@ -144,6 +147,7 @@ pub fn clone_destination(s: &mut State) {
 
 pub fn clone_progress(s: &mut State) {
     crate::scenes::streaming(s);
+    fleet(s);
     let job = CloneJob {
         id: "clone-1".into(),
         machine: Some(MachineId("studio".into())),

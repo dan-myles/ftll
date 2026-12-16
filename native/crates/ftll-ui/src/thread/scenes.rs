@@ -29,7 +29,7 @@ pub fn sent(s: &mut State) {
         )
         .apply(s, "Port the diff view");
     let view = s.store.threads.get_mut(&THREAD.into()).unwrap();
-    view.thread.machine = Some("stapler".into());
+    view.thread.machine = Some("Iris".into());
     view.thread.backend = "codex".into();
 }
 

@@ -247,7 +247,7 @@ fn pairing_shows_the_commanders_link_and_drops_a_stale_answer() {
         text(&rt, "machines-fact").as_deref(),
         Some("Add your first machine")
     );
-    assert!(text(&rt, "machines-line").is_some_and(|line| line.contains("studio")));
+    assert!(text(&rt, "machines-line").is_some_and(|line| line.contains("Iris")));
     assert!(rt.find("pair-machine").is_some());
     assert!(rt.find("machine-tiles").is_none());
     assert!(rt.find("map-construct").is_none());
@@ -260,8 +260,7 @@ fn pairing_shows_the_commanders_link_and_drops_a_stale_answer() {
     );
     press(&mut rt, "fleet-tabs-Machines");
     assert!(
-        text(&rt, "machines-count")
-            .is_some_and(|count| count.contains("1 machine · this-mac runs your threads")),
+        text(&rt, "machines-count").is_some_and(|count| count.contains("1 machine · Iris runs your threads")),
         "{:?}",
         text(&rt, "machines-count")
     );
@@ -523,7 +522,7 @@ fn a_new_thread_moves_to_the_machine_picked_in_its_composer() {
     });
     assert_eq!(
         label(&rt, "host-chip").as_deref(),
-        Some("Runs on this-mac, placed on Any machine"),
+        Some("Runs on Iris, placed on Any machine"),
         "the construct's pick unless the project pins a machine"
     );
     press(&mut rt, "host-chip");
@@ -881,7 +880,7 @@ fn a_commander_on_the_lan_is_one_press_from_asking() {
     rt.update(|s: &mut State, _| {
         s.nearby_seen(ftll_client::Seen::Found(ftll_client::Nearby::sample(
             3,
-            "mini",
+            "Iris",
             "macos",
             "192.168.1.20:7421".parse().unwrap(),
         )))
@@ -900,7 +899,7 @@ fn a_commander_on_the_lan_is_one_press_from_asking() {
     assert!(rt.state.machines.connect.is_none());
     assert_eq!(
         *lan.0.lock().unwrap(),
-        ["browse true", "ask mini 1", "browse false", "stop"]
+        ["browse true", "ask Iris 1", "browse false", "stop"]
     );
 }
 
@@ -968,9 +967,9 @@ fn a_client_sees_the_commanders_own_machine_as_one_that_runs_threads() {
     assert_eq!(text(&rt, "app-status-dev_tablet").as_deref(), Some("Linked now"));
     let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
     for said in [
-        "Connected to your construct on this-mac",
-        "this-mac stores your projects and threads. It also runs threads.",
-        "1 machine · this-mac runs your threads",
+        "Connected to your construct on Iris",
+        "Iris stores your projects and threads. It also runs threads.",
+        "1 machine · Iris runs your threads",
         "The machine running your construct",
         "construct",
     ] {

@@ -70,7 +70,7 @@ impl Step {
     }
 }
 
-/// What a settled step settled, in the user's words: "stapler is the commander".
+/// What a settled step settled, in the user's words: "Iris runs your construct".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fact {
     pub step: Step,
@@ -352,7 +352,7 @@ mod tests {
                 finished: false,
                 facts: vec![Fact {
                     step: Step::Commander,
-                    text: "stapler is the commander".into(),
+                    text: "Iris runs your construct".into(),
                 }],
                 saved: Some(1),
                 folder: Some("~/.ftll".into()),
