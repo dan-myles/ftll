@@ -1307,7 +1307,7 @@ mod tests {
         let mut network = Network {
             transport: "iroh".into(),
             endpoint: Some("ab".repeat(32)),
-            relay: Some("auto (construct)".into()),
+            relay: Some("auto (commander)".into()),
             relay_url: Some("https://203.0.113.9:7421/".into()),
             relay_connected: Some(true),
             addrs: vec!["203.0.113.9:7420".into()],

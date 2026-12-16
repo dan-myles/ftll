@@ -13,10 +13,10 @@
 #   --prefix DIR  where FTLL.app goes (default /Applications, or ~/Applications when that isn't
 #                 writable), or where `ftll` goes with --cli and on Linux (default ~/.local/bin)
 #   --cli         on a Mac: only the `ftll` binary, for a headless Mac; no app
-#   --up          then run this machine's commander and its satellite from login
-#   --commander   then run a commander alone from login
+#   --up          then run your construct and this machine's satellite from login
+#   --commander   then run a construct alone from login
 #   --satellite LINK
-#                 then pair with a commander (ftll join LINK) and run a satellite from login
+#                 then pair with a construct (ftll join LINK) and run a satellite from login
 #   --no-service  print the service command instead of running it
 #
 # "From login" is `ftll service install`: a launchd agent on macOS, a systemd user unit on Linux.
@@ -131,7 +131,7 @@ fi
 # The role, only when asked.
 if [ "$role" = satellite ]; then
   run "$ftll" join "$link"
-  note "paired this machine with the commander as a satellite (ftll join)"
+  note "paired this machine with the construct as a satellite (ftll join)"
 fi
 if [ -n "$role" ]; then
   cmd=("$ftll" service install --role "$role")
