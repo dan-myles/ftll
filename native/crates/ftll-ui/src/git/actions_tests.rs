@@ -649,8 +649,15 @@ fn allow_submits_only_the_commit_displayed_for_the_open_decision() {
     press(&mut rt, "decision-link-0");
     press(&mut rt, "ap-decision");
     let (latest, _) = request();
-    let oid = "c".repeat(40);
-    reply(&mut rt, &latest, preview(&oid, patch));
+    reply(&mut rt, &latest, preview(&"c".repeat(40), patch));
+    press(&mut rt, "option-autopilot:workflow-0-2");
+    assert!(rt.state.can_submit(&key.into()));
+    press(&mut rt, "decision-link-0");
+    press(&mut rt, "ap-decision");
+    let (refreshed, _) = request();
+    let oid = "d".repeat(40);
+    reply(&mut rt, &refreshed, preview(&oid, patch));
+    assert!(!rt.state.can_submit(&key.into()), "review the new commit again");
     assert!(rt.find("candidate-review").is_some());
     press(&mut rt, "option-autopilot:workflow-0-2");
     press(&mut rt, "submit-autopilot:workflow");

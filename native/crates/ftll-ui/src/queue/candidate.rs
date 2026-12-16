@@ -40,6 +40,8 @@ pub(super) fn sync(s: &mut State) {
     }
     let key = e.key.clone();
     let thread = e.thread.clone();
+    s.approvals
+        .reset_candidate_choice(&ftll_protocol::ApprovalId(key.clone()));
     let loading = thread.filter(|_| s.outbox.is_some()).and_then(|thread| {
         s.send(Command::Autopilot(ap::Command::Candidate {
             thread,

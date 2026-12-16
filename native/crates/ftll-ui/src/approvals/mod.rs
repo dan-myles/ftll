@@ -62,6 +62,15 @@ pub struct Ui {
 }
 
 impl Ui {
+    /// A new preview can show a different commit under the same decision key.
+    pub(crate) fn reset_candidate_choice(&mut self, request: &ApprovalId) {
+        self.drafts.remove(request);
+        if self.highlight.as_ref().is_some_and(|(id, ..)| id == request) {
+            self.highlight = None;
+        }
+        self.revision += 1;
+    }
+
     /// Motion (A1): whether `request` is an approval answered or a decision made.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
         self.answering.contains_key(request) || self.deciding.as_ref().is_some_and(|(id, _)| id == request)
