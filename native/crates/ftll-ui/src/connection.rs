@@ -47,6 +47,10 @@ pub enum Phase {
 
 /// The commander's name, as best known.
 pub fn commander(s: &State) -> String {
+    known_commander(s).unwrap_or_else(|| s.tr("your construct").to_owned())
+}
+
+fn known_commander(s: &State) -> Option<String> {
     s.store
         .link
         .as_ref()
@@ -54,7 +58,7 @@ pub fn commander(s: &State) -> String {
         .or_else(|| s.store.fleet.as_ref().map(|f| f.commander.clone()))
         .or_else(|| s.offline.commander.clone())
         .or_else(|| crate::machines::remote_commander(s))
-        .unwrap_or_else(|| s.tr("your construct").to_owned())
+        .filter(|name| !name.is_empty())
 }
 
 pub fn phase(s: &State) -> Phase {
@@ -201,7 +205,7 @@ pub fn header(s: &State, th: &Theme) -> El {
     use parts::Lamp;
 
     let p = brand::palette(th);
-    let name = commander(s);
+    let name = known_commander(s);
     let phase = phase(s);
     let link = s.store.link.as_ref();
     let (light, route) = match phase {
@@ -230,7 +234,9 @@ pub fn header(s: &State, th: &Theme) -> El {
     let up = light == Lamp::Live;
     let (status, line) = lamp_line(s, th);
     let description = lamp_description(s, th, &line);
-    let help = if matches!(phase, Phase::Here | Phase::Offline) {
+    let help = if matches!(phase, Phase::Here | Phase::Offline)
+        && let Some(name) = &name
+    {
         format!("{name} · {line}")
     } else {
         description.clone()
@@ -251,14 +257,18 @@ pub fn header(s: &State, th: &Theme) -> El {
         .radius(brand::RADIUS_CARD)
         .border(1., p.border)
         .fill(p.background.alpha(connection::CHIP_ALPHA))
-        .child(parts::lamp(th, light, 7.))
-        .child(
+        .child(motion::swap(
+            "connection-light",
+            format_args!("{light:?}"),
+            parts::lamp(th, light, 7.),
+        ))
+        .children(name.map(|name| {
             text::clipped(th, name, brand::mono(12., 500., 17.))
                 .key("connection-name")
                 .color(if up { p.foreground } else { p.muted_foreground })
                 .shrink()
-                .min_w(0.),
-        )
+                .min_w(0.)
+        }))
         .child(motion::words(
             th,
             row().key(format!("lamp-line.{status:?}")).child(
@@ -281,7 +291,7 @@ pub fn header(s: &State, th: &Theme) -> El {
                 .window_drag()
                 .center_y()
                 .grow(1.)
-                .min_w(69.)
+                .min_w(61.)
                 .h(31.)
                 .child(parts::connected_brand(th, s.motion.horizon)),
         )
@@ -607,7 +617,8 @@ pub fn card(s: &State, th: &Theme, (w, h): (f32, f32)) -> Option<El> {
             )
             .child(glass::sheet(
                 th,
-                motion::unfold_late(col())
+                // Keep the sheet opaque as it rises over the thread.
+                motion::page(th, col())
                     .key("connection-card")
                     .role("dialog")
                     .label(th.tr("Connection"))

@@ -150,6 +150,7 @@ pub const SCENES: &[Scene] = &[
     }),
     ("state-disconnected-details", |s| {
         states::disconnected(s);
+        s.composer.set_draft("Add a test for a reconnect.");
         s.offline.details = true;
     }),
     ("state-inbox-clear", states::inbox_clear),

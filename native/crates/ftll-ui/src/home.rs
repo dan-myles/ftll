@@ -125,7 +125,7 @@ fn contact(s: &State, th: &Theme) -> El {
     } else {
         None
     };
-    let actions = row().center_y().gap(12.).flex_wrap();
+    let actions = row().key("contact-actions").center_y().gap(12.).flex_wrap();
     let actions = if failed || paused || address {
         let retry = theme::button(th, "retry-commander", th.tr("Try again"), Tone::Primary).on_press(
             |s: &mut State| {
@@ -199,7 +199,12 @@ fn contact(s: &State, th: &Theme) -> El {
                 .color(th.ink)
                 .wrap_anywhere(),
         ))
-        .children(explanation.map(|words| text::para(th, words, brand::BODY).color(th.ink2).wrap_anywhere()))
+        .children(explanation.map(|words| {
+            text::para(th, words, brand::BODY)
+                .key("contact-explanation")
+                .color(th.ink2)
+                .wrap_anywhere()
+        }))
         .children(route.filter(|_| address || failed).map(|route| {
             let route = route.strip_prefix("This machine · ").map_or_else(
                 || route.to_owned(),

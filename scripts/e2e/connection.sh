@@ -3,7 +3,7 @@
 # should start a second dial. The fixture records a service but installs none.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-cargo build -q -p ftll-desktop
+cargo build -q -p ftll-cli -p ftll-desktop
 python3 - "${CARGO_TARGET_DIR:-target}/debug/ftll-desktop" <<'PY'
 import json
 import os
@@ -32,8 +32,10 @@ with tempfile.TemporaryDirectory() as directory, socket.socket() as listener:
         {"t": 1.1, "type": "mark", "name": "paused"},
         {"t": 1.3, "key": "retry-commander", "wait_s": 60},
         {"t": 1.4, "type": "move", "key": "contact-connecting", "wait_s": 60},
-        {"t": 1.5, "type": "move", "key": "contact-unavailable", "wait_s": 60},
-        {"t": 2.1, "type": "mark", "name": "unavailable"},
+        # Run past the five-second first-contact deadline. Awaiting a key
+        # pumps incoming updates but holds the script clock still.
+        {"t": 7.0, "type": "move", "key": "contact-unavailable"},
+        {"t": 7.5, "type": "mark", "name": "unavailable"},
     ]
     (root / "script.json").write_text(json.dumps(script))
     env = dict(os.environ, HOME=str(home), FTLL_DATA_DIR=str(root / "data"),

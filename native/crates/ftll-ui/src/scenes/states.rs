@@ -4,6 +4,8 @@ use crate::thread::scenes::{Script, reply, user};
 
 pub fn connecting(s: &mut State) {
     crate::connection::scene_connecting(s);
+    // The snapshot holds the pending dial. The timeout has its own scene.
+    s.first_contact = crate::home::FirstContact::Waiting(f64::INFINITY);
     s.machines.commander_route = Some("iroh · 3f9c2a7be01d…".into());
     s.outbox = Some(std::sync::Arc::new(super::motion::Asked::default()));
 }

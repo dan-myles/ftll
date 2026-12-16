@@ -76,7 +76,10 @@ fn an_empty_app_says_how_to_start() {
 
 #[test]
 fn cancelling_first_contact_keeps_the_target_until_retry() {
-    let (mut rt, recorder) = runtime(scenes::states::connecting);
+    let (mut rt, recorder) = runtime(|s| {
+        scenes::states::connecting(s);
+        s.first_contact = crate::home::FirstContact::New;
+    });
     rt.poll = Some(crate::app::poll);
     rt.frame(0.);
     press(&mut rt, "cancel-connection");

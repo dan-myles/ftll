@@ -72,8 +72,8 @@ pub(crate) fn banner(s: &State, th: &Theme) -> Option<El> {
         );
     let info = localized!(
         th,
-        "Sending and approvals are unavailable while offline.",
-        "Sin conexión no puedes enviar mensajes ni responder a solicitudes de aprobación."
+        "Keep FTLL open to send queued messages. You can answer approvals when you reconnect.",
+        "Mantén FTLL abierto para enviar los mensajes en cola. Podrás responder a las solicitudes de aprobación cuando vuelvas a conectarte."
     );
     let status = if running { Status::Running } else { Status::Offline };
     let body = motion::words(th, row().key(format!("connection-state.{status:?}")))
