@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 use ftll_protocol::settings::{Level, Values};
 use ftll_protocol::{Command, Event, Shelf, StreamItem};
@@ -14,6 +15,19 @@ use crate::e2e_composer::{PIXEL, run_desktop_at_size};
 fn find<'a>(tree: &'a [Value], key: &str) -> Option<&'a Value> {
     tree.iter()
         .find(|e| e["key"] == key && e["inert"] != true && e["exiting"] != true)
+}
+
+fn reduce_motion(data: &Path) {
+    // A keyed wait sees a row as soon as Rune builds it, even while it is still
+    // outside the window. Fade the panel in place for pointer input on every launch.
+    let mut device = Values::default();
+    device.put("appearance.motion", Level::Global, Some(json!("reduced")));
+    fs::create_dir_all(data.join("client")).unwrap();
+    fs::write(
+        data.join("client/settings.json"),
+        serde_json::to_vec(&device).unwrap(),
+    )
+    .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -48,16 +62,7 @@ async fn edit_files_and_restore_the_panel() {
     gateway_tool_turn(&mut app, &id,
         "Use todowrite to record one pending task, 'Check main'. Leave it pending for my next message. Use no other tools and reply with just Ready.",
         &["todo", "todowrite"]).await;
-    // A keyed wait sees a row as soon as Rune builds it, even while it is still
-    // outside the window. Fade the panel in place for pointer input on every launch.
-    let mut device = Values::default();
-    device.put("appearance.motion", Level::Global, Some(json!("reduced")));
-    fs::create_dir_all(data.join("client")).unwrap();
-    fs::write(
-        data.join("client/settings.json"),
-        serde_json::to_vec(&device).unwrap(),
-    )
-    .unwrap();
+    reduce_motion(&data);
     // Leave room to dock the panel beside the sidebar and transcript.
     let desktop = async |script| run_desktop_at_size(&data, up.addr, script, "1540x900").await;
     let (closed, reopened) = desktop(json!([
@@ -237,6 +242,7 @@ async fn edit_files_and_restore_the_panel() {
 async fn split_and_restore_real_terminals() {
     let data = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
+    git(project.path(), &["init", "-q", "-b", "main"]);
     // A real PTY with predictable output and no login files. The process exits only after input.
     let shell = data.path().join("check");
     fs::write(
@@ -253,6 +259,7 @@ printf 'finished %s\n' "$task"
         cmd.env("SHELL", &shell);
     })
     .await;
+    reduce_motion(data.path());
     let (full, split) = run_desktop_at_size(
         data.path(),
         up.addr,

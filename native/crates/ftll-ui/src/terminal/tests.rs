@@ -494,6 +494,14 @@ fn a_remote_close_keeps_the_selected_terminal_and_its_keyboard_focus() {
 fn the_buttons_open_and_split() {
     let (mut rt, machine) = shown();
     rt.click("terminal-split-down");
+    until(&mut rt, "a second terminal to open", |_| machine.count() == 2);
+    machine.send(1, TerminalEvent::Attached(machine.info(1)));
+    machine.send(1, TerminalEvent::Reset { preamble: vec![] });
+    machine.send(1, TerminalEvent::Output(b"ready".to_vec()));
+    let pane = panes(&rt)[1];
+    until(&mut rt, "the second prompt", |rt| {
+        screen_text(rt, pane).contains("ready")
+    });
     frames(&mut rt, 5);
     let first = rt.presented("terminal-box-1").unwrap().0;
     let second = rt.presented("terminal-box-2").unwrap().0;
