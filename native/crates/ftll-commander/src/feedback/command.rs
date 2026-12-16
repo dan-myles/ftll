@@ -116,7 +116,7 @@ pub(super) fn make_task(
     {
         return Err(RpcError::new(
             ErrorCode::Conflict,
-            "This issue is already with Commander.",
+            "Construct is waiting for your decision on this issue.",
         ));
     }
     let op = task_op(&issue, automatic);

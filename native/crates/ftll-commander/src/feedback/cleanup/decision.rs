@@ -78,7 +78,7 @@ fn activations(conn: &Connection) -> crate::Result<Vec<Entry>> {
             lines.push(format!("And {} more", total - 6));
         }
         let context = format!(
-            "{}\nUp to {STARTS} cleanup starts per UTC day, within Commander's budget.",
+            "{}\nUp to {STARTS} cleanup starts per UTC day, within Construct's budget.",
             lines.join("\n")
         );
         let why = "The project swarm is asleep. Only you can authorize ongoing work in this repository.";
@@ -162,7 +162,7 @@ pub(crate) fn entries(conn: &Connection) -> crate::Result<Vec<Entry>> {
             _ => (SCOPE, "The reporter flagged a choice outside the worker's authority.".into(),
                 "Ask one worker for a small, reversible PR within the current budget."),
         };
-        let manual = "Leave the issue open for you. The Chief will start no more work on it.";
+        let manual = "Leave the issue open for you. Construct will start no more work on it.";
         entry.options = vec![MANUAL.into(), choice.into()];
         entry.recommended = Some(u32::from(choice != CLOSE));
         let mut links: Vec<_> = sources
@@ -226,7 +226,8 @@ fn explain(
         why_human: why.into(),
         links,
         options,
-        recommendation: entry.recommended.map(|i| entry.options[i as usize].clone()),
+        // The client uses the recommended index to name the option in the user's language.
+        recommendation: None,
     };
     ftll_mcp::tools::decision::check(&mut card, Some(&entry.title), &entry.options)
         .map_err(|error| std::io::Error::other(error.text))?;
@@ -266,7 +267,7 @@ pub(crate) fn answer(core: &mut Core, key: &str, answer: &Answer, now: Millis) -
     if matches!(choice, SCOPE | DEFER | ACTIVATE) && !ready(core.conn()).map_err(db)? {
         return Err(RpcError::new(
             ErrorCode::Conflict,
-            "Resume Commander before scheduling cleanup.",
+            "Resume Construct before scheduling cleanup.",
         ));
     }
     let due = if choice == DEFER {
