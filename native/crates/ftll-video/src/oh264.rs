@@ -26,7 +26,10 @@ pub(crate) struct Session {
     /// One access unit as Annex B, reused between pictures.
     annexb: Vec<u8>,
     /// Pictures shown in a surface so far, each one's frame id.
-    #[cfg_attr(not(feature = "surface"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "surface"),
+        allow(dead_code, reason = "counted only when pictures go to a surface")
+    )]
     shown: u64,
 }
 
