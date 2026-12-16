@@ -435,6 +435,7 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("thread.jump.8", VIEW),
     ("thread.jump.9", VIEW),
     ("chief.open", VIEW),
+    ("chief.pause", Excluded("only a person may pause Commander")),
     ("navigation.back", VIEW),
     ("navigation.forward", VIEW),
     ("view.inbox", Action("queue", "list")),

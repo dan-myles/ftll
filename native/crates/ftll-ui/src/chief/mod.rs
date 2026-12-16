@@ -13,6 +13,7 @@ use ftll_protocol::{Command, ErrorCode, Reply, RequestId, ThreadId};
 use rune::TextEdit;
 
 use crate::app::State;
+use crate::i18n::Translate;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tab {
@@ -72,6 +73,27 @@ impl State {
             && self.hub.open.is_none()
             && !self.hub.automations.open
             && self.queue.open.is_none()
+    }
+
+    pub(crate) fn chief_paused(&self) -> bool {
+        self.store
+            .hubs
+            .chief
+            .as_ref()
+            .map(|p| p.state)
+            .or_else(|| self.chief.snapshot.as_ref().map(|c| c.state))
+            == Some(wire::State::Paused)
+    }
+
+    pub(crate) fn pause_chief(&mut self) {
+        if self.chief_thread().is_none() {
+            self.notice = Some(self.tr("Open Commander before pausing it.").into());
+            return;
+        }
+        if !self.chief_visible() {
+            self.open_chief();
+        }
+        self.chief.pause = !self.chief_paused();
     }
 
     pub fn open_chief(&mut self) {

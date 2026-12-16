@@ -66,7 +66,7 @@ fn compact(s: &State, width: f32) -> bool {
 }
 
 pub fn header(s: &State, th: &Theme, window: (f32, f32)) -> El {
-    let paused = status(s) == wire::State::Paused;
+    let paused = s.chief_paused();
     row()
         .key("chief-title")
         .h(size::BAR)
@@ -99,8 +99,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 theme::button(th, "chief-resume", th.tr("Resume"), Tone::Primary)
                     .on_press(|s: &mut State| s.control_chief(wire::Command::Resume))
             } else {
-                theme::button(th, "chief-pause", th.tr("Pause"), Tone::Secondary)
-                    .on_press(|s: &mut State| s.chief.pause = true)
+                theme::button(th, "chief-pause", th.tr("Pause"), Tone::Secondary).on_press(State::pause_chief)
             }
         }))
 }

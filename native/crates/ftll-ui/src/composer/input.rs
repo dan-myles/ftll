@@ -328,6 +328,10 @@ impl State {
         if self.comparing_draft() {
             return;
         }
+        if self.chief_selected() && self.chief_paused() {
+            self.notice = Some(self.tr("Resume Commander to send your draft.").into());
+            return;
+        }
         let text = self.composer.draft.text.trim().to_owned();
         if let Some(id) = self.composer.editing.clone() {
             if !text.is_empty() && self.send(Command::QueueUpdate { thread, id, text }).is_some() {

@@ -95,6 +95,14 @@ fn shortcut_waits_for_placement_and_a_late_reply_cannot_steal_focus() {
         sent.0.lock().unwrap().last(),
         Some(Command::Chief(wire::Command::Pause { stop_work: false }))
     ));
+    rt.update(|s: &mut State, _| {
+        s.store.hubs.chief.as_mut().unwrap().state = wire::State::Paused;
+        s.composer.set_draft("Start an errand");
+        s.submit(false);
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.composer.draft.text, "Start an errand");
+    assert!(rt.find("chief-resume").is_some());
 }
 
 #[test]

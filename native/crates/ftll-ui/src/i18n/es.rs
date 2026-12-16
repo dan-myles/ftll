@@ -3,6 +3,8 @@
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
         // Commander (C1)
+        "Open Commander before pausing it." => "Abre Commander antes de pausarlo.",
+        "Resume Commander to send your draft." => "Reanuda Commander para enviar el borrador.",
         "Open Commander" => "Abrir Commander",
         "Ask Commander to start one" => "Pedirle a Commander que inicie uno",
         "Overview" => "Resumen",
