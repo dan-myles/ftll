@@ -52,7 +52,7 @@ struct Edit {
 }
 
 impl State {
-    fn chief_thread(&self) -> Option<&ThreadId> {
+    pub(crate) fn chief_thread(&self) -> Option<&ThreadId> {
         match &self.store.hubs.chief {
             Some(p) => p.thread.as_ref(),
             None => self.chief.snapshot.as_ref()?.thread.as_ref(),

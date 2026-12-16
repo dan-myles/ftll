@@ -369,6 +369,21 @@ fn section() -> El {
     col().w_full().gap(space::X2)
 }
 
+/// Only Construct’s own replies carry its name. A nested agent speaks for itself.
+pub(crate) fn byline(th: &Theme, item: &ftll_protocol::TurnItem) -> El {
+    row()
+        .key(format!("chief-byline-{}", item.id))
+        .center_y()
+        .gap(10.)
+        .pb(space::X2)
+        .child(brand::construct(th, 34.))
+        .child(text::line(th, th.tr("Construct"), brand::geist(16., 550., 24.)).color(palette(th).foreground))
+        .children(item.started_at.map(|at| {
+            text::line(th, date(at, "%-I:%M %p"), brand::geist(12., 400., 18.))
+                .color(palette(th).muted_foreground)
+        }))
+}
+
 fn date(at: i64, format: &str) -> String {
     jiff::Timestamp::from_millisecond(at)
         .map(|t| {

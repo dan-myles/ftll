@@ -178,9 +178,12 @@ fn reviewing_a_suggestion_uses_the_displayed_revision_and_return_opens_the_facts
     press(&mut rt, "chief-source-12");
     assert_eq!(rt.state.selected, Some("t-proto".into()));
     let (mut rt, _) = runtime(scenes::catch_up);
+    assert!(rt.find("chief-byline-item-1").is_some());
+    assert!(rt.find("chief-byline-item-0").is_none());
     press(&mut rt, "chief-brief-read");
     assert!(rt.find("queue-brief-page").is_some());
     let (mut rt, _) = runtime(scenes::morning);
+    assert!(rt.find("brief-construct").is_some());
     assert!(rt.find("decision-diagram-0").is_some());
     assert!(rt.find("decision-diagram-1").is_some());
     press(&mut rt, "brief-review-decision");
