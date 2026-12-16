@@ -159,7 +159,19 @@ impl State {
 
     /// The design's share of the app's poll. True when something it draws changed.
     pub fn poll_motion(&mut self, now: f64, tx: &mut Tx) -> bool {
-        BlurSlot::poll(self, tx, |s: &mut State| &mut s.appearance.blur);
+        // Rune commits the view after every read_presented callback. These overlays
+        // keep their glass mounted until close. Still check the initial claim and
+        // the entire exit, when another surface can take the slot.
+        let mounted = match self.appearance.blur.holder() {
+            Some(crate::palette::view::PALETTE_GLASS) => {
+                self.palette.open && self.palette.admission == Admission::Blur
+            }
+            Some(crate::scripts::GLASS) => self.scripts.dialog(),
+            _ => false,
+        };
+        if !mounted || self.onboarding.open {
+            BlurSlot::poll(self, tx, |s: &mut State| &mut s.appearance.blur);
+        }
         // A reduced mark stays visible in its resting pose without waking the window.
         let reduced = self.motion.reduced();
         let live = !reduced && tx.window_visible() && self.live();

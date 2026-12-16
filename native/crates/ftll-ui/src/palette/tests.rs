@@ -451,6 +451,23 @@ fn the_palette_keeps_a_contested_blur_solid_until_it_closes() {
     rt.frame(1. / 60.);
     assert_eq!(rt.state.palette.admission, Admission::Blur);
     assert!(blur(&rt) > 0.);
+    rt.check_live_only(false);
+    rt.settle_all();
+    rt.frame(1. / 60.);
+    let commits = rt.stats.commits;
+    for _ in 0..10 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.stats.commits, commits, "open glass rebuilt at rest");
+    rt.update(|s, _| s.close_palette());
+    for _ in 0..90 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(
+        rt.state.appearance.blur.holder(),
+        None,
+        "the exit released the slot"
+    );
 }
 
 /// A modal sheet holds the screen, so ⌘K does nothing over one. Over a popover the palette opens,
