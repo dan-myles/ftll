@@ -347,4 +347,50 @@ fn search_keeps_typing_while_fleet_results_are_pending() {
     rests(&mut rt, "Local search");
     runs.sort();
     assert!(runs[1] < Duration::from_millis(8), "search p99 {runs:?}");
+
+    // The palette adds activity times to incoming hits. Exercise the case
+    // where every answer names threads at the far end of the shell.
+    super::command_k(&mut rt);
+    let hits: Vec<_> = rt
+        .state
+        .store
+        .shell
+        .threads
+        .iter()
+        .rev()
+        .take(ftll_ui::search::PALETTE_LIMIT as usize)
+        .map(|t| ftll_protocol::SearchHit {
+            thread: t.id.clone(),
+            project: t.project.clone(),
+            title: t.title.clone(),
+            item: Some("answer".into()),
+            field: ftll_protocol::SearchField::Message,
+            snippet: Some("tourmaline".into()),
+            title_marks: Vec::new(),
+            marks: vec![[0, 10]],
+            machine: t.machine.clone(),
+        })
+        .collect();
+    for run in &mut runs {
+        let mut frames = Vec::with_capacity(120);
+        for query in ["tourmaline", "tourmalin"].into_iter().cycle().take(120) {
+            rt.update(|s, _| s.palette.query = rune::TextEdit::new(query));
+            rt.frame(FRAME);
+            let update = ftll_client::Update::Replied {
+                request: rt.state.search_ui.palette_pending.clone().unwrap(),
+                reply: ftll_protocol::Reply::SearchResults {
+                    query: query.into(),
+                    hits: hits.clone(),
+                },
+            };
+            let start = Instant::now();
+            rt.update(move |s, _| s.apply(update));
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+            assert!(rt.find("palette-message-3").is_some());
+        }
+        *run = emit_spread("palette.fleet_reply", 50_000, &mut frames).1;
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(8), "fleet reply p99 {runs:?}");
 }
