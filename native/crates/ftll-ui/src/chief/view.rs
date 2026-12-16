@@ -681,12 +681,10 @@ fn activity(s: &State, th: &Theme) -> El {
             .child(text::para(th, th.tr("No activity yet."), text::UI).color(palette(th).muted_foreground));
     }
     for entry in &s.chief.activity {
-        let mut detail = col()
-            .w(0.)
-            .grow(1.)
-            .shrink()
-            .gap(space::X1)
-            .child(text::para(th, activity_title(th, entry), text::UI_STRONG).color(palette(th).foreground));
+        let mut detail =
+            col().w(0.).grow(1.).shrink().gap(space::X1).child(
+                text::para(th, activity_title(th, entry), text::UI_STRONG).color(palette(th).foreground),
+            );
         if let Some(target) = &entry.target
             && entry.action != "idea.route"
         {
