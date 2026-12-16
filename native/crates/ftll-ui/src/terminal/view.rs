@@ -44,9 +44,7 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
         .min_h(0.0)
         .fill(brand::palette(th).background)
         .padding(if width < size::PANEL { space::X3 } else { space::X6 })
-        .gap(GAP)
-        .child(strip(th, group, tab))
-        .child(body.node(root, &mut 0))
+        .child(body.node(root, &mut 0, Some(strip(th, group, tab))))
 }
 
 fn empty(th: &Theme, loaded: bool) -> El {
@@ -257,52 +255,51 @@ struct Panes<'a> {
 }
 
 impl Panes<'_> {
-    fn node(&self, tree: &Node, number: &mut usize) -> El {
-        match tree {
+    // A vertical split divides the space including both headers. Across a row the
+    // shell strip spans the whole width so its actions still fit in a narrow panel.
+    fn node(&self, tree: &Node, number: &mut usize, mut strip: Option<El>) -> El {
+        let body = match tree {
             Node::Leaf(id) => {
                 *number += 1;
                 let Some(p) = self.group.panes.get(id) else {
                     return el().grow(1.);
                 };
-                let body = pane(self.th, p, *id == self.tab.focus, self.cell, &self.palette);
-                if *number == 1 {
-                    return body;
+                if *number > 1 {
+                    let label = format!("{} {}", number, name(self.group, *id));
+                    strip = Some(
+                        row()
+                            .w_full()
+                            .center_y()
+                            .gap(space::X1)
+                            .child(shell_label(self.th, label, true).min_w(0.).shrink())
+                            .child(el().grow(1.))
+                            .child(maximize(self.th, *id, false))
+                            .child(close(self.th, *id)),
+                    );
                 }
-                let label = format!("{} {}", number, name(self.group, *id));
-                let head = row()
-                    .w_full()
-                    .center_y()
-                    .gap(space::X1)
-                    .child(shell_label(self.th, label, true).min_w(0.).shrink())
-                    .child(el().grow(1.))
-                    .child(maximize(self.th, *id, false))
-                    .child(close(self.th, *id));
-                col().min_w(0.).min_h(0.).gap(GAP).child(head).child(body)
+                pane(self.th, p, *id == self.tab.focus, self.cell, &self.palette)
             }
             Node::Split { dir, first, second } => {
-                let first_header = if *number == 0 { 0. } else { size::ICON_BUTTON + GAP };
-                let mut half = |n: &Node, header: f32| {
-                    let e = self.node(n, number).grow(1.).shrink();
-                    match dir {
-                        Dir::Across => e.w(0.).h_full(),
-                        // The first pane already has its header in the tab strip.
-                        Dir::Down => e.h(header).w_full(),
-                    }
-                };
-                let split = match dir {
-                    Dir::Across => row(),
-                    Dir::Down => col(),
+                let (split, header) = match dir {
+                    Dir::Across => (row(), None),
+                    Dir::Down => (col(), strip.take()),
                 };
                 split
                     .grow(1.)
-                    .shrink()
                     .min_w(0.)
                     .min_h(0.)
                     .gap(GAP)
-                    .child(half(first, first_header))
-                    .child(half(second, size::ICON_BUTTON + GAP))
+                    .child(self.node(first, number, header))
+                    .child(self.node(second, number, None))
             }
-        }
+        };
+        col()
+            .grow(1.)
+            .min_w(0.)
+            .min_h(0.)
+            .gap(GAP)
+            .children(strip)
+            .child(body)
     }
 }
 

@@ -30,6 +30,14 @@ fn open(scene: &str, dark: bool) -> Runtime<State> {
             scale: 2.0,
         },
     );
+    // The PTY sizes its grid in Geist Mono cells. Rune's fallback has a different advance.
+    if scene.starts_with("terminal-") {
+        use ftll_design::window::{FAMILIES, FONTS};
+        for font in FONTS {
+            rt.add_font(*font);
+        }
+        rt.set_font_families(FAMILIES.0, FAMILIES.1);
+    }
     rt.poll = Some(app::poll);
     rt.on_key = Some(app::on_key);
     rt.frame(0.0);
