@@ -112,7 +112,7 @@ impl State {
         // Files panel: replies to its requests and its search's batches.
         let folder_failed = self.files_update(&update);
         // Sidebar & thread management
-        self.sidebar_update(&update);
+        let title_failed = self.sidebar_update(&update);
         self.side_chat_update(&update);
         self.import_update(&update);
         self.relocate_update(&update);
@@ -135,8 +135,9 @@ impl State {
         // Settings and providers: the commander's values, providers and tools.
         // Diagnostics already shows a failed check in the machine's card. A second
         // copy in the banner would move the whole page away from the pointer.
-        let inline_failure = matches!(&update, Update::Failed { request, error, .. }
-            if self.image_read_failed(request, error.code)
+        let inline_failure = matches!(&update, Update::Failed { request, error, command }
+            if matches!(command, Some(Command::GitMessage { .. }))
+                || self.image_read_failed(request, error.code)
                 || self.shows_check(request)
                 || self.shows_artifact_read(request)
                 || self.shows_visual_render(request)
@@ -270,7 +271,7 @@ impl State {
         if let Some(run) = finished {
             self.suggest_after(run);
         }
-        if pulls_failed || inline_failure || folder_failed || offered {
+        if pulls_failed || inline_failure || folder_failed || offered || title_failed {
             self.store.last_error = None;
         }
         let shell_changed =
@@ -307,6 +308,8 @@ impl State {
             self.selected = None;
             self.chief = Default::default();
             self.sidebar.limited.clear();
+            self.sidebar.title_error = None;
+            self.sidebar.regenerating = None;
             self.open_on_reply = None;
         }
         // Transcript

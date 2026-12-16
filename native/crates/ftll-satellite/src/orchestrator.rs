@@ -244,6 +244,28 @@ pub(crate) fn backend_error(error: BackendError) -> RpcError {
     RpcError::new(code, error.to_string())
 }
 
+/// A missing generation model is recoverable in the editor. Never send the provider's
+/// response body to the sheet or title banner.
+pub(crate) fn draft_error(error: BackendError, model: Option<&str>) -> RpcError {
+    let mut error = backend_error(error);
+    if error.message.contains("ModelNotFoundError") || error.message.contains("HTTP 404") {
+        // Session generation can use a different model than the thread's. Prefer the id
+        // OpenCode actually tried when its ModelNotFoundError includes one.
+        let reported = error.message.find('{').and_then(|start| {
+            let body: serde_json::Value = serde_json::from_str(&error.message[start..]).ok()?;
+            if body["_tag"] != "ModelNotFoundError" {
+                return None;
+            }
+            let provider = body["providerID"].as_str()?;
+            let name = body["modelID"].as_str()?;
+            Some(format!("{provider}/{name}"))
+        });
+        let model = reported.as_deref().or(model).unwrap_or("This model");
+        error.message = format!("{model} can't write drafts. Pick a text model, or finish this one by hand.");
+    }
+    error
+}
+
 pub(crate) fn not_found(what: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::NotFound, format!("no such {what}"))
 }

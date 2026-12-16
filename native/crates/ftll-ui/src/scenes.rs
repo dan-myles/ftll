@@ -346,6 +346,9 @@ pub const SCENES: &[Scene] = &[
     ("git-push-inbox", crate::queue::scenes::push_hooks),
     ("git-push-hooks", crate::git::actions_scenes::push_hooks),
     ("git-actions-sheet", crate::git::actions_scenes::sheet),
+    ("git-draft-unavailable", crate::git::actions_scenes::unavailable),
+    ("title-unavailable", crate::git::actions_scenes::title_unavailable),
+    ("draft-text-model", crate::git::actions_scenes::text_model),
     (
         "git-actions-sheet-writing",
         crate::git::actions_scenes::sheet_writing,

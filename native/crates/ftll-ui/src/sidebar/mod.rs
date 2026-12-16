@@ -115,6 +115,8 @@ pub struct Sidebar {
     pub(crate) limit_revision: u64,
     pub menu: Option<MenuState>,
     pub renaming: Option<ThreadId>,
+    pub(crate) regenerating: Option<(RequestId, ThreadId)>,
+    pub(crate) title_error: Option<(ThreadId, String)>,
     pub rename: TextEdit,
     pub confirm_delete: Option<ThreadId>,
     pub toast: Option<Toast>,

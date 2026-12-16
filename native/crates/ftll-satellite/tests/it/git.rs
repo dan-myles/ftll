@@ -1431,6 +1431,59 @@ mod actions {
         daemon.stop();
     }
 
+    #[tokio::test]
+    async fn an_unavailable_text_model_leaves_editable_drafts_and_keeps_the_title() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (work, _) = repo(root.path());
+        let daemon = Daemon::start(data.path()).await;
+        let mut client = Client::connect(daemon.addr).await;
+        let project = project(&mut client, &work).await;
+        let thread = thread_in(&mut client, &project, WorkspaceChoice::Local).await;
+        write(&work, "README.md", "A change");
+        let model = "opencode/big-pickle";
+        let mut settings = ftll_protocol::settings::MachineSettings::default();
+        settings.values.insert("models.text".into(), model.into());
+        daemon.orchestrator.settings.set(settings);
+        *daemon.backend.generation_error.lock().unwrap() = Some(
+            r#"opencode generate.text returned HTTP 404: {"_tag":"ModelNotFoundError","message":"provider details"}"#.into(),
+        );
+        let Reply::GitMessage { message } = client
+            .command(Command::GitMessage {
+                thread: thread.id.clone(),
+                action: GitAction::CommitPushPr,
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("expected editable drafts")
+        };
+        let why = "opencode/big-pickle can't write drafts. Pick a text model, or finish this one by hand.";
+        assert_eq!(message.unwritten.as_deref(), Some(why));
+        assert_eq!(message.commit, Some(CommitMessage::default()));
+        assert_eq!(message.pr, Some(PrText::default()));
+        assert_eq!(
+            *daemon.backend.text_models.lock().unwrap(),
+            [Some(model.into()), Some(model.into())]
+        );
+
+        *daemon.backend.generation_error.lock().unwrap() = Some(
+            r#"opencode session.generate returned HTTP 404: {"_tag":"ModelNotFoundError","providerID":"gateway","modelID":"missing"}"#.into(),
+        );
+        let error = client
+            .command(Command::ThreadRegenerateTitle {
+                thread: thread.id.clone(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Backend);
+        assert_eq!(error.message, why.replace(model, "gateway/missing"));
+        let kept = stored(&daemon, &thread.id).await;
+        assert_eq!(kept.title, thread.title);
+        assert_eq!(kept.sidebar.title_revision, thread.sidebar.title_revision);
+        daemon.stop();
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn messages_come_from_the_threads_model_and_are_edited_before_they_run() {
         let root = tempfile::tempdir().unwrap();

@@ -230,6 +230,17 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
             .child(text::display(th, title).color(th.ink))
             .child(text::para(th, about, text::READ).color(th.ink2).wrap_anywhere()),
     ];
+    if let Some(sheet) = &s.git.actions.sheet {
+        let thread = sheet.thread.clone();
+        out.push(row().child(
+            theme::button(th, "back-to-draft", th.tr("Back to draft"), Tone::Secondary).on_press(
+                move |s: &mut State| {
+                    s.close_settings();
+                    s.select(thread.clone());
+                },
+            ),
+        ));
+    }
     if let Some(error) = &s.settings.error {
         out.push(failure(th, "settings-error", error));
     }

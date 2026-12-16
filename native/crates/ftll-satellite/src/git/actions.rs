@@ -19,7 +19,7 @@ use super::forge::NewPr;
 use super::run::git;
 use super::workspace::Target;
 use super::{bad, conflict, git_error, ops};
-use crate::orchestrator::{Orchestrator, backend_error};
+use crate::orchestrator::{Orchestrator, draft_error};
 use crate::store::Outcome;
 
 /// How long a commit (with its hooks) or a push may take.
@@ -226,20 +226,13 @@ impl<B: Backend> Orchestrator<B> {
     // Text model (U6)
     /// With no text model set: a small model of the provider the thread's model is from (or the
     /// backend's default), `None` when it lists none or the list can't be read.
-    async fn small_model(&self, thread: &ThreadId, dir: &std::path::Path) -> Option<String> {
-        let id = thread.clone();
-        let chosen = self
-            .read(move |store| store.thread(&id))
-            .await
-            .ok()
-            .flatten()?
-            .model;
+    async fn small_model(&self, chosen: Option<&str>, dir: &std::path::Path) -> Option<String> {
         let backend = self.backend().ok()?;
         let listed = tokio::time::timeout(WRITING, backend.models(&dir.to_string_lossy()))
             .await
             .ok()?
             .ok()?;
-        let model = chosen.or(listed.default)?;
+        let model = chosen.or(listed.default.as_deref())?;
         let provider = model.split_once('/')?.0;
         small_model(&listed.models, provider)
     }
@@ -259,17 +252,19 @@ impl<B: Backend> Orchestrator<B> {
         }
         // Text model (U6): the machine's text model writes it when one is set; else a small model
         // of the thread's provider, when it lists one; else the thread's own.
+        let thread_model = self.thread(&thread).await?.model;
         let model = match self.settings.text_model() {
             Some(model) => Some(model),
-            None => self.small_model(&thread, &target.dir).await,
+            None => self.small_model(thread_model.as_deref(), &target.dir).await,
         };
+        let drafting = model.as_deref().or(thread_model.as_deref());
         let write = |prompt: String| {
-            let (session, model) = (session.clone(), model.clone());
+            let (session, model) = (&session, model.as_deref());
             async move {
-                let writing = backend.generate_text(&session, &prompt, model.as_deref());
+                let writing = backend.generate_text(session, &prompt, model);
                 match tokio::time::timeout(WRITING, writing).await {
                     Ok(Ok(text)) => Ok(text),
-                    Ok(Err(error)) => Err(backend_error(error).message),
+                    Ok(Err(error)) => Err(draft_error(error, drafting).message),
                     Err(_) => Err("The model took too long to write it".to_owned()),
                 }
             }
