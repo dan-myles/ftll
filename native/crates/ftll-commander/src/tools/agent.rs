@@ -499,6 +499,11 @@ pub async fn run(act: &Act, command: Command, step: &str) -> Done {
                 Err(error) => return Done::kept(error),
             }
         };
+        if let Command::GitAction { reviewed, .. } = &mut command
+            && let Some(preview) = &hooks.preview
+        {
+            *reviewed = Some(preview.digest.clone());
+        }
         match &mut command {
             Command::GitAction { approved_hooks, .. }
             | Command::Repo(ftll_protocol::repo::Command::GitPublish { approved_hooks, .. }) => {

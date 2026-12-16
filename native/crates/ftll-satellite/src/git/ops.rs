@@ -311,7 +311,7 @@ pub async fn switch(target: &Target, branch: &str) -> Result<(), RpcError> {
 }
 
 /// The empty tree's id in this repository's hash.
-async fn empty_tree(dir: &Path) -> Result<String, RpcError> {
+pub(super) async fn empty_tree(dir: &Path) -> Result<String, RpcError> {
     let out = git(dir, ["hash-object", "-t", "tree", "--stdin"])
         .output()
         .await
@@ -319,7 +319,7 @@ async fn empty_tree(dir: &Path) -> Result<String, RpcError> {
     Ok(out.trim().to_owned())
 }
 
-async fn rev(dir: &Path, spec: &str) -> Option<String> {
+pub(super) async fn rev(dir: &Path, spec: &str) -> Option<String> {
     git(
         dir,
         ["rev-parse", "--verify", "--quiet", "--end-of-options", spec],

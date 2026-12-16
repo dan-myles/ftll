@@ -399,6 +399,11 @@ beside an agent using git in the same checkout. What git prints is read by pure 
   (nothing to commit, nothing to push, a pull request already open for the branch), so a retry
   after a crash finishes the action and a second click can't double it. An action that opens a
   pull request is refused before it commits when `gh` isn't ready.
+  A commit with `paths` includes only those files and leaves other staged changes in the index.
+  The read-only `git.push_preview` compares HEAD with the local tracking ref and returns the
+  latest 20 outgoing commits, the total and a digest. A push with `reviewed` checks the digest
+  under the same lock and sends the reviewed commit. A changed branch, tip or destination
+  requires another review.
 - **Push hooks** (`git/hooks.rs`). Before a combined action commits, or Publish creates a repository,
   the satellite checks executable push hooks and configured hook commands. The app asks in the
   action sheet. For a thread's Git tool below Full access, the construct waits for the user's
@@ -439,7 +444,9 @@ beside an agent using git in the same checkout. What git prints is read by pure 
   A restore puts a thread's files back as its checkpoint before a turn had them, if they are still
   as the plan the user confirmed saw them; the versions it replaces are saved under
   `refs/ftll/restores/<thread>/<n>` and recorded (`git_restores`) first, so Undo restore puts them
-  back and a crash mid-restore is finished by the same request.
+  back and a crash mid-restore is finished by the same request. For a selection, a temporary
+  index builds a tree with just those files replaced. Undo uses the difference between the saved
+  and applied trees so it leaves later edits to other files alone.
 - **Diffs**: a turn, uncommitted changes (HEAD against the workspace, untracked files included),
   the branch against where it left its base (`origin`'s default branch, else `main` or `master`),
   or one commit against its first parent; renames found, binary files marked. A diff over 1 MB

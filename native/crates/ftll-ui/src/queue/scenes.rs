@@ -340,6 +340,7 @@ pub fn push_hooks(s: &mut State) {
     );
     ask.thread = Some("t-proto".into());
     ask.push_hooks = Some(ftll_protocol::git::PushHooks {
+        preview: None,
         project: "p-ftll".into(),
         thread: ask.thread.clone(),
         destination: "origin/main".into(),

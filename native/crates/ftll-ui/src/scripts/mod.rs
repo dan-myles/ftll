@@ -623,6 +623,7 @@ impl State {
             return;
         }
         let command = repo::Command::GitRestore {
+            paths: None,
             thread: restore.thread.clone(),
             run: restore.run.clone(),
             expect: plan.now.clone(),

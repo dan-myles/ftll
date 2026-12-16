@@ -385,6 +385,7 @@ fn push_hooks_need_an_explicit_press_and_keep_the_edited_message() {
     press(&mut rt, "git-sheet-run");
     let (run, first) = sent.last(|c| matches!(c, Command::GitAction { .. }));
     let hooks = ftll_protocol::git::PushHooks {
+        preview: None,
         project: "p-ftll".into(),
         thread: Some("t-stream".into()),
         destination: "origin/topic".into(),

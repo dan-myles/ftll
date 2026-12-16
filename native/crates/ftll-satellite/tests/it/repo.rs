@@ -651,6 +651,7 @@ async fn a_restore_puts_a_turns_files_back_says_whose_work_goes_and_keeps_it() {
     let busy = repo_command(
         &mut client,
         repo::Command::GitRestore {
+            paths: None,
             thread: thread.id.clone(),
             run: run.clone(),
             expect: "x".into(),
@@ -691,6 +692,7 @@ async fn a_restore_puts_a_turns_files_back_says_whose_work_goes_and_keeps_it() {
     let stale = repo_command(
         &mut client,
         repo::Command::GitRestore {
+            paths: None,
             thread: thread.id.clone(),
             run: run.clone(),
             expect: first.now.clone(),
@@ -702,6 +704,7 @@ async fn a_restore_puts_a_turns_files_back_says_whose_work_goes_and_keeps_it() {
 
     let second = plan(&mut client, &thread, &run).await;
     let restore = Command::Repo(repo::Command::GitRestore {
+        paths: None,
         thread: thread.id.clone(),
         run: run.clone(),
         expect: second.now.clone(),
@@ -768,6 +771,50 @@ async fn a_restore_puts_a_turns_files_back_says_whose_work_goes_and_keeps_it() {
         })
         .await;
     assert_eq!(notices, 2, "the restore and its undo, once each");
+    // Restore only the turn's edits. Never replace the user's unchecked note.
+    let reviewed = plan(&mut client, &thread, &run).await;
+    let select = |paths| repo::Command::GitRestore {
+        thread: thread.id.clone(),
+        run: run.clone(),
+        expect: reviewed.now.clone(),
+        paths: Some(paths),
+    };
+    assert!(
+        repo_command(&mut client, select(vec!["notes".into()]))
+            .await
+            .is_err()
+    );
+    let selected = reviewed
+        .files
+        .iter()
+        .filter(|f| !f.yours)
+        .map(|f| f.path.clone())
+        .collect();
+    let result = repo_command(&mut client, select(selected)).await;
+    let Ok(repo::Reply::Restored { restored }) = result else {
+        panic!("selective restore: {result:?}")
+    };
+    assert_eq!(restored.files, 3);
+    assert_eq!(
+        std::fs::read_to_string(work.join("notes/mine.txt")).unwrap(),
+        "mine, edited\n"
+    );
+    assert!(!work.join("new.txt").exists() && work.join("README.md").exists());
+    write(&work, "notes/mine.txt", "later edit\n");
+    repo_command(
+        &mut client,
+        repo::Command::GitRestoreUndo {
+            thread: thread.id.clone(),
+            kept: restored.kept,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(work.join("new.txt").exists() && !work.join("README.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(work.join("notes/mine.txt")).unwrap(),
+        "later edit\n"
+    );
     daemon.stop();
 }
 

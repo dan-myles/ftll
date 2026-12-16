@@ -1175,6 +1175,8 @@ mod actions {
     ) -> Result<Reply, ftll_protocol::RpcError> {
         client
             .command(Command::GitAction {
+                paths: None,
+                reviewed: None,
                 thread: thread.id.clone(),
                 action,
                 commit,
@@ -1230,6 +1232,8 @@ mod actions {
         use ftll_protocol::git::{HookApproval, HookChoice};
         let approve = |digest, choice| Some(HookApproval { digest, choice });
         let push = |approved_hooks| Command::GitAction {
+            paths: None,
+            reviewed: None,
             thread: thread.id.clone(),
             action: GitAction::CommitPush,
             commit: commit("With checks"),
@@ -1346,14 +1350,66 @@ mod actions {
         let again = act(&mut client, &thread, GitAction::Commit, commit("Again"), None).await;
         assert_eq!(again.unwrap_err().code, ErrorCode::Conflict);
 
-        // Push alone, then nothing to push.
-        let pushed = act(&mut client, &thread, GitAction::Push, None, None).await;
+        // A reviewed push is tied to this checkout and exact revision.
+        let inspect = || Command::GitPushPreview {
+            thread: thread.id.clone(),
+        };
+        let push = |digest| Command::GitAction {
+            thread: thread.id.clone(),
+            action: GitAction::Push,
+            commit: None,
+            pr: None,
+            approved_hooks: None,
+            paths: None,
+            reviewed: Some(digest),
+        };
+        let Ok(Reply::GitPushPreview { preview }) = client.command(inspect()).await else {
+            panic!("missing preview")
+        };
+        assert_eq!((&*preview.source, &*preview.destination), ("main", "origin/main"));
+        assert_eq!((preview.count, preview.files), (1, 2));
+        let row = &preview.commits[0];
+        assert_eq!((&*row.subject, row.additions, row.deletions), ("Add a", 2, 1));
+        assert_eq!(row.short, sh(&work, &["rev-parse", "--short", "HEAD"]).trim());
+        sh(&work, &["commit", "-q", "--amend", "-m", "Review a"]);
+        let refused = client.command(push(preview.digest)).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Conflict);
+        assert_eq!(remote_log(&upstream, "main").trim(), "first");
+        let Ok(Reply::GitPushPreview { preview }) = client.command(inspect()).await else {
+            panic!("missing new preview")
+        };
+        assert_eq!(preview.commits[0].subject, "Review a");
+        let pushed = client.command(push(preview.digest)).await;
         assert!(
             matches!(pushed, Ok(Reply::GitActionDone { ref done }) if done.pushed.as_deref() == Some("origin/main"))
         );
-        assert_eq!(remote_log(&upstream, "main").lines().next(), Some("Add a"));
+        assert_eq!(remote_log(&upstream, "main").lines().next(), Some("Review a"));
         let nothing = act(&mut client, &thread, GitAction::Push, None, None).await;
         assert_eq!(nothing.unwrap_err().code, ErrorCode::Conflict);
+
+        // Only the selected path enters the commit, even with a staged edit elsewhere.
+        write(&work, "README.md", "staged\n");
+        sh(&work, &["add", "README.md"]);
+        write(&work, "src/picked.rs", "fn picked() {}\n");
+        let pick = |path: &str| Command::GitAction {
+            thread: thread.id.clone(),
+            action: GitAction::Commit,
+            commit: commit("Pick one"),
+            pr: None,
+            paths: Some(vec![path.to_owned()]),
+            reviewed: None,
+            approved_hooks: None,
+        };
+        assert!(client.command(pick("src")).await.is_err());
+        client.command(pick("src/picked.rs")).await.unwrap();
+        assert_eq!(
+            sh(&work, &["diff", "--name-only", "HEAD^", "HEAD"]).trim(),
+            "src/picked.rs"
+        );
+        assert_eq!(
+            sh(&work, &["diff", "--cached", "--name-only"]).trim(),
+            "README.md"
+        );
 
         // Commit and push in one.
         write(&work, "src/b.rs", "fn b() {}\n");
@@ -2926,6 +2982,7 @@ async fn grouped_worktrees_share_a_root_and_keep_each_repository_in_status_and_d
     };
     let restore = |expect| {
         Command::Repo(repo::Command::GitRestore {
+            paths: None,
             thread: thread.id.clone(),
             run: run.clone(),
             expect,

@@ -551,10 +551,35 @@ pub struct HookApproval {
     pub choice: HookChoice,
 }
 
+/// A bounded view of the outgoing history at a specific local HEAD and tracking ref.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PushPreview {
+    pub source: String,
+    pub destination: String,
+    pub count: u32,
+    pub files: u32,
+    /// Newest first, at most 20 even when the branch is longer.
+    pub commits: Vec<OutgoingCommit>,
+    /// Identifies the source branch, HEAD, destination and local tracking tip.
+    pub digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OutgoingCommit {
+    pub short: String,
+    pub subject: String,
+    pub author: String,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
 /// A push that needs a decision. Paths and config keys are safe to show in the Inbox.
 /// Only an explicit preview asks the satellite for script or command text.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PushHooks {
+    /// Existing commits only. A combined action can also create a commit after approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Box<PushPreview>>,
     pub destination: String,
     pub project: crate::ProjectId,
     pub thread: Option<crate::ThreadId>,

@@ -222,6 +222,7 @@ fn publish_says_whose_account_it_lands_under_before_it_sends_and_shows_where_it_
             request,
             reply: Reply::PushHooks {
                 hooks: ftll_protocol::git::PushHooks {
+                    preview: None,
                     project: "p-ftll".into(),
                     thread: None,
                     destination: "origin/main".into(),

@@ -207,6 +207,7 @@ pub const ROWS: &[Row] = &[
     ),
     with("git", "diff", "git.diff", r#"{"diff":{"kind":"uncommitted"}}"#),
     with("git", "commits", "git.commits", r#"{"limit":20}"#),
+    row("git", "push_preview", "git.push_preview"),
     renamed("git", "draft_message", "git.message", "git_action"),
     renamed("git", "act", "git.action", "git_action"),
     row("git", "forge", "git.forge"),

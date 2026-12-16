@@ -222,7 +222,7 @@ pub const GIT_TYPED: &[&str] = &["status", "pr"];
 pub const GIT_SPEC: ToolSpec = spec(
     GIT,
     "Git in a thread's workspace, on its machine. `status` (branch, ahead and behind, changed files), \
-`diff` (`diff`: uncommitted by default, or branch, turn, commit), `commits`, `refs`, `branch` (`name`, \
+`diff` (`diff`: uncommitted by default, or branch, turn, commit), `commits`, `push_preview` (outgoing commits and changed files), `refs`, `branch` (`name`, \
 `from`, `stay` to keep the current checkout), `switch` (`branch`), `remove_worktree`, `draft_message` (`git_action`: the thread's model writes the \
 commit or PR text), `act` (`git_action`: commit, push, create_pr, commit_push, commit_push_pr, with `commit` and \
 `pr` texts), `forge`, `pr` (its linked pull request's state), `link_pr`, `unlink_pr`, `watch_pr`, \
@@ -238,6 +238,8 @@ fn git_schema() -> Value {
         GIT_TYPED,
         json!({
             "thread": { "type": "string", "description": "The thread whose workspace it is." },
+            "paths": { "type":"array","items":{"type":"string"},"description":"act or restore: select exact changed files, omit for all" },
+            "reviewed": { "type":"string", "description":"act: digest returned by push_preview" },
             "stay": { "type": "boolean", "description": "branch: create the branch without switching to it." }
         }),
         &[

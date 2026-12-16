@@ -764,6 +764,8 @@ async fn a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go() {
         git(dir, &["config", "remote.origin.receivepack", "false"]);
     }
     let act = |thread| Command::GitAction {
+        paths: None,
+        reviewed: None,
         thread,
         action: ftll_protocol::git::GitAction::CommitPush,
         commit: Some(ftll_protocol::git::CommitMessage {

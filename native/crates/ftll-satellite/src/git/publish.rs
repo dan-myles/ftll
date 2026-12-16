@@ -161,6 +161,7 @@ impl Managed {
         plan: Plan,
         approved: Option<&HookApproval>,
         done: &mut GitActionDone,
+        pinned: Option<&str>,
     ) -> Result<(), RpcError> {
         self.check(target, status).await?;
         let source = status
@@ -173,6 +174,9 @@ impl Managed {
             .and_then(|s| s.strip_prefix("origin/"))
             .unwrap_or(source);
         let head = head(target).await?;
+        if pinned.is_some_and(|expected| expected != head) {
+            return Err(conflict("The branch changed. Review the push again."));
+        }
         let tracking = format!("refs/remotes/origin/{branch}");
         let previous = git(&target.dir, ["rev-parse", "--verify", "--quiet", &tracking])
             .output()

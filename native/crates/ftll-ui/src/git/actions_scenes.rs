@@ -110,6 +110,7 @@ pub fn push_hooks(s: &mut State) {
     base(s, ready());
     let mut sheet = sheet_of(GitAction::CommitPushPr);
     sheet.hooks = Some(ftll_protocol::git::PushHooks {
+        preview: None,
         project: "p-ftll".into(),
         thread: Some("t-stream".into()),
         destination: "origin/ftll/outbox-answers".into(),

@@ -520,6 +520,7 @@ fn restore_shows_the_plan_and_restores_what_it_showed() {
     assert_eq!(
         restore,
         Command::Repo(repo::Command::GitRestore {
+            paths: None,
             thread: thread.clone(),
             run,
             expect: "tree-now".into()

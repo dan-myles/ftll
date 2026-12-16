@@ -318,6 +318,7 @@ pub(crate) async fn inspect(
     }
     Ok(Plan {
         hooks: PushHooks {
+            preview: None,
             destination,
             project: project.clone(),
             thread: thread.cloned(),
@@ -359,6 +360,9 @@ impl<B: Backend> Orchestrator<B> {
             hooks.destination.clone(),
         )
         .await?;
+        // Outgoing commits describe the review, not the hook files being expanded.
+        let mut hooks = hooks;
+        hooks.preview = None;
         if plan.hooks != hooks {
             return Err(conflict("The hooks changed. Start the push again."));
         }

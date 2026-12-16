@@ -40,6 +40,7 @@ pub fn publish_hooks(s: &mut State) {
     publish(s);
     if let Some(dialog) = &mut s.create.publish {
         dialog.hooks = Some(ftll_protocol::git::PushHooks {
+            preview: None,
             project: "p-ftll".into(),
             thread: None,
             destination: "origin/main".into(),

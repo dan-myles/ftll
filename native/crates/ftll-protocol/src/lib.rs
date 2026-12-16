@@ -330,7 +330,8 @@ use serde::{Deserialize, Serialize};
 /// 139: report database copies and let admins export and download a saved backup.
 /// 140: A portable helper can report the previous host and its last successful use.
 /// 141: request changes on a Board review and bind each grant to its request.
-pub const PROTOCOL_VERSION: u32 = 141;
+/// 142: select files for commits and restores, and review outgoing commits before pushing.
+pub const PROTOCOL_VERSION: u32 = 142;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

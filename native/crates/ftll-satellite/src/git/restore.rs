@@ -13,7 +13,7 @@
 //!   never the index or HEAD) or removed, and the transcript gets a notice naming the ref. A
 //!   restore cut short by a crash is finished by sending the same request again.
 //! - **Undo** (`git.restore_undo`) names that ref: the files go back to the versions it saved,
-//!   and the versions they replace are saved the same way, so nothing is lost either way and the
+//!   leaving later edits outside the restored paths alone. Replaced versions are saved, so the
 //!   undo can be undone in turn. A restore is undone once.
 
 use std::path::{Component, Path};
@@ -71,7 +71,10 @@ fn confined(dir: &Path, path: &str) -> Option<std::path::PathBuf> {
 /// Where a restore puts the files.
 enum Goal {
     /// Before a turn, if the files are still as the plan (`expect`) saw them.
-    Before { expect: String },
+    Before {
+        expect: String,
+        paths: Option<Vec<String>>,
+    },
     /// Back to what an earlier restore saved under `kept`.
     Undo { kept: String },
 }
@@ -173,8 +176,9 @@ impl<B: Backend> Orchestrator<B> {
         thread: ThreadId,
         run: RunId,
         expect: String,
+        paths: Option<Vec<String>>,
     ) -> Result<Restored, RpcError> {
-        self.restore_to(request, thread, run, Goal::Before { expect })
+        self.restore_to(request, thread, run, Goal::Before { expect, paths })
             .await
     }
 
@@ -249,23 +253,27 @@ impl<B: Backend> Orchestrator<B> {
             Some(begun) => begun,
             None => {
                 let (now, to) = match &goal {
-                    Goal::Before { expect } => {
+                    Goal::Before { expect, paths } => {
                         let (plan, to) = self.plan(&set, &run).await?;
                         if &plan.now != expect {
                             return Err(conflict(
                                 "The files changed since you reviewed this restore. Review it again.",
                             ));
                         }
+                        let to = match paths {
+                            Some(paths) => super::selection::restore(&set, &plan, &to, paths).await?,
+                            None => to,
+                        };
                         (plan.now, to)
                     }
                     Goal::Undo { kept } => {
                         let wanted = kept.clone();
-                        let undone: i64 = self
+                        let (undone, applied): (i64, String) = self
                             .read(move |store| {
                                 store.conn().query_row(
-                                    "SELECT undone FROM git_restores WHERE kept = ?1",
+                                    "SELECT undone, tree FROM git_restores WHERE kept = ?1",
                                     [wanted],
-                                    |row| row.get(0),
+                                    |row| Ok((row.get(0)?, row.get(1)?)),
                                 )
                             })
                             .await
@@ -286,7 +294,23 @@ impl<B: Backend> Orchestrator<B> {
                                 })?;
                             trees.push(tree.trim().to_owned());
                         }
-                        (set.capture().await?, set.encode(&trees)?)
+                        let now = set.capture().await?;
+                        if now != applied {
+                            let current = set.decode(&now)?;
+                            let after = set.decode(&applied)?;
+                            for (i, target) in set.members.iter().enumerate() {
+                                let dir = &target.dir;
+                                let files = changes(dir, &after[i], &trees[i]).await?;
+                                let paths: Vec<_> = files.iter().map(|(_, p)| p.as_str()).collect();
+                                trees[i] = if paths.is_empty() {
+                                    current[i].clone()
+                                } else {
+                                    super::selection::selected_tree(dir, &current[i], &trees[i], &paths)
+                                        .await?
+                                };
+                            }
+                        }
+                        (now, set.encode(&trees)?)
                     }
                 };
                 let thread_id = thread.clone();
@@ -304,6 +328,9 @@ impl<B: Backend> Orchestrator<B> {
                 let kept = format!("{RESTORE_REFS}{}/{n}", ref_safe(thread.as_str()));
                 // The versions replaced are saved before any file changes.
                 set.pin(&kept, &now).await?;
+                // A selective restore can create a tree that no checkpoint holds.
+                // Undo needs both sides of the change, even after Git collects loose objects.
+                set.pin(&format!("{kept}-applied"), &to).await?;
                 let row = (
                     request.as_str().to_owned(),
                     thread.clone(),

@@ -525,6 +525,7 @@ async fn grouped_move_requires_every_checkout_and_keeps_turn_history() {
     };
     assert_eq!(plan.files.len(), 2);
     app.command(Command::Repo(repo::Command::GitRestore {
+        paths: None,
         thread: thread.id,
         run,
         expect: plan.now,

@@ -176,7 +176,7 @@ fn base_branch(base: &str, remote: Option<&str>) -> String {
 
 /// Where a push of the current branch goes: the remote, the branch there, and whether the branch
 /// tracks it already.
-fn push_target(status: &GitStatus) -> Result<(String, String, bool), RpcError> {
+pub(super) fn push_target(status: &GitStatus) -> Result<(String, String, bool), RpcError> {
     let branch = status
         .branch
         .clone()
@@ -214,11 +214,17 @@ pub fn small_model(models: &[ftll_protocol::ModelInfo], provider: &str) -> Optio
         .map(|m| m.id.clone())
 }
 
+pub(super) struct Review {
+    pub paths: Option<Vec<String>>,
+    pub reviewed: Option<String>,
+    pub approved_hooks: Option<ftll_protocol::git::HookApproval>,
+}
+
 struct Steps {
     action: GitAction,
     commit: Option<CommitMessage>,
     pr: Option<PrText>,
-    approved_hooks: Option<ftll_protocol::git::HookApproval>,
+    review: Review,
     managed: Option<super::publish::Managed>,
 }
 
@@ -359,15 +365,21 @@ impl<B: Backend> Orchestrator<B> {
     }
 
     /// `git.action`: runs `action`'s steps in order, skipping any whose work is done.
-    pub(crate) async fn git_action(
+    pub(super) async fn git_action(
         &self,
         request: ftll_protocol::RequestId,
         thread: ThreadId,
         action: GitAction,
         commit: Option<CommitMessage>,
         pr: Option<PrText>,
-        approved_hooks: Option<ftll_protocol::git::HookApproval>,
+        review: Review,
     ) -> Outcome {
+        if review.paths.is_some() && !action.commits() {
+            return Err(bad("File selection requires a commit"));
+        }
+        if review.reviewed.is_some() && action != GitAction::Push {
+            return Err(bad("A push preview only applies to a push of existing commits"));
+        }
         let commit = match (action.commits(), commit) {
             (true, Some(message)) => {
                 check_text("commit message", &message.subject, &message.body)?;
@@ -412,7 +424,7 @@ impl<B: Backend> Orchestrator<B> {
                     action,
                     commit,
                     pr,
-                    approved_hooks,
+                    review,
                     managed,
                 },
                 &mut done,
@@ -436,13 +448,29 @@ impl<B: Backend> Orchestrator<B> {
             action,
             commit,
             pr,
-            approved_hooks,
+            review:
+                Review {
+                    paths,
+                    reviewed,
+                    approved_hooks,
+                },
             managed,
         } = steps;
         let approved_hooks = approved_hooks.as_ref();
         let managed = managed.as_ref();
         let dir = &target.dir;
         let mut status = ops::status(dir, target.worktree).await;
+        let reviewed_range = if let Some(digest) = reviewed {
+            let range = super::preview::Range::read(dir, &status).await?;
+            if range.digest != digest {
+                return Err(conflict(
+                    "The branch or push destination changed. Review the push again.",
+                ));
+            }
+            Some(range)
+        } else {
+            None
+        };
         // Ask before staging or committing. Release the lock while the user decides.
         if action.pushes() {
             let (remote, branch, tracked) = push_target(&status)?;
@@ -469,7 +497,14 @@ impl<B: Backend> Orchestrator<B> {
                     format!("{remote}/{branch}"),
                 )
                 .await?;
-                if let Some(hooks) = plan.request(self, approved_hooks).await? {
+                if let Some(mut hooks) = plan.request(self, approved_hooks).await? {
+                    if action == GitAction::Push {
+                        let range = match reviewed_range {
+                            Some(range) => range,
+                            None => super::preview::Range::read(dir, &status).await?,
+                        };
+                        hooks.preview = Some(Box::new(range.preview(dir).await?));
+                    }
                     return Ok(Some(hooks));
                 }
             }
@@ -479,21 +514,34 @@ impl<B: Backend> Orchestrator<B> {
                 return Err(conflict("Resolve the merge conflicts before committing"));
             }
             if status.changed() == 0 {
-                if action == GitAction::Commit {
+                if action == GitAction::Commit || paths.is_some() {
                     return Err(conflict("There is nothing to commit"));
                 }
             } else {
-                git(dir, ["add", "-A", "--", "."])
-                    .deadline(SLOW)
-                    .output()
-                    .await
-                    .map_err(git_error)?;
+                if let Some(paths) = &paths {
+                    super::selection::prepare_commit(dir, paths).await?;
+                } else {
+                    git(dir, ["add", "-A", "--", "."])
+                        .deadline(SLOW)
+                        .output()
+                        .await
+                        .map_err(git_error)?;
+                }
                 let mut args = vec!["commit", "--quiet", "-m", message.subject.trim()];
                 let body = message.body.trim();
                 if !body.is_empty() {
                     args.extend(["-m", body]);
                 }
-                git(dir, args).deadline(SLOW).output().await.map_err(git_error)?;
+                if let Some(paths) = &paths {
+                    args.extend(["--only", "--"]);
+                    args.extend(paths.iter().map(String::as_str));
+                }
+                git(dir, args)
+                    .env("GIT_LITERAL_PATHSPECS", "1")
+                    .deadline(SLOW)
+                    .output()
+                    .await
+                    .map_err(git_error)?;
                 let head = git(dir, ["rev-parse", "--short", "HEAD"])
                     .output()
                     .await
@@ -512,7 +560,8 @@ impl<B: Backend> Orchestrator<B> {
             ));
         }
         if !tracked || status.ahead > 0 {
-            let refspec = format!("HEAD:refs/heads/{on_remote}");
+            let pinned = reviewed_range.as_ref().map(|r| r.head.as_str());
+            let refspec = format!("{}:refs/heads/{on_remote}", pinned.unwrap_or("HEAD"));
             // A commit hook or another process may have changed the hook set.
             let plan = super::hooks::inspect(
                 dir,
@@ -525,7 +574,9 @@ impl<B: Backend> Orchestrator<B> {
                 return Err(conflict("Push hooks changed. Review them before pushing again."));
             }
             if let Some(managed) = managed {
-                managed.push(target, &status, plan, approved_hooks, done).await?;
+                managed
+                    .push(target, &status, plan, approved_hooks, done, pinned)
+                    .await?;
             } else {
                 // A commit hook may have changed the remote since we chose the route.
                 if self.git.upstream_link(dir, &target.common).await?.is_some() {
@@ -534,12 +585,28 @@ impl<B: Backend> Orchestrator<B> {
                     ));
                 }
                 let mut args = vec!["push", "--porcelain"];
-                if !tracked {
+                if !tracked && pinned.is_none() {
                     args.push("--set-upstream");
                 }
-                args.extend([remote.as_str(), refspec.as_str()]);
+                args.extend(["--", remote.as_str(), refspec.as_str()]);
                 plan.run(dir, args, approved_hooks).await?;
                 done.pushed = Some(format!("{remote}/{on_remote}"));
+                // Git cannot infer a local branch from an object ID in the refspec.
+                if !tracked && let Some(range) = &reviewed_range {
+                    git(
+                        dir,
+                        [
+                            "branch",
+                            "--set-upstream-to",
+                            &range.destination,
+                            "--",
+                            &range.source,
+                        ],
+                    )
+                    .output()
+                    .await
+                    .map_err(git_error)?;
+                }
             }
             status = ops::status(dir, target.worktree).await;
         } else if action == GitAction::Push {
