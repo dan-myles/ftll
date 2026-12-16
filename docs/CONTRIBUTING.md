@@ -79,12 +79,14 @@ ftll service status | logs -f | uninstall       # ...and look after it (`--role 
 
 ```sh
 cargo fmt --all
-cargo lint                                      # clippy on every target, warnings are errors
-cargo test --workspace
+scripts/check.sh                                # format, lint, build and test what changed
+scripts/check.sh --full                         # the same over the whole workspace
 cargo test -p <crate> --test it <module>::      # one integration-test module
 ```
 
-Run all three before you call work done. The hourly main check runs locally on macOS.
+Run `scripts/check.sh` before you call work done. It tests every crate the change can reach
+through the dependency graph ([CHECKS.md](CHECKS.md)). The hourly main check runs the full
+workspace locally on macOS.
 
 - **One integration-test binary per crate**: `tests/it/main.rs`, with a module per subject in
   `tests/it/<module>.rs`. Never add a file directly under `tests/`: each one is another binary
@@ -225,10 +227,9 @@ ftll/
 - **Branch from main** and keep each change to one subject. Maintainers push a checked
   commit directly from the worktree with `git push origin HEAD:refs/heads/main`.
   Use a normal fast-forward push. Contributors without push access can open a pull request.
-- **Check the exact code that lands.** Rebase on main, then run `cargo fmt --all --check`,
-  `cargo lint` and the tests of every crate you changed and every crate that depends on it
-  (`cargo test --workspace` if you touched a shared crate such as the protocol, store or design).
-  If main advances, rebase, lint again and rerun affected tests. Never force-push main.
+- **Check the exact code that lands.** Rebase on main, then run `scripts/check.sh`. It runs
+  the tests of every crate you changed and every crate that depends on it, and everything when
+  you touched shared config. If main advances, rebase and run it again. Never force-push main.
 - **Verify UI changes** with local dark and light snapshots, Runtime tests and a disposable
   desktop run. Include the test results in the handoff. Keep screenshots local.
 - **A protocol change** bumps `PROTOCOL_VERSION` (STYLE.md has the rule).

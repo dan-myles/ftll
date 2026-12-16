@@ -9,6 +9,8 @@ structural changes. [docs/README.md](docs/README.md) indexes every doc.
 ## Commands
 
 ```sh
+scripts/check.sh           # format, lint, build and test what changed (docs/CHECKS.md)
+scripts/check.sh --full    # the same over the whole workspace
 cargo test --workspace     # all tests, including headless UI tests
 cargo lint                 # clippy, warnings are errors
 cargo fmt --all
@@ -16,7 +18,7 @@ cargo desktop -- --snap ftll.png --scene demo   # look at the UI without a windo
 cargo ftll up                                   # run this machine's FTLL on 127.0.0.1:7420
 ```
 
-Run `cargo fmt --all`, `cargo lint` and `cargo test --workspace` before calling work done.
+Run `cargo fmt --all`, then `scripts/check.sh`, before calling work done.
 
 ## Rules
 

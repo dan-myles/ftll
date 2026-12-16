@@ -1,0 +1,118 @@
+# Checks
+
+Four checks guard every change to the Rust workspace: format, lint, build and test. One script
+runs them:
+
+```sh
+scripts/check.sh                # all four, for what changed since origin/main
+scripts/check.sh test           # one step: fmt, lint, build or test (or several)
+scripts/check.sh --full         # the whole workspace (task check:native)
+```
+
+Run it through the machine gate on the shared Mac: `/tmp/ftll-wave/gate.sh scripts/check.sh`.
+It builds with `CARGO_BUILD_JOBS=4` unless that is set. The hourly main check and the nightly
+run the full workspace, and are the backstop for the changed-only mode.
+
+## What "changed" covers
+
+The change is every file that differs from the merge base with `origin/main`, committed or not,
+plus untracked files. `FTLL_CHECK_BASE=<rev>` picks another base.
+
+- **fmt** checks the changed `.rs` files with `rustfmt`, since formatting is per file.
+- **lint** runs `scripts/slop-check.sh`, `cargo machete` and clippy over the whole workspace.
+  Cargo rechecks only the crates whose inputs changed, so the whole workspace costs no more than
+  the affected crates, and features unify exactly as in `--full`.
+- **build** builds every target of the workspace, by the same rule.
+- **test** runs every test binary and doctest of the crates the change can break.
+  `scripts/affected.py` selects them from the dependency graph:
+  1. the crate that holds each changed file;
+  2. any crate whose sources read a changed path through a literal `include_str!`,
+     `include_bytes!` or `CARGO_MANIFEST_DIR` join (ftll-design reads ftll-visual's tokens, and
+     ftll-cli and ftll-webview read `docs/examples/studio-board.html`);
+  3. every crate that depends on one of those through normal, dev or build dependencies,
+     transitively.
+
+  A change to shared config runs the full checks. Shared config means `Cargo.lock`, any
+  `Cargo.toml`, `.cargo/`, the toolchain, `rustfmt.toml` or these scripts. So does a new source
+  that joins off the repo root and isn't listed in `ROOT_READS`.
+
+  The step is `cargo test --workspace --tests` with `scripts/check.sh --runner` as Cargo's test
+  runner, which skips binaries of crates outside the selection. Cargo still sets every test's
+  environment and folder (one test needs rustup's `RUSTUP_HOME`, which Cargo passes on), and
+  features unify over the workspace as in `--full`. `cargo test -p` would unify them over the
+  selected crates only, and rebuild dependencies for every new selection: 341 s the first time
+  for `-p ftll-ui -p ftll-design -p ftll-desktop`. Doctests run with `cargo test --doc -p` for
+  the affected library crates: 2 to 8 s warm, but the first run for a new set of crates builds
+  their dependencies once with that set's features (147 s for ftll-webview).
+
+A test that reads another crate's files at run time must name the path as a literal joined to
+`CARGO_MANIFEST_DIR`, or `scripts/affected.py` can't see it.
+
+## Timings
+
+The shared Mac, warm, `CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4`, load 7 to 13. The median of
+3 runs, in seconds. The change is one line in a crate's `lib.rs`. "Before" is what workers ran:
+`cargo fmt --all --check`, `cargo lint`, then `cargo test -p ftll-ui -p ftll-design -p
+ftll-desktop` for a UI change and `cargo test --workspace` otherwise.
+
+| Change | Step | Before | `scripts/check.sh` |
+| --- | --- | ---: | ---: |
+| none | fmt | 3.0 | 0.3 |
+| none | lint | 0.8 | 1.3 |
+| none | build | 0.5 | 0.7 |
+| none | test | 124.0 | 0.3 |
+| none | **total** | **128** | **2.6** |
+| ftll-ui | fmt | 3.2 | 1.6 |
+| ftll-ui | lint | 3.2 | 3.5 |
+| ftll-ui | build | 3.8 | 4.2 |
+| ftll-ui | test | 131.2 | 132.2 |
+| ftll-ui | **total** | **141** | **142** |
+| ftll-protocol | fmt | 3.0 | 0.4 |
+| ftll-protocol | lint | 10.1 | 36.4 * |
+| ftll-protocol | build | 17.9 | 153.4 * |
+| ftll-protocol | test | 1656 † | 1653 * |
+
+\* One run, right after deleting the incremental state (22 GB), so lint and build rebuilt
+cold. Not comparable yet. † The hourly run's `cargo test --workspace` (21:07 to 21:35 UTC).
+
+The first `-p` build in "before" took 341 s (features unified over three crates); later runs
+reuse it. The test step was measured with an earlier runner that started test binaries itself;
+the current one has Cargo start them (see above) and runs the same binaries.
+
+So far the gain is a change that needs no tests (docs, web, other crates' leaves), and correct
+selection: the 3 to 16 crates a change can reach instead of a hand-picked list. An ftll-ui
+change is still about 140 s, all of it ftll-ui's own tests (next section).
+
+## Research (X1, 2026-12-16)
+
+- **Joggernaut** (usejog.com/docs/joggernaut, /slow, /cache; github.com/usejog/joggernaut):
+  measure medians over comparable runs in the same cache state, warm against warm; work only on
+  the critical path; a cache key must cover toolchain, flags and platform, and a cache must be
+  timed against a plain rebuild because it can lose; rank slow tests from the runner's per-test
+  report. Its skills target GitHub Actions and never select tests before a merge. Here the
+  hourly full run is the merge backstop, so local checks select from the graph.
+- **kache** (github.com/kunobi-ninja/kache, v2.5.1): a `RUSTC_WRAPPER` with a content-addressed
+  local store that clones (APFS copy-on-write) build units into each worktree's `target/`,
+  including bins, test binaries and proc-macros, with a size cap (`local_max_size`). It helps
+  cold builds in new worktrees, not the warm rebuild of the crate being edited, which here takes
+  3 to 4 s already. `kache init` edits `~/.cargo/config.toml` and shell files, installs a login
+  service and deletes the `target/` of removed worktrees, so it may only ever run as an env var
+  inside a script. Not adopted yet.
+- **sccache** can't cache crates that link (bins, test binaries, proc-macros) or incremental
+  crates, which is all of a warm check's work here.
+- **A shared `CARGO_TARGET_DIR`** saves disk, but Cargo locks the target dir for each build, so
+  three workers would queue on one lock, and switching branches invalidates each other's units.
+- **cargo-nextest** (0.9.154) runs each test in its own process. Rune loads its fonts once per
+  process, so an ftll-ui test that takes 0.03 s under `cargo test` takes 0.3 s under nextest, and
+  the ftll-ui run took 168 s against 131 s. Not adopted.
+- **Incremental state** is the biggest share of a target dir: 22 GB of 49 GB here, with a 2 GB
+  copy of ftll-ui's for each target kind and feature set.
+
+## What's left
+
+- ftll-ui's tests cost about 120 s warm at 4 threads, and seven of them hold most of it: the
+  scene loops in `tests/it/design.rs` (70, 49 and 25 s) and four motion checks in
+  `src/motion/tests.rs` (31 to 42 s). The rest of its 600 tests take about 18 s together.
+- A protocol change reaches 16 of 24 crates, including the commander's and the satellite's
+  simulations (860 s and 300 s of the hourly run), so it can't reach 15 s without making those
+  faster.

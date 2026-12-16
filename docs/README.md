@@ -4,6 +4,7 @@
 
 - [CONTRIBUTING.md](CONTRIBUTING.md): build, run, test, the repository layout, how a change lands
 - [STYLE.md](STYLE.md): how the code and the words are written
+- [CHECKS.md](CHECKS.md): format, lint, build and test, for a change or the whole workspace
 - [HEADLESS.md](HEADLESS.md): a construct or satellite without a screen, and a Mac that only connects to one
 - [THIRD-PARTY.md](THIRD-PARTY.md): fonts, images and code FTLL ships under their own licences
 
