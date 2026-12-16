@@ -20,6 +20,7 @@
 pub mod actions;
 pub(crate) mod autopilot;
 pub mod checkpoint;
+mod create;
 pub mod forge;
 mod gitlab;
 pub(crate) mod group;
@@ -172,7 +173,8 @@ impl Git {
     }
 
     // Git actions
-    /// The forge pull requests go to.
+    /// Only a scripted fixture can supply a local GitHub CLI.
+    #[cfg(feature = "test-seams")]
     pub fn forge(&self) -> Arc<dyn forge::Forge> {
         self.prs.forge()
     }
@@ -194,6 +196,7 @@ impl Git {
     }
 
     /// Uses `forge` for pull requests, read on `timing`.
+    #[cfg(feature = "test-seams")]
     pub fn configure_forge(&self, forge: Arc<dyn forge::Forge>, timing: pr::Timing) {
         self.prs.configure(forge, timing);
     }

@@ -253,6 +253,15 @@ pub fn branch_ok(branch: &str) -> bool {
             .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
 }
 
+/// The original client command supplies the repository name and visibility.
+/// The satellite reports its existing origin and the exact first branch tip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum CreateStep {
+    Create { origin: Option<RepoKey> },
+    Push { branch: String, commit: String },
+}
+
 /// The branch under the satellite's repository lock. The commander resolves the machine,
 /// repository, remote and any pull request text from its own pending action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

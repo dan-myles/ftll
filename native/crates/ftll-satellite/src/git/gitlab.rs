@@ -608,19 +608,6 @@ impl Forge for Repo {
         })
     }
 
-    fn publish<'a>(
-        &'a self,
-        _dir: &'a Path,
-        _name: &'a str,
-        _private: bool,
-    ) -> BoxFuture<'a, Result<String>> {
-        Box::pin(async { unsupported("Publishing repositories") })
-    }
-
-    fn orgs(&self, _limit: usize) -> BoxFuture<'_, Result<Vec<String>>> {
-        Box::pin(async { unsupported("Listing organizations") })
-    }
-
     fn issue_list<'a>(
         &'a self,
         dir: &'a Path,

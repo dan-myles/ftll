@@ -137,6 +137,7 @@ impl Core {
             &[
                 &COMMANDER,
                 &crate::repos::edits::SUBJECT,
+                &crate::repos::create::SUBJECT,
                 &crate::auth::TRUST,
                 &crate::tools::TOOLS,
                 &crate::loadout::CONFIG,

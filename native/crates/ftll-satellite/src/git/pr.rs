@@ -27,7 +27,9 @@ use ftll_protocol::{Command, ErrorCode, Event, ProjectId, Reply, RequestId, RpcE
 use futures_util::{StreamExt, stream};
 use tokio::sync::Notify;
 
-use super::forge::{Detail, Forge, ForgeError, Gh, Outcome, Remark, selector};
+use super::forge::{Detail, ForgeError, Outcome, Remark, selector};
+#[cfg(feature = "test-seams")]
+use super::forge::{Forge, Gh};
 use super::{bad, ops};
 use crate::orchestrator::{Orchestrator, internal, not_found};
 use crate::store::prs::Row;
@@ -172,6 +174,7 @@ fn closed_mark(id: &ThreadId, pr: &Detail) -> Row {
 
 /// What the satellite keeps for pull requests.
 pub struct Prs {
+    #[cfg(feature = "test-seams")]
     forge: Mutex<Arc<dyn Forge>>,
     timing: Mutex<Timing>,
     locks: Mutex<HashMap<ThreadId, Arc<tokio::sync::Mutex<()>>>>,
@@ -187,7 +190,8 @@ pub struct Prs {
 impl Default for Prs {
     fn default() -> Self {
         Self {
-            forge: Mutex::new(Arc::new(Gh::new("gh"))),
+            #[cfg(feature = "test-seams")]
+            forge: Mutex::new(Arc::new(Gh::new(""))),
             timing: Mutex::new(Timing::default()),
             locks: Mutex::default(),
             due: Mutex::default(),
@@ -205,10 +209,12 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Prs {
+    #[cfg(feature = "test-seams")]
     pub fn forge(&self) -> Arc<dyn Forge> {
         lock(&self.forge).clone()
     }
 
+    #[cfg(feature = "test-seams")]
     pub fn configure(&self, forge: Arc<dyn Forge>, timing: Timing) {
         *lock(&self.forge) = forge;
         *lock(&self.timing) = timing;
