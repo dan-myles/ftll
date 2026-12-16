@@ -30,6 +30,20 @@ pub(crate) enum FirstContact {
 const CONTACT_WAKE: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"ftllhome"));
 const CONTACT_WAIT: f64 = 5.0;
 
+/// Whether the main column shows Home, including behind the palette.
+pub(crate) fn visible(s: &State) -> bool {
+    s.selected.is_none()
+        && !s.onboarding.open
+        && !s.sidebar.settings
+        && !s.feedback.open
+        && !s.swarms.open
+        && !s.machines.open
+        && s.pulls.open.is_none()
+        && !s.hub.automations.open
+        && s.hub.open.is_none()
+        && s.queue.open.is_none()
+}
+
 pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if s.store.shell.seq.is_some() {
         if let FirstContact::Waiting(_) = s.first_contact {
@@ -218,11 +232,14 @@ fn contact(s: &State, th: &Theme) -> El {
                 .wrap_anywhere()
         }))
         .children(detail.map(|reason| {
-            text::para(th, reason, brand::CODE)
-                .key("contact-error")
-                .color(th.ink2)
-                .selectable(true)
-                .wrap_anywhere()
+            motion::above_controls(
+                th,
+                text::para(th, reason, brand::CODE)
+                    .key("contact-error")
+                    .color(th.ink2)
+                    .selectable(true)
+                    .wrap_anywhere(),
+            )
         }))
         .children(actions)
 }
@@ -231,7 +248,7 @@ fn contact(s: &State, th: &Theme) -> El {
 pub fn view(s: &State, th: &Theme) -> El {
     // The name and the deadline can change without a shell event.
     if s.store.shell.seq.is_none() {
-        return build(s, th);
+        return build(s, th).key("empty-place");
     }
     // Rebuilt when what it lists can change, never per frame: the shell, the swarms, the minute.
     use std::hash::{Hash, Hasher};
@@ -332,7 +349,6 @@ fn build(s: &State, th: &Theme) -> El {
     // In the L frame its top bar holds the window; other frames need a bar of the home's own.
     let own_bar = s.appearance.look.frame != ftll_design::window::Frame::L;
     col()
-        .key("empty-place")
         .grow(1.0)
         .w_full()
         .children(own_bar.then(|| glass::bar(th, row().key("empty-bar").window_drag().w_full().h(size::BAR))))
@@ -586,7 +602,6 @@ fn overview(s: &State, th: &Theme) -> El {
         .w_full()
         .max_w(size::HOME_WIDTH)
         .pt(space::X4 + 2.)
-        .gap(space::X8)
         .child(head);
     // The queue and the badge describe the same requests. Until it arrives, the
     // sidebar has the local threads and swarms that can already be opened.
@@ -626,7 +641,7 @@ fn overview(s: &State, th: &Theme) -> El {
                 review = review.child(more(th, waiting_count));
             }
         }
-        list = list.child(review);
+        list = list.child(motion::above_controls(th, review.mt(space::X8)));
     }
     for (key, name, threads) in [
         ("home-running", th.tr("Running").to_owned(), running),
@@ -640,7 +655,7 @@ fn overview(s: &State, th: &Theme) -> El {
         if threads.count == 0 {
             continue;
         }
-        let heading = row()
+        let heading = motion::moves(row())
             .key(key)
             .w_full()
             .center_y()
@@ -653,18 +668,20 @@ fn overview(s: &State, th: &Theme) -> El {
                 text::NEW_THREAD_TIME,
                 th.ink3,
             ));
-        list = list.child(
-            col()
-                .w_full()
-                .child(heading)
-                .children(
-                    threads
-                        .shown
-                        .iter()
-                        .map(|(_, _, thread)| row_for(s, th, thread, now, key)),
-                )
-                .children((threads.count > LISTED).then(|| more(th, threads.count))),
-        );
+        // Keep each row in the page's coordinates. A section moving up
+        // while a new thread pushes its rows down must not move them twice.
+        list = list
+            .child(motion::above_controls(th, heading.mt(space::X8)))
+            .children(
+                threads
+                    .shown
+                    .iter()
+                    .map(|(_, _, thread)| row_for(s, th, thread, now, key)),
+            )
+            .children(
+                (threads.count > LISTED)
+                    .then(|| motion::moves(more(th, threads.count)).key(format!("{key}-more"))),
+            );
     }
     list
 }
@@ -694,7 +711,7 @@ fn request(s: &State, th: &Theme, entry: &Entry) -> El {
         format!("{ask} · {place}")
     };
     let key = entry.key.clone();
-    motion::enter(
+    motion::unfold_late(
         row()
             .key(format!("home-request-{}", entry.key))
             .w_full()
@@ -795,9 +812,13 @@ fn channel(th: &Theme, key: String, title: &str, status: Option<Status>, meta: S
                         .help(title.to_owned()),
                 )
                 .children(detail.then(|| {
-                    text::clipped(th, &meta, text::NEW_THREAD_META)
-                        .color(th.ink3)
-                        .help(meta.clone())
+                    motion::words(
+                        th,
+                        text::clipped(th, &meta, text::NEW_THREAD_META)
+                            .key(format!("home-detail-{}", rune::memo::digest(&meta).0))
+                            .color(th.ink3)
+                            .help(meta.clone()),
+                    )
                 })),
         )
         .children((!detail).then(|| {
@@ -918,18 +939,21 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
             .transition_motion(motion::ENTER, rune::Anim::INSTANT)
             .motion_intent(rune::MotionIntent::CUT)
     };
-    motion::hover(
-        entry
-            .matched(format!("home-thread-{}", thread.id))
-            // A cross-section move spans the page, well beyond a hover wash.
-            .matched_motion(motion::GLIDE)
-            .role("button")
-            .focusable(true)
-            .label(thread.title.clone())
-            .hit(),
-        th.hover,
-    )
-    .on_press(move |s: &mut State| s.open_thread(id.clone()))
+    // When the Inbox grows, move the headings and rows on the same spring.
+    // A faster hover spring on the row would carry it through the next heading.
+    motion::moves(entry)
+        .hover_motion(motion::HAND, motion::HAND)
+        .hover_fill(th.hover)
+        .fill(th.base)
+        .matched(format!("home-thread-{}", thread.id))
+        // A cross-section move spans the page, well beyond a hover wash.
+        .matched_motion(motion::GLIDE)
+        .press_fill(th.select)
+        .role("button")
+        .focusable(true)
+        .label(thread.title.clone())
+        .hit()
+        .on_press(move |s: &mut State| s.open_thread(id.clone()))
 }
 
 /// Keep the search out of the draft's edit loop. A Git status can arrive after the shell.
@@ -969,6 +993,7 @@ pub(crate) fn recent(s: &State, th: &Theme, current: &Thread, project: &str) -> 
         }
         let title = localized!(th, "Recent in {project}", "Recientes en {project}");
         col()
+            .key("project-recents")
             .w_full()
             .child(
                 text::clipped(th, title, text::HOME_SECTION)
@@ -1011,6 +1036,7 @@ fn recent_row(s: &State, th: &Theme, thread: &Thread, now: i64) -> El {
     motion::hover(
         row()
             .key(format!("recent-thread-{id}"))
+            .press_fill(th.select)
             .role("button")
             .label(format!("{} · {detail}", thread.title))
             .focusable(true)

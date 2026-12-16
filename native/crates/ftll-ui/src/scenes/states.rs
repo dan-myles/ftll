@@ -378,3 +378,29 @@ pub fn files_unavailable(s: &mut State) {
 pub fn files_error(s: &mut State) {
     files(s, crate::files::Dir::MissingRoot);
 }
+
+/// Try a failed watch again. A missing thread sends the reader back to
+/// the list, while an unreachable machine allows another attempt.
+pub fn retry_thread(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    use ftll_protocol::{ErrorCode, RpcError};
+    thread_loading(s);
+    s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+    let unavailable = |code, message: &str| {
+        Step::update(Update::Unavailable {
+            topic: Topic::Thread("t-sqlite".into()),
+            error: RpcError::new(code, message),
+        })
+    };
+    s.motion.play(Feed::new(vec![
+        (0.4, unavailable(ErrorCode::Unreachable, "Can’t reach studio.")),
+        (1.1, Step::Act(State::retry_load)),
+        (
+            1.8,
+            unavailable(
+                ErrorCode::NotFound,
+                "The thread is no longer available on studio.",
+            ),
+        ),
+    ]));
+}

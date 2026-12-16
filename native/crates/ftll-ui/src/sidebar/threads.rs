@@ -328,12 +328,14 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
         };
         // Keep the clock and other details still. Only the new status fades
         // in, even when the row itself is moving into place.
-        items.push(motion::screen(
-            text::clipped(th, words, text::LIST_META)
-                .key(format!("status-words.{}", glance.label()))
-                .color(ink)
-                .shrink(),
-        ));
+        let status = text::clipped(th, words, text::LIST_META)
+            .key(format!("status-words.{}", glance.label()))
+            .color(ink)
+            .shrink();
+        items.push(match glance {
+            Glance::Paused | Glance::Resuming { .. } => motion::words(th, status),
+            _ => motion::screen(status),
+        });
     }
     if let Some(machine) = away_machine(s, thread) {
         items.push(item(
@@ -525,7 +527,12 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
             .or_else(|| if two { shelf_mark() } else { None });
         el().size(icon::SIZE, LINE).center().children(mark)
     };
-    let state = glance.map_or("", Glance::label);
+    // Scheduling or cancelling a retry changes the words under the title.
+    // Both states use the same clock.
+    let state = match glance {
+        Some(Glance::Paused | Glance::Resuming { .. }) => "limit",
+        _ => glance.map_or("", Glance::label),
+    };
     let trailing = row()
         .key("state")
         .w(space::X8)

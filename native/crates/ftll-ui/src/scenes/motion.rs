@@ -260,6 +260,76 @@ pub fn approval(s: &mut State) {
     ]));
 }
 
+fn queue_update(q: ftll_protocol::queue::Queue) -> Step {
+    Step::update(Update::Stream {
+        topic: Topic::Queue,
+        item: StreamItem::Queue(Box::new(q)),
+    })
+}
+
+// Home receives the shell event. The cached view for the thread we
+// subsequently open also needs the end of its run.
+fn finished() -> Step {
+    Step::update(event(
+        Topic::Thread("t-hill".into()),
+        43,
+        Event::ThreadStatusChanged {
+            thread: "t-hill".into(),
+            status: ThreadStatus::Idle,
+            activity: None,
+        },
+    ))
+}
+
+/// Requests leave independently. The activity changes before its thread
+/// moves to Recent, and a new request makes room at the top.
+pub fn home(s: &mut State) {
+    super::hill::home_review(s);
+    // Hill adds example swarms outside the store. Start with the set
+    // the first shell event will derive from the fixture.
+    s.orchestrators.clear();
+    let mut one = s.store.queue.clone().unwrap();
+    one.entries.truncate(1);
+    one.total = 1;
+    let empty = ftll_protocol::queue::Queue::default();
+    let back = ftll_protocol::queue::Queue {
+        entries: vec![crate::queue::scenes::dream_question()],
+        total: 1,
+        ..Default::default()
+    };
+    s.motion.play(Feed::new(vec![
+        (0.4, queue_update(one)),
+        (1.1, queue_update(empty)),
+        (
+            1.8,
+            Step::update(event(
+                Topic::Shell,
+                42,
+                Event::ThreadStatusChanged {
+                    thread: "t-hill".into(),
+                    status: ThreadStatus::Running,
+                    activity: Some("Writing layout.rs".into()),
+                },
+            )),
+        ),
+        (2.5, status(43, "t-hill", ThreadStatus::Idle)),
+        (2.5, finished()),
+        (3.2, queue_update(back)),
+        (3.9, Step::Act(|s| s.open_thread("t-hill".into()))),
+    ]));
+}
+
+/// The draft hides project shortcuts from the first keystroke.
+pub fn recent(s: &mut State) {
+    super::hill::new_thread(s);
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Act(|s| s.composer.set_draft("Check the layout"))),
+        (1.1, Step::Act(|s| s.composer.set_draft(""))),
+        (1.7, finished()),
+        (1.8, Step::Act(|s| s.open_thread("t-hill".into()))),
+    ]));
+}
+
 /// The Inbox's beats: a decision arrives, then the open one is answered and leaves, and the
 /// rail's count rolls with each.
 pub fn inbox(s: &mut State) {
@@ -277,12 +347,6 @@ pub fn inbox(s: &mut State) {
         answered.entries.retain(|e| e.key != open);
         answered.total = answered.total.saturating_sub(1);
     }
-    let queue_update = |q: ftll_protocol::queue::Queue| {
-        Step::update(Update::Stream {
-            topic: Topic::Queue,
-            item: StreamItem::Queue(Box::new(q)),
-        })
-    };
     s.motion.play(Feed::new(vec![
         (0.3, queue_update(arrived)),
         (1.4, queue_update(answered)),

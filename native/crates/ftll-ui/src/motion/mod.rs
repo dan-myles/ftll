@@ -144,10 +144,25 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
             }
             true
         }
+        // Latency samples update the number without moving the whole header.
+        Update::Link(next) => {
+            !s.sidebar.closed
+                && !s.onboarding.open
+                && s.store.link.as_ref().is_some_and(|old| old.route != next.route)
+        }
         // The first connection finishes pairing, even if it beats the receipt.
         Update::Connected { machine, .. } => s.onboarding.joining(machine),
         _ => false,
     };
+    // A shell activity summary changes one line on Home. Keep it out of
+    // the transcript's update path and leave the sidebar anchor alone.
+    let activity = matches!(
+        &update,
+        Update::Stream { topic: Topic::Shell, item: StreamItem::Event(record) }
+            if matches!(&record.event, Event::ThreadStatusChanged { activity: Some(_), .. })
+    ) && tx.window_visible()
+        && !s.motion.reduced()
+        && crate::home::visible(s);
     let beat = link || beat(&s.store, &update) || ui_beat(s, &update);
     // At the top, hold the list while Rune grows a new row into place.
     // Farther down, let the virtual list anchor the reader's row instead.
@@ -203,7 +218,7 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
     let advanced = draft.is_some_and(|(generation, picking)| {
         generation != s.composer.generation || (!picking && s.machines.picker.is_some())
     });
-    if beat || arrival || advanced || catalog.is_some_and(|before| mentions(s) > before) {
+    if beat || activity || arrival || advanced || catalog.is_some_and(|before| mentions(s) > before) {
         tx.animated();
     }
 }
@@ -259,6 +274,7 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
             || (s.settings.accounts.list.is_some() && s.settings.accounts.loading.as_ref() == Some(request))
     };
     if visible_reply
+        || (matches!(reply, Some(Reply::UsageLimits { limits: Some(_) })) && s.expects_limits(request))
         || s.artifact_beat(request, reply.is_some())
         || s.shows_root_listing(request)
         || s.composer.popover.expects_results(request)

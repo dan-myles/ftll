@@ -628,8 +628,8 @@ pub fn view(s: &State, th: &Theme, frost: bool, measure: f32) -> El {
         .key("composer-area")
         .w_full()
         .max_w(measure)
-        .children(queue)
-        .children(limits)
+        .children(queue.map(|panel| theme::motion::above_controls(th, panel)))
+        .children(limits.map(|line| theme::motion::above_controls(th, line)))
         .children(input::suggestion(s, th))
         .children(attachments)
         .child(card)
@@ -698,12 +698,19 @@ pub(crate) fn status_strip(
                 .min_w(160.)
                 .shrink()
                 .gap(3.)
-                .child(text::clipped(th, title, text::TURN_TITLE).key(key).color(th.ink))
-                .child(
+                .child(theme::motion::words(
+                    th,
+                    col()
+                        .key(format!("status-title-{}", rune::memo::digest(&title).0))
+                        .child(text::clipped(th, title, text::TURN_TITLE).key(key).color(th.ink)),
+                ))
+                .child(theme::motion::words(
+                    th,
                     text::para(th, detail, text::ACTIVITY)
+                        .key(format!("status-detail-{}", rune::memo::digest(&detail).0))
                         .wrap_anywhere()
                         .color(th.ink3),
-                ),
+                )),
         )
         .child(actions)
 }
@@ -716,7 +723,12 @@ pub fn sent_footer(item: &TurnItem, view: &ThreadView, th: &Theme) -> El {
             let (line, actions) = delivery_line(th.language, undelivered.state, &undelivered.error);
             let key = format!("undelivered-{id}");
             if !actions {
-                return footer.child(text::para(th, line, text::TURN_DETAIL).key(key).color(th.ink3));
+                return theme::motion::words(
+                    th,
+                    footer
+                        .key(format!("delivery-note-{id}"))
+                        .child(text::para(th, line, text::TURN_DETAIL).key(key).color(th.ink3)),
+                );
             }
             let title = if undelivered.state == DeliveryState::Unconfirmed {
                 localized!(th, "Delivery unconfirmed", "Entrega sin confirmar")
@@ -745,9 +757,12 @@ pub fn sent_footer(item: &TurnItem, view: &ThreadView, th: &Theme) -> El {
             } else {
                 undelivered.error.clone()
             };
-            status_strip(th, key, &title, &detail, false, controls)
-                .help(undelivered.error.clone())
-                .label(line)
+            theme::motion::screen(
+                status_strip(th, key, &title, &detail, false, controls)
+                    .key(format!("delivery-actions-{id}"))
+                    .help(undelivered.error.clone())
+                    .label(line),
+            )
         }
         None if view.session_from.is_some_and(|from| item.ordinal < from) => footer,
         None => {

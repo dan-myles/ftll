@@ -791,7 +791,95 @@ fn the_beats_spring_without_snapping() {
                 );
             }
         }
+        if name == "motion-recent" {
+            let recent = run
+                .rec
+                .tracks
+                .iter()
+                .find(|t| t.path.ends_with("/project-recents"))
+                .unwrap();
+            assert!(
+                recent
+                    .frames
+                    .iter()
+                    .any(|(_, frame)| frame.op > 0. && frame.op < 1.)
+            );
+            assert_eq!(run.rt.state.selected.as_ref().unwrap().as_str(), "t-hill");
+        }
+        if name == "motion-home" {
+            assert!(
+                run.rec
+                    .tracks
+                    .iter()
+                    .any(|t| t.text.as_deref() == Some("Writing layout.rs"))
+            );
+            assert!(
+                run.rec
+                    .tracks
+                    .iter()
+                    .any(|t| t.path.ends_with("/home-recent-thread-t-hill"))
+            );
+            assert_eq!(run.rt.state.selected.as_ref().unwrap().as_str(), "t-hill");
+        }
+        if name == "motion-queue-changes" {
+            for key in ["/queue-confirm", "/queue-keep", "/queued-q3", "/queued-error-q2"] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            assert!(run.rt.find("queue-clear").is_some());
+            assert!(run.rt.find("queued-q3").is_some());
+            assert!(run.rt.find("queued-q1").is_none());
+            assert!(run.rt.find("queued-q2").is_none());
+        }
+        if name == "motion-delivery" {
+            for key in ["/retry-u1", "/delivery-actions-u1", "/discard-u1"] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            assert!(run.rt.find("undelivered-u1").is_none());
+            assert!(run.rt.find("edit-from-u1").is_some());
+        }
+        if name == "motion-retry-thread" {
+            for key in ["/transcript-empty", "/retry-load", "/back-to-threads"] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            assert!(run.rt.find("retry-load").is_none());
+            assert!(run.rt.find("back-to-threads").is_some());
+        }
+        if name == "motion-capacity" {
+            for key in [
+                "/error-message-e1",
+                "/recover-e1",
+                "/usage-limit",
+                "/resume-at-reset",
+            ] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            assert!(run.rt.find("resume-at-reset").is_some());
+            assert!(run.rt.find("error-message-e1").is_none());
+        }
+        if name == "motion-connection" {
+            for key in ["/connection-explanation", "/connection-error", "/connection-back"] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            assert_eq!(run.rt.state.composer.draft.text, "Keep the draft here.");
+            assert!(run.rt.find("connection-strip").is_none());
+        }
         if name == "motion-tour" {
+            assert!(run.rec.tracks.iter().any(|t| t.path.ends_with("/tour-Autopilot")));
             assert!(run.rt.find("tour-Brief").is_some());
         }
         if name == "motion-artifact-comments" {
@@ -897,7 +985,17 @@ fn the_beats_spring_without_snapping() {
                 ],
                 "motion-swarms" => &["swarms-list/", "swarms-working.", "named-swarm-glass/"],
                 "motion-frame" => &["chief-summary.", "tab-row/"],
+                "motion-home" => &["home-request-", "home-headline/", "home-detail-"],
+                "motion-recent" => &["recent-thread-", "project-recents/"],
+                "motion-upgrade" => &["app-upgrade/"],
+                "motion-queue-changes" => &["queue/", "queue-rows/"],
+                "motion-retry-limit" => &["usage-limits/"],
+                "motion-delivery" => &["delivery-actions-", "delivery-note-"],
+                "motion-retry-thread" => &["transcript-empty/", "transcript-status/"],
+                "motion-capacity" => &["item-e1/", "usage-limits/"],
                 "motion-connection" => &[
+                    "connection-report/",
+                    "connection-actions/",
                     "connection-lamp/",
                     "connection-card/",
                     "connection-strip",

@@ -78,6 +78,13 @@ impl State {
         }
     }
 
+    pub(crate) fn expects_limits(&self, request: &ftll_protocol::RequestId) -> bool {
+        matches!(
+            self.composer.asked.get(request),
+            Some(Asked::Limits(project)) if self.current_project().as_ref() == Some(project)
+        )
+    }
+
     fn current_limits(&self) -> Option<&UsageLimits> {
         let project = self.current_project()?;
         self.composer.limits.get(&project)?.limits.as_ref()

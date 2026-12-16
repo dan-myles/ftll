@@ -55,6 +55,7 @@ pub(crate) fn banner(s: &State, th: &Theme) -> Option<El> {
         th.tr("Try again").to_owned()
     };
     let actions = row()
+        .key("connection-actions")
         .center_y()
         .gap(8.)
         .child(
@@ -76,13 +77,18 @@ pub(crate) fn banner(s: &State, th: &Theme) -> Option<El> {
         "Mantén FTLL abierto para enviar los mensajes en cola. Podrás responder a las solicitudes de aprobación cuando vuelvas a conectarte."
     );
     let status = if running { Status::Running } else { Status::Offline };
-    let body = motion::words(th, row().key(format!("connection-state.{status:?}")))
+    // A change in the connection or draft can change both lines.
+    // Keep Details and Retry mounted while their explanation changes.
+    let body = row()
+        .key("connection-line")
         .w_full()
         .center_y()
         .gap(12.)
-        .child(light)
-        .child(
+        .child(motion::swap("connection-mark", format_args!("{status:?}"), light))
+        .child(motion::words(
+            th,
             col()
+                .key(format!("connection-state.{status:?}.{draft}"))
                 .grow(1.)
                 .min_w(0.)
                 .gap(2.)
@@ -97,7 +103,7 @@ pub(crate) fn banner(s: &State, th: &Theme) -> Option<El> {
                         .color(th.ink2)
                         .wrap_anywhere(),
                 ),
-        )
+        ))
         .child(actions);
     let more = s.offline.details.then(|| {
         let remaining = s.outbox.as_ref().and_then(|out| out.retry_in());
@@ -121,7 +127,7 @@ pub(crate) fn banner(s: &State, th: &Theme) -> Option<El> {
         } else {
             None
         };
-        motion::unfold(col())
+        motion::unfold_late(col().key("connection-report"))
             .w_full()
             .gap(6.)
             .children(s.offline.lost_at.map(|at| {
@@ -149,8 +155,18 @@ pub(crate) fn banner(s: &State, th: &Theme) -> Option<El> {
                     .wrap_anywhere()
                     .selectable(true)
             }))
-            .children(elapsed.map(|line| text::line(th, line, brand::CODE).color(th.ink2)))
-            .child(text::para(th, info.clone(), brand::BODY).color(th.ink2))
+            .children(elapsed.map(|line| {
+                motion::screen(
+                    text::line(th, line, brand::CODE)
+                        .key("connection-elapsed")
+                        .color(th.ink2),
+                )
+            }))
+            .child(
+                text::para(th, info.clone(), brand::BODY)
+                    .key("connection-info")
+                    .color(th.ink2),
+            )
     });
     Some(
         motion::unfold(col())
@@ -163,7 +179,7 @@ pub(crate) fn banner(s: &State, th: &Theme) -> Option<El> {
             .gap(10.)
             .fill(brand::palette(th).sidebar)
             .border_sides(glass::BOTTOM, th.line)
-            .child(body)
+            .child(motion::cut(body))
             .children(more),
     )
 }
