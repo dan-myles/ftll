@@ -223,13 +223,16 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
             },
         )
     };
-    let mut out = vec![
-        col()
-            .w_full()
-            .gap(space::X2)
-            .child(text::display(th, title).color(th.ink))
-            .child(text::para(th, about, text::READ).color(th.ink2).wrap_anywhere()),
-    ];
+    let mut out = Vec::new();
+    if !query.is_empty() || s.settings.page != Page::Accounts {
+        out.push(
+            col()
+                .w_full()
+                .gap(space::X2)
+                .child(text::display(th, title).color(th.ink))
+                .child(text::para(th, about, text::READ).color(th.ink2).wrap_anywhere()),
+        );
+    }
     if let Some(sheet) = &s.git.actions.sheet {
         let thread = sheet.thread.clone();
         out.push(row().child(

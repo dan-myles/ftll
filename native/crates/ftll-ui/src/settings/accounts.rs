@@ -77,6 +77,8 @@ enum Asked {
 
 /// What the Accounts page holds.
 pub struct Accounts {
+    /// Subscriptions shows only browser logins from this same list.
+    pub(super) subscriptions: bool,
     /// Every account, as the commander last listed them; `None` until it answered.
     pub list: Option<Vec<Account>>,
     /// The latest allowance per login. A replaced login cannot inherit its old meter.
@@ -128,6 +130,7 @@ pub struct Accounts {
 impl Default for Accounts {
     fn default() -> Self {
         Self {
+            subscriptions: false,
             list: None,
             usage: BTreeMap::new(),
             usage_request: None,
@@ -222,6 +225,32 @@ pub fn provider_name(s: &State, integration: &str) -> String {
     match endpoint {
         Some(e) => e.name.clone(),
         None => integration.to_owned(),
+    }
+}
+
+pub(crate) fn subscription_name(id: &str, fallback: String) -> String {
+    match id {
+        "openai" | "codex" => "Codex".into(),
+        "anthropic" => "Claude".into(),
+        "google-antigravity" => "Antigravity".into(),
+        _ => fallback,
+    }
+}
+
+pub(crate) fn login_label(s: &State, a: &Account) -> String {
+    if let Some(endpoint) = &a.endpoint {
+        return endpoint.name.clone();
+    }
+    let provider = provider_name(s, &a.integration);
+    let title = if a.kind == Kind::Oauth {
+        subscription_name(&a.integration, provider.clone())
+    } else {
+        provider.clone()
+    };
+    if a.label.is_empty() || a.label == title || a.label == provider {
+        title
+    } else {
+        format!("{title} · {}", a.label)
     }
 }
 

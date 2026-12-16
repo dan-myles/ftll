@@ -323,6 +323,7 @@ impl State {
         }
         self.settings.slack = None;
         self.settings.repositories = None;
+        self.settings.accounts.subscriptions = false;
         self.settings.page = page;
         self.settings.github_request = None;
         self.settings.github_budget = None;
