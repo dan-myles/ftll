@@ -68,3 +68,33 @@ without forcing early abstractions.
 The "rule of three" as a hard count: two identical security-sensitive copies (`blobs.rs`) are
 worth one owner sooner (proposal P5), and seven loose look-alikes may still differ on purpose.
 
+## 4. Every lint suppression says why, and `#[expect]` where it can go stale (2026-12-16)
+
+**Found.** 43 `#[allow]`s and no `#[expect]`s. Turning them all into `#[expect]` for one clippy run
+showed nine silencing nothing on macOS. Two were stale outright (`too_many_arguments` on functions
+with seven arguments, the default limit); the rest were platform-dependent or in busy files.
+
+**Sources.** Rust's lint reasons and `#[expect]`, stable since 1.81
+([RFC 2383](https://rust-lang.github.io/rfcs/2383-lint-reasons.html)), and clippy's
+`allow_attributes_without_reason`, a restriction lint whose own rationale is that a reason "may
+allow removing `allow` attributes if their purpose is obsolete".
+
+**Took.** A suppression carries `reason = "…"`. A lint that fires the same on every platform gets
+`#[expect]`, which fails the build when it stops firing. A platform-dependent one keeps `#[allow]`
+with its reason, since `#[expect]` would fail on the other OS. Once the files other branches are
+editing are free, the workspace turns on `clippy::allow_attributes_without_reason`.
+
+**Left.** `clippy::allow_attributes` (forbid `#[allow]` outright): it can't express a lint that
+fires on one platform only, and FTLL builds on macOS and Linux. Raising
+`too-many-arguments-threshold` instead of giving reasons: the limit still catches real sprawl,
+and the reasons say what each long list is.
+
+## 5. Ratchets for slop that can't all go at once (2026-12-16)
+
+**Found.** 60 identical copies of two error constructors, 26 of them in files other branches were
+editing.
+
+**Took.** Fix what is free, then a ratchet in `scripts/slop-check.sh`: the count may only go down,
+and each run lowers it. New copies fail CI at once, without a sweep that collides with every open
+branch. The 1% copied-code check (PATTERNS 3) works the same way.
+
