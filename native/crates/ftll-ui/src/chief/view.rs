@@ -5,6 +5,7 @@ use rune::{El, ScrollSpec, col, row, text_input};
 
 use super::Tab;
 use crate::app::State;
+use crate::hub::overview::tokens;
 use crate::i18n::Translate;
 use crate::theme::parts::{self, Tone};
 use crate::theme::{self, Status, Theme, glass, motion, radius, size, space, text};
@@ -37,15 +38,15 @@ pub fn nav(s: &State, th: &Theme) -> El {
     let (selected, _, waiting) = nav_version(s);
     let state = s.store.hubs.chief.as_ref().map_or(status(s), |p| p.state);
     let mark = match state {
-        _ if waiting => Status::Waiting,
-        wire::State::Working | wire::State::Starting => Status::Running,
-        wire::State::NoHost | wire::State::Paused => Status::Offline,
-        _ => Status::Idle,
+        _ if waiting => Some(Status::Waiting),
+        wire::State::Working | wire::State::Starting => Some(Status::Running),
+        wire::State::NoHost | wire::State::Paused => Some(Status::Offline),
+        _ => None,
     };
     let tail = row()
         .gap(space::X2)
         .center_y()
-        .child(parts::mark(th, mark))
+        .children(mark.map(|status| parts::mark(th, status)))
         .children(
             (state == wire::State::Paused).then(|| text::line(th, th.tr("Paused"), text::UI).color(th.ink2)),
         )
@@ -388,7 +389,7 @@ fn today(s: &State, th: &Theme) -> El {
         .child(title(
             th,
             th.tr("Daily budget"),
-            format!("{} / {}", t.tokens, t.budget),
+            localized!(th, "{} of {}", "{} de {}", tokens(t.tokens), tokens(t.budget)),
         ))
         .child(parts::progress(
             th,
@@ -402,10 +403,10 @@ fn today(s: &State, th: &Theme) -> El {
                 th,
                 localized!(
                     th,
-                    "{} tokens left · {} reserved",
-                    "Quedan {} tokens · {} reservados",
-                    t.budget.saturating_sub(held),
-                    t.reserved
+                    "{} left · {} reserved",
+                    "Quedan {} · {} reservados",
+                    tokens(t.budget.saturating_sub(held)),
+                    tokens(t.reserved)
                 ),
                 text::UI,
             )

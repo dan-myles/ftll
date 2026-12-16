@@ -49,7 +49,9 @@ fn placeholder(s: &State) -> String {
             super::prefs::FollowUp::Steer => s.tr("Steer the agent").into(),
         };
     }
-    if s.thread().is_some_and(|v| !v.items.is_empty()) {
+    if s.chief_selected() {
+        s.tr("Message your commander").into()
+    } else if s.thread().is_some_and(|v| !v.items.is_empty()) {
         s.tr("Ask for follow-up changes").into()
     } else {
         s.tr("Ask anything").into()
