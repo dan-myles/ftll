@@ -67,9 +67,15 @@ pub fn picker(s: &State, th: &Theme, compact: bool) -> El {
     } else {
         parts::picker(th, name)
     };
-    // Fade the open wash to its own transparent colour so the text
-    // stays at the same contrast while the menu wipes shut.
-    parts::key_open(th, trigger.fill(th.select.alpha(0.)), s.approvals.picker_open)
+    // The menu casts a shadow across this key. Keep its face steady
+    // when the shadow lifts so the words don't brighten twice.
+    let trigger = if s.approvals.picker_open {
+        trigger.border(1., th.line_strong)
+    } else {
+        trigger
+    };
+    trigger
+        .press_fill(th.select)
         .key("runtime-mode")
         .help(format!("{label} · {PICKER_KEYS}"))
         .label(label)

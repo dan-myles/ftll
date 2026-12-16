@@ -766,22 +766,28 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 } else {
                     localized!(th, "{count} providers", "{count} proveedores")
                 };
-                row()
-                    .w_full()
-                    .border_sides(glass::TOP, th.line)
-                    .pt(space::X3)
-                    .px(10.)
-                    .child(motion::words(
-                        th,
-                        text::line(th, caption, text::TURN_META)
-                            .key(format!("picker-providers-{count}"))
-                            .color(th.ink3),
-                    ))
-                    .child(row().grow(1.))
-                    .child(
-                        text::line(th, localized!(th, "↵ Choose", "↵ Elegir"), text::TURN_META)
-                            .color(th.ink3),
-                    )
+                // Clearing a filter grows the menu up from its anchor.
+                // Wait until the footer clears the composer before showing it.
+                motion::above_controls(
+                    th,
+                    row()
+                        .key("picker-footer")
+                        .w_full()
+                        .border_sides(glass::TOP, th.line)
+                        .pt(space::X3)
+                        .px(10.)
+                        .child(motion::words(
+                            th,
+                            text::line(th, caption, text::TURN_META)
+                                .key(format!("picker-providers-{count}"))
+                                .color(th.ink3),
+                        ))
+                        .child(row().grow(1.))
+                        .child(
+                            text::line(th, localized!(th, "↵ Choose", "↵ Elegir"), text::TURN_META)
+                                .color(th.ink3),
+                        ),
+                )
             }))
             .children(s.composer.compare.as_ref().map(|ids| {
                 col()
