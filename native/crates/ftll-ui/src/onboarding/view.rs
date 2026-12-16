@@ -126,8 +126,11 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
                     .h(size::BAR),
             )
     });
+    // The report replaces the progress track and recentres the whole form.
+    // Move the scroll and its contents together so the foot never crosses the new rows.
+    let checking = ob.step == Step::Agent && ob.running();
     let scroll = col()
-        .key(format!("step-scroll-{:?}-{:?}", ob.step, ob.tour))
+        .key(format!("step-scroll-{:?}-{:?}-{checking}", ob.step, ob.tour))
         .w_full()
         .h(height)
         .scroll(rune::ScrollSpec { stick_bottom: false })
@@ -137,7 +140,7 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
                 .min_h(height)
                 .py(space::X4)
                 .justify_center()
-                .child(motion::page(th, body)),
+                .child(body),
         );
     col()
         .key("onboarding")
@@ -151,7 +154,7 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
                 .key("onboarding-main")
                 .absolute(left, size::BAR)
                 .size(column, height)
-                .child(scroll),
+                .child(motion::page(th, scroll)),
         )
         .child(
             row()
