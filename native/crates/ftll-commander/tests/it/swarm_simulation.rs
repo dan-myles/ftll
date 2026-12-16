@@ -958,7 +958,11 @@ fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
         .into_iter()
         .find(|e| e.key == spending)
         .unwrap();
-    assert!(decision.decision_card.as_ref().unwrap().context.contains("$20"));
+    let card = decision.decision_card.as_ref().unwrap();
+    assert!(card.context.contains("$20"));
+    assert!(
+        matches!(&card.links[0], ftll_protocol::queue::Evidence::Thread { thread, .. } if thread.as_str() == "expense")
+    );
     assert!(
         decision.decision_card.as_ref().unwrap().options[1]
             .consequence
