@@ -333,103 +333,19 @@ pub(crate) fn repo_field(th: &Theme, edit: &rune::TextEdit) -> El {
         .single_line()
 }
 
+mod checkout;
 mod picker;
 
 /// Add a repo, or follow a background clone that was already running.
 fn clone_dialog(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let dialog = s.scripts.clone.as_ref()?;
     if let Some(job_id) = &dialog.job {
-        return Some(clone_progress(s, th, job_id));
+        return Some(checkout::progress(s, th, job_id, window));
+    }
+    if dialog.destination.is_some() {
+        return Some(checkout::destination(s, th, dialog, window));
     }
     Some(picker::sheet(s, th, dialog, window))
-}
-
-fn clone_progress(s: &State, th: &Theme, id: &str) -> El {
-    let job = s.scripts.followed();
-    let name = job
-        .and_then(|j| ftll_protocol::repo::repo_name(&j.url))
-        .unwrap_or_else(|| th.tr("the repository").into());
-    let (state, words) = match job.map(|j| j.state) {
-        Some(CloneState::Done) => (Status::Done, localized!(th, "Cloned {name}", "Se clonó {name}")),
-        Some(CloneState::Failed) => (
-            Status::Failed,
-            localized!(th, "Couldn't clone {name}", "No se pudo clonar {name}"),
-        ),
-        Some(CloneState::Cancelled) => (
-            Status::Idle,
-            localized!(th, "Stopped cloning {name}", "Se detuvo la clonación de {name}"),
-        ),
-        _ => (
-            Status::Running,
-            localized!(th, "Cloning {name}", "Clonando {name}"),
-        ),
-    };
-    let running = job.is_none_or(|j| j.state == CloneState::Running);
-    let stage = job.map(|j| th.tr(j.stage.label())).unwrap_or(th.tr("Connecting"));
-    let percent = job.and_then(|j| j.percent);
-    let progress = percent.map_or(0.0, |p| f32::from(p) / 100.0);
-    let mut body = col().key("clone-progress").w_full().gap(space::X3);
-    if running {
-        body = body
-            .child(parts::progress(
-                th,
-                9101,
-                progress,
-                job.is_some(),
-                s.appearance.pacer.tick(),
-            ))
-            .child(
-                row()
-                    .w_full()
-                    .gap(space::X2)
-                    .child(text::line(th, stage, text::UI).color(th.ink2).grow(1.0))
-                    .children(percent.map(|p| text::line(th, format!("{p}%"), text::FIGURE).color(th.ink3))),
-            );
-    }
-    if let Some(job) = job {
-        body = body.child(
-            text::clipped(th, job.path.clone(), text::CODE)
-                .color(th.ink3)
-                .w_full(),
-        );
-        if let Some(error) = &job.error {
-            body = body.child(failed_line(th, "clone-failed", error.clone()));
-        }
-    }
-    let buttons = if running {
-        vec![
-            theme::button(th, "clone-hide", th.tr("Hide"), Tone::Quiet).on_press(State::close_clone),
-            theme::button(th, "clone-stop", th.tr("Stop clone"), Tone::Secondary)
-                .on_press(State::cancel_clone),
-        ]
-    } else {
-        vec![
-            theme::button_keys(
-                th,
-                "clone-close",
-                th.tr("Close"),
-                Tone::Secondary,
-                Keys::Text("esc"),
-            )
-            .on_press(State::close_clone),
-        ]
-    };
-    col()
-        .key(format!("clone-job-{id}"))
-        .role("dialog")
-        .label(words.clone())
-        .w(size::DIALOG)
-        .gap(space::X4)
-        .child(
-            row()
-                .w_full()
-                .gap(space::X2)
-                .center_y()
-                .child(parts::mark(th, state))
-                .child(title(th, words)),
-        )
-        .child(body)
-        .child(parts::sheet_actions(th).children(buttons))
 }
 
 fn change_word(change: ftll_protocol::git::FileChange) -> &'static str {
@@ -705,8 +621,18 @@ pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
 
 /// Escape closes the menu or a dialog.
 pub fn on_key(s: &mut State, key: &rune::KeyEvent, _: &mut Tx) -> bool {
+    if key.key == rune::Key::Enter && s.scripts.clone.as_ref().is_some_and(|d| d.job.is_some()) {
+        s.close_clone();
+        return true;
+    }
     if key.key != rune::Key::Escape {
         return false;
+    }
+    if let Some(dialog) = &mut s.scripts.clone
+        && dialog.machines_open
+    {
+        dialog.machines_open = false;
+        return true;
     }
     if s.scripts.menu {
         s.scripts.menu = false;

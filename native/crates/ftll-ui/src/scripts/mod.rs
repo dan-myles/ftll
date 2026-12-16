@@ -87,6 +87,10 @@ struct Init {
 pub struct CloneDialog {
     /// The two tabs keep independent drafts. Only the visible one can start a clone.
     pub url: TextEdit,
+    /// Present on the destination sheet. Blank uses the remote machine's default.
+    destination: Option<TextEdit>,
+    machines_open: bool,
+    stopping: Option<RequestId>,
     github: bool,
     query: TextEdit,
     picked: Option<String>,
@@ -397,6 +401,7 @@ impl State {
     pub fn clone_on(&mut self, machine: Option<MachineId>) {
         if let Some(dialog) = &mut self.scripts.clone {
             dialog.machine = machine;
+            dialog.machines_open = false;
         }
     }
 
@@ -406,6 +411,21 @@ impl State {
             dialog.picked = Some(url);
             dialog.error = None;
         }
+    }
+
+    pub(crate) fn choose_clone_folder(&mut self) {
+        let Some(dialog) = &mut self.scripts.clone else {
+            return;
+        };
+        if dialog.starting.is_some() {
+            return;
+        }
+        let address = dialog.address().unwrap_or_default();
+        let url = repo::github_url(address).unwrap_or_else(|| address.to_owned());
+        dialog.url = TextEdit::new(url);
+        dialog.github = false;
+        dialog.destination = Some(TextEdit::default());
+        dialog.error = None;
     }
 
     /// Starts the clone the dialog describes.
@@ -426,8 +446,37 @@ impl State {
         };
         // Repos, not folders (G1): the commander clones it onto the machine from its mirror.
         let machine = dialog.machine.clone();
+        let destination = match dialog.destination.as_ref().map(|edit| edit.text.trim()) {
+            None => None,
+            Some("") => Some(ftll_protocol::placement::CloneDestination::default()),
+            Some(path) => {
+                let Some((parent, folder)) = path
+                    .trim_end_matches('/')
+                    .rsplit_once('/')
+                    .filter(|_| path.starts_with('/') || path.starts_with("~/"))
+                else {
+                    let message = localized!(
+                        self.keys.remembered.language,
+                        "Enter a path starting with / or ~/",
+                        "Escribe una ruta que empiece por / o ~/"
+                    );
+                    if let Some(dialog) = &mut self.scripts.clone {
+                        dialog.error = Some(message);
+                    }
+                    return;
+                };
+                Some(ftll_protocol::placement::CloneDestination {
+                    parent: Some(match parent {
+                        "" => "/".into(),
+                        "~" => "~/".into(),
+                        _ => parent.to_owned(),
+                    }),
+                    folder: Some(folder.to_owned()),
+                })
+            }
+        };
         let request = self.send(Command::Placement(ftll_protocol::placement::Command::RepoAdd {
-            destination: None,
+            destination,
             url,
             machine,
         }));
@@ -442,10 +491,17 @@ impl State {
         let Some(job) = self.scripts.followed().cloned() else {
             return;
         };
-        self.send_repo(repo::Command::CloneCancel {
+        if job.state.ended() || self.scripts.clone.as_ref().is_some_and(|d| d.stopping.is_some()) {
+            return;
+        }
+        let request = self.send_repo(repo::Command::CloneCancel {
             job: job.id,
             machine: job.machine,
         });
+        if let Some(dialog) = &mut self.scripts.clone {
+            dialog.stopping = request;
+            dialog.error = None;
+        }
     }
 
     /// Follows a clone already running (one the app found on connecting).
@@ -638,9 +694,36 @@ impl State {
             self.scripts.asked = None;
             return;
         }
+        if let Some(repo::Reply::Clone { job }) = repo_reply(reply) {
+            // A list sent before this reply might omit the new job or undo a cancellation.
+            ui.clones_asking = None;
+            ui.clones_at = None;
+            ui.clones_known = true;
+            ui.clones.retain(|old| old.id != job.id);
+            ui.clones.insert(0, job.clone());
+            if let Some(dialog) = &mut ui.clone {
+                if dialog.starting.as_ref() == Some(request) {
+                    dialog.starting = None;
+                    dialog.job = Some(job.id.clone());
+                }
+                if dialog.stopping.as_ref() == Some(request) {
+                    dialog.stopping = None;
+                }
+            }
+            return;
+        }
         if ui.clones_asking.as_ref() == Some(request) {
             ui.clones_asking = None;
             if let Some(repo::Reply::Clones { jobs }) = repo_reply(reply) {
+                if let Some(error) = jobs.iter().find_map(|job| {
+                    (job.state == CloneState::Failed
+                        && ui.followed().is_none_or(|open| open.id != job.id)
+                        && ui.clones.iter().any(|old| old.id == job.id && !old.state.ended()))
+                    .then_some(job.error.as_ref())
+                    .flatten()
+                }) {
+                    self.transcript.toast = Some(error.clone());
+                }
                 ui.clones = jobs.clone();
                 ui.clones
                     .sort_by_key(|j| (j.state != CloneState::Running, std::cmp::Reverse(j.started_at)));
@@ -769,6 +852,11 @@ impl State {
             return;
         }
         if let Some(dialog) = &mut ui.clone {
+            if dialog.stopping.as_ref() == Some(request) {
+                dialog.stopping = None;
+                dialog.error = Some(error.message.clone());
+                return;
+            }
             if dialog.asking_repos.as_ref() == Some(request) {
                 dialog.asking_repos = None;
                 dialog.repos_why = Some(error.message.clone());
@@ -812,7 +900,8 @@ pub fn poll(s: &mut State, now: f64, _: &mut Tx) -> bool {
             s.list_scripts(thread);
         }
     }
-    let cloning = s.scripts.clones.iter().any(|j| j.state == CloneState::Running);
+    let waiting = s.scripts.clone.as_ref().is_some_and(|d| d.job.is_some()) && s.scripts.followed().is_none();
+    let cloning = waiting || s.scripts.clones.iter().any(|j| j.state == CloneState::Running);
     let due = s.scripts.clones_at.is_none_or(|at| now - at >= CLONES_EVERY);
     if (!s.scripts.clones_known || cloning) && due {
         s.ask_clones();

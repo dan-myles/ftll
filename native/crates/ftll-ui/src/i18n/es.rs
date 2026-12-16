@@ -679,6 +679,12 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Click to close. Right-click to save or copy." => {
             "Haz clic para cerrar. Usa el botón derecho para guardar o copiar."
         }
+        "The repo will appear in your sidebar when the clone finishes." => {
+            "El repositorio aparecerá en la barra lateral cuando termine la clonación."
+        }
+        "Show progress" => "Ver progreso",
+        "Clone into…" => "Clonar en…",
+        "Clone into" => "Clonar en",
         "Clone a repository" => "Clonar un repositorio",
         "Clone" => "Clonar",
         "Close as done" => "Cerrar como resuelta",

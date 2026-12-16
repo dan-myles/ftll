@@ -10,4 +10,4 @@ trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/bin"
 printf '#!/bin/sh\nexit 1\n' >"$scratch/bin/gh"
 chmod +x "$scratch/bin/gh"
-PATH="$scratch/bin:$PATH" cargo test -p ftll-cli --test it routing::desktop_repo_picker_keeps_the_address_separate_from_github_search -- --exact --ignored --nocapture
+PATH="$scratch/bin:$PATH" cargo test -p ftll-cli --test it routing::desktop_repo_picker_ -- --ignored --nocapture --test-threads=1

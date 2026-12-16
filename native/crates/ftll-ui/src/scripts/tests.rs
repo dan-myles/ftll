@@ -350,6 +350,76 @@ fn a_repo_is_picked_added_through_the_commander_and_a_running_clone_followed() {
 }
 
 #[test]
+fn clone_into_keeps_the_picker_choice_and_cancels_on_the_selected_machine() {
+    use ftll_protocol::placement::{CloneDestination, Command as Place};
+    let (mut rt, sent) = runtime(super::scenes::clone_github);
+    let selected = rt
+        .state
+        .scripts
+        .clone
+        .as_ref()
+        .unwrap()
+        .address()
+        .unwrap()
+        .to_owned();
+    press(&mut rt, "clone-into");
+    assert_eq!(rt.state.scripts.clone.as_ref().unwrap().url.text, selected);
+    press(&mut rt, "clone-machine-choice");
+    press(&mut rt, "checkout-on-devbox");
+    press(&mut rt, "checkout-path");
+    rt.paste("relative");
+    step(&mut rt);
+    press(&mut rt, "checkout-go");
+    assert!(rt.find("clone-error").is_some());
+    assert!(rt.state.scripts.clone.as_ref().unwrap().starting.is_none());
+    rt.update(|s, _| {
+        s.scripts.clone.as_mut().unwrap().destination = Some(rune::TextEdit::new("~/Work/Local name"))
+    });
+    step(&mut rt);
+    press(&mut rt, "checkout-go");
+    let (id, command) = sent.last(|c| matches!(c, Command::Placement(Place::RepoAdd { .. })));
+    assert_eq!(
+        command,
+        Command::Placement(Place::RepoAdd {
+            url: selected.clone(),
+            machine: Some("devbox".into()),
+            destination: Some(CloneDestination {
+                parent: Some("~/Work".into()),
+                folder: Some("Local name".into())
+            }),
+        })
+    );
+    let mut job = CloneJob {
+        id: "clone-local".into(),
+        machine: Some("devbox".into()),
+        url: selected,
+        ..Default::default()
+    };
+    answer(
+        &mut rt,
+        &id,
+        Ok(Reply::Repo(repo::Reply::Clone { job: job.clone() })),
+    );
+    assert!(rt.find("clone-progress").is_some());
+    press(&mut rt, "clone-hide");
+    press(&mut rt, "add-project");
+    press(&mut rt, "clone-show");
+    press(&mut rt, "clone-stop");
+    let (cancel, command) = sent.last(|c| is_repo(c, |c| matches!(c, repo::Command::CloneCancel { .. })));
+    assert_eq!(
+        command,
+        Command::Repo(repo::Command::CloneCancel {
+            job: job.id.clone(),
+            machine: job.machine.clone()
+        })
+    );
+    job.state = CloneState::Cancelled;
+    answer(&mut rt, &cancel, Ok(Reply::Repo(repo::Reply::Clone { job })));
+    assert!(rt.find("clone-stop").is_none());
+    assert!(rt.find("clone-dismiss").is_some());
+}
+
+#[test]
 fn a_rate_limit_keeps_add_by_address_available_without_retrying_the_list() {
     use ftll_protocol::{placement, repos};
     let (mut rt, sent) = runtime(crate::composer::scenes::idle);

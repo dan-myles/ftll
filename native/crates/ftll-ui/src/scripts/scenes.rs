@@ -135,17 +135,24 @@ pub fn clone_limited(s: &mut State) {
     });
 }
 
+pub fn clone_destination(s: &mut State) {
+    clone_dialog(s);
+    s.scripts.clone.as_mut().unwrap().url = TextEdit::new("https://github.com/dan/ftll");
+    s.choose_clone_folder();
+    s.scripts.clone.as_mut().unwrap().destination = Some(TextEdit::new("~/Developer/ftll"));
+}
+
 pub fn clone_progress(s: &mut State) {
     crate::scenes::streaming(s);
     let job = CloneJob {
         id: "clone-1".into(),
         machine: Some(MachineId("studio".into())),
-        url: "https://github.com/octocat/Hello-World".into(),
-        path: "/Users/you/Developer/Hello-World".into(),
+        url: "https://github.com/dan/ftll".into(),
+        path: "/Users/you/Developer/ftll".into(),
         state: CloneState::Running,
         stage: CloneStage::Receiving,
-        percent: Some(64),
-        detail: Some("Receiving objects:  64% (9/14)".into()),
+        percent: Some(68),
+        detail: Some("Receiving objects:  68% (17/25)".into()),
         project: None,
         error: None,
         started_at: crate::scenes::SCENE_EPOCH,
