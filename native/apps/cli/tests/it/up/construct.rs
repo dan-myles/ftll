@@ -565,5 +565,106 @@ async fn machine_actions() {
                 .to_string_lossy()
                 .contains(".diverged-"))
     );
+    desktop.click("main", "rail-machines").await;
+    let network = ftll_commander::network::start(
+        &commander,
+        ftll_commander::Listen::Loopback,
+        ftll_commander::network::Place {
+            bind: addr.ip(),
+            advertise: addr.ip(),
+            port: 0,
+            fixed: false,
+        },
+        &ftll_commander::network::Settings {
+            relay: ftll_link::iroh::RelayChoice::Off,
+            mdns: Some(false),
+            n0_standin: None,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let target = ftll_link::pairing::IrohTarget {
+        id: network.endpoint().id(),
+        relay: ftll_link::pairing::RelayHint::Off,
+        addrs: network.addrs(),
+    };
+    let link = ftll_link::pairing::IrohLink {
+        target: target.clone(),
+        code: ftll_link::pairing::new_code(),
+    }
+    .to_string();
+    desktop.click("main", "connect-commander").await;
+    desktop.click("main", "connect-link").await;
+    desktop
+        .call("input", json!({"window":"main","type":"type","text":link}))
+        .await;
+    desktop.click("main", "connect-go").await;
+    desktop.wait("main", "connect-error").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(
+        !tree.to_string().contains(&link),
+        "the pairing link stays private"
+    );
+    assert!(
+        tree["tree"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["text"]
+                .as_str()
+                .is_some_and(|line| line.contains("isn't one this construct issued"))),
+        "the construct's refusal reaches the dialog"
+    );
+    desktop.click("main", "connect-cancel").await;
+
+    // Launch Services cannot send multicast on every Mac. Use the same
+    // loopback endpoint directly and compare the request on the receiving Mac.
+    let client = root.join("requester");
+    let keychain = ftll_keychain::Keychain::file(&client);
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+    let ask = ftll_client::remote::ask_in(
+        &target,
+        "requester",
+        &client,
+        &keychain,
+        |phrase| send.send(phrase).unwrap(),
+        &cancelled,
+    );
+    let compare = async {
+        let words = receive.recv().await.unwrap();
+        assert_eq!(words.split_whitespace().count(), 6);
+        let request = commander
+            .trust()
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.name == "requester" && d.status == ftll_protocol::machine::DeviceStatus::Pending)
+            .expect("the disposable construct received a join request");
+        desktop.click("main", &format!("review-{}", request.id)).await;
+        desktop.wait("main", "approve-dialog").await;
+        let tree = desktop.call("tree", json!({"window":"main"})).await;
+        assert!(
+            tree["tree"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["key"] == "pairing-phrase"
+                    && e["path"]
+                        .as_str()
+                        .is_some_and(|path| path.contains("/approve-dialog/"))
+                    && e["label"].as_str().is_some_and(|label| label.ends_with(&words))),
+            "the review sheet must show the requester's six words in order"
+        );
+        desktop.click("main", "approve-cancel").await;
+        cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+    };
+    let (result, ()) = timeout(WAIT, async { tokio::join!(ask, compare) }).await.unwrap();
+    assert_eq!(result.err().as_deref(), Some("Stopped asking."));
+    network.endpoint().close().await;
+    println!(
+        "The desktop masked an unissued link and showed the construct's refusal. Matched six words on a loopback request and cancelled without approval."
+    );
     desktop.quit().await;
 }

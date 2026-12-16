@@ -701,9 +701,8 @@ fn connecting_checks_the_link_then_pairs_and_only_the_latest_attempt_counts() {
     let joins = Arc::new(Joins::default());
     rt.state.machines.connector = Some(joins.clone());
     press(&mut rt, "connect-commander");
-    rt.update(|s: &mut State, _| {
-        s.machines.connect.as_mut().unwrap().link = TextEdit::new("ftll://10.0.0.2:7420");
-    });
+    rt.click("connect-link");
+    rt.paste("ftll://10.0.0.2:7420");
     rt.frame(1.0 / 60.0);
     press(&mut rt, "connect-go");
     assert!(
@@ -713,9 +712,10 @@ fn connecting_checks_the_link_then_pairs_and_only_the_latest_attempt_counts() {
     assert!(joins.0.lock().unwrap().is_empty());
 
     let link = "ftll://10.0.0.2:7420/#aaaqeayeaudaocajbifqydiob4.a4dqobyha4dqobyha4dqobyha4dqobyha4dqobyha4dqobyha4dq".to_owned();
-    rt.update(|s: &mut State, _| {
-        s.machines.connect.as_mut().unwrap().link = TextEdit::new(link.clone());
-    });
+    press(&mut rt, "connect-cancel");
+    press(&mut rt, "connect-commander");
+    rt.click("connect-link");
+    rt.paste(&link);
     rt.frame(1.0 / 60.0);
     press(&mut rt, "connect-go");
     assert_eq!(*joins.0.lock().unwrap(), [(link.clone(), 1)]);
@@ -967,24 +967,24 @@ impl super::Connector for Lan {
 fn a_commander_on_the_lan_is_one_press_from_asking() {
     let lan = Arc::new(Lan::default());
     let connector = lan.clone();
-    let (mut rt, _) = runtime(|_| {});
+    let (mut rt, _) = runtime(scenes::screen);
     rt.update(move |s: &mut State, _| {
         s.machines.connector = Some(connector);
         s.open_connect();
     });
     rt.frame(1.0 / 60.0);
     assert!(rt.find("connect-nearby-none").is_some());
-    rt.update(|s: &mut State, _| {
-        s.nearby_seen(ftll_client::Seen::Found(ftll_client::Nearby::sample(
-            3,
-            "Iris",
-            "macos",
-            "192.168.1.20:7421".parse().unwrap(),
-        )))
-    });
+    let mut iris = ftll_client::Nearby::sample(3, "Iris", "macos", "192.168.1.20:7421".parse().unwrap());
+    iris.discovery_time = Some(std::time::Duration::from_millis(4));
+    let id = iris.id;
+    rt.update(|s: &mut State, _| s.nearby_seen(ftll_client::Seen::Found(iris.clone())));
     rt.frame(1.0 / 60.0);
-    rt.click("nearby-ask-0");
-    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert_eq!(
+        text(&rt, &format!("connect-lan-{id}")).as_deref(),
+        Some("LAN · 4 ms")
+    );
+    press(&mut rt, &format!("connect-join-{id}"));
     rt.update(|s: &mut State, _| s.asked_phrase(1, "copper lantern orbit velvet harbor quiet".into()));
     rt.frame(1.0 / 60.0);
     assert!(rt.find("connect-phrase").is_some(), "the words to compare");
@@ -997,6 +997,76 @@ fn a_commander_on_the_lan_is_one_press_from_asking() {
     assert_eq!(
         *lan.0.lock().unwrap(),
         ["browse true", "ask Iris 1", "browse false", "stop"]
+    );
+
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    press(&mut rt, "connect-commander");
+    let mut other = ftll_client::Nearby::sample(9, "Iris", "linux", "192.168.1.31:7421".parse().unwrap());
+    let second = other.id;
+    rt.update(|s: &mut State, _| {
+        s.nearby_seen(ftll_client::Seen::Found(iris.clone()));
+        s.nearby_seen(ftll_client::Seen::Found(other.clone()));
+    });
+    rt.frame(0.);
+    press(&mut rt, &format!("connect-node-{second}"));
+    rt.update(|s: &mut State, _| {
+        s.nearby_seen(ftll_client::Seen::Gone(id));
+        s.nearby_seen(ftll_client::Seen::Gone(second));
+        s.nearby_seen(ftll_client::Seen::Found(iris));
+    });
+    rt.frame(0.);
+    key(&mut rt, Key::Enter);
+    assert!(
+        rt.find("connect-link").is_some(),
+        "a namesake cannot take the request"
+    );
+    other.name = "studio".into();
+    rt.update(|s: &mut State, _| s.nearby_seen(ftll_client::Seen::Found(other)));
+    rt.frame(0.);
+    press(&mut rt, &format!("connect-join-{second}"));
+    rt.update(|s: &mut State, _| {
+        s.joined(1, Ok("stale".into()));
+        s.asked_phrase(2, "poppy coral river pine opal moss".into());
+    });
+    rt.frame(0.);
+    press(&mut rt, "connect-hide");
+    assert!(!rt.state.machines_dialog() && !super::asking_live(&rt.state));
+    assert_eq!(
+        label(&rt, "connect-commander").as_deref(),
+        Some("Waiting for studio…")
+    );
+    press(&mut rt, "add-ssh");
+    key(&mut rt, Key::Escape);
+    press(&mut rt, "connect-commander");
+    assert_eq!(
+        label(&rt, "connect-phrase").as_deref(),
+        Some("poppy coral river pine opal moss")
+    );
+    key(&mut rt, Key::Enter);
+    rt.update(|s: &mut State, _| s.joined(2, Err("Request timed out.".into())));
+    rt.frame(0.);
+    assert_eq!(
+        label(&rt, "connect-commander").as_deref(),
+        Some("Review request to studio…")
+    );
+    press(&mut rt, "connect-commander");
+    assert!(rt.find("connect-error").is_some());
+    press(&mut rt, "connect-ask-again");
+    press(&mut rt, "connect-stop");
+    assert!(rt.find("connect-link").is_some());
+    assert_eq!(
+        &lan.0.lock().unwrap()[4..],
+        [
+            "browse true",
+            "ask studio 2",
+            "browse false",
+            "browse true",
+            "browse false",
+            "browse true",
+            "ask studio 3",
+            "stop"
+        ]
     );
 }
 

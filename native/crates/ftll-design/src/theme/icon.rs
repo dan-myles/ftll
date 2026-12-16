@@ -304,6 +304,11 @@ lucide!(
     r#"<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>"#
 );
 lucide!(
+    LINK,
+    "link",
+    r#"<path d="M10 14L14 10M8 10L5 13A4 4 0 0 0 11 19L14 16M10 8L13 5A4 4 0 1 1 19 11L16 14"/>"#
+);
+lucide!(
     EXTERNAL_LINK,
     "external-link",
     r#"<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#
@@ -350,7 +355,7 @@ lucide!(
 );
 
 /// Every general-purpose icon, for the audit and the gallery.
-pub fn all() -> [&'static Icon; 60] {
+pub fn all() -> [&'static Icon; 61] {
     [
         // Swarms on the rail (B1)
         &NETWORK,
@@ -363,6 +368,7 @@ pub fn all() -> [&'static Icon; 60] {
         // Agents' visuals (V1)
         &MAXIMIZE_2,
         &DOWNLOAD,
+        &LINK,
         &EXTERNAL_LINK,
         &SQUARE_PEN,
         &SEARCH,

@@ -136,15 +136,31 @@ fn arrival(s: &State, th: &Theme) -> El {
                     theme::button(th, "add-ssh", th.tr("Add over SSH"), Tone::Secondary)
                         .on_press(State::open_ssh)
                 }))
-                .children((!s.machines.fixed_commander).then(|| change_construct(th, !f.admin)))
+                .children((!s.machines.fixed_commander).then(|| change_construct(s, th, !f.admin)))
         }))
 }
 
-fn change_construct(th: &Theme, primary: bool) -> El {
+fn change_construct(s: &State, th: &Theme, primary: bool) -> El {
+    let label = if let Some(ask) = s
+        .machines
+        .connect
+        .as_ref()
+        .filter(|c| c.hidden)
+        .and_then(|c| c.asking.as_ref())
+    {
+        let name = ask.nearby.name.chars().take(24).collect::<String>();
+        if ask.failed.is_some() {
+            localized!(th, "Review request to {name}…", "Revisar solicitud a {name}…")
+        } else {
+            localized!(th, "Waiting for {name}…", "Esperando a {name}…")
+        }
+    } else {
+        localized!(th, "Change construct…", "Cambiar de constructo…")
+    };
     theme::button(
         th,
         "connect-commander",
-        localized!(th, "Change construct…", "Cambiar de constructo…").as_str(),
+        &label,
         if primary { Tone::Primary } else { Tone::Quiet },
     )
     .on_press(State::open_connect)
@@ -393,7 +409,7 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
     };
     let admin = fleet(s).is_some_and(|f| f.admin);
     let empty = fleet(s).is_some_and(|f| f.machines.is_empty());
-    let connect = || change_construct(th, empty && !admin);
+    let connect = || change_construct(s, th, empty && !admin);
     let ssh =
         || theme::button(th, "add-ssh", th.tr("Add over SSH"), Tone::Secondary).on_press(State::open_ssh);
     let actions = row()

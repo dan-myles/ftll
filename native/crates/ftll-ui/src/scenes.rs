@@ -463,6 +463,7 @@ pub const SCENES: &[Scene] = &[
     ("conn-here", crate::connection::scene_here),
     // O2: a client's Machines.
     ("machines-client", crate::machines::scenes::client),
+    ("machines-connect-link", crate::machines::scenes::connect_link),
     ("machines-connect", crate::machines::scenes::connect),
     // Roles (O2)
     ("machines-connect-nearby", crate::machines::scenes::connect_nearby),

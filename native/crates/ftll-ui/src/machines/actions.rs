@@ -6,6 +6,7 @@ use ftll_protocol::machine::{DeviceStatus, Fleet, Machine};
 use ftll_protocol::{Command, MachineId, Shelf};
 use rune::{Align, El, GrowthSpec, ScrollSpec, Side, TextEdit, col, el, row, text_input};
 
+use super::dialogs::panel;
 use super::{Asked, fleet, home, machine, name_of};
 use crate::app::State;
 use crate::i18n::Translate;
@@ -188,33 +189,6 @@ pub(super) fn confirm(s: &mut State) -> bool {
     }
     s.machines.action = None;
     true
-}
-
-fn panel(th: &Theme, key: &str, title: String) -> El {
-    col()
-        .key(key)
-        .w(526.)
-        .padding(4.)
-        .gap(21.)
-        .role("dialog")
-        .label(title.clone())
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(12.)
-                .child(
-                    text::para(th, title, text::IMAGE_TITLE)
-                        .grow(1.)
-                        .shrink()
-                        .color(brand::palette(th).foreground),
-                )
-                .child(
-                    parts::icon_button(th, &icon::X, th.tr("Close"))
-                        .key("machine-action-close")
-                        .on_press(State::close_machines_dialog),
-                ),
-        )
 }
 
 fn buttons(th: &Theme, cancel: String, accept: String, label: &str) -> El {

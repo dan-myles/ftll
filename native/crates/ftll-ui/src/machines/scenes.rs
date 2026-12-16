@@ -430,11 +430,15 @@ pub fn approve(s: &mut State) {
     s.review("dev_build".into());
 }
 
-pub fn connect(s: &mut State) {
+pub fn connect_link(s: &mut State) {
     screen(s);
     s.open_connect();
+}
+
+pub fn connect(s: &mut State) {
+    connect_link(s);
     if let Some(connect) = &mut s.machines.connect {
-        connect.link = rune::TextEdit::new("ftll://10.0.0.2:7420");
+        connect.link = rune::TextEdit::new("ftll://10.0.0.2:7420").secure();
     }
     s.connect();
 }
@@ -452,9 +456,11 @@ pub(crate) fn found(s: &mut State) {
 
 /// The connect dialog on a fresh Mac: two commanders on the LAN, and the link field.
 pub fn connect_nearby(s: &mut State) {
-    screen(s);
-    s.open_connect();
+    connect_link(s);
     found(s);
+    for (n, ms) in s.machines.connect.as_mut().unwrap().nearby.iter_mut().zip([4, 9]) {
+        n.discovery_time = Some(std::time::Duration::from_millis(ms));
+    }
 }
 
 /// Asked Iris to join: the six words to compare on it.

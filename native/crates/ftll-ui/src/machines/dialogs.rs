@@ -3,7 +3,7 @@
 //! device, and connecting this app to another commander by pasting a link.
 
 use crate::i18n::Translate;
-use ftll_design::theme::brand::MachineIcon;
+use ftll_design::theme::brand::{self, MachineIcon};
 use ftll_protocol::link::Role;
 use rune::{El, Key, KeyEvent, Tx, col, el, row, text_input};
 
@@ -11,7 +11,7 @@ use super::fleet;
 use crate::app::State;
 use crate::theme::dither;
 use crate::theme::parts::{Keys, Look, Tone};
-use crate::theme::{self, Status, Theme, glass, parts, size, space, text};
+use crate::theme::{self, Status, Theme, glass, icon, parts, size, space, text};
 use crate::widgets;
 
 /// The key of the sheet's glass, as the blur slot knows it.
@@ -26,7 +26,7 @@ impl State {
             || m.revoke.is_some()
             || m.action.is_some()
             // Roles (O2): during setup, connecting is setup's own step, not a dialog.
-            || (m.connect.is_some() && !self.onboarding.open)
+            || self.connect_dialog()
             || m.picker.is_some()
             // SSH bootstrap (P2)
             || m.ssh.is_some()
@@ -42,7 +42,9 @@ impl State {
             return;
         }
         // Roles (O2): stops looking on the LAN and any ask under way.
-        self.close_connect();
+        if self.connect_dialog() {
+            self.close_connect();
+        }
         let m = &mut self.machines;
         m.pair = None;
         m.approve = None;
@@ -353,7 +355,7 @@ fn back_word(s: &State, th: &Theme) -> &'static str {
 }
 
 /// Roles (O2): what a system is called on screen.
-fn system_name(system: &str) -> &str {
+pub(super) fn system_name(system: &str) -> &str {
     match system {
         "macos" => "macOS",
         "linux" => "Linux",
@@ -364,9 +366,6 @@ fn system_name(system: &str) -> &str {
 
 pub(crate) fn approval_wait(s: &State, th: &Theme, asking: &super::Asking) -> El {
     let name = asking.nearby.name.as_str();
-    let patience = ftll_client::remote::ASK_PATIENCE.as_secs_f64();
-    let left = (patience - (s.onboarding.now - asking.since).max(0.0)).clamp(0.0, patience) as u64;
-
     row()
         .key("connect-waiting")
         .w_full()
@@ -393,15 +392,20 @@ pub(crate) fn approval_wait(s: &State, th: &Theme, asking: &super::Asking) -> El
             .shrink()
             .min_w(0.),
         )
-        .child(
-            text::line(
-                th,
-                // Whole minutes: a seconds count would draw between the pacer's steps.
-                localized!(th, "{} min left", "quedan {} min", left.div_ceil(60)),
-                text::FIGURE,
-            )
-            .color(th.ink3),
-        )
+        .child(time_left(s, th, asking))
+}
+
+pub(super) fn time_left(s: &State, th: &Theme, asking: &super::Asking) -> El {
+    let patience = ftll_client::remote::ASK_PATIENCE.as_secs_f64();
+    let left = (patience - (s.onboarding.now - asking.since).max(0.0)).clamp(0.0, patience) as u64;
+
+    text::line(
+        th,
+        // Whole minutes: a seconds count would draw between the pacer's steps.
+        localized!(th, "{} min left", "quedan {} min", left.div_ceil(60)),
+        text::FIGURE,
+    )
+    .color(th.ink3)
 }
 
 /// Roles (O2): waiting for the commander found on the LAN to let this app in: the words to
@@ -555,8 +559,7 @@ fn nearby(s: &State, th: &Theme, found: &[ftll_client::Nearby]) -> El {
         })
 }
 
-/// What connecting to a commander shows, whether in the dialog (from Machines) or in setup's
-/// own frame (Roles, O2): the commanders on this network, the link field, or an ask under way.
+/// Setup's inline form for nearby constructs, a pairing link or a request under way.
 pub(crate) fn connect_body(s: &State, th: &Theme) -> Option<Vec<El>> {
     // Motion (A1): picking a commander and asking one are two forms of the sheet, each a screen
     // of its own: the new one fades in and the old goes at once, so their titles and leads never
@@ -592,7 +595,6 @@ fn connect_form(s: &State, th: &Theme) -> Option<(&'static str, Vec<El>)> {
         .border(1.0, th.line_strong)
         .on_edit(|s: &mut State| &mut s.machines.connect.as_mut().expect("connect is open").link)
         .on_submit(|s: &mut State, _| s.connect());
-    let remote = s.machines.connector.as_ref().and_then(|c| c.remote());
     let connect_button = parts::Button::new(th.tr("Connect"))
         .tone(Tone::Primary)
         .keys(Keys::Return)
@@ -646,7 +648,17 @@ fn connect_form(s: &State, th: &Theme) -> Option<(&'static str, Vec<El>)> {
             .as_ref()
             .map(|error| parts::failure(th, error.clone()).key("connect-error")),
     );
-    out.extend(remote.map(|name| {
+    out.extend(connected(s, th));
+    out.push(parts::sheet_actions(th).children(vec![
+        theme::button_keys(th, "connect-cancel", back_word(s, th), Tone::Quiet, Keys::Text("esc"))
+            .on_press(State::close_connect),
+        connect_button,
+    ]));
+    Some(("pick", out))
+}
+
+pub(super) fn connected(s: &State, th: &Theme) -> Option<El> {
+    s.machines.connector.as_ref()?.remote().map(|name| {
         row()
             .key("connect-remote")
             .w_full()
@@ -671,30 +683,34 @@ fn connect_form(s: &State, th: &Theme) -> Option<(&'static str, Vec<El>)> {
                 )
                 .on_press(State::go_local),
             )
-    }));
-    out.push(parts::sheet_actions(th).children(vec![
-        theme::button_keys(th, "connect-cancel", back_word(s, th), Tone::Quiet, Keys::Text("esc"))
-            .on_press(State::close_connect),
-        connect_button,
-    ]));
-    Some(("pick", out))
+    })
 }
 
-fn connect(s: &State, th: &Theme) -> Option<El> {
-    // Roles (O2): during setup the connect step lives in setup's own frame, not over it.
-    if s.onboarding.open {
-        return None;
-    }
-    let body = connect_body(s, th)?;
-    Some(
-        col()
-            .key("connect-dialog")
-            .role("dialog")
-            .label(th.tr("Connect to a construct"))
-            .w(size::DIALOG)
-            .gap(space::X4)
-            .children(body),
-    )
+pub(super) fn panel(th: &Theme, key: &str, title: String) -> El {
+    col()
+        .key(key)
+        .w(526.)
+        .padding(4.)
+        .gap(21.)
+        .role("dialog")
+        .label(title.clone())
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(12.)
+                .child(
+                    text::para(th, title, text::IMAGE_TITLE)
+                        .grow(1.)
+                        .shrink()
+                        .color(brand::palette(th).foreground),
+                )
+                .child(
+                    parts::icon_button(th, &icon::X, th.tr("Close"))
+                        .key("machine-action-close")
+                        .on_press(State::close_machines_dialog),
+                ),
+        )
 }
 
 /// Leave the positioning layer mounted between dialogs. A new parent would
@@ -721,7 +737,7 @@ pub fn view(s: &State, th: &Theme) -> El {
         .or_else(|| approve(s, th))
         .or_else(|| revoke(s, th))
         .or_else(|| super::actions::sheet(s, th))
-        .or_else(|| connect(s, th))
+        .or_else(|| super::connect::sheet(s, th))
         // SSH bootstrap (P2)
         .or_else(|| super::ssh::view(s, th));
     widgets::sheet_with(
@@ -731,7 +747,7 @@ pub fn view(s: &State, th: &Theme) -> El {
         content,
         State::close_machines_dialog,
         State::admit_machines,
-        if s.machines.action.is_some() {
+        if s.machines.action.is_some() || s.connect_dialog() {
             glass::dialog
         } else {
             glass::sheet
@@ -754,6 +770,10 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     match key.key {
         Key::Escape => {
             s.close_machines_dialog();
+            true
+        }
+        Key::Enter if s.connect_dialog() => {
+            s.submit_connect();
             true
         }
         Key::Enter if super::actions::confirm(s) => true,

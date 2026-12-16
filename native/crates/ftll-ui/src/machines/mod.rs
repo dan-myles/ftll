@@ -15,6 +15,7 @@
 
 use crate::i18n::Translate;
 mod actions;
+mod connect;
 pub mod dialogs;
 // Host picker (U6)
 pub mod host;
@@ -100,6 +101,7 @@ pub struct Machines {
     pub revoke: Option<DeviceId>,
     action: Option<actions::Action>,
     pub connect: Option<Connect>,
+    connect_attempt: u64,
     pub picker: Option<picker::Picker>,
     /// A first checkout requested for a new thread.
     pub(crate) preparing: Option<(RequestId, ProjectId, MachineId)>,
@@ -161,7 +163,10 @@ pub struct Connect {
     /// The attempt running, when one is.
     pub busy: Option<u64>,
     pub error: Option<String>,
-    attempts: u64,
+    // Keep the selection by key even if its announcement expires. A replacement
+    // with the same name must not receive a request meant for the original.
+    selected: Option<[u8; 32]>,
+    hidden: bool,
     // Roles (O2)
     /// Commanders on this LAN, in the order they were found.
     pub nearby: Vec<ftll_client::Nearby>,
@@ -187,6 +192,7 @@ pub fn asking_live(s: &State) -> bool {
     s.machines
         .connect
         .as_ref()
+        .filter(|c| !c.hidden)
         .and_then(|c| c.asking.as_ref())
         .is_some_and(|a| a.failed.is_none())
 }
@@ -534,10 +540,17 @@ impl State {
     // Connecting to a commander
 
     pub fn open_connect(&mut self) {
-        self.machines.connect = Some(Connect {
-            link: TextEdit::default().secure(),
-            ..Default::default()
-        });
+        if let Some(connect) = &mut self.machines.connect {
+            if !connect.hidden {
+                return;
+            }
+            connect.hidden = false;
+        } else {
+            self.machines.connect = Some(Connect {
+                link: TextEdit::default().secure(),
+                ..Default::default()
+            });
+        }
         // Roles (O2): commanders on this LAN, while the dialog is open.
         if let Some(connector) = &self.machines.connector {
             connector.browse(true);
@@ -548,7 +561,9 @@ impl State {
         if let Some(connect) = self.machines.connect.take()
             && let Some(connector) = &self.machines.connector
         {
-            connector.browse(false);
+            if !connect.hidden {
+                connector.browse(false);
+            }
             if connect.asking.is_some() {
                 connector.stop_ask();
             }
@@ -562,8 +577,12 @@ impl State {
         let Some(connect) = &mut self.machines.connect else {
             return;
         };
+        if connect.hidden {
+            return;
+        }
         match seen {
             ftll_client::Seen::Found(nearby) => {
+                connect.selected.get_or_insert(*nearby.id.as_bytes());
                 let full = connect.nearby.len() >= ftll_client::nearby::MAX_FOUND;
                 match connect.nearby.iter_mut().find(|n| n.id == nearby.id) {
                     Some(known) => *known = nearby,
@@ -609,8 +628,8 @@ impl State {
         if connect.busy.is_some() {
             return;
         }
-        connect.attempts += 1;
-        connect.busy = Some(connect.attempts);
+        self.machines.connect_attempt += 1;
+        connect.busy = Some(self.machines.connect_attempt);
         connect.error = None;
         connect.asking = Some(Asking {
             nearby: nearby.clone(),
@@ -618,7 +637,7 @@ impl State {
             since,
             failed: None,
         });
-        connector.ask(nearby, connect.attempts);
+        connector.ask(nearby, self.machines.connect_attempt);
     }
 
     /// The six words for ask `attempt`, to compare with the commander's.
@@ -667,10 +686,10 @@ impl State {
             );
             return;
         };
-        connect.attempts += 1;
-        connect.busy = Some(connect.attempts);
+        self.machines.connect_attempt += 1;
+        connect.busy = Some(self.machines.connect_attempt);
         connect.error = None;
-        connector.join(link, connect.attempts);
+        connector.join(link, self.machines.connect_attempt);
     }
 
     /// What became of join `attempt`: `Ok` with the commander's name once linked.
@@ -683,6 +702,14 @@ impl State {
             // Roles (O2): a failed ask stays on its page, saying why, with Ask again.
             Err(error) if connect.asking.is_some() => {
                 if let Some(asking) = &mut connect.asking {
+                    if connect.hidden {
+                        let name = &asking.nearby.name;
+                        self.notice = Some(localized!(
+                            self.keys.remembered.language,
+                            "Couldn’t join {name}. Review the request in Machines.",
+                            "No se pudo conectar a {name}. Revisa la solicitud en Equipos."
+                        ));
+                    }
                     asking.failed = Some(error);
                 }
             }
