@@ -3,9 +3,8 @@
 
 use ftll_protocol::{Command, Reply};
 
-use super::construct::{capture, fleet};
+use super::construct::{capture, fleet, open_desktop};
 use super::git::git;
-use super::macos::Desktop;
 use crate::e2e_captain::project;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -14,7 +13,7 @@ async fn start_a_thread_and_return_to_recent_work() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let (_commander, _sat, mut app, addr) = fleet(&root).await;
-    let mut desktop = Desktop::open_at(&root, addr, &["--size", "1440x900", "--theme", "dark"]).await;
+    let mut desktop = open_desktop(&root, addr).await;
     capture(&mut desktop, "empty-browse", "first-project").await;
     desktop.click("main", "empty-create").await;
     desktop.wait("main", "new-project-name").await;
