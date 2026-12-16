@@ -294,7 +294,7 @@ pub fn accounts_choose(s: &mut State) {
 pub fn accounts_codex(s: &mut State) {
     account_manager(s);
     s.add_account(Path::SignIn, Some("openai"));
-    s.settings.accounts.label = TextEdit::new("Work".into());
+    s.settings.accounts.label = TextEdit::new("Work");
 }
 
 pub fn sign_in_failed(s: &mut State) {
