@@ -1214,7 +1214,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
             };
             let reserved: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM issues WHERE task_project = ?1 AND task_seq = ?2
-                    AND route IN ('assigned','queued','active') AND worker IS NOT ?3)",
+                    AND route IN ('pending','assigned','queued','active','waiting') AND worker IS NOT ?3)",
                 params![p.as_str(), row.seq, thread.as_str()],
                 |r| r.get(0),
             )?;
@@ -1948,7 +1948,7 @@ fn next_ready(conn: &rusqlite::Connection, project: &ProjectId) -> crate::Result
             &format!(
                 "{ROW} t WHERE project = ?1 AND status = 'todo'
                  AND NOT EXISTS (SELECT 1 FROM issues i WHERE i.task_project = t.project AND i.task_seq = t.seq
-                    AND i.route IN ('assigned','queued','active')) AND NOT EXISTS (
+                    AND i.route IN ('pending','assigned','queued','active','waiting')) AND NOT EXISTS (
                    SELECT 1 FROM board_deps d JOIN board_tasks b ON b.project = d.project AND b.seq = d.on_seq
                     WHERE d.project = t.project AND d.seq = t.seq AND b.status NOT IN ('done', 'cancelled'))
                  ORDER BY priority, seq LIMIT 1"
