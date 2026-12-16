@@ -388,7 +388,8 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .iter()
         .find(|p| &p.id == project)
         .and_then(|p| p.sidebar.icon);
-    let (status, word) = s.hub_of(project).map_or((Status::Idle, "Starting"), display);
+    let fallback = if s.hub.board.shown { "Board" } else { "Starting" };
+    let (status, word) = s.hub_of(project).map_or((Status::Idle, fallback), display);
     let word = th.tr(word);
     row()
         .key("hub-title")
@@ -503,7 +504,10 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let Some(project) = &s.hub.open else {
         return crate::thread::view(s, th, window);
     };
-    let show_start = !s.hub.board.shown && s.hub_of(project).is_some_and(|h| !h.enabled);
+    // Issue tasks can exist before the project has a swarm or an overview.
+    if s.board_hides_chat() && !s.hub_of(project).is_some_and(|hub| hub.enabled) {
+        return board::view::view(s, th, project);
+    }
     row()
         .key("hub")
         .role("main")
@@ -548,7 +552,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                         .then(|| memory::tabs(s, th, chat_width(s, project, window.0))),
                 )
                 // Motion (A1): a tab's page replacing another is a screen too.
-                .child(motion::screen(if show_start {
+                .child(motion::screen(if s.hub_of(project).is_some_and(|h| !h.enabled) {
                     start(th, project)
                 } else if let Some(batch) = s.batch_shown(project, &ftll_protocol::swarm::Owner::Project) {
                     // Batches (H10)

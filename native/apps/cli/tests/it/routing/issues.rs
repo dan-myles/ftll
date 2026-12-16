@@ -94,13 +94,15 @@ async fn desktop_opens_an_agent_report_and_changes_repository_cleanup() {
     let task = json!([
         {"t":0.1,"type":"move","key":format!("thread-{id}"),"wait_s":60},
         {"t":0.2,"key":"rail-issues","wait_s":60},
-        {"t":0.3,"key":"issue-1","wait_s":60},
-        {"t":0.4,"key":"issue-make-task","wait_s":60},
-        {"t":0.5,"type":"move","key":"issue-task-created","wait_s":60},
-        {"t":1.0,"type":"mark","name":"before"},
-        {"t":1.2,"key":"issue-open-task","wait_s":60},
-        {"t":1.3,"type":"move","key":"board-detail-title","wait_s":60},
-        {"t":1.9,"type":"mark","name":"after"}
+        {"t":0.3,"type":"move","key":"issue-1","wait_s":60},
+        {"t":0.8,"key":"issue-1","wait_s":60},
+        {"t":0.9,"type":"move","key":"issue-make-task","wait_s":60},
+        {"t":1.3,"key":"issue-make-task","wait_s":60},
+        {"t":1.4,"type":"move","key":"issue-task-created","wait_s":60},
+        {"t":1.9,"type":"mark","name":"before"},
+        {"t":2.1,"key":"issue-open-task","wait_s":60},
+        {"t":2.2,"type":"move","key":"board-detail-title","wait_s":60},
+        {"t":2.8,"type":"mark","name":"after"}
     ]);
     let (assigned, board) = run_desktop_at_size(root.path(), fleet.commander().addr, task, "1440x900").await;
     assert!(
