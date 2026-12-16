@@ -688,20 +688,13 @@ pub fn tabs(s: &State, th: &Theme, width: f32) -> El {
             } else {
                 motion::hover(tab, p.accent)
             };
-            // Only the batch crumb joins an existing strip. The permanent
-            // labels must already be readable when the compact strip goes.
-            let tab = wire(tab, n);
-            strip = strip.child(if n == 7 {
-                motion::between(tab)
-            } else {
-                motion::cut(tab)
-            });
+            strip = strip.child(motion::between(wire(tab, n)));
         }
         strip
     }
     .key("hub-tabs");
     // The full strip and the compact icon strip have different tab orders.
-    let strip = motion::cut(
+    let strip = motion::replace(
         row()
             .key(if compact {
                 "hub-tabs-compact"
