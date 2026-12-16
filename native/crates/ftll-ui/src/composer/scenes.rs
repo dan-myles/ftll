@@ -665,3 +665,105 @@ pub fn mixed_mentions(s: &mut State) {
         });
     }
 }
+
+/// Losing the last search result leaves the cursor in the same field.
+/// The selected model changes when the thread confirms it.
+pub fn pickers(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    models(s);
+    s.composer.picker = None;
+    fn filter(s: &mut State, query: &str) {
+        let Some(Picker::Model { search, selected }) = &mut s.composer.picker else {
+            return;
+        };
+        **search = rune::TextEdit::new(query);
+        *selected = 0;
+    }
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Act(State::open_model_picker)),
+        (1.1, Step::Act(|s| filter(s, "muse"))),
+        (1.8, Step::Act(|s| filter(s, "muse x"))),
+        (2.5, Step::Act(|s| filter(s, ""))),
+        (
+            3.2,
+            Step::Act(|s| s.choose_model("opencode/muse-ember-1.1-free".into())),
+        ),
+        (
+            3.35,
+            Step::update(crate::motion::event(
+                Topic::Thread("t-sqlite".into()),
+                10,
+                ftll_protocol::Event::ThreadConfigured {
+                    thread: "t-sqlite".into(),
+                    model: Some("opencode/muse-ember-1.1-free".into()),
+                    variant: Some("high".into()),
+                },
+            )),
+        ),
+        (3.9, Step::Act(State::open_effort_picker)),
+        (4.6, Step::Act(|s| s.composer.picker = None)),
+        (5.3, Step::Act(State::toggle_mode_picker)),
+        (6.0, Step::Act(State::toggle_mode_picker)),
+    ]));
+}
+
+/// The plan advances. Pause and Clear take effect on the agent's reply.
+pub fn goal_changes(s: &mut State) {
+    use crate::motion::{Feed, Step, event};
+    use ftll_protocol::{Event, TodoStatus};
+    goal(s);
+    let view = s.thread().unwrap();
+    let request = view.items[0].clone();
+    let mut plan = view.items[1].clone();
+    let TurnItemBody::TodoList { todos } = &mut plan.body else {
+        unreachable!()
+    };
+    todos[2].status = TodoStatus::Completed;
+    let update = |seq, item: TurnItem| {
+        Step::update(event(
+            Topic::Thread(item.thread.clone()),
+            seq,
+            Event::ItemUpserted { item },
+        ))
+    };
+    let next = |ordinal, body| TurnItem {
+        id: ftll_protocol::TurnItemId(format!("goal-{ordinal}")),
+        ordinal,
+        body,
+        ..request.clone()
+    };
+    let command = |ordinal, command: &str| {
+        next(
+            ordinal,
+            TurnItemBody::UserMessage {
+                text: format!("/goal {command}"),
+                attachments: vec![],
+            },
+        )
+    };
+    let reply = |ordinal, message: &str| {
+        next(
+            ordinal,
+            TurnItemBody::SystemNotice {
+                message: message.into(),
+            },
+        )
+    };
+    s.motion.play(Feed::new(vec![
+        (0.4, update(101, plan)),
+        (1.1, update(102, command(3, "pause"))),
+        (
+            1.8,
+            update(
+                103,
+                reply(4, "Paused goal\nKeep the cursor visible at every width"),
+            ),
+        ),
+        (2.5, update(104, command(5, "clear"))),
+        (3.2, update(105, reply(6, "No goal is set."))),
+        (
+            3.9,
+            update(106, command(7, "Keep the cursor visible at every width")),
+        ),
+    ]));
+}

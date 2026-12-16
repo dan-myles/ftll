@@ -44,7 +44,7 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
         // Closed: the tabs run from past the cluster, then the main column's own buttons.
         bar = bar
             .child(left)
-            .child(motion::cut(tabs::tab_row(s, th)).grow(1.0).shrink().w(0.0));
+            .child(motion::replace(tabs::tab_row(s, th)).grow(1.0).shrink().w(0.0));
     } else {
         // Open: the cluster spans the rail and the sidebar; the title row sits over the main
         // column, its left edge on the column's.

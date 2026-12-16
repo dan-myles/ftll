@@ -149,7 +149,13 @@ pub(super) fn view(
                                 .selectable(true),
                         )
                 }))
-                .child(row().w_full().child(el().grow(1.0)).child(bubble))
+                .child(
+                    row()
+                        .motion(motion::GLIDE)
+                        .w_full()
+                        .child(el().grow(1.0))
+                        .child(bubble),
+                )
                 .children(item.started_at.filter(|_| chief).map(|at| {
                     let time = crate::chief::view::date(at, "%-I:%M %p");
                     text::line(
@@ -161,7 +167,7 @@ pub(super) fn view(
                     .color(th.ink3)
                 }))
                 // Composer: delivery status and "Edit from here".
-                .child(crate::composer::sent_footer(item, view, th))
+                .child(crate::composer::sent_footer(item, view, th).motion(motion::GLIDE))
         }
         TurnItemBody::AssistantMessage {
             text: body,
@@ -399,9 +405,10 @@ fn reasoning(
     } else {
         th.tr("Thought")
     };
+    let anchor = format!("reasoning-toggle-{}", item.id);
     let header = motion::hover(
         row()
-            .key(format!("reasoning-toggle-{}", item.id))
+            .key(anchor.clone())
             .role("button")
             .label(label)
             .expanded(open)
@@ -414,26 +421,37 @@ fn reasoning(
             .center_y(),
         th.hover,
     )
-    .child(chevron(th, open))
+    .press_fill(th.select)
+    .child(motion::swap("reasoning-chevron", open, chevron(th, open)))
     .child(
         col()
             .grow(1.)
             .shrink()
             .gap(3.)
-            .child(text::clipped(th, title, text::TURN_TITLE).color(th.ink))
+            .child(motion::words(
+                th,
+                text::clipped(th, title, text::TURN_TITLE)
+                    .key(format!("reasoning-title-{streaming}"))
+                    .color(th.ink),
+            ))
             .children(
                 tools::duration(item).map(|took| text::line(th, took, text::TURN_DETAIL).color(th.ink3)),
             ),
     )
-    .on_press(move |s: &mut State| s.toggle(&toggle));
+    .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        tx.keep_on_screen(anchor.clone());
+        s.toggle(&toggle);
+    });
     let mut e = col()
         .key(format!("item-{}", item.id))
         .w_full()
         .gap(space::X1)
         .child(header);
     if open {
-        e = e.child(
+        // The virtual row already glides to the new height.
+        e = e.child(motion::screen(
             col()
+                .key("reasoning-body")
                 .w_full()
                 .px(15.)
                 .py(10.)
@@ -444,7 +462,7 @@ fn reasoning(
                 )
                 .border_sides([0., 0., 0., 2.], ftll_design::theme::brand::palette(th).chart_3)
                 .child(markdown::view(th, body, streaming, marks)),
-        );
+        ));
     } else if streaming {
         let tail = tools::tail(body, THINKING_TAIL);
         e = e.child(
@@ -637,7 +655,8 @@ pub fn turn_head(th: &Theme, run: &Run, open: bool, paused: bool, calls: usize) 
                 .child(text::clipped(th, label, text::TURN_TITLE).color(th.ink))
                 .children(detail.map(|detail| text::clipped(th, detail, text::TURN_DETAIL).color(th.ink3))),
         )
-        .child(chevron(th, open))
+        .press_fill(th.select)
+        .child(motion::swap("turn-chevron", open, chevron(th, open)))
         .on_press_tx(move |s: &mut State, tx: &mut Tx| {
             // Keep the disclosure under the pointer even when following the newest reply.
             tx.keep_on_screen(format!("toggle-{key}"));

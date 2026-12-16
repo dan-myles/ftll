@@ -264,7 +264,14 @@ fn picker_chip(th: &Theme, key: &str, words: String, ink: rune::Color, open: boo
         th.hover,
     );
     if open { chip.fill(th.select) } else { chip }
-        .child(text::clipped(th, words, text::UI).color(ink).shrink())
+        .press_fill(th.select)
+        .child(motion::words(
+            th,
+            text::clipped(th, &words, text::UI)
+                .key(format!("choice-{words}"))
+                .color(ink)
+                .shrink(),
+        ))
         .child(parts::glyph_sized(parts::Glyph::Down, th.ink3, size::MARK))
 }
 
@@ -468,6 +475,7 @@ fn option_row(
     let row = row()
         .key(key)
         .role("option")
+        .press_fill(th.select)
         .w_full()
         .h(size::ROW)
         .px(space::X3)
@@ -513,11 +521,11 @@ fn model_rows(th: &Theme, models: Vec<ModelInfo>, selected: usize, current: Opti
             move |_: &State, at| format!("model-{}", keys[at].id).into(),
             move |s: &State, at| {
                 let model = &rows[at];
-                let first = at == 0 || rows[at - 1].provider != model.provider;
                 let id = model.id.clone();
                 let chosen = s.composer.compare.as_ref().map(|v| v.contains(&id));
                 let label = format!("{} · {}", model.provider_name, model.name);
                 let option = row()
+                    .press_fill(th.select)
                     .w_full()
                     .gap(10.)
                     .center_y()
@@ -558,13 +566,12 @@ fn model_rows(th: &Theme, models: Vec<ModelInfo>, selected: usize, current: Opti
                         .child(box_)
                         .child(text::clipped(&th, label, text::ACTIVITY).color(th.ink).shrink())
                 } else {
-                    let mut owner =
-                        text::clipped(&th, model.provider_name.clone(), brand::geist(15., 480., 23.))
-                            .color(th.ink)
-                            .shrink();
-                    if first {
-                        owner = owner.key(format!("picker-provider-{}", model.provider));
-                    }
+                    // The model row owns its provider line. A filter can make
+                    // this the first visible row without replacing its label.
+                    let owner = text::clipped(&th, model.provider_name.clone(), brand::geist(15., 480., 23.))
+                        .key(format!("picker-provider-{}", model.provider))
+                        .color(th.ink)
+                        .shrink();
                     let account = crate::settings::accounts::active_label(s, &model.provider);
                     option
                         .child(
@@ -612,7 +619,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             if s.current_project()
                 .is_some_and(|p| !s.composer.models.contains_key(&p))
             {
-                list = list.child(
+                list = list.key("model-search-loading").child(
                     text::line(th, th.tr("Loading models…"), text::UI)
                         .color(th.ink3)
                         .padding(space::X2),
@@ -650,7 +657,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                         ),
                     )
                 };
-                list = list.child(
+                list = list.key(format!("picker-{key}")).child(
                     text::para(th, hint, ftll_design::theme::brand::geist(12., 540., 18.))
                         .key(key)
                         .role("status")
@@ -727,8 +734,11 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         }
     };
     Some(
-        glass::submenu(th, col())
-            .key("picker")
+        crate::widgets::above_composer(th, glass::submenu(th, col()).key("picker"))
+            .motion(motion::GLIDE)
+            // The bottom edge is anchored. Children remounted after an empty
+            // search still travel from the old layout as the menu grows up.
+            .clip_soft(0.)
             .w(440.)
             .max_h(420.)
             .padding(space::X3)
@@ -751,7 +761,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .shrink()
                     .min_h(0.0)
                     .scroll(rune::ScrollSpec { stick_bottom: false })
-                    .child(list),
+                    .child(motion::screen(list)),
             )
             .children(providers.filter(|_| s.composer.compare.is_none()).map(|count| {
                 let caption = if count == 1 {
@@ -759,17 +769,28 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 } else {
                     localized!(th, "{count} providers", "{count} proveedores")
                 };
-                row()
-                    .w_full()
-                    .border_sides(glass::TOP, th.line)
-                    .pt(space::X3)
-                    .px(10.)
-                    .child(text::line(th, caption, text::TURN_META).color(th.ink3))
-                    .child(row().grow(1.))
-                    .child(
-                        text::line(th, localized!(th, "↵ Choose", "↵ Elegir"), text::TURN_META)
-                            .color(th.ink3),
-                    )
+                // Clearing a filter grows the menu up from its anchor.
+                // Wait until the footer clears the composer before showing it.
+                motion::above_controls(
+                    th,
+                    row()
+                        .key("picker-footer")
+                        .w_full()
+                        .border_sides(glass::TOP, th.line)
+                        .pt(space::X3)
+                        .px(10.)
+                        .child(motion::words(
+                            th,
+                            text::line(th, caption, text::TURN_META)
+                                .key(format!("picker-providers-{count}"))
+                                .color(th.ink3),
+                        ))
+                        .child(row().grow(1.))
+                        .child(
+                            text::line(th, localized!(th, "↵ Choose", "↵ Elegir"), text::TURN_META)
+                                .color(th.ink3),
+                        ),
+                )
             }))
             .children(s.composer.compare.as_ref().map(|ids| {
                 col()

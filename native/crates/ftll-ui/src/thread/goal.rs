@@ -7,7 +7,7 @@ use rune::{El, col, row};
 
 use crate::app::State;
 use crate::i18n::Translate;
-use crate::theme::{Theme, parts, size, space, text};
+use crate::theme::{Theme, motion, parts, size, space, text};
 
 #[derive(Debug, Default)]
 pub(super) struct Goals {
@@ -131,34 +131,53 @@ pub(super) fn panel(s: &State, th: &Theme) -> Option<El> {
             }
         });
     Some(
-        col().w_full().px(space::X6).pt(space::X6).items_center().child(
-            row()
-                .key("thread-goal")
-                .w_full()
-                .max_w(size::MEASURE)
-                .py(18.)
-                .gap(14.)
-                .center_y()
-                .border_sides([1., 0., 1., 0.], th.line)
-                .child(parts::lamp(
-                    th,
-                    if active {
-                        parts::Lamp::Live
-                    } else {
-                        parts::Lamp::Off
-                    },
-                    7.,
-                ))
-                .child(
-                    col()
-                        .grow(1.)
-                        .min_w(0.)
-                        .shrink()
-                        .gap(3.)
-                        .child(text::clipped(th, objective, text::TURN_TITLE).color(th.ink))
-                        .child(text::clipped(th, status, text::ACTIVITY).color(th.ink3)),
-                )
-                .child(edit),
-        ),
+        motion::above_controls(th, col().key("goal-slot"))
+            .w_full()
+            .px(space::X6)
+            .pt(space::X6)
+            .items_center()
+            .child(
+                row()
+                    .key("thread-goal")
+                    .w_full()
+                    .max_w(size::MEASURE)
+                    .py(18.)
+                    .gap(14.)
+                    .center_y()
+                    .border_sides([1., 0., 1., 0.], th.line)
+                    .child(motion::swap(
+                        "goal-light",
+                        active,
+                        parts::lamp(
+                            th,
+                            if active {
+                                parts::Lamp::Live
+                            } else {
+                                parts::Lamp::Off
+                            },
+                            7.,
+                        ),
+                    ))
+                    .child(
+                        col()
+                            .grow(1.)
+                            .min_w(0.)
+                            .shrink()
+                            .gap(3.)
+                            .child(motion::words(
+                                th,
+                                text::clipped(th, objective, text::TURN_TITLE)
+                                    .key(format!("goal-title-{}", rune::memo::digest(&objective).0))
+                                    .color(th.ink),
+                            ))
+                            .child(motion::words(
+                                th,
+                                text::clipped(th, &status, text::ACTIVITY)
+                                    .key(format!("goal-status-{}", rune::memo::digest(&status).0))
+                                    .color(th.ink3),
+                            )),
+                    )
+                    .child(edit),
+            ),
     )
 }

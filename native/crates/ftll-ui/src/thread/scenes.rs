@@ -850,3 +850,50 @@ pub fn open_snapshot(s: &mut State, snapshot: ThreadSnapshot) {
         item: StreamItem::Thread(snapshot),
     });
 }
+
+/// Follow the same search from an expanded thought to a command's output.
+/// Both disclosures start closed and remain available after leaving Find.
+pub fn reading(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    Script::default()
+        .run("r1", RunStatus::Completed)
+        .item(
+            "u1",
+            ItemStatus::Completed,
+            user("Check how the decoder resumes after a reconnect."),
+        )
+        .item(
+            "r",
+            ItemStatus::Completed,
+            TurnItemBody::Reasoning {
+                text: "The test should cover the last received event.".into(),
+                streaming: false,
+            },
+        )
+        .item(
+            "c",
+            ItemStatus::Completed,
+            command("cargo test resume", "test reconnect ... ok", Some(0)),
+        )
+        .item(
+            "a",
+            ItemStatus::Completed,
+            reply("The decoder picks up at the next event."),
+        )
+        .apply(s, "Resume the decoder");
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Act(|s| s.toggle("reasoning-r"))),
+        (1.6, Step::Act(|s| s.toggle("reasoning-r"))),
+        (2.2, Step::Act(|s| s.toggle("tool-c"))),
+        (3.4, Step::Act(|s| s.toggle("tool-c"))),
+        (4.0, Step::Act(State::open_find)),
+        (
+            4.6,
+            Step::Act(|s| s.transcript.find.as_mut().unwrap().query = rune::TextEdit::new("reconnect")),
+        ),
+        (5.2, Step::Act(|s| s.find_step(false, &mut rune::Tx::default()))),
+        (5.9, Step::Act(|s| s.find_step(false, &mut rune::Tx::default()))),
+        (6.6, Step::Act(State::close_find)),
+        (7.3, Step::Act(|s| s.toggle("turn-r1"))),
+    ]));
+}

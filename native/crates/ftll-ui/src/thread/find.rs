@@ -364,6 +364,19 @@ fn details_with(item: &TurnItem, text: &str, query: &str) -> Vec<String> {
         .collect()
 }
 
+// Keep the controls mounted as the search moves to another result.
+fn counter(th: &Theme, label: String, font: rune::TextStyle) -> El {
+    motion::words(
+        th,
+        row().key(format!("match-{label}")).shrink().child(
+            text::clipped(th, label, font)
+                .key("find-count")
+                .shrink()
+                .color(th.ink3),
+        ),
+    )
+}
+
 /// The find bar above the transcript: a hairline card with the query, the count, and the keys.
 pub fn bar(find: &Find, th: &Theme) -> El {
     if find.from_search {
@@ -387,11 +400,7 @@ pub fn bar(find: &Find, th: &Theme) -> El {
             .w_full()
             .max_w(size::MEASURE)
             .center_y()
-            .child(
-                text::line(th, label, crate::search::view::TITLE)
-                    .key("find-count")
-                    .color(th.ink3),
-            )
+            .child(counter(th, label, crate::search::view::TITLE))
             .child(step("find-prev", th.tr("Previous"), "↑", true))
             .child(step("find-next", th.tr("Next"), "↓", false))
             .child(
@@ -437,6 +446,7 @@ pub fn bar(find: &Find, th: &Theme) -> El {
                 .center(),
             th.hover,
         )
+        .press_fill(th.select)
         .child(text::line(th, hint, text::TURN_META).color(th.ink2))
     };
     row()
@@ -458,12 +468,7 @@ pub fn bar(find: &Find, th: &Theme) -> El {
                 s.transcript.epoch += 1;
             }
         }))
-        .child(
-            text::clipped(th, count, text::TURN_META)
-                .shrink()
-                .key("find-count")
-                .color(th.ink3),
-        )
+        .child(counter(th, count, text::TURN_META))
         .child(
             key("find-prev", th.tr("Previous"), "↑").on_press_tx(|s: &mut State, tx| s.find_step(true, tx)),
         )

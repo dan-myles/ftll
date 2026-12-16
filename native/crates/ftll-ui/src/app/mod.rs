@@ -105,7 +105,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.extend(crate::files::view::overlays(s, under, window));
     // N2: the Quote toolbar over a settled transcript selection.
     overlays.extend(thread::quote::overlay(s, under, cx));
-    overlays.extend(thread::images::zoomed(s, under, window));
+    overlays.push(thread::images::zoomed(s, under, window));
     overlays.push(crate::palette::view::view(s, &th, window));
     // The L frame (v4): the rail and the top bar one L of chrome, the sidebar panel and the main
     // row inset in it.

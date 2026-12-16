@@ -165,42 +165,46 @@ pub fn chips(s: &State, th: &Theme) -> Vec<El> {
             } else {
                 localized!(th, "Terminal excerpt", "Fragmento de terminal")
             };
-            row()
-                .key(format!("context-{id}"))
-                .label(format!("{label}, {summary}"))
-                .min_h(30.)
-                .max_w(360.)
-                .pl(9.)
-                .gap(space::X2)
-                .center_y()
-                .fill(th.raised)
-                .border(1., th.line)
-                .radius(radius::EXCERPT)
-                .child(
-                    text::clipped(th, preview, text::TURN_DETAIL)
-                        .color(th.ink)
-                        .shrink(),
-                )
-                .child(
-                    motion::hover(
-                        row()
-                            .key(format!("remove-context-{id}"))
-                            .role("button")
-                            .label(localized!(
-                                th,
-                                "Remove the {} excerpt",
-                                "Quitar el fragmento de {}",
-                                label.to_lowercase()
-                            ))
-                            .hit()
-                            .size(size::PILL, size::PILL)
-                            .center()
-                            .radius(radius::CHIP),
-                        th.hover,
+            motion::above_controls(
+                th,
+                row()
+                    .key(format!("context-{id}"))
+                    .label(format!("{label}, {summary}"))
+                    .min_h(30.)
+                    .max_w(360.)
+                    .pl(9.)
+                    .gap(space::X2)
+                    .center_y()
+                    .fill(th.raised)
+                    .border(1., th.line)
+                    .radius(radius::EXCERPT)
+                    .child(
+                        text::clipped(th, preview, text::TURN_DETAIL)
+                            .color(th.ink)
+                            .shrink(),
                     )
-                    .child(parts::glyph(parts::Glyph::Close, th.ink3))
-                    .on_press(move |s: &mut State| s.remove_context(id)),
-                )
+                    .child(
+                        motion::hover(
+                            row()
+                                .key(format!("remove-context-{id}"))
+                                .role("button")
+                                .label(localized!(
+                                    th,
+                                    "Remove the {} excerpt",
+                                    "Quitar el fragmento de {}",
+                                    label.to_lowercase()
+                                ))
+                                .hit()
+                                .size(size::PILL, size::PILL)
+                                .center()
+                                .radius(radius::CHIP),
+                            th.hover,
+                        )
+                        .press_fill(th.select)
+                        .child(parts::glyph(parts::Glyph::Close, th.ink3))
+                        .on_press(move |s: &mut State| s.remove_context(id)),
+                    ),
+            )
         })
         .collect()
 }

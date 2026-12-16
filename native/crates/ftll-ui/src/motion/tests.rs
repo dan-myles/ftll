@@ -667,6 +667,130 @@ fn the_beats_spring_without_snapping() {
             assert_eq!(grids, [1, 0, 1, 0], "only the current phrase should be visible");
             assert!(run.rt.find("connect-link").is_some());
         }
+        if name == "motion-images" {
+            let track = run
+                .rec
+                .tracks
+                .iter()
+                .find(|t| t.path.ends_with("/zoomed-image"))
+                .unwrap();
+            assert!(
+                track
+                    .frames
+                    .iter()
+                    .any(|(_, f)| (134.0..250.0).contains(&f.rect[2])),
+                "image snapped to twice its width"
+            );
+            assert!(run.rt.state.transcript.zoomed.is_none());
+        }
+        if name == "motion-image-retry" {
+            assert!(
+                run.rec
+                    .tracks
+                    .iter()
+                    .any(|t| t.path.ends_with("/thumb-retry-u1-1"))
+            );
+            assert!(run.rt.find("thumb-u1-1").is_some());
+        }
+        if name == "motion-side" {
+            for key in [
+                "/side-history",
+                "/reading-pause",
+                "/reading-speed",
+                "/reading-toggle.true",
+                "/reading-stop",
+            ] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            let mut editors = vec![0; run.rec.frames];
+            for track in run
+                .rec
+                .tracks
+                .iter()
+                .filter(|t| t.path.ends_with("/thread-footer"))
+            {
+                for &(frame, sample) in &track.frames {
+                    editors[frame] += usize::from(sample.op > 0.);
+                }
+            }
+            assert!(
+                editors.iter().all(|&n| n == 1),
+                "the side chat must keep one editor"
+            );
+            assert!(run.rt.find("reading-transport").is_none());
+            assert!(run.rt.find("side-history").is_some());
+        }
+        if name == "motion-reading" {
+            for key in ["/reasoning-body", "/details", "/find-input", "/find-count"] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            assert!(run.rt.find("find-bar").is_none());
+        }
+        if name == "motion-goal" {
+            let tracks = &run.rec.tracks;
+            for key in ["/goal-light.true", "/goal-light.false"] {
+                assert!(tracks.iter().any(|t| t.path.ends_with(key)), "missing {key}");
+            }
+            let goal = tracks.iter().find(|t| t.path.ends_with("/thread-goal")).unwrap();
+            assert!(
+                goal.frames.windows(2).any(|w| w[1].0 > w[0].0 + 1),
+                "Clear did not remove the goal"
+            );
+            assert!(run.rt.find("edit-goal").is_some());
+        }
+        if name == "motion-pickers" {
+            let field = run
+                .rec
+                .tracks
+                .iter()
+                .find(|t| t.path.ends_with("/model-search"))
+                .unwrap();
+            assert!(field.frames.len() > 120);
+            assert!(field.frames.windows(2).all(|w| w[1].0 == w[0].0 + 1));
+            // An empty search collapses the panel. Clearing it must not
+            // draw the returning provider count over the draft, even when
+            // there is only placeholder text and no ink box for the field.
+            let mut top = vec![None; run.rec.frames];
+            for track in &run.rec.tracks {
+                if track.path.ends_with("/composer") {
+                    for &(frame, sample) in &track.frames {
+                        top[frame] = Some(sample.rect[1]);
+                    }
+                }
+            }
+            let mut seen = false;
+            for track in run
+                .rec
+                .tracks
+                .iter()
+                .filter(|t| t.path.contains("/picker-footer/"))
+            {
+                for &(frame, sample) in &track.frames {
+                    if sample.op > 0.
+                        && let Some(ink) = sample.text_rect
+                    {
+                        seen = true;
+                        assert!(
+                            ink[1] + ink[3] <= top[frame].expect("composer") + 0.5,
+                            "frame {frame}: picker footer {ink:?} crossed the draft"
+                        );
+                    }
+                }
+            }
+            assert!(seen, "missing picker footer");
+            for key in ["/model-search-empty", "/effort-high", "/runtime-mode-menu"] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+        }
         if name == "motion-tour" {
             assert!(run.rt.find("tour-Brief").is_some());
         }
@@ -743,6 +867,19 @@ fn the_beats_spring_without_snapping() {
             // Rolling digits can share a cell. A result or summary must never
             // share its line with the words it replaces, even for one frame.
             let labels: &[&str] = match name {
+                "motion-images" => &["image-zoom/", "image-sheet/", "image-controls/"],
+                "motion-image-retry" => &["thumb-caption-", "thumb-u1-1", "thumb-retry-"],
+                "motion-side" => &["reading-transport/", "side-parent/", "side-history-items/"],
+                "motion-reading" => &["find-slot/", "reasoning-body/", "line-c/", "toggle-turn-"],
+                "motion-goal" => &["thread-goal/"],
+                "motion-pickers" => &[
+                    "picker-list/",
+                    "picker-footer/",
+                    "model-search-empty",
+                    "mode-approval",
+                    "mode-auto",
+                ],
+                "motion-details" => &["details-runs-on/", "details-related/", "details-actions/"],
                 "motion-thread" => &["item-", "line-", "/b0", "thread-title-words."],
                 "motion-approval" => &["approval-", "needs-attention", "thread-state", "outcome-"],
                 "motion-terminal-tabs" => &["terminal-tabs/"],

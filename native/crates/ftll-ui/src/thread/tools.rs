@@ -224,15 +224,21 @@ pub fn line_row(
         .child(rune::el().grow(1.0))
         .children(duration(item).map(|d| text::line(th, d, text::TURN_META).color(th.ink3)));
     if let Some(key) = toggle {
+        let anchor = format!("line-{}", item.id);
         line = motion::hover(
             line.role("button")
+                .expanded(open)
                 .label(format!("{verb} {detail}"))
                 .focusable(true)
                 .hit(),
             th.hover,
         )
-        .child(chevron(th, open))
-        .on_press(move |s: &mut State| s.toggle(&key));
+        .press_fill(th.select)
+        .child(motion::swap("tool-chevron", open, chevron(th, open)))
+        .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
+            tx.keep_on_screen(anchor.clone());
+            s.toggle(&key);
+        });
     }
     line
 }
@@ -260,8 +266,19 @@ pub fn fold(th: &Theme, first: &TurnItemId, hidden: usize) -> El {
             .radius(radius::CHIP),
         th.hover,
     )
-    .child(chevron(th, hidden == 0))
-    .child(text::line(th, label, text::UI).color(th.ink3))
+    .press_fill(th.select)
+    .expanded(hidden == 0)
+    .child(motion::swap(
+        "fold-chevron",
+        hidden == 0,
+        chevron(th, hidden == 0),
+    ))
+    .child(motion::words(
+        th,
+        text::line(th, label, text::UI)
+            .key(format!("fold-count-{hidden}"))
+            .color(th.ink3),
+    ))
     .on_press(move |s: &mut State| s.toggle(&key))
 }
 
@@ -279,7 +296,7 @@ pub fn call(s: &State, th: &Theme, item: &TurnItem) -> El {
         Some(toggle),
     ));
     if open {
-        el = el.child(details(s, th, item));
+        el = el.child(motion::screen(details(s, th, item)));
     } else if let TurnItemBody::CommandExecution {
         output: Some(output), ..
     } = &item.body
