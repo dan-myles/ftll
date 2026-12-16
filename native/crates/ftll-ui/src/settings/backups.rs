@@ -57,6 +57,10 @@ impl Backups {
         self.asked.contains_key(request) || self.exporting.as_ref().is_some_and(|(id,_)|id==request)
     }
 
+    pub(super) fn dismiss_retention(&mut self) -> bool {
+        std::mem::take(&mut self.retention)
+    }
+
     /// A "Back up now" of ours waits on the commander.
     pub fn taking(&self) -> bool {
         self.asked.values().any(|asked| asked.now)
@@ -103,11 +107,11 @@ pub(super) fn poll_save(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     match saving.try_recv() {
         Ok(Ok(())) => backups.saved = true,
         Ok(Err(error)) => backups.error = Some(error.message),
-        Err(ftll_client::terminal::TryRecvError::Empty) => {
+        Err(ftll_client::TryRecvError::Empty) => {
             tx.wake_at(now + 0.2);
             return false;
         }
-        Err(ftll_client::terminal::TryRecvError::Closed) => {
+        Err(ftll_client::TryRecvError::Closed) => {
             backups.error = Some(s.keys.remembered.language.tr("The download stopped. Try again.").into());
         }
     }
@@ -317,9 +321,15 @@ fn title(s: &State, at: i64) -> String {
 }
 
 fn labels(th:&Theme, name:&str, about:&str) -> El {
-    col().grow(1.).shrink().gap(3.)
+    col().min_w(0.).grow(1.).shrink().gap(3.)
         .child(text::line(th,name,brand::geist(15.,500.,23.)).color(th.ink))
         .child(text::para(th,about,brand::geist(13.,400.,20.)).color(th.ink2))
+}
+
+fn activity(th:&Theme, name:&str, about:&str) -> El {
+    col().min_w(0.).grow(1.).shrink().gap(3.)
+        .child(text::line(th,name,brand::geist(15.,510.,23.)).color(th.ink))
+        .child(text::para(th,about,brand::geist(14.,400.,21.)).color(th.ink2))
 }
 
 fn line(th:&Theme) -> El {
@@ -371,7 +381,7 @@ fn progress(th:&Theme, host:&str, step:Option<wire::Progress>) -> El {
         .children((0..40).map(|index|rune::el().grow(1.).h(12.).fill(if index < (percent.unwrap_or(0)*40+50)/100 {p.live}else{p.input})));
     motion::unfold(col().key("backup-running").w_full().gap(23.).child(
         line(th).py(18.).child(parts::lamp(th,Lamp::Live,7.))
-        .child(labels(th,&localized!(th,"Backing up to {host}","Guardando en {host}"),&detail))
+        .child(activity(th,&localized!(th,"Backing up to {host}","Guardando en {host}"),&detail))
         .children(percent.map(|value|text::line(th,format!("{value}%"),brand::mono(12.,400.,18.)).color(th.ink2))))
         .child(bar))
 }
@@ -381,7 +391,11 @@ fn schedule(s:&State,th:&Theme,first:bool)->El {
     let keep=super::resolved(s,"backups.keep").and_then(|r|r.value.as_u64()).unwrap_or_else(||backups.status.as_ref().map_or(wire::KEEP,|status|status.keep).into());
     let value=if keep==1 {th.tr("1 backup").to_owned()} else {localized!(th,"{keep} backups","{keep} copias")};
     let control=|key:&str|super::view::control(s,th,ftll_protocol::settings::def(key).expect("a backup setting")).0;
-    let picker=parts::picker(th,&value).key("backup-retention").w(200.).h(37.).radius(brand::RADIUS_CARD)
+    let picker=motion::hover(row().key("backup-retention").hit().role("button").label(value.clone())
+        .w(200.).h(37.).px(12.).gap(12.).center_y().radius(brand::RADIUS_CARD)
+        .border(1., brand::palette(th).input), th.hover)
+        .child(text::line(th,value,brand::geist(14.,400.,21.)).grow(1.).color(th.ink))
+        .child(parts::glyph_sized(parts::Glyph::Down,th.ink2,14.))
         .on_press(|s:&mut State|s.settings.backups.retention=!s.settings.backups.retention);
     col().w_full()
         .child(line(th).key("setting-backups.nightly").min_h(70.)
@@ -438,7 +452,7 @@ pub fn page(s:&State,th:&Theme) -> Vec<El> {
     }
     if first {
         out.push(line(th).key("backup-first").py(18.).child(parts::lamp(th,Lamp::Offline,7.))
-            .child(labels(th,th.tr("No backups yet"),&localized!(th,"Create the first copy on {host} now.","Crea la primera copia en {host}.")))
+            .child(activity(th,th.tr("No backups yet"),&localized!(th,"Create the first copy on {host} now.","Crea la primera copia en {host}.")))
             .child(control(th,false,true)));
     }
     if let Some(status)=status && !status.backups.is_empty() {

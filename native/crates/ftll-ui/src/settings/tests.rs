@@ -2373,6 +2373,11 @@ fn on_first_use_backups_exposes_retention_and_then_real_copy_progress() {
     let (mut rt, recorder, _) = runtime_sized(super::scenes::backups_first, (1300., 1000.));
     assert!(rt.find("backup-first").is_some());
     press(&mut rt, "backup-retention");
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    step(&mut rt);
+    assert!(rt.state.sidebar.settings);
+    assert!(rt.find("backup-keep-options").is_none());
+    press(&mut rt, "backup-retention");
     press(&mut rt, "backup-keep-30");
     assert!(matches!(recorder.last().1,Command::Settings(settings::Command::Set { key, value:Some(value), level:Level::Global, .. }) if key=="backups.keep" && value==30));
     press(&mut rt, "backup-now");

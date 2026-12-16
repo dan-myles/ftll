@@ -776,6 +776,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
     } else if !s.settings.query.text.is_empty() {
         s.settings.query = TextEdit::default();
+    } else if s.settings.page == Page::Backups && s.settings.backups.dismiss_retention() {
+        return true;
     } else {
         s.close_settings();
     }

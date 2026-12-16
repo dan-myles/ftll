@@ -83,13 +83,15 @@ pub fn view(s: &State, th: &Theme) -> El {
     } else {
         "search"
     };
+    let backups = s.settings.page == Page::Backups && s.settings.query.text.trim().is_empty();
     let content = theme::motion::screen(col())
         .key(format!("settings-page-{shown}"))
         .grow(1.0)
         .shrink()
         .w(0.0)
-        .max_w(MEASURE)
-        .gap(space::X8)
+        .max_w(if backups { 842. } else { MEASURE })
+        .pt(if backups { 42. - space::X8 } else { 0. })
+        .gap(if backups { 23. } else { space::X8 })
         .children(page(s, th));
     col()
         .key("settings")
