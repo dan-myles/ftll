@@ -392,10 +392,23 @@ fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
             .on_press(move |s: &mut State| s.pick_repo(url.clone())),
         );
     }
-    let picker_note = match (&dialog.repos_why, shown) {
-        (Some(why), _) => Some(why.clone()),
-        (None, 0) if dialog.asking_repos.is_some() => Some(th.tr("Loading GitHub repositories…").to_owned()),
-        (None, 0) if dialog.repos.is_empty() => Some(
+    let picker_note = match (dialog.retry_at, &dialog.repos_why, shown) {
+        (Some(at), _, _) if at > s.sidebar.now() => Some(localized!(
+            th,
+            "GitHub limited requests until {}. Paste an address or type owner/name to add a repo now.",
+            "GitHub limitó las solicitudes hasta las {}. Pega una dirección o escribe propietario/nombre para añadir un repositorio ahora.",
+            crate::sidebar::threads::clock(at)
+        )),
+        (Some(_), _, _) => Some(localized!(
+            th,
+            "Reopen this sheet to load the GitHub list, or type owner/name.",
+            "Vuelve a abrir este panel para cargar la lista de GitHub o escribe propietario/nombre."
+        )),
+        (_, Some(why), _) => Some(why.clone()),
+        (_, None, 0) if dialog.asking_repos.is_some() => {
+            Some(th.tr("Loading GitHub repositories…").to_owned())
+        }
+        (_, None, 0) if dialog.repos.is_empty() => Some(
             th.tr("No GitHub repositories found. Paste a repository address.")
                 .to_owned(),
         ),

@@ -99,6 +99,7 @@ impl<B: Backend> Server<B> {
     // Repos, not folders (G1)
     /// Keeps copies of repositories under `dir`, their bundles in `blobs`.
     pub fn with_repos(mut self, dir: PathBuf, blobs: PathBuf) -> Self {
+        self.orchestrator.git.manage(dir.clone(), self.uplink.clone());
         self.repos = Some(Arc::new(crate::repos::Repos::new(dir, blobs)));
         self
     }
@@ -143,6 +144,7 @@ impl<B: Backend> Server<B> {
     /// Puts this server's uplink in `slot`, which an MCP host already reads.
     pub fn with_uplink(mut self, slot: crate::mcp::UplinkSlot) -> Self {
         self.orchestrator.hub.attach(slot.clone());
+        self.orchestrator.git.relink(slot.clone());
         self.uplink = slot;
         self
     }

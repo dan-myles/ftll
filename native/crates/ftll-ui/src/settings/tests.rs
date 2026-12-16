@@ -166,7 +166,8 @@ fn source_control_shows_the_commanders_last_github_limit_and_wait() {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(words.contains("120 of 5000 left"));
-    assert!(words.contains("Waiting for GitHub until") && words.contains("Resets at"));
+    assert!(words.contains("All machines share the commander's limit"));
+    assert!(words.contains("GitHub asked FTLL to slow down. Waiting until") && words.contains("Resets at"));
 }
 
 fn fleet(s: &mut State) {

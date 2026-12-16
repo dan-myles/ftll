@@ -602,6 +602,13 @@ pub fn clone_url_ok(url: &str) -> bool {
         .find_map(|s| url.strip_prefix(s))
         .is_some_and(|rest| rest.trim_end_matches('/').contains('/'));
     let scp = url.starts_with("git@") && url.contains(':');
+    // A remote is copied to other machines. Allow an SSH user, never HTTP userinfo or a password.
+    if let Some((scheme, rest)) = url.split_once("://")
+        && let Some((user, _)) = rest.split('/').next().unwrap_or_default().rsplit_once('@')
+        && (scheme != "ssh" || user.contains([':', '@']))
+    {
+        return false;
+    }
     (scheme || scp)
         && url.len() <= MAX_URL
         && !url.starts_with('-')

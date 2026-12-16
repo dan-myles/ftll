@@ -315,6 +315,48 @@ fn a_repo_is_picked_added_through_the_commander_and_a_running_clone_followed() {
     assert!(rt.state.scripts.clone.is_none());
 }
 
+#[test]
+fn a_rate_limit_keeps_add_by_address_available_without_retrying_the_list() {
+    use ftll_protocol::{placement, repos};
+    let (mut rt, sent) = runtime(crate::composer::scenes::idle);
+    press(&mut rt, "add-project");
+    let list = |c: &Command| matches!(c, Command::Placement(placement::Command::GitHubRepos));
+    let (asked, _) = sent.last(list);
+    let at = rt.state.sidebar.now() + 120_000;
+    answer(
+        &mut rt,
+        &asked,
+        Ok(Reply::Repos(repos::Reply::GitHub {
+            repos: Vec::new(),
+            budget: repos::GitHubBudget {
+                waiting_until: Some(at),
+                ..Default::default()
+            },
+            why: Some("rate limited".into()),
+        })),
+    );
+    let when = crate::sidebar::threads::clock(at);
+    assert!(rt.elements().iter().any(|e| {
+        e.key.as_deref() == Some("clone-repos-note")
+            && e.text
+                .as_deref()
+                .is_some_and(|words| words.contains(&when) && words.contains("owner/name"))
+    }));
+    press(&mut rt, "clone-url");
+    rt.paste("acme/website");
+    step(&mut rt);
+    press(&mut rt, "clone-go");
+    let (_, add) = sent.last(|c| matches!(c, Command::Placement(placement::Command::RepoAdd { .. })));
+    assert!(
+        matches!(add, Command::Placement(placement::Command::RepoAdd { url, .. })
+        if url == "https://github.com/acme/website.git")
+    );
+    assert_eq!(
+        sent.sent.lock().unwrap().iter().filter(|(_, c)| list(c)).count(),
+        1
+    );
+}
+
 /// A turn's Restore asks for the plan first; the confirmation says whose work goes; Restore
 /// sends the plan's `now`, so files that changed since are refused rather than lost.
 #[test]

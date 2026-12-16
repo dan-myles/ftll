@@ -19,6 +19,7 @@ const EVENTS: [&str; 2] = ["pre-push", "reference-transaction"];
 const LIMIT: usize = 1024 * 1024;
 const SHIM: &str = "#!/usr/bin/env sh\n. \"$(dirname \"$0\")/h\"";
 
+#[derive(Clone)]
 pub(crate) struct Plan {
     hooks: PushHooks,
     fingerprints: Vec<String>,
@@ -28,6 +29,10 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    pub(super) fn has_hooks(&self) -> bool {
+        !self.fingerprints.is_empty()
+    }
+
     pub(crate) async fn request<B: Backend>(
         &self,
         satellite: &Orchestrator<B>,
@@ -77,7 +82,7 @@ impl Plan {
 
     /// Git reads only the file snapshots we inspected, even if a hook appears or is replaced
     /// as Git starts. Preserve the relative layout of Husky's launcher, runner and user script.
-    pub(crate) async fn push(
+    pub(crate) async fn run(
         mut self,
         dir: &Path,
         args: Vec<&str>,
@@ -121,8 +126,9 @@ impl Plan {
             }
         }
         let mut args = args.into_iter();
-        command.extend(args.next().map(String::from));
-        if skip {
+        let operation = args.next();
+        command.extend(operation.map(String::from));
+        if skip && operation == Some("push") {
             command.push("--no-verify".into());
         }
         command.extend(args.map(String::from));

@@ -304,15 +304,10 @@ async fn pull_request(
     number: u64,
     git_state: &super::Git,
 ) -> Result<(PathBuf, ftll_protocol::ThreadPr), RpcError> {
-    let forge = git_state.forge_for(root).await;
-    if let Some(why) = forge.status().await.why() {
-        return Err(RpcError::new(ErrorCode::Unsupported, why));
-    }
-    let detail = forge
-        .view(root, &number.to_string())
-        .await
-        .map_err(super::pr::forge_error)?
-        .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("No pull request #{number}")))?;
+    let link = git_state.managed_link(root).await?;
+    let detail = git_state
+        .find_pr(&project.id, root, root, number.to_string())
+        .await?;
     let remotes = git(root, ["remote"]).output().await.map_err(git_error)?;
     let remotes: Vec<String> = remotes
         .lines()
@@ -322,15 +317,47 @@ async fn pull_request(
     let remote = super::ops::push_remote(None, &remotes)
         .ok_or_else(|| conflict("This repository has no remote to fetch the pull request from"))?;
     let local = format!("refs/ftll/pr/{number}");
-    let fetch = format!("+{}:{local}", forge.head_ref(number));
-    git(
-        root,
-        ["fetch", "--no-tags", "--quiet", remote.as_str(), fetch.as_str()],
-    )
-    .deadline(super::actions::SLOW)
-    .output()
-    .await
-    .map_err(git_error)?;
+    if let Some(link) = &link {
+        let reference = if detail.same_repo {
+            ftll_protocol::repos::FetchRef::Branch(detail.head.clone())
+        } else {
+            ftll_protocol::repos::FetchRef::Pull(number)
+        };
+        let oid = super::pull::fetch_tip(link, &project.id, reference, detail.same_repo).await?;
+        if detail.head_oid.as_deref() != Some(&oid) {
+            return Err(conflict(
+                "The pull request changed. Refresh it before checking it out.",
+            ));
+        }
+        git(root, ["update-ref", &local, &oid])
+            .output()
+            .await
+            .map_err(git_error)?;
+        if detail.same_repo {
+            git(
+                root,
+                [
+                    "update-ref",
+                    &format!("refs/remotes/origin/{}", detail.head),
+                    &oid,
+                ],
+            )
+            .output()
+            .await
+            .map_err(git_error)?;
+        }
+    } else {
+        let forge = git_state.forge_for(root).await;
+        let fetch = format!("+{}:{local}", forge.head_ref(number));
+        git(
+            root,
+            ["fetch", "--no-tags", "--quiet", remote.as_str(), fetch.as_str()],
+        )
+        .deadline(super::actions::SLOW)
+        .output()
+        .await
+        .map_err(git_error)?;
+    }
     let title = slug(&detail.title);
     let stem: String = format!("pr-{number}-{title}").chars().take(48).collect();
     let stem = stem.trim_end_matches('-').to_owned();
@@ -338,21 +365,26 @@ async fn pull_request(
     let folder = worktrees.join(name.unwrap_or_else(|| "project".into()));
     let path = make(root, &folder, prefix, &stem, &local, request).await?;
     if detail.same_repo && !detail.head.is_empty() {
-        let tracking = format!("+refs/heads/{0}:refs/remotes/{remote}/{0}", detail.head);
-        let fetched = git(
-            root,
-            [
-                "fetch",
-                "--no-tags",
-                "--quiet",
-                remote.as_str(),
-                tracking.as_str(),
-            ],
-        )
-        .deadline(super::actions::SLOW)
-        .output()
-        .await;
-        if fetched.is_ok() {
+        let fetched = if link.is_some() {
+            true
+        } else {
+            let tracking = format!("+refs/heads/{0}:refs/remotes/{remote}/{0}", detail.head);
+            git(
+                root,
+                [
+                    "fetch",
+                    "--no-tags",
+                    "--quiet",
+                    remote.as_str(),
+                    tracking.as_str(),
+                ],
+            )
+            .deadline(super::actions::SLOW)
+            .output()
+            .await
+            .is_ok()
+        };
+        if fetched {
             let upstream = format!("{remote}/{}", detail.head);
             let _ = git(&path, ["branch", "--set-upstream-to", upstream.as_str()])
                 .output()

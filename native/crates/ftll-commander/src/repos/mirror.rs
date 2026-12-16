@@ -35,7 +35,7 @@ pub enum Fetched {
 }
 
 #[derive(Default)]
-struct State {
+pub(super) struct State {
     /// When the last fetch that worked finished.
     fetched_at: Option<Instant>,
     /// The last failure: when to try again, how long the next wait is, and why.
@@ -46,6 +46,7 @@ struct State {
 pub struct Mirrors {
     dir: PathBuf,
     repos: Mutex<HashMap<RepoKey, Arc<tokio::sync::Mutex<State>>>>,
+    placements: Mutex<HashMap<RepoKey, Arc<tokio::sync::Mutex<()>>>>,
     slots: Semaphore,
     /// Fetches sent to a host, for tests and the doctor.
     asked: AtomicU64,
@@ -62,6 +63,7 @@ impl Mirrors {
         Mirrors {
             dir: data.join(FOLDER),
             repos: Mutex::default(),
+            placements: Mutex::default(),
             slots: Semaphore::new(MAX_FETCHES),
             asked: AtomicU64::new(0),
             upload_pack: Mutex::default(),
@@ -89,8 +91,22 @@ impl Mirrors {
         *lock(&self.upload_pack) = program;
     }
 
-    fn state(&self, key: &RepoKey) -> Arc<tokio::sync::Mutex<State>> {
+    pub(super) fn placement(&self, key: &RepoKey) -> Arc<tokio::sync::Mutex<()>> {
+        lock(&self.placements).entry(key.clone()).or_default().clone()
+    }
+
+    pub(super) fn state(&self, key: &RepoKey) -> Arc<tokio::sync::Mutex<State>> {
         lock(&self.repos).entry(key.clone()).or_default().clone()
+    }
+
+    /// The caller already has a checkout. Don't block it on a host that is down.
+    pub(super) async fn refresh_existing(&self, key: &RepoKey, url: &str) {
+        if tokio::fs::try_exists(self.path(key).join("HEAD"))
+            .await
+            .unwrap_or(false)
+        {
+            let _ = self.fetch(key, url).await;
+        }
     }
 
     /// Brings `key`'s mirror up to date with `url`, creating it the first time; coalesced as the
@@ -170,7 +186,10 @@ impl Mirrors {
 /// Creates the mirror at `path` if it isn't there (a bare clone, so its HEAD names the upstream's
 /// default branch), points it at `url`, and fetches.
 async fn update(path: &Path, url: &str, upload_pack: Option<&str>) -> Result<(), String> {
-    if !path.join("HEAD").is_file() {
+    if !tokio::fs::try_exists(path.join("HEAD"))
+        .await
+        .map_err(|error| error.to_string())?
+    {
         let parent = path.parent().unwrap_or(path);
         tokio::fs::create_dir_all(parent)
             .await
@@ -231,7 +250,13 @@ impl Mirrors {
 
     /// A bundle at `file` of `key`'s branches and tags without what `have` (commits a machine
     /// holds) reaches. `false` when the machine lacks nothing.
-    pub async fn bundle_for(&self, key: &RepoKey, have: &[String], file: &Path) -> Result<bool, String> {
+    pub(super) async fn bundle_for(
+        &self,
+        key: &RepoKey,
+        have: &[String],
+        file: &Path,
+        pull: Option<u64>,
+    ) -> Result<bool, String> {
         let path = self.path(key);
         // Only commits the mirror knows can be left out; ask about them all at once.
         let known = if have.is_empty() {
@@ -248,6 +273,9 @@ impl Mirrors {
                 .collect()
         };
         let mut revs = String::from("--branches\n--tags\n");
+        if let Some(number) = pull {
+            revs.push_str(&format!("refs/ftll/pr/{number}\n"));
+        }
         for commit in &known {
             revs.push_str(&format!("^{commit}\n"));
         }

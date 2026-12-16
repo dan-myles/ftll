@@ -4,6 +4,8 @@
 pub mod carry;
 pub mod github;
 pub mod mirror;
+pub mod publish;
+pub mod pulls;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -20,6 +22,7 @@ const GH_TOKEN_FOR: Duration = Duration::from_secs(10 * 60);
 pub struct Repos {
     pub mirrors: mirror::Mirrors,
     pub github: github::GitHub,
+    pub(crate) actions: publish::Actions,
 }
 
 impl Repos {
@@ -27,6 +30,7 @@ impl Repos {
     pub fn new(data: &Path) -> Repos {
         Repos {
             mirrors: mirror::Mirrors::new(data),
+            actions: Default::default(),
             github: github::GitHub::new(Arc::new(|| None)),
         }
     }
@@ -85,6 +89,24 @@ fn request(what: &str) -> RequestId {
     RequestId(format!("repos-{what}-{}", crate::build::random_suffix()))
 }
 
+/// The authenticated machine must already hold the project. The commander chooses its remote.
+pub(super) async fn checkout(
+    commander: &Commander,
+    machine: &MachineId,
+    id: ProjectId,
+) -> Result<(RepoKey, String), RpcError> {
+    let project = commander
+        .read(move |core| core.project(&id))
+        .await
+        .map_err(internal)?
+        .filter(|p| !p.sidebar.scratch && p.checkouts.iter().any(|c| &c.machine == machine))
+        .ok_or_else(|| RpcError::new(ErrorCode::Forbidden, "No checkout of this project here"))?;
+    match (project.repo, project.remote) {
+        (Some(key), Some(url)) if RepoKey::remote(&url).as_ref() == Some(&key) => Ok((key, url)),
+        _ => Err(RpcError::new(ErrorCode::Conflict, "The project has no origin")),
+    }
+}
+
 /// `placement.repo_add`: the repository at `url` as a project, with a copy on `machine` (the
 /// home satellite when `None`), cloned there from the commander's mirror.
 pub async fn add(
@@ -93,18 +115,19 @@ pub async fn add(
     machine: Option<MachineId>,
 ) -> Result<Reply, RpcError> {
     let url = url.trim();
-    let key = RepoKey::parse(url).ok_or_else(|| {
+    let key = RepoKey::remote(url).ok_or_else(|| {
         RpcError::new(
             ErrorCode::BadRequest,
-            format!(
-                "{url} isn't a git repository's address: use https://host/owner/repo or git@host:owner/repo"
-            ),
+            "Use an address without credentials, such as https://host/owner/repo or git@host:owner/repo",
         )
     })?;
     let machine = match machine {
         Some(machine) => machine,
         None => crate::server::router::home(commander).await?,
     };
+    // Two clients can add the same repository on different machines before either has a
+    // project id. Serialize the lookup and attachment independently of the mirror transfer.
+    let _placing = commander.repos().mirrors.placement(&key).lock_owned().await;
     let wanted = key.clone();
     let existing = commander
         .read(move |core| core.projects())
@@ -152,8 +175,25 @@ pub async fn copy_for_thread(
     let (Some(key), Some(url)) = (project.repo.clone(), project.remote.clone()) else {
         return Ok(());
     };
-    if project.sidebar.scratch {
+    if project.sidebar.scratch || RepoKey::remote(&url).as_ref() != Some(&key) {
         return Ok(());
+    }
+    let mirrors = &commander.repos().mirrors;
+    let _placing = mirrors.placement(&key).lock_owned().await;
+    let id = project.id;
+    let Some(project) = commander
+        .read(move |core| core.project(&id))
+        .await
+        .map_err(internal)?
+    else {
+        return Ok(());
+    };
+    if project.repo.as_ref() != Some(&key) || project.remote.as_ref() != Some(&url) || project.sidebar.scratch
+    {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "The project changed. Choose it again.",
+        ));
     }
     let (machines, values) = commander
         .read(|core| (core.machines(), crate::settings::store::load(core.conn())))
@@ -179,6 +219,14 @@ pub async fn copy_for_thread(
         }
     };
     let Some(target) = target else {
+        // An existing checkout remains usable offline. Refresh its mirror off the thread's
+        // launch path, without starting a mirror for a migrated, machine-local checkout.
+        let owner = Arc::downgrade(commander);
+        tokio::spawn(async move {
+            if let Some(commander) = owner.upgrade() {
+                commander.repos().mirrors.refresh_existing(&key, &url).await;
+            }
+        });
         return Ok(());
     };
     let path = carry::ensure(commander, &target, &key, &url).await?;
@@ -190,6 +238,34 @@ pub async fn copy_for_thread(
         crate::server::router::forward(commander, &target, request("attach"), attach, Delivery::Now).await?;
     crate::server::router::settle(commander, &target, reply).await?;
     Ok(())
+}
+
+/// Revisit only mirrors with thread activity in the past day. Wait a full interval on
+/// startup and between passes, so resuming after sleep never makes up missed fetches.
+pub(crate) async fn refresh_recent(owner: Weak<Commander>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+        let Some(commander) = owner.upgrade() else { return };
+        let Ok(shell) = commander.read(|core| core.shell_snapshot()).await else {
+            continue;
+        };
+        let since = ftll_store::now() - 24 * 60 * 60 * 1000;
+        let recent: std::collections::HashSet<_> = shell
+            .threads
+            .into_iter()
+            .filter(|t| t.updated_at >= since)
+            .map(|t| t.project)
+            .collect();
+        for project in shell.projects {
+            if !project.sidebar.scratch
+                && recent.contains(&project.id)
+                && let (Some(key), Some(url)) = (project.repo, project.remote)
+                && RepoKey::remote(&url).as_ref() == Some(&key)
+            {
+                commander.repos().mirrors.refresh_existing(&key, &url).await;
+            }
+        }
+    }
 }
 
 /// Expired waits no longer block requests, even if the client has made no calls since.

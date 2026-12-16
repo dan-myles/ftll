@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use ftll_backend::Backend;
 use ftll_protocol::git::{PrState, ThreadPr};
+use ftll_protocol::repos::{PullRead, PullSelector};
 use ftll_protocol::{Command, ErrorCode, Event, ProjectId, Reply, RequestId, RpcError, Thread, ThreadId};
 use tokio::sync::Notify;
 
@@ -31,6 +32,73 @@ use super::{bad, ops};
 use crate::orchestrator::{Orchestrator, internal, not_found};
 use crate::store::prs::Row;
 use crate::store::{Batch, now};
+
+impl super::Git {
+    /// A managed copy reads through the commander. Keep the local forge for existing checkouts.
+    async fn read_pr(
+        &self,
+        project: &ProjectId,
+        dir: &std::path::Path,
+        common: &std::path::Path,
+        selector: PullSelector,
+        fresh: bool,
+    ) -> Result<(Option<String>, Option<Detail>), ForgeError> {
+        let link = self
+            .managed_link(common)
+            .await
+            .map_err(|e| ForgeError::Failed(e.message))?;
+        if let Some(link) = link {
+            let request = ftll_protocol::machine::Uplink::RepoPullRead {
+                project: project.clone(),
+                selector,
+                fresh,
+            };
+            let reply = link
+                .request_within::<_, PullRead>(&request, super::forge::DEADLINE)
+                .await
+                .map_err(|e| ForgeError::Failed(e.to_string()))?;
+            return match reply {
+                PullRead::Found { login, view } => Ok((login, Some(super::forge::detail(&view)?))),
+                PullRead::Missing => Ok((None, None)),
+                PullRead::Limited => Err(ForgeError::RateLimited),
+            };
+        }
+        let forge = self.forge_for(dir).await;
+        let login = match forge.status().await {
+            ftll_protocol::git::Forge::Ready { login } => login,
+            _ if matches!(selector, PullSelector::Branch(_)) => return Ok((None, None)),
+            ftll_protocol::git::Forge::Missing => return Err(ForgeError::Missing),
+            other => {
+                return Err(ForgeError::Failed(
+                    other.why().unwrap_or("Forge unavailable").into(),
+                ));
+            }
+        };
+        let name = match selector {
+            PullSelector::Number(n) => n.to_string(),
+            PullSelector::Branch(s) | PullSelector::Url(s) => s,
+        };
+        Ok((login, forge.view(dir, &name).await?))
+    }
+
+    pub(super) async fn find_pr(
+        &self,
+        project: &ProjectId,
+        dir: &std::path::Path,
+        common: &std::path::Path,
+        selector: String,
+    ) -> Result<Detail, RpcError> {
+        let reference = selector
+            .parse()
+            .map(PullSelector::Number)
+            .unwrap_or_else(|_| PullSelector::Url(selector.clone()));
+        self.read_pr(project, dir, common, reference, true)
+            .await
+            .map_err(forge_error)?
+            .1
+            .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("No pull request {selector}")))
+    }
+}
 
 /// How often pull requests are looked at, and how reads back off.
 #[derive(Debug, Clone)]
@@ -349,25 +417,14 @@ impl<B: Backend> Orchestrator<B> {
     /// Runs a `git.pr_*` command.
     pub(crate) async fn pr_command(&self, command: Command) -> crate::store::Outcome {
         match command {
-            Command::GitForge { thread } => {
-                let target = self.git_target(&thread).await?;
-                Ok(Reply::Forge {
-                    forge: self.git.forge_for(&target.dir).await.status().await,
-                })
-            }
             Command::GitPrLink { thread, pr } => {
                 let selector = selector(&pr)
                     .ok_or_else(|| bad(format!("“{pr}” is not a pull request number or URL")))?;
                 let target = self.git_target(&thread).await?;
-                let forge = self.git.forge_for(&target.dir).await;
-                if let Some(why) = forge.status().await.why() {
-                    return Err(RpcError::new(ErrorCode::Unsupported, why));
-                }
-                let detail = forge
-                    .view(&target.dir, &selector)
-                    .await
-                    .map_err(forge_error)?
-                    .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("No pull request {pr}")))?;
+                let detail = self
+                    .git
+                    .find_pr(&target.project, &target.dir, &target.common, selector)
+                    .await?;
                 self.pr_link(&thread, &detail).await?;
                 Ok(Reply::Accepted)
             }
@@ -477,15 +534,7 @@ impl<B: Backend> Orchestrator<B> {
         let dir = tokio::fs::canonicalize(&found.path)
             .await
             .map_err(|_| RpcError::new(ErrorCode::NotFound, format!("The folder {} is gone", found.path)))?;
-        let forge = self.git.forge_for(&dir).await;
-        if let Some(why) = forge.status().await.why() {
-            return Err(RpcError::new(ErrorCode::Unsupported, why));
-        }
-        let detail = forge
-            .view(&dir, &selector)
-            .await
-            .map_err(forge_error)?
-            .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("No pull request {pr}")))?;
+        let detail = self.git.find_pr(&found.id, &dir, &dir, selector).await?;
         Ok(Reply::PullRequest { pr: detail.info() })
     }
 
@@ -507,21 +556,21 @@ impl<B: Backend> Orchestrator<B> {
             .git_target(thread)
             .await
             .map_err(|e| ForgeError::Failed(e.message))?;
-        let forge = self.git.forge_for(&target.dir).await;
-        let me = match forge.status().await {
-            ftll_protocol::git::Forge::Ready { login } => login,
-            ftll_protocol::git::Forge::Missing => return Err(ForgeError::Missing),
-            other => {
-                return Err(ForgeError::Failed(
-                    other.why().unwrap_or("Forge unavailable").into(),
-                ));
-            }
-        };
         self.git
             .prs
             .reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let Some(detail) = forge.view(&target.dir, &current.number.to_string()).await? else {
+        let (me, detail) = self
+            .git
+            .read_pr(
+                &target.project,
+                &target.dir,
+                &target.common,
+                PullSelector::Number(current.number),
+                forced,
+            )
+            .await?;
+        let Some(detail) = detail else {
             return Err(ForgeError::Failed(format!(
                 "pull request #{} is gone",
                 current.number
@@ -716,15 +765,21 @@ impl<B: Backend> Orchestrator<B> {
             if base == Some(head.as_str()) {
                 continue;
             }
-            let forge = self.git.forge_for(&target.dir).await;
-            if !forge.status().await.ready() {
-                continue;
-            }
             self.git
                 .prs
                 .reads
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let Some(detail) = forge.view(&target.dir, &head).await? else {
+            let (_, detail) = self
+                .git
+                .read_pr(
+                    &target.project,
+                    &target.dir,
+                    &target.common,
+                    PullSelector::Branch(head.clone()),
+                    false,
+                )
+                .await?;
+            let Some(detail) = detail else {
                 continue;
             };
             if !detail.state.is_open() || detail.head != head {

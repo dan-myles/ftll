@@ -304,7 +304,8 @@ use serde::{Deserialize, Serialize};
 /// 115: V2, the fleet map: `Request::SubscribeFlows`, `StreamItem::Flows` and `flows::*`.
 /// 116: G1, `placement.github_budget` reads the commander's cached GitHub limits (`repos.github_budget`).
 /// 117: C1, `chief.activity` and Commander on the hub stream.
-pub const PROTOCOL_VERSION: u32 = 117;
+/// 118: G1, `repos.publish`, `repos.fetch`, `repos.pull_read` and `repos.forge` for managed checkouts, `Forge::CommanderSignedOut`.
+pub const PROTOCOL_VERSION: u32 = 118;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

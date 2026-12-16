@@ -80,6 +80,56 @@ fn pull_error(error: super::GitError) -> RpcError {
     failed
 }
 
+/// FTLL-managed checkouts pull the upstream branch over the commander link. The commander
+/// sends missing objects first, then reports the tip even when only the branch name moved.
+async fn fetch(
+    link: &ftll_link::Link,
+    project: &ProjectId,
+    dir: &Path,
+    upstream: &str,
+    refresh: bool,
+) -> Result<(), RpcError> {
+    let branch = upstream
+        .strip_prefix("origin/")
+        .filter(|b| ftll_protocol::repos::branch_ok(b))
+        .ok_or_else(|| conflict("Managed repositories pull from origin"))?;
+    let reference = ftll_protocol::repos::FetchRef::Branch(branch.into());
+    let oid = fetch_tip(link, project, reference, refresh).await?;
+    let tracking = format!("refs/remotes/{upstream}");
+    git(dir, ["update-ref", &tracking, &oid])
+        .output()
+        .await
+        .map_err(git_error)?;
+    Ok(())
+}
+
+pub(crate) async fn fetch_tip(
+    link: &ftll_link::Link,
+    project: &ProjectId,
+    reference: ftll_protocol::repos::FetchRef,
+    refresh: bool,
+) -> Result<String, RpcError> {
+    let request = ftll_protocol::machine::Uplink::RepoFetch {
+        project: project.clone(),
+        reference,
+        refresh,
+    };
+    let oid = link
+        .request_within::<_, String>(&request, super::actions::SLOW)
+        .await
+        .map_err(|error| match error {
+            ftll_link::LinkError::Remote(error) => error,
+            _ => RpcError::new(
+                ErrorCode::Unreachable,
+                format!("Could not fetch from the commander: {error}"),
+            ),
+        })?;
+    if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(conflict("The commander returned an invalid commit"));
+    }
+    Ok(oid)
+}
+
 impl<B: Backend> Orchestrator<B> {
     /// `git.pull`.
     pub(crate) async fn git_pull(&self, thread: ThreadId) -> Result<Pulled, RpcError> {
@@ -91,13 +141,19 @@ impl<B: Backend> Orchestrator<B> {
         let branch = now.branch.clone().ok_or_else(|| {
             conflict("This checkout is on no branch (a detached HEAD), so there is nothing to pull")
         })?;
-        if now.upstream.is_none() {
-            return Err(conflict(format!(
+        let upstream = now.upstream.ok_or_else(|| {
+            conflict(format!(
                 "{branch} has no upstream to pull from. Push it first, or set one in a terminal."
-            )));
-        }
+            ))
+        })?;
         let before = head(&target.dir).await?;
-        let pulled = git(&target.dir, ["pull", "--ff-only", "--no-rebase", "--quiet"])
+        let args = if let Some(link) = self.git.managed_link(&target.common).await? {
+            fetch(&link, &target.project, &target.dir, &upstream, true).await?;
+            ["merge", "--ff-only", "--quiet", "@{u}"]
+        } else {
+            ["pull", "--ff-only", "--no-rebase", "--quiet"]
+        };
+        let pulled = git(&target.dir, args)
             .env("GIT_TERMINAL_PROMPT", "0")
             .deadline(super::actions::SLOW)
             .output()
@@ -117,11 +173,11 @@ impl<B: Backend> Orchestrator<B> {
     pub(crate) async fn git_init(&self, project: ProjectId, remote: Option<String>) -> Result<(), RpcError> {
         // Repos, not folders (G1): only a remote that names a repository.
         if let Some(url) = &remote
-            && ftll_protocol::repos::RepoKey::parse(url).is_none()
+            && ftll_protocol::repos::RepoKey::remote(url).is_none()
         {
             return Err(RpcError::new(
                 ErrorCode::BadRequest,
-                format!("{url} isn't a git remote FTLL knows how to name"),
+                "Use an origin URL without embedded credentials",
             ));
         }
         let id = project.clone();
@@ -136,6 +192,8 @@ impl<B: Backend> Orchestrator<B> {
                 format!("The folder {} is gone", project.path),
             )
         })?;
+        let lock = self.git.repo_lock(&root.join(".git"));
+        let _held = lock.lock().await;
         if common_dir(&root).await?.is_none() {
             git(&root, ["init", "--quiet"])
                 .deadline(run::WRITE)
@@ -229,18 +287,24 @@ impl<B: Backend> Orchestrator<B> {
             return Err("an agent works in its folder".into());
         }
         let now = status(&root).await.map_err(|e| e.message)?;
-        let (Some(branch), Some(_)) = (&now.branch, &now.upstream) else {
+        let (Some(branch), Some(upstream)) = (&now.branch, &now.upstream) else {
             return Err("no branch with an upstream".into());
         };
         if default_branch(&root).await.as_deref() != Some(branch.as_str()) {
             return Err("not on its default branch".into());
         }
-        git(&root, ["fetch", "--quiet", "--no-tags"])
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .deadline(super::actions::SLOW)
-            .output()
-            .await
-            .map_err(|e| git_error(e).message)?;
+        if let Some(link) = self.git.managed_link(&common).await.map_err(|e| e.message)? {
+            fetch(&link, &project.id, &root, upstream, false)
+                .await
+                .map_err(|e| e.message)?;
+        } else {
+            git(&root, ["fetch", "--quiet", "--no-tags"])
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .deadline(super::actions::SLOW)
+                .output()
+                .await
+                .map_err(|e| git_error(e).message)?;
+        }
         let now = status(&root).await.map_err(|e| e.message)?;
         if now.ahead > 0 {
             return Err("it has commits of its own".into());

@@ -138,6 +138,7 @@ async fn a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more() {
 #[derive(Default)]
 struct Seen {
     requests: Vec<(String, Option<String>, Option<String>)>,
+    created: bool,
 }
 
 async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
@@ -157,8 +158,8 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
             };
             let seen = serving.clone();
             tokio::spawn(async move {
-                let service =
-                    hyper::service::service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
+                let service = hyper::service::service_fn(
+                    move |request: hyper::Request<hyper::body::Incoming>| {
                         let seen = seen.clone();
                         async move {
                             let header = |name: &str| {
@@ -186,6 +187,35 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
                                     .status(200)
                                     .header("etag", "\"v1\"")
                                     .body(Full::new(Bytes::from(REPOS))),
+                                "/graphql" => {
+                                    use http_body_util::BodyExt;
+                                    use serde_json::json;
+                                    let body = request.into_body().collect().await.unwrap().to_bytes();
+                                    let query: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                                    let mut state = seen.lock().unwrap();
+                                    let mut pr = json!({"number": 42, "url": "https://github.com/org/app/pull/42", "title": "Fix", "isDraft": true,
+                                        "headRefName": "agent/fix", "baseRefName": "main", "isCrossRepository": false});
+                                    let data = if let Some(input) = query.pointer("/variables/input") {
+                                        assert!(!state.created, "a retry must find the first PR");
+                                        assert_eq!(input["draft"], true);
+                                        assert_eq!(input["repositoryId"], "repo-id");
+                                        state.created = true;
+                                        json!({"createPullRequest":{"pullRequest":pr}})
+                                    } else if query["variables"]["number"] == 42 {
+                                        pr["commits"] = json!({"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[
+                                            {"name":"tests","status":"COMPLETED","conclusion":"FAILURE"}
+                                        ]}}}}]});
+                                        pr["comments"] = json!({"nodes":[{"id":"c1","body":"Please fix"}]});
+                                        json!({"repository":{"pullRequest":pr},"viewer":{"login":"sam"}})
+                                    } else {
+                                        assert_eq!(query["variables"]["ref"], "refs/heads/agent/fix");
+                                        let nodes = if state.created { vec![pr] } else { Vec::new() };
+                                        json!({"repository":{"id":"repo-id","ref":{"target":{"oid":"head"}},"pullRequests":{"nodes":nodes}}})
+                                    };
+                                    reply
+                                        .status(200)
+                                        .body(Full::new(Bytes::from(json!({"data":data}).to_string())))
+                                }
                                 _ => reply
                                     .status(429)
                                     .header("retry-after", "120")
@@ -193,7 +223,8 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
                             };
                             Ok::<_, Infallible>(reply.unwrap())
                         }
-                    });
+                    },
+                );
                 let _ = hyper::server::conn::http1::Builder::new()
                     .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
                     .await;
@@ -248,6 +279,42 @@ async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_aski
     assert_eq!((budget.remaining, budget.limit), (Some(4999), Some(5000)));
     assert!(budget.authenticated);
 
+    let key = RepoKey::parse("github.com/org/app").unwrap();
+    let text = ftll_protocol::git::PrText {
+        title: "Fix".into(),
+        body: "Changes".into(),
+        draft: true,
+    };
+    for _ in 0..2 {
+        let pr =
+            ftll_commander::repos::publish::pull_request(github, &key, "agent/fix", "main", "head", &text)
+                .await
+                .unwrap();
+        assert_eq!(pr.number, 42);
+        assert_eq!(pr.state, ftll_protocol::git::PrState::Draft);
+    }
+    assert_eq!(github.sent(), 5, "two lists, two lookups, one create");
+    let selector = repos::PullSelector::Number(42);
+    for fresh in [false, false, true] {
+        let read = ftll_commander::repos::pulls::read(github, &key, &selector, fresh)
+            .await
+            .unwrap();
+        let repos::PullRead::Found { login, view } = read else {
+            panic!("missing thread PR")
+        };
+        let detail = ftll_satellite::git::forge::detail(&view).unwrap();
+        assert_eq!(login.as_deref(), Some("sam"));
+        assert_eq!(detail.remarks[0].id, "c1");
+        assert_eq!(
+            detail.checks[0].outcome,
+            ftll_satellite::git::forge::Outcome::Failed
+        );
+    }
+    assert_eq!(
+        github.sent(),
+        7,
+        "one shared background read and one manual refresh"
+    );
     // A 429 with retry-after: FTLL waits that long, and asks nothing meanwhile.
     let before = ftll_store::now();
     let Err(Error::Limited { until }) = github.get("/search/code?q=x").await else {
@@ -268,6 +335,12 @@ async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_aski
     assert_eq!(
         app.command(read).await.unwrap(),
         Reply::Repos(repos::Reply::Budget { budget })
+    );
+    assert_eq!(
+        ftll_commander::repos::pulls::read(github, &key, &selector, true)
+            .await
+            .unwrap(),
+        repos::PullRead::Limited
     );
     assert_eq!(github.sent(), sent, "and nothing was sent");
     assert_eq!(github.budget().waiting_until, Some(until));
@@ -297,6 +370,25 @@ async fn satellites_clone_from_the_mirror_and_push_through_the_commander() {
     let key = RepoKey::parse("example.com/org/app").unwrap();
     let url = bare.to_str().unwrap().to_owned();
     let head = git(&work, &["rev-parse", "HEAD"]);
+
+    // An interrupted first copy must not leave a .git folder that makes its retry skip checkout.
+    let incomplete = ftll_protocol::Command::Repos(ftll_protocol::repos::Command::Receive {
+        repo: key.clone(),
+        url: url.clone(),
+        bundle: None,
+        default_branch: Some("main".into()),
+    });
+    let failed = ftll_commander::server::router::forward(
+        &commander,
+        &"sat-1".into(),
+        "missing-bundle".into(),
+        incomplete,
+        ftll_protocol::Delivery::Now,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(failed.code, ftll_protocol::ErrorCode::Conflict);
+    assert!(!sats[0].data.join("repos/example.com/org/app").exists());
 
     let one = carry::ensure(&commander, &"sat-1".into(), &key, &url)
         .await
@@ -369,22 +461,23 @@ async fn a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go() {
     // An upstream at <root>/hosts/org/app.git, named local/org/app.
     let hosts = root.path().join("hosts").join("org");
     std::fs::create_dir_all(&hosts).unwrap();
-    let (bare, _work, count, script) = upstream(&hosts);
+    let (bare, work, count, script) = upstream(&hosts);
     let named = hosts.join("app.git");
     std::fs::rename(&bare, &named).unwrap();
     commander.repos().mirrors.set_upload_pack(Some(script));
     let url = format!("file://{}", named.display());
 
     // Added by its address: cloned onto the home satellite, from one fetch.
-    let added = app
-        .command(Command::Placement(placement::Command::RepoAdd {
-            url: url.clone(),
-            machine: None,
-        }))
-        .await;
+    let mut second = Client::connect_as(addr, Some(commander.trust().local_credential())).await;
+    let add = Command::Placement(placement::Command::RepoAdd {
+        url: url.clone(),
+        machine: None,
+    });
+    let (added, concurrent) = tokio::join!(app.command(add.clone()), second.command(add));
     let Ok(Reply::Project { project }) = added else {
         panic!("{added:?}");
     };
+    assert!(matches!(concurrent, Ok(Reply::Project { project: p }) if p.id == project.id));
     assert_eq!(project.repo.as_ref().map(|k| k.as_str()), Some("local/org/app"));
     assert_eq!(project.git, Some(true));
     assert_eq!(fetches(&count), 1);
@@ -413,6 +506,127 @@ async fn a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go() {
     let machines: Vec<&str> = held.checkouts.iter().map(|c| c.machine.as_str()).collect();
     assert_eq!(machines, ["sat-1", "sat-2"]);
     assert_eq!(fetches(&count), 1, "sat-2's copy came from the mirror");
+    // The other satellite starts a thread on its existing copy. Neither needs a host credential.
+    let first = app
+        .command(Command::Placement(placement::Command::ThreadCreate {
+            project: project.id.clone(),
+            title: None,
+            model: None,
+            workspace: Default::default(),
+            on: Place::Machine {
+                machine: "sat-1".into(),
+            },
+        }))
+        .await
+        .unwrap();
+    let Reply::Thread { thread: other } = first else {
+        panic!("{first:?}")
+    };
+    assert_eq!(fetches(&count), 1, "both threads used the same fetch");
+    let checkout = |machine: &str| {
+        Path::new(
+            &held
+                .checkouts
+                .iter()
+                .find(|c| c.machine.as_str() == machine)
+                .unwrap()
+                .path,
+        )
+    };
+    let one = checkout("sat-1");
+    let two = checkout("sat-2");
+    for dir in [one, two] {
+        git(dir, &["checkout", "-qb", "agent/fix"]);
+        git(dir, &["config", "user.name", "Agent"]);
+        git(dir, &["config", "user.email", "agent@example.com"]);
+        git(dir, &["config", "commit.gpgsign", "false"]);
+        // A direct satellite push cannot succeed, even to this local upstream.
+        git(dir, &["config", "remote.origin.receivepack", "false"]);
+    }
+    let act = |thread| Command::GitAction {
+        thread,
+        action: ftll_protocol::git::GitAction::CommitPush,
+        commit: Some(ftll_protocol::git::CommitMessage {
+            subject: "Fix".into(),
+            body: String::new(),
+        }),
+        pr: None,
+        approved_hooks: None,
+    };
+    std::fs::write(two.join("b.txt"), "agent fix").unwrap();
+    let mut action = act(thread.id.clone());
+    #[cfg(unix)]
+    {
+        use ftll_protocol::git::{HookApproval, HookChoice};
+        use std::os::unix::fs::PermissionsExt;
+        git(two, &["config", "core.hooksPath", ".git/hooks"]);
+        let hook = two.join(".git/hooks/pre-push");
+        std::fs::write(&hook, "#!/bin/sh\ncat > .git/reviewed-push\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let before = git(two, &["rev-parse", "HEAD"]);
+        let Ok(Reply::PushHooks { hooks }) = app.command(action.clone()).await else {
+            panic!("the hook must be approved before the commit");
+        };
+        assert_eq!(git(two, &["rev-parse", "HEAD"]), before);
+        if let Command::GitAction { approved_hooks, .. } = &mut action {
+            *approved_hooks = Some(HookApproval {
+                digest: hooks.digest,
+                choice: HookChoice::Once,
+            });
+        }
+    }
+    let result = app
+        .command_with("push-fix".into(), action.clone(), ftll_protocol::Delivery::Now)
+        .await
+        .unwrap();
+    assert!(
+        matches!(&result, Reply::GitActionDone { done } if done.pushed.as_deref() == Some("origin/agent/fix") && done.commit.is_some()),
+        "{result:?}"
+    );
+    let fix = git(two, &["rev-parse", "HEAD"]);
+    #[cfg(unix)]
+    assert!(
+        std::fs::read_to_string(two.join(".git/reviewed-push"))
+            .unwrap()
+            .contains(&fix)
+    );
+    assert_eq!(git(&named, &["rev-parse", "refs/heads/agent/fix"]), fix);
+    assert_eq!(git(two, &["rev-parse", "@{upstream}"]), fix);
+    let mirror = commander.repos().mirrors.path(project.repo.as_ref().unwrap());
+    assert_eq!(
+        git(
+            &mirror,
+            &["rev-parse", "refs/ftll/machines/sat-2/heads/agent/fix"]
+        ),
+        fix
+    );
+    assert_eq!(
+        app.command_with("push-fix".into(), action, ftll_protocol::Delivery::Now)
+            .await,
+        Ok(result)
+    );
+    std::fs::write(one.join("other.txt"), "someone else's work").unwrap();
+    let refused = app.command(act(other.id)).await.unwrap_err();
+    assert_eq!(refused.code, ftll_protocol::ErrorCode::Conflict, "{refused:?}");
+    assert_eq!(git(&named, &["rev-parse", "refs/heads/agent/fix"]), fix);
+    // Pull follows the same route. The satellite cannot fetch from its configured origin.
+    git(two, &["config", "remote.origin.uploadpack", "false"]);
+    git(&work, &["remote", "set-url", "origin", &url]);
+    git(&work, &["fetch", "-q", "origin"]);
+    git(&work, &["checkout", "-qb", "agent/fix", "origin/agent/fix"]);
+    std::fs::write(work.join("b.txt"), "fixed twice").unwrap();
+    git(&work, &["commit", "-qam", "follow-up"]);
+    git(&work, &["push", "-q", "origin", "agent/fix"]);
+    let after = git(&work, &["rev-parse", "HEAD"]);
+    let pulled = app
+        .command(Command::Repo(repo::Command::GitPull { thread: thread.id }))
+        .await
+        .unwrap();
+    assert!(
+        matches!(pulled, Reply::Repo(repo::Reply::Pulled { pulled }) if pulled.before == fix && pulled.after == after)
+    );
+    assert_eq!(git(two, &["rev-parse", "HEAD"]), after);
+
     // Adding it again is the same project.
     let again = app
         .command(Command::Placement(placement::Command::RepoAdd {

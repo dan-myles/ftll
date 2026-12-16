@@ -214,6 +214,14 @@ pub fn small_model(models: &[ftll_protocol::ModelInfo], provider: &str) -> Optio
         .map(|m| m.id.clone())
 }
 
+struct Steps {
+    action: GitAction,
+    commit: Option<CommitMessage>,
+    pr: Option<PrText>,
+    approved_hooks: Option<ftll_protocol::git::HookApproval>,
+    managed: Option<super::publish::Managed>,
+}
+
 impl<B: Backend> Orchestrator<B> {
     // Text model (U6)
     /// With no text model set: a small model of the provider the thread's model is from (or the
@@ -357,6 +365,7 @@ impl<B: Backend> Orchestrator<B> {
     /// `git.action`: runs `action`'s steps in order, skipping any whose work is done.
     pub(crate) async fn git_action(
         &self,
+        request: ftll_protocol::RequestId,
         thread: ThreadId,
         action: GitAction,
         commit: Option<CommitMessage>,
@@ -382,7 +391,12 @@ impl<B: Backend> Orchestrator<B> {
         let target = self.git_target(&thread).await?;
         // Before committing anything: a pull request that can't be opened shouldn't leave a
         // commit and a push behind.
-        if pr.is_some() {
+        let managed = if action.pushes() {
+            self.managed_push(&target, request, pr.is_some()).await?
+        } else {
+            None
+        };
+        if pr.is_some() && managed.is_none() {
             let forge = self.git.forge_for(&target.dir).await;
             let state = forge.status().await;
             if let Some(why) = state.why() {
@@ -396,7 +410,17 @@ impl<B: Backend> Orchestrator<B> {
         let _held = repo.lock().await;
         let mut done = GitActionDone::default();
         let result = self
-            .run_steps(&target, action, commit, pr, approved_hooks.as_ref(), &mut done)
+            .run_steps(
+                &target,
+                Steps {
+                    action,
+                    commit,
+                    pr,
+                    approved_hooks,
+                    managed,
+                },
+                &mut done,
+            )
             .await;
         self.git.watch.refresh(&target.dir);
         match result {
@@ -409,17 +433,26 @@ impl<B: Backend> Orchestrator<B> {
     async fn run_steps(
         &self,
         target: &Target,
-        action: GitAction,
-        commit: Option<CommitMessage>,
-        pr: Option<PrText>,
-        approved_hooks: Option<&ftll_protocol::git::HookApproval>,
+        steps: Steps,
         done: &mut GitActionDone,
     ) -> Result<Option<ftll_protocol::git::PushHooks>, RpcError> {
+        let Steps {
+            action,
+            commit,
+            pr,
+            approved_hooks,
+            managed,
+        } = steps;
+        let approved_hooks = approved_hooks.as_ref();
+        let managed = managed.as_ref();
         let dir = &target.dir;
         let mut status = ops::status(dir, target.worktree).await;
         // Ask before staging or committing. Release the lock while the user decides.
         if action.pushes() {
             let (remote, branch, tracked) = push_target(&status)?;
+            if let Some(managed) = managed {
+                managed.check(target, &status).await?;
+            }
             if !tracked || status.ahead > 0 || (commit.is_some() && status.changed() > 0) {
                 let plan = super::hooks::inspect(
                     dir,
@@ -483,13 +516,17 @@ impl<B: Backend> Orchestrator<B> {
             if plan.request(self, approved_hooks).await?.is_some() {
                 return Err(conflict("Push hooks changed. Review them before pushing again."));
             }
-            let mut args = vec!["push", "--porcelain"];
-            if !tracked {
-                args.push("--set-upstream");
+            if let Some(managed) = managed {
+                managed.push(target, &status, plan, approved_hooks, done).await?;
+            } else {
+                let mut args = vec!["push", "--porcelain"];
+                if !tracked {
+                    args.push("--set-upstream");
+                }
+                args.extend([remote.as_str(), refspec.as_str()]);
+                plan.run(dir, args, approved_hooks).await?;
+                done.pushed = Some(format!("{remote}/{on_remote}"));
             }
-            args.extend([remote.as_str(), refspec.as_str()]);
-            plan.push(dir, args, approved_hooks).await?;
-            done.pushed = Some(format!("{remote}/{on_remote}"));
             status = ops::status(dir, target.worktree).await;
         } else if action == GitAction::Push {
             return Err(conflict("There is nothing to push"));
@@ -504,6 +541,12 @@ impl<B: Backend> Orchestrator<B> {
             return Err(conflict(format!(
                 "“{base}” is the base branch. Make a branch for this work before opening a pull request"
             )));
+        }
+        if let Some(managed) = managed {
+            managed.check(target, &status).await?;
+            let detail = managed.open(target, &on_remote, base).await?;
+            done.pr = Some(self.pr_link(&target.thread, &detail).await?);
+            return Ok(None);
         }
         let forge = self.git.forge_for(dir).await;
         let found = forge
@@ -538,8 +581,7 @@ impl<B: Backend> Orchestrator<B> {
     }
 }
 
-/// A failed step after earlier ones ran says what did happen first: "Committed abc1234 and
-/// pushed to origin/x, but the pull request wasn't opened: …", so a retry is not a guess.
+/// State only what finished. We may have lost the reply after the host accepted a step.
 fn partly_done(done: &GitActionDone, error: RpcError) -> RpcError {
     let mut steps = Vec::new();
     if let Some(commit) = &done.commit {
@@ -558,12 +600,7 @@ fn partly_done(done: &GitActionDone, error: RpcError) -> RpcError {
         .map(|c| c.to_uppercase().chain(first).collect())
         .unwrap_or_default();
     let reason = error.message.trim_end_matches('.');
-    let step = if done.pushed.is_some() {
-        "the pull request wasn't opened"
-    } else {
-        "the push didn't happen"
-    };
-    RpcError::new(error.code, format!("{what}, but {step}: {reason}."))
+    RpcError::new(error.code, format!("{what}. {reason}."))
 }
 
 #[cfg(test)]
@@ -613,7 +650,7 @@ mod tests {
         let error = partly_done(&done, RpcError::new(ErrorCode::Conflict, "gh is unhappy."));
         assert_eq!(
             error.message,
-            "Committed 0ce19ee and pushed to origin/ftll/readme, but the pull request wasn't opened: gh is unhappy."
+            "Committed 0ce19ee and pushed to origin/ftll/readme. gh is unhappy."
         );
         let untouched = partly_done(
             &GitActionDone::default(),

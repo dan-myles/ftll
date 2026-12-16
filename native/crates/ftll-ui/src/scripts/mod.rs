@@ -92,6 +92,8 @@ pub struct CloneDialog {
     pub repos: Vec<HostRepo>,
     /// Why the commander could not list repositories.
     pub repos_why: Option<String>,
+    /// GitHub paused the list. The address field still works.
+    retry_at: Option<ftll_protocol::Millis>,
     asking_repos: Option<RequestId>,
     starting: Option<RequestId>,
     /// An existing background clone job, if this is its progress sheet.
@@ -636,7 +638,8 @@ impl State {
         if let Some(dialog) = &mut ui.clone {
             if dialog.asking_repos.as_ref() == Some(request) {
                 dialog.asking_repos = None;
-                if let Reply::Repos(ftll_protocol::repos::Reply::GitHub { repos, why, .. }) = reply {
+                if let Reply::Repos(ftll_protocol::repos::Reply::GitHub { repos, why, budget }) = reply {
+                    dialog.retry_at = budget.waiting_until;
                     dialog.repos.clone_from(repos);
                     dialog.repos_why = why.clone();
                 }

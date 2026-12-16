@@ -54,7 +54,14 @@ enum Sent {
 
 /// Sends `command` under `id` on `link` and waits for its answer, asking again under the same id
 /// while the satellite is still working on it.
-async fn send(link: &Link, id: &RequestId, command: &Command) -> Sent {
+async fn send(
+    commander: &Commander,
+    machine: &MachineId,
+    link: &Link,
+    id: &RequestId,
+    command: &Command,
+) -> Sent {
+    let _action = commander.repos().actions.forwarding(machine, id, command);
     let payload = match Payload::json(&ClientRequest::new(id.clone(), Request::Command(command.clone()))) {
         Ok(payload) => payload,
         Err(error) => return Sent::Answered(Box::new(Err(internal(error)))),
@@ -611,7 +618,7 @@ pub async fn forward(
     let mut changes = commander.link_changes();
     loop {
         if let Some(linked) = commander.linked(machine) {
-            return match send(&linked.link, &id, &command).await {
+            return match send(commander, machine, &linked.link, &id, &command).await {
                 Sent::Answered(outcome) => *outcome,
                 Sent::Lost => Err(RpcError::new(
                     ErrorCode::Unreachable,
@@ -687,7 +694,7 @@ pub async fn deliver(commander: Arc<Commander>, machine: MachineId) {
                 return;
             }
         };
-        match send(&linked.link, &entry.request, &entry.command).await {
+        match send(&commander, &machine, &linked.link, &entry.request, &entry.command).await {
             Sent::Lost => return,
             Sent::Answered(outcome) => {
                 let outcome = *outcome;
