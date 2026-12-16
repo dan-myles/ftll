@@ -101,3 +101,32 @@ pub fn caption(th: &Theme, s: impl Into<String>) -> El {
 pub fn figure(th: &Theme, s: impl Into<String>) -> El {
     line(th, s, READING).color(th.ink3)
 }
+
+/// A message as a sentence, for errors and notices from a machine or a vault: trimmed, a capital
+/// first, and a full stop unless it ends in one already (`.`, `!` or `?`). Nothing at all reads
+/// "Something went wrong."
+pub fn sentence(message: &str) -> String {
+    let message = message.trim();
+    let mut chars = message.chars();
+    let mut out = match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
+        None => return "Something went wrong.".into(),
+    };
+    if !out.ends_with(['.', '!', '?']) {
+        out.push('.');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every screen words a machine's error the same way.
+    #[test]
+    fn a_message_reads_as_one_sentence() {
+        assert_eq!(super::sentence("  no such repo "), "No such repo.");
+        assert_eq!(super::sentence("Already there."), "Already there.");
+        assert_eq!(super::sentence("is it running?"), "Is it running?");
+        assert_eq!(super::sentence("étoile refused"), "Étoile refused.");
+        assert_eq!(super::sentence(" \n"), "Something went wrong.");
+    }
+}

@@ -35,7 +35,7 @@ pub enum Fetched {
 }
 
 #[derive(Default)]
-pub(super) struct State {
+pub(crate) struct State {
     /// When the last fetch that worked finished.
     fetched_at: Option<Instant>,
     /// The last failure: when to try again, how long the next wait is, and why.
@@ -95,7 +95,7 @@ impl Mirrors {
         lock(&self.placements).entry(key.clone()).or_default().clone()
     }
 
-    pub(super) fn state(&self, key: &RepoKey) -> Arc<tokio::sync::Mutex<State>> {
+    pub(crate) fn state(&self, key: &RepoKey) -> Arc<tokio::sync::Mutex<State>> {
         lock(&self.repos).entry(key.clone()).or_default().clone()
     }
 

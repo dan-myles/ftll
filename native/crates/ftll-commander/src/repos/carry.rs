@@ -295,9 +295,24 @@ pub(super) async fn push_head(
             "The remote branch moved. Pull or rebase before pushing.",
         ));
     }
+    push_pinned(&path, key, url, branch, &expected, &commit).await?;
+    Ok(commit)
+}
+
+/// The caller holds the mirror lock and has checked ancestry, or a one-use
+/// authorization to rebase a private branch. Never substitute a newer lease.
+pub(crate) async fn push_pinned(
+    path: &std::path::Path,
+    key: &RepoKey,
+    url: &str,
+    branch: &str,
+    expected: &str,
+    commit: &str,
+) -> Result<(), RpcError> {
+    let upstream = format!("refs/heads/{branch}");
     let lease = format!("--force-with-lease={upstream}:{expected}");
     git(
-        &path,
+        path,
         &[
             "push",
             "--quiet",
@@ -315,10 +330,10 @@ pub(super) async fn push_head(
         )
     })?;
     // The mirror now has the branch as pushed, until its next fetch says otherwise.
-    git(&path, &["update-ref", &upstream, &commit])
+    git(path, &["update-ref", &upstream, commit])
         .await
         .map_err(failed)?;
-    Ok(commit)
+    Ok(())
 }
 
 fn failed_from(error: impl std::fmt::Display) -> RpcError {

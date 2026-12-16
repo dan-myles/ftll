@@ -590,6 +590,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     generate_title: true,
     fork: true,
     generate_text: true,
+    metered_proposals: true,
     session_context: true,
     // Settings and providers
     providers: true,
@@ -881,15 +882,24 @@ impl Backend for OpenCode {
     async fn generate_title(&self, session: &SessionId) -> Result<String> {
         let (instance, session) = self.route(session).await?;
         let text = instance.running()?.generate(&session, TITLE_PROMPT).await?;
-        title_from(&text).ok_or_else(|| ftll_backend::BackendError::Other("the model gave no title".into()))
+        title_from(&text.text)
+            .ok_or_else(|| ftll_backend::BackendError::Other("the model gave no title".into()))
     }
 
     // Git actions
-    async fn generate_text(&self, session: &SessionId, prompt: &str, model: Option<&str>) -> Result<String> {
+    async fn generate_text(
+        &self,
+        session: &SessionId,
+        prompt: &str,
+        model: Option<&str>,
+    ) -> Result<ftll_backend::Generated> {
         let (instance, session) = self.route(session).await?;
         match model {
             // Text model (U6)
-            Some(model) => instance.running()?.generate_with(model, prompt).await,
+            Some(model) => Ok(ftll_backend::Generated {
+                text: instance.running()?.generate_with(model, prompt).await?,
+                usage: None,
+            }),
             None => instance.running()?.generate(&session, prompt).await,
         }
     }

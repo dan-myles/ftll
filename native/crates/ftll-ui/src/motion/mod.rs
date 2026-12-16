@@ -137,6 +137,8 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
             }
             true
         }
+        // The first connection finishes pairing, even if it beats the receipt.
+        Update::Connected { machine, .. } => s.onboarding.joining(machine),
         _ => false,
     };
     let beat = link || beat(&s.store, &update) || ui_beat(s, &update);

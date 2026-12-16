@@ -422,6 +422,8 @@ pub const SCENES: &[Scene] = &[
         crate::approvals::scenes::approval_arrives,
     ),
     ("motion-onboarding", motion::onboarding),
+    ("motion-first-run", crate::onboarding::scenes::first_run),
+    ("motion-tour", crate::onboarding::scenes::tour),
     ("motion-board", crate::hub::board::scenes::progress),
     ("motion-board-review", crate::hub::board::scenes::review),
     ("motion-studio", crate::hub::artifacts::scenes::studio_motion),

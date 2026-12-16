@@ -49,21 +49,23 @@ fn diagram(s: &State) -> Diagram {
 pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
     let th = &paper::theme(th);
     let ob = &s.onboarding;
+    let window = col().key("onboarding").w_full().h_full().fill(th.base);
     if let Some(start) = ob
         .launch
         .filter(|_| !th.reduced_motion && s.machines.connect.is_none())
     {
         let progress = ((ob.now - start) / brand::LAUNCH_SECONDS).clamp(0., 1.) as f32;
-        return col()
+        let launch = col()
             .key("onboarding-launch")
             .w_full()
             .h_full()
-            .fill(th.base)
             .child(brand::launch(th, progress, false))
             .child(row().absolute(0., 0.).window_drag().w_full().h(size::BAR))
-            .children(ftll_design::window::stand_ins())
             .on_press(|s: &mut State| s.onboarding.launch = None)
             .on_mount(|_: &mut State, tx: &mut Tx| tx.request_poll());
+        return window
+            .child(motion::appear(launch))
+            .children(ftll_design::window::stand_ins());
     }
 
     let ready = ob.paired || ob.step == Step::Done;
@@ -126,11 +128,33 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
                     .h(size::BAR),
             )
     });
-    // The report replaces the progress track and recentres the whole form.
-    // Move the scroll and its contents together so the foot never crosses the new rows.
-    let checking = ob.step == Step::Agent && ob.running();
+    // Welcome, the link and the receipt share a setup step. Replace the
+    // whole form together, without resetting the field as its text changes.
+    let form = if let Some(c) = &s.machines.connect {
+        if let Some(ask) = &c.asking {
+            if ask.failed.is_some() {
+                "declined"
+            } else if ask.words.is_some() {
+                "phrase"
+            } else {
+                "asking"
+            }
+        } else if c.busy.is_some() {
+            "pairing"
+        } else {
+            "link"
+        }
+    } else if ob.linking.is_some() {
+        "connecting"
+    } else if ready {
+        "ready"
+    } else if ob.starting.is_some() || (ob.step == Step::Agent && ob.running()) {
+        "running"
+    } else {
+        "form"
+    };
     let scroll = col()
-        .key(format!("step-scroll-{:?}-{:?}-{checking}", ob.step, ob.tour))
+        .key(format!("step-scroll-{:?}-{:?}-{form}", ob.step, ob.tour))
         .w_full()
         .h(height)
         .scroll(rune::ScrollSpec { stick_bottom: false })
@@ -142,11 +166,7 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
                 .justify_center()
                 .child(body),
         );
-    col()
-        .key("onboarding")
-        .w_full()
-        .h_full()
-        .fill(th.base)
+    window
         .child(paper::world(th))
         .children(panel)
         .child(
@@ -164,7 +184,7 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
                 .h(size::BAR)
                 .center_y()
                 .px(space::X6)
-                .child(brand::wordmark(th, 61.).key("onboarding-mark").ml(76.))
+                .child(paper::title_mark(th))
                 .child(el().grow(1.))
                 .children((!simple).then(|| {
                     Button::new(th.tr("Set up later"))
@@ -528,6 +548,7 @@ fn pair(s: &State, th: &Theme) -> El {
     };
     let form = col()
         .key("connect-step")
+        .motion(motion::SNAP)
         .w_full()
         .gap(size::ROW)
         .child(header(th, title, lead));
@@ -589,6 +610,7 @@ fn pair(s: &State, th: &Theme) -> El {
             .on_press(State::connect)
     };
     let input = row()
+        .key("connect-input")
         .w_full()
         .pl(space::X4)
         .pr(space::X2)
@@ -616,12 +638,12 @@ fn pair(s: &State, th: &Theme) -> El {
             .color(th.ink2)
             .pb(space::X2),
         )
-        .children(connect.nearby.iter().enumerate().map(|(i, n)| {
+        .children(connect.nearby.iter().map(|n| {
             let name = n.name.clone();
             let id = n.id;
-            motion::hover(
+            let ask = motion::hover(
                 row()
-                    .key(format!("nearby-ask-{i}"))
+                    .key(format!("nearby-ask-{id}"))
                     .w_full()
                     .focusable(true)
                     .min_h(40.)
@@ -629,6 +651,7 @@ fn pair(s: &State, th: &Theme) -> El {
                     .center_y()
                     .border_sides(glass::BOTTOM, th.line)
                     .role("button")
+                    .press_fill(th.select)
                     .label(localized!(th, "Ask {name} to join", "Solicitar acceso a {name}"))
                     .child(
                         text::clipped(th, name, brand::BODY)
@@ -650,8 +673,11 @@ fn pair(s: &State, th: &Theme) -> El {
                 {
                     s.ask_nearby(index);
                 }
-            })
+            });
+            // The index changes when a preceding machine drops off the network.
+            motion::unfold(ask.frame_motion(motion::SNAP))
         }));
+    let found = motion::unfold_late(found);
     let form = if nearby {
         form.child(found).child(input)
     } else {
@@ -665,7 +691,7 @@ fn pair(s: &State, th: &Theme) -> El {
             .map(|e| parts::failure(th, e.clone()).key("connect-error")),
     )
     .child(
-        row().child(
+        row().key("connect-back").child(
             theme::button_keys(
                 th,
                 "connect-cancel",

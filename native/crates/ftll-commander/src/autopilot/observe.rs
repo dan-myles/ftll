@@ -13,13 +13,13 @@ const QUERY: &str = r#"query Autopilot($owner:String!, $repo:String!, $number:In
     defaultBranchRef { name }
     pullRequest(number:$number) {
       id number state isDraft isCrossRepository headRefName headRefOid baseRefName baseRefOid
-      mergeable mergeStateStatus reviewDecision author { login }
+      mergeable mergeStateStatus reviewDecision author { login } viewerCanMergeAsAdmin
       headRef { branchProtectionRule { id } }
-      baseRef { branchProtectionRule { requiresStatusChecks requiredStatusChecks { context app { slug } } } }
+      baseRef { branchProtectionRule { requiresApprovingReviews requiresStatusChecks requiredStatusChecks { context app { slug } } } }
       files(first:100) { pageInfo { hasNextPage } nodes { path deletions } }
       commits(last:1) { nodes { commit { oid statusCheckRollup {
         state contexts(first:100) { pageInfo { hasNextPage } nodes {
-          ... on CheckRun { name status conclusion databaseId checkSuite { app { slug } } }
+          ... on CheckRun { id name status conclusion summary checkSuite { app { slug } } }
           ... on StatusContext { context state }
         } }
       } } } }
@@ -56,6 +56,10 @@ pub(super) struct Observation {
     pub green: bool,
     pub clean: bool,
     pub author_owned: bool,
+    #[serde(default)]
+    pub merge_allowed: bool,
+    #[serde(default)]
+    pub last_reply: std::collections::BTreeMap<String, String>,
     pub files: Vec<String>,
     pub causes: Vec<Cause>,
 }
@@ -170,13 +174,15 @@ fn parse(
         });
     }
     let mut unresolved = false;
+    let mut last_reply = std::collections::BTreeMap::new();
     let mut reviewers = std::collections::BTreeMap::new();
     for thread in nodes(pr, "reviewThreads", false)? {
         if thread["isResolved"].as_bool()? {
             continue;
         }
         unresolved = true;
-        let comment = nodes(thread, "comments", true)?.last()?;
+        let comments = nodes(thread, "comments", true)?;
+        let comment = comments.last()?;
         let author = string(&comment["author"], "login")?;
         let path = string(thread, "path")?;
         reviewers
@@ -185,10 +191,24 @@ fn parse(
             .push((author, causes.len()));
         let id = string(thread, "id")?;
         let text = string(comment, "body")?;
+        if author == login
+            && let Some(marker) = marker(text)
+        {
+            last_reply.insert(format!("review/{id}"), marker.into());
+        }
+        let discussion = comments
+            .iter()
+            .rev()
+            .take(3)
+            .map(|item| {
+                let body = string(item, "body")?.chars().take(800).collect::<String>();
+                Some(format!("{}: {body}", string(&item["author"], "login")?))
+            })
+            .collect::<Option<Vec<_>>>()?;
         causes.push(Cause {
             key: format!("review/{id}"),
             evidence: string(comment, "id")?.into(),
-            summary: format!("{}: {}", path, text.chars().take(1000).collect::<String>()),
+            summary: format!("{path} (latest first)\n{}", discussion.join("\n")),
             ask: author == login || needs_decision(text),
         });
     }
@@ -218,6 +238,12 @@ fn parse(
             .parse::<jiff::Timestamp>()
             .ok()?
             .as_millisecond();
+        if at >= started
+            && string(&comment["author"], "login")? == login
+            && let Some(id) = marker(string(comment, "body")?)
+        {
+            last_reply.insert(format!("comment/{id}"), id.into());
+        }
         if at >= started && string(&comment["author"], "login")? != login {
             let text = string(comment, "body")?;
             if !text.to_ascii_lowercase().contains("@ftll") {
@@ -232,6 +258,7 @@ fn parse(
             });
         }
     }
+    causes.retain(|cause| !cause.key.starts_with("comment/") || !last_reply.contains_key(&cause.key));
     let rollup = &pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"];
     let mut required = Vec::new();
     let protection = pr["baseRef"].get("branchProtectionRule")?;
@@ -280,10 +307,15 @@ fn parse(
                 "FAILURE" | "ERROR" | "TIMED_OUT" | "STARTUP_FAILURE" | "ACTION_REQUIRED" => {
                     causes.push(Cause {
                         key: format!("check/{name}"),
-                        evidence: check["databaseId"]
-                            .as_u64()
-                            .map_or_else(|| head.clone(), |id| id.to_string()),
-                        summary: format!("Check failed: {name}"),
+                        evidence: string(check, "id").unwrap_or(&head).to_owned(),
+                        summary: format!(
+                            "Check failed: {name}\n{}",
+                            string(check, "summary")
+                                .unwrap_or("No log excerpt was reported")
+                                .chars()
+                                .take(1600)
+                                .collect::<String>()
+                        ),
                         ask: result == "ACTION_REQUIRED",
                     });
                 }
@@ -308,9 +340,19 @@ fn parse(
         passed,
         checks,
         green: checks > 0 && passed == checks && required.is_empty() && rollup["state"] == "SUCCESS",
-        clean: pr["mergeStateStatus"] == "CLEAN"
+        // A missing approval blocks a merge, but is exactly when the reviewer
+        // needs a handoff. Explicit requests for changes remain blocking.
+        clean: (pr["mergeStateStatus"] == "CLEAN"
+            || (pr["mergeStateStatus"] == "BLOCKED" && pr["reviewDecision"] == "REVIEW_REQUIRED"))
             && pr["reviewDecision"] != "CHANGES_REQUESTED"
             && !unresolved,
+        last_reply,
+        merge_allowed: pr["mergeStateStatus"] == "CLEAN"
+            && !protection.is_null()
+            && protection["requiresApprovingReviews"] == true
+            && protection["requiresStatusChecks"] == true
+            && pr["reviewDecision"] == "APPROVED"
+            && pr["viewerCanMergeAsAdmin"] == false,
         author_owned: pr["author"]["login"] == login
             && pr["headRef"]
                 .get("branchProtectionRule")
@@ -318,6 +360,11 @@ fn parse(
         files,
         causes,
     })
+}
+
+fn marker(text: &str) -> Option<&str> {
+    let (_, id) = text.rsplit_once("<!-- ftll-autopilot:")?;
+    id.trim_end().strip_suffix(" -->")
 }
 
 fn needs_decision(text: &str) -> bool {
@@ -338,4 +385,11 @@ fn needs_decision(text: &str) -> bool {
     ]
     .iter()
     .any(|word| lower.contains(word))
+}
+
+pub(super) async fn merged(github: &GitHub, b: &Binding, v: &Observation) -> bool {
+    let (_, owner, repo) = b.repo.parts();
+    let Ok(reply)=github.graphql("query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){id headRefOid merged}}}",json!({"owner":owner,"repo":repo,"number":b.number})).await else{return false};
+    let pr = &reply["data"]["repository"]["pullRequest"];
+    reply.get("errors").is_none() && pr["id"] == v.id && pr["headRefOid"] == v.head && pr["merged"] == true
 }

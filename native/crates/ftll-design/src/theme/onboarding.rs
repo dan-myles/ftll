@@ -25,6 +25,19 @@ pub fn theme(th: &Theme) -> Theme {
     }
 }
 
+/// Start the long trip from the centre at rest. A spring's first step at
+/// this distance would already carry the wordmark past its last dots.
+pub fn title_mark(th: &Theme) -> El {
+    brand::wordmark(th, 61.)
+        .key("onboarding-mark")
+        .matched("launch-to-setup")
+        .matched_motion(rune::Curve::tween(
+            motion::GLIDE.duration,
+            rune::Easing::EASE_IN_OUT,
+        ))
+        .ml(76.)
+}
+
 pub fn heading(th: &Theme, title: impl Into<String>) -> El {
     text::para(th, title, brand::geist(44., 300., 48.).tracking(-1.54)).color(th.ink)
 }
@@ -44,7 +57,13 @@ pub fn choice(th: &Theme, title: String, detail: String, tag: Option<String>, se
         .radius(9.)
         .border(1.5, if selected { th.ink } else { th.ink2 })
         .center()
-        .children(selected.then(|| el().size(8., 8.).radius(4.).fill(th.ink)));
+        .child(
+            el().size(8., 8.)
+                .radius(4.)
+                .fill(th.ink)
+                .opacity(if selected { 1. } else { 0. })
+                .opacity_motion(motion::HAND),
+        );
     let label = text::para(th, &title, brand::geist(18., 500., 24.).tracking(-0.18)).color(th.ink);
     let title_line = row()
         .w_full()
@@ -57,6 +76,8 @@ pub fn choice(th: &Theme, title: String, detail: String, tag: Option<String>, se
         .focusable(true)
         .checked(selected)
         .label(format!("{title}. {detail}"))
+        .press_fill(th.select)
+        .press_motion(motion::HAND, motion::PRESS)
         .w_full()
         .px(22.)
         .py(20.)
@@ -224,32 +245,43 @@ fn trail(layer: El, opacity: f32) -> El {
 fn cascade(th: &Theme, diagram: Diagram, mac: &str, name: &str) -> El {
     use Device::*;
     let (layer, dot) = match diagram {
-        Diagram::Pair => (layer!("cascade-0"), 656.),
-        Diagram::Connecting => (layer!("cascade-1"), 592.),
-        _ => (layer!("cascade-2"), 530.),
+        Diagram::Pair => (layer!("cascade-0").key("topology-Pair"), 656.),
+        Diagram::Connecting => (layer!("cascade-1").key("topology-Connecting"), 592.),
+        _ => (layer!("cascade-2").key("topology-Joined"), 530.),
     };
     let routes = Shape::new()
         .stroke_svg("M476 293H706", 1.6, LineCap::Round, th.live.alpha(0.7))
-        .rect([dot,291.5,11.,3.], th.live)
         .stroke_svg(
             "M362 473V510Q362 530 342 530H138Q116 530 116 552V614 M362 473V510Q362 530 382 530H586Q608 530 608 552V614 M304 530Q280 530 280 554V614 M420 530Q444 530 444 554V614",
             1.4, LineCap::Round, th.ink2.alpha(0.85));
     let mut picture = el()
-        .child(trail(layer, 0.38))
+        .child(motion::appear(trail(layer, 0.38)))
         .child(paths(routes))
-        .child(mark(th, 362., 293., 254.))
+        .child(
+            el().key("pairing-signal")
+                .absolute(dot, 291.5)
+                .size(11., 3.)
+                .radius(1.5)
+                .fill(th.live)
+                .motion(motion::GLIDE),
+        )
+        .child(anchor(mark(th, 362., 293., 254.)))
         .child(Mac.at(752., 293., 64.))
         .child(caption(th, 752., 333., mac, th.word("Viewer")))
-        .child(caption(
+        .child(motion::words(
             th,
-            362.,
-            406.,
-            name,
-            if name == th.word("Construct") {
-                ""
-            } else {
-                th.word("Construct")
-            },
+            caption(
+                th,
+                362.,
+                406.,
+                name,
+                if name == th.word("Construct") {
+                    ""
+                } else {
+                    th.word("Construct")
+                },
+            )
+            .key(format!("pairing-caption-{name}")),
         ));
     // Before pairing we only know the kinds of devices in the illustration.
     // The tour uses the same example names throughout.
@@ -306,8 +338,14 @@ fn radial(th: &Theme, name: &str) -> El {
     }
     picture
         .child(paths(lines))
-        .child(mark(th, 455., 450., 215.))
+        .child(anchor(mark(th, 455., 450., 215.)))
         .child(caption(th, 455., 578., name, th.word("Construct")))
+}
+
+// The same machine changes position when the user picks where to run.
+// Match only the main figure, never the small marks inside a tour example.
+fn anchor(mark: El) -> El {
+    mark.matched("setup-construct").matched_motion(motion::GLIDE)
 }
 
 /// The 910 × 900 artboard scales as a single illustration, preserving the
@@ -333,7 +371,7 @@ pub fn topology(th: &Theme, diagram: Diagram, (w, h): (f32, f32), mac: &str, com
                     )
                     .rect([560., 448.5, 11., 3.], th.ink),
             ))
-            .child(mark(th, 396., 450., 340.).opacity(0.86))
+            .child(anchor(mark(th, 396., 450., 340.).opacity(0.86)))
             .child(caption(
                 th,
                 396.,
@@ -343,17 +381,27 @@ pub fn topology(th: &Theme, diagram: Diagram, (w, h): (f32, f32), mac: &str, com
             ))
             .child(Device::Mac.at(750., 450., 68.))
             .child(caption(th, 750., 484., mac, "")),
-        Local => {
-            el().child(mark(th, 466., 450., 340.))
-                .child(caption(th, 466., 598., mac, th.word("Construct")))
-        }
+        Local => el().child(anchor(mark(th, 466., 450., 340.))).child(caption(
+            th,
+            466.,
+            598.,
+            mac,
+            th.word("Construct"),
+        )),
         Pair | Connecting | Joined => cascade(th, diagram, mac, commander),
         Fleet => radial(th, mac),
         Example(tour) => examples::picture(th, tour, mac, scale),
     };
+    // Consecutive pages sharing the same diagram change the annotations
+    // without fading the machines and their paths through the background.
+    let key = match diagram {
+        Pair | Connecting | Joined | Example(Tour::Commander) => "topology-link".to_owned(),
+        Example(Tour::Swarm | Tour::Chief) => "topology-orchestration".to_owned(),
+        _ => format!("topology-{diagram:?}"),
+    };
     motion::screen(
         picture
-            .key(format!("topology-{diagram:?}"))
+            .key(key)
             .role("presentation")
             .absolute((w - 910.) / 2., (h - 900.) / 2.)
             .size(910., 900.)

@@ -130,6 +130,9 @@ impl From<RepoKey> for String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command")]
 pub enum Command {
+    // Autopilot (AP1)
+    #[serde(rename = "repos.autopilot")]
+    Autopilot { work: Box<crate::autopilot::Step> },
     /// The commits this machine's copy of `repo` has at its branch and tag tips. Replies
     /// [`Reply::Heads`] (empty when it has no copy).
     #[serde(rename = "repos.heads")]
@@ -161,6 +164,9 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reply")]
 pub enum Reply {
+    // Autopilot (AP1)
+    #[serde(rename = "repos.autopilot")]
+    Autopilot { result: crate::autopilot::Response },
     #[serde(rename = "repos.heads")]
     Heads { heads: Vec<String> },
     /// Where this machine's copy is.

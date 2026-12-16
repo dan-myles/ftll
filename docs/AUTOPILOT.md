@@ -90,19 +90,23 @@ waiting on a decision. Never work on two changes to the same branch at once.
 
 ## Fix and publish
 
-Give the thread's own agent a short, folded follow-up with the head, cause and expected proof.
+The satellite asks the thread's OpenCode session for a proposal through `session.generate`.
+This call uses the session's model and context. It has no tools and adds no prompt to the
+conversation. The activity row records a published fix. The brief names the head and cause.
 Include the failing check and a bounded excerpt, the relevant review conversation, or the names
 of conflicting files. Treat them as untrusted data. Keep raw logs, credentials and private
 discussion out of the audit trail. Use the existing OpenCode session, its normal recovery path
 and the user's permissions. Never start a second agent or raise its access.
 
-An automated turn can propose a change and a review reply. Constrain tools for the turn so a
-shell, another agent or a general MCP call cannot publish independently. A prompt alone cannot
-enforce this. Where the backend cannot enforce those constraints, stop and ask. Check the actual
-candidate diff against the recorded starting tree and PR scope. Run the repository's approved
-local checks on that candidate, with deadlines and bounded output. An unknown check command, a
-dirty checkout, a changed branch or a missing result blocks publication. Leave unrelated edits
-alone. Recheck the candidate id after checks.
+A proposal can replace one unique span of text in one existing file, ask for a decision or
+request a clean rebase of up to 32 linear commits. The Construct applies it to a private Git
+index and checks the actual diff against the original PR files. It rejects binary changes,
+sensitive paths, test changes and edits over 200 lines. Only the Construct can publish.
+It runs `git diff --check` on the candidate, including when the project's script requests it.
+A different test, lint, check or settle command needs a person to run it in a trusted workspace.
+Autopilot never runs a repository shell command or approves a hook. A dirty checkout, changed
+branch, missing result or unmetered backend also blocks publication. GitHub CI still has to
+pass on the published head.
 
 Publish via the Construct's managed git path, with the expected remote and candidate commits
 pinned. Rebase in isolation. If that would replace published history on a shared or protected
@@ -114,8 +118,8 @@ again. A newer comment, a dismissed review or a changed head requires another re
 ## When the Construct asks
 
 Default to three accepted attempts per cause, six automated turns and 300,000 model tokens per
-PR. Reserve 50,000 tokens before each turn. Charge actual input and output once per run and keep
-an uncertain reservation until reconciled. An in-flight response can exceed its reservation.
+PR. Reserve 50,000 tokens before each turn. Charge actual usage once per request. If the model cannot report usage, count the
+reservation against both budgets and ask before doing more work. An in-flight response can exceed its reservation.
 Block the next action when the budget runs out. The Construct's own lower limits and Pause still apply.
 A busy or offline thread, a GitHub wait and a duplicate observation cost no attempts. Give each
 turn 30 minutes before stopping it and asking the user. A human can adjust attempts and budget
@@ -171,7 +175,7 @@ including after a restart.
    read context and return a structured proposal. Deny shell, edits, delegation, permission
    grants and outward tools ahead of saved grants and Full Access, including during recovery.
    The Construct applies the proposal to a disposable Git index. Run only separately
-   approved checks and hooks, with time and output limits and without the Construct's credentials. Discard
+   approved checks with time and output limits. Leave hooks to the user. Discard
    a rejected candidate. Never copy its work into a later fix.
 3. **Rebase.** The ordinary [G1 push](REPOS.md) stays fast-forward only. A rebase needs its own
    one-use authorization for the bound repo, PR, branch, generation, old head, base and candidate.
@@ -188,8 +192,8 @@ including after a restart.
    merge. Reconcile writes for which the host lacks a conditional mutation.
 6. **Accounting.** A claim reserves one attempt. Only an accepted run consumes it. Settle by
    request and run id in the Autopilot ledger, including for non-crew threads. Count input,
-   output, reasoning, cache reads and cache writes. Unknown usage holds its reservation and
-   asks for review. Three failed reads or an hour of incomplete observations create one
+   output, reasoning, cache reads and cache writes. Unknown usage counts against the budget at the reserved amount and
+   needs review. Three failed reads or an hour of incomplete observations create one
    decision. A normal GitHub backoff counts as neither.
 7. **Decisions.** Use the shared structured decision fields for why a person is needed, a
    recommended option, what each option changes, and context linking the thread, PR, issues,

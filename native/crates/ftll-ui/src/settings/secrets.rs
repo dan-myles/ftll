@@ -17,6 +17,7 @@ use super::view::{action_row, card, failure};
 use crate::app::State;
 use crate::theme::parts::{self, Tone};
 use crate::theme::{self, Status as Mark, Theme, glass, radius, space, text};
+use ftll_design::theme::text::sentence;
 
 /// What the Secrets page holds.
 pub struct Secrets {
@@ -258,15 +259,6 @@ fn elsewhere<'a>(th: &'a Theme, scheme: &str) -> &'a str {
         "keychain" | "file" => th.tr("In the keychain of the machine that made it, such as the machine that ran your previous construct. Replace it to keep it here."),
         "helper" => th.tr("In your vault, which this construct isn't using now."),
         _ => th.tr("Replace this secret to keep it in the current store."),
-    }
-}
-
-/// `text` with its first letter capitalised: hints come from vaults in any case.
-fn sentence(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
     }
 }
 
@@ -568,7 +560,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             } else {
                 &overview.describe
             },
-            &sentence(&status_line(th, overview)),
+            &status_sentence(&status_line(th, overview)),
             controls,
         )
         .key("secrets-store"),
@@ -617,4 +609,14 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
     ];
     out.push(card(th, th.tr("Advanced"), choices));
     out
+}
+
+/// The store's status line as a sentence; a vault that gave no hint leaves the line empty rather
+/// than reading "Something went wrong."
+fn status_sentence(line: &str) -> String {
+    if line.trim().is_empty() {
+        String::new()
+    } else {
+        sentence(line)
+    }
 }
