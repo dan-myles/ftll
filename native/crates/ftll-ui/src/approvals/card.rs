@@ -460,14 +460,13 @@ fn choice_mark(th: &Theme, multiple: bool, picked: bool) -> El {
             mark
         }
     } else {
-        // One of several: a square hairline cell, a filled inner square once chosen, as the
-        // status marks and keys are drawn.
+        const DOT: f32 = 6.0;
         rune::el()
             .size(side, side)
-            .radius(radius::PIXEL)
+            .radius(side / 2.0)
             .center()
             .border(1.0, edge)
-            .children(picked.then(|| rune::el().size(6.0, 6.0).radius(radius::PIXEL).fill(th.ink)))
+            .children(picked.then(|| rune::el().size(DOT, DOT).radius(DOT / 2.0).fill(th.ink)))
     }
 }
 
