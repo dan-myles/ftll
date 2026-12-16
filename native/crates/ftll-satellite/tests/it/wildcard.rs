@@ -18,6 +18,7 @@ struct Case {
 fn every_case_matches_as_opencodes_matcher_decides() {
     let cases: Vec<Case> =
         serde_json::from_str(include_str!("../fixtures/wildcard-cases.json")).expect("the fixture is JSON");
+    let mut stricter = 0_usize;
     let wrong: Vec<String> = cases
         .iter()
         .filter(|case| {
@@ -26,6 +27,7 @@ fn every_case_matches_as_opencodes_matcher_decides() {
             if exact {
                 ours != case.matches
             } else {
+                stricter += usize::from(case.matches && !ours);
                 ours && !case.matches
             }
         })
@@ -44,16 +46,6 @@ fn every_case_matches_as_opencodes_matcher_decides() {
         wrong.join("\n")
     );
     assert!(cases.len() > 5000);
-}
-
-#[test]
-fn non_ascii_letters_never_fold() {
-    let cases: Vec<Case> =
-        serde_json::from_str(include_str!("../fixtures/wildcard-cases.json")).expect("the fixture is JSON");
-    let stricter = cases
-        .iter()
-        .filter(|case| case.matches && !wildcard(&case.pattern, &case.input, case.ignore_case))
-        .count();
     println!("{stricter} cases where OpenCode folds a non-ASCII letter and FTLL doesn't");
     assert!(
         stricter > 0,

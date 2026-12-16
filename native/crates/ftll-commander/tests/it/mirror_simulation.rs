@@ -247,12 +247,12 @@ impl Origin {
 }
 
 /// The log an event came from, by the prefix of the ids it names.
-fn origin_of(event: &Event) -> String {
+fn origin_of(event: &Event) -> &str {
     let id = match event {
         Event::ProjectAdded { project } | Event::ProjectUpdated { project } => project.id.as_str(),
         other => other.thread().map(ThreadId::as_str).unwrap_or_default(),
     };
-    id.split('-').next().unwrap_or_default().to_owned()
+    id.split('-').next().unwrap_or_default()
 }
 
 /// A satellite link as the commander sees it: its generation and how far its feed has sent.
@@ -525,7 +525,7 @@ impl Sim {
         for at in 0..self.followers.len() {
             self.followers[at].live = None;
         }
-        self.check_prefixes();
+        self.check_prefixes(false);
     }
 
     fn crash(&mut self, index: usize) {
@@ -686,8 +686,17 @@ impl Sim {
 
     /// Mirrors are prefixes of their logs, and the commander's relayed events of their shell
     /// events.
-    fn check_prefixes(&mut self) {
-        let relayed = self.relayed();
+    fn check_prefixes(&mut self, caught_up: bool) -> Seq {
+        let events = self.core.as_ref().unwrap().events().unwrap();
+        let mut relayed: BTreeMap<&str, Vec<(i64, &Event)>> = BTreeMap::new();
+        for record in &events {
+            if !record.event.is_commander_event() {
+                relayed
+                    .entry(origin_of(&record.event))
+                    .or_default()
+                    .push((record.at, &record.event));
+            }
+        }
         let mut problems = Vec::new();
         for sat in &self.satellites {
             for origin in sat.wiped.iter().chain([&sat.origin]) {
@@ -704,12 +713,18 @@ impl Sim {
                         origin.prefix
                     ));
                 }
-                let shell: Vec<(i64, Event)> = mirror
+                if caught_up && origin.prefix == sat.origin.prefix && mirror.len() != all.len() {
+                    problems.push(format!("the mirror of {} is not its log", origin.prefix));
+                }
+                let shell: Vec<_> = mirror
                     .iter()
                     .filter(|record| record.event.in_shell())
-                    .map(|record| (record.at, record.event.clone()))
+                    .map(|record| (record.at, &record.event))
                     .collect();
-                let got = relayed.get(&origin.prefix).cloned().unwrap_or_default();
+                let got = relayed
+                    .get(origin.prefix.as_str())
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
                 if got != shell {
                     problems.push(format!(
                         "the construct relayed {} shell events of {}, its mirror has {}",
@@ -723,21 +738,7 @@ impl Sim {
         for problem in problems {
             self.violation(problem);
         }
-    }
-
-    /// The commander's relayed events, by the log they came from.
-    fn relayed(&self) -> BTreeMap<String, Vec<(i64, Event)>> {
-        let mut relayed: BTreeMap<String, Vec<(i64, Event)>> = BTreeMap::new();
-        for record in self.core.as_ref().unwrap().events().unwrap() {
-            if record.event.is_commander_event() {
-                continue;
-            }
-            relayed
-                .entry(origin_of(&record.event))
-                .or_default()
-                .push((record.at, record.event));
-        }
-        relayed
+        events.last().map(|r| r.seq).unwrap_or_default()
     }
 
     /// Links every satellite, delivers everything, and checks the end state.
@@ -764,15 +765,11 @@ impl Sim {
             }
         }
         self.poll();
-        self.check_prefixes();
+        let last = self.check_prefixes(true);
         let core = self.core.as_ref().unwrap();
         let mut problems = Vec::new();
         for sat in &self.satellites {
             let origin = &sat.origin;
-            let log = origin.log();
-            if core.mirror_events(&log).unwrap_or_default() != origin.all() {
-                problems.push(format!("the mirror of {} is not its log", origin.prefix));
-            }
             for thread in origin.store.threads().unwrap() {
                 let want = origin.store.thread_snapshot(&thread.id).unwrap();
                 let got = match core
@@ -822,13 +819,13 @@ impl Sim {
             threads.sort_by(|a, b| a.id.cmp(&b.id));
             threads
         };
-        if by_id(snapshot.threads.clone()) != by_id(want_threads) {
+        if by_id(snapshot.threads) != by_id(want_threads) {
             problems.push("the shell snapshot's threads are not the mirrors'".into());
         }
         if snapshot.projects.len() != want_projects.len() {
             problems.push("the shell snapshot's projects are not the mirrors'".into());
         }
-        if snapshot.seq != core.events().unwrap().last().map(|r| r.seq).unwrap_or_default() {
+        if snapshot.seq != last {
             problems.push("the shell snapshot is not at the log's end".into());
         }
         // Followers got exactly what followed their snapshot.
@@ -864,7 +861,7 @@ pub fn random(seed: u64) -> Report {
     for step in 0..STEPS {
         sim.step();
         if step % 40 == 39 {
-            sim.check_prefixes();
+            sim.check_prefixes(false);
         }
     }
     sim.finish()

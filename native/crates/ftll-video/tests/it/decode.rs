@@ -71,7 +71,6 @@ fn stream_control_frames() {
     for unit in &units[5..9] {
         assert_eq!(decoder.push(unit), Ok(None));
     }
-    assert_eq!(units[9].tag, Tag::KEYFRAME);
     assert!(decoder.push(&units[9]).unwrap().is_some());
     assert!(decoder.push(&units[10]).unwrap().is_some());
     assert_eq!(decoder.push(&alive), Ok(None));

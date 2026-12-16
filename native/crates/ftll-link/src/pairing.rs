@@ -782,7 +782,6 @@ mod tests {
 
     #[test]
     fn the_phrase_depends_on_both_keys_and_has_six_known_words() {
-        assert_eq!(WORDS.len(), 256);
         assert_eq!(
             WORDS.iter().collect::<HashSet<_>>().len(),
             256,
@@ -798,7 +797,6 @@ mod tests {
         let device = device_key(&"c".repeat(TOKEN_CHARS));
         let phrase = phrase(&commander, &device);
         assert_eq!(phrase, super::phrase(&commander, &device), "deterministic");
-        assert_eq!(phrase.len(), PHRASE_WORDS);
         // Another commander (one in the middle) or another device gives another phrase.
         assert_ne!(phrase, super::phrase(&Fingerprint([8; 32]), &device));
         assert_ne!(

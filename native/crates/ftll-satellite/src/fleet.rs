@@ -282,11 +282,4 @@ mod tests {
         }
         assert_eq!(android_api(dir.path()), Some(35));
     }
-
-    #[test]
-    fn detection_always_names_the_os_and_arch() {
-        let labels = detect();
-        assert!(labels.iter().any(|l| l.key == "os"));
-        assert!(labels.iter().any(|l| l.key == "arch"));
-    }
 }

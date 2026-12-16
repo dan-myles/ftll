@@ -10,14 +10,29 @@ use ftll_testkit::fleet::KEYCHAIN;
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
 
 #[tokio::test]
-async fn a_satellite_on_port_0_answers_a_handshake_and_stops_cleanly() {
+async fn satellites_report_their_own_identity_and_diagnostics_and_stop_cleanly() {
     let root = tempfile::tempdir().unwrap();
     let mut fleet = Fleet::new(FTLL, root.path());
-    let index = fleet.add_satellite().unwrap();
-    let satellite = fleet.satellite(index);
+    fleet.add_satellite().unwrap();
+    fleet.add_satellite().unwrap();
+    let satellite = fleet.satellite(0);
     assert_ne!(satellite.addr.port(), 0, "port 0 picked a real port");
 
     let mut client = satellite.client().await;
+    let other = fleet.satellite(1).client().await;
+    for (welcome, name) in [(&client.welcome, "sat-0"), (&other.welcome, "sat-1")] {
+        assert_eq!(welcome.machine.as_ref().unwrap().0, name);
+        assert_eq!(welcome.name, name);
+        let software = welcome.software.as_deref().unwrap();
+        assert!(software.starts_with("ftll "), "{software}");
+    }
+    assert_ne!(
+        client.welcome.log.as_ref().unwrap(),
+        other.welcome.log.as_ref().unwrap(),
+        "each satellite keeps its own log"
+    );
+    drop(other);
+
     let Ok(Reply::Diagnosis { diagnosis }) = client
         .command(Cmd::Machine(ftll_protocol::machine::Command::Diagnose {
             machine: Some("sat-0".into()),
@@ -68,27 +83,8 @@ async fn a_satellite_on_port_0_answers_a_handshake_and_stops_cleanly() {
         "it keeps its database in its own data folder"
     );
 
-    let status = fleet.take(index).stop().unwrap();
-    assert!(status.success(), "SIGTERM stops it cleanly: {status}");
-}
-
-#[tokio::test]
-async fn the_handshake_names_the_machine_from_name() {
-    let root = tempfile::tempdir().unwrap();
-    let mut fleet = Fleet::new(FTLL, root.path());
-    fleet.add_satellite().unwrap();
-    fleet.add_satellite().unwrap();
-    let mut logs = Vec::new();
-    for index in 0..2 {
-        let client = fleet.satellite(index).client().await;
-        let welcome = &client.welcome;
-        assert_eq!(welcome.machine.as_ref().unwrap().0, format!("sat-{index}"));
-        assert_eq!(welcome.name, format!("sat-{index}"));
-        let software = welcome.software.as_deref().unwrap();
-        assert!(software.starts_with("ftll "), "{software}");
-        logs.push(welcome.log.clone().unwrap());
-    }
-    assert_ne!(logs[0], logs[1], "each satellite keeps its own log");
+    #[cfg(unix)]
+    doctor_recognizes_ftll_on_a_busy_port(root.path(), satellite).await;
     fleet.stop().unwrap();
 }
 
@@ -227,14 +223,13 @@ fn doctor_reports_opencode_the_data_folder_and_the_port_in_sentences() {
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn doctor_recognizes_ftll_on_a_busy_port() {
-    let root = tempfile::tempdir().unwrap();
-    let good = fake_opencode(root.path(), "2.4.6");
-    let mut fleet = Fleet::new(FTLL, root.path());
-    fleet.add_satellite().unwrap();
-    let port = fleet.satellite(0).addr.port().to_string();
-    let data = fleet.satellite(0).data_dir.clone();
+async fn doctor_recognizes_ftll_on_a_busy_port(
+    root: &std::path::Path,
+    satellite: &ftll_testkit::fleet::Satellite,
+) {
+    let good = fake_opencode(root, "2.4.6");
+    let port = satellite.addr.port().to_string();
+    let data = satellite.data_dir.clone();
     let report = tokio::task::spawn_blocking(move || {
         doctor(&[
             "--opencode-bin",
@@ -255,5 +250,4 @@ async fn doctor_recognizes_ftll_on_a_busy_port() {
         "{report}"
     );
     assert!(report.contains("on machine sat-0"), "{report}");
-    fleet.stop().unwrap();
 }

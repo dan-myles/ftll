@@ -310,6 +310,7 @@ fn an_empty_app_adds_a_repo_not_a_folder() {
 #[test]
 fn new_creates_a_thread_and_its_reply_opens_it() {
     let (mut rt, recorder) = runtime(scenes::projects);
+    assert!(rt.find("add-project").is_some());
     press(&mut rt, "new-thread-p-site");
     assert_eq!(
         *recorder.sent.lock().unwrap(),
@@ -329,15 +330,6 @@ fn new_creates_a_thread_and_its_reply_opens_it() {
     });
     assert_eq!(rt.state.selected, Some(thread.id.clone()));
     assert_eq!(*recorder.watched.lock().unwrap(), [thread.id]);
-}
-
-#[test]
-fn pressing_a_thread_opens_and_watches_it() {
-    let (mut rt, recorder) = runtime(scenes::projects);
-    press(&mut rt, "thread-t-sqlite");
-    assert_eq!(rt.state.selected, Some("t-sqlite".into()));
-    assert_eq!(*recorder.watched.lock().unwrap(), [ThreadId::from("t-sqlite")]);
-    assert!(rt.find("thread-title").is_some());
 }
 
 #[test]
@@ -377,9 +369,13 @@ fn a_running_thread_offers_stop_and_streamed_text_grows_the_reply() {
 }
 
 #[test]
-fn send_posts_the_composer_text_and_clears_it() {
+fn selecting_a_thread_watches_it_and_routes_send_to_it() {
     let (mut rt, recorder) = runtime(scenes::projects);
     press(&mut rt, "thread-t-sqlite");
+    assert_eq!(rt.state.selected, Some("t-sqlite".into()));
+    assert_eq!(*recorder.watched.lock().unwrap(), [ThreadId::from("t-sqlite")]);
+    assert!(rt.find("thread-title").is_some());
+
     rt.state.composer.draft = TextEdit::new("  Explain the event log  ");
     rt.frame(2.0 / 60.0);
     press(&mut rt, "send");
@@ -417,15 +413,6 @@ fn a_wiped_daemon_clears_the_selection() {
 }
 
 // Design hill-climb
-
-#[test]
-fn the_sidebar_has_no_add_project_form() {
-    // The + beside Threads opens Add a repo; the sidebar never shows a path field.
-    let (rt, _) = runtime(scenes::projects);
-    assert!(rt.find("add-project").is_some());
-    assert!(rt.find("project-path").is_none());
-    assert!(rt.find("add-project-panel").is_none());
-}
 
 #[test]
 fn the_panel_toggles_from_the_bar_and_the_keyboard() {

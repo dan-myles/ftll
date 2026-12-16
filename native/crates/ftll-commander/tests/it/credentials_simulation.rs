@@ -882,13 +882,11 @@ impl Sim {
                 bytes.extend(std::fs::read(entry.path()).unwrap_or_default());
             }
         }
-        for value in &self.values {
-            if bytes
-                .windows(value.len())
-                .any(|window| window == value.as_bytes())
-            {
-                self.violation(format!("the construct's files hold the value {value}"));
-            }
+        let values =
+            regex::bytes::RegexSet::new(self.values.iter().map(|value| regex::escape(value))).unwrap();
+        for index in values.matches(&bytes).iter() {
+            let value = &self.values[index];
+            self.violation(format!("the construct's files hold the value {value}"));
         }
     }
 

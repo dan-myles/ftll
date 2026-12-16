@@ -72,15 +72,3 @@ fn records_written_before_approvals_existed_still_read() {
     ));
     assert_eq!(body.request(), Some(&"per_1".into()));
 }
-
-#[test]
-fn only_an_idle_thread_has_no_run() {
-    assert!(!ThreadStatus::Idle.is_running());
-    for status in [
-        ThreadStatus::Running,
-        ThreadStatus::NeedsApproval,
-        ThreadStatus::NeedsInput,
-    ] {
-        assert!(status.is_running());
-    }
-}

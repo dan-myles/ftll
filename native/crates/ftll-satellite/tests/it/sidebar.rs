@@ -35,7 +35,7 @@ pub(crate) async fn create_thread(client: &mut Client, project: &Project) -> Thr
     }
 }
 
-async fn search(client: &mut Client, query: &str) -> Vec<SearchHit> {
+pub(crate) async fn search(client: &mut Client, query: &str) -> Vec<SearchHit> {
     match client
         .command(Command::ThreadSearch {
             query: query.into(),
@@ -199,95 +199,6 @@ async fn search_finds_a_reply_after_a_restart_and_follows_renames_and_deletes() 
         ErrorCode::Conflict,
         "archived threads take no messages"
     );
-}
-
-#[tokio::test]
-async fn a_fork_from_a_reply_copies_the_history_up_to_it() {
-    let data = tempfile::tempdir().unwrap();
-    let folder = tempfile::tempdir().unwrap();
-    let daemon = Daemon::start(data.path()).await;
-    let mut client = Client::connect(daemon.addr).await;
-    let project = add_project(&mut client, folder.path()).await;
-    let thread = create_thread(&mut client, &project).await;
-    converse(&mut client, &daemon, &thread.id, "say first answer").await;
-    converse(&mut client, &daemon, &thread.id, "say second answer").await;
-
-    client
-        .request(Request::SubscribeThread {
-            thread: thread.id.clone(),
-            after: None,
-            log: None,
-        })
-        .await
-        .unwrap();
-    let StreamItem::Thread(snapshot) = client.next_item().await else {
-        panic!("expected a thread snapshot");
-    };
-    let first_reply = snapshot
-        .items
-        .iter()
-        .find(|i| matches!(&i.body, TurnItemBody::AssistantMessage { text, .. } if text == "first answer"))
-        .unwrap()
-        .id
-        .clone();
-
-    let fork = match client
-        .command(Command::ThreadFork {
-            thread: thread.id.clone(),
-            item: Some(first_reply),
-        })
-        .await
-    {
-        Ok(Reply::Thread { thread }) => thread,
-        other => panic!("expected the fork, got {other:?}"),
-    };
-    assert_eq!(fork.title, "New thread (fork)");
-    assert_eq!(fork.project, project.id);
-    let users: Vec<String> = snapshot
-        .items
-        .iter()
-        .filter(|i| matches!(i.body, TurnItemBody::UserMessage { .. }))
-        .map(|i| daemon.backend.prompts.lock().unwrap()[i.run.as_ref().unwrap()].clone())
-        .collect();
-    let at = daemon.backend.forked.lock().unwrap()[0].1.clone();
-    assert_eq!(at.keep, users[..1], "the first turn is kept");
-    assert_eq!(at.later, users[1..], "and the backend is told where it stops");
-
-    let mut reader = Client::connect(daemon.addr).await;
-    reader
-        .request(Request::SubscribeThread {
-            thread: fork.id.clone(),
-            after: None,
-            log: None,
-        })
-        .await
-        .unwrap();
-    let StreamItem::Thread(forked) = reader.next_item().await else {
-        panic!("expected the fork's snapshot");
-    };
-    let bodies: Vec<TurnItemBody> = forked.items.into_iter().map(|i| i.body).collect();
-    assert_eq!(
-        bodies,
-        [
-            TurnItemBody::UserMessage {
-                text: "say first answer".into(),
-                attachments: Vec::new(),
-            },
-            TurnItemBody::AssistantMessage {
-                text: "first answer".into(),
-                streaming: false
-            },
-        ]
-    );
-
-    converse(
-        &mut client,
-        &daemon,
-        &fork.id,
-        "say the fork answers on its own session",
-    )
-    .await;
-    assert_eq!(search(&mut client, "own session").await[0].thread, fork.id);
 }
 
 #[tokio::test]
@@ -471,7 +382,10 @@ async fn shell_events(daemon: &Daemon) -> Vec<ftll_protocol::Event> {
 }
 
 /// The ids the user messages of `snapshot` were sent under.
-fn user_ids(backend: &ftll_testkit::Scripted, snapshot: &ftll_protocol::ThreadSnapshot) -> Vec<String> {
+pub(crate) fn user_ids(
+    backend: &ftll_testkit::Scripted,
+    snapshot: &ftll_protocol::ThreadSnapshot,
+) -> Vec<String> {
     let prompts = backend.prompts.lock().unwrap();
     snapshot
         .items

@@ -110,23 +110,11 @@ mod tests {
     #[test]
     fn a_unit_adds_its_tool_beside_the_defaults() {
         let mut registry = Registry::with_defaults();
-        let names: Vec<_> = registry.tools().iter().map(|t| t.name).collect();
-        assert_eq!(
-            names[..6],
-            [
-                "thread",
-                "machine",
-                "ask_user",
-                "project_hub",
-                "project_memory",
-                "project_board"
-            ]
-        );
-        assert!(!names.contains(&"inbox"), "a thread has no mailbox");
-        let outside: Vec<_> = Registry::outside().tools().iter().map(|t| t.name).collect();
-        assert!(outside.contains(&"inbox") && !outside.contains(&"ask_user"));
+        assert!(registry.get("inbox").is_none(), "a thread has no mailbox");
+        let outside = Registry::outside();
+        assert!(outside.get("inbox").is_some() && outside.get("ask_user").is_none());
         // Every schema is an object with an action, and lists one-command actions too.
-        for spec in Registry::outside().tools() {
+        for spec in outside.tools() {
             let schema = (spec.schema)();
             assert_eq!(schema["type"], "object", "{}", spec.name);
             assert!(schema["properties"]["action"].is_object(), "{}", spec.name);

@@ -114,6 +114,8 @@ fn a_database_from_main_upgrades_in_place_and_loses_nothing() {
     }
 
     let store = Store::open(&path).unwrap();
+    let fresh = Store::open(&dir.path().join("fresh.sqlite")).unwrap();
+    assert_eq!(schema(store.conn()), schema(fresh.conn()));
     let expected: serde_json::Value = serde_json::from_str(EXPECTED).unwrap();
     assert_eq!(
         dump(store.conn()),
@@ -204,14 +206,6 @@ fn a_database_from_main_upgrades_in_place_and_loses_nothing() {
     // Opening again migrates nothing and changes nothing.
     let store = Store::open(&path).unwrap();
     assert_eq!(dump(store.conn()), expected);
-}
-
-#[test]
-fn an_upgraded_database_has_the_schema_of_a_new_one() {
-    let dir = tempfile::tempdir().unwrap();
-    let upgraded = Store::open(&fixture_in(dir.path())).unwrap();
-    let fresh = Store::open(&dir.path().join("fresh.sqlite")).unwrap();
-    assert_eq!(schema(upgraded.conn()), schema(fresh.conn()));
 }
 
 #[tokio::test]

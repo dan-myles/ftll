@@ -2,6 +2,8 @@
 //! the agent asked two questions with the question tool (answered "green" and "apple, plum"), then a
 //! `general` subagent asked to write `c.txt` (approved once).
 
+use std::sync::LazyLock;
+
 use ftll_backend::{BackendEvent, BackendEventKind, SessionId};
 use ftll_opencode::mapper::Mapper;
 use ftll_opencode::sse::SseDecoder;
@@ -9,7 +11,7 @@ use ftll_protocol::{Answers, ApprovalDecision, ApprovalKind, ItemStatus, TurnIte
 
 const ROOT: &str = "ses_da6caa22effeLLMXCA1MFxZsSt";
 
-fn replay() -> Vec<BackendEvent> {
+static EVENTS: LazyLock<Vec<BackendEvent>> = LazyLock::new(|| {
     let raw = include_bytes!("../fixtures/question-and-subagent-approval.sse");
     let mut decoder = SseDecoder::default();
     let mut mapper = Mapper::default();
@@ -20,13 +22,10 @@ fn replay() -> Vec<BackendEvent> {
         }
     }
     out
-}
+});
 
-fn items(
-    events: &[BackendEvent],
-    pick: impl Fn(&TurnItemBody) -> bool,
-) -> Vec<(SessionId, ItemStatus, TurnItemBody)> {
-    events
+fn items(pick: impl Fn(&TurnItemBody) -> bool) -> Vec<(SessionId, ItemStatus, TurnItemBody)> {
+    EVENTS
         .iter()
         .filter_map(|e| match &e.kind {
             BackendEventKind::Item { status, body, .. } if pick(body) => {
@@ -39,8 +38,7 @@ fn items(
 
 #[test]
 fn the_question_tool_becomes_a_question_card_then_its_answers() {
-    let events = replay();
-    let found = items(&events, |b| matches!(b, TurnItemBody::UserInputRequest { .. }));
+    let found = items(|b| matches!(b, TurnItemBody::UserInputRequest { .. }));
     let [(session, asked_status, asked), (_, answered_status, answered)] =
         found.try_into().expect("asked then answered");
     assert_eq!(session, SessionId(ROOT.into()));
@@ -86,8 +84,7 @@ fn the_question_tool_becomes_a_question_card_then_its_answers() {
 
 #[test]
 fn a_subagent_permission_shows_on_the_parent_session_with_its_diff() {
-    let events = replay();
-    let found = items(&events, |b| matches!(b, TurnItemBody::ApprovalRequest { .. }));
+    let found = items(|b| matches!(b, TurnItemBody::ApprovalRequest { .. }));
     let [(session, _, asked), (replied_on, status, replied)] = found.try_into().expect("asked then replied");
     assert_eq!(
         session,

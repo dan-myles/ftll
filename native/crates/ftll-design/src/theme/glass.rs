@@ -392,18 +392,3 @@ pub fn float_layer(th: &Theme, key: &str, glass: Option<El>, place: impl FnOnce(
         .children(scrim)
         .child(place(rune::col().key(format!("{key}-place")).children(glass)))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Rune draws `border_sides` as `[top, right, bottom, left]`; each constant names its side.
-    #[test]
-    fn each_side_is_the_side_it_names() {
-        let at = |s: Sides| s.iter().position(|&w| w > 0.0);
-        assert_eq!(
-            (at(TOP), at(RIGHT), at(BOTTOM), at(LEFT)),
-            (Some(0), Some(1), Some(2), Some(3))
-        );
-    }
-}

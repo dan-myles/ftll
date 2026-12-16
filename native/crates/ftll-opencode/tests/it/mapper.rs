@@ -1,13 +1,15 @@
 //! The mapper against a real OpenCode 2.4.6 stream: a session whose shell call asked permission,
 //! then a second prompt that was interrupted mid-reasoning.
 
+use std::sync::LazyLock;
+
 use ftll_backend::{BackendEvent, BackendEventKind};
 use ftll_opencode::coalesce::Coalescer;
 use ftll_opencode::mapper::Mapper;
 use ftll_opencode::sse::SseDecoder;
 use ftll_protocol::{ApprovalDecision, ApprovalKind, ItemStatus, RunOutcome, TurnItemBody};
 
-fn replay() -> Vec<BackendEvent> {
+static EVENTS: LazyLock<Vec<BackendEvent>> = LazyLock::new(|| {
     let raw = include_bytes!("../fixtures/permission-then-interrupt.sse");
     let mut decoder = SseDecoder::default();
     let mut mapper = Mapper::default();
@@ -40,10 +42,10 @@ fn replay() -> Vec<BackendEvent> {
     }
     out.extend(coalescer.flush());
     out
-}
+});
 
-fn last_item(events: &[BackendEvent], pick: impl Fn(&TurnItemBody) -> bool) -> (ItemStatus, TurnItemBody) {
-    events
+fn last_item(pick: impl Fn(&TurnItemBody) -> bool) -> (ItemStatus, TurnItemBody) {
+    EVENTS
         .iter()
         .rev()
         .find_map(|e| match &e.kind {
@@ -55,8 +57,7 @@ fn last_item(events: &[BackendEvent], pick: impl Fn(&TurnItemBody) -> bool) -> (
 
 #[test]
 fn a_permission_ask_becomes_an_approval_request_then_its_decision() {
-    let events = replay();
-    let asked = events.iter().find_map(|e| match &e.kind {
+    let asked = EVENTS.iter().find_map(|e| match &e.kind {
         BackendEventKind::Item {
             status: ItemStatus::Running,
             body: TurnItemBody::ApprovalRequest {
@@ -67,7 +68,7 @@ fn a_permission_ask_becomes_an_approval_request_then_its_decision() {
         _ => None,
     });
     assert_eq!(asked, Some(("shell".into(), vec!["echo probe".into()])));
-    let (_, first) = events
+    let (_, first) = EVENTS
         .iter()
         .find_map(|e| match &e.kind {
             BackendEventKind::Item {
@@ -82,7 +83,7 @@ fn a_permission_ask_becomes_an_approval_request_then_its_decision() {
         matches!(&first, TurnItemBody::ApprovalRequest { kind: ApprovalKind::Command, always, .. } if always == &["echo *"]),
         "a shell request offers to allow the command's pattern, got {first:?}"
     );
-    let (status, body) = last_item(&events, |b| matches!(b, TurnItemBody::ApprovalRequest { .. }));
+    let (status, body) = last_item(|b| matches!(b, TurnItemBody::ApprovalRequest { .. }));
     assert_eq!(status, ItemStatus::Completed);
     assert!(
         matches!(
@@ -98,8 +99,7 @@ fn a_permission_ask_becomes_an_approval_request_then_its_decision() {
 
 #[test]
 fn the_shell_call_carries_its_command_output_and_exit_code() {
-    let events = replay();
-    let (status, body) = last_item(&events, |b| matches!(b, TurnItemBody::CommandExecution { .. }));
+    let (status, body) = last_item(|b| matches!(b, TurnItemBody::CommandExecution { .. }));
     assert_eq!(status, ItemStatus::Completed);
     assert_eq!(
         body,
@@ -113,8 +113,7 @@ fn the_shell_call_carries_its_command_output_and_exit_code() {
 
 #[test]
 fn streamed_text_ends_as_the_full_message() {
-    let events = replay();
-    let (status, body) = last_item(&events, |b| matches!(b, TurnItemBody::AssistantMessage { .. }));
+    let (status, body) = last_item(|b| matches!(b, TurnItemBody::AssistantMessage { .. }));
     assert_eq!(status, ItemStatus::Completed);
     assert_eq!(
         body,
@@ -127,8 +126,7 @@ fn streamed_text_ends_as_the_full_message() {
 
 #[test]
 fn reasoning_deltas_are_coalesced() {
-    let events = replay();
-    let deltas = events
+    let deltas = EVENTS
         .iter()
         .filter(
             |e| matches!(&e.kind, BackendEventKind::TextDelta { key, .. } if key.starts_with("reasoning:")),
@@ -140,8 +138,7 @@ fn reasoning_deltas_are_coalesced() {
 
 #[test]
 fn runs_end_completed_then_interrupted_and_the_session_is_renamed() {
-    let events = replay();
-    let outcomes: Vec<_> = events
+    let outcomes: Vec<_> = EVENTS
         .iter()
         .filter_map(|e| match &e.kind {
             BackendEventKind::RunFinished { outcome } => Some(outcome.clone()),
@@ -158,12 +155,12 @@ fn runs_end_completed_then_interrupted_and_the_session_is_renamed() {
         ]
     );
     assert!(
-        events
+        EVENTS
             .iter()
             .any(|e| matches!(&e.kind, BackendEventKind::Renamed { .. }))
     );
     assert!(
-        !events.iter().any(|e| matches!(
+        !EVENTS.iter().any(|e| matches!(
             &e.kind,
             BackendEventKind::Item {
                 body: TurnItemBody::Error { .. },

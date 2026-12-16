@@ -160,7 +160,15 @@ fn every_scene_renders_with_tokens_only_and_holds_its_layout() {
                 }
                 problems.push(format!("{scene} ({look}): {p}"));
             }
-            for p in render::layout(&els, WINDOW) {
+            let sections = [
+                ("swarms-heading", "orchestrator-"),
+                ("projects-heading", "project-header-|group-"),
+            ];
+            for p in render::layout(&els, WINDOW)
+                .into_iter()
+                .chain(render::rows_aligned(&els))
+                .chain(render::section_gaps(&els, &sections))
+            {
                 problems.push(format!("{scene} ({look}) layout: {p}"));
             }
         }
@@ -375,30 +383,5 @@ fn no_text_runs_under_the_docked_panel() {
         }
     }
     assert!(docked > 10, "the panel docked in {docked} scenes");
-    assert!(problems.is_empty(), "{}", problems.join("\n"));
-}
-
-/// Every sidebar row (threads, swarms, the folds) is one height, starts its title on one x and
-/// ends its time or count on one x, in every scene.
-#[test]
-fn sidebar_rows_line_up() {
-    let mut problems = Vec::new();
-    for (scene, _) in SCENES {
-        for dark in [true, false] {
-            let rt = open(scene, dark);
-            let els = rt.elements();
-            for p in render::rows_aligned(&els) {
-                problems.push(format!("{scene}: {p}"));
-            }
-            let sections = [
-                ("swarms-heading", "orchestrator-"),
-                // A project's header, or a group's (by time, and the Working section, N1).
-                ("projects-heading", "project-header-|group-"),
-            ];
-            for p in render::section_gaps(&els, &sections) {
-                problems.push(format!("{scene}: {p}"));
-            }
-        }
-    }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

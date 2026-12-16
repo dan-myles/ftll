@@ -4,7 +4,9 @@
 use ftll_protocol::{Command, ErrorCode, Reply, TurnItemBody};
 use ftll_testkit::{Client, Daemon};
 
-use crate::sidebar::{add_project, converse, create_thread, fork, reply_saying, transcript};
+use crate::sidebar::{
+    add_project, converse, create_thread, fork, reply_saying, search, transcript, user_ids,
+};
 
 #[tokio::test]
 async fn a_fork_is_exactly_its_prefix_links_back_and_one_from_before_a_clear_is_refused() {
@@ -18,7 +20,15 @@ async fn a_fork_is_exactly_its_prefix_links_back_and_one_from_before_a_clear_is_
     converse(&mut client, &daemon, &thread.id, "say second answer").await;
 
     let snapshot = transcript(&daemon, &thread.id).await;
-    let forked = fork(&mut client, &thread.id, reply_saying(&snapshot, "first answer")).await;
+    let first_reply = reply_saying(&snapshot, "first answer");
+    let forked = fork(&mut client, &thread.id, first_reply.clone()).await;
+    assert_eq!(forked.title, "New thread (fork)");
+    assert_eq!(forked.project, project.id);
+    let users = user_ids(&daemon.backend, &snapshot);
+    let at = daemon.backend.forked.lock().unwrap()[0].1.clone();
+    assert_eq!(at.keep, users[..1], "the first turn is kept");
+    assert_eq!(at.later, users[1..], "and the backend is told where it stops");
+
     let copied: Vec<TurnItemBody> = transcript(&daemon, &forked.id)
         .await
         .items
@@ -33,9 +43,33 @@ async fn a_fork_is_exactly_its_prefix_links_back_and_one_from_before_a_clear_is_
             .collect::<Vec<_>>(),
         "exactly the prefix"
     );
+    assert_eq!(
+        copied,
+        [
+            TurnItemBody::UserMessage {
+                text: "say first answer".into(),
+                attachments: Vec::new(),
+            },
+            TurnItemBody::AssistantMessage {
+                text: "first answer".into(),
+                streaming: false
+            },
+        ]
+    );
     let origin = forked.forked_from.expect("the fork links back");
     assert!(!origin.side_chat);
     assert_eq!(origin.thread, thread.id);
+    assert_eq!(origin.title, thread.title);
+    assert_eq!(origin.item, Some(first_reply));
+    converse(
+        &mut client,
+        &daemon,
+        &forked.id,
+        "say the fork answers on its own session",
+    )
+    .await;
+    assert_eq!(search(&mut client, "own session").await[0].thread, forked.id);
+
     let Reply::Thread { thread: side } = client
         .command(Command::ThreadSideChat {
             thread: thread.id.clone(),
@@ -49,8 +83,6 @@ async fn a_fork_is_exactly_its_prefix_links_back_and_one_from_before_a_clear_is_
     let from = side.thread.forked_from.unwrap();
     assert!(from.side_chat && from.thread == thread.id);
     assert_eq!(side.items.len(), snapshot.items.len());
-    assert_eq!(origin.title, thread.title);
-    assert_eq!(origin.item, Some(reply_saying(&snapshot, "first answer")));
 
     // After `/clear`, the new session never had the earlier turns, and their ids are gone: a
     // fork from one is refused; one from after the clear is made.

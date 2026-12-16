@@ -355,7 +355,6 @@ pub fn local_zone() -> jiff::tz::TimeZone {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use super::*;
@@ -398,10 +397,9 @@ mod tests {
     /// Regression: the size was checked, then the file read whole.
     #[test]
     fn a_file_over_the_limit_is_refused_without_reading_it_all() {
-        let dir = tempfile::tempdir().unwrap();
-        let big = dir.path().join("big.bin");
-        std::fs::write(&big, vec![0u8; MAX_ATTACHMENT_BYTES + 1]).unwrap();
-        let error = read_local(&big, &Budget::new(usize::MAX)).unwrap_err();
+        let big = tempfile::NamedTempFile::new().unwrap();
+        big.as_file().set_len(MAX_ATTACHMENT_BYTES as u64 + 1).unwrap();
+        let error = read_local(big.path(), &Budget::new(usize::MAX)).unwrap_err();
         assert!(error.contains("over 20 MB"), "{error}");
     }
 
@@ -428,29 +426,21 @@ mod tests {
     fn the_worker_loads_prefs_then_saves_and_reads() {
         let dir = tempfile::tempdir().unwrap();
         let prefs = dir.path().join("nested/prefs.json");
-        let events = Arc::new(Mutex::new(Vec::new()));
-        let seen = events.clone();
-        let device = LocalDevice::start(Some(prefs.clone()), move |e| seen.lock().unwrap().push(e)).unwrap();
-        device.save_prefs("{\"a\":1}".into());
-        device.read(7, dir.path().join("nested/prefs.json"), Budget::new(usize::MAX));
-        for _ in 0..100 {
-            if events.lock().unwrap().len() == 3 {
-                break;
+        let (tx, events) = mpsc::channel();
+        let device = LocalDevice::start(Some(prefs.clone()), move |event| {
+            if !matches!(event, DeviceEvent::BundledBuild(_)) {
+                tx.send(event).unwrap();
             }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        // Self-update (U6): the bundled build comes too, after the preferences.
-        let events: Vec<DeviceEvent> = events
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|e| !matches!(e, DeviceEvent::BundledBuild(_)))
-            .cloned()
-            .collect();
-        assert_eq!(events[0], DeviceEvent::PrefsLoaded(None));
+        })
+        .unwrap();
+        device.save_prefs("{\"a\":1}".into());
+        device.read(7, prefs, Budget::new(usize::MAX));
+        let next = || events.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert_eq!(next(), DeviceEvent::PrefsLoaded(None));
+        let read = next();
         assert!(
-            matches!(&events[1], DeviceEvent::Read { request: 7, result: Ok(LocalFile::File { data, .. }), .. } if data.as_ref() == b"{\"a\":1}"),
-            "saved before the read, in order: {events:?}"
+            matches!(&read, DeviceEvent::Read { request: 7, result: Ok(LocalFile::File { data, .. }), .. } if data.as_ref() == b"{\"a\":1}"),
+            "saved before the read, in order: {read:?}"
         );
     }
 }

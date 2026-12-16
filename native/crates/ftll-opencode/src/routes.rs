@@ -754,15 +754,19 @@ mod tests {
     /// Review 5, item 5: held events stay within the total across every session.
     #[test]
     fn held_events_are_bounded_in_all() {
-        let held = HeldStore::default();
-        let mut h = Harness::with(Routes::new(held.clone()), &[]);
-        for n in 0..40 {
-            h.route(ev(
-                "session.text.ended",
-                json!({ "sessionID": format!("s{n}"), "text": "x".repeat(1024 * 1024) }),
-            ));
-        }
-        assert!(held.bytes() <= crate::held::TOTAL_BYTES);
+        let budget = 2 * text("a", 0).to_string().len();
+        let held = HeldStore::with_total(budget);
+        let mut h = Harness::with(Routes::new(held.clone()), &["root"]);
+        h.route(text("a", 0));
+        h.route(text("b", 0));
+        h.route(text("a", 1));
+        assert!(held.bytes() <= budget);
+        let missed = ev("ftll.missed", json!({ "sessionID": "a", "count": 1 }));
+        assert_eq!(
+            delivered(&h.claim("a", "root")),
+            [("root".into(), missed), ("root".into(), text("a", 1))]
+        );
+        assert_eq!(delivered(&h.claim("b", "root")), [("root".into(), text("b", 0))]);
     }
 
     #[test]

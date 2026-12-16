@@ -81,12 +81,19 @@ async fn a_blob_goes_up_and_comes_back_byte_for_byte() {
     let daemon = Daemon::start(data.path()).await;
     let app = app(&daemon);
     let bytes = b"an attachment".to_vec();
+    let expected = ftll_client::blob_id(&bytes);
+    let missing = tokio::time::timeout(WAIT, app.get_blob(expected.clone()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(missing.unwrap_err().code, ErrorCode::NotFound);
+
     let blob = tokio::time::timeout(WAIT, app.put_blob(bytes.clone()))
         .await
         .unwrap()
         .unwrap()
         .unwrap();
-    assert_eq!(blob, ftll_client::blob_id(&bytes));
+    assert_eq!(blob, expected);
     assert_eq!(
         std::fs::read(blobs(data.path()).join(blob.as_str())).unwrap(),
         bytes
@@ -116,30 +123,15 @@ async fn a_blob_goes_up_and_comes_back_byte_for_byte() {
     assert_eq!(staged(data.path()), 0);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_missing_blob_is_not_found_and_a_huge_one_is_refused_before_it_moves() {
-    let data = tempfile::tempdir().unwrap();
-    let daemon = Daemon::start(data.path()).await;
-    let app = app(&daemon);
-    let missing = ftll_client::blob_id(b"never stored");
-    let got = tokio::time::timeout(WAIT, app.get_blob(missing.clone()))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(got.unwrap_err().code, ErrorCode::NotFound);
-
-    let mut client = Client::connect(daemon.addr).await;
-    let refused = put_raw(&mut client, missing.clone(), MAX_BLOB + 1, b"").await;
-    assert_eq!(refused.unwrap_err().code, ErrorCode::BadRequest);
-}
-
 #[tokio::test]
-async fn bytes_that_do_not_match_their_id_or_size_are_not_kept() {
+async fn uploads_with_an_invalid_size_or_hash_are_not_kept() {
     let data = tempfile::tempdir().unwrap();
     let daemon = Daemon::start(data.path()).await;
     let mut client = Client::connect(daemon.addr).await;
     let claimed = ftll_client::blob_id(b"the real bytes");
 
+    let refused = put_raw(&mut client, claimed.clone(), MAX_BLOB + 1, b"").await;
+    assert_eq!(refused.unwrap_err().code, ErrorCode::BadRequest);
     let wrong = put_raw(&mut client, claimed.clone(), 14, b"other bytes!!!").await;
     assert_eq!(
         wrong.unwrap_err().code,

@@ -15,17 +15,22 @@ const STAMP: &[u8] = b"FTLL-VERSION-STAMP:";
 /// A copy of this build at `to` that says it is `version` (unstamped when `None`), signed again on
 /// macOS so it still runs.
 pub fn build(to: &Path, version: Option<&str>) {
-    let mut bytes = std::fs::read(FTLL).unwrap();
-    if let Some(version) = version {
-        let at = bytes
-            .windows(STAMP.len())
-            .position(|w| w == STAMP)
-            .expect("the binary carries its version stamp")
-            + STAMP.len();
-        bytes[at..at + version.len()].copy_from_slice(version.as_bytes());
-    }
     std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-    std::fs::write(to, bytes).unwrap();
+    if let Some(version) = version {
+        static OFFSET: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let mut bytes = std::fs::read(FTLL).unwrap();
+        let at = *OFFSET.get_or_init(|| {
+            bytes
+                .windows(STAMP.len())
+                .position(|w| w == STAMP)
+                .expect("the binary carries its version stamp")
+                + STAMP.len()
+        });
+        bytes[at..at + version.len()].copy_from_slice(version.as_bytes());
+        std::fs::write(to, bytes).unwrap();
+    } else {
+        std::fs::copy(FTLL, to).unwrap();
+    }
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o755)).unwrap();
     if cfg!(target_os = "macos") && version.is_some() {
@@ -63,7 +68,9 @@ pub fn assets(dir: &Path, version: &str) -> Vec<(String, Vec<u8>)> {
     )];
     if cfg!(target_os = "macos") {
         let app = folder.join("FTLL.app");
-        build(&app.join("Contents/MacOS/ftll"), Some(version));
+        let macos = app.join("Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        std::fs::rename(folder.join("ftll"), macos.join("ftll")).unwrap();
         let zip = folder.join("app.zip");
         let zipped = Command::new("ditto")
             .args(["-c", "-k", "--sequesterRsrc", "--keepParent"])

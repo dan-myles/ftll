@@ -5151,12 +5151,12 @@ mod tests {
     async fn events_held_for_a_read_back_obey_the_one_budget() {
         let (mut task, shared, _events) = task();
         task.owe();
-        for n in 0..10 {
+        for n in 0..3 {
             task.live(json!({"type":"session.text.ended","data":{"sessionID":"child","assistantMessageID":format!("m{n}"),"text":"x".repeat(3_500_000)}}));
         }
         let held = shared.held.bytes();
         assert!(held > 0, "counted");
-        assert!(held <= crate::held::TOTAL_BYTES, "{held} bytes held");
+        assert!(held <= crate::held::SESSION_BYTES, "{held} bytes held");
         // Some were dropped to stay within it: once the read lands, the session is read again.
         task.owed = None;
         task.advance();

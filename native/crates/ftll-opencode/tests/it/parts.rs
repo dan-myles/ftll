@@ -3,6 +3,8 @@
 //! session) and `todos-shell-image.sse` (todowrite, a shell command, write, a failed read and an
 //! image read), both on `opencode/big-pickle`.
 
+use std::sync::LazyLock;
+
 use ftll_backend::{BackendEvent, BackendEventKind, SessionId};
 use ftll_opencode::coalesce::Coalescer;
 use ftll_opencode::mapper::{Mapper, ShellWatch};
@@ -13,7 +15,7 @@ use serde_json::{Value, json};
 const PARENT: &str = "ses_da6cf5b2fffeYn3UYdRUV0k5TP";
 const CHILD: &str = "ses_da6ceff0effe0U70MSI6veQu6w";
 
-fn replay(raw: &[u8]) -> (Vec<BackendEvent>, Mapper) {
+fn replay(raw: &[u8]) -> Vec<BackendEvent> {
     let mut decoder = SseDecoder::default();
     let mut mapper = Mapper::default();
     let mut coalescer = Coalescer::default();
@@ -27,20 +29,20 @@ fn replay(raw: &[u8]) -> (Vec<BackendEvent>, Mapper) {
         }
     }
     out.extend(coalescer.flush());
-    (out, mapper)
+    out
 }
 
-fn tools() -> Vec<BackendEvent> {
-    replay(include_bytes!("../fixtures/tools-and-subagent.sse")).0
-}
+type Item = (String, ItemStatus, TurnItemBody, Option<String>);
 
-fn todos() -> Vec<BackendEvent> {
-    replay(include_bytes!("../fixtures/todos-shell-image.sse")).0
-}
+static TOOLS: LazyLock<Vec<BackendEvent>> =
+    LazyLock::new(|| replay(include_bytes!("../fixtures/tools-and-subagent.sse")));
+static TOOL_ITEMS: LazyLock<Vec<Item>> = LazyLock::new(|| finals(&TOOLS));
+static TODO_ITEMS: LazyLock<Vec<Item>> =
+    LazyLock::new(|| finals(&replay(include_bytes!("../fixtures/todos-shell-image.sse"))));
 
 /// Each item's last state, in the order items first appeared: `(key, status, body, parent)`.
-fn finals(events: &[BackendEvent]) -> Vec<(String, ItemStatus, TurnItemBody, Option<String>)> {
-    let mut out: Vec<(String, ItemStatus, TurnItemBody, Option<String>)> = Vec::new();
+fn finals(events: &[BackendEvent]) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec::new();
     for event in events {
         if let BackendEventKind::Item {
             key,
@@ -58,11 +60,8 @@ fn finals(events: &[BackendEvent]) -> Vec<(String, ItemStatus, TurnItemBody, Opt
     out
 }
 
-fn tool_named<'a>(
-    items: &'a [(String, ItemStatus, TurnItemBody, Option<String>)],
-    want: &str,
-) -> Vec<&'a (String, ItemStatus, TurnItemBody, Option<String>)> {
-    items
+fn tool_named(want: &str) -> Vec<&'static Item> {
+    TOOL_ITEMS
         .iter()
         .filter(|(_, _, body, _)| matches!(body, TurnItemBody::Tool { name, .. } if name == want))
         .collect()
@@ -70,8 +69,7 @@ fn tool_named<'a>(
 
 #[test]
 fn every_tool_call_ends_with_its_result() {
-    let items = finals(&tools());
-    let reads = tool_named(&items, "read");
+    let reads = tool_named("read");
     assert_eq!(reads.len(), 5, "four reads in the parent and one in the subagent");
     assert!(
         reads
@@ -84,12 +82,12 @@ fn every_tool_call_ends_with_its_result() {
             if input["limit"] == 5 && out.contains("1: [workspace]")),
         "got {cargo:?}"
     );
-    let (_, _, grep, _) = tool_named(&items, "grep")[0];
+    let (_, _, grep, _) = tool_named("grep")[0];
     assert!(
         matches!(grep, TurnItemBody::Tool { input, output: Some(out), metadata, .. }
         if input["pattern"] == "println" && out.starts_with("Found 1 matches") && metadata["matches"] == 1)
     );
-    let fetches = tool_named(&items, "webfetch");
+    let fetches = tool_named("webfetch");
     assert_eq!(fetches.len(), 2);
     assert!(
         matches!(&fetches[0].2, TurnItemBody::Tool { input, .. } if input["url"] == "https://example.com")
@@ -98,8 +96,7 @@ fn every_tool_call_ends_with_its_result() {
 
 #[test]
 fn code_mode_reports_its_nested_calls() {
-    let items = finals(&tools());
-    let (_, status, body, _) = tool_named(&items, "execute")[1];
+    let (_, status, body, _) = tool_named("execute")[1];
     assert_eq!(*status, ItemStatus::Completed);
     let TurnItemBody::Tool { input, metadata, .. } = body else {
         unreachable!()
@@ -112,8 +109,7 @@ fn code_mode_reports_its_nested_calls() {
 
 #[test]
 fn an_edit_carries_opencode_s_patch() {
-    let items = finals(&tools());
-    let (_, status, body, _) = items
+    let (_, status, body, _) = TOOL_ITEMS
         .iter()
         .find(|(_, _, body, _)| matches!(body, TurnItemBody::FileChange { .. }))
         .expect("an edit");
@@ -130,13 +126,11 @@ fn an_edit_carries_opencode_s_patch() {
 
 #[test]
 fn a_subagent_is_a_card_holding_its_child_session_s_work() {
-    let events = tools();
     assert!(
-        events.iter().all(|e| e.session.0 == PARENT),
+        TOOLS.iter().all(|e| e.session.0 == PARENT),
         "the child's work is reported under the parent"
     );
-    let items = finals(&events);
-    let (card, status, body, parent) = items
+    let (card, status, body, parent) = TOOL_ITEMS
         .iter()
         .find(|(_, _, body, _)| matches!(body, TurnItemBody::Subagent { .. }))
         .expect("a subagent card");
@@ -163,7 +157,10 @@ fn a_subagent_is_a_card_holding_its_child_session_s_work() {
         "got {result:?}"
     );
 
-    let children: Vec<_> = items.iter().filter(|(.., p)| p.as_ref() == Some(card)).collect();
+    let children: Vec<_> = TOOL_ITEMS
+        .iter()
+        .filter(|(.., p)| p.as_ref() == Some(card))
+        .collect();
     assert!(
         children
             .iter()
@@ -181,7 +178,7 @@ fn a_subagent_is_a_card_holding_its_child_session_s_work() {
             .iter()
             .all(|(key, ..)| key.starts_with(&format!("{CHILD}/")))
     );
-    let finished = events
+    let finished = TOOLS
         .iter()
         .filter(|e| matches!(e.kind, BackendEventKind::RunFinished { .. }))
         .count();
@@ -190,7 +187,7 @@ fn a_subagent_is_a_card_holding_its_child_session_s_work() {
         "one per prompt; the child's run ending finishes none"
     );
     assert!(
-        !events
+        !TOOLS
             .iter()
             .any(|e| matches!(&e.kind, BackendEventKind::Renamed { title } if title.contains("README")))
     );
@@ -198,8 +195,7 @@ fn a_subagent_is_a_card_holding_its_child_session_s_work() {
 
 #[test]
 fn each_run_reports_its_summed_usage() {
-    let items = finals(&tools());
-    let usage: Vec<_> = items
+    let usage: Vec<_> = TOOL_ITEMS
         .iter()
         .filter_map(|(key, _, body, _)| match body {
             TurnItemBody::Usage { usage } => Some((key, usage)),
@@ -213,8 +209,7 @@ fn each_run_reports_its_summed_usage() {
 
 #[test]
 fn todo_updates_replace_one_plan() {
-    let items = finals(&todos());
-    let plans: Vec<_> = items
+    let plans: Vec<_> = TODO_ITEMS
         .iter()
         .filter_map(|(_, status, body, _)| match body {
             TurnItemBody::TodoList { todos } => Some((status, todos)),
@@ -233,8 +228,7 @@ fn todo_updates_replace_one_plan() {
 
 #[test]
 fn a_shell_call_carries_output_and_exit_code() {
-    let items = finals(&todos());
-    let (_, status, body, _) = items
+    let (_, status, body, _) = TODO_ITEMS
         .iter()
         .find(|(_, _, body, _)| matches!(body, TurnItemBody::CommandExecution { .. }))
         .expect("a shell call");
@@ -247,8 +241,7 @@ fn a_shell_call_carries_output_and_exit_code() {
 
 #[test]
 fn a_new_file_shows_as_an_all_added_patch() {
-    let items = finals(&todos());
-    let (_, _, body, _) = items
+    let (_, _, body, _) = TODO_ITEMS
         .iter()
         .find(|(_, _, body, _)| matches!(body, TurnItemBody::FileChange { .. }))
         .expect("a write");
@@ -263,8 +256,7 @@ fn a_new_file_shows_as_an_all_added_patch() {
 
 #[test]
 fn a_failed_read_says_why() {
-    let items = finals(&todos());
-    let failed: Vec<_> = items
+    let failed: Vec<_> = TODO_ITEMS
         .iter()
         .filter(|(_, status, ..)| *status == ItemStatus::Failed)
         .collect();
@@ -277,8 +269,7 @@ fn a_failed_read_says_why() {
 
 #[test]
 fn an_image_read_carries_the_image() {
-    let items = finals(&todos());
-    let image = items
+    let image = TODO_ITEMS
         .iter()
         .find_map(|(_, _, body, _)| match body {
             TurnItemBody::Tool { images, .. } if !images.is_empty() => Some(&images[0]),

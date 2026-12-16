@@ -18,7 +18,8 @@ struct Setup {
     daemon: Daemon,
     client: Client,
     thread: ThreadId,
-    _dirs: (tempfile::TempDir, tempfile::TempDir),
+    _data: tempfile::TempDir,
+    folder: tempfile::TempDir,
 }
 
 async fn setup() -> Setup {
@@ -57,7 +58,8 @@ async fn setup_with(config: Config) -> Setup {
         daemon,
         client,
         thread: thread.id,
-        _dirs: (data, folder),
+        _data: data,
+        folder,
     }
 }
 
@@ -186,7 +188,7 @@ async fn accept(client: &Client, reply: Reply) -> Attached {
 const SIZE: Size = Size::new(80, 24);
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_shell_runs_in_the_threads_folder_and_echoes() {
+async fn a_shell_in_the_threads_folder_returns_coloured_output_and_an_exit_status() {
     let mut s = setup().await;
     let term = id("term-1");
     let mut t = attach(&mut s.client, &s.thread, &term, SIZE, true, None)
@@ -200,21 +202,45 @@ async fn a_shell_runs_in_the_threads_folder_and_echoes() {
     );
     t.write("echo hello-$((40+2)); pwd\n").await;
     t.until_text("hello-42").await;
-    let cwd = std::fs::canonicalize(&t.info.cwd).unwrap();
+    let cwd = s.folder.path().canonicalize().unwrap();
+    assert_eq!(std::fs::canonicalize(&t.info.cwd).unwrap(), cwd);
     t.until_text(cwd.to_str().unwrap()).await;
     assert!(matches!(t.frames.first(), Some(Frame::Reset { from: 0, .. })));
-}
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn colours_arrive_as_the_program_wrote_them() {
-    let mut s = setup().await;
-    let mut t = attach(&mut s.client, &s.thread, &id("colours"), SIZE, true, None)
-        .await
-        .unwrap();
     t.write("printf '\\033[31mred\\033[0m \\033[38;2;1;2;3mtrue\\033[0m\\n'\n")
         .await;
     t.until_text("\x1b[31mred\x1b[0m \x1b[38;2;1;2;3mtrue\x1b[0m")
         .await;
+
+    t.write("exit 3\n").await;
+    t.until("the exit", |t| {
+        t.frames.contains(&Frame::Exited { code: Some(3) })
+    })
+    .await;
+    assert_eq!(t.lane.recv().await.unwrap(), None, "the satellite ends its side");
+    let Ok(Reply::Terminals { terminals }) = s
+        .client
+        .request(Request::TerminalList {
+            thread: s.thread.clone(),
+        })
+        .await
+    else {
+        panic!("a list")
+    };
+    assert_eq!(terminals.len(), 1);
+    assert_eq!(terminals[0].status, Status::Exited { code: Some(3) });
+    // Closing it forgets it; closing again is fine.
+    for _ in 0..2 {
+        let closed = s
+            .client
+            .request(Request::TerminalClose {
+                thread: s.thread.clone(),
+                terminal: term.clone(),
+            })
+            .await;
+        assert_eq!(closed, Ok(Reply::Accepted));
+    }
+    assert_eq!(s.daemon.orchestrator.terminals.count(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -341,44 +367,6 @@ async fn the_history_keeps_the_newest_lines() {
         !text.contains("\n2000\r\n"),
         "line 2000 is older than the last 500"
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_exit_is_reported_and_the_terminal_stays_listed() {
-    let mut s = setup().await;
-    let term = id("exits");
-    let mut t = attach(&mut s.client, &s.thread, &term, SIZE, true, None)
-        .await
-        .unwrap();
-    t.write("exit 3\n").await;
-    t.until("the exit", |t| {
-        t.frames.contains(&Frame::Exited { code: Some(3) })
-    })
-    .await;
-    assert_eq!(t.lane.recv().await.unwrap(), None, "the satellite ends its side");
-    let Ok(Reply::Terminals { terminals }) = s
-        .client
-        .request(Request::TerminalList {
-            thread: s.thread.clone(),
-        })
-        .await
-    else {
-        panic!("a list")
-    };
-    assert_eq!(terminals.len(), 1);
-    assert_eq!(terminals[0].status, Status::Exited { code: Some(3) });
-    // Closing it forgets it; closing again is fine.
-    for _ in 0..2 {
-        let closed = s
-            .client
-            .request(Request::TerminalClose {
-                thread: s.thread.clone(),
-                terminal: term.clone(),
-            })
-            .await;
-        assert_eq!(closed, Ok(Reply::Accepted));
-    }
-    assert_eq!(s.daemon.orchestrator.terminals.count(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
