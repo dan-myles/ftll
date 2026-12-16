@@ -15,6 +15,7 @@ use rune::TextEdit;
 use crate::app::State;
 use crate::keys::actions::{Action, Group};
 use crate::theme::glass;
+use ftll_design::theme::text::sentence;
 
 /// The glass key of this module's dialogs.
 pub const GLASS: &str = "create-glass";
@@ -355,16 +356,6 @@ impl State {
             }
             _ => {}
         }
-    }
-}
-
-/// An error as the dialog says it: a sentence with a full stop.
-fn sentence(message: &str) -> String {
-    let message = message.trim();
-    if message.ends_with(['.', '!', '?']) {
-        message.to_owned()
-    } else {
-        format!("{message}.")
     }
 }
 

@@ -29,6 +29,7 @@ use ftll_protocol::{Command, Project, Reply, RequestId, RpcError};
 use rune::{KeyEvent, Tx};
 
 use crate::app::State;
+use ftll_design::theme::text::sentence;
 
 pub use view::{primary_action, view};
 
@@ -1280,20 +1281,6 @@ pub fn count(n: usize, noun: &str) -> String {
     } else {
         format!("{n} {noun}s")
     }
-}
-
-/// An error message as a sentence: a capital and a full stop.
-fn sentence(message: &str) -> String {
-    let message = message.trim();
-    let mut chars = message.chars();
-    let mut out = match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
-        None => return "Something went wrong.".into(),
-    };
-    if !out.ends_with(['.', '!', '?']) {
-        out.push('.');
-    }
-    out
 }
 
 #[cfg(test)]

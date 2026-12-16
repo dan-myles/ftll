@@ -29,6 +29,7 @@ use rune::TextEdit;
 
 use crate::app::State;
 use crate::keys::actions::{Action as KeyAction, Group};
+use ftll_design::theme::text::sentence;
 
 /// What a trigger is, as the editor picks it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -352,20 +353,6 @@ impl Editor {
         };
         draft.check().map(|()| draft).map_err(|e| sentence(&e))
     }
-}
-
-/// `text` as a sentence: a capital first, a full stop last.
-fn sentence(text: &str) -> String {
-    let mut chars = text.trim().chars();
-    let mut out: String = chars
-        .next()
-        .map(|c| c.to_uppercase().collect())
-        .unwrap_or_default();
-    out.push_str(chars.as_str());
-    if !out.ends_with('.') {
-        out.push('.');
-    }
-    out
 }
 
 /// A request the screen waits on, and what it was for.
