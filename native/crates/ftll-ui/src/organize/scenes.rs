@@ -91,4 +91,7 @@ pub fn group_dialog(s: &mut State) {
     }
     s.sidebar.list = Default::default();
     s.ask_group("t-stream".into());
+    if let Some(group) = &mut s.organize.group {
+        group.field = TextEdit::new("Diff review");
+    }
 }

@@ -99,6 +99,23 @@ pub fn describe(language: Language, at: i64, now: i64, zone: &TimeZone) -> Strin
     at.strftime(format).to_string()
 }
 
+/// Spell out the day in the confirmation. Compact labels stay in the sidebar.
+pub(super) fn preview(language: Language, at: i64, now: i64, zone: &TimeZone) -> String {
+    if language == Language::Spanish {
+        return describe(language, at, now, zone);
+    }
+    let (Some(at), Some(now)) = (zoned(at, zone), zoned(now, zone)) else {
+        return String::new();
+    };
+    let date = if at.year() == now.year() {
+        "%A, %B %-d"
+    } else {
+        "%A, %B %-d, %Y"
+    };
+    let time = if at.minute() == 0 { "%-I %p" } else { "%-I:%M %p" };
+    format!("{} at {}", at.strftime(date), at.strftime(time))
+}
+
 fn zoned(ms: i64, zone: &TimeZone) -> Option<Zoned> {
     Some(Timestamp::from_millisecond(ms).ok()?.to_zoned(zone.clone()))
 }
@@ -136,7 +153,7 @@ fn duration(text: &str) -> Option<i64> {
 
 /// A day, a time, or both, in `zone`.
 fn civil(text: &str, now: i64, zone: &TimeZone) -> Result<i64, &'static str> {
-    const UNREAD: &str = "Try 2h, 9am, tomorrow 9am, friday 17:00 or 2026-12-24.";
+    const UNREAD: &str = "I couldn’t read that time.";
     let today = zoned(now, zone).ok_or(UNREAD)?;
     let words: Vec<&str> = text
         .split_whitespace()
@@ -349,12 +366,9 @@ mod tests {
             ("", "Type when it should wake."),
             ("2026-12-01", "That time has passed."),
             ("2028-01-01", "Pick a time within a year."),
-            (
-                "whenever",
-                "Try 2h, 9am, tomorrow 9am, friday 17:00 or 2026-12-24.",
-            ),
-            ("25:00", "Try 2h, 9am, tomorrow 9am, friday 17:00 or 2026-12-24."),
-            ("13pm", "Try 2h, 9am, tomorrow 9am, friday 17:00 or 2026-12-24."),
+            ("whenever", "I couldn’t read that time."),
+            ("25:00", "I couldn’t read that time."),
+            ("13pm", "I couldn’t read that time."),
         ] {
             assert_eq!(reads(text), format!("error: {why}"), "{text}");
         }
