@@ -714,6 +714,98 @@ fn project_workspace_rests_while_the_chat_is_hidden() {
     assert!(runs[1] < Duration::from_millis(8), "split drag p99 {runs:?}");
 }
 
+/// The Files panel sits beside a streaming transcript. The transcript drives
+/// the clock until the agent finishes, then the same file must stay open at rest.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::files_ -- --nocapture --test-threads=1"
+)]
+fn files_and_previews_rest_when_the_thread_finishes() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("state-files-empty", "files-up"),
+        ("files-tree", "tree-crates"),
+        ("files-search", "files-results"),
+        ("files-code", "chunk-0"),
+        ("files-edit", "files-editor"),
+        ("files-markdown", "files-markdown"),
+        ("files-image", "files-image"),
+    ] {
+        page_budget(name, key, Activity::Thread);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::files_ -- --nocapture --test-threads=1"
+)]
+fn files_folder_states_wait_for_a_reply_or_a_click() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("state-files-loading", "files-loading"),
+        ("state-files-error", "files-missing"),
+        ("state-files-unavailable", "files-retry"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::files_ -- --nocapture --test-threads=1"
+)]
+fn files_open_in_rests_over_the_preview() {
+    let _alone = budget_alone();
+    page_budget("files-open-in", "open-in-files", Activity::Thread);
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::files_ -- --nocapture --test-threads=1"
+)]
+fn files_goto_rests_between_queries() {
+    let _alone = budget_alone();
+    page_budget("files-goto", "goto", Activity::Thread);
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::named_swarm -- --nocapture --test-threads=1"
+)]
+fn named_swarm_only_ticks_while_the_running_chat_is_visible() {
+    let _alone = budget_alone();
+    page_budget("named-directory", "named-directory", Activity::Still);
+    page_budget("named-create", "named-create-repos", Activity::Still);
+    page_budget("named-swarm", "hub-chat", Activity::Thread);
+    page_budget("named-swarm-drive", "drive-reader", Activity::Still);
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::approvals_ -- --nocapture --test-threads=1"
+)]
+fn approvals_and_questions_rest_while_waiting_for_an_answer() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("approval-command", "approve-per_push"),
+        ("approval-offline", "approve-per_push"),
+        ("approval-edit", "diff-more-per_wal"),
+        ("approval-edit-expanded", "diff-per_wal-1-0-15"),
+        ("question", "question-frm_sync-1"),
+        ("question-single", "submit-ask_1"),
+        ("question-files", "answer-file-frm_sync-902"),
+        ("requests-resolved", "outcome-per_push"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+}
+
 /// Measure the whole window. A mixed list changes how many titles and machine
 /// labels have to enter on each scroll. A finished conversation stays in view.
 fn sidebar(threads: usize) -> Runtime<State> {
