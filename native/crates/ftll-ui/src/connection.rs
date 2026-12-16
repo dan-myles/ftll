@@ -757,7 +757,7 @@ pub fn scene_connecting(s: &mut State) {
 pub fn scene_card(s: &mut State) {
     scene_base(s, Some("stapler"));
     // The commander on a newer build than this app.
-    s.store.link.as_mut().expect("linked").software = Some("ftll 0.2.0 (build 9c3e1a7b2d04)".into());
+    s.store.link.as_mut().expect("linked").software = Some("ftll 0.2.1 (build 9c3e1a7b2d04)".into());
     s.sidebar.clock = Some(1_000_000 + 47 * 60_000);
     s.offline.card = true;
 }
