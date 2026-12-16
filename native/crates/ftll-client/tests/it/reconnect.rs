@@ -208,6 +208,7 @@ async fn a_daemon_that_never_answers_the_handshake_times_out_and_a_dropped_clien
         .expect("retry interrupts a ten-minute handshake")
         .unwrap();
     assert!(stuck.pause_connecting());
+    assert_eq!(stuck.retry_in(), None);
     tokio::time::timeout(Duration::from_secs(60), second.read_to_end(&mut Vec::new()))
         .await
         .expect("Cancel closes a stalled handshake")
