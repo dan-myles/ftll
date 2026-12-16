@@ -12,7 +12,7 @@ use crate::app::State;
 use crate::sidebar::Glance;
 use crate::sidebar::threads::ago;
 use crate::theme::parts::{Keys, Tone};
-use crate::theme::{self, Status, Theme, glass, motion, parts, size, space, text};
+use crate::theme::{self, Status, Theme, glass, icon, motion, parts, size, space, text};
 
 /// Threads listed in each section before the rest are left to the sidebar.
 const LISTED: usize = 5;
