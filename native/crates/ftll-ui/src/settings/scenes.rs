@@ -187,6 +187,7 @@ fn on(s: &mut State, page: Page) {
 /// Settings › Swarms: one project's swarm working, the others not started.
 pub fn swarms(s: &mut State) {
     on(s, Page::Swarms);
+    s.store.automations.automations = crate::hub::automation::scenes::all();
     let mut hub = crate::hub::scenes::hub();
     hub.project = s.store.shell.projects[0].id.clone();
     crate::hub::scenes::with_hubs(s, vec![hub]);
@@ -476,6 +477,8 @@ fn on_machines(s: &mut State, network: ftll_protocol::machine::Network) {
     let commander = std::sync::Arc::new(Commander::default());
     s.outbox = Some(commander.clone());
     on(s, Page::Machines);
+    s.store.flows = Some(crate::fleet::map::scenes::flows());
+    s.store.fleet.as_mut().unwrap().rent = Some(crate::boat::scenes::rent());
     let sent = commander
         .0
         .lock()
@@ -491,6 +494,14 @@ fn on_machines(s: &mut State, network: ftll_protocol::machine::Network) {
             reply: ftll_protocol::Reply::Network { network },
         });
     }
+}
+
+pub fn machine_limits(s: &mut State) {
+    machines(s);
+    s.settings_context(Level::Machine {
+        machine: "studio".into(),
+    });
+    s.settings.preference = Some("machine");
 }
 
 pub fn machines(s: &mut State) {
@@ -1273,8 +1284,14 @@ pub fn prices(s: &mut State) {
     s.edit_price("anthropic/claude-sonnet-4-5");
 }
 
+pub fn hours(s: &mut State) {
+    crate::queue::scenes::settings(s);
+    s.settings.preference = Some("attention.quiet_from");
+}
+
 pub fn slack(s: &mut State) {
     on(s, Page::Notifications);
+    s.settings.preference = Some("slack");
 }
 
 pub fn slack_picker(s: &mut State) {

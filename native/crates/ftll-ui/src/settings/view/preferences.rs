@@ -7,7 +7,7 @@ use ftll_protocol::settings::{self, Control, Def, Level, Page, Scope};
 use rune::{El, col, row};
 use serde_json::Value;
 
-pub(super) fn preference(th: &Theme, title: &str, detail: &str, action: El) -> El {
+pub(crate) fn preference(th: &Theme, title: &str, detail: &str, action: El) -> El {
     preference_row(th, title, detail, action, None)
 }
 
@@ -31,11 +31,11 @@ pub(super) fn preference_row(th: &Theme, title: &str, detail: &str, action: El, 
                         .color(th.ink)
                         .wrap_anywhere(),
                 )
-                .child(
+                .children((!detail.is_empty()).then(|| {
                     text::para(th, detail, brand::geist(13., 400., 20.))
                         .color(th.ink2)
-                        .wrap_anywhere(),
-                ),
+                        .wrap_anywhere()
+                })),
         )
         .child(action)
 }

@@ -764,7 +764,7 @@ pub(crate) fn machine_icon(s: &State, m: &FleetMachine) -> MachineIcon {
     }
 }
 
-pub(super) fn route_reading(
+pub(crate) fn route_reading(
     s: &State,
     th: &Theme,
     machine: &ftll_protocol::machine::Machine,

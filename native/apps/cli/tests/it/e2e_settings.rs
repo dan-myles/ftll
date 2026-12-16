@@ -483,3 +483,60 @@ async fn window_shortcuts_and_display_choices_stay_on_this_device() {
         "Filtered to Pin, recorded ⌘K, saw the conflict with Command palette and reset it. Saved reduced motion, subtle texture, hidden activity and spelling off. The connection lamp stayed visible."
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop and OpenCode, run scripts/e2e/settings-ui.sh fleet"]
+async fn workspace_machine_limits_swarm_actions_and_notification_hours() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut client) = start(data.path()).await;
+    let project = add_project(&mut client, folder.path()).await;
+    let machine = &project.checkouts[0].machine;
+    let script = json!([
+        {"t":0.1,"type":"move","key":format!("project-header-{}",project.id),"wait_s":60},
+        {"t":0.2,"key":"rail-settings","wait_s":60},
+        {"t":0.5,"key":"settings-all","wait_s":60},
+        {"t":0.8,"key":"settings-go-machines","wait_s":60},
+        {"t":1.1,"key":format!("context-machine-{machine}"),"wait_s":60},
+        {"t":1.4,"key":"more-fleet.build_slots","wait_s":60},
+        {"t":1.7,"type":"move","key":"reset-fleet.build_slots","wait_s":60},
+        {"t":2.0,"key":"settings-all","wait_s":60},
+        {"t":2.3,"key":"settings-go-swarms","wait_s":60},
+        {"t":2.6,"type":"move","key":format!("settings-swarm-start-{}",project.id),"wait_s":60},
+        {"t":2.9,"type":"mark","name":"before"},
+        {"t":3.1,"key":"settings-all","wait_s":60},
+        {"t":3.4,"key":"settings-go-notifications","wait_s":60},
+        {"t":3.7,"key":"toggle-attention.quiet_hours","wait_s":60},
+        {"t":4.0,"type":"move","key":"reset-attention.quiet_hours","wait_s":60},
+        {"t":4.3,"key":"choose-attention.timezone","wait_s":60},
+        {"t":4.6,"focus_key":"field-attention.timezone","wait_s":60},
+        {"t":4.8,"type":"paste","text":"Europe/London"},
+        {"t":5.1,"key":"save-attention.timezone","wait_s":60},
+        {"t":5.4,"type":"move","key":"reset-attention.timezone","wait_s":60},
+        {"t":5.7,"key":"settings-slack-manage","wait_s":60},
+        {"t":6.0,"type":"move","key":"choose-slack.team","wait_s":60},
+        {"t":6.3,"type":"mark","name":"after"}
+    ]);
+    let (swarms, slack) = run_desktop_at_size(data.path(), up.1, script, "1440x1100").await;
+    assert!(swarms.iter().any(|e| e["text"] == project.name));
+    assert!(swarms.iter().any(|e| e["key"] == "settings-automations"));
+    assert!(slack.iter().any(|e| e["key"] == "choose-slack.channel"));
+    let values = construct_values(&mut client).await;
+    let home = Level::Machine {
+        machine: machine.clone(),
+    };
+    assert_eq!(values.get("fleet.build_slots", &home), Some(&json!(2)));
+    assert_eq!(values.get("fleet.build_slots", &Level::Global), None);
+    assert_eq!(
+        values.get("attention.quiet_hours", &Level::Global),
+        Some(&json!(true))
+    );
+    assert_eq!(
+        values.get("attention.timezone", &Level::Global),
+        Some(&json!("Europe/London"))
+    );
+    assert_eq!(values.get("slack.enabled", &Level::Global), None);
+    println!(
+        "Machines → Swarms → Notifications. The Construct saved two builds on home only and quiet hours in Europe/London. The project offered Start and Automations. Slack exposed workspace and channel choices and stayed off."
+    );
+}

@@ -491,3 +491,18 @@ fn the_ring_and_traffic_retarget_from_their_drawn_positions() {
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.fleet.map.clock, clock);
 }
+
+#[test]
+fn machine_settings_follow_round_trips_without_starting_map_motion() {
+    let (mut rt, watched) = runtime(crate::settings::scenes::machines, false);
+    assert_eq!(
+        text(&rt, "settings-link-studio").as_deref(),
+        Some("Relay · 38 ms")
+    );
+    assert_eq!(watched.0.lock().unwrap().as_slice(), [true]);
+    assert!(!rt.state.fleet.map.traffic);
+    press(&mut rt, "settings-nav-updates");
+    rt.frame(1. / 60.);
+    assert_eq!(watched.0.lock().unwrap().as_slice(), [true, false]);
+    assert!(rt.state.store.flows.is_none());
+}

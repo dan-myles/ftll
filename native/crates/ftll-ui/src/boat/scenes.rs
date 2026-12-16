@@ -194,6 +194,7 @@ pub fn cancel_setup(s: &mut State) {
 pub fn settings(s: &mut State) {
     screen(s);
     s.open_settings_page(ftll_protocol::settings::Page::Machines);
+    s.settings.preference = Some("boat");
 }
 
 /// Settings › Machines, Boat not connected yet.
@@ -207,6 +208,7 @@ pub fn settings_unconnected(s: &mut State) {
         },
     );
     s.open_settings_page(ftll_protocol::settings::Page::Machines);
+    s.settings.preference = Some("boat");
 }
 
 // Motion (A1): what changes on Settings › Machines' Boat card, each a step that undoes itself

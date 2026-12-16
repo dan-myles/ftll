@@ -1,7 +1,11 @@
 //! Settings pages and sheets. Group navigation stays put as the page scrolls.
 
+mod machines;
+mod notifications;
 mod preferences;
 mod projects;
+
+pub(crate) use preferences::preference;
 
 use crate::i18n::Translate;
 use ftll_design::theme::brand;
@@ -132,6 +136,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         || !matches!(
             s.settings.page,
             Page::Accounts
+                | Page::Machines
                 | Page::Backups
                 | Page::Secrets
                 | Page::ThisMac
@@ -171,6 +176,16 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
                     th,
                     "Display preferences on this device.",
                     "Preferencias de visualización en este dispositivo."
+                ),
+                Page::Swarms => localized!(
+                    th,
+                    "Manage each project’s swarm and cross-project messages.",
+                    "Gestiona el enjambre de cada proyecto y los mensajes entre proyectos."
+                ),
+                Page::Notifications => localized!(
+                    th,
+                    "The Inbox keeps every decision.",
+                    "La bandeja conserva todas las decisiones."
                 ),
                 Page::General => localized!(
                     th,
@@ -248,7 +263,12 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
     if commander
         && !matches!(
             page,
-            Page::Chat | Page::Threads | Page::SourceControl | Page::Worktrees | Page::Accounts
+            Page::Chat
+                | Page::Threads
+                | Page::SourceControl
+                | Page::Worktrees
+                | Page::Accounts
+                | Page::Machines
         )
     {
         out.push(context_picker(s, th));
@@ -267,38 +287,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         Page::Worktrees => out.extend(projects::worktrees(s, th)),
         Page::Providers => out.extend(providers_page(s, th)),
         Page::Tools => out.extend(tools_page(s, th)),
-        // The page's title already names Machines: its first rows sit under a rule, no heading.
-        Page::Machines => {
-            out.extend(fleet_rows(s, th, true));
-            out.push(rows(
-                th,
-                vec![
-                    // Dogfood follow-ups (F3): who can reach the commander, changed here.
-                    col()
-                        .key("settings-reach")
-                        .w_full()
-                        // On the same inset as the rows below it.
-                        .px(space::X1)
-                        .py(space::X3)
-                        .gap(space::X3)
-                        .child(text::line(th, th.tr("Who can reach this construct"), text::UI_STRONG).color(th.ink))
-                        .child(crate::machines::reach::control(s, th)),
-                    action_row(
-                        th,
-                        th.tr("Open Machines"),
-                        th.tr("Pair machines, see their load and backend, approve devices and connect to another construct."),
-                        theme::button(th, "settings-open-machines", th.tr("Open"), Tone::Secondary).on_press(
-                            |s: &mut State| {
-                                s.close_settings();
-                                s.open_machines();
-                            },
-                        ),
-                    ),
-                ],
-            ));
-            out.extend(crate::boat::view::settings_card(s, th));
-            out.extend(schema_cards(s, th, page));
-        }
+        Page::Machines => out.extend(machines::page(s, th)),
         // Hub finish (H11): each project's swarm, started, stopped and opened here.
         Page::Swarms => out.extend(crate::hub::settings::page(s, th)),
         // Export, import, backup (P3): the last backup, the schedule, the list.
@@ -316,16 +305,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         Page::Secrets => out.extend(super::secrets::page(s, th)),
         // Palette, keys and notifications: their page, as the keys module draws it.
         Page::Keybindings => out.push(crate::keys::settings::page(s, th)),
-        // Outbox and the decision queue: keep Pause above the policy and integrations.
-        Page::Notifications => {
-            let (about, control) = crate::queue::view::dnd_row(s, th);
-            out.push(card(
-                th,
-                th.tr("Do not disturb"),
-                vec![action_row(th, th.tr("Pause notifications"), &about, control)],
-            ));
-            out.extend(schema_cards(s, th, page));
-        }
+        Page::Notifications => out.extend(notifications::page(s, th)),
         Page::Appearance => out.extend(preferences::appearance(s, th)),
     }
     out
@@ -449,22 +429,30 @@ pub(super) fn fleet_rows(s: &State, th: &Theme, interactive: bool) -> Option<El>
                 let role = if icon == brand::MachineIcon::Vm {
                     th.tr("Boat VM")
                 } else if m.host.as_ref().is_some_and(|h| h.roles.build) {
-                    th.tr("Build machine")
+                    th.tr("Build host")
                 } else {
                     th.tr("Satellite")
                 };
                 (icon.node(72.), role)
             };
-            let route = if machine.status == MachineStatus::Online {
-                machine.route.map_or(th.tr("Linked"), |r| th.tr(route_words(r)))
+            let online = machine.status == MachineStatus::Online;
+            let route = if !online {
+                th.tr("Offline").to_owned()
+            } else if interactive {
+                crate::machines::view::route_reading(s, th, machine, home).0
             } else {
-                th.tr("Offline")
+                machine
+                    .route
+                    .map_or(th.tr("Linked"), |r| th.tr(route_words(r)))
+                    .to_owned()
             };
             let line = row()
                 .key(format!("settings-machine-{id}"))
-                .w_full()
+                .grow(1.)
+                .shrink()
+                .min_w(0.)
                 .center_y()
-                .gap(space::X3)
+                .gap(if interactive { 22. } else { space::X3 })
                 .child(
                     el().size(72., 72.)
                         .center()
@@ -475,25 +463,51 @@ pub(super) fn fleet_rows(s: &State, th: &Theme, interactive: bool) -> Option<El>
                         .grow(1.)
                         .shrink()
                         .w(0.)
-                        .child(text::clipped(th, name, text::UI_STRONG).color(th.ink))
-                        .child(text::caption(th, role).color(th.ink3)),
-                )
-                .child(text::caption(th, route).color(th.ink2));
+                        .gap(3.)
+                        .child(
+                            text::clipped(th, name, brand::geist(16., 510., 24.))
+                                .color(th.ink)
+                                .help(name.to_owned()),
+                        )
+                        .child(text::line(th, role, brand::geist(13., 400., 20.)).color(th.ink2)),
+                );
             if !interactive {
-                return line;
+                return line.w_full().child(text::caption(th, route).color(th.ink2));
             }
+            let line = line.child(
+                row()
+                    .center_y()
+                    .shrink()
+                    .min_w(0.)
+                    .gap(8.)
+                    .child(parts::lamp(
+                        th,
+                        if online {
+                            parts::Lamp::Live
+                        } else {
+                            parts::Lamp::Offline
+                        },
+                        7.,
+                    ))
+                    .child(
+                        text::clipped(th, &route, brand::geist(13., 400., 20.))
+                            .key(format!("settings-link-{id}"))
+                            .color(th.ink2)
+                            .shrink()
+                            .help(route.clone()),
+                    ),
+            );
             let node = if home {
                 Node::Commander
             } else {
                 Node::Machine(id.clone())
             };
-            theme::motion::hover(
+            let tile = theme::motion::hover(
                 line.role("button")
                     .label(format!("{name}, {role}, {route}"))
                     .hit()
                     .focusable(true)
-                    .press_on_return()
-                    .child(parts::glyph_sized(parts::Glyph::Chevron, th.ink3, size::MARK)),
+                    .press_on_return(),
                 th.hover,
             )
             .on_press(move |s: &mut State| {
@@ -501,23 +515,15 @@ pub(super) fn fleet_rows(s: &State, th: &Theme, interactive: bool) -> Option<El>
                 s.open_machines();
                 s.fleet_tab(crate::fleet::Tab::Map);
                 s.map_select(Some(node.clone()));
-            })
+            });
+            machines::manage(s, th, id, tile, fleet.admin)
         })
         .collect();
     Some(if interactive {
-        rows(th, members).key("settings-fleet")
+        col().w_full().children(members).key("settings-fleet")
     } else {
         card(th, th.tr("Machines"), members)
     })
-}
-
-/// Rows under a rule with no heading, where the page title already names them.
-fn rows(th: &Theme, rows: Vec<El>) -> El {
-    col()
-        .key("card-untitled")
-        .w_full()
-        .border_sides(glass::TOP, th.line_strong)
-        .children(rows.into_iter().map(|r| r.border_sides(glass::BOTTOM, th.line)))
 }
 
 /// A section with a rule under its title and between settings.
@@ -678,6 +684,14 @@ fn search_results(th: &Theme, found: &[&Def], language: bool) -> El {
                     .label(format!("{} {title}", th.tr("Open")))
                     .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
                         s.settings_page(page);
+                        if page == Page::Notifications {
+                            s.settings.preference =
+                                Some(if key.starts_with("slack.") { "slack" } else { key });
+                        }
+                        if page == Page::Machines {
+                            s.settings_context(Level::Global);
+                            s.settings.preference = Some("fleet-defaults");
+                        }
                         if key == "worktrees.new_threads" {
                             s.settings_context(Level::Global);
                         }
@@ -840,7 +854,7 @@ pub(super) fn source(s: &State, th: &Theme, def: &'static Def) -> El {
         Some(from) => localized!(th, "From {}", "De {}", place_name(s, from)),
     };
     let set_here = resolved.from.as_ref() == Some(&level);
-    let line = if def.key.starts_with("slack.") || (def.page == Page::Worktrees && set_here) {
+    let line = if def.page == Page::Notifications || (def.page == Page::Worktrees && set_here) {
         line
     } else {
         line.child(

@@ -112,11 +112,19 @@ pub struct Settings {
     github_budget: Option<ftll_protocol::repos::GitHubBudget>,
 }
 
-const SCOPED_FIELDS: [&str; 2] = ["models.default", "git.branch_prefix"];
+const SCOPED_FIELDS: [&str; 3] = [
+    "models.default",
+    "git.branch_prefix",
+    ftll_protocol::fleet::LABELS,
+];
 
 impl Settings {
     pub(crate) fn toggle_preference(&mut self, key: &'static str) {
         self.preference = (self.preference != Some(key)).then_some(key);
+    }
+
+    pub(crate) fn shows_machines(&self) -> bool {
+        self.page == Page::Machines && !self.searching() && self.directory.is_none()
     }
 
     fn searching(&self) -> bool {
@@ -854,10 +862,16 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.sidebar.settings || key.key != rune::Key::Escape {
         return false;
     }
-    if s.settings.directory.take().is_some()
-        || s.settings.query.take().is_some()
-        || s.settings.preference.take().is_some()
-    {
+    if s.settings.directory.take().is_some() || s.settings.query.take().is_some() {
+        return true;
+    }
+    if let Some(open) = s.settings.preference.take() {
+        if open == "machine" {
+            s.settings_context(Level::Global);
+        }
+        if open == "slack" {
+            s.settings.slack = None;
+        }
         return true;
     } else if s.settings.secrets.editing() {
         s.settings.secrets.dismiss();

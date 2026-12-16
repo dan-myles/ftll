@@ -2922,3 +2922,133 @@ fn locked_vault_counts_only_blocked_references_and_recovers_on_check() {
         "opening the store options never changes the vault"
     );
 }
+
+#[test]
+fn swarm_settings_open_every_projects_automations() {
+    let (mut rt, sent, _) = runtime(super::scenes::swarms);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("3 scheduled across the fleet."))
+    );
+    press(&mut rt, "settings-automations");
+    assert!(!rt.state.sidebar.settings);
+    assert!(rt.state.hub.automations.open && rt.state.hub.automations.project.is_none());
+    assert_eq!(sent.count_of(|command| matches!(command, Command::Hub(_))), 0);
+}
+
+#[test]
+fn managing_a_machine_keeps_its_limits_separate_and_pairing_opens_the_real_sheet() {
+    let (mut rt, sent, _) = runtime_sized(super::scenes::machines, (1440., 1450.));
+    press(&mut rt, "context-machine-studio");
+    press(&mut rt, "more-fleet.build_slots");
+    assert_eq!(
+        sent.last().1,
+        Command::Settings(settings::Command::Set {
+            key: ftll_protocol::fleet::BUILD_SLOTS.into(),
+            level: Level::Machine {
+                machine: "studio".into()
+            },
+            value: Some(json!(2)),
+            expect: Some(6)
+        })
+    );
+    press(&mut rt, "field-fleet.labels");
+    rt.paste("fast");
+    step(&mut rt);
+    press(&mut rt, "context-machine-this-mac");
+    assert!(rt.find("save-fleet.labels").is_none());
+    press(&mut rt, "context-machine-studio");
+    press(&mut rt, "save-fleet.labels");
+    assert_eq!(
+        sent.last().1,
+        Command::Settings(settings::Command::Set {
+            key: ftll_protocol::fleet::LABELS.into(),
+            level: Level::Machine {
+                machine: "studio".into()
+            },
+            value: Some(json!("fast")),
+            expect: Some(6)
+        })
+    );
+    press(&mut rt, "context-machine-studio");
+    assert!(rt.find("more-fleet.build_slots").is_none());
+    press(&mut rt, "settings-boat-manage");
+    assert!(rt.find("settings-boat").is_some());
+    press(&mut rt, "settings-boat-manage");
+    press(&mut rt, "settings-fleet-defaults");
+    press(&mut rt, "more-fleet.build_slots");
+    assert!(matches!(
+        sent.last().1,
+        Command::Settings(settings::Command::Set {
+            level: Level::Global,
+            ..
+        })
+    ));
+    press(&mut rt, "settings-pair");
+    assert!(!rt.state.sidebar.settings && rt.state.machines.open && rt.state.machines.pair.is_some());
+}
+
+#[test]
+fn notification_changes_wait_for_the_construct_and_quiet_hours_keep_the_saved_zone() {
+    let (mut rt, sent, _) = runtime_sized(crate::queue::scenes::settings, (1440., 1280.));
+    for (key, action, value) in [
+        ("attention.mode", "choice-attention.mode-Quiet", json!("quiet")),
+        (
+            "attention.digest_minutes",
+            "minutes-attention.digest_minutes-15",
+            json!(15),
+        ),
+        (
+            "attention.dedupe_minutes",
+            "less-attention.dedupe_minutes",
+            json!(9),
+        ),
+        (
+            "attention.away_minutes",
+            "minutes-attention.away_minutes-60",
+            json!(60),
+        ),
+        ("attention.quiet_to", "save-attention.quiet_to", json!("08:30")),
+    ] {
+        let mut next = rt.state.settings.commander.clone().unwrap();
+        press(&mut rt, &format!("choose-{key}"));
+        if key == "attention.quiet_to" {
+            press(&mut rt, "field-attention.quiet_to");
+            rt.key(KeyEvent {
+                key: Key::Command('a'),
+                mods: Mods {
+                    cmd: true,
+                    ..Mods::default()
+                },
+            });
+            rt.paste("08:30");
+            step(&mut rt);
+        }
+        press(&mut rt, action);
+        let (id, command) = sent.last();
+        assert_eq!(
+            command,
+            Command::Settings(settings::Command::Set {
+                key: key.into(),
+                level: Level::Global,
+                value: Some(value.clone()),
+                expect: Some(next.rev)
+            })
+        );
+        assert_ne!(super::resolved(&rt.state, key).unwrap().value, value);
+        next.put(key, Level::Global, Some(value.clone()));
+        next.rev += 1;
+        values(&mut rt, id, next);
+        assert_eq!(super::resolved(&rt.state, key).unwrap().value, value);
+    }
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("8:30 AM")));
+    assert_eq!(
+        super::resolved(&rt.state, "attention.timezone").unwrap().value,
+        "Europe/Berlin"
+    );
+    press(&mut rt, "settings-slack-manage");
+    assert!(rt.find("choose-slack.team").is_some());
+    press(&mut rt, "settings-slack-manage");
+    assert!(rt.find("toggle-attention.quiet_hours").is_some());
+}

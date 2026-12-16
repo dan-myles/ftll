@@ -2084,6 +2084,15 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 };
             }
         }),
+        ("settings-notifications", "hours", |s, _| {
+            s.settings.toggle_preference("attention.quiet_from")
+        }),
+        ("settings-machines", "limits", |s, _| {
+            s.settings_context(ftll_protocol::settings::Level::Machine {
+                machine: "studio".into(),
+            });
+            s.settings.preference = Some("machine");
+        }),
         ("settings-source-control", "project-prefix", project_override),
         ("settings-worktrees", "project-layout", project_override),
         ("settings-diffs", "split", |s, _| s.set_split(!s.git.split())),

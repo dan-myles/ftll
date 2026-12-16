@@ -714,6 +714,10 @@ pub const SCENES: &[Scene] = &[
         crate::settings::scenes::repositories_edit,
     ),
     ("settings-machines", crate::settings::scenes::machines),
+    (
+        "settings-machines-limits",
+        crate::settings::scenes::machine_limits,
+    ),
     // Export, import, backup (P3)
     ("settings-backups", crate::settings::scenes::backups),
     (
@@ -811,6 +815,7 @@ pub const SCENES: &[Scene] = &[
     ("inbox-brief", crate::queue::scenes::catch_up),
     ("inbox-held", crate::queue::scenes::held),
     ("settings-notifications", crate::queue::scenes::settings),
+    ("settings-notifications-hours", crate::settings::scenes::hours),
     // Approvals
     ("approval-command", crate::approvals::scenes::approval_command),
     ("approval-offline", crate::approvals::scenes::approval_offline),

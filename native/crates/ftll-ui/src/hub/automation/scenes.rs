@@ -35,7 +35,7 @@ fn weekdays() -> Vec<Weekday> {
     ]
 }
 
-fn all() -> Vec<Automation> {
+pub(crate) fn all() -> Vec<Automation> {
     vec![
         Automation {
             id: "a-standup".into(),

@@ -410,13 +410,14 @@ fn node_of(peer: &Peer) -> Node {
     }
 }
 
-/// Follows `fleet.flows` for the map, list and move sheet. Only the map samples bursts and runs the
+/// Follows `fleet.flows` for the map, machine lists and move sheet. Only the map samples bursts and runs the
 /// clock while dots flow, a pulse travels or the camera glides.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let shown = tx.window_visible() && shown(s);
     let watching = shown
         || (tx.window_visible()
-            && (s.machines.mover.is_some()
+            && ((s.sidebar.settings && s.settings.shows_machines())
+                || s.machines.mover.is_some()
                 || (s.machines.open
                     && !crate::machines::view::first_worker(s)
                     && crate::fleet::view::shown_tab(s) == crate::fleet::Tab::Machines)));
