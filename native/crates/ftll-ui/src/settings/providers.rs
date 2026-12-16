@@ -36,9 +36,6 @@ pub struct Providers {
     pub sign_in: Option<Flow>,
     /// Consumed once by the Settings host on the reply to Open browser.
     pub(super) open_browser: bool,
-    /// The custom model being added: `provider/model`, and a name.
-    pub custom: TextEdit,
-    pub custom_name: TextEdit,
     asked: HashMap<RequestId, Asked>,
 }
 
@@ -126,6 +123,15 @@ impl State {
             return;
         }
         let machine = machine(self);
+        if self
+            .settings
+            .providers
+            .catalog
+            .as_ref()
+            .is_some_and(|c| machine.as_ref().is_some_and(|m| m != &c.machine))
+        {
+            self.settings.providers.catalog = None;
+        }
         self.settings.providers.loading = self.ask_provider(provider::Command::List { machine }, Asked::List);
     }
 
@@ -155,7 +161,12 @@ impl State {
 
     /// Adds the model typed as `provider/model`, with its name.
     pub fn add_custom_model(&mut self) {
-        let typed = self.settings.providers.custom.text.trim().to_owned();
+        let typed = self
+            .settings
+            .fields
+            .get("custom-model")
+            .map(|e| e.text.trim())
+            .unwrap_or_default();
         let Some((provider, id)) = typed
             .split_once('/')
             .filter(|(p, m)| !p.is_empty() && !m.is_empty())
@@ -168,12 +179,20 @@ impl State {
         models.push(CustomModel {
             provider: provider.to_owned(),
             id: id.to_owned(),
-            name: self.settings.providers.custom_name.text.trim().to_owned(),
+            name: self
+                .settings
+                .fields
+                .get("custom-name")
+                .map(|e| e.text.trim().to_owned())
+                .unwrap_or_default(),
         });
         let value = serde_json::to_value(models).unwrap_or_default();
         self.set_setting("models.custom", Some(value));
-        self.settings.providers.custom = TextEdit::default();
-        self.settings.providers.custom_name = TextEdit::default();
+        if self.settings.error.is_none() {
+            self.settings.fields.remove("custom-model");
+            self.settings.fields.remove("custom-name");
+            self.settings.preference = None;
+        }
     }
 
     pub fn remove_custom_model(&mut self, provider: &str, id: &str) {

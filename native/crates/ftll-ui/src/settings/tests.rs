@@ -866,6 +866,7 @@ fn mcp_servers_are_added_assigned_and_removed_through_the_commander() {
         })),
     );
     assert!(rt.state.tool_assigned_here("github"));
+    press(&mut rt, "tool-manage-github");
     press(&mut rt, "tool-remove-github");
     assert_eq!(
         recorder.last().1,
@@ -2540,6 +2541,7 @@ fn new_server_waits_for_the_catalog_before_assigning_selected_machines() {
 fn editing_a_server_cannot_replace_a_newer_revision() {
     let (mut rt, sent, _) = runtime_sized(super::scenes::tools, (1350., 900.));
 
+    press(&mut rt, "tool-manage-linear");
     press(&mut rt, "tool-edit-linear");
     assert!(rt.find("tool-form-name").is_none());
     rt.update(|s: &mut State, _| {
@@ -3051,4 +3053,40 @@ fn notification_changes_wait_for_the_construct_and_quiet_hours_keep_the_saved_zo
     assert!(rt.find("choose-slack.team").is_some());
     press(&mut rt, "settings-slack-manage");
     assert!(rt.find("toggle-attention.quiet_hours").is_some());
+}
+
+#[test]
+fn a_machine_keeps_its_own_text_and_custom_model_drafts() {
+    let (mut rt, recorder, _) = runtime_sized(fleet, (1440., 1400.));
+    providers_page(&mut rt, &recorder);
+    press(&mut rt, "providers-text");
+    rt.click("field-models.text");
+    rt.paste("anthropic/test");
+    step(&mut rt);
+    press(&mut rt, "custom-open");
+    rt.click("custom-model");
+    rt.paste("anthropic/private");
+    step(&mut rt);
+    press(&mut rt, "catalog-scope");
+    press(&mut rt, "context-machine-studio");
+    assert_eq!(
+        recorder.last().1,
+        Command::Provider(provider::Command::List {
+            machine: Some("studio".into())
+        })
+    );
+    assert!(rt.state.settings.providers.catalog.is_none());
+    assert!(!rt.state.settings.fields.contains_key("custom-model"));
+    assert!(!rt.state.settings.fields.contains_key("models.text"));
+    press(&mut rt, "catalog-scope");
+    press(&mut rt, "context-everywhere");
+    assert_eq!(rt.state.settings.fields["custom-model"].text, "anthropic/private");
+    assert_eq!(rt.state.settings.fields["models.text"].text, "anthropic/test");
+    press(&mut rt, "custom-open");
+    press(&mut rt, "custom-add-go");
+    assert!(
+        matches!(recorder.last().1, Command::Settings(settings::Command::Set {
+            key, level: Level::Global, value: Some(v), ..
+        }) if key == "models.custom" && v[0]["id"] == "private")
+    );
 }

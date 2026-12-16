@@ -112,7 +112,12 @@ pub struct Settings {
     github_budget: Option<ftll_protocol::repos::GitHubBudget>,
 }
 
-const SCOPED_FIELDS: [&str; 3] = [
+const SCOPED_FIELDS: [&str; 8] = [
+    "models.text",
+    "opencode.url",
+    "opencode.password",
+    "custom-name",
+    "custom-model",
     "models.default",
     "git.branch_prefix",
     ftll_protocol::fleet::LABELS,
@@ -332,6 +337,7 @@ impl State {
             .map_or(Level::Global, |machine| Level::Machine { machine });
         self.change_settings_context(level);
         self.open_settings_page(Page::Providers);
+        self.settings.preference = Some("models.text");
         self.settings.reveal = Some("setting-models.text");
     }
 
@@ -379,6 +385,7 @@ impl State {
         self.settings.preference = None;
         self.settings.accounts.subscriptions = false;
         self.settings.adding_repository = false;
+        self.settings.tools.managing = None;
         self.settings.page = page;
         self.settings.reveal = None;
         self.settings.directory = None;

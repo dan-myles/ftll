@@ -30,6 +30,7 @@ pub struct Tools {
     pub tested: HashMap<String, Result<usize, String>>,
     /// Servers with an action out now.
     pub busy: HashSet<String>,
+    pub managing: Option<String>,
     pub form: Option<Form>,
     pub error: Option<String>,
     asked: HashMap<RequestId, Asked>,
@@ -314,6 +315,12 @@ impl State {
         let mut next = None;
         match (asked, outcome) {
             (Asked::List, Ok(Reply::Config(config::Reply::McpServers { servers }))) => {
+                if t.managing
+                    .as_ref()
+                    .is_some_and(|name| !servers.iter().any(|entry| entry.server.name == *name))
+                {
+                    t.managing = None;
+                }
                 t.servers = Some(servers.clone());
             }
             (

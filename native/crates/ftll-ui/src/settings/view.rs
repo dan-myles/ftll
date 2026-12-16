@@ -1,5 +1,6 @@
 //! Settings pages and sheets. Group navigation stays put as the page scrolls.
 
+mod catalog;
 mod machines;
 mod notifications;
 mod preferences;
@@ -9,7 +10,6 @@ pub(crate) use preferences::preference;
 
 use crate::i18n::Translate;
 use ftll_design::theme::brand;
-use ftll_protocol::config::Transport;
 use ftll_protocol::provider::Provider;
 use ftll_protocol::settings::{self, Control, Def, Level, Page, Scope};
 use rune::{El, ScrollSpec, col, el, row, text_input};
@@ -136,6 +136,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         || !matches!(
             s.settings.page,
             Page::Accounts
+                | Page::Tools
                 | Page::Machines
                 | Page::Backups
                 | Page::Secrets
@@ -176,6 +177,11 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
                     th,
                     "Display preferences on this device.",
                     "Preferencias de visualización en este dispositivo."
+                ),
+                Page::Providers => localized!(
+                    th,
+                    "Configure OpenCode on each machine.",
+                    "Configura OpenCode en cada equipo."
                 ),
                 Page::Swarms => localized!(
                     th,
@@ -255,11 +261,8 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         return out;
     }
     let page = s.settings.page;
-    // Outbox and the decision queue: only where a setting can be overridden (Notifications are
-    // everywhere-only).
     let commander = settings::on_page(page)
-        .any(|def| def.scope == Scope::Commander && (def.levels.machine || def.levels.project))
-        || matches!(page, Page::Providers | Page::Tools);
+        .any(|def| def.scope == Scope::Commander && (def.levels.machine || def.levels.project));
     if commander
         && !matches!(
             page,
@@ -268,6 +271,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
                 | Page::SourceControl
                 | Page::Worktrees
                 | Page::Accounts
+                | Page::Providers
                 | Page::Machines
         )
     {
@@ -285,8 +289,8 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         Page::SourceControl => out.extend(projects::source_control(s, th)),
         Page::Diffs => out.extend(projects::diffs(s, th)),
         Page::Worktrees => out.extend(projects::worktrees(s, th)),
-        Page::Providers => out.extend(providers_page(s, th)),
-        Page::Tools => out.extend(tools_page(s, th)),
+        Page::Providers => out.extend(catalog::providers(s, th)),
+        Page::Tools => out.extend(catalog::servers(s, th)),
         Page::Machines => out.extend(machines::page(s, th)),
         // Hub finish (H11): each project's swarm, started, stopped and opened here.
         Page::Swarms => out.extend(crate::hub::settings::page(s, th)),
@@ -684,6 +688,14 @@ fn search_results(th: &Theme, found: &[&Def], language: bool) -> El {
                     .label(format!("{} {title}", th.tr("Open")))
                     .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
                         s.settings_page(page);
+                        if page == Page::Providers && key != "providers.disabled" {
+                            if matches!(s.settings.context, Level::Project { .. }) {
+                                s.settings_context(Level::Global);
+                            }
+                            if matches!(key, "models.text" | "models.custom") {
+                                s.settings.preference = Some(key);
+                            }
+                        }
                         if page == Page::Notifications {
                             s.settings.preference =
                                 Some(if key.starts_with("slack.") { "slack" } else { key });
@@ -757,7 +769,12 @@ fn context_picker(s: &State, th: &Theme) -> El {
                 th.ink2
             }),
         )
-        .on_press(move |s: &mut State| s.settings_context(level.clone()))
+        .on_press(move |s: &mut State| {
+            s.settings_context(level.clone());
+            if s.settings.preference == Some("catalog-scope") {
+                s.settings.preference = None;
+            }
+        })
     };
     let machines: Vec<El> = crate::machines::fleet(s)
         .map(|fleet| {
@@ -1216,124 +1233,20 @@ fn matches_language(query: &str) -> bool {
 
 // Providers
 
-fn providers_page(s: &State, th: &Theme) -> Vec<El> {
-    let p = &s.settings.providers;
-    let mut out = Vec::new();
-    let machine = p
-        .catalog
-        .as_ref()
-        .map(|c| crate::machines::name_of(s, &c.machine))
-        .or_else(|| prov::machine(s).map(|m| crate::machines::name_of(s, &m)))
-        .unwrap_or_else(|| th.tr("this machine").into());
-    let harness = match (&p.catalog, &p.loading) {
-        (Some(catalog), _) => {
-            let server = match &catalog.server {
-                ftll_protocol::provider::Server::Managed => th.tr("run by FTLL").to_owned(),
-                ftll_protocol::provider::Server::External { url } => localized!(th, "at {url}", "en {url}"),
-            };
-            localized!(
-                th,
-                "{} on {machine}, {server}.",
-                "{} en {machine}, {server}.",
-                catalog.harness
-            )
-        }
-        (None, Some(_)) => localized!(
-            th,
-            "Asking OpenCode on {machine}…",
-            "Consultando a OpenCode en {machine}…"
-        ),
-        (None, None) => localized!(
-            th,
-            "OpenCode on {machine} hasn't answered.",
-            "OpenCode no ha respondido en {machine}."
-        ),
-    };
-    out.push(card(
-        th,
-        "OpenCode",
-        vec![action_row(
-            th,
-            th.tr("Agent harness"),
-            &harness,
-            parts::Button::new(th.tr("Refresh"))
-                .tone(Tone::Secondary)
-                .look(if p.loading.is_some() {
-                    Look::Busy
-                } else {
-                    Look::Rest
-                })
-                .build(th)
-                .key("providers-refresh")
-                .on_press(State::list_providers),
-        )],
-    ));
-    if let Some(error) = &p.error {
-        out.push(failure(th, "providers-error", error));
-    }
-    let off = prov::disabled(s);
-    if let Some(catalog) = &p.catalog {
-        let ready: Vec<&Provider> = catalog
-            .providers
-            .iter()
-            .filter(|p| p.ready || !p.accounts.is_empty() || off.contains(&p.id))
-            .collect();
-        out.push(
-            card(
-                th,
-                th.tr("Your providers"),
-                if ready.is_empty() {
-                    vec![action_row(
-                        th,
-                        th.tr("No provider yet"),
-                        th.tr("Add an account for one below. OpenCode's own free models need no account."),
-                        el(),
-                    )]
-                } else {
-                    ready.into_iter().map(|p| provider_row(s, th, p, &off)).collect()
-                },
-            )
-            .key("setting-providers.disabled"),
-        );
-        out.push(add_provider(s, th, catalog));
-    }
-    let models: Vec<&'static Def> = settings::on_page(Page::Providers)
-        .filter(|def| def.section == "Models" && def.control != Control::Models)
-        .collect();
-    let mut model_rows: Vec<El> = models.into_iter().map(|def| setting_row(s, th, def)).collect();
-    model_rows.extend(custom_models(s, th));
-    out.push(card(th, th.tr("Models"), model_rows));
-    out.push(card(
-        th,
-        th.tr("OpenCode server"),
-        settings::on_page(Page::Providers)
-            .filter(|def| def.section == "OpenCode")
-            .map(|def| setting_row(s, th, def))
-            .collect(),
-    ));
-    out
-}
-
 fn provider_row(s: &State, th: &Theme, p: &Provider, off: &[String]) -> El {
     let id = p.id.clone();
     let turned_off = off.contains(&p.id);
-    let (status, words) = if turned_off {
-        (Status::Offline, th.tr("Turned off").to_owned())
-    } else if p.accounts.iter().any(|a| a.problem.is_some() && a.active) {
-        (
-            Status::Waiting,
-            th.tr("Turned on, needs signing in again").to_owned(),
-        )
+    let words = if turned_off {
+        th.tr("Turned off").to_owned()
+    } else if p.accounts.iter().any(|a| a.active && a.problem.is_some()) {
+        th.tr("Turned on, needs signing in again").to_owned()
     } else if p.ready {
-        (
-            Status::Online,
-            match p.models.len() {
-                1 => th.tr("Turned on, 1 model").to_owned(),
-                n => localized!(th, "Turned on, {n} models", "Activado, {n} modelos"),
-            },
-        )
+        match p.models.len() {
+            1 => th.tr("1 model").to_owned(),
+            n => localized!(th, "{n} models", "{n} modelos"),
+        }
     } else {
-        (Status::Idle, th.tr("Turned on, not signed in").to_owned())
+        th.tr("Turned on, not signed in").to_owned()
     };
     let open = s.settings.providers.open.as_deref() == Some(p.id.as_str());
     let has_models = !p.models.is_empty();
@@ -1360,15 +1273,14 @@ fn provider_row(s: &State, th: &Theme, p: &Provider, off: &[String]) -> El {
                     )
                 })),
         )
-        .child(parts::mark(th, status))
         .child(
             col()
                 .grow(1.0)
                 .shrink()
-                .gap(2.0)
-                .child(text::line(th, &p.name, text::UI_STRONG).color(th.ink))
+                .gap(3.0)
+                .child(text::clipped(th, &p.name, brand::geist(15., 500., 23.)).color(th.ink))
                 .child(
-                    text::line(th, words, text::UI)
+                    text::para(th, words, brand::geist(13., 400., 20.))
                         .key(format!("provider-state-{}", p.id))
                         .color(th.ink3),
                 ),
@@ -1389,9 +1301,8 @@ fn provider_row(s: &State, th: &Theme, p: &Provider, off: &[String]) -> El {
     let head = row()
         .key(format!("provider-{}", p.id))
         .w_full()
-        .min_h(56.0)
-        .pl(space::X3)
-        .pr(space::X5)
+        .min_h(70.)
+        .border_sides(glass::TOP, th.line)
         .py(space::X3)
         .gap(space::X3)
         .center_y()
@@ -1526,7 +1437,35 @@ fn add_provider(s: &State, th: &Theme, catalog: &ftll_protocol::provider::Catalo
 
 fn custom_models(s: &State, th: &Theme) -> Vec<El> {
     let def = settings::def("models.custom").expect("in the schema");
-    let mut rows = vec![setting_row(s, th, def)];
+    let adding = s.settings.preference == Some(def.key);
+    let mut rows = vec![
+        preference(
+            th,
+            th.tr(def.title),
+            &localized!(
+                th,
+                "Add a model identifier for a connected provider.",
+                "Añade un identificador de modelo para un proveedor conectado."
+            ),
+            theme::button(
+                th,
+                "custom-open",
+                if adding {
+                    th.tr("Cancel")
+                } else {
+                    th.tr("Add model")
+                },
+                Tone::Secondary,
+            )
+            .on_press(|s: &mut State| s.settings.toggle_preference("models.custom")),
+        )
+        .key("setting-models.custom"),
+    ];
+    if super::resolved(s, def.key).is_some_and(|r| r.from.is_some())
+        || super::saving(s, def.key, &super::level_for(s, def))
+    {
+        rows.push(source(s, th, def));
+    }
     for m in prov::custom(s) {
         let (provider, id) = (m.provider.clone(), m.id.clone());
         let name = if m.name.is_empty() {
@@ -1555,9 +1494,12 @@ fn custom_models(s: &State, th: &Theme) -> Vec<El> {
                 ),
         );
     }
-    let p = &s.settings.providers;
-    let input = |edit: &rune::TextEdit, key: &str, label: &str, placeholder: &str| {
-        text_input(edit, th.text(text::CODE))
+    if !adding {
+        return rows;
+    }
+    let empty = rune::TextEdit::default();
+    let input = |key: &str, label: &str, placeholder: &str| {
+        text_input(s.settings.fields.get(key).unwrap_or(&empty), th.text(text::CODE))
             .key(key.to_owned())
             .label(label.to_owned())
             .placeholder(placeholder, th.ink3)
@@ -1580,19 +1522,14 @@ fn custom_models(s: &State, th: &Theme) -> Vec<El> {
             .gap(space::X2)
             .center_y()
             .child(
-                input(&p.custom, "custom-model", th.tr("Model"), "provider/model")
-                    .on_edit(|s: &mut State| &mut s.settings.providers.custom)
+                input("custom-model", th.tr("Model"), "provider/model")
+                    .on_edit(|s: &mut State| s.settings.fields.entry("custom-model".into()).or_default())
                     .on_submit(|s: &mut State, _| s.add_custom_model()),
             )
             .child(
-                input(
-                    &p.custom_name,
-                    "custom-name",
-                    th.tr("Name"),
-                    th.tr("Name (optional)"),
-                )
-                .on_edit(|s: &mut State| &mut s.settings.providers.custom_name)
-                .on_submit(|s: &mut State, _| s.add_custom_model()),
+                input("custom-name", th.tr("Name"), th.tr("Name (optional)"))
+                    .on_edit(|s: &mut State| s.settings.fields.entry("custom-name".into()).or_default())
+                    .on_submit(|s: &mut State, _| s.add_custom_model()),
             )
             .child(
                 theme::button(th, "custom-add-go", th.tr("Add"), Tone::Secondary)
@@ -1600,150 +1537,6 @@ fn custom_models(s: &State, th: &Theme) -> Vec<El> {
             ),
     );
     rows
-}
-
-// Tools
-
-fn tools_page(s: &State, th: &Theme) -> Vec<El> {
-    let t = &s.settings.tools;
-    let here = place_name(s, &s.settings.context);
-    let mut out = vec![card(
-        th,
-        "Executor",
-        vec![action_row(
-            th,
-            th.tr("One server for every tool"),
-            th.tr("Executor keeps your MCP servers and their keys on the construct, and every machine gets one executor server that finds tools when an agent needs them. Add a server to Executor to sign in to its service there."),
-            el(),
-        )],
-    )];
-    if let Some(error) = &t.error {
-        out.push(failure(th, "tools-error", error));
-    }
-    let rows: Vec<El> = match &t.servers {
-        None => vec![action_row(
-            th,
-            th.tr("Asking the construct"),
-            th.tr("The catalog shows once it answers."),
-            el(),
-        )],
-        Some(servers) if servers.is_empty() => vec![action_row(
-            th,
-            th.tr("No servers yet"),
-            th.tr("Add one with the command that runs it or its address."),
-            el(),
-        )],
-        Some(servers) => servers
-            .iter()
-            .map(|entry| {
-                let name = entry.server.name.clone();
-                let busy = t.busy.contains(&name);
-                let assigned = s.tool_assigned_here(&name);
-                let levels = t.assignments.get(&name).cloned().unwrap_or_default();
-                let kind = match &entry.server.transport {
-                    Transport::Local { .. } => th.tr("Runs on each machine that uses it"),
-                    Transport::Remote { .. } => th.tr("Remote"),
-                    Transport::Executor => "Executor",
-                };
-                let mut facts = vec![
-                    kind.to_owned(),
-                    localized!(
-                        th,
-                        "Assigned: {}",
-                        "Asignado: {}",
-                        tools::where_assigned(s, &levels)
-                    ),
-                ];
-                facts.push(if t.exposed.contains_key(&name) {
-                    th.tr("In Executor").into()
-                } else {
-                    th.tr("Not in Executor").into()
-                });
-                match t.tested.get(&name) {
-                    Some(Ok(n)) => facts.push(localized!(th, "{n} tools", "{n} herramientas")),
-                    Some(Err(error)) => {
-                        facts.push(localized!(th, "Test failed: {error}", "Falló la prueba: {error}"))
-                    }
-                    None => {}
-                }
-                let (n1, n2, n3, n4, n5) = (
-                    name.clone(),
-                    name.clone(),
-                    name.clone(),
-                    name.clone(),
-                    name.clone(),
-                );
-                let actions = row()
-                    .gap(space::X1)
-                    .center_y()
-                    .flex_wrap()
-                    .child(
-                        theme::button(th, &format!("tool-test-{name}"), th.tr("Test"), Tone::Quiet)
-                            .on_press(move |s: &mut State| s.test_tool(&n1)),
-                    )
-                    .children((!t.exposed.contains_key(&name)).then(|| {
-                        theme::button(
-                            th,
-                            &format!("tool-executor-{name}"),
-                            th.tr("Add to Executor"),
-                            Tone::Quiet,
-                        )
-                        .on_press(move |s: &mut State| s.tool_to_executor(&n2))
-                    }))
-                    .child(
-                        theme::button(th, &format!("tool-edit-{name}"), th.tr("Edit"), Tone::Quiet)
-                            .on_press(move |s: &mut State| s.edit_tool(&n3)),
-                    )
-                    .child(
-                        theme::button(th, &format!("tool-remove-{name}"), th.tr("Remove"), Tone::Quiet)
-                            .on_press(move |s: &mut State| s.remove_tool(&n4)),
-                    )
-                    .child(
-                        parts::Button::new(if assigned {
-                            localized!(th, "Assigned for {here}", "Asignado a {here}")
-                        } else {
-                            localized!(th, "Assign for {here}", "Asignar a {here}")
-                        })
-                        .tone(if assigned { Tone::Secondary } else { Tone::Primary })
-                        .look(if busy { Look::Busy } else { Look::Rest })
-                        .build(th)
-                        .key(format!("tool-assign-{name}"))
-                        .on_press(move |s: &mut State| s.assign_tool(&n5, !assigned)),
-                    );
-                col()
-                    .key(format!("tool-{name}"))
-                    .w_full()
-                    .px(space::X5)
-                    .py(space::X3)
-                    .gap(space::X2)
-                    .child(
-                        row()
-                            .w_full()
-                            .gap(space::X3)
-                            .center_y()
-                            .child(text::line(th, &name, text::UI_STRONG).color(th.ink))
-                            .child(
-                                text::clipped(th, tools::target(&entry.server), text::CODE)
-                                    .color(th.ink3)
-                                    .grow(1.0)
-                                    .shrink()
-                                    .w(0.0),
-                            ),
-                    )
-                    .child(
-                        text::para(th, facts.join(". "), text::UI)
-                            .key(format!("tool-facts-{name}"))
-                            .color(th.ink3),
-                    )
-                    .child(actions)
-            })
-            .collect(),
-    };
-    out.push(card(th, th.tr("Servers"), rows));
-    out.push(row().child(
-        theme::button(th, "tool-add", th.tr("Add a server"), Tone::Secondary).on_press(State::add_tool),
-    ));
-    out
 }
 
 // Sheets

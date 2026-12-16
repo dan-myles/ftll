@@ -2,6 +2,9 @@
 
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
+        "Add model" => "Añadir modelo",
+        "Local server" => "Servidor local",
+        "1 model" => "1 modelo",
         "Thinking" => "Pensando",
         "Calling a tool" => "Usando una herramienta",
         // Construct (C1)

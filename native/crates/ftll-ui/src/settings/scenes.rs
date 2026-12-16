@@ -217,7 +217,19 @@ pub fn threads(s: &mut State) {
 pub fn providers(s: &mut State) {
     on(s, Page::Providers);
     s.settings.providers.catalog = Some(catalog());
-    s.settings.providers.open = Some("anthropic".into());
+}
+
+pub fn providers_text(s: &mut State) {
+    providers(s);
+    s.settings.preference = Some("models.text");
+}
+pub fn providers_custom(s: &mut State) {
+    providers(s);
+    s.settings.preference = Some("models.custom");
+}
+pub fn tools_manage(s: &mut State) {
+    tools(s);
+    s.settings.tools.managing = Some("github".into());
 }
 
 fn signing(s: &mut State, step: Step, paste: bool) {

@@ -651,6 +651,12 @@ pub const SCENES: &[Scene] = &[
     ("settings-chat", crate::settings::scenes::chat),
     ("settings-threads", crate::settings::scenes::threads),
     ("settings-providers", crate::settings::scenes::providers),
+    ("settings-providers-text", crate::settings::scenes::providers_text),
+    (
+        "settings-providers-custom",
+        crate::settings::scenes::providers_custom,
+    ),
+    ("settings-tools-manage", crate::settings::scenes::tools_manage),
     // BYOK (K1)
     ("settings-accounts", crate::settings::scenes::accounts),
     (

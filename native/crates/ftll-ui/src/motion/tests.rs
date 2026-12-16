@@ -2087,6 +2087,12 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("settings-notifications", "hours", |s, _| {
             s.settings.toggle_preference("attention.quiet_from")
         }),
+        ("settings-providers", "text", |s, _| {
+            s.settings.toggle_preference("models.text")
+        }),
+        ("settings-tools", "manage", |s, _| {
+            s.settings.tools.managing = Some("github".into())
+        }),
         ("settings-machines", "limits", |s, _| {
             s.settings_context(ftll_protocol::settings::Level::Machine {
                 machine: "studio".into(),
