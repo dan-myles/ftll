@@ -637,10 +637,12 @@ impl State {
     }
 }
 
-/// Puts a light, dark or system choice made in Settings into effect, as the palette does.
+/// Refresh visible timestamps once a minute and apply theme changes.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    // The sidebar can be hidden. Its optional clock is a fixed override for scenes.
+    // Only live clients need a timer. Static previews have no outbox and scenes
+    // can pin the sidebar clock to a fixed time.
     let visible = s.sidebar.settings
+        && s.outbox.is_some()
         && s.sidebar.clock.is_none()
         && s.settings.query.text.trim().is_empty()
         && matches!(
