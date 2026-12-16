@@ -131,11 +131,13 @@ impl State {
     pub fn feedback_sort(&mut self, sort: Sort) {
         self.feedback.sort_open = false;
         self.feedback.query.sort = sort;
+        self.feedback.query.offset = 0;
         self.read_feedback();
     }
 
     pub fn feedback_workarounds(&mut self) {
         self.feedback.query.workarounds = !self.feedback.query.workarounds;
+        self.feedback.query.offset = 0;
         self.read_feedback();
     }
 
@@ -150,6 +152,8 @@ impl State {
         let issues = &mut self.feedback;
         issues.sort_open = false;
         if issues.viewing != Some(seq) {
+            // A late mutation from a previous visit cannot navigate this one.
+            issues.shown_issue = issues.sent + 1;
             issues.issue = None;
             issues.comment = TextEdit::default();
             issues.duplicate = None;
@@ -333,8 +337,16 @@ impl State {
                 change
             }
             (_, Ok(_)) => false,
-            (_, Err(error)) => {
-                issues.error = Some(error.message.clone());
+            (Asked::Issue(order, seq, _), Err(error)) => {
+                if issues.viewing == Some(seq) && order >= issues.shown_issue {
+                    issues.error = Some(error.message.clone());
+                }
+                false
+            }
+            (Asked::Page(order), Err(error)) => {
+                if issues.viewing.is_none() && order >= issues.shown_page {
+                    issues.error = Some(error.message.clone());
+                }
                 false
             }
         };

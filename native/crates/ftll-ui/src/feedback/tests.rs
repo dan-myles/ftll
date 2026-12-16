@@ -118,6 +118,17 @@ fn the_issues_screen_lists_filters_opens_triages_and_jumps_to_threads() {
     answer(&mut rt, fresh, page_reply());
     assert!(rt.find("issue-42").is_some());
 
+    rt.click("issues-search");
+    rt.paste("Simulator");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: Default::default(),
+    });
+    step(&mut rt);
+    assert!(
+        matches!(recorder.last().1, Command::Feedback(wire::Command::List { query }) if query.text == "Simulator")
+    );
+
     // A status chip narrows the list; pressed again, it widens it.
     press(&mut rt, "issues-status-blocked");
     let (_, command) = recorder.last();
