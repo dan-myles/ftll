@@ -320,6 +320,7 @@ enum Activity {
     Back,
     Loading,
     Resuming,
+    Traffic,
 }
 
 fn finish_thread(rt: &mut Runtime<State>) {
@@ -374,7 +375,7 @@ fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
             finish_thread(&mut rt);
             rt.frame(FRAME);
         }
-        if !matches!(activity, Activity::Still) {
+        if !matches!(activity, Activity::Still | Activity::Traffic) {
             let tick = rt.state.appearance.pacer.tick();
             for _ in 0..120 {
                 rt.frame(FRAME);
@@ -383,6 +384,28 @@ fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
         }
         match activity {
             Activity::Still => {}
+            Activity::Traffic => {
+                let rebuilds = rt.stats.rebuilds;
+                assert!(rt.find("map-traffic").is_some());
+                for _ in 0..60 {
+                    let clock = rt.state.fleet.map.clock;
+                    rt.frame(super::MAP_FRAME);
+                    assert!(rt.state.fleet.map.clock > clock);
+                }
+                assert_eq!(rt.stats.rebuilds, rebuilds, "{name} rebuilt with each sample");
+                let mut sample = rt.state.store.flows.clone().unwrap();
+                sample.at += 1_000;
+                for link in &mut sample.links {
+                    link.rates.clear();
+                }
+                rt.update(move |s, tx| {
+                    let update = ftll_client::Update::Stream {
+                        topic: ftll_client::Topic::Flows,
+                        item: ftll_protocol::StreamItem::Flows(Box::new(sample)),
+                    };
+                    ftll_ui::motion::apply(s, update, tx);
+                });
+            }
             Activity::Setup => rt.set_system_reduced_motion(true),
             Activity::Thread | Activity::Resuming => finish_thread(&mut rt),
             Activity::Loading => rt.update(|s, _| {
@@ -417,6 +440,10 @@ fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
             Activity::Back => {
                 assert!(rt.find(key).is_none(), "Back did not leave");
                 "connection-route"
+            }
+            Activity::Traffic => {
+                assert!(rt.find("map-traffic").is_none());
+                key
             }
             Activity::Reconnecting => "connection-strip",
             Activity::Loading => "retry-load",
@@ -483,10 +510,21 @@ fn construct_conversation_and_inspector_paint_and_rest() {
     debug_assertions,
     ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::map_ -- --nocapture --test-threads=1"
 )]
-fn map_hub_opens_within_a_frame_and_rests_without_remote_traffic() {
+fn map_and_machine_list_rest_without_remote_traffic() {
     let _alone = budget_alone();
-    for name in ["machines-map-local", "machines-map-quiet"] {
-        page_budget(name, "map-construct", Activity::Still);
+    for (name, key) in [
+        ("machines-map-local", "map-construct"),
+        ("machines-map-quiet", "map-construct"),
+        ("machines-map-four", "map-node-m-forge"),
+        ("machines-list", "machine-studio"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+    for (name, key) in [
+        ("machines-map-node", "machine-studio"),
+        ("machines-map-link", "map-link-card-you"),
+    ] {
+        page_budget_at(name, key, Activity::Traffic, (1180., 760.));
     }
 }
 
