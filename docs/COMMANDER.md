@@ -492,6 +492,22 @@ path is the guaranteed one and the import is the upgrade.
 - **Not built.** Cloning a checkout on the destination when it has none (refused, saying so);
   commands queued in the outbox for the source while it moved go there and are refused.
 
+### Project setup
+
+The project setting `worktrees.project_default` holds the worktree choice and optional
+base branch together, for example `{"worktree":true,"base":"release/next"}`. For a
+`project_default` workspace the Construct resolves that choice before delivery. With no
+setting, the device supplies the fallback. An explicit checkout or branch still wins.
+A grouped project keeps its layout.
+
+`scripts.setup` reads the project checkout’s first worktree setup command and its manual
+Run command, even before the project has a thread. `scripts.save_setup` requires that
+revision. The satellite edits `ftll.json`, falls back to an existing `t3.json`, or creates
+`ftll.json` if neither exists. It preserves other scripts and config fields. Editing grants
+no trust and makes no commit. After trust, a new worktree runs setup from the project
+checkout so an uncommitted edit takes effect there. Manual and settle scripts use the
+thread’s own checkout. Commit the config to share it across machines.
+
 ### 2.4.1 Several repositories in one thread
 
 A project can group checkouts that are already

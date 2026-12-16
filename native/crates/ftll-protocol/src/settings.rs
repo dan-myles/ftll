@@ -24,6 +24,27 @@ use crate::ids::{MachineId, ProjectId};
 /// A project-only ordered list of registered checkouts and relative folders.
 pub const REPOSITORIES: &str = "worktrees.repositories";
 
+/// The workspace and base branch saved together by Project setup.
+pub const PROJECT_WORKSPACE: &str = "worktrees.project_default";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectWorkspace {
+    pub worktree: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+}
+
+impl ProjectWorkspace {
+    pub fn choice(self) -> crate::WorkspaceChoice {
+        if self.worktree {
+            crate::WorkspaceChoice::NewWorktree { base: self.base }
+        } else {
+            crate::WorkspaceChoice::Local
+        }
+    }
+}
+
 /// The longest setting key.
 pub const MAX_KEY: usize = 64;
 /// The most bytes one value may take as JSON.
@@ -319,6 +340,7 @@ pub enum Control {
     Models,
     Prices,
     Repositories,
+    ProjectWorkspace,
     /// The name of a secret the commander keeps (`ftll secret set NAME`).
     Secret,
     /// The sidebar's backdrop, by name.
@@ -1163,8 +1185,29 @@ pub static DEFS: &[Def] = &[
     },
 ];
 
+/// Edited together on the project setup screen.
+static WORKSPACE: Def = Def {
+    key: PROJECT_WORKSPACE,
+    page: Page::Worktrees,
+    section: "New threads",
+    title: "Project workspace",
+    about: "Choose a base branch and whether new threads start in a worktree.",
+    control: Control::ProjectWorkspace,
+    default: Default::Unset,
+    scope: Scope::Commander,
+    levels: Levels {
+        machine: false,
+        project: true,
+    },
+    reach: Reach::App,
+    words: "project setup",
+};
+
 /// The setting `key`.
 pub fn def(key: &str) -> Option<&'static Def> {
+    if key == PROJECT_WORKSPACE {
+        return Some(&WORKSPACE);
+    }
     DEFS.iter().find(|def| def.key == key)
 }
 
@@ -1274,6 +1317,19 @@ impl Def {
                 Ok(())
             }
             (Control::Providers, _) => wrong("a list of provider ids"),
+            (Control::ProjectWorkspace, _) => {
+                let Ok(workspace) = serde_json::from_value::<ProjectWorkspace>(value.clone()) else {
+                    return wrong("a worktree choice and an optional base branch");
+                };
+                if workspace
+                    .base
+                    .as_deref()
+                    .is_some_and(|base| !crate::repos::branch_ok(base))
+                {
+                    return Err("Choose a valid base branch".into());
+                }
+                Ok(())
+            }
             (Control::Repositories, _) => {
                 let layout = repositories(value)?;
                 if let Some(first) = layout.first() {
@@ -1436,6 +1492,13 @@ impl Values {
             .iter()
             .find(|entry| entry.key == key && &entry.level == level)
             .map(|entry| &entry.value)
+    }
+
+    pub fn project_workspace(&self, project: &ProjectId) -> Option<ProjectWorkspace> {
+        let level = Level::Project {
+            project: project.clone(),
+        };
+        serde_json::from_value(self.get(PROJECT_WORKSPACE, &level)?.clone()).ok()
     }
 
     /// Sets `key` at `level`, or removes it there with `None`. Doesn't touch `rev`.
@@ -1690,6 +1753,9 @@ pub fn check_set(key: &str, level: &Level, value: Option<&Value>) -> Result<&'st
     let def = def(key).ok_or_else(|| format!("FTLL has no setting {key:?}"))?;
     if def.scope != Scope::Commander {
         return Err(format!("{} belongs to each device, not the construct", def.title));
+    }
+    if key == PROJECT_WORKSPACE && !matches!(level, Level::Project { .. }) {
+        return Err("Choose a project for these workspace defaults".into());
     }
     if key == REPOSITORIES {
         let Level::Project { project } = level else {

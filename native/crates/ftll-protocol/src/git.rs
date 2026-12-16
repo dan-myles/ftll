@@ -108,6 +108,8 @@ pub enum WorkspaceChoice {
     /// The project's own folder.
     #[default]
     Local,
+    /// Use the project's setup. Fall back to the device's worktree choice.
+    ProjectDefault { worktree: bool },
     /// The commander supplies this from the saved project layout, never a client's
     /// choice of member projects. An empty list means the ordinary local folder.
     Repositories { members: Vec<Repository> },

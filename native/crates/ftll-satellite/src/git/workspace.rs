@@ -200,6 +200,9 @@ pub async fn prepare(
     let mut pr = None;
     let workspace = match choice {
         WorkspaceChoice::Local => None,
+        WorkspaceChoice::ProjectDefault { .. } => {
+            return Err(bad("Ask the Construct for this project's workspace defaults"));
+        }
         WorkspaceChoice::Repositories { .. } => {
             return Err(bad("Use the project layout to create grouped worktrees"));
         }

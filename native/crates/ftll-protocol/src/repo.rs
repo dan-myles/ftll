@@ -142,6 +142,16 @@ impl RepoConfig {
     }
 }
 
+/// The two editable commands in the project's checkout. The revision includes
+/// the selected file's name and every byte, including fields the sheet hides.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectScripts {
+    pub file: String,
+    pub revision: String,
+    pub setup: String,
+    pub run: String,
+}
+
 /// Why a script runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -315,11 +325,23 @@ pub struct Restored {
     pub kept: String,
 }
 
-/// Repository commands. Reading (`scripts.list`, `clone.list`, `clone.repos`,
+/// Repository commands. Reading (`scripts.setup`, `scripts.list`, `clone.list`, `clone.repos`,
 /// `git.restore_plan`) needs `read`; the rest needs `operate`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command")]
 pub enum Command {
+    // Project setup (P1)
+    /// Read the checkout's setup and run commands, even before the first thread.
+    #[serde(rename = "scripts.setup")]
+    ScriptsSetup { project: ProjectId },
+    /// Edit only these commands. An empty command clears that entry.
+    #[serde(rename = "scripts.save_setup")]
+    ScriptsSaveSetup {
+        project: ProjectId,
+        expect: String,
+        setup: String,
+        run: String,
+    },
     /// The thread's repo config and its scripts' runs. Replies [`Reply::Scripts`].
     #[serde(rename = "scripts.list")]
     ScriptsList { thread: ThreadId },
@@ -470,7 +492,8 @@ impl Command {
     pub fn is_read(&self) -> bool {
         matches!(
             self,
-            Command::ScriptsList { .. }
+            Command::ScriptsSetup { .. }
+                | Command::ScriptsList { .. }
                 | Command::CloneList { .. }
                 | Command::CloneRepos { .. }
                 | Command::GitRestorePlan { .. }
@@ -507,7 +530,9 @@ impl Command {
                 Some(thread) => Target::Thread(thread),
                 None => Target::Project(&hooks.project),
             },
-            Command::GitInit { project, .. } => Target::Project(project),
+            Command::ScriptsSetup { project }
+            | Command::ScriptsSaveSetup { project, .. }
+            | Command::GitInit { project, .. } => Target::Project(project),
             // New and publish (N1)
             Command::GitPublish { project, .. } | Command::GitPublishOwners { project } => {
                 Target::Project(project)
@@ -527,6 +552,9 @@ pub enum Reply {
     // Push hooks (N3)
     #[serde(rename = "git.hook_preview")]
     GitHookPreview { text: String },
+    // Project setup (P1)
+    #[serde(rename = "repo.project_scripts")]
+    ProjectScripts { scripts: ProjectScripts },
     #[serde(rename = "repo.scripts")]
     Scripts { scripts: Scripts },
     #[serde(rename = "repo.script_run")]

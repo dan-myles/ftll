@@ -1421,6 +1421,49 @@ async fn a_thread_made_just_after_the_default_changes_starts_on_the_new_default(
     let level = Level::Project {
         project: project.id.clone(),
     };
+    // A saved workspace overrides the device fallback, but leaves an
+    // explicit checkout choice alone.
+    use ftll_protocol::{WorkspaceChoice, settings};
+    let defaults = Some(serde_json::json!({"worktree":true,"base":"release/next"}));
+    assert!(settings::check_set(settings::PROJECT_WORKSPACE, &Level::Global, defaults.as_ref()).is_err());
+    assert!(
+        settings::check_set(
+            settings::PROJECT_WORKSPACE,
+            &level,
+            Some(&serde_json::json!({"worktree":true,"base":"--help"}))
+        )
+        .is_err()
+    );
+    setting(
+        &mut world,
+        "workspace",
+        settings::PROJECT_WORKSPACE,
+        level.clone(),
+        defaults,
+        None,
+    )
+    .await
+    .unwrap();
+    for (choice, expected) in [
+        (
+            WorkspaceChoice::ProjectDefault { worktree: false },
+            WorkspaceChoice::NewWorktree {
+                base: Some("release/next".into()),
+            },
+        ),
+        (WorkspaceChoice::Local, WorkspaceChoice::Local),
+    ] {
+        let create = Command::ThreadCreate {
+            project: project.id.clone(),
+            title: None,
+            model: None,
+            workspace: choice,
+        };
+        let resolved = ftll_commander::settings::thread_create(&world.commander, create, &"s1".into())
+            .await
+            .unwrap();
+        assert!(matches!(resolved, Command::ThreadCreate { workspace, .. } if workspace == expected));
+    }
     setting(
         &mut world,
         "p",

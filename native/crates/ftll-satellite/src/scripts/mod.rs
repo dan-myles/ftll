@@ -20,18 +20,16 @@
 //! Script runs live with their terminals, in memory: a satellite that restarts has none.
 
 pub mod ports;
+mod setup;
 
 use std::collections::HashMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use ftll_backend::Backend;
 use ftll_protocol::git::WorkspaceChoice;
-use ftll_protocol::repo::{
-    self, CONFIG_FILES, MAX_CONFIG_BYTES, RepoConfig, Script, ScriptRun, Scripts as Listed, Why,
-};
+use ftll_protocol::repo::{self, RepoConfig, Script, ScriptRun, Scripts as Listed, Why};
 use ftll_protocol::terminal::{Open, Size, Status};
 use ftll_protocol::{ErrorCode, Event, EventRecord, Project, ProjectTrust, RpcError, Thread, ThreadId};
 use tokio::sync::broadcast;
@@ -111,36 +109,7 @@ fn without_config() -> RpcError {
 /// Reads the repo config in `dir`: `ftll.json`, else `t3.json`. `Ok(None)` when there is
 /// neither. Only a plain file is read, and only the file that was checked.
 pub fn read_config_blocking(dir: &Path) -> Result<Option<RepoConfig>, String> {
-    use std::os::unix::fs::MetadataExt;
-    for name in CONFIG_FILES {
-        let path = dir.join(name);
-        let checked = match path.symlink_metadata() {
-            Ok(meta) => meta,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(format!("couldn't read {name}: {error}")),
-        };
-        if !checked.is_file() {
-            return Err(format!("{name} isn't a plain file, so FTLL doesn't read it"));
-        }
-        if checked.len() > MAX_CONFIG_BYTES {
-            return Err(format!("{name} is over {} KB", MAX_CONFIG_BYTES / 1024));
-        }
-        let mut file = std::fs::File::open(&path).map_err(|e| format!("couldn't read {name}: {e}"))?;
-        let opened = file
-            .metadata()
-            .map_err(|e| format!("couldn't read {name}: {e}"))?;
-        // Swapped for something else between the check and the open.
-        if (opened.dev(), opened.ino()) != (checked.dev(), checked.ino()) {
-            return Err(format!("{name} changed while FTLL read it; try again"));
-        }
-        let mut text = String::new();
-        file.by_ref()
-            .take(MAX_CONFIG_BYTES + 1)
-            .read_to_string(&mut text)
-            .map_err(|e| format!("couldn't read {name}: {e}"))?;
-        return repo::parse_config(name, &text).map(Some);
-    }
-    Ok(None)
+    setup::read(dir)
 }
 
 async fn read_config(dir: PathBuf) -> Result<Option<RepoConfig>, String> {
@@ -382,16 +351,19 @@ impl<B: Backend> Orchestrator<B> {
         }
         let Some(me) = self.me.upgrade() else { return };
         let thread = thread.id.clone();
+        let checkout = PathBuf::from(&project.path);
         tokio::spawn(async move {
-            if let Err(error) = me.run_setup(&thread).await {
+            if let Err(error) = me.run_setup(&thread, checkout).await {
                 tracing::warn!(%thread, %error, "a worktree's setup script didn't start");
             }
         });
     }
 
-    async fn run_setup(&self, thread: &ThreadId) -> Result<(), RpcError> {
+    async fn run_setup(&self, thread: &ThreadId, checkout: PathBuf) -> Result<(), RpcError> {
         let dir = self.terminal_dir(thread).await?;
-        let Some(config) = read_config(dir.clone())
+        // New worktrees only have committed files. Read setup from the
+        // project checkout so the user's latest edit takes effect immediately.
+        let Some(config) = read_config(checkout)
             .await
             .map_err(|e| RpcError::new(ErrorCode::BadRequest, e))?
         else {
@@ -500,6 +472,17 @@ impl<B: Backend> Orchestrator<B> {
         use ftll_protocol::Reply;
         use ftll_protocol::repo::{Command as C, Reply as R};
         let reply = match command {
+            C::ScriptsSetup { project } => R::ProjectScripts {
+                scripts: self.project_scripts(project, None).await?,
+            },
+            C::ScriptsSaveSetup {
+                project,
+                expect,
+                setup,
+                run,
+            } => R::ProjectScripts {
+                scripts: self.project_scripts(project, Some((expect, setup, run))).await?,
+            },
             C::ScriptsList { thread } => R::Scripts {
                 scripts: self.scripts_list(thread).await?,
             },

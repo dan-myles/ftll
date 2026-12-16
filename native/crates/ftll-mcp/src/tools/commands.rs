@@ -148,6 +148,8 @@ pub const ROWS: &[Row] = &[
     row("project", "create", "project.create"),
     row("project", "publish", "git.publish"),
     row("project", "publish_owners", "git.publish_owners"),
+    row("project", "setup", "scripts.setup"),
+    row("project", "save_setup", "scripts.save_setup"),
     row("project", "scripts", "scripts.list"),
     row("project", "run_script", "scripts.run"),
     row("project", "stop_script", "scripts.stop"),

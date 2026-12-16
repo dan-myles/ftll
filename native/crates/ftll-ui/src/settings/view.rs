@@ -895,7 +895,7 @@ fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
                 .on_press(|s: &mut State| s.settings_page(Page::Usage)),
             None,
         ),
-        Control::Models | Control::Repositories => (el(), None),
+        Control::Models | Control::Repositories | Control::ProjectWorkspace => (el(), None),
         Control::Backdrop => (el(), Some(backdrops(s, th))),
     }
 }
