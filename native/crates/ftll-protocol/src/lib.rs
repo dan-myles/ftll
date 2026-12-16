@@ -319,7 +319,8 @@ use serde::{Deserialize, Serialize};
 /// 128: show individual PR checks and reviewers, and select a base branch on creation.
 /// 129: Include optional current activity in thread summaries and status events.
 /// 130: Named swarm repository attachments, per-item batch targets and project swarm pause.
-pub const PROTOCOL_VERSION: u32 = 130;
+/// 131: fetch the exact Autopilot candidate diff for a one-time review.
+pub const PROTOCOL_VERSION: u32 = 131;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

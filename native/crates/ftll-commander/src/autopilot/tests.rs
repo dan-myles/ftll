@@ -433,6 +433,18 @@ async fn a_rejected_edit_leaves_no_trace_and_a_rebase_preserves_the_new_base() {
     ] {
         assert!(index.prepare(&job, &view, check, &bad).await.is_err());
     }
+    let workflow = ".github/workflows/check.yml";
+    let mut ci = view.clone();
+    ci.head = make(workflow, "runs-on: ubuntu-22.04\n", &view.head).await;
+    let fix = patch(workflow, "runs-on: ubuntu-22.04", "runs-on: ubuntu-24.04");
+    let proposed = index.prepare(&job, &ci, check, &fix).await.unwrap();
+    assert!(proposed.workflow && !proposed.large());
+    let diff = index.diff(&ci.head, &proposed.oid).await.unwrap();
+    assert!(diff.contains(workflow) && diff.contains("+runs-on: ubuntu-24.04"));
+    for bad in ["continue-on-error: true", "env: secret"] {
+        let unsafe_edit = patch(workflow, "runs-on: ubuntu-22.04", bad);
+        assert!(index.prepare(&job, &ci, check, &unsafe_edit).await.is_err());
+    }
     let good = patch("story.txt", "Rain falls daily.", "Rain falls weekly.");
     let two = make("second.txt", "Wind blows.\n", &view.head).await;
     let mut multi = view.clone();
@@ -599,9 +611,10 @@ fn the_review_digest_survives_restart_even_before_the_construct_has_a_session() 
     }
 }
 
-#[test]
-fn approving_a_large_fix_survives_restart_but_cannot_follow_a_moving_head() {
-    use crate::autopilot::{candidate::Candidate, ledger, work};
+#[tokio::test]
+async fn a_review_survives_restart_and_authorizes_one_push_at_the_original_tip() {
+    use crate::autopilot::{candidate::Index, ledger, work};
+    use crate::repos::{carry::push_pinned, mirror::git};
     let dir = tempfile::tempdir().unwrap();
     let mut core = Core::open(dir.path()).unwrap();
     core.set_clock(Some(100));
@@ -620,31 +633,76 @@ fn approving_a_large_fix_survives_restart_but_cannot_follow_a_moving_head() {
         .unwrap();
     let mut view = failing();
     view.causes.remove(0);
+    let repo = dir.path().join("review.git");
+    let remote = dir.path().join("remote.git");
+    for path in [&repo, &remote] {
+        git(dir.path(), &["init", "--bare", path.to_str().unwrap()])
+            .await
+            .unwrap();
+    }
+    let url = remote.to_str().unwrap();
+    let index = Index::new(repo.clone()).await.unwrap();
+    let path = ".github/workflows/ci.yml";
+    view.files = vec![path.into()];
+    view.head = index.test_commit(None, path, "runs-on: ubuntu-22.04\n").await;
+    let branch = "refs/heads/agent/readme";
+    git(&repo, &["push", url, &format!("{}:{branch}", view.head)])
+        .await
+        .unwrap();
     let (b, revision) = due(&core);
     finish(&mut core, &b, revision, Some(Read::Open(view.clone())), 1).unwrap();
     let claim = ledger::next(&core).unwrap().unwrap();
     assert!(ledger::settle(&mut core, &claim.work, Some(1234)).unwrap());
-    let mut candidate = Candidate {
-        oid: "a".repeat(40),
-        summary: "Fix".into(),
-        rewrite: false,
-        files: 8,
-        lines: 400,
-        deleted: 200,
-    };
-    assert!(!candidate.large());
-    candidate.files = 9;
-    assert!(candidate.large());
-    candidate.files = 2;
-    candidate.lines = 401;
-    assert!(candidate.large());
+    let patch = format!(
+        "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-runs-on: ubuntu-22.04\n+runs-on: ubuntu-24.04\n"
+    );
+    let job_before = job(core.conn(), &thread).unwrap().unwrap();
+    let candidate = index
+        .prepare(&job_before, &view, &view.causes[0], &patch)
+        .await
+        .unwrap();
+    let mut large = candidate.clone();
+    large.files = 8;
+    large.lines = 400;
+    large.deleted = 200;
+    assert!(!large.large());
+    large.files = 9;
+    assert!(large.large());
+    large.files = 2;
+    large.lines = 401;
+    assert!(large.large());
+    let reviewed_oid = candidate.oid.clone();
     work::finish(&mut core, &claim.work, work::Outcome::Review(candidate)).unwrap();
     drop(core);
     let mut core = Core::open(dir.path()).unwrap();
     core.set_clock(Some(101));
     let entry = entries(&core).unwrap().pop().unwrap();
-    assert!(entry.detail.contains("401 lines"));
-    assert_eq!(entry.options[1], "Publish this candidate");
+    assert!(entry.detail.contains("workflow"));
+    use crate::autopilot::decisions::reviewed;
+    use ftll_protocol::autopilot as ap;
+    assert_eq!(entry.options, ["Keep on hold", "Check again", ap::ALLOW]);
+    assert_eq!(entry.recommended, Some(0));
+    let (_, start, oid) = reviewed(&core, &thread, &entry.key).unwrap();
+    assert_eq!(start, view.head);
+    assert_eq!(oid, reviewed_oid);
+    assert!(
+        index
+            .diff(&start, &oid)
+            .await
+            .unwrap()
+            .contains("+runs-on: ubuntu-24.04")
+    );
+    assert!(queue_answer(&mut core, &entry.key, ap::allow(&"d".repeat(40))).is_err());
+    assert!(
+        queue_answer(
+            &mut core,
+            &entry.key,
+            queue::Answer::Text {
+                text: ap::ALLOW.into()
+            }
+        )
+        .is_err()
+    );
     entry
         .decision_card
         .clone()
@@ -661,11 +719,60 @@ fn approving_a_large_fix_survives_restart_but_cannot_follow_a_moving_head() {
     .unwrap();
     let (_, revision) = due(&core);
     finish(&mut core, &b, revision, Some(Read::Open(view.clone())), 1).unwrap();
+    assert!(
+        ledger::next(&core).unwrap().is_none(),
+        "Check again did not publish"
+    );
+    let current = entries(&core).unwrap().pop().unwrap();
+    assert_ne!(current.key, entry.key);
+    assert!(reviewed(&core, &thread, &entry.key).is_err());
+    assert!(queue_answer(&mut core, &entry.key, ap::allow(&oid)).is_err());
+    queue_answer(&mut core, &current.key, ap::allow(&oid)).unwrap();
+    assert_eq!(
+        queue_answer(&mut core, &current.key, ap::allow(&oid)).unwrap(),
+        crate::queue::Answered::Again
+    );
+    let (_, revision) = due(&core);
+    finish(&mut core, &b, revision, Some(Read::Open(view.clone())), 1).unwrap();
     let resumed = ledger::next(&core).unwrap().unwrap();
     assert_eq!(crate::chief::guard::tokens(core.conn(), 101).unwrap(), (1234, 0));
-    assert!(job(core.conn(), &thread).unwrap().unwrap().reviews["check/ci/tests"].approved);
-    work::finish(&mut core, &resumed.work, work::Outcome::Check).unwrap();
-    view.head = "e".repeat(40);
+    let mut moved = job(core.conn(), &thread).unwrap().unwrap();
+    assert!(moved.reviews["check/ci/tests"].approved);
+    let mut changed = view.clone();
+    changed.head = "e".repeat(40);
+    moved.record(Read::Open(changed), 102);
+    assert!(moved.reviews.is_empty());
+    let w = &resumed.work;
+    assert!(!w.claim_push(&mut core, &oid).unwrap(), "checks still pending");
+    core.conn()
+        .execute(
+            "UPDATE autopilot_work SET phase='checks' WHERE request=?1",
+            [w.id()],
+        )
+        .unwrap();
+    assert!(!w.claim_push(&mut core, &view.head).unwrap(), "different commit");
+    assert!(w.claim_push(&mut core, &oid).unwrap());
+    assert!(!w.claim_push(&mut core, &oid).unwrap(), "grant consumed");
+    push_pinned(&repo, &b.repo, url, &b.branch, &view.head, &oid)
+        .await
+        .unwrap();
+    assert_eq!(git(&remote, &["rev-parse", branch]).await.unwrap().trim(), oid);
+    let later = index
+        .test_commit(Some(&oid), path, "runs-on: ubuntu-latest\n")
+        .await;
+    assert!(
+        push_pinned(&repo, &b.repo, url, &b.branch, &view.head, &later)
+            .await
+            .is_err()
+    );
+    assert_eq!(git(&remote, &["rev-parse", branch]).await.unwrap().trim(), oid);
+    work::finish(
+        &mut core,
+        w,
+        work::Outcome::Published(oid.clone(), "Fix workflow".into()),
+    )
+    .unwrap();
+    view.head = oid;
     let (_, revision) = due(&core);
     finish(&mut core, &b, revision, Some(Read::Open(view)), 1).unwrap();
     let updated = job(core.conn(), &thread).unwrap().unwrap();

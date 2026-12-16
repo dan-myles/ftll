@@ -56,6 +56,53 @@ impl Work {
         c.read(move |core| owned.current(core)).await.unwrap_or(false)
     }
 
+    /// Consume the grant in the same transaction that records an attempted
+    /// push. Recovery reconciles the remote tip and cannot spend it again.
+    pub fn claim_push(&self, core: &mut Core, oid: &str) -> crate::Result<bool> {
+        if !self.current(core)? {
+            return Ok(false);
+        }
+        let Some(cause) = &self.cause else {
+            return Ok(false);
+        };
+        let Some(mut job) = load(core.conn(), &self.binding)? else {
+            return Ok(false);
+        };
+        let review = job.reviews.remove(&cause.key);
+        if review
+            .as_ref()
+            .is_some_and(|r| !r.approved || r.epoch != self.lease.epoch || r.candidate.oid != oid)
+        {
+            return Ok(false);
+        }
+        let now = core.now();
+        let mut claimed = false;
+        core.write(vec![], |tx| {
+            if tx.execute(
+                "UPDATE autopilot_work SET phase='push',candidate=?2
+                 WHERE request=?1 AND phase='checks' AND candidate IS NULL AND superseded=0",
+                params![self.id(), oid],
+            )? == 0
+            {
+                return Ok(());
+            }
+            if review.is_some() {
+                job.save(tx)?;
+            }
+            claimed = true;
+            audit(
+                tx,
+                self.id(),
+                Some(&self.binding.thread),
+                "push",
+                self.reason(),
+                oid,
+                now,
+            )
+        })?;
+        Ok(claimed)
+    }
+
     /// A write consumes its phase before the network call. A crash from this point
     /// is uncertain until the next observation proves the outcome.
     pub async fn begin(&self, c: &Commander, phase: &'static str, oid: Option<&str>) -> bool {
