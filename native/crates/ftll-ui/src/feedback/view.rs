@@ -15,25 +15,6 @@ const SIDE: f32 = 280.0;
 /// An issue page's measure.
 const PAGE: f32 = 760.0;
 
-/// The rail's button for the screen.
-pub fn rail_button(s: &State, th: &Theme) -> El {
-    let on = s.feedback.open && !s.sidebar.settings;
-    let base = el()
-        .key("rail-issues")
-        .role("button")
-        .help(th.tr("Issues agents filed"))
-        .label(th.tr("Issues agents filed"))
-        .expanded(on)
-        .focusable(true)
-        .hit()
-        .size(size::ICON_BUTTON, size::ICON_BUTTON)
-        .center()
-        .border(1., th.line_strong);
-    let base = if on { base } else { motion::hover(base, th.hover) };
-    base.child(icon::icon(&icon::FLAG, if on { th.on_action } else { th.ink2 }))
-        .on_press(State::toggle_feedback)
-}
-
 /// The screen's title row in the L frame's top bar.
 pub fn bar_title(s: &State, th: &Theme) -> El {
     let open = s.feedback.page.as_ref().map_or(0, |page| page.stats.open);

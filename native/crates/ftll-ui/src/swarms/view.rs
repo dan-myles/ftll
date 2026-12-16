@@ -1,4 +1,4 @@
-//! How the Swarms screen draws: its rail button, its title row, and the screen itself (every
+//! How the Swarms screen draws: its title row, and the screen itself (every
 //! swarm with its running batches, or what a swarm and a batch are and how to start one). Every
 //! value comes from the design tokens.
 
@@ -9,7 +9,7 @@ use super::{repo_of, running};
 use crate::app::State;
 use crate::sidebar::orchestrators::Orchestrator;
 use crate::theme::parts::{self, Tone};
-use crate::theme::{self, Status, Theme, icon, motion, size, space, text};
+use crate::theme::{self, Status, Theme, motion, space, text};
 
 /// The list's measure.
 const MEASURE: f32 = 720.0;
@@ -19,28 +19,6 @@ pub const SWARM: &str =
     "A swarm is a long-running orchestrator that plans work and hands it to threads across your machines.";
 /// What a batch is, in one line.
 pub const BATCH: &str = "A batch runs one brief over many items at once, a thread for each.";
-
-/// The rail's button for the screen.
-pub fn rail_button(s: &State, th: &Theme) -> El {
-    let on = s.swarms.open && !s.sidebar.settings;
-    let base = el()
-        .key("rail-swarms")
-        .role("button")
-        .help(th.tr("Swarms"))
-        .label(th.tr("Swarms"))
-        .expanded(on)
-        .focusable(true)
-        .hit()
-        .size(size::ICON_BUTTON, size::ICON_BUTTON)
-        .center()
-        .border(1., th.line_strong);
-    let base = if on { base } else { motion::hover(base, th.hover) };
-    base.child(icon::icon(
-        &icon::NETWORK,
-        if on { th.on_action } else { th.ink2 },
-    ))
-    .on_press(State::toggle_swarms)
-}
 
 /// The screen's title row in the L frame's top bar: its name, and how many are working.
 pub fn bar_title(s: &State, th: &Theme) -> El {

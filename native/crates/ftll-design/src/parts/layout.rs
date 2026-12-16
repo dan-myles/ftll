@@ -196,9 +196,7 @@ pub fn l_side_width(look: WindowLook, open: bool) -> f32 {
         }
 }
 
-/// The window as an L of chrome (v4): the rail down the left turning into the top bar across
-/// the top, one continuous surface with no seam, and inside it the sidebar panel (over its
-/// backdrop) and the main column, inset under a rounded corner where the L turns.
+/// The rail and top bar share a ground. Rules separate them from the list and reading column.
 pub fn l_frame(th: &Theme, look: WindowLook, window_size: (f32, f32), f: LFrame) -> El {
     use crate::theme::backdrop;
     use crate::window::{ChromeMaterial, Inset};
@@ -206,8 +204,8 @@ pub fn l_frame(th: &Theme, look: WindowLook, window_size: (f32, f32), f: LFrame)
         .sidebar_picture(th)
         .filter(|b| *b != backdrop::Backdrop::Lookout);
     let frost = look.chrome == ChromeMaterial::Frost;
-    // The L: solid, a step below the ground, or the backdrop's frost across the whole window.
-    let root = el().key("window").w_full().h_full().fill(th.well).children(
+    // The optional frost still runs under the entire frame.
+    let root = el().key("window").w_full().h_full().fill(th.base).children(
         picture
             .filter(|_| frost)
             .map(|b| backdrop::view(b, look.frost, th, window_size.0, window_size.1)),
@@ -242,16 +240,7 @@ pub fn l_frame(th: &Theme, look: WindowLook, window_size: (f32, f32), f: LFrame)
             .clip_corners([L_CORNER, 0.0, 0.0, 0.0])
             .fill(th.base)
             .children(side.map(|p| side_place(p.border_sides(glass::RIGHT, th.line))))
-            .child(f.main.grow(1.0).shrink().w(0.0).h_full())
-            // One hairline along the inset's top and left, round the corner, over both
-            // surfaces.
-            .child(
-                el().absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .corners([L_CORNER, 0.0, 0.0, 0.0])
-                    .border(1.0, th.line),
-            ),
+            .child(f.main.grow(1.0).shrink().w(0.0).h_full()),
         Inset::Separate => row()
             .key("inset")
             .grow(1.0)
@@ -280,15 +269,19 @@ pub fn l_frame(th: &Theme, look: WindowLook, window_size: (f32, f32), f: LFrame)
             ),
     };
     root.child(
-        col().w_full().h_full().child(f.bar.w_full().h(L_BAR)).child(
-            row()
-                .w_full()
-                .grow(1.0)
-                .shrink()
-                .min_h(0.0)
-                .child(f.rail.w(size::RAIL).h_full())
-                .child(inset),
-        ),
+        col()
+            .w_full()
+            .h_full()
+            .child(f.bar.w_full().h(L_BAR).border_sides(glass::BOTTOM, th.line))
+            .child(
+                row()
+                    .w_full()
+                    .grow(1.0)
+                    .shrink()
+                    .min_h(0.0)
+                    .child(f.rail.w(size::RAIL).h_full())
+                    .child(inset),
+            ),
     )
     .children(f.overlays)
     .children(crate::window::stand_ins())
@@ -446,7 +439,7 @@ pub fn sidebar_with_observer(
             col()
                 .key("sidebar-head")
                 .w_full()
-                .px(space::X2)
+                .px(size::LIST_MARGIN)
                 .pt(space::X1)
                 .pb(space::X2)
                 .child(h)
@@ -458,7 +451,7 @@ pub fn sidebar_with_observer(
                 .grow(1.0)
                 .shrink()
                 .min_h(0.0)
-                .px(space::X2)
+                .px(size::LIST_MARGIN)
                 .scroll(ScrollSpec { stick_bottom: false })
                 // Rows fade as they pass under the foot rather than cut mid-line.
                 .clip_fade(0.0, 0.0, 0.0, space::X6)
@@ -468,7 +461,7 @@ pub fn sidebar_with_observer(
             col()
                 .key("sidebar-foot")
                 .w_full()
-                .px(space::X2)
+                .px(size::LIST_MARGIN)
                 .pt(space::X2)
                 .child(foot),
         )

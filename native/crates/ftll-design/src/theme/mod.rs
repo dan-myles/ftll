@@ -59,21 +59,21 @@ pub mod size {
     /// Onboarding and dialog buttons.
     pub const CONTROL_LG: f32 = 38.0;
     /// The title row of a region: the sidebar's and the main column's bars, a pane's head.
-    pub const BAR: f32 = 48.0;
-    pub const SIDEBAR: f32 = 280.0;
+    pub const BAR: f32 = 44.0;
+    pub const SIDEBAR: f32 = 288.0;
     /// Two lines at the default greeting size, beside the observatory.
     pub const GREETING: f32 = 440.0;
     /// Minimum width of a machine column and its load meter.
     pub const MACHINE: f32 = 300.0;
-    /// The icon rail beside the sidebar's list: a 28 pt button and 8 on either side.
-    pub const RAIL: f32 = 44.0;
+    /// The icon rail beside the sidebar's list: a 36 pt button and 8 on either side.
+    pub const RAIL: f32 = 52.0;
+    pub const LIST_MARGIN: f32 = 10.0;
+    pub const LIST_INSET: f32 = 12.0;
     /// From a sidebar section's header to its first row, in every section.
     pub const SECTION_GAP: f32 = 4.0;
-    /// A sidebar thread on one line: T3 Code's `h-9`, so a long list breathes.
-    pub const THREAD: f32 = 36.0;
-    /// A sidebar thread: two lines, a 24 pt title line and a 16 pt meta line in 4 of padding:
-    /// Synara's rhythm (measured at 44 from its product shots) with room between the rows.
-    pub const THREAD_TWO: f32 = 48.0;
+    /// Paper's ThreadRow, with and without a second line.
+    pub const THREAD: f32 = 34.0;
+    pub const THREAD_TWO: f32 = 50.0;
     /// A tab in the titlebar while the sidebar is closed.
     pub const TAB: f32 = 30.0;
     /// Transcript and composer.
@@ -168,6 +168,8 @@ pub mod tint {
     pub const WASH: f32 = 0.14;
     /// That status colour's border around the wash.
     pub const EDGE: f32 = 0.32;
+    /// Muted ink over a raised button gives its edge the weight of an input.
+    pub const BUTTON_EDGE: f32 = 0.23;
     /// The edge of a surface waiting on you.
     pub const WAITING_EDGE: f32 = 0.5;
     /// Hover and press over a filled `action` control, in its own ink.
@@ -471,11 +473,12 @@ impl Theme {
     }
 
     fn dark() -> Theme {
-        let ink = swatch("#f4f3ed");
+        let p = &*brand::NIGHT;
+        let ink = p.foreground;
         let ok = oklch(0.8, 0.069, 152.0);
-        let fail = oklch(0.75, 0.102, 25.0);
-        let signal = swatch("#ffb239");
-        let action = ink;
+        let fail = p.destructive;
+        let signal = p.signal;
+        let action = p.primary;
         Theme {
             dark: true,
             reduced_motion: false,
@@ -484,21 +487,22 @@ impl Theme {
             text_scale: 1.0,
             texture: Texture::Full,
             language: Language::English,
-            base: swatch("#171816"),
-            raised: swatch("#242524"),
-            well: swatch("#0e0f0e"),
-            bubble: swatch("#313230"),
-            panel: swatch("#20211f"),
-            line: Color::WHITE.alpha(0.115),
-            line_strong: Color::WHITE.alpha(0.25),
+            base: p.background,
+            raised: p.card,
+            well: p.well,
+            bubble: p.card,
+            panel: p.sidebar,
+            line: p.border,
+            // An opaque edge throughout the transition from a rule to a selected field.
+            line_strong: p.input,
             ink,
-            ink2: swatch("#c9cac4"),
-            ink3: swatch("#a6a7a0"),
+            ink2: swatch("#C9C8C3"),
+            ink3: p.muted_foreground,
             signal,
             signal_mark: signal,
-            on_signal: oklch(0.21, 0.03, 70.0),
+            on_signal: p.signal_foreground,
             signal_wash: signal.alpha(0.07),
-            live: swatch("#e7e9e9"),
+            live: p.live,
             fail,
             merged: oklch(0.79, 0.036, 300.0),
             ok,
@@ -511,17 +515,17 @@ impl Theme {
                 oklch(0.76, 0.10, 310.0),
             ],
             action,
-            on_action: swatch("#151614"),
+            on_action: p.primary_foreground,
             hover: Color::WHITE.alpha(0.045),
             row_ground: Color::TRANSPARENT,
             press: Color::WHITE.alpha(0.08),
-            select: Color::WHITE.alpha(0.105),
+            select: p.accent,
             text_select: ink.alpha(0.2),
             add_bg: ok.alpha(0.12),
             del_bg: fail.alpha(0.12),
             scrim: oklcha(0.10, 0.0, 0.0, 0.32),
             rail: oklcha(0.0, 0.0, 0.0, 0.16),
-            float: swatch("#222320").alpha(0.90),
+            float: p.card.alpha(0.90),
             shadow: Color::BLACK,
             dither_lo: oklcha(0.56, 0.005, 90.0, 0.55),
             dither_hi: oklcha(0.82, 0.008, 90.0, 0.85),

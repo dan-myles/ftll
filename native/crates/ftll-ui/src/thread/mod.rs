@@ -267,7 +267,7 @@ struct Bar {
 /// the tool filter and Find. A drag region, a hairline below.
 fn bar(th: &Theme, b: Bar) -> El {
     let language = th.language;
-    let natural = rune::text::measure(&b.title, &[], th.text(text::READ_STRONG), None).0;
+    let natural = rune::text::measure(&b.title, &[], th.text(text::BAR_TITLE), None).0;
     let has_title = !b.title.is_empty();
     let filtered = b.mode != ToolVisibility::All;
     let row_el = row()
@@ -287,9 +287,8 @@ fn bar(th: &Theme, b: Bar) -> El {
                 .center_y()
                 .shrink()
                 .min_w(0.0)
-                .child(icon::small(&icon::FOLDER, th.ink3))
-                .child(text::clipped(th, name, text::UI).color(th.ink2).shrink())
-                .children(has_title.then(|| icon::small(&icon::CHEVRON_RIGHT, th.ink3)))
+                .child(text::clipped(th, name, text::BAR_TITLE).color(th.ink3).shrink())
+                .children(has_title.then(|| text::line(th, "/", text::BAR_TITLE).color(th.ink3)))
         }))
         // With the sidebar closed the open tab names the thread, so the bar doesn't repeat it.
         .children(has_title.then(|| {
@@ -308,7 +307,7 @@ fn bar(th: &Theme, b: Bar) -> El {
                             .min_w(0.0)
                             .child(theme::motion::words(
                                 th,
-                                text::clipped(th, b.title.clone(), text::READ_STRONG)
+                                text::clipped(th, b.title.clone(), text::BAR_TITLE)
                                     .key(format!("thread-title-words.{}", b.title))
                                     .color(th.ink)
                                     .shrink(),

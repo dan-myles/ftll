@@ -50,14 +50,6 @@ def quant(pos, mask):
     return rgba
 
 
-def env_pos(ry):
-    """Reflected-vector y -> position on the chrome ramp: sky, a hard horizon, then sunset."""
-    sky = (1 - np.clip(ry, 0, 1)) * 2.0
-    ground = 3.0 + np.clip(-ry, 0, 1) ** 0.7 * 2.0
-    hor = 2.0 + (np.clip(-ry, 0, 0.06) / 0.06)
-    return np.where(ry >= 0, sky, np.where(ry > -0.06, hor, ground))
-
-
 # ---------- wordmark (the picked 02) ----------
 def wordmark(size=92, pad=6, shadow=True):
     f = ImageFont.truetype(SG, size)
@@ -82,102 +74,6 @@ def wordmark(size=92, pad=6, shadow=True):
         sh = np.roll(np.roll(m, 3, 0), 3, 1) & ~m & (T(h, w) < 0.5)
         rgba[sh] = (54, 58, 66, 255)
     return rgba
-
-
-def render(P, N, size, zoom, tilt=(-55, 120), spec=True):
-    def rot(ax, th):
-        c, s = np.cos(th), np.sin(th)
-        return {
-            "x": np.array([[1, 0, 0], [0, c, -s], [0, s, c]]),
-            "y": np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]]),
-            "z": np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]),
-        }[ax]
-
-    M = (
-        rot("x", np.radians(tilt[0]))
-        @ rot("y", np.radians(-8))
-        @ rot("z", np.radians(tilt[1]))
-    )
-    P = P @ M.T
-    N = N @ M.T
-    S = 3
-    R = size * S
-    cam = 3.8
-    zc = cam - P[..., 2]
-    sx = R / 2 + P[..., 0] * zoom * R * cam / zc / 3
-    sy = R / 2 - P[..., 1] * zoom * R * cam / zc / 3
-    V = -P.copy()
-    V[..., 2] += cam
-    V /= np.linalg.norm(V, axis=-1, keepdims=True)
-    facing = (N * V).sum(-1)
-    N = np.where(facing[..., None] < 0, -N, N)
-    Rv = 2 * (N * V).sum(-1)[..., None] * N - V
-    pos = env_pos(Rv[..., 1] * 0.92 + 0.08)
-    if spec:
-        L = np.array([-0.45, 0.6, 0.66])
-        L /= np.linalg.norm(L)
-        hl = np.clip((Rv * L).sum(-1), 0, 1) ** 40
-        pos = np.where(hl > 0.5, 0.0, pos)
-    ix = np.round(sx).astype(int).ravel()
-    iy = np.round(sy).astype(int).ravel()
-    ok = (ix >= 0) & (ix < R) & (iy >= 0) & (iy < R)
-    z = zc.ravel()[ok]
-    o = np.argsort(-z)
-    img = np.full((R, R), -1.0)
-    img[iy[ok][o], ix[ok][o]] = pos.ravel()[ok][o]
-    # downsample: majority of coverage, mean of pos
-    cov = (img >= 0).reshape(size, S, size, S).mean((1, 3))
-    val = np.where(img >= 0, img, 0).reshape(size, S, size, S).sum((1, 3))
-    cnt = (img >= 0).reshape(size, S, size, S).sum((1, 3))
-    pos_s = val / np.maximum(cnt, 1)
-    return quant(pos_s, cov > 0.4)
-
-
-def mobius(n=3000, m=300, w=0.5):
-    u = np.linspace(0, 2 * np.pi, n, endpoint=False)
-    v = np.linspace(-1, 1, m)
-    U, V = np.meshgrid(u, v, indexing="ij")
-    P = np.stack(
-        [
-            (1 + w * V * np.cos(U / 2)) * np.cos(U),
-            (1 + w * V * np.cos(U / 2)) * np.sin(U),
-            w * V * np.sin(U / 2),
-        ],
-        -1,
-    )
-    du = np.roll(P, -1, 0) - np.roll(P, 1, 0)
-    dv = np.gradient(P, axis=1)
-    N = np.cross(du, dv)
-    return P, N / (np.linalg.norm(N, axis=-1, keepdims=True) + 1e-9)
-
-
-def beta_icon(sym, size=256):
-    yy, xx = np.mgrid[0:size, 0:size].astype(float)
-    n = 5
-    sq = (
-        np.abs((xx - size / 2) / (size * 0.45)) ** n
-        + np.abs((yy - size / 2) / (size * 0.45)) ** n
-    ) <= 1
-    base = np.zeros((size, size, 4), np.uint8)
-    base[sq] = (11, 12, 14, 255)
-    g = np.clip(1 - yy / size, 0, 1) ** 2 * 0.24
-    t8 = np.tile(bayer(8), (size // 8 + 1, size // 8 + 1))[:size, :size]
-    dots = sq & (g > t8) & ((xx.astype(int) % 2 == 0) & (yy.astype(int) % 2 == 0))
-    base[dots] = (52, 66, 118, 255)
-    rim = sq & ~(
-        (
-            np.abs((xx - size / 2) / (size * 0.45 - 1.5)) ** n
-            + np.abs((yy - size / 2) / (size * 0.45 - 1.5)) ** n
-        )
-        <= 1
-    )
-    base[rim] = (54, 59, 66, 255)
-    s = Image.fromarray(sym).resize((int(size * 0.72), int(size * 0.72)), Image.NEAREST)
-    im = Image.fromarray(base)
-    im.alpha_composite(
-        s, ((size - s.width) // 2, (size - s.height) // 2 + round(size / 64))
-    )
-    return im
 
 
 def lorenz(n, dt=0.006):
@@ -263,6 +159,7 @@ def icon(
     rim=(54, 59, 66),
     squircle=True,
     frac=0.74,
+    avatar=None,
 ):
     yy, xx = np.mgrid[0:size, 0:size].astype(float)
     n = 5
@@ -291,11 +188,12 @@ def icon(
         ) <= 1
         base[sq & ~inner] = (*rim, 255)
     sp = round(size * frac)
-    sym = ramp_mask(symbol_mask(sp), ramp)
+    if avatar is None:
+        sym = Image.fromarray(ramp_mask(symbol_mask(sp), ramp))
+    else:
+        sym = avatar.resize((sp, sp), Image.Resampling.LANCZOS)
     im = Image.fromarray(base)
-    im.alpha_composite(
-        Image.fromarray(sym), ((size - sp) // 2, (size - sp) // 2 + size // 40)
-    )
+    im.alpha_composite(sym, ((size - sp) // 2, (size - sp) // 2 + size // 40))
     return im
 
 
@@ -341,7 +239,7 @@ def write_iconset(name, art):
             for scale in [1, 2]:
                 pixels = size * scale
                 suffix = "@2x" if scale == 2 else ""
-                original = art[min(pixels, 256)]
+                original = art.get(pixels, art[256])
                 original.resize((pixels, pixels), Image.NEAREST).save(
                     folder / f"icon_{size}x{size}{suffix}.png"
                 )
@@ -365,10 +263,14 @@ if __name__ == "__main__":
         Image.fromarray(ramp_mask(mask, RAMP)).save(OUT / f"lorenz-{size}.png")
     sizes = [16, 32, 64, 128, 256]
     normal = {s: icon(s) for s in sizes}
-    ribbon = render(*mobius(), 112, 1.0)
-    beta = {s: beta_icon(ribbon, s) for s in sizes}
     normal[256].save(OUT / "app.png")
-    beta[256].save(OUT / "beta.png")
+    # Paper supplies pixel drawings for small sizes and a full-size Beta tile.
+    tile = Image.open(OUT / "beta.png")
+    beta = {s: Image.open(OUT / f"beta-{s}.png") for s in (16, 32)}
+    beta[64] = icon(64, frac=0.75, avatar=Image.open(OUT / "construct-64.png"))
+    beta[64].save(OUT / "beta-64.png")
+    for s in (128, 256, 512, 1024):
+        beta[s] = tile.resize((s, s), Image.Resampling.LANCZOS)
     launch()
     if sys.platform == "darwin":
         write_iconset("AppIcon", normal)

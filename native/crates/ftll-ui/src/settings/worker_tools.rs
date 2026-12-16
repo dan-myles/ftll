@@ -222,14 +222,14 @@ fn cell(
     let Some(channel) = channels.iter().find(|c| c.kind == tool.channel) else {
         return col().key(key).w(0.0).grow(1.0);
     };
-    // Motion (A1): a cell has two forms, a tool's switch or why it can't run here; when it moves
-    // from one to the other the new form fades in where the old stood.
+    // A switch replaces its unavailable reason in the same space. Keep the slot covered
+    // while the row changes height. Fading through the ground here flashes between forms.
     if channel.mark == Some(Status::Offline) && !channel.switchable {
         return col()
             .key(key.clone())
             .w(0.0)
             .grow(1.0)
-            .child(theme::motion::screen(
+            .child(theme::motion::replace(
                 row()
                     .key(format!("{key}.form-unavailable"))
                     .w_full()
@@ -361,7 +361,11 @@ fn cell(
                 ),
         ));
     }
-    col().key(key).w(0.0).grow(1.0).child(theme::motion::screen(form))
+    col()
+        .key(key)
+        .w(0.0)
+        .grow(1.0)
+        .child(theme::motion::replace(form))
 }
 
 /// A channel's figure with what it counts, short enough for the column: "1/4 busy", "1/6

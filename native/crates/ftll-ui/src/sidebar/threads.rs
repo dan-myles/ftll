@@ -16,14 +16,15 @@ use crate::widgets::MenuAt;
 /// Height when a thread has details to show below its title.
 pub const ROW_HEIGHT: f32 = size::THREAD_TWO;
 /// The title's line in a row: the mark, the title, its shelf icon and the time share it.
-const LINE: f32 = 24.0;
+const LINE: f32 = text::LIST_TITLE.line_height;
 /// The meta line under it.
-const META: f32 = 16.0;
+const META: f32 = text::LIST_META.line_height;
+const GAP: f32 = 2.;
 /// The narrowest a worktree's name gets on the meta line: its icon and about nine characters.
 const WORKTREE_MIN: f32 = 84.0;
 
 /// A thread, swarm and group header share this inset.
-pub const INDENT: f32 = space::X2;
+pub const INDENT: f32 = size::LIST_INSET;
 
 /// A drag of one row within its section.
 #[derive(Debug, Clone, PartialEq)]
@@ -276,13 +277,14 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
             .min_w(0.0)
             .label(label)
             .child(icon::small(glyph, th.ink3))
-            .child(text::caption(th, words).shrink())
+            .child(text::clipped(th, words, text::LIST_META).color(th.ink3).shrink())
     };
     let mut items = Vec::new();
     // Working section (N1): which project, first.
     if let Some(project) = working_project(s, thread) {
         items.push(
-            text::caption(th, project)
+            text::clipped(th, project, text::LIST_META)
+                .color(th.ink3)
                 .shrink()
                 .test_id(format!("working-project-{}", thread.id)),
         );
@@ -327,7 +329,7 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
         // Keep the clock and other details still. Only the new status fades
         // in, even when the row itself is moving into place.
         items.push(motion::screen(
-            text::caption(th, words)
+            text::clipped(th, words, text::LIST_META)
                 .key(format!("status-words.{}", glance.label()))
                 .color(ink)
                 .shrink(),
@@ -432,37 +434,38 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         || glance.is_some_and(Glance::waits)
         || glance == Some(Glance::Failed);
     let title = match &s.sidebar.renaming {
-        Some(renaming) if *renaming == thread.id => {
-            glass::well(th, text_input(&s.sidebar.rename, th.text(text::UI)), radius::CHIP)
-                .key("rename")
-                .label(th.tr("Thread title"))
-                .color(th.ink)
-                .single_line()
-                .grow(1.0)
-                .h(size::CHIP)
-                .px(space::X1 + 2.0)
-                .outline(1.5, 0.0, th.ink.alpha(tint::FOCUS))
-                .on_edit(|s: &mut State| &mut s.sidebar.rename)
-                .on_submit(|s: &mut State, _| s.commit_rename())
-                .on_input_key(|s: &mut State, key, _| {
-                    let escape = key.key == rune::Key::Escape;
-                    if escape {
-                        s.cancel_rename();
-                    }
-                    escape
-                })
-        }
-        // A change of selection leaves the title at its measured width.
+        Some(renaming) if *renaming == thread.id => glass::well(
+            th,
+            text_input(&s.sidebar.rename, th.text(text::LIST_TITLE)),
+            radius::CHIP,
+        )
+        .key("rename")
+        .label(th.tr("Thread title"))
+        .color(th.ink)
+        .single_line()
+        .grow(1.0)
+        .h(size::CHIP)
+        .px(space::X1 + 2.0)
+        .outline(1.5, 0.0, th.ink.alpha(tint::FOCUS))
+        .on_edit(|s: &mut State| &mut s.sidebar.rename)
+        .on_submit(|s: &mut State, _| s.commit_rename())
+        .on_input_key(|s: &mut State, key, _| {
+            let escape = key.key == rune::Key::Escape;
+            if escape {
+                s.cancel_rename();
+            }
+            escape
+        }),
         // Clear a previous name before the new one rises on the same line.
         _ => motion::words(
             th,
             text::clipped(
                 th,
                 thread.title.clone(),
-                if thread.sidebar.unread {
-                    text::UI_STRONG
+                if selected || thread.sidebar.unread {
+                    text::LIST_STRONG
                 } else {
-                    text::UI
+                    text::LIST_TITLE
                 },
             )
             .key(format!("title-{}.{}", thread.id, thread.title))
@@ -500,7 +503,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     let when = ago(th.language, s.sidebar.now(), thread.updated_at);
     let meta = has_meta(s, thread);
     let two = meta || s.sidebar.bare == Bare::TimeLeft;
-    let time = text::caption(th, when);
+    let time = text::line(th, when, text::LIST_META).color(th.ink3);
     // On one line with no state mark, the time takes the trailing slot.
     let (time_up, time_down) = if two {
         (None, Some(time))
@@ -530,7 +533,9 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
             motion::screen(end.key(format!("{}.{state}", if two { "mark" } else { "meta" })))
                 .group_opacity(1.0, if renaming { 1.0 } else { 0.0 }),
         )
-        .children((!renaming).then(|| menu_button.pin(None, Some(1.0), Some(-3.0), None)));
+        .children(
+            (!renaming).then(|| menu_button.pin(None, Some((LINE - size::CHIP) / 2.), Some(-3.0), None)),
+        );
     let base = row()
         .key(key)
         // While renaming the row is a field, not a row the alignment audit measures.
@@ -548,11 +553,11 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         .h(row_height(s, thread))
         .pl(INDENT)
         .pr(space::X2)
-        .radius(radius::PIXEL)
-        // Two lines hang from the top: 4, the title's 24, the meta's 16, 4. One sits in 36.
+        .radius(radius::CONTROL)
+        // Centre the same text block in both row heights.
         .items_start()
         .pt(if two {
-            (ROW_HEIGHT - LINE - META) / 2.0
+            (ROW_HEIGHT - LINE - GAP - META) / 2.0
         } else {
             (size::THREAD - LINE) / 2.0
         });
@@ -608,7 +613,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                     .children(meta.then(|| el().grow(1.0)))
                     .children(time_down.map(|t| if meta { t.mr(space::X1) } else { t }));
                 let key = if named { "with-project" } else { "without-project" };
-                motion::screen(col().key(key).w_full().h(META)).child(line)
+                motion::screen(col().key(key).w_full().mt(GAP).h(META)).child(line)
             })),
     );
     if !section.is_empty() && super::layout::side_parent(thread).is_none() {

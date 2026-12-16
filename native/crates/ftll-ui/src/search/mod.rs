@@ -17,7 +17,7 @@ use ftll_protocol::{Command, Reply, RequestId, SearchField, SearchHit, ThreadId,
 use rune::{El, Span, Tx, col, row};
 
 use crate::app::State;
-use crate::theme::{Theme, glass, icon, motion, parts, size, space, text};
+use crate::theme::{Theme, icon, motion, parts, radius, size, space, text};
 
 /// Keep the field mounted and ready for the next query. Escape still belongs to
 /// the enclosing palette or find bar when it already closes that surface.
@@ -148,11 +148,11 @@ pub fn hit_row(s: &State, th: &Theme, hit: &SearchHit, current: bool) -> El {
         .focusable(true)
         .hit()
         .w_full()
-        .min_h(size::ROW)
-        .px(space::X2)
-        .py(space::X1 + 1.0)
-        .gap(1.0)
-        .border_sides(glass::BOTTOM, th.line);
+        .min_h(size::THREAD_TWO)
+        .px(size::LIST_INSET)
+        .py(6.)
+        .gap(2.)
+        .radius(radius::CONTROL);
     let item = if current {
         parts::selected_row(th, item)
     } else {
@@ -179,18 +179,15 @@ pub fn hit_row(s: &State, th: &Theme, hit: &SearchHit, current: bool) -> El {
     let hit_ = hit.clone();
     item.on_press(move |s: &mut State| s.open_hit(&hit_))
         .child(
-            row()
-                .w_full()
-                .gap(space::X2)
-                .child(
-                    marked(th, &hit.title, &hit.title_marks, true)
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0),
-                )
-                .center_y()
-                .child(text::caption(th, place(s, hit)).shrink()),
+            marked(th, &hit.title, &hit.title_marks, true)
+                .font(th.text(if current {
+                    text::LIST_STRONG
+                } else {
+                    text::LIST_TITLE
+                }))
+                .w_full(),
         )
+        .child(text::clipped(th, place(s, hit), text::LIST_META).color(th.ink3))
         .children(snippet)
 }
 

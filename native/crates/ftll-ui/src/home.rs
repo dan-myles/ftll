@@ -676,6 +676,8 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
     motion::hover(
         entry
             .matched(format!("home-thread-{}", thread.id))
+            // A cross-section move spans the page, well beyond a hover wash.
+            .matched_motion(motion::GLIDE)
             .role("button")
             .label(thread.title.clone())
             .hit(),

@@ -128,7 +128,14 @@ impl Button {
         // button changing tone (Log opening reads as pressed) changes a colour, which springs,
         // never the border's width, which steps.
         b = if self.tone == Tone::Secondary {
-            b.radius(radius::PIXEL).border(1.0, th.line_strong)
+            // The key can start with no edge at all. Fade in a tint of the ink over
+            // its fill so the edge follows the fill as the button changes tone.
+            let edge = if th.dark {
+                th.ink3.alpha(tint::BUTTON_EDGE)
+            } else {
+                th.line_strong
+            };
+            b.radius(radius::PIXEL).border(1.0, edge)
         } else if self.tone == Tone::Destructive {
             b.radius(radius::PIXEL).border(1.0, th.fail)
         } else {

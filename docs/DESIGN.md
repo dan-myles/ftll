@@ -27,8 +27,11 @@ Saved Studio documents continue to use the fonts named in their stylesheets.
 
 Use `brand::wordmark` for the name and `brand::symbol` for the Lorenz attractor.
 At 112 pt wide or smaller on a light surface, the wordmark starts in ink and drops
-the offset shadow. The Beta app uses the Möbius icon. Run `scripts/app-icon.sh` on macOS with Pillow and
-NumPy to regenerate the marks, both icon sets and the grain positions. The six colours
+the offset shadow. Use `brand::construct` for the blue AI avatar and `brand::maya` for
+the second construct in shared work. Each picks a drawing for the requested size.
+The release app uses the Lorenz icon. Beta uses the blue Construct. Run
+`scripts/app-icon.sh` on macOS with Pillow and NumPy to rebuild the wordmark, both
+icon sets and the grain positions. The six colours
 in the chrome ramp belong to the artwork. Keep product text and controls off the art.
 
 Mount `brand::launch` across the window. Pass elapsed time divided by
@@ -39,8 +42,8 @@ frame immediately. Inspect the five stages in the gallery under `brand/wind`,
 
 ### Screen migration
 
-The existing frame still uses the earlier `Theme` roles. Move each screen to the
-matching palette fields and shared parts in this order.
+The night frame takes its colours from the brand palette through `Theme`.
+Use these checks as each screen moves to the shared parts.
 
 | Surface | What to check in both appearances |
 | --- | --- |
@@ -57,7 +60,7 @@ Compare each change with dark and light snapshots. Run the layout and motion aud
 and measure frame times and idle wakes on the affected screens. Retire the old roles
 when the last screen has moved.
 
-## Existing frame
+## Window frame
 
 The rail, sidebar and header form a fixed frame. The reading column sits on a plain
 ground. The Home strip and Machines meters show live counts.
@@ -255,14 +258,14 @@ tasks, by taking the other statuses' labels away), and finds waiting reviews by 
 
 ## 17. Navigation and setup
 
-The window has a 48 pt title bar. Its left side holds the traffic lights, sidebar toggle,
+The window has a 44 pt title bar. Its left side holds the traffic lights, sidebar toggle,
 history and New thread. Over the conversation, the project comes before the title. Agent
 state stays beside the tools at the far end. Tabs take the title's place with the sidebar
 closed. The alternative frames in the scene catalogue remain available for comparison.
 
-A 44 pt rail runs down the left edge below the title bar. Keep Inbox, Threads, Search
-and Machines together at the top and Settings at the foot. Inbox counts unanswered
-requests. The rail stays in place when the 280 pt list folds away. The title bar and rail
+A 52 pt rail holds 36 pt keys for Inbox, Threads, Swarms, Issues, Machines and Search.
+Settings sits at the foot. Inbox counts unanswered requests. The rail stays in place
+when the 288 pt list folds away. The title bar and rail
 share a ground and meet at a square joint. The sidebar shows the connected construct beside the wordmark.
 
 A new install starts with a solid panel. The optional Match theme setting prints Pillars of Creation in dark mode and Sounion at sunset in light mode.
@@ -279,9 +282,10 @@ The facing page lists the build, agent and connected construct. Show a satellite
 count only when the fleet is known.
 
 Swarms come first in the list, followed by Threads grouped by project. A plain thread fits its
-title and time on one 36 pt line. For a branch, pull request, remote machine or a state
-that needs explaining, use a 48 pt row. Align times on the right and thread names on the
-left. A project name and a fine rule divide groups. Set project names, state labels, conversation titles and search excerpts in Geist.
+title and time on one 34 pt line. For a branch, pull request, remote machine or a state
+that needs explaining, use a 50 pt row. Align times on the right and thread names on the
+left. Project names and counts divide groups. Use Geist 14/19 for thread titles,
+Geist 13/17 for groups and Geist Mono 12/17 for times and thread details.
 Use Geist Mono for branches and counts. The active search hit, palette entry and filled thread selection share
 one square outline. The last 24 pt fade into the footer as you scroll. Dragging uses the list's
 cached row heights. A drop applies only while the section still has the same threads in
@@ -744,7 +748,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Palette, menus, sheets | Menus float in and out. Batch and project dialogs rise over a fading scrim. The closing wipe keeps the same frost until the sheet disappears. | `widgets::text_sheet` |
 | Onboarding | The drag strip follows the panel as the cover gives way to the steps. Going back brings Get started back at once. Each step rises 8 pt on `GLIDE` as the old step clears. The highlight slides to the next ledger row. The check and its ledger label clear together before their results rise. The foot's one action says what the step does next (Continue, Paste a link, Open ftll; on the welcome, the role picked) and changes as words when that changes. Common moments cover choosing a role, starting, asking a construct on this network and being refused, the agent check, joining, the steps forward and back, and a pairing link. | `motion::stage_in`, `onboarding::view::ledger`, `onboarding::view::foot` |
 | Home | A new thread fades in where it belongs as its neighbors make room. Each section keys its own rows and matches by thread, so a thread moving between sections travels as one row. The headline and section counts roll with the rows. | `home::row_for`, `home::swarm_row`, `motion::count` |
-| Rail | The selection glides behind the five buttons and retargets on a second press. | `sidebar::rail::selected`, `SNAP` |
+| Rail | The selection glides behind the keys and retargets on a second press. | `sidebar::rail::buttons`, `SNAP` |
 | Backdrop | The panel tint lifts off the prepared photo in Bayer order over 400 ms. Changing the theme or photo starts a new reveal. Folding the list keeps the settled print. Reduce Motion shows the photo at once. | `dither::resolve_print`, `PRINT_REVEAL` |
 
 Left as they are, each with its reason (follow-ups):

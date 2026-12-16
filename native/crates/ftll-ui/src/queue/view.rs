@@ -57,12 +57,19 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
         )
         .role("button")
         .focusable(true)
-        .hit();
-        let row = if open {
-            glass::lit(th, row)
-        } else {
-            motion::hover(row, th.hover)
-        };
+        .hit()
+        // Fade the wash without interpolating its ink through transparent black.
+        .child(
+            el().key("queue-selection")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .paint_order(-1)
+                .fill(th.select)
+                .opacity(if open { 1.0 } else { 0.0 })
+                .motion(motion::SNAP),
+        );
+        let row = if open { row } else { motion::hover(row, th.hover) };
         let entry = e.key.clone();
         row.on_press(move |s: &mut State| s.open_entry(entry.clone()))
     })

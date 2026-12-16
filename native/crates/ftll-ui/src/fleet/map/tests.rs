@@ -244,10 +244,12 @@ fn with_nothing_flowing_the_map_rests_and_a_fleet_of_one_offers_a_pair() {
     );
     assert!(rt.find("map-node-you").is_some());
     assert!(rt.find("map-link-you").is_some());
+    assert!(rt.find("map-construct").is_some());
     assert!(rt.find("map-you-commander").is_none());
 
     let (mut rt, _) = runtime(scenes::local, false);
     assert!(rt.find("machines-fact.This Mac runs your construct").is_some());
+    assert!(rt.find("map-construct").is_some());
     assert!(rt.find("map-you-commander").is_some());
     assert!(rt.find("map-node-you").is_none());
     assert!(rt.find("map-link-you").is_none());

@@ -5,10 +5,9 @@
 //! `crates/ftll-visual/assets/` hold what it wrote, and `tests/it/design.rs` fails when the two
 //! differ (`FTLL_BLESS=1` rewrites them). One source, no dependency edge.
 //!
-//! **Series.** Four hues in a fixed order, built from FTLL's own tokens: `live` first (FTLL's
-//! colour for work in motion; the brand's amber is "waiting on you" and is never a series), then
-//! a pink that is no token's (it stands apart from the rest), then `ok`'s green and `merged`'s
-//! violet. Each takes its token's hue at a lightness and chroma stepped for charts on `raised`.
+//! **Series.** Keep the first series teal so it stays distinct from the third (green)
+//! when the live lamp switches to mint. The second and fourth use pink and violet.
+//! Each hue has a lightness and chroma for charts on `raised`.
 //! Checked with the dataviz validator in both themes: every adjacent pair clears the CVD target
 //! (worst ΔE 9.8 dark, 10.7 light) and the normal-vision floor (worst 26.6), every slot clears
 //! 3:1, and the first three pass the all-pairs test, so a scatter carries three. Past four, a
@@ -22,7 +21,8 @@ use super::{Theme, radius, space, text};
 pub const SERIES: usize = 4;
 /// How many series a scatter colours: the slots that pass the all-pairs test.
 pub const SCATTER_SERIES: usize = 3;
-/// The one series hue that is no token's: a pink, between `merged` and `fail`.
+/// The two hues reserved for charts.
+const TEAL: f32 = 197.0;
 const PINK: f32 = 355.0;
 
 /// `c`'s OKLCH hue, in degrees.
@@ -31,8 +31,7 @@ pub fn hue(c: Color) -> f32 {
     b.atan2(a).to_degrees().rem_euclid(360.0)
 }
 
-/// The series colours for `th`, in assignment order: `live`, pink, `ok`, `merged`, each at its
-/// token's hue.
+/// The series colours for `th`, in assignment order.
 pub fn series(th: &Theme) -> [Color; SERIES] {
     // (lightness, chroma) per slot, stepped for each ground.
     let steps: [(f32, f32); SERIES] = if th.dark {
@@ -40,7 +39,7 @@ pub fn series(th: &Theme) -> [Color; SERIES] {
     } else {
         [(0.52, 0.12), (0.48, 0.19), (0.58, 0.13), (0.50, 0.17)]
     };
-    let hues = [hue(th.live), PINK, hue(th.ok), hue(th.merged)];
+    let hues = [TEAL, PINK, hue(th.ok), hue(th.merged)];
     std::array::from_fn(|i| oklch(steps[i].0, steps[i].1, hues[i]))
 }
 
