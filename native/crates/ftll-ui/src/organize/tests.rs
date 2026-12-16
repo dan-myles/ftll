@@ -589,3 +589,114 @@ fn move_project_waits_for_the_destination_and_preserves_a_draft() {
     });
     assert_eq!(rt.state.selected, Some("moved".into()));
 }
+
+#[test]
+fn project_setup_retries_only_the_failed_write_and_ignores_a_closed_form() {
+    use ftll_client::Update;
+    use ftll_protocol::{ErrorCode, Reply, RpcError, repo, settings};
+    let (mut rt, sent) = runtime();
+    let request = |test: fn(&Command) -> bool| {
+        let commands = sent.0.lock().unwrap();
+        let index = commands.iter().rposition(test).unwrap();
+        (RequestId(format!("r{}", index + 1)), commands[index].clone())
+    };
+    let reply = |rt: &mut Runtime<State>, request: RequestId, reply: Reply| {
+        rt.update(move |s, _| {
+            s.apply(Update::Replied {
+                request: request.clone(),
+                reply: reply.clone(),
+            })
+        });
+        rt.frame(1. / 60.);
+    };
+    let open = |rt: &mut Runtime<State>| {
+        press(rt, "project-menu-p-ftll");
+        press(rt, "menu-project-setup");
+        assert!(rt.find("setup-loading").is_some());
+        request(|c| matches!(c, Command::Repo(repo::Command::ScriptsSetup { .. }))).0
+    };
+    let before = open(&mut rt);
+    key(&mut rt, Key::Escape);
+    let current = open(&mut rt);
+    let scripts = |revision: &str| {
+        Reply::Repo(repo::Reply::ProjectScripts {
+            scripts: repo::ProjectScripts {
+                file: "ftll.json".into(),
+                revision: revision.into(),
+                setup: String::new(),
+                run: String::new(),
+            },
+        })
+    };
+    reply(&mut rt, before, scripts("old"));
+    let read = request(|c| matches!(c, Command::Settings(settings::Command::Get))).0;
+    let mut values = settings::Values {
+        rev: 10,
+        ..Default::default()
+    };
+    reply(
+        &mut rt,
+        read,
+        Reply::Settings(settings::Reply::Values {
+            values: values.clone(),
+        }),
+    );
+    assert!(rt.find("setup-command").is_none());
+    reply(&mut rt, current, scripts("fresh"));
+    press(&mut rt, "setup-command");
+    key(&mut rt, Key::Text("cargo fetch".into()));
+    press(&mut rt, "setup-branches");
+    press(&mut rt, "setup-base");
+    key(&mut rt, Key::Text("topic".into()));
+    key(&mut rt, Key::Enter);
+    press(&mut rt, "setup-worktree");
+    press(&mut rt, "setup-save");
+    let (write, cmd) = request(|c| matches!(c, Command::Repo(repo::Command::ScriptsSaveSetup { .. })));
+    assert!(
+        matches!(cmd, Command::Repo(repo::Command::ScriptsSaveSetup{setup,expect,..})
+        if setup=="cargo fetch" && expect=="fresh")
+    );
+    let (settings, cmd) = request(|c| matches!(c, Command::Settings(settings::Command::Set { .. })));
+    let Command::Settings(settings::Command::Set {
+        key: setting,
+        level,
+        value,
+        expect,
+    }) = cmd
+    else {
+        unreachable!()
+    };
+    assert_eq!(setting, settings::PROJECT_WORKSPACE);
+    assert_eq!(expect, Some(10));
+    assert_eq!(value.as_ref().unwrap()["base"], "topic");
+    values.put(&setting, level, value);
+    values.rev += 1;
+    reply(
+        &mut rt,
+        settings,
+        Reply::Settings(settings::Reply::Values { values }),
+    );
+    rt.update(move |s, _| {
+        s.apply(Update::Failed {
+            request: write.clone(),
+            command: None,
+            error: RpcError::new(ErrorCode::Unreachable, "Offline"),
+        })
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("setup-error").is_some());
+    press(&mut rt, "setup-save");
+    let (retry, cmd) = request(|c| matches!(c, Command::Repo(repo::Command::ScriptsSaveSetup { .. })));
+    assert!(matches!(cmd, Command::Repo(repo::Command::ScriptsSaveSetup{setup,..}) if setup=="cargo fetch"));
+    assert_eq!(
+        sent.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| matches!(c, Command::Settings(settings::Command::Set { .. })))
+            .count(),
+        1
+    );
+    reply(&mut rt, retry, scripts("saved"));
+    assert!(rt.find("project-setup").is_none());
+}

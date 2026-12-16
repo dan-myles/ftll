@@ -50,6 +50,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         } else if s.pulls.open.is_some() {
             // Pull requests (N3): a project's pull requests.
             crate::pulls::view::view(s, &th)
+        } else if let Some(setup) = &s.organize.setup {
+            crate::organize::setup::page(s, &th, setup)
         } else if s.hub.automations.open {
             // Automations: their screen, from a swarm's page or ⌘K.
             crate::hub::automation::view::view(s, &th)
@@ -184,6 +186,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         || crate::captains::swarm::start::on_key(s, key, tx)
         // Organize (N1): Escape closes its dialog.
         || crate::organize::view::on_key(s, key, tx)
+        || crate::organize::setup::on_key(s,key)
         // New and publish (N1)
         || crate::create::view::on_key(s, key, tx)
         // Fleet UI: the open dialog's keys.
@@ -208,7 +211,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // Sidebar & thread management
     let contact = crate::home::poll(s, now, tx);
-    let sidebar = sidebar::poll(s, now, tx);
+    let sidebar = sidebar::poll(s, now, tx) | crate::organize::setup::poll(s);
     // Transcript: finished image decodes.
     let thread = thread::poll(s, now, tx);
     // Motion (A1): a scene's feed, before the pacer reads whether it lives.

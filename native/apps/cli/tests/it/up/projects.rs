@@ -402,3 +402,87 @@ esac
     );
     up.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, Git, OpenCode and the e2e gateway"]
+async fn save_project_setup_from_the_desktop() {
+    use serde_json::json;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let repo = root.join("orchard");
+    git(&root, &["init", "-q", "-b", "main", "orchard"]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "Initial",
+        ],
+    );
+    let file = repo.join("t3.json");
+    std::fs::write(&file, r#"{"scripts":[],"editor":"keep"}"#).unwrap();
+    let (up, mut app, seed) = super::gateway_thread(&data, &repo).await;
+    let before = project(&mut app, &seed.project).await;
+    app.command(Command::Settings(settings::Command::Set {
+        key: settings::PROJECT_WORKSPACE.into(),
+        level: settings::Level::Project {
+            project: seed.project.clone(),
+        },
+        value: Some(json!({"worktree":false})),
+        expect: None,
+    }))
+    .await
+    .unwrap();
+    let script = json!([
+        {"t":0.1,"key":format!("thread-{}",seed.id),"wait_s":60},
+        {"t":0.2,"key":format!("project-menu-{}",seed.project),"wait_s":60},
+        {"t":0.3,"key":"menu-project-setup","wait_s":60},
+        {"t":0.35,"key":"setup-command","wait_s":60},
+        {"t":0.4,"focus_key":"setup-command","wait_s":60},
+        {"t":0.5,"type":"type","text":"echo prepare","every":0.003},
+        {"t":0.55,"key":"setup-run","wait_s":60},
+        {"t":0.6,"focus_key":"setup-run","wait_s":60},
+        {"t":0.7,"type":"type","text":"echo run","every":0.003},
+        {"t":0.8,"key":"setup-branches","wait_s":60},
+        {"t":0.9,"key":"setup-ref-1","wait_s":60},
+        {"t":1.0,"key":"setup-worktree","wait_s":60},
+        {"t":1.1,"type":"mark","name":"before"},
+        {"t":1.2,"key":"setup-save","wait_s":60},
+        {"t":1.3,"type":"move","key":"composer-input","wait_s":60},
+        {"t":1.5,"type":"mark","name":"after"}
+    ]);
+    let (form, closed) = crate::e2e_composer::run_desktop_at_size(&data, up.addr, script, "1440x900").await;
+    assert!(form.iter().any(|e| e["key"] == "setup-worktree"));
+    assert!(
+        !closed
+            .iter()
+            .any(|e| e["key"] == "project-setup" && e["exiting"] != true)
+    );
+    let Reply::Settings(settings::Reply::Values { values }) = app
+        .command(Command::Settings(settings::Command::Get))
+        .await
+        .unwrap()
+    else {
+        panic!("settings")
+    };
+    let choice = values.project_workspace(&seed.project).expect("saved workspace");
+    assert_eq!(choice.base.as_deref(), Some("main"));
+    assert!(choice.worktree);
+    let config: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(config["editor"], "keep");
+    assert_eq!(config["scripts"][0]["command"], "echo prepare");
+    assert_eq!(config["scripts"][0]["runOnWorktreeCreate"], true);
+    assert_eq!(config["scripts"][1]["command"], "echo run");
+    assert!(!repo.join("ftll.json").exists());
+    assert_eq!(project(&mut app, &seed.project).await.trust, before.trust);
+    println!(
+        "Setup saved the selected worktree default and main branch. Both commands went to t3.json. The editor field and project trust stayed unchanged."
+    );
+    up.stop();
+}

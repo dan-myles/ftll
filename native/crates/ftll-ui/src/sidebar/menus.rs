@@ -275,6 +275,14 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
     if entries.len() == 1 {
         entries.clear();
     }
+    if !archived && !project.sidebar.scratch && project.git != Some(false) {
+        let id = id.clone();
+        entries.push(Entry::item(
+            "menu-project-setup",
+            localized!(s, "Project setup…", "Configuración del proyecto…"),
+            move |s: &mut State, _: &mut Tx| s.open_project_setup(id.clone()),
+        ));
+    }
     entries.extend([
         Entry::item("menu-project-identity", s.tr("Edit name and icon…"), {
             let project = id.clone();

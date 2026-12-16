@@ -143,6 +143,7 @@ impl State {
                 || self.shows_visual_render(request)
                 || self.shows_account_listing(request)
                 || self.scripts.initializing(request));
+        let setup_answer = self.project_setup_update(&update);
         self.settings_update(&update);
         // Dogfood follow-ups (F3): the first account's model, once what it needs is here.
         self.first_model_update(&update);
@@ -271,7 +272,7 @@ impl State {
         if let Some(run) = finished {
             self.suggest_after(run);
         }
-        if pulls_failed || inline_failure || folder_failed || offered || title_failed {
+        if setup_answer || pulls_failed || inline_failure || folder_failed || offered || title_failed {
             self.store.last_error = None;
         }
         let shell_changed =
@@ -361,6 +362,15 @@ impl State {
         use ftll_protocol::placement::{self, Place};
         // git: where the user last chose to start this project's threads.
         let workspace = self.new_thread_workspace(&project);
+        use ftll_protocol::WorkspaceChoice;
+        let workspace = match workspace {
+            WorkspaceChoice::Local | WorkspaceChoice::NewWorktree { base: None } if !self.onboarding.open => {
+                WorkspaceChoice::ProjectDefault {
+                    worktree: matches!(workspace, WorkspaceChoice::NewWorktree { .. }),
+                }
+            }
+            explicit => explicit,
+        };
         // Composer: new threads start on the model last picked.
         let model = self.composer.prefs.default_model.clone();
         let cold = match &on {
@@ -415,6 +425,7 @@ impl State {
     }
 
     pub fn select(&mut self, thread: ThreadId) {
+        self.organize.setup = None;
         if self.selected.as_ref() == Some(&thread) {
             return;
         }
@@ -456,6 +467,7 @@ impl State {
 
     /// Opens `thread` without touching the history.
     fn show(&mut self, thread: ThreadId) {
+        self.organize.setup = None;
         if self.selected.as_ref() == Some(&thread) {
             return;
         }

@@ -6,6 +6,7 @@ pub mod identity;
 pub mod import;
 pub mod relocate;
 pub mod scenes;
+pub(crate) mod setup;
 pub(crate) mod sheet;
 pub mod view;
 pub mod when;
@@ -31,6 +32,7 @@ pub struct Organize {
     // Thread groups (N1)
     /// The group dialog, while open.
     pub group: Option<GroupDialog>,
+    pub(crate) setup: Option<setup::Setup>,
     pub identity: Option<identity::Editor>,
     pub import: import::Import,
     pub relocate: relocate::Relocate,
