@@ -581,7 +581,7 @@ fn the_beats_spring_without_snapping() {
             check_sidebar_titles(name, &run.rec);
         }
         if name == "motion-first-run" {
-            // A new sample moves the signal along the same wire. Replacing
+            // Each pairing step moves the signal along the same wire. Replacing
             // the drawing would replay the entrance and skip the travel.
             let signal = run
                 .rec
@@ -595,7 +595,10 @@ fn the_beats_spring_without_snapping() {
                 xs.windows(2).filter(|w| w[0] - w[1] > 0.5).count() > 2,
                 "signal jumped"
             );
-            assert!(run.rt.find("tour-Commander").is_some());
+            assert!(run.rt.find("step-Done").is_some());
+        }
+        if name == "motion-tour" {
+            assert!(run.rt.find("tour-Brief").is_some());
         }
         if name == "motion-artifact-comments" {
             // Placeholder text has no ink box. Check the field's edges too, including
@@ -701,6 +704,7 @@ fn the_beats_spring_without_snapping() {
                 ],
                 "motion-onboarding" => &["ledger-", "onboarding-progress", "checks-ok/"],
                 "motion-first-run" => &["step-scroll-", "pairing-caption-", "topology-link/"],
+                "motion-tour" => &["step-scroll-", "tour-", "topology-Example"],
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
                 "motion-ssh" => &["ssh-step-", "ssh-transfer"],
                 "motion-backup" => &["backup-control."],

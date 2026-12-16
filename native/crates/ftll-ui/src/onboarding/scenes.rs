@@ -572,8 +572,9 @@ pub fn first_run(s: &mut State) {
         (
             5.1,
             Step::Act(|s| {
-                let id = s.machines.connect.as_ref().unwrap().nearby[0].id;
-                s.nearby_seen(Seen::Gone(id));
+                if let Some(first) = s.machines.connect.as_ref().and_then(|c| c.nearby.first()) {
+                    s.nearby_seen(Seen::Gone(first.id));
+                }
             }),
         ),
         (5.8, Step::Act(|s| s.ask_nearby(0))),
@@ -589,10 +590,19 @@ pub fn first_run(s: &mut State) {
                 log: "log-forge".into(),
             }),
         ),
-        (8.6, Step::Act(State::onboarding_continue)),
-        (9.3, Step::Act(State::onboarding_continue)),
-        (10.0, Step::Act(State::onboarding_back)),
     ]));
+}
+
+/// The same Next and Back actions as the buttons, through every enabled page.
+pub fn tour(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    paired(s);
+    let mut pages = vec![(0.3, Step::Act(State::onboarding_continue))];
+    pages.push((1.0, Step::Act(State::onboarding_back)));
+    for i in 0..super::TOUR.len() {
+        pages.push((1.7 + i as f64 * 0.7, Step::Act(State::onboarding_continue)));
+    }
+    s.motion.play(Feed::new(pages));
 }
 
 pub fn connect_link(s: &mut State) {
