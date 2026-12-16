@@ -335,6 +335,25 @@ fn the_project_overview_routes_activity_and_keeps_an_answer_bound_to_its_questio
     assert!(rt.find("workspace-send").is_none());
     press(&mut rt, "workspace-answer");
     press(&mut rt, "workspace-choice-1");
+    // A replacement with the same key must not inherit the selection.
+    let before = recorder.0.lock().unwrap().len();
+    rt.update(|s: &mut State, _| {
+        let entry = s
+            .store
+            .queue
+            .as_mut()
+            .unwrap()
+            .entries
+            .iter_mut()
+            .find(|e| e.key == "notice:n:merge")
+            .unwrap();
+        entry.options.swap(0, 1);
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("workspace-send").is_none());
+    assert_eq!(recorder.0.lock().unwrap().len(), before);
+    press(&mut rt, "workspace-answer");
+    press(&mut rt, "workspace-choice-0");
     press(&mut rt, "workspace-send");
     assert!(
         matches!(last(&recorder), Command::Queue(ftll_protocol::queue::Command::Answer{entry,answer:ftll_protocol::queue::Answer::Text{text}})
@@ -371,6 +390,8 @@ fn the_swarm_page_groups_its_threads_folds_background_turns_and_drags_its_split(
     }
     assert!(rt.find("hub-thread-t-proto").is_some() && rt.find("hub-thread-t-pm").is_none());
     assert!(rt.find("hub-thread-t-icons").is_none() && rt.find("hub-thread-t-old").is_none());
+    rt.wheel(720., 560., -260.);
+    rt.frame(1. / 60.);
     press(&mut rt, "hub-threads-archived");
     assert!(rt.find("hub-thread-t-old").is_some());
     press(&mut rt, "hub-threads-settled");

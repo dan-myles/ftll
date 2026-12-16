@@ -333,7 +333,11 @@ fn thread_row(s: &State, th: &Theme, group: Group, thread: &Thread) -> El {
     let row = row()
         .key(format!("hub-thread-{}", thread.id))
         .w_full()
-        .min_h(64.)
+        .min_h(if s.store.shell.by_agent(&thread.id) {
+            size::SWARM_AGENT
+        } else {
+            size::SWARM_USER
+        })
         .gap(13.)
         .center_y()
         .border_sides(glass::TOP, p.border)
@@ -354,8 +358,7 @@ fn thread_row(s: &State, th: &Theme, group: Group, thread: &Thread) -> El {
             mark(group, thread).unwrap_or(Status::Idle),
             th.tr(group.name()),
         ));
-    // A row of a list in the chat column, aligned with its own kind, as the Board's are.
-    let row = row.trace_name(ftll_design::audit::render::BOARD_ROW_TRACE);
+    let row = row.trace_name(ftll_design::audit::render::SWARM_THREAD_TRACE);
     motion::hover(
         motion::enter(row)
             .role("button")
@@ -397,7 +400,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(
             entries.len(),
-            64.,
+            size::SWARM_AGENT,
             move |s: &State, i| Cow::Owned(keys.get(i).map_or_else(String::new, |&e| entry_key(s, e))),
             move |s: &State, i| match rows.get(i) {
                 Some(&entry) => col().w_full().child(entry_view(s, &theme, entry)),

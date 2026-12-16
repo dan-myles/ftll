@@ -137,6 +137,14 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             ),
         );
     }
+    // Keep the active batch tally visible beside its results.
+    let batches = || crate::captains::swarm::section(s, th, project, &ftll_protocol::swarm::Owner::Project);
+    let showing_batch = s
+        .batch_shown(project, &ftll_protocol::swarm::Owner::Project)
+        .is_some();
+    if showing_batch {
+        sections.extend(batches());
+    }
     // Agents: a thread's row each, the state mark at the right, the machine under the title.
     sections.push(parts::pane_heading(
         th,
@@ -175,14 +183,8 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                 .py(space::X4),
         );
     }
-    // Batches (H10): its batches as A1's cards, and the way to start one.
-    if hub.enabled {
-        sections.extend(crate::captains::swarm::section(
-            s,
-            th,
-            project,
-            &ftll_protocol::swarm::Owner::Project,
-        ));
+    if hub.enabled && !showing_batch {
+        sections.extend(batches());
     }
     // Hub finish (H11): the day's numbers.
     sections.extend(today(th, hub));

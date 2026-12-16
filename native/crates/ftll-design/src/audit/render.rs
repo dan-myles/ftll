@@ -619,6 +619,9 @@ pub const BOARD_ROW_TRACE: &str = "board-row";
 /// its own, at the batch view's edge.
 pub const BATCH_ROW_TRACE: &str = "batch-row";
 
+/// Full-width threads in the project workspace have their own two heights.
+pub const SWARM_THREAD_TRACE: &str = "swarm-thread-row";
+
 /// Rows that don't line up. Each trace ([`ROW_TRACE`], [`TOP_ROW_TRACE`], [`PANE_ROW_TRACE`]) is
 /// one family: within
 /// it, any row outside that family's two heights, whose first text (the title) starts at another
@@ -632,6 +635,7 @@ pub fn rows_aligned(elements: &[ElementInfo]) -> Vec<Problem> {
         HOME_ROW_TRACE,
         BOARD_ROW_TRACE,
         BATCH_ROW_TRACE,
+        SWARM_THREAD_TRACE,
     ]
     .into_iter()
     // Thread rows have no trailing column (the time leads their second line); the top rows'
@@ -678,6 +682,8 @@ fn family_aligned(elements: &[ElementInfo], trace: &str, trailing: bool) -> Vec<
         use crate::theme::size;
         let rhythm = if trace == HOME_ROW_TRACE {
             [size::HOME_DETAIL, size::HOME_RECENT]
+        } else if trace == SWARM_THREAD_TRACE {
+            [size::SWARM_AGENT, size::SWARM_USER]
         } else {
             [size::THREAD, size::THREAD_TWO]
         };

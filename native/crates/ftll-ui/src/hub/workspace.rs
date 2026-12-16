@@ -292,7 +292,7 @@ pub(super) fn agent(s: &State, th: &Theme, worker: &Worker) -> El {
     if let Some(host) = &worker.machine {
         detail.push(host.to_string());
     }
-    if let Some(t) = record {
+    if let Some(t) = record.filter(|t| t.created_at > 0) {
         detail.push(ago(s.sidebar.now(), t.created_at));
     }
     let (mark, word) = match worker.status {
@@ -305,7 +305,7 @@ pub(super) fn agent(s: &State, th: &Theme, worker: &Worker) -> El {
     let line = row()
         .key(format!("hub-agent-{thread}"))
         .w_full()
-        .min_h(64.)
+        .min_h(theme::size::SWARM_AGENT)
         .gap(13.)
         .center_y()
         .role("button")

@@ -35,7 +35,8 @@ fn lane(s: &State, th: &Theme, hub: &Hub, worker: &Worker, now: i64) -> El {
             let end = end.min(now);
             if end > start {
                 let fill = match run.status {
-                    RunStatus::Running | RunStatus::Completed => p.live,
+                    RunStatus::Running => p.live,
+                    RunStatus::Completed => p.chart_3,
                     RunStatus::Interrupted => p.muted_foreground,
                     RunStatus::Failed => p.destructive,
                 };

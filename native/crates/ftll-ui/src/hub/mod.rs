@@ -3,8 +3,8 @@
 //!
 //! - A project with its hub on is one row in the sidebar's Swarms section
 //!   ([`crate::sidebar::orchestrators`]), filled here from the commander's `subscribe_hub` stream.
-//! - Pressing it opens the swarm's page in the main column: the [`overview`] on the left, the
-//!   orchestrator's chat (its PM thread, the ordinary thread view) beside it.
+//! - The project workspace opens the full overview or the orchestrator's chat with a
+//!   resizable overview on its right.
 //! - A project's menu starts or stops its swarm. Stopping keeps its data and threads.
 //! - Over the chat, tabs switch it with the swarm's [`memory`] (H2).
 //!
@@ -525,7 +525,7 @@ pub fn beside(s: &State, window: f32) -> f32 {
     split_width(s, window)
 }
 
-/// The swarm page: the overview, then the orchestrator's chat filling the rest.
+/// The project workspace, with an optional panel beside the selected tab.
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     // Named swarms (H7): a named swarm's page on this frame.
     if s.open_captain_page().is_some() {
@@ -576,7 +576,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
             .w(width)
             .h_full()
             .border_sides(if right { glass::LEFT } else { glass::RIGHT }, th.line)
-            // Hub finish (H11): its right edge drags the split.
+            // Drag the inner edge to resize the panel.
             .children(resizable.then(|| split_grip(th, width, window.0, right)))
     });
     let body = rune::col()
