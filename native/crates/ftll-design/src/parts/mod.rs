@@ -53,7 +53,11 @@ pub fn lamp(th: &Theme, state: Lamp, side: f32) -> El {
             let extent = side + 6.;
             canvas(
                 Shape::new()
-                    .rounded_rect([0., 0., extent, extent], 4., p.live.alpha(0.12))
+                    .rounded_rect(
+                        [0., 0., extent, extent],
+                        4.,
+                        p.live.alpha(crate::theme::tint::LAMP_GLOW),
+                    )
                     .rounded_rect([3., 3., side, side], 1., p.live),
             )
             .size(extent, extent)

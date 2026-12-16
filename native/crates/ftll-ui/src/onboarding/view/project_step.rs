@@ -67,7 +67,8 @@ pub(super) fn page(s: &State, th: &Theme) -> Page {
             th.ink3,
         )
         .on_edit(|s: &mut State| &mut s.onboarding.repo)
-        .on_submit(|s: &mut State, _| s.onboarding_repo());
+        .on_submit(|s: &mut State, _| s.onboarding_repo())
+        .on_escape(|s: &mut State, _| s.onboarding_back());
     (
         th.tr("First project"),
         localized!(th, "Choose a project.", "Elige un proyecto."),

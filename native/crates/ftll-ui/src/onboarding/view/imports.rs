@@ -351,7 +351,13 @@ fn selection(s: &State, th: &Theme, scan: &Scan) -> El {
                     .on_press(|s: &mut State| s.keep_all(false)),
             )
     };
-    let mut list = col().key("found").w_full().gap(space::X1).child(everything);
+    // Keep the selection count and Import reachable even for a long scan.
+    let mut list = col()
+        .key("import-items")
+        .w_full()
+        .max_h(448.)
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .gap(space::X1);
     for source in &sources {
         let group: Vec<&Found> = scan.found.iter().filter(|f| f.source.name() == *source).collect();
         let kept = group.iter().filter(|f| ob.kept.contains(&f.item)).count();
@@ -389,7 +395,13 @@ fn selection(s: &State, th: &Theme, scan: &Scan) -> El {
             list = list.child(found_row(s, th, f));
         }
     }
-    list.children(notes(th, scan))
+    col()
+        .key("found")
+        .w_full()
+        .gap(space::X1)
+        .child(everything)
+        .child(list)
+        .children(notes(th, scan))
 }
 
 /// A tool's name as a key: "Claude Code" is `claude-code`.

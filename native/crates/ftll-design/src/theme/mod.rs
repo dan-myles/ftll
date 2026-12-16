@@ -166,6 +166,8 @@ pub mod blur {
 /// How much of a role colour shows where it tints rather than fills: the only alphas the parts
 /// and the kit bridge apply.
 pub mod tint {
+    /// The halo around a live connection or setup check.
+    pub const LAMP_GLOW: f32 = 0.12;
     /// Fleet search tints the current message and dims the window behind the palette.
     pub const MATCH: f32 = 0.06;
     pub const PALETTE_SCRIM: f32 = 0.52;
