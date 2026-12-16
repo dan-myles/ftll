@@ -2034,6 +2034,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Terminals for this thread open here." => "Aquí se abren los terminales de este hilo.",
         "Test" => "Probar",
         "Text model" => "Modelo de texto",
+        "This model" => "Este modelo",
+        "Back to draft" => "Volver al borrador",
         "Text size" => "Tamaño del texto",
         "Text" => "Texto",
         "Texture off" => "Sin textura",
@@ -2170,7 +2172,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "The thread that published this is gone, so its checkout can't be opened." => {
             "El hilo que publicó esto ya no existe. No se puede abrir su copia de trabajo."
         }
-        "The thread's model is writing a message" => "El modelo del hilo está redactando un mensaje",
+        "The text model is writing a message" => "El modelo de texto está redactando un mensaje",
         "The timezone quiet hours keep, as Europe/Berlin. Empty, the construct's own." => {
             "Zona horaria del silencio, como Europe/Madrid. En blanco se usa la del constructo."
         }

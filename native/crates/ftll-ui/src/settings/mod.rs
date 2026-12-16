@@ -269,6 +269,30 @@ impl State {
         self.keys.recording = None;
     }
 
+    /// Drafts and manual titles belong to the thread's machine, even when the title
+    /// came from a context menu on a different thread.
+    pub(crate) fn open_text_model(&mut self, thread: &ftll_protocol::ThreadId) {
+        self.settings.context = self.sidebar_thread(thread).and_then(|t| t.machine.clone())
+            .map_or(Level::Global, |machine| Level::Machine { machine });
+        self.open_settings_page(Page::Providers);
+        self.settings.query = TextEdit::new(self.tr("Text model"));
+    }
+
+    /// Older satellites sent OpenCode's response body in place of the explanation.
+    pub(crate) fn draft_problem(&self, thread: &ftll_protocol::ThreadId, why: &str) -> String {
+        if !why.contains("ModelNotFoundError") && !why.contains("HTTP 404") {
+            return why.to_owned();
+        }
+        let thread = self.sidebar_thread(thread);
+        let selected = self.settings.commander.as_ref().map(|values| {
+            values.resolve("models.text", thread.and_then(|t| t.machine.as_ref()), None)
+        });
+        let model = selected.as_ref().and_then(|r| r.value.as_str())
+            .or_else(|| thread.and_then(|t| t.model.as_deref())).unwrap_or(self.tr("This model"));
+        localized!(self, "{model} can't write drafts. Pick a text model, or finish this one by hand.",
+            "{model} no puede redactar borradores. Elige un modelo de texto o termina este a mano.")
+    }
+
     /// Opens Settings on the Accounts page.
     pub fn open_accounts_page(&mut self) {
         self.open_settings_page(Page::Accounts);

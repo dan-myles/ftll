@@ -3,7 +3,7 @@
 //! request in the panel's Pull request tab, and Work on a pull request.
 //!
 //! Nothing runs without the user seeing it: an action that commits or opens a pull request opens
-//! the sheet, the thread's model drafts the message there (`git.message`), and only the sheet's
+//! the sheet, the text model drafts the message there (`git.message`), and only the sheet's
 //! button sends `git.action` with what the fields hold then. Every reply is bound to the thread
 //! and the sheet generation that asked; a reply for anything else is dropped.
 //!
@@ -238,8 +238,8 @@ pub struct Sheet {
     /// No step has run yet. The next press must explicitly approve this exact push.
     pub hooks: Option<ftll_protocol::git::PushHooks>,
     pub remember_hooks: bool,
-    /// What the fields held when the draft was asked for: a field changed since is the user's.
-    asked: [String; 4],
+    /// Only replace the model's own words. Edits belong to the user across retries too.
+    written: [String; 4],
 }
 
 impl Sheet {
@@ -259,17 +259,8 @@ impl Sheet {
             running: false,
             hooks: None,
             remember_hooks: false,
-            asked: Default::default(),
+            written: Default::default(),
         }
-    }
-
-    fn fields(&self) -> [String; 4] {
-        [
-            self.subject.text.clone(),
-            self.body.text.clone(),
-            self.title.text.clone(),
-            self.pr_body.text.clone(),
-        ]
     }
 
     /// Everything the action needs is filled in.
@@ -531,7 +522,14 @@ impl State {
         self.git.actions.menu = false;
     }
 
-    /// Asks the thread's model for the sheet's messages again.
+    /// Leave the editor intact while choosing a text model, including the user's selections.
+    pub(crate) fn visible_sheet(&self) -> Option<&Sheet> {
+        self.git.actions.sheet.as_ref().filter(|sheet| {
+            !self.sidebar.settings && self.selected.as_ref() == Some(&sheet.thread)
+        })
+    }
+
+    /// Asks the text model for the sheet's messages again.
     pub fn write_again(&mut self) {
         self.git.actions.generation += 1;
         let generation = self.git.actions.generation;
@@ -542,7 +540,6 @@ impl State {
         sheet.writing = true;
         sheet.unwritten = None;
         sheet.error = None;
-        sheet.asked = sheet.fields();
         let command = Command::GitMessage {
             thread: sheet.thread.clone(),
             action: sheet.action,
@@ -609,13 +606,12 @@ impl State {
     }
 
     pub(super) fn submit_sheet(&mut self, approve: Option<ftll_protocol::git::HookChoice>) {
-        let Some(sheet) = &self.git.actions.sheet else {
+        let Some(sheet) = self.visible_sheet() else {
             return;
         };
         if sheet.running
             || !sheet.ready()
             || approve.is_some() != sheet.hooks.is_some()
-            || self.selected.as_ref() != Some(&sheet.thread)
         {
             return;
         }
@@ -793,7 +789,12 @@ impl State {
                 }
             },
             Pending::Message { thread, generation } => {
-                let Some(sheet) = a
+                let unwritten = match &reply {
+                    Ok(Reply::GitMessage { message }) => message.unwritten.as_deref(),
+                    Err(why) => Some(why.as_str()),
+                    _ => None,
+                }.map(|why| self.draft_problem(&thread, why));
+                let Some(sheet) = self.git.actions
                     .sheet
                     .as_mut()
                     .filter(|s| s.thread == thread && s.generation == generation)
@@ -801,30 +802,22 @@ impl State {
                     return;
                 };
                 sheet.writing = false;
-                match reply {
-                    Ok(Reply::GitMessage { message }) => {
-                        let untouched = |i: usize, now: &str, asked: &[String; 4]| now == asked[i];
-                        let asked = sheet.asked.clone();
+                sheet.unwritten = unwritten;
+                if let Ok(Reply::GitMessage { message }) = reply {
+                        let mut fill = |i: usize, field: &mut TextEdit, text: &str| {
+                            if !text.is_empty() && field.text == sheet.written[i] {
+                                *field = TextEdit::new(text);
+                                text.clone_into(&mut sheet.written[i]);
+                            }
+                        };
                         if let Some(c) = &message.commit {
-                            if untouched(0, &sheet.subject.text, &asked) && !c.subject.is_empty() {
-                                sheet.subject = TextEdit::new(&c.subject);
-                            }
-                            if untouched(1, &sheet.body.text, &asked) && !c.body.is_empty() {
-                                sheet.body = TextEdit::new(&c.body);
-                            }
+                            fill(0, &mut sheet.subject, &c.subject);
+                            fill(1, &mut sheet.body, &c.body);
                         }
                         if let Some(p) = &message.pr {
-                            if untouched(2, &sheet.title.text, &asked) && !p.title.is_empty() {
-                                sheet.title = TextEdit::new(&p.title);
-                            }
-                            if untouched(3, &sheet.pr_body.text, &asked) && !p.body.is_empty() {
-                                sheet.pr_body = TextEdit::new(&p.body);
-                            }
+                            fill(2, &mut sheet.title, &p.title);
+                            fill(3, &mut sheet.pr_body, &p.body);
                         }
-                        sheet.unwritten = message.unwritten.clone();
-                    }
-                    Ok(_) => {}
-                    Err(message) => sheet.unwritten = Some(message),
                 }
             }
             Pending::Run { thread, generation } => {

@@ -171,6 +171,77 @@ fn the_quick_action_drafts_in_the_sheet_and_runs_what_the_user_kept() {
     assert!(rt.find("git-said").is_some());
 }
 
+#[test]
+fn unavailable_drafts_keep_edits_and_open_the_threads_text_model() {
+    use ftll_protocol::settings::Level;
+    let (mut rt, sent) = runtime(|s| {
+        actions_scenes::menu(s);
+        s.git.actions.menu = false;
+        let thread = &mut s.store.shell.threads[0];
+        thread.machine = Some("sat-2".into());
+        thread.model = Some("gateway/chat".into());
+        thread.sidebar.can.generate_title = true;
+        let mut values = ftll_protocol::settings::Values::default();
+        values.put("models.text", Level::Machine { machine: "sat-2".into() }, Some("opencode/big-pickle".into()));
+        s.settings.commander = Some(values);
+    });
+    press(&mut rt, "git-quick");
+    let (id, _) = sent.last(|c| matches!(c, Command::GitMessage { .. }));
+    for (field, words) in [
+        ("git-subject", "My subject"), ("git-body", "My details"),
+        ("git-pr-title", "My title"), ("git-pr-body", "My description"),
+    ] {
+        press(&mut rt, field);
+        rt.key(rune::KeyEvent { key: rune::Key::Text(words.into()), mods: rune::Mods::default() });
+        rt.frame(1.0 / 60.0);
+    }
+    let raw = r#"opencode generate.text returned HTTP 404: {"_tag":"ModelNotFoundError"}"#;
+    reply(&mut rt, &id, Reply::GitMessage { message: GitMessage {
+        unwritten: Some(raw.into()), commit: Some(Default::default()), pr: Some(Default::default()),
+    }});
+    let explanation = "opencode/big-pickle can't write drafts. Pick a text model, or finish this one by hand.";
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(explanation)));
+    assert!(!rt.elements().iter().filter_map(|e| e.text.as_deref()).any(|text| text.contains("404")));
+    let machine = Level::Machine { machine: "sat-2".into() };
+    press(&mut rt, "git-text-model");
+    assert!(rt.find("git-sheet").is_none());
+    assert!(rt.find("field-models.text").is_some());
+    assert_eq!(rt.state.settings.context, machine);
+    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods { cmd: true, ..Default::default() } });
+    assert!(!sent.sent.lock().unwrap().iter().any(|(_, c)| matches!(c, Command::GitAction { .. })));
+    press(&mut rt, "back-to-draft");
+    press(&mut rt, "git-sheet-again");
+    let (again, _) = sent.last(|c| matches!(c, Command::GitMessage { .. }));
+    assert_ne!(id, again);
+    reply(&mut rt, &again, drafted("A new subject"));
+    let sheet = rt.state.visible_sheet().unwrap();
+    assert_eq!(sheet.subject.text, "My subject");
+    assert_eq!(sheet.body.text, "My details");
+    assert_eq!(sheet.title.text, "My title");
+    assert_eq!(sheet.pr_body.text, "My description");
+    assert!(sheet.ready());
+    press(&mut rt, "git-sheet-cancel");
+
+    let title = rt.state.store.shell.threads[0].title.clone();
+    press(&mut rt, "thread-menu-t-stream");
+    press(&mut rt, "menu-regenerate");
+    let (id, command) = sent.last(|c| matches!(c, Command::ThreadRegenerateTitle { .. }));
+    rt.update(move |s, _| s.apply(Update::Failed {
+        request: id,
+        command: Some(command),
+        error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::Backend, raw),
+    }));
+    assert!(rt.state.store.last_error.is_none());
+    reply(&mut rt, &"unrelated".into(), Reply::Accepted);
+    let (_, why) = rt.state.sidebar.title_error.as_ref().unwrap();
+    assert_eq!(why, explanation);
+    assert_eq!(rt.state.store.shell.threads[0].title, title);
+    press(&mut rt, "title-text-model");
+    assert!(rt.find("field-models.text").is_some());
+    assert_eq!(rt.state.settings.context, machine);
+    assert!(rt.state.sidebar.title_error.is_none());
+}
+
 /// The Pull request tab links one by number, watches it, and Work on a pull request makes a
 /// worktree thread with a brief in its composer.
 #[test]

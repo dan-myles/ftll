@@ -1172,7 +1172,7 @@ impl State {
 /// The git actions sheet runs on ⌘Return with no field focused; its fields run it on their own
 /// submit (`actions_view::field`).
 fn sheet_key(s: &mut State, key: &KeyEvent) -> bool {
-    if s.selected.is_none() || s.git.actions.sheet.is_none() || key.key != Key::Enter || !key.mods.cmd {
+    if s.visible_sheet().is_none() || key.key != Key::Enter || !key.mods.cmd {
         return false;
     }
     s.run_sheet();
@@ -1200,7 +1200,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if key.key == Key::Escape {
-        if s.git.actions.sheet.is_some() {
+        if s.visible_sheet().is_some() {
             s.close_sheet();
             return true;
         }

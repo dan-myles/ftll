@@ -195,7 +195,7 @@ pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
             admit_menu,
         ));
     }
-    if s.git.actions.sheet.is_some() || holder == Some(SHEET_GLASS) {
+    if s.visible_sheet().is_some() || holder == Some(SHEET_GLASS) {
         out.push(sheet(s, th));
     }
     if s.git.actions.work.is_some() || holder == Some(WORK_GLASS) {
@@ -470,7 +470,7 @@ pub(crate) fn hook_prompt(
 fn sheet(s: &State, th: &Theme) -> El {
     let th = glass::admitted(th, s.git.actions.admission.sheet);
     let th = &th;
-    let panel = s.git.actions.sheet.as_ref().map(|sheet| {
+    let panel = s.visible_sheet().map(|sheet| {
         let title = if sheet.hooks.is_some() {
             th.tr("Run Git hooks for this push?")
         } else {
@@ -586,7 +586,7 @@ fn sheet(s: &State, th: &Theme) -> El {
                     .center_y()
                     .child(parts::mark(th, Status::Running))
                     .child(
-                        text::line(th, th.tr("The thread's model is writing a message"), text::UI)
+                        text::line(th, th.tr("The text model is writing a message"), text::UI)
                             .color(th.ink2),
                     ),
             )
@@ -601,9 +601,15 @@ fn sheet(s: &State, th: &Theme) -> El {
             )
         } else {
             sheet.unwritten.as_ref().map(|why| {
+                let thread = sheet.thread.clone();
                 row()
                     .key("git-sheet-status")
-                    .child(text::para(th, why.clone(), text::UI).color(th.ink2).shrink())
+                    .w_full()
+                    .gap(space::X2)
+                    .center_y()
+                    .child(text::para(th, why.clone(), text::UI).color(th.ink2).grow(1.0).shrink().wrap_anywhere())
+                    .child(theme::button(th, "git-text-model", th.tr("Text model"), Tone::Secondary)
+                        .on_press(move |s: &mut State| s.open_text_model(&thread)))
             })
         };
         body = body.children(status);

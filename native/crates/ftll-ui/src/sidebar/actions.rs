@@ -41,10 +41,26 @@ fn shelved_message(shelf: Shelf, from: Shelf) -> &'static str {
 impl State {
     /// The sidebar's part of applying an update: search results, threads to open, undo becoming
     /// possible, threads deleted elsewhere, and keeping the open thread read.
-    pub(crate) fn sidebar_update(&mut self, update: &Update) {
+    /// Returns true when the title banner handles the failure.
+    pub(crate) fn sidebar_update(&mut self, update: &Update) -> bool {
         match update {
-            Update::Replied { request, reply } => self.sidebar_replied(request, reply),
-            Update::Failed { request, .. } => {
+            Update::Replied { request, reply } => {
+                if self.sidebar.regenerating.as_ref().is_some_and(|(id, _)| id == request) {
+                    self.sidebar.regenerating = None;
+                }
+                self.sidebar_replied(request, reply);
+            }
+            Update::Failed { request, error, command } => {
+                if let Some((_, thread)) = self.sidebar.regenerating.take_if(|(id, _)| id == request) {
+                    if error.code == ftll_protocol::ErrorCode::Backend {
+                        let why = self.draft_problem(&thread, &error.message);
+                        self.sidebar.title_error = Some((thread, why));
+                        return true;
+                    }
+                } else if matches!(command, Some(Command::ThreadRegenerateTitle { .. })) {
+                    // A newer request or a manual rename superseded this one.
+                    return true;
+                }
                 if self.sidebar.search.pending.as_ref() == Some(request) {
                     self.sidebar.search.pending = None;
                     self.sidebar.search.failed = true;
@@ -64,12 +80,18 @@ impl State {
                 topic: Topic::Shell,
                 item: StreamItem::Event(record),
             } => {
+                if let Event::ThreadDeleted { thread } | Event::ThreadTitled { thread, .. } = &record.event
+                {
+                    self.sidebar.title_error.take_if(|(id, _)| id == thread);
+                    self.sidebar.regenerating.take_if(|(_, id)| id == thread);
+                }
                 if let Event::ThreadDeleted { thread } = &record.event {
                     self.forget_thread(thread);
                 }
             }
             _ => {}
         }
+        false
     }
 
     fn sidebar_replied(&mut self, request: &RequestId, reply: &Reply) {
@@ -320,7 +342,9 @@ impl State {
     }
 
     pub fn regenerate_title(&mut self, thread: ThreadId) {
-        self.sidebar_send(Command::ThreadRegenerateTitle { thread });
+        self.sidebar.title_error = None;
+        self.sidebar.regenerating = self.sidebar_send(Command::ThreadRegenerateTitle { thread: thread.clone() })
+            .map(|request| (request, thread));
     }
 
     pub fn ask_delete(&mut self, thread: ThreadId) {

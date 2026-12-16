@@ -130,6 +130,29 @@ pub fn push_preview(s: &mut State) {
     ));
 }
 
+const UNAVAILABLE: &str = "opencode/big-pickle can't write drafts. Pick a text model, or finish this one by hand.";
+
+pub fn unavailable(s: &mut State) {
+    base(s, ready());
+    let mut sheet = Sheet::new(THREAD.into(), GitAction::CommitPushPr);
+    sheet.subject = TextEdit::new("Deliver answers through the outbox");
+    sheet.unwritten = Some(UNAVAILABLE.into());
+    s.git.actions.sheet = Some(sheet);
+}
+
+pub fn title_unavailable(s: &mut State) {
+    crate::scenes::streaming(s);
+    s.sidebar.title_error = Some((THREAD.into(), UNAVAILABLE.into()));
+}
+
+pub fn text_model(s: &mut State) {
+    unavailable(s);
+    let mut values = ftll_protocol::settings::Values::default();
+    values.put("models.text", ftll_protocol::settings::Level::Global, Some("opencode/big-pickle".into()));
+    s.settings.commander = Some(values);
+    s.open_text_model(&THREAD.into());
+}
+
 pub fn sheet_writing(s: &mut State) {
     base(s, ready());
     let mut sheet = Sheet::new(THREAD.into(), GitAction::Commit);

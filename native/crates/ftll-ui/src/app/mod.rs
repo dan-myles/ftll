@@ -396,13 +396,14 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
                 ),
         );
     }
-    let message = match (&s.notice, &s.store.last_error) {
+    let message = match (&s.sidebar.title_error, &s.notice, &s.store.last_error) {
         // Commander: a message for an offline machine, with its one action.
         _ if s.offline.unsent.is_some() => return crate::offline::banner(s, th),
-        (Some(notice), _) => notice.clone(),
+        (Some((_, why)), _, _) => localized!(th, "Title unchanged. {why}", "El título no cambió. {why}"),
+        (_, Some(notice), _) => notice.clone(),
         // Approvals: the trust card says it already.
-        (_, Some(_)) if s.approvals.trust.is_some() => return None,
-        (_, Some(error)) => error.clone(),
+        (_, _, Some(_)) if s.approvals.trust.is_some() => return None,
+        (_, _, Some(error)) => error.clone(),
         _ => {
             let (machine, repo) = crate::machines::picker::preparing(s)?;
             let name = crate::machines::name_of(s, machine);
@@ -444,6 +445,17 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
                     .grow(1.0)
                     .shrink()
                     .wrap_anywhere(),
-            ),
+            )
+            .children(s.sidebar.title_error.as_ref().map(|(thread, _)| {
+                let thread = thread.clone();
+                row().gap(space::X2)
+                    .child(theme::button(th, "title-text-model", th.tr("Text model"), parts::Tone::Secondary)
+                        .on_press(move |s: &mut State| {
+                            s.sidebar.title_error = None;
+                            s.open_text_model(&thread);
+                        }))
+                    .child(theme::button(th, "dismiss-title-error", th.tr("Dismiss"), parts::Tone::Quiet)
+                        .on_press(|s: &mut State| s.sidebar.title_error = None))
+            })),
     )
 }
