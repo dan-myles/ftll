@@ -425,6 +425,7 @@ pub const SCENES: &[Scene] = &[
     ("motion-groups", motion::groups),
     ("motion-builds", motion::builds),
     ("motion-machines", motion::machines::roles),
+    ("motion-fleet-map", crate::fleet::map::scenes::motion),
     ("motion-baku", motion::machines::baku),
     ("motion-boat", motion::machines::boat),
     ("motion-3d", crate::three_d::scenes::motion),
