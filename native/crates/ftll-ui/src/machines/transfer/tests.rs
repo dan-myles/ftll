@@ -151,7 +151,16 @@ fn the_transcript_follows_the_move_and_a_failed_one_can_go_again() {
         label(&rt, "move-line").as_deref(),
         Some("Moving the session to studio…")
     );
-    assert!(rt.state.live(), "its progress steps with the pacer");
+    assert_eq!(
+        label(&rt, "move-progress").as_deref(),
+        Some("Copying to studio · 3 of 6")
+    );
+    assert!(!rt.state.live(), "the strip rests between fleet reports");
+    showing(&mut rt, Step::Importing, |_| {});
+    assert_eq!(
+        label(&rt, "move-progress").as_deref(),
+        Some("Unpacking on studio · 4 of 6")
+    );
 
     showing(&mut rt, Step::Done, |m| m.carried = Some(Carried::Session));
     assert_eq!(label(&rt, "move-line").as_deref(), Some("Moved to studio"));

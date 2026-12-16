@@ -45,7 +45,7 @@ pub fn of<'a>(s: &'a State, thread: &ThreadId) -> Option<&'a Move> {
     fleet(s)?.move_of(thread)
 }
 
-/// Whether the open thread is moving now: its line's progress steps with the pacer.
+/// Whether the open thread is moving now. Only a fleet report advances the strip.
 pub fn live(s: &State) -> bool {
     s.selected
         .as_ref()
@@ -400,10 +400,9 @@ fn progress(s: &State, th: &Theme, m: &Move, to: &str) -> El {
     let total = Step::ALL.len();
     let what = doing(m, s);
     let detail = localized!(th, "{what} · {step} of {total}", "{what} · {step} de {total}");
-    // A segment only fills once its step is complete. Pulse the current edge until the next report.
+    // Each segment stays put between fleet updates, even during a long copy.
     const SEGMENTS: usize = 40;
     let done = SEGMENTS * (step - 1) / total;
-    let active = !th.reduced_motion && s.appearance.pacer.tick() % 8 < 4;
     col()
         .key("move-line")
         .role("status")
@@ -430,11 +429,7 @@ fn progress(s: &State, th: &Theme, m: &Move, to: &str) -> El {
                 .gap(3.)
                 .w_full()
                 .children((0..SEGMENTS).map(|i| {
-                    let ink = if i < done || (i == done && active) {
-                        p.live
-                    } else {
-                        p.input
-                    };
+                    let ink = if i < done { p.live } else { p.input };
                     el().h(12.).grow(1.).fill(ink)
                 })),
         )
