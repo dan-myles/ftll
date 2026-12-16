@@ -446,6 +446,27 @@ fn home_lists_what_waits_and_runs_and_opens_a_thread() {
 }
 
 #[test]
+fn home_and_inbox_count_the_same_requests_as_the_sidebar() {
+    let (mut rt, _) = runtime(scenes::hill::home_review);
+    let sidebar = crate::sidebar::list::index(&rt.state);
+    let swarms: usize = rt.state.orchestrators.iter().map(|o| o.waiting as usize).sum();
+    let waits = sidebar.waiting.len() + swarms;
+    assert_eq!(waits, 2);
+    assert_eq!(crate::queue::total(&rt.state), Some(waits));
+    assert_eq!(crate::notify::inbox_count(&rt.state) as usize, waits);
+    let elements = rt.elements();
+    let badge = format!("Inbox, {waits} waiting");
+    let headline = format!("{waits} decisions need you.");
+    assert!(elements.iter().any(|e| e.label.as_ref() == Some(&badge)));
+    assert!(elements.iter().any(|e| e.text.as_ref() == Some(&headline)));
+    assert!(rt.find("home-review-notice:n:merge").is_some());
+    let thread = &rt.state.store.shell.threads[sidebar.waiting[0]];
+    let key = format!("approval:{}:per_7", thread.id);
+    press(&mut rt, &format!("home-review-{key}"));
+    assert_eq!(rt.state.queue.open.as_ref(), Some(&key));
+}
+
+#[test]
 fn home_shows_activity_from_the_shell_without_opening_transcripts() {
     let (mut rt, recorder) = runtime(scenes::hill::home_review);
     let visible =

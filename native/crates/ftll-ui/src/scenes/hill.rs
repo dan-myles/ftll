@@ -698,10 +698,14 @@ pub fn home(s: &mut State) {
     s.selected = None;
 }
 
-/// A question from a swarm, delivered independently of thread updates.
+/// The Inbox snapshot includes the swarm question and the staging approval.
 pub fn home_review(s: &mut State) {
     home(s);
+    s.orchestrators[0].name = "ftll swarm".into();
     for t in &mut s.store.shell.threads {
+        if t.id.as_str() == "t-stage" {
+            t.machine = Some("studio".into());
+        }
         if t.status == ThreadStatus::Running {
             let (machine, line) = if t.id.as_str() == SELECTED {
                 ("studio", "Reading panel.rs")
@@ -712,7 +716,7 @@ pub fn home_review(s: &mut State) {
             t.activity = Some(line.into());
         }
     }
-    crate::queue::scenes::swarm_ask(s);
+    crate::queue::scenes::home_requests(s);
 }
 
 pub fn new_thread(s: &mut State) {
