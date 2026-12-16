@@ -257,14 +257,15 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
                 rt.frame(0.1);
             }
         }
-        // The remote role choice paints an animated image at 20 Hz. Its
-        // cadence has a Runtime test. Check rest with the window hidden,
-        // then show it for the same Reduce Motion audit as every other page.
-        let strand = rt.find("topology-Welcome").is_some();
+        // The illustrations have their own WebP cadence. Exercise the form's
+        // idle and activity clocks independently at a width that hides the art.
+        let strand = rt.find("mercury").is_some() || rt.find("mercury-still").is_some();
         if strand {
-            rt.set_live_visible(false);
+            rt.set_viewport((640., WINDOW.1), 2.);
             rt.frame(0.);
             rt.settle_all();
+            rt.frame(1.);
+            assert!(rt.find("onboarding-panel").is_none());
         }
         let loops = rt.elements().iter().filter(|e| e.loop_phase.is_some()).count();
         if loops > 0 {
@@ -319,7 +320,7 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
         // preference change settle, then sample half a second of every scene.
         rt.set_system_reduced_motion(true);
         if strand {
-            rt.set_live_visible(true);
+            rt.set_viewport(WINDOW, 2.);
         }
         rt.frame(0.);
         rt.settle_all();

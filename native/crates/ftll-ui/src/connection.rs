@@ -286,7 +286,12 @@ pub fn header(s: &State, th: &Theme) -> El {
         .px(14.)
         .pt(19.)
         .pb(17.)
-        .children(connection::field(th, up))
+        .children(connection::field(
+            th,
+            up.then_some(&s.motion.routes.header),
+            s.motion.header_until.is_some(),
+            s.motion.waker.as_ref(),
+        ))
         .child(
             row()
                 .window_drag()

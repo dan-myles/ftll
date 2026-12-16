@@ -12,7 +12,10 @@ use crate::connection::route_chip;
 use crate::i18n::Translate;
 use crate::theme::parts::Tone;
 use crate::theme::{self, Theme, dither, glass, parts, space, text, tint};
-use ftll_design::theme::brand;
+use ftll_design::theme::{
+    brand,
+    connection::{FittedArm, MapArm},
+};
 
 /// The side card's width.
 const SIDE: f32 = 340.0;
@@ -59,36 +62,27 @@ struct Curve {
 impl Curve {
     /// Start and finish on the artwork's perimeter. The stroke, lanes and
     /// pulses all use this segment, including while a resize moves a node.
-    fn between(a: [f32; 2], b: [f32; 2], hub: f32, peer: f32) -> Option<Self> {
+    fn between(a: [f32; 2], b: [f32; 2], hub: f32, peer: f32, relay: bool) -> Option<FittedArm> {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let len = dx.hypot(dy);
         if len <= hub + peer {
             return None;
         }
         let (x, y) = (dx / len, dy / len);
-        Some(Self::new(
+        Some(MapArm::toward([dx, dy], relay).fit(
             [a[0] + x * hub, a[1] + y * hub],
             [b[0] - x * peer, b[1] - y * peer],
         ))
     }
 
-    /// A gentle bow from `a` to `b`, always bending the same way round the commander.
-    fn new(a: [f32; 2], b: [f32; 2]) -> Curve {
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let len = (dx * dx + dy * dy).sqrt().max(1.0);
-        let (nx, ny) = (-dy / len, dx / len);
-        let bend = len * 0.14;
-        let c = [a[0] + dx * 0.5 + nx * bend, a[1] + dy * 0.5 + ny * bend];
+    /// The live traffic follows the same bend as the sampled arm.
+    fn new(arm: &FittedArm) -> Curve {
         let mut points: Vec<[f32; 2]> = Vec::with_capacity(STEPS + 1);
         let mut lengths = Vec::with_capacity(STEPS + 1);
         let mut total = 0.0;
         for i in 0..=STEPS {
             let t = i as f32 / STEPS as f32;
-            let u = 1.0 - t;
-            let p = [
-                u * u * a[0] + 2.0 * u * t * c[0] + t * t * b[0],
-                u * u * a[1] + 2.0 * u * t * c[1] + t * t * b[1],
-            ];
+            let p = arm.point(t);
             if let Some(q) = points.last() {
                 total += ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
             }
@@ -142,12 +136,13 @@ impl Curve {
 fn links_keep_the_construct_clear_in_every_quadrant() {
     let centre = [535., 340.];
     for peer in [[260., 170.], [786., 168.], [230., 535.], [830., 511.]] {
-        let curve = Curve::between(centre, peer, 97., 26.).unwrap();
+        let arm = Curve::between(centre, peer, 97., 26., peer[0] == 786.).unwrap();
+        let curve = Curve::new(&arm);
         let dist = |[x, y]: [f32; 2]| (x - centre[0]).hypot(y - centre[1]);
         assert!((dist(curve.points[0]) - 97.).abs() < 0.01);
         assert!(curve.points.into_iter().all(|p| dist(p) >= 96.99));
     }
-    assert!(Curve::between(centre, centre, 97., 26.).is_none());
+    assert!(Curve::between(centre, centre, 97., 26., false).is_none());
 }
 
 /// A round dot.
@@ -158,7 +153,11 @@ fn dot(shape: Shape, p: [f32; 2], r: f32, ink: rune::Color) -> Shape {
 /// The Map tab: the stage, filling the rest of the screen.
 pub fn view(s: &State, th: &Theme) -> El {
     let rect = s.fleet.map.rect;
-    let (w, h) = (rect[2].max(320.0), rect[3].max(320.0));
+    let (w, h) = if rect[2] > 0. {
+        (rect[2].max(320.0), rect[3].max(320.0))
+    } else {
+        (960., 560.)
+    };
     let (pan, zoom) = s.fleet.map.view();
     // Narrow the cards with the ring. Keep text, icons and hit heights at
     // their normal sizes, even beside the inspector in a small window.
@@ -186,6 +185,7 @@ pub fn view(s: &State, th: &Theme) -> El {
         };
 
     let mut lines = Shape::new();
+    let mut strands = Vec::new();
     let mut lanes: Vec<(Curve, Vec<Direction>, Vec<Pulse>)> = Vec::new();
     let mut chips: Vec<El> = Vec::new();
     for p in nodes.iter().skip(1) {
@@ -193,9 +193,6 @@ pub fn view(s: &State, th: &Theme) -> El {
         if p.kind == Kind::Ghost {
             continue;
         }
-        let Some(curve) = Curve::between(centre, to, hub / 2., 26.) else {
-            continue;
-        };
         let link = link_of(flows, &p.node);
         let route = link
             .and_then(|l| l.route)
@@ -211,21 +208,30 @@ pub fn view(s: &State, th: &Theme) -> El {
         } else {
             Stroke::Dotted
         };
-        let colors = brand::palette(th);
-        let ink = match stroke {
-            Stroke::Solid => colors.live,
-            Stroke::Dashed => colors.chart_3,
-            Stroke::Dotted => colors.muted_foreground,
+        let Some(arm) = Curve::between(centre, to, hub / 2., 26., stroke == Stroke::Dashed) else {
+            continue;
+        };
+        let curve = Curve::new(&arm);
+        if stroke == Stroke::Dotted {
+            let ink = brand::palette(th).muted_foreground.alpha(if rate > 0 {
+                tint::MAP_ACTIVE
+            } else {
+                tint::MAP_IDLE
+            });
+            lines = curve.stroke(lines, stroke, weight, ink);
+        } else if rect[2] > 0. {
+            // Wait for the first measured stage before placing a texture.
+            // The placeholder extent is only for the initial layout pass.
+            let strand = arm.draw(
+                &s.motion.routes.map,
+                rate > 0 && !reduced,
+                s.motion.waker.as_ref(),
+            );
+            strands.push(strand.key(format!("map-route-{}", p.node.key())));
         }
-        .alpha(if rate > 0 {
-            tint::MAP_ACTIVE
-        } else {
-            tint::MAP_IDLE
-        });
-        lines = curve.stroke(lines, stroke, weight, ink);
         if let Some(l) = link.filter(|_| p.online) {
             // A label hangs below the upper peer. Leave room for it.
-            let fraction = if to[1] < centre[1] { 0.32 } else { 0.5 };
+            let fraction = 0.5 - 0.18 * ((centre[1] - to[1]) / 120.).clamp(0., 1.);
             let (mid, _) = curve.at(curve.len() * fraction);
             chips.extend(chip(s, th, p, l, route, mid));
             let pulses: Vec<Pulse> = s
@@ -324,6 +330,7 @@ pub fn view(s: &State, th: &Theme) -> El {
                 .key("map-links")
                 .absolute(0.0, 0.0)
                 .size(w, h)
+                .children(strands)
                 .children(
                     (!lanes.is_empty())
                         .then(|| theme::motion::appear(traffic(s, th, lanes).absolute(0.0, 0.0).size(w, h))),

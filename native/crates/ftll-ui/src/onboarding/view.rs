@@ -22,7 +22,7 @@ mod project_step;
 const SECONDS_W: f32 = 48.0;
 const SLOT_PROGRESS: u32 = id::HOST;
 
-fn diagram(s: &State) -> Diagram {
+pub(super) fn diagram(s: &State) -> Diagram {
     let ob = &s.onboarding;
     if let Some(tour) = ob.tour {
         return Diagram::Example(tour);
@@ -127,9 +127,21 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
             .key("onboarding-panel")
             .absolute(0., 0.)
             .size(panel_w, h)
-            .child(paper::topology(th, scene, (panel_w, h), &mac, &commander, || {
-                ob.mercury.strand(th, s.motion.waker.as_ref())
-            }))
+            .child(paper::topology(
+                th,
+                scene,
+                (panel_w, h),
+                &mac,
+                &commander,
+                |link| {
+                    let mut links = ob.links.borrow_mut();
+                    let index = links.iter().position(|(id, _)| *id == link).unwrap_or_else(|| {
+                        links.push((link, link.load()));
+                        links.len() - 1
+                    });
+                    links[index].1.strand(th, s.motion.waker.as_ref())
+                },
+            ))
             .child(
                 row()
                     .key("onboarding-panel-drag")

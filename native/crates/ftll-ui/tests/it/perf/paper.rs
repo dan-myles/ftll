@@ -41,37 +41,38 @@ fn rests(rt: &mut Runtime<State>, page: &str) {
     assert_eq!(rt.stats.commits, commits, "{page} still commits views");
 }
 
+fn strand(rt: &mut Runtime<State>, page: &str, frames: usize) -> Duration {
+    let limit = Instant::now() + Duration::from_secs(60);
+    while rt.find("mercury").is_none() {
+        assert!(Instant::now() < limit, "{page} did not load");
+        std::thread::yield_now();
+        rt.frame(0.);
+    }
+    rt.settle_all();
+    rt.frame(1.);
+    let commits = rt.stats.commits;
+    let mut samples = Vec::new();
+    for _ in 0..frames {
+        let wake = rt.next_wake().expect("visible strand plays");
+        let start = Instant::now();
+        rt.frame(wake.as_secs_f64() + 0.001);
+        samples.push(start.elapsed());
+    }
+    assert_eq!(rt.stats.commits, commits, "strand rebuilt {page}");
+    let p99 = emit_spread(&format!("{page}.strand"), 1, &mut samples).1;
+    rt.set_live_visible(false);
+    rests(rt, page);
+    rt.set_live_visible(true);
+    rt.frame(0.);
+    p99
+}
+
 #[test]
 #[cfg_attr(
     debug_assertions,
     ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper:: -- --nocapture --test-threads=1"
 )]
 fn onboarding_launch_reaches_the_role_choice_and_rests() {
-    fn viewer(rt: &mut Runtime<State>) -> Duration {
-        let limit = Instant::now() + Duration::from_secs(60);
-        while rt.find("mercury").is_none() {
-            assert!(Instant::now() < limit, "Welcome did not load");
-            std::thread::yield_now();
-            rt.frame(0.);
-        }
-        rt.settle_all();
-        rt.frame(1.);
-        let commits = rt.stats.commits;
-        let mut samples = Vec::new();
-        for _ in 0..72 {
-            let wake = rt.next_wake().expect("visible strand plays");
-            let start = Instant::now();
-            rt.frame(wake.as_secs_f64() + 0.001);
-            samples.push(start.elapsed());
-        }
-        assert_eq!(rt.stats.commits, commits, "strand rebuilt the role choice");
-        let p99 = emit_spread("onboarding.strand", 1, &mut samples).1;
-        rt.set_live_visible(false);
-        rests(rt, "Hidden Welcome");
-        rt.set_live_visible(true);
-        rt.frame(0.);
-        p99
-    }
     let _alone = budget_alone();
     let mut runs = [Duration::ZERO; 3];
     for run in &mut runs {
@@ -105,7 +106,7 @@ fn onboarding_launch_reaches_the_role_choice_and_rests() {
         assert!(rt.find("role-client").is_some());
         emit("onboarding.welcome", 1, welcome);
         let p99 = emit_spread("onboarding.sand", 1, &mut frames).1;
-        *run = p99.max(welcome).max(viewer(&mut rt));
+        *run = p99.max(welcome).max(strand(&mut rt, "Welcome", 72));
         for (key, target, metric) in [
             (rune::Key::Down, "topology-Local", "onboarding.local"),
             (rune::Key::Up, "topology-Welcome", "onboarding.viewer"),
@@ -127,7 +128,7 @@ fn onboarding_launch_reaches_the_role_choice_and_rests() {
             emit(&format!("{metric}.first"), 1, first);
             *run = (*run).max(first).max(emit_spread(metric, 1, &mut frames).1);
             if target == "topology-Welcome" {
-                *run = (*run).max(viewer(&mut rt));
+                *run = (*run).max(strand(&mut rt, "Welcome", 72));
             } else {
                 rests(&mut rt, target);
             }
@@ -150,7 +151,7 @@ fn onboarding_tour_changes_pages_within_a_frame_and_rests() {
     for run in &mut runs {
         let mut rt = window(scenes::paired);
         rt.frame(0.);
-        rests(&mut rt, "Paired");
+        *run = strand(&mut rt, "Paired", 60);
         let mut frames = Vec::new();
         for (name, _) in scenes::SCENES
             .iter()
@@ -178,7 +179,11 @@ fn onboarding_tour_changes_pages_within_a_frame_and_rests() {
                 "{name} did not open"
             );
             emit(name, 1, first);
-            rests(&mut rt, name);
+            if rt.find("mercury").is_some() || rt.find("mercury-still").is_some() {
+                *run = (*run).max(strand(&mut rt, name, 60));
+            } else {
+                rests(&mut rt, name);
+            }
         }
         let p99 = emit_spread("onboarding.tour", frames.len() / 60, &mut frames).1;
         *run = (*run).max(p99);
@@ -229,15 +234,19 @@ fn onboarding_first_run_hands_off_the_wordmark_and_pairs() {
                 emit(&format!("{metric}.first"), 1, first);
                 *run = (*run).max(first).max(emit_spread(&metric, 1, &mut frames).1);
             }
-            rests(&mut rt, "Paired");
+            if reduced {
+                rests(&mut rt, "Paired");
+            } else {
+                *run = (*run).max(strand(&mut rt, "Paired", 60));
+            }
         }
         worst.sort();
         assert!(worst[1] < Duration::from_millis(8), "first run {worst:?}");
     }
 }
 
-/// Only a pending approval or a live connection attempt should keep waking
-/// the window. A refusal must stop the clock even though the form stays open.
+/// Only a pending approval or a live connection attempt runs the 12 Hz
+/// indicator. The independent strand must stop when the window is hidden.
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -504,7 +513,13 @@ fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
                 s.scripts.clones[0].state = ftll_protocol::repo::CloneState::Done;
             }),
         }
-        rests(&mut rt, name);
+        if matches!(activity, Activity::Still)
+            && (rt.find("mercury").is_some() || rt.find("mercury-still").is_some())
+        {
+            *run = (*run).max(strand(&mut rt, name, 60));
+        } else {
+            rests(&mut rt, name);
+        }
         let settled = match activity {
             Activity::Back => {
                 assert!(rt.find(key).is_none(), "Back did not leave");

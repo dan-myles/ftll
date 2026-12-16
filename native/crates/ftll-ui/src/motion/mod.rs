@@ -203,6 +203,7 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
         && !matches!(&s.store.connection, ftll_client::Connection::Connected { machine: old } if old == machine)
     {
         s.motion.connected = Some(tx.clock());
+        s.motion.header_until = Some(tx.clock() + 3.6);
         tx.request_poll();
     }
     let before = crossing_candidate(s, &update);
@@ -450,11 +451,28 @@ const CROSSING: f64 = crate::theme::motion::SNAP.duration as f64;
 pub struct Motion {
     feed: Option<Feed>,
     connected: Option<f64>,
+    pub(crate) header_until: Option<f64>,
+    pub(crate) routes: Routes,
     pub(crate) horizon: usize,
     crossing: std::collections::HashMap<ftll_protocol::ThreadId, Option<f64>>,
     // Rune supplies the system preference to the view, after the frame's poll.
     reduced: std::cell::Cell<bool>,
     pub(crate) waker: Option<rune::Waker>,
+}
+
+pub(crate) struct Routes {
+    pub header: ftll_design::theme::connection::Mercury,
+    pub map: ftll_design::theme::connection::Mercury,
+}
+
+impl Default for Routes {
+    fn default() -> Self {
+        use ftll_design::theme::connection::Link;
+        Self {
+            header: Link::Header.load(),
+            map: Link::Map.load(),
+        }
+    }
 }
 
 /// One step of a scripted feed.
@@ -571,6 +589,26 @@ fn poll_horizon(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 /// none once the script has run out, so the window rests.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = poll_horizon(s, now, tx);
+    // One sweep on connection. A persistent sidebar must not keep an idle
+    // app awake, and restoring an occluded window never replays the sweep.
+    const HEADER: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"link-end"));
+    if let Some(end) = s.motion.header_until {
+        if now < end
+            && show_horizon(s, tx)
+            && matches!(s.store.connection, ftll_client::Connection::Connected { .. })
+        {
+            tx.wake_at_key(HEADER, end);
+        } else {
+            tx.cancel_wake(HEADER);
+            s.motion.header_until = None;
+            changed = true;
+        }
+    }
+    if s.motion.routes.header.image().is_some() {
+        changed |= s.motion.routes.header.poll(s.motion.header_until.is_some(), tx);
+    }
+    let map = crate::fleet::map::shown(s);
+    changed |= s.motion.routes.map.poll(map, tx);
     // The one wake scheduled on reconnect must also invalidate an otherwise idle window.
     if s.offline
         .back_at

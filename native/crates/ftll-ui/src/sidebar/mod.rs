@@ -627,32 +627,36 @@ pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
     };
     let th = &glass_th;
     let version = version(s, th);
-    Some(rune::memo("sidebar-panel", (version, s.motion.horizon), || {
-        let lookout = picture == Some(ftll_design::theme::backdrop::Backdrop::Lookout);
-        let title = if lookout {
-            ftll_design::theme::station::masthead(th, true)
-        } else {
-            crate::connection::header(s, th)
-        };
-        col()
-            .w_full()
-            .h_full()
-            .children(theme::sheet_fade(th, if lookout { size::BAR } else { BRAND_ROW }))
-            .child(title)
-            .children(lookout.then(|| crate::connection::lamp(s, th)))
-            .child(crate::chief::view::nav(s, th).key("sidebar-commander"))
-            // One sheet under every row and header, the picture above it and in its margins.
-            .child(
-                // A step of the wordmark never rebuilds the rows beneath it.
-                rune::memo("sidebar-sheet", version, || {
-                    theme::sheet(th, build(s, th))
-                        .w_full()
-                        .grow(1.0)
-                        .shrink()
-                        .min_h(0.0)
-                }),
-            )
-    }))
+    Some(rune::memo(
+        "sidebar-panel",
+        (version, s.motion.horizon, s.motion.routes.header.playing()),
+        || {
+            let lookout = picture == Some(ftll_design::theme::backdrop::Backdrop::Lookout);
+            let title = if lookout {
+                ftll_design::theme::station::masthead(th, true)
+            } else {
+                crate::connection::header(s, th)
+            };
+            col()
+                .w_full()
+                .h_full()
+                .children(theme::sheet_fade(th, if lookout { size::BAR } else { BRAND_ROW }))
+                .child(title)
+                .children(lookout.then(|| crate::connection::lamp(s, th)))
+                .child(crate::chief::view::nav(s, th).key("sidebar-commander"))
+                // One sheet under every row and header, the picture above it and in its margins.
+                .child(
+                    // A step of the wordmark never rebuilds the rows beneath it.
+                    rune::memo("sidebar-sheet", version, || {
+                        theme::sheet(th, build(s, th))
+                            .w_full()
+                            .grow(1.0)
+                            .shrink()
+                            .min_h(0.0)
+                    }),
+                )
+        },
+    ))
 }
 
 /// The wordmark's row at the top of the L frame's sidebar panel.

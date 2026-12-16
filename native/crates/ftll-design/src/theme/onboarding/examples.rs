@@ -4,7 +4,7 @@ use super::*;
 use crate::theme::{icon, provider};
 use rune::Color;
 
-pub(super) fn picture(th: &Theme, tour: Tour, mac: &str, scale: f32) -> El {
+pub(super) fn picture(th: &Theme, tour: Tour, mac: &str, scale: f32, strand: &impl Fn(Link) -> El) -> El {
     match tour {
         Tour::Commander => cascade(th, Diagram::Example(tour), mac, EXAMPLE_CONSTRUCT),
         Tour::Setup => setup(th, scale),
@@ -27,7 +27,7 @@ pub(super) fn picture(th: &Theme, tour: Tour, mac: &str, scale: f32) -> El {
                 "14 inputs · 3 revisions · 2 proposals",
             )),
         Tour::Sharing => sharing(th),
-        Tour::Brief => brief(th),
+        Tour::Brief => brief(th, strand),
     }
 }
 
@@ -119,11 +119,7 @@ fn setup(th: &Theme, scale: f32) -> El {
             )
             .child(rule(th));
     }
-    let routes=Shape::new()
-        .stroke_svg("M466 449H718 M578 449Q600 449 600 427V262Q600 240 622 240H718 M578 449Q600 449 600 471V636Q600 658 622 658H718",1.5,LineCap::Round,th.ink2)
-        .stroke_svg("M653 240H667 M626 449H640 M672 658H686",3.,LineCap::Round,th.live);
     let mut art = el()
-        .child(paths(routes))
         .child(brand::construct(th, 82.).absolute(82., 217.))
         .child(card);
     for (dev, y, title) in [
@@ -140,21 +136,7 @@ fn setup(th: &Theme, scale: f32) -> El {
 
 fn direct(th: &Theme, mac: &str) -> El {
     let blue = brand::palette(th).chart_3;
-    let lines = Shape::new()
-        .stroke_svg(
-            "M210 413H350 M292 409L300 413L292 417 M552 413H692 M614 409L622 413L614 417",
-            1.8,
-            LineCap::Round,
-            th.live,
-        )
-        .stroke_svg(
-            "M190 528C235 654 376 647 419 563",
-            1.,
-            LineCap::Round,
-            blue.alpha(0.65),
-        );
-    el().child(paths(lines))
-        .child(Device::Mac.at(157., 413., 88.))
+    el().child(Device::Mac.at(157., 413., 88.))
         .child(brand::construct(th, 200.).absolute(350., 312.))
         .child(Device::Server.at(744., 413., 76.))
         .child(label(th, 157., 472., mac, "Viewer"))
@@ -167,30 +149,21 @@ fn direct(th: &Theme, mac: &str) -> El {
 
 fn orchestration(th: &Theme, decision: bool) -> El {
     let p = brand::palette(th);
-    let lines=Shape::new()
-        .stroke_svg("M192 191H373 M366 186L373 191L366 196",1.5,LineCap::Round,th.live)
-        .stroke_svg("M435 311C435 358 244 356 244 404 M240 399L244 404L248 399 M236 548C236 597 156 594 156 644 M152 639L156 644L160 639 M252 548C252 597 332 594 332 644 M328 639L332 644L336 639",1.5,LineCap::Round,p.chart_3)
-        .stroke_svg("M475 311C475 358 666 356 666 404 M662 399L666 404L670 399 M658 548C658 597 578 594 578 644 M574 639L578 644L582 639 M674 548C674 597 754 594 754 644 M750 639L754 644L758 639",1.5,LineCap::Round,th.live);
     // The decision is a return path through the same workers. Keep their
     // icons and names at full strength as the new annotation appears.
     let overlay = el().absolute(0., 0.).size(910., 900.);
     let overlay = if decision {
-        let back=Shape::new().stroke_svg("M145 644C145 554 103 567 103 501 Q103 445 159 445H204M197 440L204 445L197 450 M239 409C239 318 355 322 386 237M379 241L386 237L389 245 M376 169H193 M200 164L193 169L200 174",1.7,LineCap::Round,p.signal);
         overlay
             .key("tour-decision")
-            .child(paths(back))
-            .child(trail(layer!("chief-flow"), 1.))
             .child(note(th, 283., 130., "Inbox · 1 decision", p.signal))
             .child(note(th, 282., 202., "Sign in", th.live))
             .child(note(th, 151., 322., "GitHub sign-in", p.signal))
     } else {
         overlay
             .key("tour-task")
-            .child(trail(layer!("swarms-flow"), 1.))
             .child(note(th, 282., 154., "Prepare a release", th.live))
     };
     let mut art = el()
-        .child(paths(lines))
         .child(motion::screen(overlay))
         .child(Device::Mac.at(147., 191., 68.))
         .child(label(th, 147., 234., "You", ""))
@@ -231,7 +204,6 @@ fn orchestration(th: &Theme, decision: bool) -> El {
 fn routing(th: &Theme) -> El {
     let p = brand::palette(th);
     let mut art = el()
-        .child(trail(layer!("project-flow"), 1.))
         .child(brand::construct(th, 172.).absolute(369., 297.))
         .child(label(th, 455., 460., EXAMPLE_CONSTRUCT, ""));
     for (x, y, title, task, color, image) in [
@@ -247,7 +219,7 @@ fn routing(th: &Theme) -> El {
         ),
         (
             455.,
-            639.,
+            645.,
             "iOS swarm",
             "Add offline mode",
             p.signal,
@@ -262,13 +234,14 @@ fn routing(th: &Theme) -> El {
             layer!("api"),
         ),
     ] {
+        let size = if x == 455. { 50. } else { 56. };
         art = art.child(
             col()
                 .absolute(x - 120., y)
                 .w(240.)
                 .items_center()
                 .gap(5.)
-                .child(image.image_filter(ImageFilter::Nearest).size(56., 56.))
+                .child(image.size(size, size))
                 .child(name(th, title))
                 .children((!task.is_empty()).then(|| data(th, task).color(color))),
         );
@@ -605,8 +578,7 @@ fn review(th: &Theme, scale: f32) -> El {
 }
 
 fn sharing(th: &Theme) -> El {
-    el().child(trail(layer!("maya-hive-braid-1"), 1.))
-        .child(brand::construct(th, 205.).absolute(109., 191.))
+    el().child(brand::construct(th, 205.).absolute(109., 191.))
         .child(brand::maya(th, 205.).absolute(596., 191.))
         .child(label(th, 210., 392., EXAMPLE_CONSTRUCT, ""))
         .child(label(th, 699., 392., "Maya’s construct", ""))
@@ -631,47 +603,39 @@ fn sharing(th: &Theme) -> El {
         )
 }
 
-fn draft_diagram(th: &Theme, sync: bool) -> El {
+fn draft_diagram(strand: &impl Fn(Link) -> El, sync: bool) -> El {
     let mut strip = el().size(276., 64.).child(Device::Mac.at(28., 32., 56.));
-    let arrow = |path: &str| {
-        canvas(
-            Shape::new()
-                .stroke_svg(path, 1.5, LineCap::Round, th.ink2)
-                .stroke_svg(
-                    "M12 12H16 M21 12H28 M33 12H36",
-                    3.,
-                    LineCap::Round,
-                    brand::palette(th).chart_3,
-                ),
-        )
-        .size(56., 54.)
-    };
     if sync {
         for x in [56., 166.] {
-            strip = strip.child(arrow("M0 12H52M47 7L52 12L47 17").absolute(x, 20.));
+            strip = strip.child(
+                strand(Link::Sync)
+                    .key(format!("draft-sync-{x}"))
+                    .absolute(x, 20.)
+                    .size(54., 24.),
+            );
         }
         strip
             .child(Device::Server.at(138., 32., 56.))
             .child(Device::Studio.at(248., 32., 56.))
     } else {
-        strip.child(arrow("M0 12H39A14 14 0 0 1 39 40H2M7 35L2 40L7 45").absolute(56., 4.))
+        strip.child(strand(Link::Local).absolute(56., 6.).size(72., 52.))
     }
 }
 
 /// The two alternatives illustrate a decision from the morning brief. Neither is an action.
-fn brief(th: &Theme) -> El {
+fn brief(th: &Theme, strand: &impl Fn(Link) -> El) -> El {
     let question = "Should offline drafts sync when users reconnect?";
     let context = "Drafts now survive a restart, even without a connection.";
     let options = [
         (
             "Keep drafts on this device",
             "Drafts stay private on the device. Lose it and the drafts are gone.",
-            draft_diagram(th, false),
+            draft_diagram(strand, false),
         ),
         (
             "Sync across devices",
             "Users can switch devices, but the server gets a copy of every draft.",
-            draft_diagram(th, true),
+            draft_diagram(strand, true),
         ),
     ];
     let recommendation = "I recommend keeping drafts on the device.";
