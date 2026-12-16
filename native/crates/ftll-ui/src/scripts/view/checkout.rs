@@ -1,8 +1,8 @@
 //! A destination on the selected machine and the job that fills it.
 
-use ftll_design::theme::brand::{self, geist, mono, palette};
+use ftll_design::theme::brand::{self, geist, mono};
 use ftll_protocol::{MachineId, machine::MachineStatus, repo, repos::RepoKey};
-use rune::{El, ScrollSpec, col, el, row, text_input};
+use rune::{El, ScrollSpec, col, row, text_input};
 
 use super::{
     CloneState, Keys, Look, State, Theme, Tone, Translate, failed_line, icon, parts, picker, space, text,
@@ -10,7 +10,7 @@ use super::{
 };
 use crate::scripts::CloneDialog;
 
-const SEGMENTS: usize = 40;
+const METER: u32 = 9101;
 
 fn sheet(th: &Theme, window: (f32, f32), title: String) -> El {
     col()
@@ -179,31 +179,11 @@ pub(super) fn destination(s: &State, th: &Theme, d: &CloneDialog, window: (f32, 
 }
 
 fn meter(s: &State, th: &Theme, percent: Option<u8>) -> El {
-    let Some(percent) = percent else {
-        return parts::progress(th, 9101, 0., true, s.appearance.pacer.tick());
-    };
-    let count = (usize::from(percent) * SEGMENTS + 50) / 100;
-    // Only the leading segment moves. The shared pacer rests with reduced motion.
-    let edge = if s.motion.reduced() {
-        th.live
-    } else {
-        let phase = (s.appearance.pacer.tick() % 12) as f32 * std::f32::consts::TAU / 12.;
-        th.live.alpha(0.8 + 0.2 * phase.cos())
-    };
-    row()
-        .w_full()
-        .role("progressbar")
-        .label(format!("{percent}%"))
-        .gap(3.)
-        .children((0..SEGMENTS).map(|index| {
-            el().grow(1.).w(0.).h(space::X3).fill(if index + 1 == count {
-                edge
-            } else if index < count {
-                th.live
-            } else {
-                palette(th).input
-            })
-        }))
+    let tick = s.appearance.pacer.tick();
+    match percent {
+        Some(n) => parts::segmented_progress(th, METER, n, tick),
+        None => parts::progress(th, METER, 0., true, tick),
+    }
 }
 
 pub(super) fn progress(s: &State, th: &Theme, id: &str, window: (f32, f32)) -> El {
