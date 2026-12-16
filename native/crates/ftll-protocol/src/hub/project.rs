@@ -388,6 +388,9 @@ impl Hub {
 /// sends it whole: there is no cursor, and a resubscribe starts with the current one.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Hubs {
+    // Commander (C1)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chief: Option<crate::chief::Presence>,
     pub hubs: Vec<Hub>,
     // Named swarms (H7)
     /// Every captain (named swarm), archived ones too, by project and name.

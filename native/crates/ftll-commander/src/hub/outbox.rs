@@ -1,4 +1,4 @@
-//! The Outbox (`docs/COMMANDER.md` §3.3): `notify_user`, a swarm's PM telling or asking the user,
+//! The Outbox (`docs/COMMANDER.md` §3.3): `notify_user`, Commander or a project's PM telling or asking the user,
 //! and the answer going back to it as an inbox event.
 //!
 //! - A notice's id comes from the tool call's request id, so a resent call sends one notice.
@@ -140,7 +140,7 @@ pub(crate) fn load(conn: &rusqlite::Connection, id: &NoticeId) -> crate::Result<
     Ok(json.map(|json| serde_json::from_str(&json)).transpose()?)
 }
 
-/// Sends `ask` from `thread`, `project`'s PM, as notice `id`. Only a swarm's PM may.
+/// Sends a notice from the project's lead or Commander's own session.
 pub fn notify(
     core: &mut Core,
     id: NoticeId,
@@ -155,10 +155,15 @@ pub fn notify(
         return Ok(Sent::New(known.id));
     }
     let leads = crate::hub::pm_project(conn, thread).map_err(internal)?;
-    if leads.as_ref() != Some(project) {
+    let chief = crate::chief::is_chief(conn, thread).map_err(internal)?
+        && crate::chief::project(conn).map_err(internal)?.as_ref() == Some(project);
+    if chief && crate::chief::guard::paused(conn).map_err(internal)?.is_some() {
+        return Err(RpcError::new(ErrorCode::Conflict, "Commander is paused."));
+    }
+    if !chief && leads.as_ref() != Some(project) {
         return Err(RpcError::new(
             ErrorCode::Forbidden,
-            "Only a swarm's lead thread can notify the user. To ask the user something, call `ftll_ask_user`.",
+            "Only Commander or a swarm's lead thread can notify the user. To ask the user something, call `ftll_ask_user`.",
         ));
     }
     let ask = ask.check().map_err(|e| RpcError::new(ErrorCode::BadRequest, e))?;
@@ -241,6 +246,21 @@ pub fn notify(
                 json
             ],
         )?;
+        if chief {
+            tx.execute(
+                "INSERT INTO chief_notices (entry, at) VALUES (?1, ?2)",
+                params![notice.id.as_str(), now],
+            )?;
+            let request = ftll_protocol::RequestId(notice.id.as_str().trim_start_matches("n:").into());
+            crate::chief::guard::audit(
+                tx,
+                &request,
+                "notify_user",
+                Some(&notice.title),
+                notice.level.name(),
+                now,
+            )?;
+        }
         Ok(())
     })
     .map_err(internal)?;
@@ -308,17 +328,36 @@ pub fn answer(
             "UPDATE queue_notices SET answered = 1, json = ?2 WHERE id = ?1",
             params![id.as_str(), json],
         )?;
-        crate::hub::inbox::insert(
-            tx,
-            &project,
-            InboxKind::OutboxAnswered,
-            Some(&thread),
-            Some(&machine),
-            &summary,
-            &detail,
-            &format!("notice:{id}"),
-            now,
-        )?;
+        // Ownership survives rotation of the session that asked.
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM chief_notices WHERE entry = ?1)",
+            [id.as_str()],
+            |r| r.get::<_, bool>(0),
+        )? {
+            crate::captain::inbox::insert(
+                tx,
+                &ftll_protocol::captain::CaptainId(crate::chief::ID.into()),
+                InboxKind::OutboxAnswered,
+                Some(&thread),
+                Some(&machine),
+                &summary,
+                &detail,
+                &format!("notice:{id}"),
+                now,
+            )?;
+        } else {
+            crate::hub::inbox::insert(
+                tx,
+                &project,
+                InboxKind::OutboxAnswered,
+                Some(&thread),
+                Some(&machine),
+                &summary,
+                &detail,
+                &format!("notice:{id}"),
+                now,
+            )?;
+        }
         crate::queue::claim_in(tx, &key, &title, &answer_json, 0, "done", None, now)
     })
     .map_err(internal)?;

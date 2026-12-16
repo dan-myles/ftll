@@ -271,6 +271,15 @@ fn decide(
     let bad = |m: String| RpcError::new(ErrorCode::BadRequest, m);
     let internal = |e: crate::Error| RpcError::new(ErrorCode::Internal, e.to_string());
     wire::check_path(path).map_err(bad)?;
+    let chief = signed.captain.as_str() == crate::chief::ID;
+    if (path == ftll_protocol::chief::PROFILE && (!chief || signed.actor != Actor::User))
+        || (chief && path == wire::AGENTS && !matches!(signed.actor, Actor::System | Actor::User))
+    {
+        return Err(RpcError::new(
+            ErrorCode::Forbidden,
+            "Only you can edit Commander’s profile and standing orders.",
+        ));
+    }
     if path.starts_with("errands/")
         && (signed.actor != Actor::Errand || signed.captain.as_str() != crate::chief::ID)
     {

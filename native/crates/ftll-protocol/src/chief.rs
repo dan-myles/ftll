@@ -10,6 +10,31 @@ use crate::{MachineId, Millis, ProjectId, ThreadId};
 /// The captain id the chief is kept under.
 pub const ID: &str = "chief";
 
+/// The profile a person edits in Commander’s Memory panel.
+pub const PROFILE: &str = "memory/USER.md";
+
+/// The small part of Commander that travels on the hub stream. Clients fetch the
+/// full rollup and audit entries only while looking at Commander.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Presence {
+    pub state: State,
+    pub thread: Option<ThreadId>,
+    pub project: Option<ProjectId>,
+    pub machine: Option<MachineId>,
+    pub drive_revision: u64,
+    pub audit_revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Activity {
+    pub action: String,
+    pub target: Option<String>,
+    pub summary: String,
+    pub reason: String,
+    pub outcome: String,
+    pub at: Millis,
+}
+
 /// Where the chief stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -138,6 +163,9 @@ pub enum Command {
     /// The chief now. Needs `read`. Replies [`Reply::Chief`].
     #[serde(rename = "chief.snapshot")]
     Snapshot,
+    /// The last 100 audit entries, newest first. Needs read.
+    #[serde(rename = "chief.activity")]
+    Activity,
     /// Turns the chief on the first time: makes its project, its named swarm and its drive, on
     /// the captain host. Again later, it changes nothing. Needs `operate`. Replies [`Reply::Chief`].
     #[serde(rename = "chief.open")]
@@ -159,13 +187,15 @@ pub enum Command {
 
 impl Command {
     pub fn changes(&self) -> bool {
-        !matches!(self, Command::Snapshot)
+        !matches!(self, Command::Snapshot | Command::Activity)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reply")]
 pub enum Reply {
+    #[serde(rename = "chief.activity")]
+    Activity { entries: Vec<Activity> },
     /// The accepted job. Follow it by id in Today.
     #[serde(rename = "chief.errand")]
     Errand { id: String },
