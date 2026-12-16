@@ -1,7 +1,7 @@
 //! Folder states stay inside the checkout. An empty root can be refreshed, but only
 //! a nested folder has a parent we can show.
 
-use ftll_design::theme::brand;
+use ftll_design::theme::{brand, files::HEADING};
 use rune::{Align, El, col, row};
 
 use super::Dir;
@@ -71,7 +71,7 @@ fn message(th: &Theme, title: &str, reason: &str, actions: El) -> El {
         .pb(space::X10)
         .gap(space::X4)
         .child(
-            text::para(th, title, brand::geist(32., 480., 45.))
+            text::para(th, title, HEADING)
                 .align(Align::Center)
                 .color(p.foreground),
         )

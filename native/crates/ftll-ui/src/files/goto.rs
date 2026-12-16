@@ -127,6 +127,7 @@ impl State {
                     self.files_toggle_dir(&at);
                 }
             }
+            self.files.inspecting = Some(path.to_owned());
         } else {
             self.files_open(path, None);
         }

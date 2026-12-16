@@ -245,8 +245,24 @@ fn cmd_p_finds_a_file_and_opens_it_in_the_panel() {
 fn the_panel_switches_between_name_and_content_search_without_reusing_stale_hits() {
     let (mut rt, recorder, _) = runtime();
     chord(&mut rt, 'f', false, true);
-    rt.update(|s, _| super::scenes::tree(s));
-    frame(&mut rt);
+    let root = recorder.files();
+    let [(request, files::Command::List { .. })] = root.as_slice() else {
+        panic!("the root listing");
+    };
+    reply(
+        &mut rt,
+        request,
+        files::Reply::Entries {
+            dir: String::new(),
+            entries: vec![Entry {
+                name: "src".into(),
+                kind: EntryKind::Dir,
+                size: 0,
+                ignored: false,
+            }],
+            truncated: false,
+        },
+    );
     press(&mut rt, "files-goto");
     assert!(rt.state.files.goto.open);
     key(&mut rt, Key::Escape, Mods::default());

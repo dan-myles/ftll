@@ -105,7 +105,10 @@ fn root(s: &State, th: &Theme) -> El {
             .color(p.muted_foreground),
     )
     .child(icon::small(glyph, p.muted_foreground))
-    .on_press(|s: &mut State| s.files.collapsed = !s.files.collapsed);
+    .on_press(|s: &mut State| {
+        s.files.inspecting = None;
+        s.files.collapsed = !s.files.collapsed;
+    });
     row()
         .w_full()
         .center_y()
