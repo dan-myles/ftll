@@ -7,9 +7,10 @@
 use crate::i18n::Translate;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::theme::{self, Theme, parts::Tone, space, text};
 use ftll_client::{DeviceEvent, Update};
 use ftll_protocol::{Command, Reply, RequestId};
-use rune::Tx;
+use rune::{El, Tx, col, row};
 
 use crate::app::State;
 
@@ -21,6 +22,8 @@ pub struct AppUpdate {
     asking: Option<RequestId>,
     /// Fetching and installing; nothing more is asked meanwhile.
     pub installing: bool,
+    /// A failed download stays visible through automatic reconnect attempts.
+    release_error: Option<String>,
     /// Why the update stopped, from the fetch's thread.
     failed: Arc<Mutex<Option<String>>>,
     /// The new app is opening: this one quits at the next poll.
@@ -36,6 +39,9 @@ impl AppUpdate {
 
 /// Whether the commander runs another build than this app's: "Restart to update" holds.
 pub fn updatable(s: &State) -> bool {
+    if s.store.app_upgrade.is_some() {
+        return s.app_update.bundled.is_some() && !s.app_update.installing;
+    }
     let ours = s.app_update.bundled.as_deref();
     let commander = crate::machines::fleet(s)
         .and_then(|f| f.software.as_deref())
@@ -47,9 +53,22 @@ pub fn updatable(s: &State) -> bool {
 }
 
 impl State {
-    /// Asks the commander for its app to restart on.
+    /// A refused client can fetch the exact release even without a live link.
     pub fn update_app(&mut self) {
         if !updatable(self) || self.app_update.asking.is_some() {
+            return;
+        }
+        if let Some(version) = &self.store.app_upgrade {
+            self.app_update.release_error = None;
+            let result = self
+                .device
+                .as_ref()
+                .ok_or_else(|| self.tr("This app can't update itself.").to_owned())
+                .and_then(|device| device.install_release(version.clone()));
+            match result {
+                Ok(()) => self.app_update.installing = true,
+                Err(error) => self.app_update.release_error = Some(error),
+            }
             return;
         }
         self.app_update.asking = self.send(Command::Update(ftll_protocol::update::Command::App));
@@ -61,6 +80,19 @@ impl State {
     /// The commander's bundle: fetched off the UI thread and handed to the device.
     pub(crate) fn app_update_reply(&mut self, update: &Update) {
         let language = self.keys.remembered.language;
+        match update {
+            Update::AppUpgrade(version) => {
+                if version != &self.store.app_upgrade {
+                    self.app_update.release_error = None;
+                }
+                // A request on the old link cannot supply a bundle after a refusal.
+                if self.app_update.asking.take().is_some() {
+                    self.app_update.installing = false;
+                }
+            }
+            Update::Connected { .. } => self.app_update.release_error = None,
+            _ => {}
+        }
         let Some(asking) = self.app_update.asking.clone() else {
             return;
         };
@@ -109,6 +141,10 @@ impl State {
         match event {
             DeviceEvent::BundledBuild(build) => self.app_update.bundled = build,
             DeviceEvent::AppInstalled(Ok(())) => self.app_update.quit = true,
+            DeviceEvent::AppInstalled(Err(error)) if self.store.app_upgrade.is_some() => {
+                self.app_update.installing = false;
+                self.app_update.release_error = Some(error);
+            }
             DeviceEvent::AppInstalled(Err(error)) => {
                 self.app_update.installing = false;
                 self.notice = Some(localized!(
@@ -121,6 +157,84 @@ impl State {
         }
         None
     }
+}
+
+/// Also shown on a cold launch, before any fleet or project snapshot exists.
+pub(crate) fn offer(s: &State, th: &Theme) -> Option<El> {
+    let version = s.store.app_upgrade.as_ref()?;
+    s.app_update.bundled.as_ref()?;
+    let label = localized!(
+        th,
+        "Your construct runs a newer FTLL.",
+        "Tu constructo usa una versión más reciente de FTLL."
+    );
+    let detail = if s.app_update.installing {
+        localized!(
+            th,
+            "Updating to FTLL {version}…",
+            "Actualizando a FTLL {version}…"
+        )
+    } else if let Some(error) = &s.app_update.release_error {
+        localized!(
+            th,
+            "Couldn't update the app: {error}",
+            "No se pudo actualizar la aplicación: {error}"
+        )
+    } else {
+        localized!(
+            th,
+            "Install FTLL {version} from GitHub and restart to reconnect.",
+            "Instala FTLL {version} desde GitHub y reinicia para volver a conectarte."
+        )
+    };
+    Some(
+        theme::motion::screen(row())
+            .key("app-upgrade")
+            .w_full()
+            .center_y()
+            .gap(space::X4)
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .gap(space::X1)
+                    .child(
+                        text::para(th, label, text::UI_STRONG)
+                            .color(th.ink)
+                            .wrap_anywhere(),
+                    )
+                    .child(text::para(th, detail, text::UI).color(th.ink2).wrap_anywhere()),
+            )
+            .children((!s.app_update.installing).then(|| {
+                theme::button(
+                    th,
+                    "update-this-app",
+                    &localized!(th, "Update this app", "Actualizar esta aplicación"),
+                    Tone::Primary,
+                )
+                .on_press(State::update_app)
+            })),
+    )
+}
+
+pub(crate) fn scene(s: &mut State) {
+    s.app_update.bundled = Some("91d0e6a2c5f8".into());
+    s.apply(Update::Disconnected {
+        reason: "Version mismatch".into(),
+    });
+    s.apply(Update::AppUpgrade(Some("0.2.0".into())));
+}
+
+pub(crate) fn scene_installing(s: &mut State) {
+    scene(s);
+    s.app_update.installing = true;
+}
+
+pub(crate) fn scene_failed(s: &mut State) {
+    scene(s);
+    s.app_update_device(DeviceEvent::AppInstalled(Err(
+        "The signature didn’t verify.".into()
+    )));
 }
 
 /// From the app's poll: a fetch that failed says so; an installed app quits this one.
@@ -184,6 +298,80 @@ mod tests {
         fn install_app(&self, zip: Vec<u8>, build: String) {
             let _ = self.0.lock().unwrap().send((zip, build));
         }
+    }
+
+    #[test]
+    fn a_refused_app_can_update_without_a_fleet_or_a_live_link() {
+        use rune::{Env, Runtime};
+        #[derive(Default)]
+        struct DeviceLog(Mutex<Vec<String>>);
+        impl Device for DeviceLog {
+            fn read(&self, _: u64, _: std::path::PathBuf, _: Budget) {}
+            fn save_prefs(&self, _: String) {}
+            fn install_cli(&self) {}
+            fn install_release(&self, version: String) -> Result<(), String> {
+                self.0.lock().unwrap().push(version);
+                Ok(())
+            }
+        }
+        let device = Arc::new(DeviceLog::default());
+        let mut s = State::default();
+        scene(&mut s);
+        s.device = Some(device.clone());
+        let mut rt = Runtime::new(
+            s,
+            crate::view,
+            (1180.0, 760.0),
+            Env {
+                system_dark: true,
+                scale: 2.0,
+            },
+        );
+        rt.frame(0.0);
+        assert!(rt.find("update-this-app").is_some());
+        assert!(rt.find("contact-connecting").is_none());
+        let label = |rt: &Runtime<State>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .and_then(|e| e.label)
+                .unwrap()
+        };
+        assert_eq!(label(&rt, "connection-lamp"), "Your construct needs a newer app");
+        assert_eq!(label(&rt, "chief-open"), "Construct, Offline");
+        assert!(device.0.lock().unwrap().is_empty());
+        rt.click("update-this-app");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("update-this-app").is_none());
+        assert_eq!(label(&rt, "connection-lamp"), "Updating this app…");
+        rt.update(|s, _| {
+            s.apply(Update::Connecting);
+            s.apply(Update::AppUpgrade(Some("0.2.0".into())));
+            s.update_app();
+            s.app_update_device(DeviceEvent::AppInstalled(Err("Invalid signature".into())));
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(*device.0.lock().unwrap(), ["0.2.0"]);
+        assert_eq!(label(&rt, "connection-lamp"), "Your construct needs a newer app");
+        assert!(!rt.state.app_update.quit);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|t| t.contains("Invalid signature")))
+        );
+        rt.click("update-this-app");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(device.0.lock().unwrap().len(), 2);
+        rt.update(|s, _| {
+            s.app_update_device(DeviceEvent::AppInstalled(Ok(())));
+            s.apply(Update::Connected {
+                machine: "studio".into(),
+                log: "live".into(),
+            });
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.app_update.quit);
+        assert!(rt.find("app-upgrade").is_none());
     }
 
     /// The app on another build than its commander offers "Restart to update": it asks for the

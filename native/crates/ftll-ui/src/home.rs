@@ -68,6 +68,9 @@ pub(crate) fn route(config: &ftll_client::ClientConfig) -> String {
 }
 
 fn contact(s: &State, th: &Theme) -> El {
+    if let Some(offer) = crate::app_update::offer(s, th) {
+        return offer.max_w(size::MEASURE);
+    }
     let target = match &s.store.connection {
         ftll_client::Connection::Connected { machine } => machine.to_string(),
         _ if s.first_contact == FirstContact::Unreachable => th.tr("the construct").into(),

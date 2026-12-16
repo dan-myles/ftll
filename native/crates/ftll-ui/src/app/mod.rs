@@ -295,6 +295,17 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// One line about the connection or the last failure, when there is something to say.
 fn banner(s: &State, th: &Theme) -> Option<El> {
+    // On a cold launch the home page carries the connection state and update action.
+    let first_contact =
+        s.store.shell.seq.is_none() && s.selected.is_none() && !s.sidebar.settings && !s.machines.open;
+    if !first_contact && let Some(offer) = crate::app_update::offer(s, th) {
+        return Some(
+            offer
+                .px(space::X5)
+                .py(space::X3)
+                .border_sides(glass::BOTTOM, th.line),
+        );
+    }
     // Connection lamp (O2): "Back" for a moment once the link returns.
     if crate::connection::phase(s) == crate::connection::Phase::Back
         && let Some((status, words)) = crate::connection::strip_words(s, th)
@@ -318,7 +329,7 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
         );
     }
     if let Some(name) = s.disconnected_commander() {
-        if s.store.shell.seq.is_none() && s.selected.is_none() && !s.sidebar.settings && !s.machines.open {
+        if first_contact {
             return None;
         }
         // Connection lamp (O2): reconnecting with its count, or offline and what still works.
