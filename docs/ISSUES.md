@@ -136,10 +136,10 @@ low-priority Board task and one project-owned batch. Its single worker gets a fr
 the usual PR review. Cleanup admits at most two starts per repo per UTC day, within the Chief's
 own limits. A budget decision can defer work or leave it for manual triage. It cannot raise a cap.
 
-The commander records the assignment before dispatch. Replay uses the same task and batch.
-A worker's message or a completed task alone cannot close the issue. The commander waits for
+Construct records the assignment before dispatch. Replay uses the same task and batch.
+A worker's message or a completed task alone cannot close the issue. Construct waits for
 the worker's linked PR to merge, then records the link. Agents see that fix when they search or
-report the same problem again. The original report stays on the commander.
+report the same problem again. The original report stays private.
 
 ## 7. Not built (on purpose)
 
