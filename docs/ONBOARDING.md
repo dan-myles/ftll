@@ -365,8 +365,9 @@ on "Also run threads on this Mac" later. Both are still owed: O2's later PRs bui
 
 The optional tour covers the construct, shared setup, direct connections and how Construct
 routes ideas to each project’s swarm. A swarm acts as its project’s chief of staff. The tour also
-shows builds, agent issues, live devices, 3D scenes, review and dreams. It previews shared
-constructs and ends with the morning brief.
+shows builds, agent issues, live devices, 3D scenes, review, Autopilot for pull requests and dreams.
+The Autopilot example leaves the user’s pull requests alone. The tour previews shared constructs
+and ends with the morning brief.
 Sharing is marked “Coming soon”. Its conversation is an example with no actions.
 The current page stays in memory. Back from the first page returns to Ready, where Open FTLL
 bypasses the tour. Opening FTLL at the end has the same effect. Users choose their own accounts.

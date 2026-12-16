@@ -1610,6 +1610,18 @@ fn tour_page(s: &State, th: &Theme, tour: Tour) -> El {
                 "Abre una solicitud de cambios junto a la conversación. Revisa cada archivo, comenta una línea y envía el comentario al agente."
             ),
         ),
+        Tour::Autopilot => (
+            localized!(
+                th,
+                "Autopilot for pull requests.",
+                "Autopilot para solicitudes de cambios."
+            ),
+            localized!(
+                th,
+                "Turn it on for a pull request. The thread’s agent fixes failed checks, handles review feedback and rebases. Your construct brings risky decisions to your Inbox. Autopilot stops at review by default.",
+                "Actívalo en una solicitud de cambios. El agente del hilo corrige las comprobaciones fallidas, atiende los comentarios y hace rebase. Tu constructo envía las decisiones de riesgo a tu bandeja. Por defecto, Autopilot espera a que revises los cambios."
+            ),
+        ),
         Tour::Dreams => (
             localized!(
                 th,

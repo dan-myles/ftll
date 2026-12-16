@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Exercise both roles through the desktop app in fresh homes. The local choice
-# starts ftll up. A second copy pairs to it, tries the tour and opens the app.
+# starts ftll up. A second copy pairs to it, walks the tour and opens the app.
 # Needs opencode 2.4.6 on PATH. The fixture npm links that copy into an empty
 # PATH so the agent repair runs without a global install. No login service or
 # model account is needed. The only repository comes from a local git fixture.
@@ -106,6 +106,7 @@ HOME="$root/viewer/home" FTLL_DATA_DIR="$root/viewer/data" FTLL_CONFIG_DIR="$roo
   "$root/bin/ftll-desktop" --realtime --script "$root/viewer.json" --size 1440x900 --theme dark \
     --snap "$root/paired.png" --at mark:paired --tree "$root/viewer-tree.json" --tree-at mark:opened \
     >"$root/viewer.log" 2>&1
+grep -q '^rune-mark autopilot ' "$root/viewer.log"
 grep -q '"role":"client"' "$root/viewer/data/client/role.json"
 [[ -s $root/viewer/data/client/commander.json && ! -d $root/viewer/data/commander ]]
 [[ ! -d $root/viewer/data/satellite && ! -e $root/viewer/home/Library/LaunchAgents ]]
