@@ -23,9 +23,9 @@ pub const SHEET_TITLE: TextStyle = super::brand::geist(25., 510., 37.).tracking(
 /// Home and Inbox in Paper.
 pub const HOME_HEAD: TextStyle = super::brand::geist(32., 450., 48.).tracking(-1.12);
 pub const HOME_SECTION: TextStyle = super::brand::SECTION;
-pub const HOME_ROW: TextStyle = super::brand::geist(15., 510., 23.);
+pub const HOME_ROW: TextStyle = super::brand::geist(15., 500., 23.);
 pub const NEW_THREAD_HEAD: TextStyle = HOME_HEAD.lh(40.);
-pub const NEW_THREAD_TITLE: TextStyle = super::brand::geist(15., 500., 23.);
+pub const NEW_THREAD_TITLE: TextStyle = HOME_ROW;
 pub const NEW_THREAD_META: TextStyle = super::brand::geist(13., 400., 20.);
 pub const NEW_THREAD_TIME: TextStyle = super::brand::mono(12., 400., 18.);
 pub const EMPTY_HEAD: TextStyle = super::brand::geist(30., 480., 45.).tracking(-0.84);

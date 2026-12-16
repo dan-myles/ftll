@@ -701,6 +701,18 @@ pub fn home(s: &mut State) {
 /// A question from a swarm, delivered independently of thread updates.
 pub fn home_review(s: &mut State) {
     home(s);
+    for t in &mut s.store.shell.threads {
+        if t.status == ThreadStatus::Running {
+            t.machine = Some(
+                if t.id.as_str() == SELECTED {
+                    "studio"
+                } else {
+                    "forge"
+                }
+                .into(),
+            );
+        }
+    }
     crate::queue::scenes::swarm_ask(s);
 }
 

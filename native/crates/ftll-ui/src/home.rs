@@ -495,7 +495,10 @@ fn overview(s: &State, th: &Theme) -> El {
             } else {
                 unknown = true;
             }
-        } else if !failing && !waits_at[at] {
+        } else if !failing
+            && !waits_at[at]
+            && !matches!(t.sidebar.shelf, ftll_protocol::Shelf::Snoozed { .. })
+        {
             recent.push(at, t);
         }
     }
@@ -657,7 +660,7 @@ fn overview(s: &State, th: &Theme) -> El {
                 th,
                 format!("{key}.count"),
                 plural(th, threads.count, "thread", "threads"),
-                text::LIST_META,
+                text::NEW_THREAD_TIME,
                 th.ink3,
             ));
         list = list.child(
@@ -788,7 +791,7 @@ fn channel(th: &Theme, key: String, title: &str, status: Option<Status>, meta: S
             size::HOME_RECENT
         })
         .center_y()
-        .gap(space::X3)
+        .gap(space::X3 + 1.)
         .border_sides(glass::TOP, th.line)
         .child(el().w(icon::SIZE).center().child(match status {
             Some(st) => parts::mark(th, st),
@@ -799,12 +802,27 @@ fn channel(th: &Theme, key: String, title: &str, status: Option<Status>, meta: S
                 .w(0.)
                 .grow(1.)
                 .shrink()
-                .gap(2.)
-                .child(text::clipped(th, title, text::HOME_ROW).color(th.ink))
-                .children(detail.then(|| text::clipped(th, &meta, text::UI).color(th.ink3))),
+                .gap(space::X1 - 1.)
+                .child(
+                    text::clipped(th, title, text::HOME_ROW)
+                        .color(th.ink)
+                        .help(title.to_owned()),
+                )
+                .children(detail.then(|| text::clipped(th, &meta, text::NEW_THREAD_META).color(th.ink3))),
         )
-        .children((!detail).then(|| text::clipped(th, meta, text::UI).color(th.ink3).shrink()))
-        .child(text::line(th, time, text::LIST_META).color(th.ink3))
+        .children((!detail).then(|| {
+            text::clipped(th, meta, text::NEW_THREAD_TIME)
+                .color(th.ink3)
+                .max_w(size::MACHINE)
+                .shrink()
+        }))
+        .child(
+            text::clipped(th, &time, text::NEW_THREAD_TIME)
+                .color(th.ink3)
+                .max_w(size::MACHINE)
+                .shrink()
+                .help(time.clone()),
+        )
 }
 /// A swarm that waits on you: its name with the waiting mark, then why. Opens its page.
 fn swarm_row(th: &Theme, swarm: &crate::sidebar::orchestrators::Orchestrator) -> El {
@@ -861,11 +879,12 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
         .and_then(|g| g.words(th.language))
     {
         meta.push(words.into_owned());
-    } else if thread.status == ThreadStatus::Running
-        && let Some(machine) = machine_of(s, thread)
-    {
-        meta.push(machine);
     }
+    let age = ago(th.language, now, thread.updated_at);
+    let time = match (&thread.status, &thread.machine) {
+        (ThreadStatus::Running, Some(id)) => format!("{}  {age}", crate::machines::name_of(s, id)),
+        _ => age,
+    };
     let id = thread.id.clone();
     // Fade in on the final baseline once the row below has made room.
     // A thread changing sections keeps one identity across the two lists.
@@ -875,7 +894,7 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
         &thread.title,
         status,
         meta.join(" · "),
-        ago(th.language, now, thread.updated_at),
+        time,
     );
     let entry = if th.reduced_motion {
         motion::replace(entry)
@@ -996,7 +1015,11 @@ fn recent_row(s: &State, th: &Theme, thread: &Thread, now: i64) -> El {
                     .grow(1.)
                     .shrink()
                     .gap(space::X1 - 1.)
-                    .child(text::clipped(th, &thread.title, text::NEW_THREAD_TITLE).color(th.ink))
+                    .child(
+                        text::clipped(th, &thread.title, text::NEW_THREAD_TITLE)
+                            .color(th.ink)
+                            .help(thread.title.clone()),
+                    )
                     .child(text::clipped(th, detail, text::NEW_THREAD_META).color(th.ink3)),
             )
             .child(
@@ -1014,19 +1037,6 @@ fn recent_row(s: &State, th: &Theme, thread: &Thread, now: i64) -> El {
             s.open_thread(id.clone());
         }
     })
-}
-
-/// The machine a thread runs on, when it isn't this one.
-fn machine_of(s: &State, thread: &Thread) -> Option<String> {
-    machine_name(s, thread.machine.as_ref()?)
-}
-
-/// A machine's name, unless it is this one.
-fn machine_name(s: &State, machine: &ftll_protocol::MachineId) -> Option<String> {
-    match crate::machines::home(s) {
-        Some(home) if home == machine => None,
-        _ => Some(crate::machines::name_of(s, machine)),
-    }
 }
 
 #[cfg(test)]
