@@ -54,15 +54,47 @@ impl Repos {
     }
 
     /// Answers one of the commander's steps.
-    pub async fn command(&self, command: Command) -> Result<Reply, RpcError> {
+    pub async fn command<B: ftll_backend::Backend>(
+        &self,
+        orchestrator: &crate::orchestrator::Orchestrator<B>,
+        command: Command,
+    ) -> Result<Reply, RpcError> {
         match command {
             Command::Autopilot { .. } => {
                 Err(RpcError::bad_request("An Autopilot step needs the owning thread"))
             }
+            Command::PrepareClone {
+                request,
+                url,
+                destination,
+                project,
+            } => {
+                let job = orchestrator
+                    .prepare_clone(&request, url, destination, project)
+                    .await?;
+                Ok(Reply::Clone { job })
+            }
+            Command::FinishClone { job, source } => {
+                let source = match source {
+                    Ok(source) => {
+                        let path = match source.bundle {
+                            Some(bundle) => self.blob(&bundle.blob).await.map(Some).map_err(|e| e.message),
+                            None => Ok(None),
+                        };
+                        path.map(|path| crate::clone::Source {
+                            path,
+                            branch: source.default_branch,
+                        })
+                    }
+                    Err(why) => Err(why),
+                };
+                let job = orchestrator.finish_clone(job, source).await?;
+                Ok(Reply::Clone { job })
+            }
             Command::Heads { repo } => {
                 let _turn = self.lock(&repo).lock_owned().await;
                 Ok(Reply::Heads {
-                    heads: self.heads(&repo).await?,
+                    heads: self.heads(self.checkout(orchestrator, &repo).await?).await?,
                 })
             }
             Command::Receive {
@@ -72,22 +104,68 @@ impl Repos {
                 default_branch,
             } => {
                 let _turn = self.lock(&repo).lock_owned().await;
-                let path = self.receive(&repo, &url, bundle, default_branch).await?;
+                let target = self.checkout(orchestrator, &repo).await?;
+                let path = self.receive(target, &repo, &url, bundle, default_branch).await?;
                 Ok(Reply::Checkout {
                     path: path.to_string_lossy().into_owned(),
                 })
             }
             Command::Send { repo, branch, not } => {
                 let _turn = self.lock(&repo).lock_owned().await;
-                let (commit, bundle) = self.send(&repo, &branch, &not).await?;
+                let path = self.checkout(orchestrator, &repo).await?;
+                let (commit, bundle) = self.send(path, &repo, &branch, &not).await?;
                 Ok(Reply::Bundle { commit, bundle })
             }
         }
     }
 
+    /// A user may have chosen a destination outside the managed tree. Use its registered
+    /// path after a restart too, and never send a different origin's commits to the host.
+    pub(crate) async fn checkout<B: ftll_backend::Backend>(
+        &self,
+        orchestrator: &crate::orchestrator::Orchestrator<B>,
+        key: &RepoKey,
+    ) -> Result<PathBuf, RpcError> {
+        let projects = orchestrator
+            .read(|store| store.projects())
+            .await
+            .map_err(|e| failed(e.to_string()))?;
+        let mut matches = projects
+            .into_iter()
+            .filter(|p| p.repo.as_ref() == Some(key) && !p.sidebar.scratch);
+        let Some(project) = matches.next() else {
+            return Ok(self.path(key));
+        };
+        if matches.any(|p| p.path != project.path) {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                format!("More than one folder is registered for {key} on this machine"),
+            ));
+        }
+        let path = PathBuf::from(project.path);
+        if !tokio::fs::try_exists(path.join(".git"))
+            .await
+            .map_err(|e| failed(e.to_string()))?
+        {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                "This checkout is no longer a repository",
+            ));
+        }
+        let origin = git(&path, &["config", "--get", "remote.origin.url"])
+            .await
+            .map_err(failed)?;
+        if RepoKey::remote(origin.trim()).as_ref() != Some(key) {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                "This checkout's origin changed",
+            ));
+        }
+        Ok(path)
+    }
+
     /// The commits at this copy's branch, remote-branch and tag tips; none without a copy.
-    async fn heads(&self, key: &RepoKey) -> Result<Vec<String>, RpcError> {
-        let path = self.path(key);
+    async fn heads(&self, path: PathBuf) -> Result<Vec<String>, RpcError> {
         if !tokio::fs::try_exists(path.join(".git"))
             .await
             .map_err(|e| failed(e.to_string()))?
@@ -115,12 +193,12 @@ impl Repos {
 
     async fn receive(
         &self,
+        target: PathBuf,
         key: &RepoKey,
         url: &str,
         bundle: Option<BlobRef>,
         default_branch: Option<String>,
     ) -> Result<PathBuf, RpcError> {
-        let target = self.path(key);
         if tokio::fs::try_exists(target.join(".git"))
             .await
             .map_err(|e| failed(e.to_string()))?
@@ -222,12 +300,12 @@ impl Repos {
 
     async fn send(
         &self,
+        path: PathBuf,
         key: &RepoKey,
         branch: &str,
         not: &[String],
     ) -> Result<(String, Option<BlobRef>), RpcError> {
         check_branch(branch).map_err(RpcError::bad_request)?;
-        let path = self.path(key);
         if !tokio::fs::try_exists(path.join(".git"))
             .await
             .map_err(|e| failed(e.to_string()))?
@@ -336,7 +414,7 @@ fn store(blobs: &Path, file: &Path) -> std::io::Result<BlobRef> {
     Ok(BlobRef { blob, size })
 }
 
-async fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) async fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     git_input(dir, args, "").await
 }
 

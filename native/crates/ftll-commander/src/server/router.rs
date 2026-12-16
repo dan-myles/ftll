@@ -202,8 +202,26 @@ async fn answer(
             project,
         }) => project_add(commander, id, path, machine, project, delivery).await,
         // Repos, not folders (G1)
-        Command::Placement(placement::Command::RepoAdd { url, machine }) => {
-            crate::repos::add(commander, &url, machine).await
+        Command::Placement(placement::Command::RepoAdd {
+            url,
+            machine,
+            destination,
+        }) => crate::repos::add(commander, &url, machine, destination.map(|d| (id, d))).await,
+        Command::Repo(ftll_protocol::repo::Command::CloneStart { url, machine, parent }) => {
+            let destination = placement::CloneDestination { parent, folder: None };
+            crate::repos::add(commander, &url, machine, Some((id, destination))).await
+        }
+        Command::Repo(ftll_protocol::repo::Command::CloneRepos { query, .. }) => {
+            let Reply::Repos(ftll_protocol::repos::Reply::GitHub { mut repos, why, .. }) =
+                crate::repos::github_repos(commander).await
+            else {
+                unreachable!()
+            };
+            if let Some(query) = query {
+                let needle = query.trim().to_lowercase();
+                repos.retain(|r| r.name.to_lowercase().contains(&needle));
+            }
+            Ok(Reply::Repo(ftll_protocol::repo::Reply::HostRepos { repos, why }))
         }
         Command::Placement(placement::Command::GitHubBudget) => {
             Ok(Reply::Repos(ftll_protocol::repos::Reply::Budget {
@@ -251,6 +269,19 @@ async fn answer(
         // Projects and scripts: a clone on the machine it names; every machine's clones.
         Command::Repo(ftll_protocol::repo::Command::CloneList { machine: None }) => {
             clone_list(commander, id).await
+        }
+        Command::Repo(command @ ftll_protocol::repo::Command::CloneCancel { .. }) => {
+            let machine = match command.machine() {
+                Some(id) => id.clone(),
+                None => home(commander).await?,
+            };
+            let reply = forward(commander, &machine, id, Command::Repo(command), delivery).await?;
+            if let Reply::Repo(ftll_protocol::repo::Reply::Clone { job }) = &reply
+                && job.state == ftll_protocol::repo::CloneState::Cancelled
+            {
+                commander.repos().cancel_clone(&machine, &job.id);
+            }
+            Ok(clones_on(reply, &machine))
         }
         Command::Repo(command) if command.machine().is_some() => {
             let machine = command.machine().cloned().expect("named");
@@ -835,7 +866,7 @@ pub(crate) async fn settle(
 
 /// Waits until `ready` holds of the core, re-checking after each mirrored batch, for at most
 /// [`MIRROR_WAIT`].
-async fn wait_mirror(
+pub(crate) async fn wait_mirror(
     commander: &Arc<Commander>,
     ready: impl Fn(&crate::Core) -> bool + Clone + Send + 'static,
 ) {

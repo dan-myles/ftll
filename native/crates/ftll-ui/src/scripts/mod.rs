@@ -427,6 +427,7 @@ impl State {
         // Repos, not folders (G1): the commander clones it onto the machine from its mirror.
         let machine = dialog.machine.clone();
         let request = self.send(Command::Placement(ftll_protocol::placement::Command::RepoAdd {
+            destination: None,
             url,
             machine,
         }));

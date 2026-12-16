@@ -394,6 +394,17 @@ async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_aski
             .unwrap(),
         repos::PullRead::Limited
     );
+    let legacy = Command::Repo(ftll_protocol::repo::Command::CloneRepos {
+        machine: Some("offline".into()),
+        query: None,
+    });
+    let Reply::Repo(ftll_protocol::repo::Reply::HostRepos { repos, why }) =
+        app.command(legacy).await.unwrap()
+    else {
+        panic!("expected a rate limit from the shared GitHub client");
+    };
+    assert!(repos.is_empty());
+    assert!(why.unwrap().contains("Paste the address"));
     assert_eq!(github.sent(), sent, "and nothing was sent");
     assert_eq!(github.budget().waiting_until, Some(until));
 }
@@ -490,6 +501,141 @@ async fn satellites_clone_from_the_mirror_and_push_through_the_commander() {
     drop(sats);
 }
 
+/// Both add commands share one mirror. A checkout outside the managed tree remains
+/// the target for later fetch and push operations.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_background_checkout_uses_the_mirror_and_keeps_the_chosen_folder() {
+    use crate::routing::{HEARTBEAT, local, online, prepared, until};
+    use ftll_commander::repos::carry;
+    use ftll_protocol::{Command, Reply, placement, repo};
+    use ftll_testkit::{Client, Daemon};
+
+    let root = tempfile::tempdir().unwrap();
+    let (commander, addr, _serve) = commander(&root.path().join("commander"), Some("sat-1")).await;
+    let mut sats = Vec::new();
+    for name in ["sat-1", "sat-2"] {
+        let mut daemon = Daemon::start(&prepared(root.path(), name)).await;
+        daemon.dial_commander(name, local(&commander, addr), HEARTBEAT);
+        online(&commander, name).await;
+        sats.push(daemon);
+    }
+    let mut app = Client::connect_as(addr, Some(commander.trust().local_credential())).await;
+    // Cancel while the Construct waits for the upstream. The reserved folder must
+    // disappear without waiting for this connection to answer.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let blocked = Command::Placement(placement::Command::RepoAdd {
+        destination: Some(placement::CloneDestination {
+            folder: None,
+            parent: Some(root.path().join("pending").to_string_lossy().into_owned()),
+        }),
+        machine: None,
+        url: format!("git://{}/org/pending.git", listener.local_addr().unwrap()),
+    });
+    let Reply::Repo(repo::Reply::Clone { job }) = app.command(blocked).await.unwrap() else {
+        panic!("expected a reservation");
+    };
+    let (waiting, _) = tokio::time::timeout(std::time::Duration::from_secs(60), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(Path::new(&job.path).is_dir());
+    let cancel = Command::Repo(repo::Command::CloneCancel {
+        job: job.id,
+        machine: job.machine,
+    });
+    let Reply::Repo(repo::Reply::Clone { job: cancelled }) = app.command(cancel).await.unwrap() else {
+        panic!("expected a cancellation");
+    };
+    assert_eq!(cancelled.state, repo::CloneState::Cancelled);
+    assert!(!Path::new(&job.path).exists());
+    drop(waiting);
+    drop(listener);
+    let hosts = root.path().join("org");
+    std::fs::create_dir_all(&hosts).unwrap();
+    let (bare, _, count, script) = upstream(&hosts);
+    commander.repos().mirrors.set_upload_pack(Some(script));
+    let url = format!("file://{}", bare.display());
+    let key = RepoKey::remote(&url).unwrap();
+    let mut project = None;
+    for name in ["sat-1", "sat-2"] {
+        let into = root.path().join(name).join("My repos");
+        let parent = Some(into.to_string_lossy().into_owned());
+        let command = if name == "sat-1" {
+            Command::Placement(placement::Command::RepoAdd {
+                url: url.clone(),
+                destination: Some(placement::CloneDestination {
+                    parent,
+                    folder: Some("local name".into()),
+                }),
+                machine: None,
+            })
+        } else {
+            std::fs::rename(&bare, hosts.join("offline")).unwrap();
+            Command::Repo(repo::Command::CloneStart {
+                url: url.clone(),
+                parent,
+                machine: Some(name.into()),
+            })
+        };
+        let reply = app.command(command).await.unwrap();
+        let Reply::Repo(repo::Reply::Clone { job }) = reply else {
+            panic!("expected a job, got {reply:?}");
+        };
+        assert_eq!(job.machine, Some(name.into()));
+        assert_eq!(job.state, repo::CloneState::Running);
+        let done = until("the mirror checkout", async || {
+            let list = Command::Repo(repo::Command::CloneList {
+                machine: Some(name.into()),
+            });
+            let Reply::Repo(repo::Reply::Clones { jobs }) = app.command(list).await.unwrap() else {
+                panic!("expected a list");
+            };
+            jobs.into_iter().find(|j| j.id == job.id && j.state.ended())
+        })
+        .await;
+        assert_eq!(done.state, repo::CloneState::Done, "{done:?}");
+        let id = done.project.unwrap();
+        assert_eq!(project.get_or_insert(id.clone()), &id);
+        let folder =
+            into.canonicalize()
+                .unwrap()
+                .join(if name == "sat-1" { "local name" } else { "upstream" });
+        assert_eq!(Path::new(&job.path), folder);
+        assert_eq!(git(&folder, &["remote", "get-url", "origin"]), url);
+        assert_eq!(
+            git(&folder, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]),
+            "origin/main"
+        );
+        assert_eq!(std::fs::read_to_string(folder.join("a.txt")).unwrap(), "one\n");
+    }
+    assert_eq!(fetches(&count), 1);
+    std::fs::rename(hosts.join("offline"), &bare).unwrap();
+    let one = root
+        .path()
+        .join("sat-1/My repos/local name")
+        .canonicalize()
+        .unwrap();
+    git(&one, &["checkout", "-qb", "from-custom"]);
+    std::fs::write(one.join("b.txt"), "new\n").unwrap();
+    git(&one, &["add", "-A"]);
+    git(&one, &["commit", "-qm", "new"]);
+    let pushed = carry::push(&commander, &"sat-1".into(), &key, &url, "from-custom")
+        .await
+        .unwrap();
+    assert_eq!(git(&bare, &["rev-parse", "refs/heads/from-custom"]), pushed);
+    let two = carry::ensure(&commander, &"sat-2".into(), &key, &url)
+        .await
+        .unwrap();
+    assert_eq!(
+        Path::new(&two),
+        root.path()
+            .join("sat-2/My repos/upstream")
+            .canonicalize()
+            .unwrap()
+    );
+    assert_eq!(git(Path::new(&two), &["rev-parse", "origin/from-custom"]), pushed);
+}
+
 /// Projects are repositories: one is added by its address and cloned wherever its threads go, and
 /// a folder from before that isn't a repository takes no new thread until it is made one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -522,6 +668,7 @@ async fn a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go() {
     // Added by its address: cloned onto the home satellite, from one fetch.
     let mut second = Client::connect_as(addr, Some(commander.trust().local_credential())).await;
     let add = Command::Placement(placement::Command::RepoAdd {
+        destination: None,
         url: url.clone(),
         machine: None,
     });
@@ -682,6 +829,7 @@ async fn a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go() {
     // Adding it again is the same project.
     let again = app
         .command(Command::Placement(placement::Command::RepoAdd {
+            destination: None,
             url: url.clone(),
             machine: Some("sat-2".into()),
         }))

@@ -25,7 +25,11 @@ fn unreachable_host(message: impl Into<String>) -> RpcError {
 }
 
 /// Sends `command` to `machine` now; its repos reply.
-async fn ask(commander: &Arc<Commander>, machine: &MachineId, command: Command) -> Result<Reply, RpcError> {
+pub(super) async fn ask(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    command: Command,
+) -> Result<Reply, RpcError> {
     let id = RequestId(format!("repos-{}", crate::build::random_suffix()));
     match forward(
         commander,
@@ -51,6 +55,16 @@ pub async fn ensure(
     key: &RepoKey,
     url: &str,
 ) -> Result<String, RpcError> {
+    let _held = ready(commander, key, url).await?;
+    copy(commander, machine, key, url, None).await
+}
+
+/// Keep the mirror steady from the fetch through the bundle.
+async fn ready(
+    commander: &Commander,
+    key: &RepoKey,
+    url: &str,
+) -> Result<tokio::sync::OwnedMutexGuard<super::mirror::State>, RpcError> {
     let mirrors = &commander.repos().mirrors;
     // A host that can't be reached leaves the mirror as it was: serve what it has, if anything.
     if let Err(why) = mirrors.fetch(key, url).await
@@ -60,8 +74,29 @@ pub async fn ensure(
     {
         return Err(unreachable_host(format!("Couldn't fetch {key}: {why}")));
     }
-    let _held = mirrors.state(key).lock_owned().await;
-    copy(commander, machine, key, url, None).await
+    Ok(mirrors.state(key).lock_owned().await)
+}
+
+/// A reserved folder starts empty, even if this machine used to have a copy.
+pub(super) async fn initial(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    key: &RepoKey,
+    url: &str,
+) -> Result<ftll_protocol::repos::CloneSource, RpcError> {
+    // This fetch can satisfy another caller. Cancelling one checkout must not
+    // interrupt Git while it writes the shared mirror.
+    let _held = {
+        let (owner, key, url) = (commander.clone(), key.clone(), url.to_owned());
+        tokio::spawn(async move { ready(&owner, &key, &url).await })
+            .await
+            .map_err(failed_from)??
+    };
+    let bundle = send_bundle(commander, machine, key, &[], None).await?;
+    Ok(ftll_protocol::repos::CloneSource {
+        bundle,
+        default_branch: commander.repos().mirrors.default_branch(key).await,
+    })
 }
 
 /// Fetch for an existing checkout. A pull must report an unreachable upstream, even if the
@@ -144,6 +179,28 @@ async fn copy(
     };
     heads.truncate(MAX_HEADS);
     heads.retain(|oid| matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit()));
+    let bundle = send_bundle(commander, machine, key, &heads, extra).await?;
+    let default_branch = mirrors.default_branch(key).await;
+    let receive = Command::Receive {
+        repo: key.clone(),
+        url: url.to_owned(),
+        bundle,
+        default_branch,
+    };
+    match ask(commander, machine, receive).await? {
+        Reply::Checkout { path } => Ok(path),
+        _ => Err(failed("the machine answered the copy with something else")),
+    }
+}
+
+async fn send_bundle(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    key: &RepoKey,
+    heads: &[String],
+    extra: Option<&str>,
+) -> Result<Option<BlobRef>, RpcError> {
+    let mirrors = &commander.repos().mirrors;
     let blobs = commander.builds().blobs.clone();
     let file = {
         let blobs = blobs.clone();
@@ -152,7 +209,7 @@ async fn copy(
             .map_err(failed_from)?
             .map_err(failed_from)?
     };
-    let made = mirrors.bundle_for(key, &heads, &file, extra).await;
+    let made = mirrors.bundle_for(key, heads, &file, extra).await;
     let bundle = match made {
         Ok(true) => {
             let (blob, size) = {
@@ -184,17 +241,7 @@ async fn copy(
             return Err(failed(format!("Couldn't bundle {key}: {why}")));
         }
     };
-    let default_branch = mirrors.default_branch(key).await;
-    let receive = Command::Receive {
-        repo: key.clone(),
-        url: url.to_owned(),
-        bundle,
-        default_branch,
-    };
-    match ask(commander, machine, receive).await? {
-        Reply::Checkout { path } => Ok(path),
-        _ => Err(failed("the machine answered the copy with something else")),
-    }
+    Ok(bundle)
 }
 
 /// Pushes `branch` of `machine`'s copy of `key` upstream through the commander: into the mirror

@@ -366,6 +366,7 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
     enter(&mut rt);
     let add = rec.id_of(|c| {
         c == &Command::Placement(ftll_protocol::placement::Command::RepoAdd {
+            destination: None,
             url: "https://github.com/octocat/app.git".into(),
             machine: None,
         })

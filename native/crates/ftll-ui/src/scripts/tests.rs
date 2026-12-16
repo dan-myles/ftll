@@ -285,6 +285,7 @@ fn a_repo_is_picked_added_through_the_commander_and_a_running_clone_followed() {
     assert_eq!(
         add,
         Command::Placement(placement::Command::RepoAdd {
+            destination: None,
             url: "https://github.com/octocat/Hello-World".into(),
             machine: Some("devbox".into()),
         })

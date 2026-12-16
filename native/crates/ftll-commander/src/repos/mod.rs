@@ -9,6 +9,7 @@ pub mod mirror;
 pub mod publish;
 pub mod pulls;
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -26,9 +27,22 @@ pub struct Repos {
     pub github: github::GitHub,
     pub(crate) actions: publish::Actions,
     edits: edits::Edits,
+    /// A cancelled reservation must release placement even when the host hasn't replied.
+    pending: Mutex<HashMap<(MachineId, String), tokio::sync::oneshot::Sender<()>>>,
 }
 
 impl Repos {
+    pub(crate) fn cancel_clone(&self, machine: &MachineId, job: &str) {
+        if let Some(stop) = self
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(machine.clone(), job.to_owned()))
+        {
+            let _ = stop.send(());
+        }
+    }
+
     /// With no token until [`token`] gives the client its source.
     pub fn new(data: &Path) -> Repos {
         let mirrors = mirror::Mirrors::new(data);
@@ -38,6 +52,7 @@ impl Repos {
             mirrors,
             actions: Default::default(),
             edits: Default::default(),
+            pending: Default::default(),
             github,
         }
     }
@@ -120,6 +135,7 @@ pub async fn add(
     commander: &Arc<Commander>,
     url: &str,
     machine: Option<MachineId>,
+    background: Option<(RequestId, ftll_protocol::placement::CloneDestination)>,
 ) -> Result<Reply, RpcError> {
     let url = url.trim();
     let key = RepoKey::remote(url).ok_or_else(|| {
@@ -148,6 +164,62 @@ pub async fn add(
         return Ok(Reply::Project {
             project: project.clone(),
         });
+    }
+    if let Some((request, destination)) = background {
+        use ftll_protocol::repos::{Command, Reply as Step};
+        let prepare = Command::PrepareClone {
+            request,
+            url: url.to_owned(),
+            destination,
+            project: existing.map(|project| project.id),
+        };
+        let Step::Clone { mut job } = carry::ask(commander, &machine, prepare).await? else {
+            return Err(internal("Expected a reserved checkout"));
+        };
+        job.machine = Some(machine.clone());
+        if !job.state.ended() {
+            let commander = commander.clone();
+            let url = url.to_owned();
+            let id = job.id.clone();
+            let (stop, cancelled) = tokio::sync::oneshot::channel();
+            commander
+                .repos()
+                .pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert((machine.clone(), id.clone()), stop);
+            tokio::spawn(async move {
+                // Another machine adding this repo must see the project id assigned here.
+                let _placing = _placing;
+                let source = tokio::select! {
+                    _ = cancelled => return,
+                    source = carry::initial(&commander, &machine, &key, &url) => source.map_err(|e| e.message),
+                };
+                commander
+                    .repos()
+                    .pending
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&(machine.clone(), id.clone()));
+                let finish = Command::FinishClone { job: id, source };
+                match carry::ask(&commander, &machine, finish).await {
+                    Ok(Step::Clone { job }) => {
+                        if let Some(id) = job.project {
+                            crate::server::router::wait_mirror(&commander, move |core| {
+                                core.project(&id)
+                                    .ok()
+                                    .flatten()
+                                    .is_some_and(|p| p.checkouts.iter().any(|c| c.machine == machine))
+                            })
+                            .await;
+                        }
+                    }
+                    Err(error) => tracing::warn!(%error, %key, "couldn't finish a mirror checkout"),
+                    _ => tracing::warn!(%key, "expected a clone reply"),
+                }
+            });
+        }
+        return Ok(Reply::Repo(ftll_protocol::repo::Reply::Clone { job }));
     }
     let path = carry::ensure(commander, &machine, &key, url).await?;
     let command = match existing {

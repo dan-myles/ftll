@@ -253,7 +253,7 @@ pub struct CloneJob {
     pub ended_at: Option<Millis>,
 }
 
-/// A repository the machine's GitHub sign-in can see, for the clone dialog's picker.
+/// A repository the Construct's GitHub sign-in can see, for the clone dialog's picker.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct HostRepo {
     /// `owner/name`.
@@ -339,7 +339,8 @@ pub enum Command {
     ScriptsStop { thread: ThreadId, script: String },
     /// Clones `url` into a new folder under `parent` (the machine's `~/Developer` when `None`)
     /// on `machine` (the home machine when `None`), then adds it as a project. Replies
-    /// [`Reply::Clone`] at once; the job goes on in the background.
+    /// [`Reply::Clone`] for a background job or the project for an existing checkout.
+    /// The Construct routes this alias through the same mirror as `placement.repo_add`.
     #[serde(rename = "clone.start")]
     CloneStart {
         url: String,
@@ -362,7 +363,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<MachineId>,
     },
-    /// Repositories `machine`'s GitHub sign-in (`gh`) can see, matching `query`. Replies
+    /// Repositories the Construct can see on GitHub, filtered by name. Replies
     /// [`Reply::HostRepos`].
     #[serde(rename = "clone.repos")]
     CloneRepos {

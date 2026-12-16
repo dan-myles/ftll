@@ -268,6 +268,8 @@ Settings › Updates",
         Excluded("only the Construct makes scratch projects"),
     ),
     // Repos, not folders (G1): the commander's own steps to its machines.
+    ("repos.prepare_clone", REPOS_STEP),
+    ("repos.finish_clone", REPOS_STEP),
     ("repos.heads", REPOS_STEP),
     ("repos.receive", REPOS_STEP),
     ("repos.autopilot", REPOS_STEP),

@@ -27,6 +27,8 @@ use rusqlite::{OptionalExtension, params};
 #[derive(Debug, Default)]
 pub struct Batch {
     pub events: Vec<Event>,
+    /// A clone ends in the transaction that registers its folder. Recovery only removes unfinished jobs.
+    pub cloned: Option<ftll_protocol::repo::CloneJob>,
     /// A new thread's backend session.
     pub session: Option<(ThreadId, String, SessionId)>,
     /// The reply to remember for a command's request id.
@@ -163,6 +165,9 @@ impl Store {
         // Thread transfer (H9)
         if let Some(landing) = &batch.transfer {
             crate::transfer::land(tx, landing)?;
+        }
+        if let Some(job) = batch.cloned {
+            crate::clone::save_end(append.tx(), &job)?;
         }
         if let Some((request, reply)) = batch.receipt {
             append.receipt(&request, reply)?;
