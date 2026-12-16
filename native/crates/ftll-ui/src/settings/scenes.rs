@@ -215,12 +215,12 @@ pub fn providers(s: &mut State) {
 }
 
 fn signing(s: &mut State, step: Step, paste: bool) {
-    providers(s);
+    accounts(s);
     let sign_in = SignIn {
         machine: "this-mac".into(),
-        provider: "opencode".into(),
+        provider: "openai".into(),
         attempt: "con_25f4e53e5001x6SceWNPMUB179".into(),
-        url: "https://opencode.ai/console/device?user_code=RSMB-XVJF".into(),
+        url: "https://example.org/device".into(),
         instructions: if paste {
             "Sign in, then paste the code the page shows.".into()
         } else {
@@ -231,22 +231,22 @@ fn signing(s: &mut State, step: Step, paste: bool) {
         expires_at: SCENE_EPOCH + 600_000,
     };
     s.settings.providers.sign_in = Some(Flow {
-        provider: "opencode".into(),
-        name: "OpenCode".into(),
+        provider: "openai".into(),
+        name: "OpenAI".into(),
         machine: Some("this-mac".into()),
         step: match step {
             Step::Waiting(_) => Step::Waiting(sign_in),
             other => other,
         },
         request: None,
-        code: TextEdit::default(),
+        code: TextEdit::default().secure(),
         open_failed: false,
         start: Some(ftll_protocol::credential::Command::SignIn {
-            integration: "opencode".into(),
+            integration: "openai".into(),
             method: "device".into(),
             machine: None,
             answers: Default::default(),
-            label: None,
+            label: Some("Work".into()),
             scope: Default::default(),
             account: None,
         }),
@@ -280,6 +280,21 @@ pub fn sign_in_paste(s: &mut State) {
 
 pub fn sign_in_done(s: &mut State) {
     signing(s, Step::Done, false);
+}
+
+pub fn sign_in_expired(s: &mut State) {
+    signing(s, Step::Expired, false);
+}
+
+pub fn accounts_choose(s: &mut State) {
+    accounts(s);
+    s.choose_account_path();
+}
+
+pub fn accounts_codex(s: &mut State) {
+    account_manager(s);
+    s.add_account(Path::SignIn, Some("openai"));
+    s.settings.accounts.label = TextEdit::new("Work");
 }
 
 pub fn sign_in_failed(s: &mut State) {
@@ -957,7 +972,7 @@ pub fn account_manager(s: &mut State) {
         ("google-antigravity", "Studio", "studio"),
         ("opencode", "Work", "console"),
     ] {
-        let mut login = account(id, provider, label, Kind::Oauth);
+        let mut login = account(&format!("acc_{id}"), provider, label, Kind::Oauth);
         if id == "studio" {
             login.state = credential::State::NeedsSignIn {
                 reason: "Sign-in expired".into(),
@@ -969,7 +984,7 @@ pub fn account_manager(s: &mut State) {
         list.push(login);
     }
     s.settings.accounts.list = Some(list);
-    show_limits(s, "personal", "work");
+    show_limits(s, "acc_personal", "acc_work");
 }
 
 pub fn onboarding_usage(s: &mut State) {
@@ -1028,9 +1043,9 @@ fn show_limits(s: &mut State, near: &str, limited: &str) {
 
 /// Paste a key, for Anthropic, half filled.
 pub fn accounts_add_key(s: &mut State) {
-    accounts(s);
+    account_manager(s);
     s.add_account(Path::Key, Some("anthropic"));
-    s.settings.accounts.label = TextEdit::new("Side projects".to_owned());
+    s.settings.accounts.label = TextEdit::new("Work".to_owned());
     s.settings.accounts.key = TextEdit::new("sk-ant-api03-scene-not-a-real-key".to_owned()).secure();
 }
 
@@ -1073,10 +1088,10 @@ pub fn accounts_signing_in(s: &mut State) {
 
 /// A company gateway being added.
 pub fn accounts_endpoint(s: &mut State) {
-    accounts(s);
+    account_manager(s);
     s.add_account(Path::Endpoint, None);
     let a = &mut s.settings.accounts;
-    a.endpoint_name = TextEdit::new("Team router".to_owned());
+    a.endpoint_name = TextEdit::new("Company gateway".to_owned());
     a.endpoint_url = TextEdit::new("https://router.example.com/v1".to_owned());
     a.endpoint_models = TextEdit::new("qwen3-coder, glm-4.6".to_owned());
     a.key = TextEdit::new("rk-scene-not-a-real-key".to_owned()).secure();
@@ -1092,29 +1107,28 @@ pub fn accounts_manage(s: &mut State) {
 pub fn accounts_import(s: &mut State) {
     accounts(s);
     s.add_account(Path::Import, None);
-    s.import_from("this-mac".into());
     // A scene has no commander: the answer is set here, as it would arrive.
     s.settings.accounts.local_ask = None;
     s.settings.accounts.sheet_error = None;
     s.settings.accounts.local = Some(vec![
         credential::Local {
             id: "cred_01".into(),
-            integration: "openrouter".into(),
-            label: "OpenRouter".into(),
-            kind: Kind::Key,
+            integration: "anthropic".into(),
+            label: "Work".into(),
+            kind: Kind::Oauth,
             active: true,
             unsupported: None,
         },
         credential::Local {
             id: "cred_02".into(),
-            integration: "amazon-bedrock".into(),
-            label: "AWS profile".into(),
+            integration: "openai".into(),
+            label: "Personal".into(),
             kind: Kind::Oauth,
             active: false,
-            unsupported: Some("Kept by the AWS CLI on this Mac, outside OpenCode: it stays here.".into()),
+            unsupported: None,
         },
     ]);
-    s.settings.accounts.picked = ["cred_01".to_owned()].into();
+    s.settings.accounts.picked = ["cred_01".to_owned(), "cred_02".to_owned()].into();
 }
 
 pub fn usage(s: &mut State) {

@@ -514,6 +514,8 @@ fn a_pasted_key_is_masked_sent_once_and_wiped() {
     accounts_page(&mut rt, &recorder, Vec::new());
     press(&mut rt, "account-add");
     press(&mut rt, "account-path-Paste a key");
+    assert!(rt.find("account-providers").is_none());
+    press(&mut rt, "account-continue");
     press(&mut rt, "account-provider-anthropic");
     rt.click("account-key");
     rt.paste("sk-ant-NEVERSHOWN");
@@ -600,6 +602,7 @@ fn a_sign_in_asks_its_questions_then_waits_on_the_machine_that_runs_it() {
     let (mut rt, recorder, _) = runtime(fleet);
     accounts_page(&mut rt, &recorder, Vec::new());
     press(&mut rt, "account-add");
+    press(&mut rt, "account-continue");
     press(&mut rt, "account-provider-acme");
     // Acme asks where the account lives; the address is asked only for Enterprise.
     assert!(rt.find("account-answer-deploymentType").is_some());
@@ -646,6 +649,9 @@ fn a_sign_in_asks_its_questions_then_waits_on_the_machine_that_runs_it() {
     );
     assert!(rt.find("sign-in-code").is_some(), "the code shows");
     assert!(rt.find("sign-in-open").is_none(), "studio isn't this Mac");
+    assert!(rt.take_url_requests().is_empty());
+    press(&mut rt, "sign-in-copy");
+    assert_eq!(rt.take_copy_request().unwrap().content().text(), "ABCD-1234");
     let (first, command) = recorder.last();
     assert_eq!(
         command,
@@ -2032,6 +2038,143 @@ fn subscriptions_filter_the_same_accounts_without_changing_the_active_login() {
     press(&mut rt, "account-done");
     press(&mut rt, "account-subscriptions");
     assert!(rt.find("account-acc_gateway").is_some());
+    assert_eq!(
+        sent.count_of(|c| matches!(c, Command::Account(credential::Command::Activate { .. }))),
+        0
+    );
+}
+
+#[test]
+fn retry_an_expired_login_and_submit_a_masked_response_once() {
+    let (mut rt, sent, _) = runtime(super::scenes::sign_in_expired);
+    press(&mut rt, "sign-in-again");
+    let (id, command) = sent.find(|c| matches!(c, Command::Account(credential::Command::SignIn { .. })));
+    assert!(
+        matches!(command,Command::Account(credential::Command::SignIn{integration,label:Some(label),..}) if integration=="openai" && label=="Work")
+    );
+    answer(
+        &mut rt,
+        id,
+        Ok(Reply::Provider(provider::Reply::SignIn {
+            sign_in: SignIn {
+                machine: "this-mac".into(),
+                provider: "openai".into(),
+                attempt: "retry".into(),
+                url: "https://example.org/device".into(),
+                instructions: String::new(),
+                code: None,
+                paste: true,
+                expires_at: 0,
+            },
+        })),
+    );
+    assert_eq!(rt.take_url_requests(), ["https://example.org/device"]);
+    rt.click("sign-in-paste");
+    rt.paste("single-use-response");
+    step(&mut rt);
+    assert!(
+        rt.state
+            .settings
+            .providers
+            .sign_in
+            .as_ref()
+            .unwrap()
+            .code
+            .is_secure()
+    );
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.text.as_ref().is_some_and(|t| t.contains("single-use-response")))
+    );
+    press(&mut rt, "sign-in-finish");
+    rt.update(|s, _| s.submit_sign_in_code());
+    assert!(
+        rt.state
+            .settings
+            .providers
+            .sign_in
+            .as_ref()
+            .unwrap()
+            .code
+            .text
+            .is_empty()
+    );
+    assert_eq!(sent.count_of(|c|matches!(c,Command::Provider(provider::Command::SignInCode{code,attempt,..}) if code=="single-use-response" && attempt=="retry")),1);
+    press(&mut rt, "sign-in-close");
+    assert_eq!(
+        sent.count_of(
+            |c| matches!(c,Command::Provider(provider::Command::SignInCancel{attempt,..}) if attempt=="retry")
+        ),
+        1
+    );
+}
+
+#[test]
+fn choose_import_before_asking_for_local_accounts_and_only_send_the_checked_logins() {
+    let (mut rt, sent, _) = runtime(super::scenes::accounts_choose);
+    press(&mut rt, "account-path-Import");
+    let local = |c: &Command| matches!(c, Command::Account(credential::Command::Local { .. }));
+    assert_eq!(sent.count_of(local), 0);
+    press(&mut rt, "account-continue");
+    let (request, _) = sent.find(local);
+    let entry = |id: &str| credential::Local {
+        id: id.into(),
+        integration: "openai".into(),
+        label: id.into(),
+        kind: credential::Kind::Oauth,
+        active: false,
+        unsupported: None,
+    };
+    answer(
+        &mut rt,
+        request,
+        Ok(Reply::Account(credential::Reply::Local {
+            machine: "this-mac".into(),
+            credentials: vec![entry("personal"), entry("work")],
+        })),
+    );
+    press(&mut rt, "import-personal");
+    press(&mut rt, "account-submit");
+    assert!(
+        matches!(sent.last().1,Command::Account(credential::Command::Import{credentials,..}) if credentials==["work"])
+    );
+}
+
+#[test]
+fn manage_saves_the_name_then_the_selected_machines_and_retries_only_the_failed_edit() {
+    let (mut rt, sent, _) = runtime_sized(super::scenes::accounts_manage, (1440., 990.));
+    rt.click("account-rename");
+    rt.paste(" Team");
+    step(&mut rt);
+    press(&mut rt, "account-scope-studio");
+    press(&mut rt, "account-scope-studio");
+    press(&mut rt, "account-done");
+    let rename = |c: &Command| matches!(c, Command::Account(credential::Command::Rename { .. }));
+    let scope = |c: &Command| matches!(c, Command::Account(credential::Command::SetMachines { .. }));
+    let (request, change) = sent.find(rename);
+    assert!(
+        matches!(change, Command::Account(credential::Command::Rename{id,label}) if id.as_str()=="acc_chatgpt" && label.contains("Team"))
+    );
+    assert_eq!(sent.count_of(scope), 0);
+    rt.update(|s, _| s.submit_account_sheet());
+    assert_eq!(sent.count_of(rename), 1);
+    answer(&mut rt, request, Ok(Reply::Accepted));
+    let (request, change) = sent.find(scope);
+    assert!(
+        matches!(change,Command::Account(credential::Command::SetMachines{id,scope:credential::Scope::Machines{machines}}) if id.as_str()=="acc_chatgpt" && machines==[ftll_protocol::MachineId::from("studio")])
+    );
+    answer(
+        &mut rt,
+        request,
+        Err(RpcError::new(ErrorCode::Unreachable, "Try again.")),
+    );
+    assert!(rt.find("account-sheet-error").is_some());
+    press(&mut rt, "account-done");
+    assert_eq!(sent.count_of(rename), 1);
+    assert_eq!(sent.count_of(scope), 2);
+    answer(&mut rt, sent.find(scope).0, Ok(Reply::Accepted));
+    assert!(rt.state.settings.accounts.sheet.is_none());
     assert_eq!(
         sent.count_of(|c| matches!(c, Command::Account(credential::Command::Activate { .. }))),
         0
