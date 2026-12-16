@@ -424,6 +424,9 @@ fn the_swarm_page_groups_its_threads_folds_background_turns_and_drags_its_split(
     let (mut rt, recorder) = runtime(super::scenes::page);
     assert!(rt.find("turn-rb").is_some() && rt.find("row-hb3").is_none());
     assert!(rt.find("row-h2").is_some(), "the answer to the user stays");
+    // At this width the folded turn can start above the chat viewport.
+    rt.wheel(600., 350., 480.);
+    rt.frame(1. / 60.);
     press(&mut rt, "turn-rb");
     assert!(rt.find("row-hb3").is_some(), "the folded turn opens in place");
     press(&mut rt, "turn-rb");
