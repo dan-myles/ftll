@@ -139,7 +139,9 @@ async fn transcript(app: &mut Client, thread: &ThreadId) -> ftll_protocol::Threa
 
 async fn ask(app: &mut Client, thread: &ThreadId, text: &str, tool: &str, action: &str) -> String {
     println!("Asking for {tool} {action}.");
-    gateway_tool_turn(app, thread, text, &[tool]).await;
+    // Construct can consult the Inbox or Today while handling a request.
+    // Check those reads below as well as the action the test asked for.
+    gateway_tool_turn(app, thread, text, &[tool, "ftll_queue", "ftll_chief"]).await;
     let log = transcript(app, thread).await;
     let run = log.runs.last().unwrap();
     let mut calls = Vec::new();
@@ -152,6 +154,7 @@ async fn ask(app: &mut Client, thread: &ThreadId, text: &str, tool: &str, action
                 output: Some(output),
                 ..
             } if name == tool && input["action"] == action => calls.push(output.clone()),
+            TurnItemBody::Tool { name, input, .. } => check_lookup(name, input),
             TurnItemBody::AssistantMessage { text, .. } if !text.trim().is_empty() => answered = true,
             _ => {}
         }
@@ -159,6 +162,17 @@ async fn ask(app: &mut Client, thread: &ThreadId, text: &str, tool: &str, action
     assert!(answered, "Construct replied to the user");
     assert_eq!(calls.len(), 1, "expected one {tool} {action} call");
     calls.pop().unwrap()
+}
+
+fn check_lookup(name: &str, input: &serde_json::Value) {
+    assert!(
+        matches!(
+            (name, input["action"].as_str()),
+            ("ftll_queue", Some("list")) | ("ftll_chief", Some("today" | "activity"))
+        ),
+        "unexpected {name} action {:?}",
+        input["action"]
+    );
 }
 
 fn receipt(output: &str) -> u64 {
@@ -660,8 +674,8 @@ async fn approve(root: &Path, up: &Up, app: &mut Client, thread: &ThreadId, targ
         "This is a disposable empty test thread. Call ftll_thread exactly once with \
         action delete, thread {target}, reason 'Remove the empty fixture'. Pass this exact \
         decision_card object: {card}. Stop when approval is requested. \
-        For the return brief you can read ftll_queue list and ftll_chief today. \
-        Leave the decision for me. On approval, acknowledge with OK and use no tools."
+        Use no other tools this turn. Leave the decision for me. \
+        On approval, acknowledge with OK and use no tools."
     );
     let result = ask(app, thread, &prompt, "ftll_thread", "delete").await;
     assert!(result.contains("Asked the user"), "{result}");
@@ -682,13 +696,7 @@ async fn approve(root: &Path, up: &Up, app: &mut Client, thread: &ThreadId, targ
         match &item.body {
             TurnItemBody::UserMessage { text, .. } => delivered = text.contains("The user returned"),
             TurnItemBody::AssistantMessage { text, .. } => replied |= !text.trim().is_empty(),
-            TurnItemBody::Tool { name, input, .. } => assert!(
-                matches!(
-                    (name.as_str(), input["action"].as_str()),
-                    ("ftll_queue", Some("list")) | ("ftll_chief", Some("today" | "activity"))
-                ),
-                "unexpected {name} action during the return brief"
-            ),
+            TurnItemBody::Tool { name, input, .. } => check_lookup(name, input),
             _ => {}
         }
     }
