@@ -255,9 +255,9 @@ pub fn repositories(s: &mut State) {
     s.start_batch(Some((PROJECT.into(), named())));
     if let Some(start) = &mut s.hub.batches.start {
         start.repositories.push(other);
-        start.title = TextEdit::new("Rust 1.91 upgrade");
+        start.title = TextEdit::new("Rust toolchain upgrade");
         start.brief = TextEdit::new(
-            "Update the toolchain to Rust 1.91. Run the tests and open a pull request if they pass.",
+            "Update the toolchain to the latest stable Rust release. Run the tests and open a pull request if they pass.",
         );
         start.parallel = 6;
     }

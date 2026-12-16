@@ -25,7 +25,7 @@ pub fn list(s: &mut State) {
     let mut hubs: Hubs = s.store.hubs.clone();
     let repo = &mut hubs.hubs[0];
     repo.board.waiting = 0;
-    repo.settings.goal = Some("Move 14 repos to Rust 1.91".into());
+    repo.settings.goal = Some("Move 14 repos to the latest stable Rust release".into());
     for worker in &mut repo.workers {
         worker.status = ftll_protocol::ThreadStatus::Running;
     }
@@ -138,7 +138,7 @@ pub fn new_swarm(s: &mut State) {
     if let Some(sheet) = &mut s.hub.captains.create {
         sheet.name = rune::TextEdit::new("Rust upgrades");
         sheet.goal = rune::TextEdit::new(
-            "Move the workspace to Rust 1.91. Open one pull request per repo and report any failed checks.",
+            "Update to the latest stable Rust release. Open one pull request per repo and report any failed checks.",
         );
         sheet.model = rune::TextEdit::new("openai/codex");
     }
