@@ -24,7 +24,9 @@ fn network(s: &State, th: &Theme) -> El {
     } else {
         "reach-Other machines"
     };
-    let switch = parts::switch(th, key, outside).label(localized!(th, "Local network", "Red local"));
+    let switch = parts::action_switch(th, key, "setup-reach", outside)
+        .checked(outside)
+        .label(localized!(th, "Local network", "Red local"));
     let switch = if fixed.is_none() && reach.now().is_some() && reach.setting.is_none() {
         switch
             .on_press(move |s: &mut State| s.set_reach(if outside { Reach::ThisMachine } else { Reach::Lan }))
@@ -180,7 +182,8 @@ fn invitation(s: &State, th: &Theme) -> El {
             ),
         )
         .children(if show {
-            parts::qr(th, &pairing.link, parts::QR_MODULE)
+            // Keep the code square. Reveal it whole once the controls have moved away.
+            parts::qr(th, &pairing.link, parts::QR_MODULE).map(motion::after_room)
         } else {
             None
         })

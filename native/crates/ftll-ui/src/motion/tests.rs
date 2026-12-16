@@ -622,6 +622,33 @@ fn the_beats_spring_without_snapping() {
             assert!(run.rt.find("done-account-work").is_some());
             assert!(run.rt.find("done-account-claude").is_some());
         }
+        if name == "motion-local-setup" {
+            for key in ["/reach-This Mac only.knob", "/reach-Other machines.knob"] {
+                let slide = run.rec.tracks.iter().filter(|t| t.path.ends_with(key)).any(|t| {
+                    t.frames
+                        .windows(2)
+                        .filter(|w| (w[1].1.rect[0] - w[0].1.rect[0]).abs() > 0.25)
+                        .count()
+                        > 2
+                });
+                assert!(slide, "{key} should slide on confirmation");
+            }
+            let qr = run
+                .rec
+                .tracks
+                .iter()
+                .find(|t| t.path.ends_with("/pairing-qr"))
+                .unwrap();
+            let side = qr.frames[0].1.rect[2];
+            assert!(side > 0.);
+            assert!(
+                qr.frames
+                    .iter()
+                    .all(|(_, sample)| sample.rect[2..] == [side, side])
+            );
+            assert!(run.rt.find("done-login").is_none());
+            assert!(run.rt.find("step-Done").is_some());
+        }
         if name == "motion-pairing-retry" {
             let mut grids = vec![0; run.rec.frames];
             for track in &run.rec.tracks {
@@ -757,6 +784,7 @@ fn the_beats_spring_without_snapping() {
                     "done-facts/",
                     "onboarding-foot/",
                 ],
+                "motion-local-setup" => &["step-scroll-", "check-details/", "found-", "onboarding-foot/"],
                 "motion-tour" => &["step-scroll-", "tour-", "topology-"],
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
                 "motion-ssh" => &["ssh-step-", "ssh-transfer"],

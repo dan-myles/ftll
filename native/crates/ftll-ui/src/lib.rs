@@ -609,9 +609,12 @@ impl machines::Connector for Host {
                 config.launch = None;
                 inner.start(config);
             }
-            inner
-                .handle
-                .update(move |s: &mut State, _| s.kept_running(outcome.map(drop)));
+            inner.handle.update(move |s: &mut State, tx| {
+                if s.onboarding.open && s.login_page_open() {
+                    tx.animated();
+                }
+                s.kept_running(outcome.map(drop));
+            });
         });
     }
 

@@ -471,6 +471,7 @@ pub const SCENES: &[Scene] = &[
     ("motion-pairing-retry", crate::onboarding::scenes::pairing_retry),
     ("motion-tour", crate::onboarding::scenes::tour),
     ("motion-accounts", crate::onboarding::scenes::subscriptions),
+    ("motion-local-setup", crate::onboarding::scenes::local_setup),
     ("motion-board", crate::hub::board::scenes::progress),
     ("motion-board-review", crate::hub::board::scenes::review),
     ("motion-studio", crate::hub::artifacts::scenes::studio_motion),

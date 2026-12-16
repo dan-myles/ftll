@@ -431,12 +431,40 @@ pub fn switch(th: &Theme, key: &str, on: bool) -> El {
 /// once, as a hardware slide's would, and the knob slides on `SNAP`. Where one setting flips many
 /// switches (a default every machine follows), each takes its turn in order, not all at once.
 pub fn switch_after(th: &Theme, key: &str, on: bool, delay: f32) -> El {
+    slide(th, key, on, delay, None)
+}
+
+/// A switch whose key names the next action. Match its knob across the
+/// change of action so it still slides when the answer arrives.
+pub fn action_switch(th: &Theme, key: &str, knob: &'static str, on: bool) -> El {
+    slide(th, key, on, 0., Some(knob))
+}
+
+fn slide(th: &Theme, key: &str, on: bool, delay: f32, identity: Option<&str>) -> El {
     use rune::AnimExt;
     let (w, h, k) = (34.0, 20.0, 14.0);
     let inset = (h - k) / 2.0;
     let lit = |e: El, shown: bool| {
         e.opacity(if shown { 1.0 } else { 0.0 })
             .opacity_motion(rune::Anim::INSTANT.delay(delay))
+    };
+    let knob = el()
+        .key(format!("{key}.knob"))
+        .absolute(if on { w - k - inset } else { inset }, inset)
+        .size(k, k)
+        .radius(radius::PIXEL)
+        .frame_motion(motion::SNAP.delay(delay))
+        .fill(th.ink3)
+        .child(lit(
+            el().key(format!("{key}.knob-on"))
+                .size(k, k)
+                .radius(radius::PIXEL)
+                .fill(th.on_action),
+            on,
+        ));
+    let knob = match identity {
+        Some(id) => knob.matched(id).matched_in_place().matched_motion(motion::SNAP),
+        None => knob,
     };
     el().key(key.to_string())
         .role("switch")
@@ -455,21 +483,7 @@ pub fn switch_after(th: &Theme, key: &str, on: bool, delay: f32) -> El {
                 .fill(th.action),
             on,
         ))
-        .child(
-            el().key(format!("{key}.knob"))
-                .absolute(if on { w - k - inset } else { inset }, inset)
-                .size(k, k)
-                .radius(radius::PIXEL)
-                .frame_motion(motion::SNAP.delay(delay))
-                .fill(th.ink3)
-                .child(lit(
-                    el().key(format!("{key}.knob-on"))
-                        .size(k, k)
-                        .radius(radius::PIXEL)
-                        .fill(th.on_action),
-                    on,
-                )),
-        )
+        .child(knob)
 }
 
 /// Which of `names` fit in `width` points beside a More tab: `shown` in order, the selected one

@@ -774,8 +774,8 @@ fn stepped(s: &State, th: &Theme, step: Step) -> El {
     } else {
         format!("step-{step:?}")
     };
-    let heading = if step == Step::Accounts {
-        let key = format!("accounts-title.{title}");
+    let heading = if matches!(step, Step::Accounts | Step::Machines) {
+        let key = format!("{step:?}-title.{title}");
         motion::words(th, header(th, title, lead).key(key))
     } else {
         header(th, title, lead)
@@ -1121,6 +1121,7 @@ fn option(th: &Theme, key: &str, chosen: bool, title: &str, detail: &str) -> El 
     let r = row()
         .key(key.to_owned())
         .role("radio")
+        .checked(chosen)
         .label(title.to_owned())
         .w_full()
         .px(space::X5)
@@ -1140,9 +1141,13 @@ fn option(th: &Theme, key: &str, chosen: bool, title: &str, detail: &str) -> El 
                 .child(prose(th, detail, text::UI, th.ink2)),
         );
     if chosen {
-        glass::lit(th, r).child(parts::glyph(parts::Glyph::Check, th.ink))
+        glass::lit(th, r).child(motion::appear(
+            parts::glyph(parts::Glyph::Check, th.ink).key("chosen"),
+        ))
     } else {
-        motion::hover(r.hit(), th.hover).child(el().size(size::GLYPH, size::GLYPH))
+        motion::hover(r.hit(), th.hover)
+            .press_fill(th.select)
+            .child(el().size(size::GLYPH, size::GLYPH))
     }
 }
 
@@ -1241,7 +1246,7 @@ fn tools(s: &State, th: &Theme) -> Page {
                     ),
             );
         } else {
-            content = content.child(glass::well(
+            content = content.child(motion::above_controls(th, glass::well(
                 th,
                 col()
                     .key("tools-command")
@@ -1262,7 +1267,7 @@ fn tools(s: &State, th: &Theme) -> Page {
                         .color(th.ink3),
                     ),
                 radius::CONTROL,
-            ));
+            )));
         }
     }
     if ob.executor_ask.busy() {
@@ -1769,13 +1774,19 @@ fn login_page(s: &State, th: &Theme) -> El {
                     )
                     .child(
                         parts::switch(th, "done-login", on)
+                            .checked(on)
                             .label(title)
                             .on_press(|s: &mut State| {
                                 s.onboarding.login = Some(!s.login_chosen());
                             }),
                     ),
             )
-            .child(prose(th, &detail, brand::geist(13., 400., 18.), th.ink2).wrap()),
+            .child(motion::words(
+                th,
+                prose(th, &detail, brand::geist(13., 400., 18.), th.ink2)
+                    .wrap()
+                    .key(format!("login-detail-{on}")),
+            )),
     )
     .children(error(s, th))
     .child(

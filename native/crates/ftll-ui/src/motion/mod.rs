@@ -252,13 +252,13 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         return true;
     }
     // The tour covers Ready even if a sign-in is still refreshing its list.
-    let accounts = if s.onboarding.open {
+    let visible_reply = if s.onboarding.open {
         s.shows_setup_answer(request)
     } else {
         s.shows_account_listing(request)
             || (s.settings.accounts.list.is_some() && s.settings.accounts.loading.as_ref() == Some(request))
     };
-    if accounts
+    if visible_reply
         || s.artifact_beat(request, reply.is_some())
         || s.shows_root_listing(request)
         || s.composer.popover.expects_results(request)

@@ -839,3 +839,107 @@ pub fn subscriptions(s: &mut State) {
         ),
     ]));
 }
+
+/// Running work gives way to its receipt. The network switch moves only
+/// after the local Construct confirms the change. No service runs here.
+pub fn local_setup(s: &mut State) {
+    use crate::motion::{Feed, Step as Beat};
+    use ftll_protocol::machine::{Network, Reach};
+
+    fn network(s: &State) -> Option<ftll_client::Update> {
+        let (request, choice) = s.machines.reach.setting.as_ref()?;
+        Some(ftll_client::Update::Replied {
+            request: request.clone(),
+            reply: ftll_protocol::Reply::Network {
+                network: Network {
+                    reach: Some(*choice),
+                    ..Default::default()
+                },
+            },
+        })
+    }
+
+    welcome_starting(s);
+    s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+    s.motion.play(Feed::new(vec![
+        (
+            0.3,
+            Beat::update(ftll_client::Update::Replied {
+                request: "state".into(),
+                reply: ftll_protocol::Reply::Setup(ftll_protocol::setup::Reply::Progress {
+                    progress: Default::default(),
+                }),
+            }),
+        ),
+        (
+            0.7,
+            Beat::Answer(|s| {
+                Some(ftll_client::Update::Replied {
+                    request: s.onboarding.doctor.id.clone()?,
+                    reply: ftll_protocol::Reply::Setup(ftll_protocol::setup::Reply::Report {
+                        report: report(false),
+                    }),
+                })
+            }),
+        ),
+        (1.1, Beat::Act(agent_fixing)),
+        (
+            1.7,
+            Beat::update(ftll_client::Update::Replied {
+                request: "fix".into(),
+                reply: ftll_protocol::Reply::Setup(ftll_protocol::setup::Reply::Report {
+                    report: report(true),
+                }),
+            }),
+        ),
+        (2.3, Beat::Act(|s| s.onboarding.show_checks = true)),
+        (2.9, Beat::Act(|s| s.onboarding.show_checks = false)),
+        (3.5, Beat::Act(import)),
+        (4.1, Beat::Act(|s| s.keep_all(false))),
+        (4.7, Beat::Act(|s| s.keep_all(true))),
+        (5.3, Beat::Act(|s| s.toggle_kept("rule:codex-agents-md"))),
+        (5.9, Beat::Act(import_copying)),
+        (
+            6.5,
+            Beat::Act(|s| {
+                s.onboarding.applying = Ask::default();
+                import_done(s);
+            }),
+        ),
+        (7.1, Beat::Act(tools)),
+        (7.7, Beat::Act(|s| s.choose_tools(Tools::PerMachine))),
+        (8.3, Beat::Act(|s| s.choose_tools(Tools::Executor))),
+        (8.9, Beat::Act(tools_installing)),
+        (
+            9.5,
+            Beat::Act(|s| {
+                s.onboarding.installing = Ask::default();
+                project(s);
+            }),
+        ),
+        (10.1, Beat::Act(project_chosen)),
+        (10.7, Beat::Act(machines)),
+        (11.3, Beat::Act(|s| s.set_reach(Reach::Lan))),
+        (11.6, Beat::Answer(network)),
+        (12.2, Beat::Act(|s| s.set_reach(Reach::ThisMachine))),
+        (12.5, Beat::Answer(network)),
+        (13.1, Beat::Act(|s| s.set_reach(Reach::Lan))),
+        (13.4, Beat::Answer(network)),
+        (14.0, Beat::Act(machines_pairing)),
+        (14.6, Beat::Act(|s| s.onboarding.show_machine_qr = true)),
+        (15.2, Beat::Act(|s| s.onboarding.show_machine_qr = false)),
+        (
+            15.8,
+            Beat::Act(|s| {
+                s.onboarding.pairing = None;
+                s.onboarding.online_machines = Some(2);
+                s.onboarding.settle(Step::Machines, "forge joined");
+            }),
+        ),
+        (16.4, Beat::Act(done_login)),
+        (17.0, Beat::Act(|s| s.onboarding.login = Some(false))),
+        (17.6, Beat::Act(|s| s.onboarding.login = Some(true))),
+        (18.2, Beat::Act(done_installing)),
+        (18.8, Beat::Act(|s| s.kept_running(Ok(())))),
+    ]));
+}

@@ -201,12 +201,14 @@ pub(super) fn page(s: &State, th: &Theme) -> Page {
             ),
         };
         let details = ob.show_checks.then(|| {
-            col().key("check-details").w_full().children(
-                report
-                    .checks
-                    .iter()
-                    .filter(|c| !(failure == Some(*c) && c.fix.is_none()))
-                    .map(|c| check_row(th, c).key(format!("report-{}", c.id))),
+            motion::unfold_late(
+                col().key("check-details").w_full().children(
+                    report
+                        .checks
+                        .iter()
+                        .filter(|c| !(failure == Some(*c) && c.fix.is_none()))
+                        .map(|c| check_row(th, c).key(format!("report-{}", c.id))),
+                ),
             )
         });
         (title, lead, rows.children(details), action)
