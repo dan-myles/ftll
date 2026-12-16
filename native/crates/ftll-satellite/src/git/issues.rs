@@ -1,10 +1,5 @@
-//! A project's issues (`issue.*`), through `gh` in the project's folder, and the issue a thread
-//! works on.
-//!
-//! As for pull requests ([`super::review`]), values reach `gh` as `--flag=value`, and acts on one
-//! issue run one at a time. Linking reads the issue first (so a link names one that exists, with
-//! its title and URL), then records `thread.issue_set` under the thread's lock, after checking
-//! the thread is still there.
+//! GitLab issues and thread links. GitHub issue commands run on the Construct.
+//! Test builds also exercise the original local CLI using a stand-in.
 
 use std::path::Path;
 
@@ -228,7 +223,18 @@ impl<B: Backend> Orchestrator<B> {
         &self,
         dir: &Path,
     ) -> Result<(std::sync::Arc<dyn super::forge::Forge>, Option<String>), RpcError> {
-        let forge = self.git.forge_for(dir).await;
+        let forge = match self.git.gitlab.for_repo(dir).await {
+            Some(forge) => forge,
+            #[cfg(feature = "test-seams")]
+            None => self.git.forge(),
+            #[cfg(not(feature = "test-seams"))]
+            None => {
+                return Err(RpcError::new(
+                    ErrorCode::Unsupported,
+                    "Open a project with a GitHub or GitLab origin to see issues.",
+                ));
+            }
+        };
         match forge.status().await {
             ftll_protocol::git::Forge::Ready { login } => Ok((forge, login)),
             other => Err(RpcError::new(
@@ -236,6 +242,45 @@ impl<B: Backend> Orchestrator<B> {
                 other.why().unwrap_or("Issues aren't available yet"),
             )),
         }
+    }
+
+    async fn issue_for_thread(
+        &self,
+        thread: &ftll_protocol::Thread,
+        number: u64,
+    ) -> Result<ThreadIssue, RpcError> {
+        let id = thread.project.clone();
+        let project = self
+            .read(move |store| store.project(&id))
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| not_found("that project"))?;
+        if project
+            .repo
+            .as_ref()
+            .is_some_and(|key| key.parts().0 == "github.com")
+        {
+            let link = self.git.construct_link()?;
+            let read = ftll_protocol::machine::Uplink::RepoIssueRead {
+                thread: thread.id.clone(),
+                number,
+            };
+            return link
+                .request_within(&read, super::forge::DEADLINE)
+                .await
+                .map_err(|error| match error {
+                    ftll_link::LinkError::Remote(error) => error,
+                    error => RpcError::new(ErrorCode::Unreachable, error.to_string()),
+                });
+        }
+        let dir = self.pulls_dir(thread.project.clone()).await?;
+        let (forge, _) = self.issue_forge(&dir).await?;
+        let view = forge.issue_page(&dir, number).await.map_err(forge_error)?;
+        Ok(ThreadIssue {
+            number: view.row.number,
+            url: view.url,
+            title: view.row.title,
+        })
     }
 
     /// Runs an `issue.*` command.
@@ -291,27 +336,19 @@ impl<B: Backend> Orchestrator<B> {
                     .ok_or_else(|| not_found(format!("thread {thread}")))?;
                 let issue = match number {
                     None => None,
-                    Some(number) => {
-                        let dir = self.pulls_dir(found.project.clone()).await?;
-                        let (forge, _) = self.issue_forge(&dir).await?;
-                        let view = forge.issue_page(&dir, number).await.map_err(forge_error)?;
-                        Some(ThreadIssue {
-                            number: view.row.number,
-                            url: view.url,
-                            title: view.row.title,
-                        })
-                    }
+                    Some(number) => Some(self.issue_for_thread(&found, number).await?),
                 };
                 if found.issue == issue {
                     return Ok(AnyReply::Accepted);
                 }
                 self.with(move |inner, live| {
-                    // The thread may have gone while gh ran.
+                    // The thread may have moved during the read.
                     inner
                         .store
                         .thread(&thread)
                         .map_err(internal)?
-                        .ok_or_else(|| not_found(format!("thread {thread}")))?;
+                        .filter(|t| t.project == found.project)
+                        .ok_or_else(|| not_found(format!("thread {thread} in this project")))?;
                     inner.commit(
                         live,
                         Batch {

@@ -54,7 +54,8 @@ pub async fn serve(
     let registration = match request.decode::<Uplink>() {
         Ok(Uplink::Register(registration)) => registration,
         Ok(
-            Uplink::RepoPullRead { .. }
+            Uplink::RepoIssueRead { .. }
+            | Uplink::RepoPullRead { .. }
             | Uplink::RepoFetch { .. }
             | Uplink::RepoForge
             | Uplink::Publish(_)
@@ -401,12 +402,41 @@ fn uplink(
 ) {
     match request.decode::<Uplink>() {
         Ok(
-            Uplink::RepoPullRead { .. } | Uplink::RepoFetch { .. } | Uplink::RepoForge | Uplink::Publish(_),
+            Uplink::RepoIssueRead { .. }
+            | Uplink::RepoPullRead { .. }
+            | Uplink::RepoFetch { .. }
+            | Uplink::RepoForge
+            | Uplink::Publish(_),
         ) if commander
             .linked(machine)
             .is_none_or(|current| current.generation != generation) =>
         {
             let _ = request.fail(RpcError::new(ErrorCode::Forbidden, "This link was replaced."));
+        }
+        Ok(Uplink::RepoIssueRead { thread, number }) => {
+            let (commander, machine) = (commander.clone(), machine.clone());
+            tokio::spawn(async move {
+                let result = async {
+                    let owner = machine.clone();
+                    let project = commander
+                        .read(move |core| {
+                            crate::hub::mirrored(core, &thread)
+                                .filter(|t| t.machine.as_ref() == Some(&owner))
+                                .map(|t| t.project)
+                        })
+                        .await
+                        .ok_or_else(|| {
+                            RpcError::new(ErrorCode::Forbidden, "No such thread on this machine")
+                        })?;
+                    let (key, _) = crate::repos::checkout(&commander, &machine, project).await?;
+                    crate::repos::issues::link(&commander.repos().github, &key, number).await
+                }
+                .await;
+                let _ = match result {
+                    Ok(issue) => request.reply(&issue),
+                    Err(error) => request.fail(error),
+                };
+            });
         }
         Ok(Uplink::RepoPullRead {
             project,

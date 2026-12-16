@@ -2,9 +2,9 @@
 //! issue's page with its comments, acting on it (comment, close, reopen, labels, assignees), and
 //! the issue a thread works on ([`ThreadIssue`], kept in the log so every client sees it).
 //!
-//! The machine holding the project answers through the user's own `gh` there, as for pull
-//! requests ([`crate::pulls`]). Reads keep no receipt; an act and a link keep one, so a retry of
-//! the same request answers with its first outcome. Acts on one issue run one at a time.
+//! The Construct handles GitHub reads and writes. The owning machine records a link
+//! after the Construct confirms the issue. GitLab uses the machine's glab login.
+//! Acts on one issue run one at a time. Retrying a request replays its first outcome.
 //!
 //! Wire names are dotted under `issue.`.
 

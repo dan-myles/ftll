@@ -5,6 +5,8 @@
 //! - The GitHub client: a repeated GET is conditional and its 304 answers from what was kept; a 429
 //!   with `retry-after` stops every call until then, without sending any.
 
+mod issues;
+
 use std::convert::Infallible;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -155,6 +157,7 @@ async fn a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more() {
 struct Seen {
     requests: Vec<(String, Option<String>, Option<String>)>,
     created: bool,
+    edits: Vec<serde_json::Value>,
 }
 
 async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
@@ -213,7 +216,13 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
                                     let mut state = seen.lock().unwrap();
                                     let mut pr = json!({"number": 42, "url": "https://github.com/org/app/pull/42", "title": "Fix", "isDraft": true,
                                         "headRefName": "agent/fix", "baseRefName": "main", "isCrossRepository": false});
-                                    let data = if let Some(input) = query.pointer("/variables/input") {
+                                    let data = if query["query"].as_str().is_some_and(|q| {
+                                        q.split_whitespace()
+                                            .nth(1)
+                                            .is_some_and(|name| name.contains("Issue"))
+                                    }) {
+                                        issues::answer(&query, &mut state)
+                                    } else if let Some(input) = query.pointer("/variables/input") {
                                         assert!(!state.created, "a retry must find the first PR");
                                         assert_eq!(input["draft"], true);
                                         assert_eq!(input["repositoryId"], "repo-id");
