@@ -59,11 +59,11 @@ pub struct Checkout {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "on", rename_all = "snake_case")]
 pub enum Place {
-    /// The commander picks: the home satellite when it holds a checkout of the project, else the
-    /// online machine holding one with the fewest runs going.
+    /// The project's preferred machine, then home if it has a checkout, then the
+    /// online machine with a checkout and the fewest runs.
     #[default]
     Auto,
-    /// This machine, which must hold a checkout.
+    /// Use this machine even when the project prefers another. Clone a missing repository first.
     Machine { machine: MachineId },
 }
 

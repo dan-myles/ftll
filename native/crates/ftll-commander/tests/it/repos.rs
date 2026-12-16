@@ -481,17 +481,27 @@ async fn a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go() {
     assert_eq!(project.repo.as_ref().map(|k| k.as_str()), Some("local/org/app"));
     assert_eq!(project.git, Some(true));
     assert_eq!(fetches(&count), 1);
-    // A thread on sat-2, which has no copy: cloned there first, from the mirror.
+    // Auto follows the project preference, even before sat-2 has a checkout.
+    use ftll_protocol::settings::{self, Level};
+    let prefer = |machine: Option<&str>| {
+        Command::Settings(settings::Command::Set {
+            key: settings::PREFERRED_MACHINE.into(),
+            level: Level::Project {
+                project: project.id.clone(),
+            },
+            value: machine.map(serde_json::Value::from),
+            expect: None,
+        })
+    };
+    assert!(app.command(prefer(Some("missing"))).await.is_err());
+    app.command(prefer(Some("sat-2"))).await.unwrap();
     let created = app
-        .command(Command::Placement(placement::Command::ThreadCreate {
+        .command(Command::ThreadCreate {
             project: project.id.clone(),
             title: None,
             model: None,
             workspace: Default::default(),
-            on: Place::Machine {
-                machine: "sat-2".into(),
-            },
-        }))
+        })
         .await;
     let Ok(Reply::Thread { thread }) = created else {
         panic!("{created:?}");
@@ -522,6 +532,14 @@ async fn a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go() {
     let Reply::Thread { thread: other } = first else {
         panic!("{first:?}")
     };
+    assert_eq!(other.machine.as_ref().map(|m| m.as_str()), Some("sat-1"));
+    app.command(prefer(None)).await.unwrap();
+    let id = project.id.clone();
+    let auto = commander
+        .read(move |core| core.place(&id, &Place::Auto))
+        .await
+        .unwrap();
+    assert_eq!(auto.as_str(), "sat-1");
     assert_eq!(fetches(&count), 1, "both threads used the same fetch");
     let checkout = |machine: &str| {
         Path::new(

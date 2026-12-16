@@ -446,11 +446,17 @@ async fn thread_create(
     let (Command::ThreadCreate { project, .. } | Command::ThreadImport { project, .. }) = &command else {
         return Err(internal("not a thread.create"));
     };
-    let (project, on) = (project.clone(), on.clone());
+    let (target, on) = (project.clone(), on.clone());
+    let on = commander
+        .read(move |core| core.thread_destination(&target, on))
+        .await?;
+    let project = project.clone();
     // Repos, not folders (G1): a repository goes to the machine placement wants, cloned there
     // first when it has no copy.
     crate::repos::copy_for_thread(commander, &project, &on).await?;
-    let machine = commander.read(move |core| core.place(&project, &on)).await?;
+    let machine = commander
+        .read(move |core| core.place_on_checkout(&project, &on))
+        .await?;
     // Settings and providers: the project's default model, and its providers turned off.
     let command = crate::settings::thread_create(commander, command, &machine).await?;
     let reply = forward(commander, &machine, id, command, delivery).await?;

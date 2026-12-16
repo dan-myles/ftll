@@ -104,6 +104,12 @@ async fn set(
                     settings::MAX_ENTRIES
                 )));
             }
+            if key == settings::PREFERRED_MACHINE
+                && let Level::Project { project } = &level
+                && let Some(name) = value.as_ref().and_then(serde_json::Value::as_str)
+            {
+                core.check_preference(project, &MachineId::from(name), &values)?;
+            }
             if key == settings::REPOSITORIES
                 && let Some(value) = &value
             {

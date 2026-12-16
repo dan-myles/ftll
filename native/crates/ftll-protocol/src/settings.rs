@@ -1,10 +1,10 @@
-//! Settings: one schema, as data. Every setting FTLL has is a [`Def`] in [`DEFS`] with its type,
+//! Settings: one schema, as data. Each Settings page draws from [`DEFS`] with each setting’s type,
 //! default, scope and where it may be overridden, so the app's pages render from it, search runs
 //! over it, and every level of the override chain is displayed the same way.
 //!
 //! - **Device** settings (theme, motion, text size, how the sidebar groups) belong to the device
 //!   the app runs on and are kept there.
-//! - **Commander** settings are kept by the commander. Each is set everywhere ([`Level::Global`]),
+//! - **Commander** settings are kept by the commander. Most can be set everywhere ([`Level::Global`]),
 //!   and where its [`Def::levels`] allow, overridden for one machine or one project. A value is
 //!   resolved project, then machine, then everywhere, then the default ([`Values::resolve`]).
 //!
@@ -23,6 +23,8 @@ use crate::ids::{MachineId, ProjectId};
 
 /// A project-only ordered list of registered checkouts and relative folders.
 pub const REPOSITORIES: &str = "worktrees.repositories";
+/// Where new threads go when they have no explicit destination.
+pub const PREFERRED_MACHINE: &str = "project.preferred_machine";
 
 /// The longest setting key.
 pub const MAX_KEY: usize = 64;
@@ -1163,8 +1165,30 @@ pub static DEFS: &[Def] = &[
     },
 ];
 
-/// The setting `key`.
+/// The project sheet supplies a live machine picker. The generic settings page
+/// would present the machine ID as an editable string.
+static PROJECT_MACHINE: Def = Def {
+    key: PREFERRED_MACHINE,
+    page: Page::Machines,
+    section: "New threads",
+    title: "Preferred machine",
+    about: "Start new threads in this project on this machine.",
+    control: Control::Text { placeholder: "" },
+    default: Default::Unset,
+    scope: Scope::Commander,
+    levels: Levels {
+        machine: false,
+        project: true,
+    },
+    reach: Reach::App,
+    words: "project placement",
+};
+
+/// The setting `key`, including settings edited from a project.
 pub fn def(key: &str) -> Option<&'static Def> {
+    if key == PREFERRED_MACHINE {
+        return Some(&PROJECT_MACHINE);
+    }
     DEFS.iter().find(|def| def.key == key)
 }
 
@@ -1438,6 +1462,13 @@ impl Values {
             .map(|entry| &entry.value)
     }
 
+    pub fn preferred_machine(&self, project: &ProjectId) -> Option<MachineId> {
+        let level = Level::Project {
+            project: project.clone(),
+        };
+        self.get(PREFERRED_MACHINE, &level)?.as_str().map(MachineId::from)
+    }
+
     /// Sets `key` at `level`, or removes it there with `None`. Doesn't touch `rev`.
     pub fn put(&mut self, key: &str, level: Level, value: Option<Value>) {
         self.entries
@@ -1691,6 +1722,9 @@ pub fn check_set(key: &str, level: &Level, value: Option<&Value>) -> Result<&'st
     if def.scope != Scope::Commander {
         return Err(format!("{} belongs to each device, not the construct", def.title));
     }
+    if key == PREFERRED_MACHINE && !matches!(level, Level::Project { .. }) {
+        return Err("Choose a project for this machine".into());
+    }
     if key == REPOSITORIES {
         let Level::Project { project } = level else {
             return Err("Choose a project for this layout".into());
@@ -1769,6 +1803,7 @@ mod tests {
             Some("a/b".into()),
         );
         assert_eq!(values.resolve("models.text", Some(&m), Some(&p)).from, None);
+        assert!(check_set(PREFERRED_MACHINE, &Level::Global, Some(&"studio".into())).is_err());
         assert!(check_set("models.text", &Level::Project { project: p.clone() }, None).is_err());
         assert!(
             check_set("appearance.theme", &Level::Global, None).is_err(),

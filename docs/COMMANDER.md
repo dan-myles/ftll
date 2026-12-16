@@ -389,9 +389,11 @@ tailscale whatsoever".
     project }` sends a satellite `project.attach`, which makes its project under that id. The
     construct merges copies by id (the earliest-made names it) and fills `Project.checkouts` and
     `Thread.machine` in everything it serves; mirrors stay byte for byte the satellites' logs.
-  - `placement.thread_create { …, on: auto | machine }`; plain `thread.create` is `auto`: the home
-    satellite when it holds a checkout, else the online one with the fewest runs going. New things
-    with nothing to go by (`project.add`, `scratch.create`) go home.
+  - Plain `thread.create` uses automatic placement. A project can set `project.preferred_machine`
+    at project scope. New threads then go there, cloning a missing checkout from the Construct’s
+    mirror. An explicit machine in `placement.thread_create` takes precedence. Clearing the setting
+    restores the usual order, home if it holds a checkout, then the least busy online machine with
+    one. Existing threads stay on their machines until transferred.
   - Replies naming a new thread or project wait (up to 5 s) for the mirror to have it, so a client
     can follow a thread straight after creating it through the construct.
   - `thread.search` is answered from every mirror, offline machines' included; `thread.reorder`
