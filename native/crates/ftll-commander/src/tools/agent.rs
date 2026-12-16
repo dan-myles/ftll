@@ -147,7 +147,8 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
         || matches!(
             command,
             Command::Autopilot(
-                ftll_protocol::autopilot::Command::Configure { .. }
+                ftll_protocol::autopilot::Command::Candidate { .. }
+                    | ftll_protocol::autopilot::Command::Configure { .. }
                     | ftll_protocol::autopilot::Command::PauseAll { .. }
             )
         )

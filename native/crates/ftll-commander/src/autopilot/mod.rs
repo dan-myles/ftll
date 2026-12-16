@@ -373,6 +373,9 @@ pub(crate) async fn command(
     id: RequestId,
     cmd: Command,
 ) -> Result<Reply, RpcError> {
+    if let Command::Candidate { thread, entry } = cmd {
+        return decisions::preview(commander, thread, entry).await;
+    }
     apply(commander, id, cmd, false).await
 }
 
@@ -508,7 +511,7 @@ fn control(core: &mut Core, id: &RequestId, cmd: Command, proposed: bool) -> Res
             running.due = now;
             "configure"
         }
-        Command::PauseAll { .. } => unreachable!(),
+        Command::Candidate { .. } | Command::PauseAll { .. } => unreachable!(),
     };
     let mut out = Reply::Accepted;
     core.write(vec![], |tx| {

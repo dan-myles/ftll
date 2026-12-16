@@ -211,7 +211,9 @@ impl Work {
             same(c, self).await?;
             let patch = self.proposal(c, brief).await?;
             let candidate = index.prepare(&j, v, cause, &patch).await?;
-            if candidate.large() {
+            if candidate.workflow || candidate.large() {
+                let start = if rewrite { &v.base } else { &v.head };
+                index.diff(start, &candidate.oid).await?;
                 same(c, self).await?;
                 return Ok(Outcome::Review(candidate));
             }
@@ -257,7 +259,13 @@ impl Work {
         if candidate.rewrite && !self.exclusive(c).await {
             return Err(Outcome::Ask(REWRITE));
         }
-        if !self.begin(c, "push", Some(oid)).await {
+        let claim = self.clone();
+        let reviewed = oid.clone();
+        if !c
+            .with(move |inner| claim.claim_push(&mut inner.core, &reviewed))
+            .await
+            .unwrap_or(false)
+        {
             return Err(Outcome::Later);
         }
         let pushed = carry::push_pinned(&path, &key, &url, &b.branch, &v.head, oid).await;
@@ -424,8 +432,13 @@ pub(super) fn finish(core: &mut Core, w: &Work, result: Outcome) -> crate::Resul
         detail = match result {
             Outcome::Review(candidate) => {
                 let cause = w.cause.as_ref().ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                let why = if candidate.workflow {
+                    "The fix changes a workflow. Only you can decide which checks this repository runs."
+                } else {
+                    "The automatic limits are 8 files, 400 changed lines and 200 deletions."
+                };
                 let reason = format!(
-                    "Commit {} changes {} files and {} lines, including {} deletions. Review it before publishing. The automatic limits are 8 files, 400 changed lines and 200 deletions.",
+                    "{why} Commit {} changes {} files and {} lines, including {} deletions.",
                     candidate.oid, candidate.files, candidate.lines, candidate.deleted
                 );
                 j.ask(&cause.key, &cause.evidence, &reason, now);

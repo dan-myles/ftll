@@ -263,6 +263,10 @@ Settings › Updates",
     // Board: a thread's own `project_board`, the caller from its link.
     // Autopilot (AP1)
     (
+        "autopilot.candidate",
+        Excluded("only a person can review an unpublished diff for a one-time approval"),
+    ),
+    (
         "autopilot.configure",
         Excluded("only a person can authorize spending and merging"),
     ),

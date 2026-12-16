@@ -68,6 +68,9 @@ pub struct Status {
 pub enum Command {
     #[serde(rename = "autopilot.status")]
     Status { thread: ThreadId },
+    /// Only the human decision card reads an unpublished candidate.
+    #[serde(rename = "autopilot.candidate")]
+    Candidate { thread: ThreadId, entry: String },
     #[serde(rename = "autopilot.on")]
     On { thread: ThreadId },
     #[serde(rename = "autopilot.off")]
@@ -91,6 +94,7 @@ impl Command {
     pub fn thread(&self) -> Option<&ThreadId> {
         match self {
             Self::Status { thread }
+            | Self::Candidate { thread, .. }
             | Self::On { thread }
             | Self::Off { thread }
             | Self::Pause { thread }
@@ -105,6 +109,22 @@ impl Command {
 pub enum Reply {
     #[serde(rename = "autopilot.status")]
     Status(Box<Status>),
+    #[serde(rename = "autopilot.candidate")]
+    Candidate {
+        entry: String,
+        oid: String,
+        diff: String,
+    },
+}
+
+pub const ALLOW: &str = "Allow this change";
+
+/// The queue key selects the proposal. The answer must also name the commit
+/// the app displayed. A label alone cannot authorize publication.
+pub fn allow(oid: &str) -> crate::queue::Answer {
+    crate::queue::Answer::Answers {
+        answers: [("candidate".into(), vec![ALLOW.into(), oid.into()])].into(),
+    }
 }
 
 /// A commander-issued generation. The counter always increases, including after Off,

@@ -112,7 +112,17 @@ The Construct applies the patch in a private Git index, compares every changed p
 original PR scope and runs `git diff --check`. Binary changes, file removal, sensitive paths,
 test changes and weakened checks need manual review. A clean rebase may replay up to 32 linear
 commits. Above eight files, 400 changed lines or 200 deletions, the Construct asks whether to publish
-that exact commit. Approval buys no extra turns. A changed observation or binding invalidates it.
+that exact commit. A change to a GitHub Actions workflow already in the PR always needs that
+review, even for a one-line fix. Requests to skip a check, grant access or provide a secret
+stay blocked. They have no candidate to approve.
+
+The card recommends **Keep on hold**. **Check again** reads GitHub without authorizing the
+fix. **Allow this change** sends the open decision key and the commit ID from the complete
+diff the person reviewed. The Construct reads that diff on demand from its private mirror.
+It never copies the patch into the fleet queue or audit log. A stale answer or a different
+commit cannot authorize publication. The grant covers one push with the original tip lease.
+A changed observation, pause or relink invalidates the grant. Later workflow edits ask again.
+Approval buys no extra turns.
 The transport limits an individual patch to 2 MiB. An incomplete patch cannot be published.
 
 The Construct sends the reviewed commit back through the managed repository bundle. The satellite
