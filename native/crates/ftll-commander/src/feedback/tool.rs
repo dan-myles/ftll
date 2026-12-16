@@ -139,15 +139,16 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
             if priority.is_some_and(|p| p > wire::LOWEST) {
                 return refused("`priority` is 0 (urgent) to 3 (low).");
             }
-            let tags = match wire::tags(&tags) {
-                Ok(tags) => tags,
-                Err(why) => return refused(why),
-            };
             let known = match known(ctx).await {
                 Ok(known) => known,
                 Err(done) => return done,
             };
             let clean = |text: &str| scrub::scrub(&known, text.trim());
+            // Normalizing first could change a case-sensitive secret before the scrubber sees it.
+            let tags = match wire::tags(&tags.iter().map(|tag| clean(tag)).collect::<Vec<_>>()) {
+                Ok(tags) => tags,
+                Err(why) => return refused(why),
+            };
             let workaround = workaround
                 .filter(|text| !text.trim().is_empty())
                 .map(|text| clean(&text));
@@ -168,7 +169,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                 }),
                 workaround: workaround.clone(),
                 priority,
-                tags: tags.into_iter().map(|tag| clean(&tag)).collect(),
+                tags,
             };
             drop(known);
             let (thread, machine, checkout) = (

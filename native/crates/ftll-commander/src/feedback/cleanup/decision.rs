@@ -92,12 +92,18 @@ fn activations(conn: &Connection) -> crate::Result<Vec<Entry>> {
     Ok(out)
 }
 
-pub(super) fn ask(core: &mut Core, seq: u64, reason: &str, now: Millis) -> crate::Result<()> {
+pub(super) fn ask(
+    core: &mut Core,
+    seq: u64,
+    reason: &str,
+    budget: Option<&str>,
+    now: Millis,
+) -> crate::Result<()> {
     core.write(Vec::new(), |tx| {
         tx.execute(
             "UPDATE issues SET route = 'waiting', generation = generation + 1,
-            decision = ?2, updated = ?3 WHERE seq = ?1",
-            params![seq, reason, now],
+            decision = ?2, updated = ?3, budget_reason = ?4 WHERE seq = ?1",
+            params![seq, reason, now, budget],
         )?;
         audit(tx, seq, "Waiting for a decision", reason, now)
     })?;
@@ -107,7 +113,7 @@ pub(super) fn ask(core: &mut Core, seq: u64, reason: &str, now: Millis) -> crate
 
 pub(crate) fn entries(conn: &Connection) -> crate::Result<Vec<Entry>> {
     let mut statement = conn.prepare(
-        "SELECT seq, generation, title, updated, owner, decision, worker
+        "SELECT seq, generation, title, updated, owner, decision, worker, budget_reason
         FROM issues i LEFT JOIN cleanup_settings s ON s.repo = i.repo
         WHERE route = 'waiting' AND coalesce(enabled,1) AND status != 'closed'
         ORDER BY priority, updated, seq LIMIT 50",
@@ -128,12 +134,17 @@ pub(crate) fn entries(conn: &Connection) -> crate::Result<Vec<Entry>> {
         let reason: String = row.get(5)?;
         let worker = row.get::<_, Option<String>>(6)?.map(ThreadId);
         let reports = super::super::count(conn, "issue_reports", seq)?;
+        let count = if reports == 1 {
+            "1 report".to_owned()
+        } else {
+            format!("{reports} reports")
+        };
         let sources = super::super::reports(conn, seq, 4, true)?;
         entry.thread = worker
             .clone()
             .or_else(|| sources.first().map(|r| r.thread.clone()));
         let (choice, why, effect) = match reason.as_str() {
-            "budget" => (DEFER, format!("The next worker needs a {} token reservation. The Chief checks its own limits and allows {STARTS} cleanup starts per repository per UTC day.", crate::chief::guard::RESERVE),
+            "budget" => (DEFER, format!("{} You decide whether to retry tomorrow.", row.get::<_, String>(7)?),
                 "Check both limits again after midnight UTC. The caps stay in place."),
             "blocked" => (CLOSE, "The swarm could not confirm a reviewed fix. You decide whether to keep tracking the issue.".into(),
                 "Archive the issue without claiming it was fixed. No PR will merge."),
@@ -141,15 +152,14 @@ pub(crate) fn entries(conn: &Connection) -> crate::Result<Vec<Entry>> {
                 "Ask one worker for a localized PR. It must stop before changing the architecture."),
             "cost" => (SCOPE, "This proposal may add a recurring charge. Only you can authorize spending.".into(),
                 "Ask one worker for a no-cost alternative. No purchase or subscription is approved."),
-            _ => (SCOPE, "The reporter flagged a choice outside the worker’s authority.".into(),
+            _ => (SCOPE, "The reporter flagged a choice outside the worker's authority.".into(),
                 "Ask one worker for a small, reversible PR within the current budget."),
         };
         let manual = "Leave the issue open for you. The Chief will start no more work on it.";
         entry.options = vec![MANUAL.into(), choice.into()];
         entry.recommended = Some(u32::from(choice != CLOSE));
-        entry.detail = format!(
-            "Issue #{seq} · {reports} reports\n{title}\n{why}\n{MANUAL}. {manual}\n{choice}. {effect}"
-        );
+        entry.detail =
+            format!("Issue #{seq} · {count}\n{title}\n{why}\n{MANUAL}. {manual}\n{choice}. {effect}");
         entries.push(entry);
     }
     Ok(entries)
