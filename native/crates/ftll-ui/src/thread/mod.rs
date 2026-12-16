@@ -129,7 +129,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 // leave a fading copy behind the one that now takes input.
                 (
                     theme::motion::page(th, transcript.hold_landing_width()),
-                    footer.map(theme::motion::cut),
+                    footer.map(|editor| theme::motion::page(th, editor.hold_landing_width())),
                 )
             } else {
                 (transcript, footer)

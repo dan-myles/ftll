@@ -732,6 +732,18 @@ fn the_beats_spring_without_snapping() {
             }
             assert!(run.rt.find("find-bar").is_none());
         }
+        if name == "motion-goal" {
+            let tracks = &run.rec.tracks;
+            for key in ["/goal-light.true", "/goal-light.false"] {
+                assert!(tracks.iter().any(|t| t.path.ends_with(key)), "missing {key}");
+            }
+            let goal = tracks.iter().find(|t| t.path.ends_with("/thread-goal")).unwrap();
+            assert!(
+                goal.frames.windows(2).any(|w| w[1].0 > w[0].0 + 1),
+                "Clear did not remove the goal"
+            );
+            assert!(run.rt.find("edit-goal").is_some());
+        }
         if name == "motion-pickers" {
             let field = run
                 .rec
@@ -828,6 +840,7 @@ fn the_beats_spring_without_snapping() {
                 "motion-image-retry" => &["thumb-caption-", "thumb-u1-1", "thumb-retry-"],
                 "motion-side" => &["reading-transport/", "side-parent/", "side-history-items/"],
                 "motion-reading" => &["find-slot/", "reasoning-body/", "line-c/", "toggle-turn-"],
+                "motion-goal" => &["thread-goal/"],
                 "motion-pickers" => &["picker-list/", "model-search-empty", "mode-approval", "mode-auto"],
                 "motion-details" => &["details-runs-on/", "details-related/", "details-actions/"],
                 "motion-thread" => &["item-", "line-", "/b0", "thread-title-words."],

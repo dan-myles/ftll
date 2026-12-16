@@ -472,6 +472,7 @@ pub const SCENES: &[Scene] = &[
     ("motion-thread", motion::thread),
     ("motion-reading", crate::thread::scenes::reading),
     ("motion-details", crate::details::scenes::inspect),
+    ("motion-goal", crate::composer::scenes::goal_changes),
     ("motion-pickers", crate::composer::scenes::pickers),
     ("motion-approval", motion::approval),
     (

@@ -526,6 +526,7 @@ fn model_rows(th: &Theme, models: Vec<ModelInfo>, selected: usize, current: Opti
                 let chosen = s.composer.compare.as_ref().map(|v| v.contains(&id));
                 let label = format!("{} · {}", model.provider_name, model.name);
                 let option = row()
+                    .press_fill(th.select)
                     .w_full()
                     .gap(10.)
                     .center_y()
@@ -775,7 +776,12 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .border_sides(glass::TOP, th.line)
                     .pt(space::X3)
                     .px(10.)
-                    .child(text::line(th, caption, text::TURN_META).color(th.ink3))
+                    .child(motion::words(
+                        th,
+                        text::line(th, caption, text::TURN_META)
+                            .key(format!("picker-providers-{count}"))
+                            .color(th.ink3),
+                    ))
                     .child(row().grow(1.))
                     .child(
                         text::line(th, localized!(th, "↵ Choose", "↵ Elegir"), text::TURN_META)

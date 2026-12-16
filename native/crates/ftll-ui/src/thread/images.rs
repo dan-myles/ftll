@@ -495,7 +495,9 @@ pub fn sent_strip(s: &State, th: &Theme, item: &TurnItemId, attachments: &[Attac
     }
     for (at, attachment) in attachments.iter().enumerate() {
         if attachment.kind != AttachmentKind::Image || attachment.size.is_none() {
-            strip = strip.child(file_chip(th, attachment));
+            // Keep files on the same baseline when a full-width notice
+            // gives way to a thumbnail on their line.
+            strip = strip.child(file_chip(th, attachment).self_start());
             continue;
         }
         let position = u32::try_from(at).ok()?;
@@ -551,30 +553,27 @@ pub fn sent_strip(s: &State, th: &Theme, item: &TurnItemId, attachments: &[Attac
                 } else {
                     attachment.name.clone()
                 };
+                // Keep the caption and symbol aligned as Retry replaces
+                // the size. Only a wrapped explanation needs more height.
+                let mark = if failed {
+                    parts::lamp(th, parts::Lamp::Signal, 7.)
+                } else {
+                    icon::icon(&icon::CLOCK, th.ink3)
+                };
                 let mut line = motion::screen(row().key(format!("thumb-placeholder-{item}-{position}")))
-                    .motion(motion::GLIDE)
                     .w_full()
                     .center_y()
-                    .label(format!("{name}, {status}"));
-                line = if failed {
-                    line.gap(14.)
-                        .py(14.)
-                        .border_sides([1., 0., 1., 0.], th.line)
-                        .child(motion::swap(
-                            "thumb-icon",
-                            failed,
-                            parts::lamp(th, parts::Lamp::Signal, 7.),
-                        ))
-                } else {
-                    line.gap(13.)
-                        .min_h(70.)
-                        .border_sides(glass::TOP, th.line)
-                        .child(motion::swap(
-                            "thumb-icon",
-                            failed,
-                            icon::icon(&icon::CLOCK, th.ink3),
-                        ))
-                };
+                    .label(format!("{name}, {status}"))
+                    .min_h(70.)
+                    .py(10.)
+                    .gap(13.)
+                    .border_sides(if failed { [1., 0., 1., 0.] } else { glass::TOP }, th.line)
+                    .child(
+                        row()
+                            .size(icon::SIZE, icon::SIZE)
+                            .center()
+                            .child(motion::replace(mark.key(format!("thumb-icon-{failed}")))),
+                    );
                 line = line.child(motion::words(
                     th,
                     col()
@@ -601,7 +600,7 @@ pub fn sent_strip(s: &State, th: &Theme, item: &TurnItemId, attachments: &[Attac
                 ));
                 if failed {
                     let owner = item.clone();
-                    line.child(motion::screen(
+                    line.child(motion::replace(
                         parts::Button::new(th.tr("Retry"))
                             .tone(parts::Tone::Secondary)
                             .build(th)
@@ -610,7 +609,7 @@ pub fn sent_strip(s: &State, th: &Theme, item: &TurnItemId, attachments: &[Attac
                     ))
                 } else {
                     line.children(attachment.size.map(|n| {
-                        motion::screen(
+                        motion::replace(
                             text::line(th, crate::files::viewer::bytes(n), text::TURN_META)
                                 .key(format!("thumb-bytes-{item}-{position}"))
                                 .color(th.ink3),
