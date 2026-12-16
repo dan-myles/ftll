@@ -700,7 +700,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                 ),
         )
         .children(start.advanced.then(|| {
-            motion::above_controls(th, col().key("batch-advanced"))
+            motion::unfold_late(col().key("batch-advanced"))
                 .w_full()
                 .gap(space::X3)
                 .child(
@@ -796,11 +796,14 @@ fn body(s: &State, th: &Theme) -> Option<El> {
     Some(
         col().w(602.).gap(space::X4).child(form).child(
             parts::sheet_actions(th)
-                .child(
-                    theme::button(th, "batch-advanced-toggle", &more, Tone::Quiet)
-                        .expanded(start.advanced)
-                        .on_press(State::toggle_batch_advanced),
-                )
+                .child(motion::words(
+                    th,
+                    row().key(format!("batch-toggle-{}", start.advanced)).child(
+                        theme::button(th, "batch-advanced-toggle", &more, Tone::Quiet)
+                            .expanded(start.advanced)
+                            .on_press(State::toggle_batch_advanced),
+                    ),
+                ))
                 .children(start.error.as_ref().map(|error| {
                     motion::screen(
                         text::para(th, error.clone(), text::UI)

@@ -153,7 +153,7 @@ fn heading(s: &State, th: &Theme, hub: &Hub) -> El {
                 )),
         )
         .child(
-            motion::screen(theme::button(th, key, label, Tone::Secondary))
+            motion::words(th, theme::button(th, key, label, Tone::Secondary))
                 .on_press(move |s: &mut State| s.pause_swarm(target.clone(), !paused, revision)),
         )
         .child(
@@ -171,7 +171,12 @@ fn notice(th: &Theme, entry: &Entry, answering: bool) -> El {
         .as_ref()
         .map_or(entry.detail.as_str(), |card| card.context.as_str())
         .replace('`', "");
-    let mut buttons = row().center_y().gap(10.).flex_wrap();
+    let mut buttons = row()
+        .key("workspace-actions")
+        .center_y()
+        .gap(10.)
+        .flex_wrap()
+        .frame_motion(rune::Anim::INSTANT);
     if !answering && !entry.options.is_empty() && entry.kind == Kind::Notice {
         buttons = buttons.child(
             motion::screen(theme::button(
@@ -185,6 +190,7 @@ fn notice(th: &Theme, entry: &Entry, answering: bool) -> El {
     }
     buttons = buttons.child(
         theme::button(th, "workspace-inbox", th.tr("Open Inbox"), Tone::Secondary)
+            .frame_motion(rune::Anim::INSTANT)
             .on_press(move |s: &mut State| s.open_entry(inbox.clone())),
     );
     row()

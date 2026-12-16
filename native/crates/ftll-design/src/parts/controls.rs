@@ -267,7 +267,12 @@ pub fn selected_rule(key: &'static str, ink: Color) -> El {
         .h(2.)
         .fill(ink)
         .matched(key)
-        .matched_motion(motion::SNAP)
+        // Across a whole tab strip the first spring step can carry the
+        // rule past its own edge. Ease into the trip from the old tab.
+        .matched_motion(rune::Curve::tween(
+            motion::SNAP.duration,
+            rune::Easing::EASE_IN_OUT,
+        ))
 }
 
 /// View tabs: underlined. The selected one in `ink` with a 2 pt `ink` rule that springs between

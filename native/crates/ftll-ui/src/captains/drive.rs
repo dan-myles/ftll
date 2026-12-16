@@ -491,6 +491,13 @@ fn history(s: &State, th: &Theme) -> El {
     let d = &s.hub.captains.drive;
     let p = palette(th);
     let mut list = col().key("drive-history").w_full().gap(8.);
+    let reading = || {
+        motion::cut(
+            text::line(th, th.tr("Reading…"), brand::BODY)
+                .key("drive-reading")
+                .color(p.muted_foreground),
+        )
+    };
     if let Some((rev, src)) = &d.preview {
         list = list.child(
             motion::page(th, row().key(format!("drive-revision-head-{rev}")))
@@ -521,11 +528,11 @@ fn history(s: &State, th: &Theme) -> El {
                         .child(crate::thread::markdown::view(&theme, &src, false, None))
                 })
             }
-            None => text::line(th, th.tr("Reading…"), brand::BODY).color(p.muted_foreground),
+            None => reading(),
         });
     }
     let Some(revisions) = &d.revisions else {
-        return list.child(text::line(th, th.tr("Reading…"), brand::BODY).color(p.muted_foreground));
+        return list.child(reading());
     };
     if revisions.is_empty() {
         return list.child(
@@ -546,9 +553,12 @@ fn history(s: &State, th: &Theme) -> El {
             "Revision {rev} · {author} · {age}",
             "Revisión {rev} · {author} · {age}"
         );
-        motion::screen(parts::nav_row(th, &words, false, None).key(format!("drive-revision-{rev}")))
-            .press_fill(th.select)
-            .on_press(move |s: &mut State| s.drive_preview(rev))
+        motion::page(
+            th,
+            parts::nav_row(th, &words, false, None).key(format!("drive-revision-{rev}")),
+        )
+        .press_fill(th.select)
+        .on_press(move |s: &mut State| s.drive_preview(rev))
     }))
 }
 

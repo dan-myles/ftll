@@ -255,11 +255,18 @@ fn conflict(s: &State, th: &Theme, editing: &Editing) -> El {
         } else {
             localized!(th, "Show full text", "Mostrar todo")
         };
-        theme::button(th, "memory-compare-full", &label, Tone::Secondary).on_press(|s: &mut State| {
-            if let Some(edit) = &mut s.hub.memory.editing {
-                edit.full = !edit.full;
-            }
-        })
+        motion::words(
+            th,
+            row().key(format!("memory-compare-{}", editing.full)).child(
+                theme::button(th, "memory-compare-full", &label, Tone::Secondary).on_press(
+                    |s: &mut State| {
+                        if let Some(edit) = &mut s.hub.memory.editing {
+                            edit.full = !edit.full;
+                        }
+                    },
+                ),
+            ),
+        )
     });
     body = body.child(
         row()

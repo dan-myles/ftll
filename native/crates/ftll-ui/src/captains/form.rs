@@ -98,6 +98,8 @@ pub(super) fn select(
         } else {
             crate::widgets::below_picker(th, menu).anchored_fit(key, Side::Bottom, align, space::X1)
         }
+        // The menu rises over the form with a solid backing on frame one.
+        .motion_intent(rune::MotionIntent::CUT)
         .raise()
     }))
 }

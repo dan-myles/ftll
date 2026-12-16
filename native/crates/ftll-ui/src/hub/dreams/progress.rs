@@ -38,7 +38,7 @@ fn line(th: &Theme, name: String, meta: String, action: Option<El>) -> El {
                 .child(text::para(th, name, brand::geist(15., 510., 23.)).color(th.ink))
                 .child(text::para(th, meta, brand::geist(14., 400., 21.)).color(th.ink3)),
         )
-        .children(action)
+        .children(action.map(motion::cut))
 }
 
 pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
@@ -92,9 +92,12 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
     body = body.child(line(th, heading, description, action).key("dream-heading"));
     if let Some(summary) = &run.summary {
         body = body.child(
-            motion::unfold_late(text::para(th, summary.clone(), brand::BODY).key("dream-summary"))
-                .color(th.ink2)
-                .pb(16.),
+            motion::above_controls(
+                th,
+                text::para(th, summary.clone(), brand::BODY).key("dream-summary"),
+            )
+            .color(th.ink2)
+            .pb(16.),
         );
     }
     // Each segment is one observed step. The worker discovers files as it goes.
@@ -201,11 +204,15 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
             Tone::Secondary,
         )
         .on_press(|s: &mut State| s.memory_pick(Pick::Habits));
-        body = body.child(line(
+        body = body.child(motion::above_controls(
             th,
-            habit.text.clone(),
-            th.tr("Proposed habit").to_owned(),
-            Some(review),
+            line(
+                th,
+                habit.text.clone(),
+                th.tr("Proposed habit").to_owned(),
+                Some(review),
+            )
+            .key(format!("dream-proposal-{}", habit.id)),
         ));
     }
     for task in &run.tasks {
@@ -221,11 +228,15 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
             s.board_tab(Tab::Tasks);
             s.board_open(Some(seq));
         });
-        body = body.child(line(
+        body = body.child(motion::above_controls(
             th,
-            task.title.clone(),
-            localized!(th, "Task #{seq}", "Tarea #{seq}"),
-            Some(review),
+            line(
+                th,
+                task.title.clone(),
+                localized!(th, "Task #{seq}", "Tarea #{seq}"),
+                Some(review),
+            )
+            .key(format!("dream-task-{seq}")),
         ));
     }
     body

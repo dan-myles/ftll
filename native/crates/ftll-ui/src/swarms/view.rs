@@ -270,11 +270,7 @@ fn list(s: &State, th: &Theme, wide: bool) -> El {
                     .center_y()
                     .gap(space::X2);
                 let color = if on { p.foreground } else { p.muted_foreground };
-                let tab = if on {
-                    tab.child(parts::selected_rule("swarms-filter-rule", color))
-                } else {
-                    motion::hover(tab, p.accent)
-                };
+                let tab = if on { tab } else { motion::hover(tab, p.accent) };
                 tab.press_fill(th.select)
                     .child(
                         text::line(th, label, if on { brand::geist(14., 550., 21.) } else { LABEL })
@@ -287,6 +283,7 @@ fn list(s: &State, th: &Theme, wide: bool) -> El {
                         LABEL.features("'tnum' 1"),
                         color,
                     ))
+                    .children(on.then(|| parts::selected_rule("swarms-filter-rule", color)))
                     .on_press(move |s: &mut State| s.swarms.filter = filter)
             }),
         );
@@ -322,7 +319,15 @@ fn list(s: &State, th: &Theme, wide: bool) -> El {
         .w_full()
         .gap(26.)
         .child(tabs)
-        .child(table.children(visible(s.swarms.filter).map(|a| motion::unfold_late(entry(s, th, a, wide)))))
+        // A filter replaces the result set. Within that set, a new
+        // swarm unfolds among its existing neighbours.
+        .child(
+            table.child(
+                motion::page(th, col().key(format!("swarm-results-{:?}", s.swarms.filter)))
+                    .w_full()
+                    .children(visible(s.swarms.filter).map(|a| motion::unfold_late(entry(s, th, a, wide)))),
+            ),
+        )
 }
 
 fn entry(s: &State, th: &Theme, a: &Activity<'_>, wide: bool) -> El {

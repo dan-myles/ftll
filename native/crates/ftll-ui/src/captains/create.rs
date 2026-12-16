@@ -618,14 +618,14 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                 });
             form = form
                 .child(
-                    motion::screen(col().key("placement-host"))
+                    motion::above_controls(th, col().key("placement-host"))
                         .w_full()
                         .gap(space::X2)
                         .child(label(th, th.tr("Its chat runs on")))
                         .child(hosts),
                 )
                 .child(
-                    motion::screen(col().key("placement-model"))
+                    motion::above_controls(th, col().key("placement-model"))
                         .w_full()
                         .gap(space::X2)
                         .child(label(th, th.tr("Model")))
@@ -659,7 +659,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
             ));
         }
         form = form.child(
-            motion::screen(col().key("placement-workers"))
+            motion::above_controls(th, col().key("placement-workers"))
                 .w_full()
                 .gap(space::X2)
                 .child(label(th, th.tr("Its agents run on")))

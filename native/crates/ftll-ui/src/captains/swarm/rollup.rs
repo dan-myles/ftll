@@ -32,12 +32,11 @@ pub(in crate::captains) fn overview(s: &State, th: &Theme, captain: &Captain, ba
                     .grow(1.)
                     .color(p.foreground),
             )
-            .child(motion::count(
+            .child(motion::words(
                 th,
-                format!("{key}-count"),
-                detail,
-                text::TIME,
-                p.muted_foreground,
+                text::line(th, &detail, text::TIME)
+                    .key(format!("{key}-count-{detail}"))
+                    .color(p.muted_foreground),
             ))
     };
     let batches = || s.batches_of(&batch.project, &batch.owner);
@@ -101,12 +100,11 @@ pub(in crate::captains) fn overview(s: &State, th: &Theme, captain: &Captain, ba
                         )
                         .children(os.map(|os| text::line(th, os, text::TIME).color(p.muted_foreground))),
                 )
-                .child(motion::count(
+                .child(motion::words(
                     th,
-                    format!("batch-threads-{machine}"),
-                    threads(th, n),
-                    text::TIME,
-                    p.muted_foreground,
+                    text::line(th, threads(th, n), text::TIME)
+                        .key(format!("batch-threads-{machine}-{n}"))
+                        .color(p.muted_foreground),
                 ))
         }))
         .child(heading(

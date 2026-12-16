@@ -595,7 +595,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
             // Drag the inner edge to resize the panel.
             .children(resizable.then(|| split_grip(th, width, window.0, right)))
     });
-    let body = motion::screen(rune::col().key("hub-chat"))
+    let body = motion::page(th, rune::col().key("hub-chat"))
         .grow(1.0)
         .shrink()
         .w(0.0)
@@ -606,8 +606,9 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .is_some_and(|h| h.enabled)
                 .then(|| memory::tabs(s, th, chat_width(s, project, window.0))),
         )
-        // Motion (A1): a tab's page replacing another is a screen too.
-        .child(motion::screen(
+        // Give a newly opened conversation its full contrast straight away.
+        .child(motion::page(
+            th,
             if let Some(batch) = s.batch_shown(project, &ftll_protocol::swarm::Owner::Project) {
                 // Batches (H10)
                 crate::captains::swarm::view(s, th, batch)
