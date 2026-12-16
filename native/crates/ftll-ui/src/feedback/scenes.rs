@@ -263,6 +263,17 @@ pub fn issues_empty(s: &mut State) {
     });
 }
 
+pub fn issue_assigned(s: &mut State) {
+    issue_page(s);
+    if let Some(issue) = &mut s.feedback.issue {
+        issue.summary.task = Some(ftll_protocol::feedback::TaskLink {
+            project: ProjectId("p-ftll".into()),
+            seq: 10_412,
+            done: false,
+        });
+    }
+}
+
 /// An issue made into a Board task that is done: the page offers to close it.
 pub fn issue_task_done(s: &mut State) {
     issue_page(s);

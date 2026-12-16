@@ -17,6 +17,8 @@ pub mod rail;
 
 use rune::{Color, El, Icon};
 
+/// The check above the empty Issues page.
+pub const EMPTY: f32 = 34.;
 /// A destination in the rail.
 pub const RAIL: f32 = 20.0;
 /// An icon on a row or a button: 16 pt.
@@ -28,7 +30,7 @@ pub const KEY: f32 = 13.0;
 /// Search fields and command rows share a 17 pt icon column.
 pub const QUERY: f32 = 17.0;
 /// Every size an icon may be drawn at. Pixel marks (`size::MARK`) are the other icon role.
-pub const SIZES: [f32; 5] = [SIZE, SMALL, KEY, QUERY, RAIL];
+pub const SIZES: [f32; 6] = [SIZE, SMALL, KEY, QUERY, RAIL, EMPTY];
 /// The stroke, in grid units (24 to the icon): 1.75, which is 1.17 pt at 16 pt and 1.02 pt at
 /// 14 pt. Lucide's own 2 read a little heavy beside Geist at 13 pt.
 pub const STROKE: &str = "1.75";
