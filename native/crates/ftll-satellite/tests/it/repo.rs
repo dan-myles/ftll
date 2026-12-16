@@ -157,19 +157,6 @@ async fn clones(client: &mut Client) -> Vec<CloneJob> {
     }
 }
 
-/// A `git://` server that takes connections and never answers: a clone of it waits forever.
-async fn silent_server() -> (String, tokio::task::JoinHandle<()>) {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let held = tokio::spawn(async move {
-        let mut open = Vec::new();
-        while let Ok((socket, _)) = listener.accept().await {
-            open.push(socket);
-        }
-    });
-    (format!("git://{addr}/slow.git"), held)
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_clone_shows_progress_becomes_a_project_and_a_cancel_or_a_restart_leaves_nothing() {
     let root = tempfile::tempdir().unwrap();
@@ -197,19 +184,72 @@ async fn a_clone_shows_progress_becomes_a_project_and_a_cancel_or_a_restart_leav
     .await;
     assert_eq!(refused.unwrap_err().code, ErrorCode::BadRequest);
 
-    let url = format!("file://{}", upstream.display());
-    let Ok(repo::Reply::Clone { job }) = repo_command(
+    use ftll_protocol::repos::{CloneSource, Command as Step, Reply as Answer};
+    use ftll_protocol::{build::BlobRef, lane::BlobId};
+    use sha2::{Digest, Sha256};
+
+    let blobs = data.path().join("blobs");
+    std::fs::create_dir_all(&blobs).unwrap();
+    let repos = ftll_satellite::repos::Repos::new(data.path().join("repos"), blobs.clone());
+    let prepare = |request: &str, name: &str| Step::PrepareClone {
+        request: request.into(),
+        url: format!("https://github.com/example/{name}.git"),
+        parent: Some(into.to_string_lossy().into()),
+        project: None,
+    };
+    // Even a valid URL cannot start a network clone on a satellite.
+    let direct = repo_command(
         &mut client,
         repo::Command::CloneStart {
-            url: url.clone(),
+            url: "https://github.com/example/upstream.git".into(),
             parent: Some(into.to_string_lossy().into()),
             machine: None,
         },
     )
-    .await
+    .await;
+    assert_eq!(direct.unwrap_err().code, ErrorCode::BadRequest);
+    assert!(!into.exists());
+
+    let Answer::Clone { job } = repos
+        .command(&daemon.orchestrator, prepare("one", "upstream"))
+        .await
+        .unwrap()
     else {
-        panic!("the clone starts");
+        panic!("expected a reservation");
     };
+    let Answer::Clone { job: same } = repos
+        .command(&daemon.orchestrator, prepare("one", "upstream"))
+        .await
+        .unwrap()
+    else {
+        panic!("expected the same reservation");
+    };
+    assert_eq!(same, job);
+    let bundle = data.path().join("initial.bundle");
+    sh(
+        &upstream,
+        &["bundle", "create", bundle.to_str().unwrap(), "--branches"],
+    );
+    let bytes = std::fs::read(&bundle).unwrap();
+    let blob = BlobId::parse(&format!("{:x}", Sha256::digest(&bytes))).unwrap();
+    std::fs::rename(&bundle, blobs.join(blob.as_str())).unwrap();
+    let source = CloneSource {
+        bundle: BlobRef {
+            blob,
+            size: bytes.len() as u64,
+        },
+        default_branch: Some("main".into()),
+    };
+    repos
+        .command(
+            &daemon.orchestrator,
+            Step::FinishClone {
+                job: job.id.clone(),
+                source: Ok(source.clone()),
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(job.state, CloneState::Running);
     assert!(job.path.ends_with("/upstream"), "{}", job.path);
     let done = until("the clone to end", async || {
@@ -229,31 +269,20 @@ async fn a_clone_shows_progress_becomes_a_project_and_a_cancel_or_a_restart_leav
     assert!(Path::new(&added.path).join("files/39.txt").exists());
 
     // The same folder again: refused, and the clone that's there is left alone.
-    let again = repo_command(
-        &mut client,
-        repo::Command::CloneStart {
-            url,
-            parent: Some(into.to_string_lossy().into()),
-            machine: None,
-        },
-    )
-    .await;
+    assert_eq!(added.remote.as_deref(), Some(job.url.as_str()));
+    let again = repos
+        .command(&daemon.orchestrator, prepare("other", "upstream"))
+        .await;
     assert_eq!(again.unwrap_err().code, ErrorCode::Conflict);
     assert!(Path::new(&added.path).join("README.md").exists());
 
     // A clone that never gets an answer: cancelled, its folder goes.
-    let (silent, server) = silent_server().await;
-    let Ok(repo::Reply::Clone { job: slow }) = repo_command(
-        &mut client,
-        repo::Command::CloneStart {
-            url: silent.clone(),
-            parent: Some(into.to_string_lossy().into()),
-            machine: None,
-        },
-    )
-    .await
+    let Answer::Clone { job: slow } = repos
+        .command(&daemon.orchestrator, prepare("two", "slow"))
+        .await
+        .unwrap()
     else {
-        panic!("the slow clone starts");
+        panic!("expected a reservation");
     };
     assert!(Path::new(&slow.path).exists(), "its folder is reserved at once");
     let Ok(repo::Reply::Clone { job: cancelled }) = repo_command(
@@ -274,37 +303,61 @@ async fn a_clone_shows_progress_becomes_a_project_and_a_cancel_or_a_restart_leav
     );
 
     // One cut short by the satellite stopping: the next start ends it and removes its folder.
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let silent2 = format!("git://{}/slower.git", listener.local_addr().unwrap());
-    let Ok(repo::Reply::Clone { job: cut }) = repo_command(
-        &mut client,
-        repo::Command::CloneStart {
-            url: silent2,
-            parent: Some(into.to_string_lossy().into()),
-            machine: None,
-        },
+    // Block the checkout worker on a FIFO so shutdown really has to reap a process.
+    use std::os::unix::fs::PermissionsExt;
+    let fifo = data.path().join("wait");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let worker = data.path().join("git-test");
+    std::fs::write(
+        &worker,
+        format!(
+            "#!/bin/sh\necho 'Receiving objects:  45% (9/20)' >&2\nexec cat '{}'\n",
+            fifo.display()
+        ),
     )
-    .await
-    else {
-        panic!("the third clone starts");
-    };
-    // Confirm git started and keep the socket open until the worker stops.
-    let (mut socket, _) = tokio::time::timeout(WAIT, listener.accept())
+    .unwrap();
+    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+    daemon
+        .orchestrator
+        .clones
+        .configure(ftll_satellite::clone::Config {
+            git: Some(worker),
+            parent: None,
+        });
+    let Answer::Clone { job: cut } = repos
+        .command(&daemon.orchestrator, prepare("three", "slower"))
         .await
         .unwrap()
-        .unwrap();
+    else {
+        panic!("expected a reservation");
+    };
+    let finish = Step::FinishClone {
+        job: cut.id.clone(),
+        source: Ok(source),
+    };
+    let owner = daemon.orchestrator.clone();
+    let stopping = tokio::spawn(async move { repos.command(&owner, finish).await });
+    until("real worker progress", async || {
+        clones(&mut client)
+            .await
+            .into_iter()
+            .find(|j| j.id == cut.id && j.percent == Some(45))
+    })
+    .await;
     tokio::time::timeout(WAIT, daemon.stop_and_wait())
         .await
         .expect("clone workers stopped");
-    let mut request = Vec::new();
-    tokio::time::timeout(
-        WAIT,
-        tokio::io::AsyncReadExt::read_to_end(&mut socket, &mut request),
-    )
-    .await
-    .expect("git disconnected before recovery")
-    .unwrap();
-
+    tokio::time::timeout(WAIT, stopping)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
     // A crash after the job was saved but before git started leaves no pid.
     let reserved = into.join("reserved");
     std::fs::create_dir(&reserved).unwrap();
@@ -339,7 +392,34 @@ async fn a_clone_shows_progress_becomes_a_project_and_a_cancel_or_a_restart_leav
             "a clone a restart cut short leaves no folder"
         );
     }
-    server.abort();
+    assert!(Path::new(&added.path).join("files/39.txt").exists());
+    assert!(
+        after
+            .iter()
+            .any(|j| j.id == job.id && j.state == CloneState::Done)
+    );
+    // Two projects can predate the one-checkout rule. Never guess which one to send.
+    let other = root.path().join("other");
+    sh(
+        root.path(),
+        &["clone", "-q", upstream.to_str().unwrap(), other.to_str().unwrap()],
+    );
+    sh(&other, &["remote", "set-url", "origin", &job.url]);
+    client
+        .command(Command::ProjectAdd {
+            path: other.to_string_lossy().into_owned(),
+        })
+        .await
+        .unwrap();
+    let repos = ftll_satellite::repos::Repos::new(data.path().join("repos"), blobs);
+    let send = Step::Send {
+        repo: added.repo.clone().unwrap(),
+        branch: "main".into(),
+        not: Vec::new(),
+    };
+    let error = repos.command(&restarted.orchestrator, send).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict);
+    assert!(error.message.contains("More than one folder"));
     restarted.stop();
 }
 

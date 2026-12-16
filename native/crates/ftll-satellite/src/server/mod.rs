@@ -278,7 +278,7 @@ impl<B: Backend> Server<B> {
                                     .autopilot(id, *work)
                                     .await
                                     .map(|result| ftll_protocol::repos::Reply::Autopilot { result }),
-                                other => repos.command(other).await,
+                                other => repos.command(&orchestrator, other).await,
                             };
                             let _ = match result {
                                 Ok(reply) => incoming.reply(&ftll_protocol::Reply::Repos(reply)),

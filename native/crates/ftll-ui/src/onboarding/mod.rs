@@ -1037,6 +1037,7 @@ impl State {
         self.onboarding.error = None;
         self.onboarding.adding =
             self.ob_ask(Command::Placement(ftll_protocol::placement::Command::RepoAdd {
+                destination: None,
                 url,
                 machine: None,
             }));

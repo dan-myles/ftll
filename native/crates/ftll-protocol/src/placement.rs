@@ -67,6 +67,13 @@ pub enum Place {
     Machine { machine: MachineId },
 }
 
+/// A background clone. A missing parent uses the selected machine's Developer folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloneDestination {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+}
+
 /// Placement commands a client sends its commander.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command")]
@@ -86,10 +93,13 @@ pub enum Command {
     /// Adds the git repository at `url` as a project, the only way a person adds one: the
     /// commander fetches it into its mirror and clones it onto `machine` (the home satellite when
     /// `None`). A repository already added gets a copy on `machine` if it lacks one. Replies
-    /// [`crate::Reply::Project`].
+    /// [`crate::Reply::Project`] or [`crate::repo::Reply::Clone`] for a background checkout.
     #[serde(rename = "placement.repo_add")]
     RepoAdd {
         url: String,
+        /// Return a job for a new checkout. An existing checkout still answers with its project.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        destination: Option<CloneDestination>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<MachineId>,
     },

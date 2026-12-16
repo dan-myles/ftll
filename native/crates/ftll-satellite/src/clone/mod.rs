@@ -1,13 +1,7 @@
-//! Cloning a repository as a new project, as a job on this machine.
-//!
-//! `clone.start` checks the URL and the folder, records the job (`clone_jobs`) and answers at
-//! once; `git clone --progress` runs in the background, in a process group of its own, with no
-//! prompts. Its progress (stage, percent, git's last line) is kept in memory and read with
-//! `clone.list`. When it succeeds the folder becomes a project, as `project.add` makes one; when it
-//! fails or is cancelled the folder it made is removed. Each job's start and end are in the
-//! database, so a satellite that restarts mid-clone ends that job as failed and removes its
-//! folder rather than leaving half a checkout. The job id comes from the request id, so a resent
-//! `clone.start` answers the same job.
+//! A clone reserves a folder while the Construct fetches its mirror. The worker only
+//! reads a local bundle. It keeps Git's progress and stops its process group on cancel.
+//! The project and the job's success share a transaction so restart recovery can
+//! remove unfinished folders without deleting a registered checkout.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,21 +10,24 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ftll_backend::Backend;
-use ftll_protocol::repo::{
-    self, CloneJob, CloneStage, CloneState, HostRepo, MAX_CLONES, MAX_DETAIL, MAX_REPOS,
-};
-use ftll_protocol::{ErrorCode, Event, RequestId, RpcError};
+use ftll_protocol::repo::{self, CloneJob, CloneStage, CloneState, MAX_CLONES, MAX_DETAIL};
+use ftll_protocol::{ErrorCode, Event, ProjectId, RequestId, RpcError};
 use rusqlite::{OptionalExtension, params};
 use tokio::io::AsyncReadExt;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 use crate::orchestrator::{Orchestrator, internal, not_found};
 use crate::store::{Batch, now};
 
 /// The folder clones go in when the request names none: `~/Developer`.
 pub const DEFAULT_PARENT: &str = "Developer";
-/// How long `gh repo list` may take.
-const REPOS_DEADLINE: Duration = Duration::from_secs(20);
+/// If the Construct disconnects before delivery, release the folder.
+const DELIVERY_DEADLINE: Duration = Duration::from_secs(30 * 60);
+
+pub(crate) struct Source {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -39,6 +36,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What a job holds while it runs.
 struct Running {
     job: CloneJob,
+    deliver: Option<oneshot::Sender<Result<Source, String>>>,
     /// Set to ask the job to stop.
     cancel: watch::Sender<bool>,
     /// Becomes `true` once the job has ended and cleaned up.
@@ -49,6 +47,7 @@ struct Running {
 #[derive(Default)]
 pub struct Clones {
     jobs: Mutex<HashMap<String, Running>>,
+    reserve: tokio::sync::Mutex<()>,
     config: Mutex<Config>,
     stopping: AtomicBool,
 }
@@ -59,8 +58,6 @@ pub struct Config {
     pub parent: Option<PathBuf>,
     /// The `git` to run (tests point it elsewhere).
     pub git: Option<PathBuf>,
-    /// The `gh` to ask for repositories.
-    pub gh: Option<PathBuf>,
 }
 
 impl Clones {
@@ -145,7 +142,7 @@ fn save(conn: &rusqlite::Connection, job: &CloneJob) -> rusqlite::Result<()> {
 
 /// Records how a job ended, unless something recorded its end first (a restart's recovery, say):
 /// the first end stands.
-fn save_end(conn: &rusqlite::Connection, job: &CloneJob) -> rusqlite::Result<()> {
+pub(crate) fn save_end(conn: &rusqlite::Connection, job: &CloneJob) -> rusqlite::Result<()> {
     let json = serde_json::to_string(job).unwrap_or_default();
     conn.execute(
         "UPDATE clone_jobs SET json = ?2, ended = 1 WHERE id = ?1 AND ended = 0",
@@ -267,15 +264,19 @@ impl<B: Backend> Orchestrator<B> {
         }
     }
 
-    /// `clone.start`.
-    pub(crate) async fn clone_start(
+    /// Reserve the checkout while the Construct fetches the upstream.
+    pub(crate) async fn prepare_clone(
         &self,
         request: &RequestId,
         url: String,
         parent: Option<String>,
+        project: Option<ProjectId>,
     ) -> Result<CloneJob, RpcError> {
+        if let Some(id) = &project {
+            crate::projects::check_id(id)?;
+        }
         let url = url.trim().to_owned();
-        if !repo::clone_url_ok(&url) {
+        if ftll_protocol::repos::RepoKey::remote(&url).is_none() {
             return Err(RpcError::new(
                 ErrorCode::BadRequest,
                 "That isn't a repository address FTLL clones: use https://, ssh:// or git@host:owner/repo",
@@ -309,9 +310,17 @@ impl<B: Backend> Orchestrator<B> {
                 }
             },
         };
+        // A retried request must not reserve a second folder while the first is being saved.
+        let _reserve = self.clones.reserve.lock().await;
         let id = job_id(request);
         // A resent request: the job it started, running or ended.
         if let Some(running) = lock(&self.clones.jobs).get(&id) {
+            if running.job.url != url {
+                return Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    "This clone request names another repository",
+                ));
+            }
             return Ok(running.job.clone());
         }
         let known = id.clone();
@@ -320,6 +329,12 @@ impl<B: Backend> Orchestrator<B> {
             .await
             .map_err(failed)?
         {
+            if job.url != url {
+                return Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    "This clone request names another repository",
+                ));
+            }
             return Ok(job);
         }
         if lock(&self.clones.jobs).len() >= MAX_CLONES {
@@ -368,7 +383,7 @@ impl<B: Backend> Orchestrator<B> {
             state: CloneState::Running,
             stage: CloneStage::Connecting,
             percent: None,
-            detail: None,
+            detail: Some("Waiting for the Construct’s mirror".into()),
             project: None,
             error: None,
             started_at: now(),
@@ -380,53 +395,58 @@ impl<B: Backend> Orchestrator<B> {
             remove_folder(&path).await;
             return Err(failed(error));
         }
+        let (deliver, source) = oneshot::channel();
         let (cancel, cancelled) = watch::channel(false);
         let (done, ended) = watch::channel(false);
-        let full = {
+        {
             let mut jobs = lock(&self.clones.jobs);
             if self.clones.stopping.load(Ordering::Acquire) {
                 return Err(failed("the satellite is stopping"));
             }
-            if let Some(running) = jobs.get(&id) {
-                return Ok(running.job.clone());
-            }
-            let full = jobs.len() >= MAX_CLONES;
-            if !full {
-                jobs.insert(
-                    id.clone(),
-                    Running {
-                        job: job.clone(),
-                        cancel,
-                        ended,
-                    },
-                );
-            }
-            full
-        };
-        // Another clone took the last place since the check above.
-        if full {
-            remove_folder(&path).await;
-            let mut ended = job;
-            ended.state = CloneState::Failed;
-            ended.error = Some(format!("This machine runs at most {MAX_CLONES} clones at once"));
-            ended.ended_at = Some(now());
-            let saved = ended.clone();
-            let _ = self.with(move |inner, _| save(inner.store.conn(), &saved)).await;
-            return Ok(ended);
+            jobs.insert(
+                id.clone(),
+                Running {
+                    job: job.clone(),
+                    deliver: Some(deliver),
+                    cancel,
+                    ended,
+                },
+            );
         }
         let Some(me) = self.me.upgrade() else {
             return Err(failed("the satellite is stopping"));
         };
         let git = config.git.unwrap_or_else(|| PathBuf::from("git"));
         tokio::spawn(async move {
-            me.run_clone(&id, git, cancelled).await;
+            me.run_clone(&id, git, source, cancelled, project).await;
             lock(&me.clones.jobs).remove(&id);
             let _ = done.send(true);
         });
         Ok(job)
     }
 
-    async fn run_clone(&self, id: &str, git: PathBuf, mut cancelled: watch::Receiver<bool>) {
+    pub(crate) async fn finish_clone(
+        &self,
+        job: String,
+        source: Result<Source, String>,
+    ) -> Result<CloneJob, RpcError> {
+        let ended = lock(&self.clones.jobs).get_mut(&job).map(|running| {
+            if let Some(deliver) = running.deliver.take() {
+                let _ = deliver.send(source);
+            }
+            running.ended.clone()
+        });
+        self.wait_clone(job, ended).await
+    }
+
+    async fn run_clone(
+        &self,
+        id: &str,
+        git: PathBuf,
+        source: oneshot::Receiver<Result<Source, String>>,
+        mut cancelled: watch::Receiver<bool>,
+        project: Option<ProjectId>,
+    ) {
         if self.clones.stopping.load(Ordering::Acquire) {
             return;
         }
@@ -434,18 +454,96 @@ impl<B: Backend> Orchestrator<B> {
             return;
         };
         let path = PathBuf::from(&job.path);
-        let mut command = tokio::process::Command::new(&git);
+        let source = tokio::select! {
+            _ = cancelled.wait_for(|stop| *stop) => Err(String::new()),
+            result = tokio::time::timeout(DELIVERY_DEADLINE, source) => {
+                result.ok().and_then(Result::ok).unwrap_or_else(|| Err("The Construct didn't deliver the repository".into()))
+            }
+        };
+        let outcome = match source {
+            Ok(source) => {
+                self.clones.update(id, |job| {
+                    job.stage = CloneStage::Receiving;
+                    job.detail = Some("Reading the mirror bundle".into());
+                });
+                self.checkout_bundle(id, &git, &path, source, &mut cancelled)
+                    .await
+            }
+            Err(why) => Err(why),
+        };
+        let outcome = match outcome {
+            Ok(()) => crate::repos::git(&path, &["remote", "set-url", "origin", &job.url])
+                .await
+                .map(drop),
+            Err(why) => Err(why),
+        };
+        // Shutdown leaves the durable job for restart recovery. Only a
+        // user cancellation records Cancelled and removes the folder here.
+        if self.clones.stopping.load(Ordering::Acquire) {
+            return;
+        }
+        let cancelled_now = *cancelled.borrow();
+        let mut job = lock(&self.clones.jobs)
+            .get(id)
+            .map(|r| r.job.clone())
+            .unwrap_or(job);
+        match outcome {
+            Ok(()) if !cancelled_now => match self.register_clone(job.clone(), project).await {
+                Ok(()) => return,
+                Err(error) => {
+                    remove_folder(&path).await;
+                    job.state = CloneState::Failed;
+                    job.error = Some(bounded(&error.message));
+                }
+            },
+            _ if cancelled_now => {
+                remove_folder(&path).await;
+                job.state = CloneState::Cancelled;
+            }
+            Err(error) => {
+                remove_folder(&path).await;
+                job.state = CloneState::Failed;
+                job.error = Some(bounded(&error));
+            }
+            Ok(()) => unreachable!("handled above"),
+        }
+        job.ended_at = Some(now());
+        let saved = job.clone();
+        if let Err(error) = self
+            .with(move |inner, _| save_end(inner.store.conn(), &saved))
+            .await
+        {
+            tracing::error!(%error, "couldn't record a clone's end");
+        }
+        tracing::info!(job = %id, state = ?job.state, "a clone ended");
+    }
+
+    async fn checkout_bundle(
+        &self,
+        id: &str,
+        git: &Path,
+        path: &Path,
+        source: Source,
+        cancelled: &mut watch::Receiver<bool>,
+    ) -> Result<(), String> {
+        let mut command = tokio::process::Command::new(git);
+        command.args(["clone", "--progress"]);
+        if let Some(branch) = source.branch.filter(|b| ftll_protocol::repos::branch_ok(b)) {
+            command.arg("--branch").arg(branch);
+        }
         command
-            .args(["clone", "--progress", "--", &job.url])
-            .arg(&path)
+            .arg("--")
+            .arg(source.path)
+            .arg(path)
             .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_LFS_SKIP_SMUDGE", "1")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true)
             .process_group(0);
-        let outcome = match command.spawn() {
+        match command.spawn() {
             Err(error) => Err(format!("Couldn't run git: {error}")),
             Ok(mut child) => {
                 let pid = child.id();
@@ -530,50 +628,55 @@ impl<B: Backend> Orchestrator<B> {
                     Err(String::new())
                 }
             }
-        };
-        // Shutdown leaves the durable job for restart recovery. Only a
-        // user cancellation records Cancelled and removes the folder here.
-        if self.clones.stopping.load(Ordering::Acquire) {
-            return;
         }
-        let cancelled_now = *cancelled.borrow();
-        let mut job = lock(&self.clones.jobs)
-            .get(id)
-            .map(|r| r.job.clone())
-            .unwrap_or(job);
-        match outcome {
-            Ok(()) if !cancelled_now => match self.add_cloned(&path).await {
-                Ok(project) => {
-                    job.state = CloneState::Done;
-                    job.project = Some(project);
-                    job.stage = CloneStage::Checkout;
-                    job.percent = Some(100);
-                }
-                Err(error) => {
-                    job.state = CloneState::Failed;
-                    job.error = Some(bounded(&error.message));
-                }
-            },
-            _ if cancelled_now => {
-                remove_folder(&path).await;
-                job.state = CloneState::Cancelled;
+    }
+
+    async fn register_clone(&self, mut job: CloneJob, project: Option<ProjectId>) -> Result<(), RpcError> {
+        let path = crate::projects::resolve(&job.path)?;
+        self.with(move |inner, live| {
+            if inner.store.project_by_path(&path).map_err(internal)?.is_some() {
+                return Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    "This folder is already a project",
+                ));
             }
-            Err(error) => {
-                remove_folder(&path).await;
-                job.state = CloneState::Failed;
-                job.error = Some(bounded(&error));
-            }
-            Ok(()) => unreachable!("handled above"),
-        }
-        job.ended_at = Some(now());
-        let saved = job.clone();
-        if let Err(error) = self
-            .with(move |inner, _| save_end(inner.store.conn(), &saved))
-            .await
-        {
-            tracing::error!(%error, "couldn't record a clone's end");
-        }
-        tracing::info!(job = %id, state = ?job.state, "a clone ended");
+            let mut added = match project {
+                Some(id) => {
+                    if inner.store.project(&id).map_err(internal)?.is_some() {
+                        return Err(RpcError::new(
+                            ErrorCode::Conflict,
+                            "This machine already has this project",
+                        ));
+                    }
+                    crate::projects::with_id(id, path, now())
+                }
+                None => crate::projects::new_project(path, now()),
+            };
+            crate::projects::apply(
+                &mut added,
+                &crate::projects::Inspected {
+                    git: true,
+                    remote: Some(job.url.clone()),
+                },
+                false,
+            );
+            job.state = CloneState::Done;
+            job.project = Some(added.id.clone());
+            job.stage = CloneStage::Checkout;
+            job.percent = Some(100);
+            job.detail = Some("Checked out files".into());
+            job.ended_at = Some(now());
+            inner.commit(
+                live,
+                Batch {
+                    events: vec![Event::ProjectAdded { project: added }],
+                    cloned: Some(job),
+                    ..Batch::default()
+                },
+            )?;
+            Ok(())
+        })
+        .await
     }
 
     /// A cloned folder as a project, as `project.add` makes one.
@@ -619,6 +722,14 @@ impl<B: Backend> Orchestrator<B> {
                 running.ended.clone()
             })
         };
+        self.wait_clone(job, ended).await
+    }
+
+    async fn wait_clone(
+        &self,
+        job: String,
+        ended: Option<watch::Receiver<bool>>,
+    ) -> Result<CloneJob, RpcError> {
         if let Some(mut ended) = ended {
             let _ = ended.wait_for(|e| *e).await;
         }
@@ -627,83 +738,6 @@ impl<B: Backend> Orchestrator<B> {
             .await
             .map_err(failed)?
             .ok_or_else(|| not_found(format!("clone {job}")))
-    }
-
-    /// `clone.repos`: what this machine's `gh` sign-in can see.
-    pub(crate) async fn clone_repos(&self, query: Option<String>) -> (Vec<HostRepo>, Option<String>) {
-        let gh = self.clones.config().gh.unwrap_or_else(|| PathBuf::from("gh"));
-        let limit = MAX_REPOS.to_string();
-        let mut args = vec![
-            "repo".to_owned(),
-            "list".into(),
-            "--json".into(),
-            "nameWithOwner,description,url,isPrivate".into(),
-            "--limit".into(),
-            limit.clone(),
-        ];
-        let query = query.map(|q| q.trim().to_owned()).filter(|q| !q.is_empty());
-        if let Some(query) = &query
-            && query.len() <= 200
-        {
-            args = vec![
-                "search".into(),
-                "repos".into(),
-                query.clone(),
-                "--json".into(),
-                "fullName,description,url,isPrivate".into(),
-                "--limit".into(),
-                limit,
-            ];
-        }
-        let run = tokio::process::Command::new(&gh)
-            .args(&args)
-            .env("GH_PROMPT_DISABLED", "1")
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        let out = match tokio::time::timeout(REPOS_DEADLINE, run).await {
-            Err(_) => return (Vec::new(), Some("GitHub took too long to answer".into())),
-            Ok(Err(_)) => {
-                return (
-                    Vec::new(),
-                    Some("Install the GitHub CLI (gh) on this machine to pick a repository".into()),
-                );
-            }
-            Ok(Ok(out)) => out,
-        };
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let why = if stderr.contains("auth login") || stderr.contains("not logged") {
-                "Run gh auth login on this machine to pick a repository".to_owned()
-            } else {
-                bounded(stderr.lines().next().unwrap_or("gh failed"))
-            };
-            return (Vec::new(), Some(why));
-        }
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Listed {
-            #[serde(alias = "fullName")]
-            name_with_owner: String,
-            #[serde(default)]
-            description: Option<String>,
-            url: String,
-            #[serde(default)]
-            is_private: bool,
-        }
-        let listed: Vec<Listed> = serde_json::from_slice(&out.stdout).unwrap_or_default();
-        let repos = listed
-            .into_iter()
-            .take(MAX_REPOS as usize)
-            .map(|r| HostRepo {
-                name: r.name_with_owner,
-                description: bounded(r.description.as_deref().unwrap_or_default()),
-                url: r.url,
-                private: r.is_private,
-                ..Default::default()
-            })
-            .collect();
-        (repos, None)
     }
 }
 

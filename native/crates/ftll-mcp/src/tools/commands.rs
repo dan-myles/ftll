@@ -351,6 +351,10 @@ pub const FIELDS: &[(&str, &str)] = &[
         "url",
         "project add: the repository's address, https://host/owner/repo or git@host:owner/repo.",
     ),
+    (
+        "destination",
+        "project add: request a background clone with an object containing an optional absolute parent folder on the selected machine.",
+    ),
     ("title", "rename: the new title; launch: the batch's title."),
     (
         "item",
@@ -452,7 +456,7 @@ branch: the new branch.",
     // Projects and scripts (U5)
     (
         "url",
-        "clone: the repository, as https://, ssh:// or git@host:owner/repo (`repos` lists the machine's GitHub ones).",
+        "clone: the repository, as https://, ssh:// or git@host:owner/repo (`repos` lists the Construct's GitHub repositories).",
     ),
     (
         "parent",

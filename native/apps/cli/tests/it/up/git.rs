@@ -619,6 +619,7 @@ async fn publish_from_a_new_checkout() {
     .expect("studio online");
     let Reply::Project { project } = app
         .command(Command::Placement(placement::Command::RepoAdd {
+            destination: None,
             url: format!("file://{}", remote.display()),
             machine: None,
         }))

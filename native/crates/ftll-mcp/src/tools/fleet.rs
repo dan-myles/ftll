@@ -35,7 +35,7 @@ pub const PROJECT_SPEC: ToolSpec = spec(
     PROJECT,
     "The user's projects, each a git repository. `list` lists them with their checkouts; `add` adds the \
 repository at `url` (https://host/owner/repo or git@host:owner/repo), cloned onto `machine` through the \
-construct, which alone talks to the host; `import` creates a thread with `messages` (user and assistant text, up to 512 messages and 256 KB in total) above a fresh session. The model does not see that history automatically. \
+Construct. Pass `destination` with an optional `parent` folder for a background job. `import` creates a thread with `messages` (user and assistant text, up to 512 messages and 256 KB in total) above a fresh session. The model does not see that history automatically. \
  `pin`, \
 `archive`, `trust` change one; `identity` sets its display `name` and `icon` (omit to clear); `models` and `slash_commands` list what its agent harness offers, `usage_limits` the \
 account's allowance; `worktrees` \
@@ -48,7 +48,7 @@ with `add` and `remove`; close; reopen; ready) acts on one. Its issues the same 
 assigned, created, closed; `query`), `issue` (`number`), and `issue_act` (`number`, `act`: comment with `body`; \
 close with `reason` completed or not_planned; reopen; labels or assignees with `add` and `remove`). `clone` (`url`, optional `parent`, `machine`) \
 clones a repository on a machine as a new project, in the background: `clones` shows its progress, \
-`clone_cancel` (`job`) stops it, `repos` lists the machine's GitHub repositories. `init` makes the project's \
+`clone_cancel` (`job`) stops it, `repos` lists the Construct's GitHub repositories. `init` makes the project's \
 folder a git repository with an optional `remote`. `github_budget` reads the construct's last GitHub API limits. `scripts` (`thread`) lists the repository's own scripts (ftll.json or t3.json) and \
 the ports a running one listens on; `run_script` and `stop_script` (`thread`, `script`) run and stop one, once \
 the user trusted the project.",

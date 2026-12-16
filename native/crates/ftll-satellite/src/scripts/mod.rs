@@ -510,19 +510,17 @@ impl<B: Backend> Orchestrator<B> {
                 self.scripts_stop(thread, script).await?;
                 return Ok(Reply::Accepted);
             }
-            C::CloneStart { url, parent, .. } => R::Clone {
-                job: self.clone_start(&request, url, parent).await?,
-            },
+            C::CloneStart { .. } | C::CloneRepos { .. } => {
+                return Err(RpcError::bad_request(
+                    "Ask the Construct to clone or list repositories",
+                ));
+            }
             C::CloneList { .. } => R::Clones {
                 jobs: self.clone_list().await?,
             },
             C::CloneCancel { job, .. } => R::Clone {
                 job: self.clone_cancel(job).await?,
             },
-            C::CloneRepos { query, .. } => {
-                let (repos, why) = self.clone_repos(query).await;
-                R::HostRepos { repos, why }
-            }
             C::GitPull { thread } => R::Pulled {
                 pulled: self.git_pull(thread).await?,
             },

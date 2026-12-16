@@ -446,13 +446,8 @@ where
     tokio::spawn(orchestrator.clone().keep_checkpoints());
     // Composer: messages admitted before a restart that the backend may not have.
     tokio::spawn(orchestrator.clone().resume_outbox());
-    // Projects and scripts: settle scripts follow the log; clones a stop cut short end, and
-    // `clone.repos` asks the same `gh` pull requests use.
+    // Scripts follow the log. Recover checkouts interrupted by a restart.
     tokio::spawn(orchestrator.clone().keep_scripts());
-    orchestrator.clones.configure(clone::Config {
-        gh: std::env::var_os("FTLL_GH").map(Into::into),
-        ..clone::Config::default()
-    });
     orchestrator.recover_clones().await;
     // Loadouts
     let uplink_slot = mcp::UplinkSlot::default();

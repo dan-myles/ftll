@@ -124,6 +124,13 @@ impl From<RepoKey> for String {
     }
 }
 
+/// The initial bundle for a reserved checkout, already delivered over the blob lane.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloneSource {
+    pub bundle: crate::build::BlobRef,
+    pub default_branch: Option<String>,
+}
+
 /// The commander's steps for a repository on one of its machines (docs/REPOS.md §2.3, §2.4).
 /// Only the commander sends them, on the machine's own link; a commander refuses them from a
 /// client.
@@ -133,6 +140,20 @@ pub enum Command {
     // Autopilot (AP1)
     #[serde(rename = "repos.autopilot")]
     Autopilot { work: Box<crate::autopilot::Step> },
+    /// Reserve a destination before fetching the mirror. Only the Construct may start a job.
+    #[serde(rename = "repos.prepare_clone")]
+    PrepareClone {
+        request: crate::RequestId,
+        url: String,
+        parent: Option<String>,
+        project: Option<crate::ProjectId>,
+    },
+    /// Deliver the reserved job's bundle, or end it with the mirror's failure.
+    #[serde(rename = "repos.finish_clone")]
+    FinishClone {
+        job: String,
+        source: Result<CloneSource, String>,
+    },
     /// The commits this machine's copy of `repo` has at its branch and tag tips. Replies
     /// [`Reply::Heads`] (empty when it has no copy).
     #[serde(rename = "repos.heads")]
@@ -167,6 +188,8 @@ pub enum Reply {
     // Autopilot (AP1)
     #[serde(rename = "repos.autopilot")]
     Autopilot { result: crate::autopilot::Response },
+    #[serde(rename = "repos.clone")]
+    Clone { job: crate::repo::CloneJob },
     #[serde(rename = "repos.heads")]
     Heads { heads: Vec<String> },
     /// Where this machine's copy is.

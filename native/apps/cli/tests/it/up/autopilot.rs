@@ -283,6 +283,7 @@ async fn child() {
         crate::e2e_board::add_gateway(addr, &dir, &mut app, &(base, model, local.expose().into())).await;
     let Reply::Project { project } = app
         .command(Command::Placement(placement::Command::RepoAdd {
+            destination: None,
             url: URL.into(),
             machine: None,
         }))
