@@ -123,6 +123,8 @@ pub struct Scripted {
     /// does in OpenCode.
     pub asking: Mutex<Vec<(SessionId, RunId, String, TurnItemBody)>>,
     // Git actions
+    /// A scripted provider refusal for both session titles and standalone drafts.
+    pub generation_error: Mutex<Option<String>>,
     /// Every prompt `generate_text` was given, in order.
     pub generated: Mutex<Vec<String>>,
     // Text model (U6)
@@ -297,6 +299,7 @@ impl Scripted {
             forgot_sessions: Default::default(),
             project_config: Mutex::default(),
             asking: Mutex::default(),
+            generation_error: Mutex::default(),
             generated: Mutex::default(),
             text_models: Mutex::default(),
             texts: Mutex::default(),
@@ -1209,6 +1212,9 @@ impl Backend for Scripted {
             self.generating.notify_one();
             self.release_title.notified().await;
         }
+        if let Some(message) = self.generation_error.lock().unwrap().clone() {
+            return Err(BackendError::Refused(message));
+        }
         Ok("A generated title".into())
     }
 
@@ -1217,6 +1223,9 @@ impl Backend for Scripted {
         self.generated.lock().unwrap().push(prompt.to_owned());
         // Text model (U6)
         self.text_models.lock().unwrap().push(model.map(str::to_owned));
+        if let Some(message) = self.generation_error.lock().unwrap().clone() {
+            return Err(BackendError::Refused(message));
+        }
         if let Some(text) = self.texts.lock().unwrap().pop_front() {
             return Ok(text);
         }

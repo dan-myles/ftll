@@ -335,7 +335,7 @@ fn update_project(
 }
 
 impl<B: Backend> Orchestrator<B> {
-    async fn thread(&self, id: &ThreadId) -> Result<Thread, RpcError> {
+    pub(crate) async fn thread(&self, id: &ThreadId) -> Result<Thread, RpcError> {
         let id = id.clone();
         self.read(move |store| store.thread(&id).map(|found| found.ok_or(id)))
             .await
@@ -586,11 +586,12 @@ impl<B: Backend> Orchestrator<B> {
             return Err(unsupported("this thread's backend can't write titles"));
         }
         let session = self.session(&thread).await?;
+        let model = self.settings.text_model().or(asked.model);
         let title = self
             .backend()?
             .generate_title(&session)
             .await
-            .map_err(backend_error)?;
+            .map_err(|error| crate::orchestrator::draft_error(error, model.as_deref()))?;
         let title = clean_title(&title)?;
         let lock = self.title_lock(&thread);
         let _held = lock.lock().await;
