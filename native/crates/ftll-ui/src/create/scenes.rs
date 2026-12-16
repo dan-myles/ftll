@@ -19,15 +19,29 @@ pub fn new_project(s: &mut State) {
 
 fn publish_with(s: &mut State, url: Option<&str>) {
     crate::scenes::streaming(s);
-    let project = s.store.shell.projects[0].id.clone();
+    let repo = &mut s.store.shell.projects[0];
+    repo.checkouts = vec![ftll_protocol::placement::Checkout {
+        machine: "stapler".into(),
+        path: repo.path.clone(),
+    }];
+    let project = repo.id.clone();
+    s.store.git.insert(
+        "t-stream".into(),
+        ftll_protocol::GitStatus {
+            workspace: repo.path.clone(),
+            repo: true,
+            branch: Some("main".into()),
+            ..Default::default()
+        },
+    );
     s.open_publish(project);
     // A scene has no machine to ask; it shows the answer one gave.
     s.notice = None;
     if let Some(dialog) = &mut s.create.publish {
         dialog.url = url.map(str::to_owned);
         dialog.owners = super::Owners::Known {
-            login: Some("you".into()),
-            orgs: vec!["acme".into(), "weather-labs".into()],
+            login: Some("dan".into()),
+            orgs: vec![],
         };
     }
 }
@@ -50,5 +64,5 @@ pub fn publish_hooks(s: &mut State) {
 }
 
 pub fn published(s: &mut State) {
-    publish_with(s, Some("https://github.com/you/ftll"));
+    publish_with(s, Some("https://github.com/dan/ftll"));
 }
