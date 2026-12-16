@@ -15,8 +15,7 @@ use super::workspace::{Target, check_branch};
 use super::{bad, conflict, git_error, parse};
 use crate::orchestrator::Orchestrator;
 
-/// What git says to a switch with uncommitted changes, in T3 Code's words.
-pub const DIRTY_SWITCH: &str = "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again.";
+pub use ftll_protocol::git::DIRTY_SWITCH;
 
 /// The workspace's status. Never fails: a folder git can't read is `repo: false`.
 pub async fn status(dir: &Path, worktree: bool) -> GitStatus {
@@ -144,7 +143,27 @@ pub async fn refs(target: &Target, query: Option<&str>, limit: u32) -> Result<(V
         base(&target.dir),
     );
     let all = parse::refs(&out.map_err(git_error)?, &target.workspace());
-    Ok(order(all, base.as_deref(), query, limit))
+    let (mut refs, truncated) = order(all, base.as_deref(), query, limit);
+    // Counting walks history. Ask for the returned local branches with upstreams only.
+    let locals: Vec<_> = refs
+        .iter()
+        .filter(|r| r.upstream.is_some())
+        .map(|r| format!("refs/heads/{}", r.name))
+        .collect();
+    if !locals.is_empty() {
+        let args = [
+            "for-each-ref",
+            "--format=%(refname)%00%(upstream)%00%(upstream:track,nobracket)",
+            "--",
+        ];
+        if let Ok(out) = git(&target.dir, args.into_iter().map(String::from).chain(locals))
+            .output()
+            .await
+        {
+            parse::tracking(&mut refs, &out);
+        }
+    }
+    Ok((refs, truncated))
 }
 
 /// The ordering and filtering of [`refs`], pure.
@@ -199,9 +218,13 @@ async fn tracked_changes(dir: &Path) -> Result<u32, RpcError> {
     Ok(parse::status(&out).tracked_changes())
 }
 
-/// Makes `name` from `from` (HEAD when `None`) and switches to it. Uncommitted changes come along
-/// when it starts at HEAD; from anywhere else they would be overwritten, so it refuses.
-pub async fn create_branch(target: &Target, name: &str, from: Option<&str>) -> Result<(), RpcError> {
+/// With `stay`, only the new ref changes. Switching from another base needs a clean checkout.
+pub async fn create_branch(
+    target: &Target,
+    name: &str,
+    from: Option<&str>,
+    stay: bool,
+) -> Result<(), RpcError> {
     let dir = &target.dir;
     check_branch(dir, name).await?;
     if git(
@@ -214,12 +237,16 @@ pub async fn create_branch(target: &Target, name: &str, from: Option<&str>) -> R
     {
         return Err(conflict(format!("A branch named “{name}” already exists")));
     }
-    let mut args = vec!["switch", "-c", name];
+    let mut args = if stay {
+        vec!["branch", "--", name]
+    } else {
+        vec!["switch", "-c", name]
+    };
     if let Some(from) = from {
         if from.starts_with('-') {
             return Err(bad(format!("“{from}” is not a branch or commit")));
         }
-        if tracked_changes(dir).await? > 0 {
+        if !stay && tracked_changes(dir).await? > 0 {
             return Err(conflict(DIRTY_SWITCH));
         }
         args.push(from);
@@ -550,6 +577,7 @@ mod tests {
             remote: remote.map(Into::into),
             current,
             worktree: None,
+            tracking: None,
             upstream: None,
             at: 0,
         }

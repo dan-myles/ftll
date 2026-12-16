@@ -37,19 +37,13 @@ impl State {
             worktrees: Vec::new(),
             error: None,
         };
-        // Project requests go to the oldest checkout. Only use that list when the host
-        // is unambiguous. On other machines the thread list identifies worktrees by host.
-        let single = self
-            .store
-            .shell
-            .projects
-            .iter()
-            .find(|p| p.id == project)
-            .is_some_and(|p| p.checkouts.len() <= 1);
         // A grouped project always creates another private layout. Its only reusable
         // worktrees are ones that already have a thread on this machine.
-        if single && self.repositories().is_empty() {
-            page.trees = self.send(Command::GitWorktrees { project });
+        if self.repositories().is_empty() {
+            page.trees = self.send(Command::GitWorktrees {
+                project,
+                thread: Some(thread.clone()),
+            });
         } else {
             let machine = crate::machines::thread::of_selected(self);
             let mut seen = std::collections::HashSet::new();

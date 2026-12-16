@@ -177,14 +177,15 @@ pub enum Command {
         query: Option<String>,
         limit: u32,
     },
-    /// Make branch `name` from `from` (HEAD when `None`) and switch the thread's workspace to it.
-    /// Refused while the workspace has uncommitted changes to tracked files.
+    /// Make branch `name` from `from` (HEAD when `None`). Switch to it unless `stay` is set.
     #[serde(rename = "git.branch_create")]
     GitBranchCreate {
         thread: ThreadId,
         name: String,
         #[serde(default)]
         from: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stay: bool,
     },
     /// Check out `branch` in the thread's workspace. A remote branch (`origin/x`) checks out a
     /// local branch tracking it. Refused while the workspace has uncommitted changes to tracked
@@ -193,7 +194,12 @@ pub enum Command {
     GitSwitch { thread: ThreadId, branch: String },
     /// The project's worktrees.
     #[serde(rename = "git.worktrees")]
-    GitWorktrees { project: ProjectId },
+    GitWorktrees {
+        project: ProjectId,
+        /// List worktrees on this thread's machine when the project has multiple checkouts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
+    },
     /// Remove the thread's worktree (not its branch). Refused with `Conflict`
     /// ([`crate::git::DIRTY_WORKTREE`]) while it has uncommitted changes, unless `force`; refused
     /// while another thread works in it. A worktree already gone is accepted.

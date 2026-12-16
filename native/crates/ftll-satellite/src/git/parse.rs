@@ -106,11 +106,48 @@ pub fn refs(out: &str, here: &str) -> Vec<GitRef> {
             remote,
             current,
             worktree,
+            tracking: None,
             upstream: (!upstream.is_empty()).then(|| upstream.to_owned()),
             at: at.trim().parse::<i64>().unwrap_or(0) * 1000,
         });
     }
     refs
+}
+
+/// Git runs in the C locale. An empty track field with an upstream means in sync.
+pub fn tracking(refs: &mut [GitRef], out: &str) {
+    use ftll_protocol::git::Tracking;
+    for line in out.lines() {
+        let mut fields = line.split('\0');
+        let Some(name) = fields.next().and_then(|r| r.strip_prefix("refs/heads/")) else {
+            continue;
+        };
+        let Some(upstream) = fields.next().and_then(|r| r.strip_prefix("refs/remotes/")) else {
+            continue;
+        };
+        let Some(tracking) = fields.next() else { continue };
+        let mut counts = Tracking { ahead: 0, behind: 0 };
+        let valid = tracking.is_empty()
+            || tracking.split(", ").all(|part| {
+                let Some((kind, n)) = part.split_once(' ') else {
+                    return false;
+                };
+                let Ok(n) = n.parse() else { return false };
+                match kind {
+                    "ahead" => counts.ahead = n,
+                    "behind" => counts.behind = n,
+                    _ => return false,
+                }
+                true
+            });
+        if valid
+            && let Some(r) = refs
+                .iter_mut()
+                .find(|r| r.name == name && r.upstream.as_deref() == Some(upstream))
+        {
+            r.tracking = Some(counts);
+        }
+    }
 }
 
 /// `git worktree list --porcelain -z`. The first is the main worktree.

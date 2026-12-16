@@ -319,6 +319,7 @@ fn picker_refs() -> Vec<GitRef> {
         remote: remote.then(|| "origin".into()),
         current,
         worktree: worktree.then(|| "/Users/you/.ftll/worktrees/ftll/parity".into()),
+        tracking: None,
         upstream: None,
         at: 0,
     };
@@ -392,25 +393,22 @@ pub fn workspace_menu(s: &mut State) {
         });
         s.git_follow_selection();
     }
-    s.git.worktrees.insert(
-        project,
-        vec![
-            WorktreeInfo {
-                path: "/Users/you/src/ftll".into(),
-                branch: Some("main".into()),
-                head: None,
-                main: true,
-                ours: false,
-            },
-            WorktreeInfo {
-                path: "/Users/you/.ftll/worktrees/ftll/parity".into(),
-                branch: Some("ftll/parity".into()),
-                head: None,
-                main: false,
-                ours: true,
-            },
-        ],
-    );
+    s.git.worktrees = vec![
+        WorktreeInfo {
+            path: "/Users/you/src/ftll".into(),
+            branch: Some("main".into()),
+            head: None,
+            main: true,
+            ours: false,
+        },
+        WorktreeInfo {
+            path: "/Users/you/.ftll/worktrees/ftll/parity".into(),
+            branch: Some("ftll/parity".into()),
+            head: None,
+            main: false,
+            ours: true,
+        },
+    ];
     s.git.menu = Some(Menu::Workspace);
 }
 

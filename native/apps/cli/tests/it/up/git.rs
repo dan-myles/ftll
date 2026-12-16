@@ -92,6 +92,7 @@ async fn branches_and_a_watched_pull_request() {
         branch: "main".into(),
     };
     app.command(Command::GitBranchCreate {
+        stay: false,
         thread: id.clone(),
         name: "feat/guide".into(),
         from: Some("main".into()),

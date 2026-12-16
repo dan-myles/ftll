@@ -192,8 +192,17 @@ pub struct GitRef {
     /// Checked out in another worktree, at this path. Switching to it here would fail.
     pub worktree: Option<String>,
     pub upstream: Option<String>,
+    /// Local commits ahead of and behind the upstream. Absent for a missing upstream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracking: Option<Tracking>,
     /// The tip's commit time.
     pub at: Millis,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Tracking {
+    pub ahead: u32,
+    pub behind: u32,
 }
 
 /// One worktree of a project.
@@ -276,6 +285,9 @@ pub struct Commit {
     pub author: String,
     pub at: Millis,
 }
+
+/// A switch stopped for local edits, so the client can offer to review them.
+pub const DIRTY_SWITCH: &str = "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again.";
 
 /// Why `git.worktree_remove` refused.
 pub const DIRTY_WORKTREE: &str = "The worktree has uncommitted changes";
