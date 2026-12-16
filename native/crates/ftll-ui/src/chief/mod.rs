@@ -299,9 +299,9 @@ impl State {
                 }
             }
             Ok(Reply::Captain(captain::Reply::Written { revision, .. })) => {
-                if let Some(edit) = ui.edit.take() {
+                if let Some(mut edit) = ui.edit.take() {
                     ui.reads[edit.file] = None;
-                    ui.files[edit.file] = Some((*revision, edit.draft.text));
+                    ui.files[edit.file] = Some((*revision, std::mem::take(&mut edit.draft.text)));
                     ui.error = None;
                 }
             }

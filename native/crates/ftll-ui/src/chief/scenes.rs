@@ -64,7 +64,7 @@ pub fn today(s: &mut State) {
         TurnItemBody::UserMessage { text: "What needs my attention before I leave?".into(), attachments: Vec::new() },
         TurnItemBody::AssistantMessage { text: "One decision is holding up the protocol split. Both branches touch `rpc.rs`. I’d merge the split first so the event log can rebase on it.\n\nThe diff view and text layout tests are running. Forge is building the base image. I’ll flag any failures here.".into(), streaming: false },
     ].into_iter().enumerate().map(|(i, body)| TurnItem {
-        id: format!("item-{i}").into(), thread: thread.id.clone(), run: Some("r1".into()), ordinal: i as u64,
+        id: ftll_protocol::TurnItemId(format!("item-{i}")), thread: thread.id.clone(), run: Some("r1".into()), ordinal: i as u64,
         status: ItemStatus::Completed, body, parent: None, started_at: Some(SCENE_EPOCH - 60_000), ended_at: None,
     }).collect();
     s.apply(Update::Stream {
