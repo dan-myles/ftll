@@ -1,5 +1,7 @@
 //! Settings pages and sheets. Group navigation stays put as the page scrolls.
 
+mod preferences;
+
 use crate::i18n::Translate;
 use ftll_design::theme::brand;
 use ftll_protocol::config::Transport;
@@ -143,10 +145,26 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
                 },
             )
         } else {
-            (
-                th.tr(s.settings.page.title()),
-                th.tr(s.settings.page.about()).to_owned(),
-            )
+            let page = s.settings.page;
+            let about = match page {
+                Page::General => localized!(
+                    th,
+                    "This app and the construct it connects to.",
+                    "Esta aplicación y el constructo al que se conecta."
+                ),
+                Page::Chat => localized!(
+                    th,
+                    "Defaults for new conversations.",
+                    "Valores predeterminados para nuevas conversaciones."
+                ),
+                Page::Threads => localized!(
+                    th,
+                    "How threads appear in the sidebar and when they settle.",
+                    "Cómo aparecen los hilos en la barra lateral y cuándo se archivan."
+                ),
+                _ => th.tr(page.about()).to_owned(),
+            };
+            (th.tr(page.title()), about)
         };
         out.push(
             col()
@@ -196,11 +214,13 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
     let commander = settings::on_page(page)
         .any(|def| def.scope == Scope::Commander && (def.levels.machine || def.levels.project))
         || matches!(page, Page::Providers | Page::Tools);
-    if commander {
+    if commander && !matches!(page, Page::Chat | Page::Threads) {
         out.push(context_picker(s, th));
     }
     match page {
-        Page::General => out.extend(general(s, th)),
+        Page::General => out.extend(preferences::general(s, th)),
+        Page::Chat => out.extend(preferences::chat(s, th)),
+        Page::Threads => out.extend(preferences::threads(s, th)),
         Page::SourceControl => {
             if let Some(budget) = &s.settings.github_budget {
                 out.push(rows(th, vec![github_budget(s, th, budget)]));
@@ -700,8 +720,13 @@ fn place_name(s: &State, level: &Level) -> String {
 
 /// Which place commander pages show: everywhere, a machine or a project.
 fn context_picker(s: &State, th: &Theme) -> El {
+    let machine_only = s.settings.page == Page::Threads;
     let pill = |key: String, name: String, level: Level| {
-        let on = s.settings.context == level;
+        // Threads has no project overrides. Its controls edit the global value in that context.
+        let on = s.settings.context == level
+            || (machine_only
+                && matches!(s.settings.context, Level::Project { .. })
+                && level == Level::Global);
         // A place is a hairline key; the one shown stays down.
         let pill = parts::hairline_key(th, row())
             .key(key)
@@ -744,21 +769,6 @@ fn context_picker(s: &State, th: &Theme) -> El {
                 .collect()
         })
         .unwrap_or_default();
-    let projects: Vec<El> = s
-        .store
-        .shell
-        .projects
-        .iter()
-        .map(|p| {
-            pill(
-                format!("context-project-{}", p.id),
-                p.name.clone(),
-                Level::Project {
-                    project: p.id.clone(),
-                },
-            )
-        })
-        .collect();
     // In the order values fall back: a project's, then its machine's, then everywhere's.
     let group = |name: &str, pills: Vec<El>| {
         col()
@@ -784,21 +794,38 @@ fn context_picker(s: &State, th: &Theme) -> El {
     if !machines.is_empty() {
         groups = groups.child(group(th.tr("Or one machine"), machines));
     }
-    if !projects.is_empty() {
+    if !machine_only && !s.store.shell.projects.is_empty() {
+        let projects: Vec<El> = s
+            .store
+            .shell
+            .projects
+            .iter()
+            .map(|p| {
+                pill(
+                    format!("context-project-{}", p.id),
+                    p.name.clone(),
+                    Level::Project {
+                        project: p.id.clone(),
+                    },
+                )
+            })
+            .collect();
         groups = groups.child(group(th.tr("Or one project"), projects));
     }
+    let explanation = if machine_only {
+        localized!(
+            th,
+            "Machine overrides apply to inactive work. Sidebar preferences stay on this device.",
+            "Los ajustes del equipo se aplican al trabajo inactivo. Las preferencias de la barra lateral se guardan en este dispositivo."
+        )
+    } else {
+        th.tr("A project's value wins over its machine's, which wins over everywhere's. Each setting says where its value comes from.").to_owned()
+    };
     col()
         .w_full()
         .gap(space::X2)
         .child(groups)
-        .child(
-            text::para(
-                th,
-                th.tr("A project's value wins over its machine's, which wins over everywhere's. Each setting says where its value comes from."),
-                text::UI,
-            )
-            .color(th.ink3),
-        )
+        .child(text::para(th, explanation, text::UI).color(th.ink3))
 }
 
 /// Where a commander setting's value comes from, the reset back to the level below, and
@@ -1035,12 +1062,18 @@ fn field(s: &State, th: &Theme, def: &'static Def, placeholder: &str, value: &Va
 /// Models from the machine's catalog that match what is typed, to pick with one press.
 fn suggestions(s: &State, th: &Theme, def: &'static Def) -> Option<El> {
     let catalog = s.settings.providers.catalog.as_ref()?;
+    if prov::machine(s).is_some_and(|machine| machine != catalog.machine) {
+        return None;
+    }
     let typed = s
         .settings
         .fields
         .get(def.key)
         .map(|edit| edit.text.trim().to_lowercase())
-        .filter(|t| !t.is_empty())?;
+        .unwrap_or_default();
+    if typed.is_empty() && def.page != Page::Chat {
+        return None;
+    }
     let found: Vec<(String, String)> = catalog
         .providers
         .iter()
@@ -1131,28 +1164,31 @@ fn backdrops(s: &State, th: &Theme) -> El {
         }))
 }
 
-// General
-
-fn language_row(th: &Theme) -> El {
-    action_row(
-        th,
-        th.tr("Language"),
-        th.tr("Applies to this device."),
-        parts::segmented_on(
-            th,
-            "interface-language",
-            &["English", "Español"],
-            usize::from(th.language == theme::Language::Spanish),
-            |s: &mut State, at| {
-                s.set_language(if at == 1 {
-                    theme::Language::Spanish
-                } else {
-                    theme::Language::English
-                });
-            },
-        ),
+pub(super) fn picker(th: &Theme, key: &str, value: &str) -> El {
+    theme::motion::hover(
+        row()
+            .key(key.to_owned())
+            .hit()
+            .focusable(true)
+            .role("button")
+            .label(value.to_owned())
+            .w(200.)
+            .h(37.)
+            .px(12.)
+            .gap(12.)
+            .center_y()
+            .radius(brand::RADIUS_CARD)
+            .border(1., brand::palette(th).input),
+        th.hover,
     )
-    .key("setting-interface-language")
+    .child(
+        text::clipped(th, value, brand::geist(14., 400., 21.))
+            .grow(1.)
+            .shrink()
+            .color(th.ink)
+            .help(value.to_owned()),
+    )
+    .child(parts::glyph_sized(parts::Glyph::Down, th.ink2, 14.))
 }
 
 fn matches_language(query: &str) -> bool {
@@ -1161,99 +1197,6 @@ fn matches_language(query: &str) -> bool {
         && query
             .split_whitespace()
             .all(|word| "language idioma español english".contains(word))
-}
-
-fn general(s: &State, th: &Theme) -> Vec<El> {
-    let remote = s.machines.connector.as_ref().and_then(|c| c.remote());
-    let commander = crate::machines::fleet(s).map(|f| f.commander.clone());
-    let talks_to = match (&commander, &remote) {
-        (Some(name), None) => localized!(
-            th,
-            "This app connects to your construct on this Mac ({name}).",
-            "Esta aplicación se conecta a tu constructo en este Mac ({name})."
-        ),
-        (Some(name), Some(_)) => localized!(
-            th,
-            "This app connects to your construct on {name}.",
-            "Esta aplicación se conecta a tu constructo en {name}."
-        ),
-        (None, _) => th
-            .tr("This app is waiting for its construct to answer.")
-            .to_owned(),
-    };
-    let here = commander.unwrap_or_else(|| th.tr("the construct").into());
-    vec![
-        card(
-            th,
-            th.tr("This app"),
-            vec![
-                language_row(th),
-                setting_row(s, th, settings::def("editor.default").expect("editor setting")),
-                action_row(
-                    th,
-                    th.tr("Construct"),
-                    &talks_to,
-                    theme::button(th, "settings-connect", th.tr("Connect to a construct…"), Tone::Secondary)
-                        .on_press(State::open_connect),
-                ),
-            ],
-        ),
-        // Onboarding: run it again.
-        card(
-            th,
-            th.tr("Setup"),
-            vec![action_row(
-                th,
-                th.tr("Set up again"),
-                th.tr("The construct, the agent check, your setup, tools, a project and other machines."),
-                theme::button(th, "settings-setup-again", th.tr("Set up again"), Tone::Secondary)
-                    .on_press(|s: &mut State| s.onboarding_again()),
-            )],
-        ),
-        card(
-            th,
-            th.tr("Where settings live"),
-            vec![
-                action_row(
-                    th,
-                    th.tr("On this device"),
-                    th.tr("Appearance, how the sidebar groups threads, diff layout and where new threads start. Other devices keep their own."),
-                    text::line(th, th.tr("Device"), text::FIGURE).color(th.ink3),
-                ),
-                action_row(
-                    th,
-                    &localized!(th, "On {here}", "En {here}"),
-                    th.tr("Models, providers turned off, tools, branch names and when threads settle. Set everywhere, or for one machine or project, which wins."),
-                    text::line(th, th.tr("Construct"), text::FIGURE).color(th.ink3),
-                ),
-            ],
-        ),
-        card(
-            th,
-            th.tr("About"),
-            vec![
-                row()
-                    .key("settings-about")
-                    .role("group")
-                    .label(th.tr("About FTLL"))
-                    .w_full()
-                    .px(space::X5)
-                    .py(space::X4)
-                    .gap(space::X3)
-                    .center_y()
-                    .child(
-                        text::line(th, "FTLL", text::UI_STRONG)
-                            .key("about-name")
-                            .color(th.ink),
-                    )
-                    .child(
-                        text::line(th, localized!(th, "Version {}", "Versión {}", env!("CARGO_PKG_VERSION")), text::FIGURE)
-                            .color(th.ink3)
-                            .grow(1.0),
-                    ),
-            ],
-        ),
-    ]
 }
 
 // Providers

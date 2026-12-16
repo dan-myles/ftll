@@ -73,6 +73,7 @@ pub struct Settings {
     reveal: Option<&'static str>,
     /// All settings has its own field so Escape returns to the previous search.
     directory: Option<TextEdit>,
+    preference: Option<&'static str>,
     /// The commander's values, as it last confirmed them; `None` until it answered.
     pub commander: Option<Values>,
     /// This device's values.
@@ -83,6 +84,7 @@ pub struct Settings {
     pub context: Level,
     /// Text being typed into a setting, by key, until it is saved.
     pub fields: HashMap<String, TextEdit>,
+    model_drafts: HashMap<Level, TextEdit>,
     /// Requests in flight, and what each was for.
     asked: HashMap<RequestId, Asked>,
     /// The last thing that went wrong, said at the top of the page.
@@ -111,6 +113,10 @@ pub struct Settings {
 }
 
 impl Settings {
+    fn toggle_preference(&mut self, key: &'static str) {
+        self.preference = (self.preference != Some(key)).then_some(key);
+    }
+
     fn searching(&self) -> bool {
         self.query.is_some()
     }
@@ -299,6 +305,7 @@ impl State {
         self.settings.repositories = None;
         self.settings.adding_repository = false;
         self.settings.fields.clear();
+        self.settings.model_drafts.clear();
         // Palette, keys and notifications: a row recording keys stops.
         self.keys.page = false;
         self.keys.recording = None;
@@ -307,10 +314,11 @@ impl State {
     /// Drafts and manual titles belong to the thread's machine, even when the title
     /// came from a context menu on a different thread.
     pub(crate) fn open_text_model(&mut self, thread: &ftll_protocol::ThreadId) {
-        self.settings.context = self
+        let level = self
             .sidebar_thread(thread)
             .and_then(|t| t.machine.clone())
             .map_or(Level::Global, |machine| Level::Machine { machine });
+        self.change_settings_context(level);
         self.open_settings_page(Page::Providers);
         self.settings.reveal = Some("setting-models.text");
     }
@@ -356,6 +364,7 @@ impl State {
         }
         self.settings.slack = None;
         self.settings.repositories = None;
+        self.settings.preference = None;
         self.settings.accounts.subscriptions = false;
         self.settings.adding_repository = false;
         self.settings.page = page;
@@ -396,12 +405,25 @@ impl State {
 
     /// Commander pages show and change values for `context` from now on.
     pub fn settings_context(&mut self, context: Level) {
-        self.settings.repositories = None;
-        self.settings.adding_repository = false;
-        self.settings.context = context;
+        self.change_settings_context(context);
         if self.settings.page == Page::Providers {
             self.list_providers();
         }
+    }
+
+    fn change_settings_context(&mut self, context: Level) {
+        if self.settings.context != context {
+            let settings = &mut self.settings;
+            if let Some(edit) = settings.fields.remove("models.default") {
+                settings.model_drafts.insert(settings.context.clone(), edit);
+            }
+            if let Some(edit) = settings.model_drafts.remove(&context) {
+                settings.fields.insert("models.default".into(), edit);
+            }
+        }
+        self.settings.repositories = None;
+        self.settings.adding_repository = false;
+        self.settings.context = context;
     }
 
     /// Asks the commander for its values again.
@@ -505,6 +527,9 @@ impl State {
 
     /// Takes the value away where the screen shows it, so the next level shows through.
     pub fn reset_setting(&mut self, key: &str) {
+        if key == "models.default" {
+            self.settings.fields.remove(key);
+        }
         self.set_setting(key, None);
     }
 
@@ -534,7 +559,9 @@ impl State {
             _ => Some(Value::String(text)),
         };
         self.set_setting(key, value);
-        self.settings.fields.remove(key);
+        if key != "models.default" {
+            self.settings.fields.remove(key);
+        }
     }
 
     /// The field for `key`, starting from its value.
@@ -641,9 +668,21 @@ impl State {
                 if newer {
                     self.settings.commander = Some(values.clone());
                     self.edit_repository_layout();
-                    // Fields show what the commander has now.
-                    if let Asked::Set { key, .. } = &asked {
-                        self.settings.fields.remove(key);
+                    if let Asked::Set { key, level } = &asked {
+                        if key == "models.default" {
+                            // A reply can arrive after switching projects or editing the field again.
+                            let saved = values.get(key, level).and_then(Value::as_str).unwrap_or_default();
+                            let matches = |edit: &TextEdit| edit.text.trim() == saved;
+                            if level == &self.settings.context {
+                                if self.settings.fields.get(key).is_some_and(matches) {
+                                    self.settings.fields.remove(key);
+                                }
+                            } else if self.settings.model_drafts.get(level).is_some_and(matches) {
+                                self.settings.model_drafts.remove(level);
+                            }
+                        } else {
+                            self.settings.fields.remove(key);
+                        }
                         if key == ftll_protocol::usage::PRICES {
                             self.prices_saved();
                         }
@@ -784,7 +823,10 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.sidebar.settings || key.key != rune::Key::Escape {
         return false;
     }
-    if s.settings.directory.take().is_some() || s.settings.query.take().is_some() {
+    if s.settings.directory.take().is_some()
+        || s.settings.query.take().is_some()
+        || s.settings.preference.take().is_some()
+    {
         return true;
     } else if s.settings.secrets.editing() {
         s.settings.secrets.dismiss();

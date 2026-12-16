@@ -1468,6 +1468,7 @@ fn usage_drops_a_late_period_and_checks_the_revision_before_saving_prices() {
 fn idle_compaction_delay_reaches_the_satellite_and_zero_turns_it_off() {
     let (mut rt, sent, _) = runtime_sized(super::scenes::threads, (1280.0, 1200.0));
     let key = "threads.idle_compact_minutes";
+    press(&mut rt, "choose-threads.idle_compact_minutes");
     for minutes in (0..5).rev() {
         press(&mut rt, "less-threads.idle_compact_minutes");
         let (id, command) = sent.last();
@@ -1579,6 +1580,7 @@ fn language_changes_live_searches_spanish_and_keeps_the_command_ids() {
     };
     assert_eq!(settings(&rt.state), "Settings");
     let count = recorder.count();
+    press(&mut rt, "choose-language");
     press(&mut rt, "interface-language-Español");
     assert!(
         rt.elements()
@@ -1614,6 +1616,7 @@ fn language_changes_live_searches_spanish_and_keeps_the_command_ids() {
     rt.paste("idioma");
     step(&mut rt);
     press(&mut rt, "open-setting-interface-language");
+    press(&mut rt, "choose-language");
     press(&mut rt, "interface-language-English");
     rt.state.palette_refresh();
     assert_eq!(settings(&rt.state), "Settings");
@@ -2566,4 +2569,108 @@ fn the_directory_switches_groups_and_search_returns_to_the_current_tab() {
     rt.key(escape());
     step(&mut rt);
     assert!(rt.find("settings-page-updates").is_some());
+}
+
+#[test]
+fn local_editor_and_thread_controls_stay_on_the_device() {
+    let (mut rt, sent, saved) = runtime(super::scenes::general);
+    rt.set_system_reduced_motion(true);
+    let count = sent.count();
+    press(&mut rt, "choose-editor.default");
+    press(&mut rt, "choice-editor.default-Zed");
+    assert!(rt.find("choice-editor.default-Zed").is_none());
+    press(&mut rt, "settings-nav-threads");
+    press(&mut rt, "toggle-threads.working");
+    let kept = Values::device(&saved.0.lock().unwrap().last().unwrap().1);
+    assert_eq!(kept.get("editor.default", &Level::Global), Some(&json!("zed")));
+    assert_eq!(kept.get("threads.working", &Level::Global), Some(&json!(true)));
+    assert_eq!(sent.count(), count);
+    press(&mut rt, "choose-threads.settle_days");
+    press(&mut rt, "more-threads.settle_days");
+    assert!(matches!(
+        sent.last().1,
+        Command::Settings(settings::Command::Set {
+            key, value: Some(value), level: Level::Global, ..
+        }) if key == "threads.settle_days" && value == 15
+    ));
+}
+
+#[test]
+fn picking_a_project_keeps_its_own_model_draft() {
+    let (mut rt, sent, _) = runtime(super::scenes::chat);
+    let replace = |rt: &mut Runtime<State>, model: &str| {
+        rt.click("field-models.default");
+        rt.key(KeyEvent {
+            key: Key::Command('a'),
+            mods: Mods {
+                cmd: true,
+                ..Mods::default()
+            },
+        });
+        rt.paste(model);
+        step(rt);
+    };
+    let displayed = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("field-models.default"))
+            .and_then(|e| e.text.clone())
+            .expect("visible model field")
+    };
+    let draft = "anthropic/claude-opus";
+    press(&mut rt, "context-project-p-site");
+    replace(&mut rt, "incomplete");
+    press(&mut rt, "save-models.default");
+    assert_eq!(displayed(&rt), "incomplete");
+    replace(&mut rt, draft);
+    press(&mut rt, "settings-nav-threads");
+    assert!(rt.find("context-project-p-site").is_none());
+    press(&mut rt, "settings-nav-chat");
+    press(&mut rt, "context-everywhere");
+    assert_eq!(displayed(&rt), "opencode/big-pickle");
+    let other = "opencode/flint";
+    replace(&mut rt, other);
+    press(&mut rt, "context-project-p-site");
+    assert_eq!(displayed(&rt), draft);
+    assert_eq!(
+        sent.count_of(|c| matches!(c, Command::Settings(settings::Command::Set { .. }))),
+        0
+    );
+
+    // A late answer for this project must leave the draft for all new threads alone.
+    press(&mut rt, "save-models.default");
+    let (id, command) = sent.last();
+    assert!(matches!(command, Command::Settings(settings::Command::Set {
+        key, level: Level::Project { project }, value: Some(value), ..
+    }) if key == "models.default" && project.as_str() == "p-site" && value == draft));
+    let mut next = rt.state.settings.commander.clone().unwrap();
+    next.put(
+        "models.default",
+        rt.state.settings.context.clone(),
+        Some(draft.into()),
+    );
+    next.rev += 1;
+    press(&mut rt, "context-everywhere");
+    values(&mut rt, id, next);
+    assert_eq!(displayed(&rt), other);
+
+    press(&mut rt, "context-machine-studio");
+    let (list, command) = sent.last();
+    assert_eq!(
+        command,
+        Command::Provider(provider::Command::List {
+            machine: Some("studio".into())
+        })
+    );
+    let mut studio = catalog();
+    studio.machine = "studio".into();
+    answer(
+        &mut rt,
+        list,
+        Ok(Reply::Provider(provider::Reply::Catalog { catalog: studio })),
+    );
+    press(&mut rt, "suggest-models.default-anthropic/claude");
+    assert!(matches!(sent.last().1, Command::Settings(settings::Command::Set {
+        key, level: Level::Machine { machine }, value: Some(value), ..
+    }) if key == "models.default" && machine.as_str() == "studio" && value == "anthropic/claude"));
 }

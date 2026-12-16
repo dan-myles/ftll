@@ -523,29 +523,8 @@ fn schedule(s: &State, th: &Theme, first: bool) -> El {
         )
         .0
     };
-    let picker = motion::hover(
-        row()
-            .key("backup-retention")
-            .hit()
-            .focusable(true)
-            .role("button")
-            .label(value.clone())
-            .w(200.)
-            .h(37.)
-            .px(12.)
-            .gap(12.)
-            .center_y()
-            .radius(brand::RADIUS_CARD)
-            .border(1., brand::palette(th).input),
-        th.hover,
-    )
-    .child(
-        text::line(th, value, brand::geist(14., 400., 21.))
-            .grow(1.)
-            .color(th.ink),
-    )
-    .child(parts::glyph_sized(parts::Glyph::Down, th.ink2, 14.))
-    .on_press(|s: &mut State| s.settings.backups.retention = !s.settings.backups.retention);
+    let picker = super::view::picker(th, "backup-retention", &value)
+        .on_press(|s: &mut State| s.settings.backups.retention = !s.settings.backups.retention);
     col()
         .w_full()
         .child(

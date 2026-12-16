@@ -275,6 +275,7 @@ async fn desktop_and_mcp_share_project_settings_but_not_device_preferences() {
         {"t":0.1,"type":"move","key":format!("project-header-{}",project.id),"wait_s":60},
         {"t":0.2,"key":"rail-settings","wait_s":60},
         {"t":0.4,"key":"settings-nav-threads","wait_s":60},
+        {"t":0.5,"key":"choose-threads.group","wait_s":60},
         {"t":0.6,"key":"choice-threads.group-By time","wait_s":60},
         {"t":0.7,"key":"settings-all","wait_s":60},
         {"t":0.8,"key":"settings-go-source-control","wait_s":60},
@@ -287,6 +288,7 @@ async fn desktop_and_mcp_share_project_settings_but_not_device_preferences() {
         {"t":1.9,"key":"settings-all","wait_s":60},
         {"t":2.0,"type":"mark","name":"before"},
         {"t":2.2,"key":"settings-go-general","wait_s":60},
+        {"t":2.3,"key":"choose-language","wait_s":60},
         {"t":2.4,"key":"interface-language-Español","wait_s":60},
         {"t":2.5,"key":"settings-find","wait_s":60},
         {"t":2.6,"focus_key":"settings-search","wait_s":60},
@@ -376,6 +378,7 @@ async fn desktop_and_mcp_share_project_settings_but_not_device_preferences() {
 
     let script = json!([
         {"t":0.1,"key":"rail-settings","wait_s":60},
+        {"t":0.2,"key":"choose-language","wait_s":60},
         {"t":0.3,"type":"move","key":"interface-language-English","wait_s":60},
         {"t":0.4,"type":"mark","name":"before"},
         {"t":0.5,"key":"interface-language-English"},

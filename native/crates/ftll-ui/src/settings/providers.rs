@@ -349,6 +349,12 @@ impl State {
                     Ok(Reply::Provider(provider::Reply::Catalog { catalog })) => {
                         self.settings.providers.catalog = Some(catalog.clone());
                         self.settings.providers.error = None;
+                        if self.sidebar.settings
+                            && !self.settings.searching()
+                            && self.settings.preference == Some("models.default")
+                        {
+                            self.settings.reveal = Some("chat-model-options");
+                        }
                     }
                     Ok(_) => {}
                     Err(error) => self.settings.providers.error = Some(error.message.clone()),

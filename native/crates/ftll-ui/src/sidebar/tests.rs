@@ -1599,6 +1599,7 @@ fn the_rails_gear_opens_settings_where_texture_grouping_and_the_backdrop_are_set
         Some(ftll_design::theme::backdrop::Backdrop::Rise)
     );
     press(&mut rt, "settings-nav-threads");
+    press(&mut rt, "choose-threads.group");
     press(&mut rt, "choice-threads.group-By time");
     assert_eq!(rt.state.sidebar.grouping, crate::sidebar::layout::Grouping::Time);
     key(&mut rt, Key::Escape, Mods::default());
