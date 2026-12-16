@@ -105,7 +105,16 @@ pub fn answer(
         _ => return Err(bad(format!("answer {KEEP} or {DISMISS}, or dismiss it"))),
     };
     if let Some(keep) = keep {
+        let habits = memory::habits(core.conn(), &project).map_err(RpcError::internal)?;
         for habit in &found.habits {
+            // A decision about the original proposal never changes a person's later edit.
+            if !habits.iter().any(|h| {
+                h.id == habit.id
+                    && h.text == habit.text
+                    && h.state == ftll_protocol::hub::memory::HabitState::Probation
+            }) {
+                continue;
+            }
             let request = format!("queue/{key}/habit/{}", habit.id);
             let signed = Signed {
                 project: &project,

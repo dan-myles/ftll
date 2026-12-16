@@ -367,7 +367,7 @@ async fn a_dream_hears_which_memory_cites_code_that_is_gone() {
     for path in &journal {
         write(&mut app, &project, path, &"🌙".repeat(4000), 0).await;
     }
-    let (_, worker) = dream_now(&mut app, &commander, &project.id).await;
+    let (run, worker) = dream_now(&mut app, &commander, &project.id).await;
     let (inputs, error) = agent(
         &mut app,
         &commander,
@@ -411,4 +411,18 @@ async fn a_dream_hears_which_memory_cites_code_that_is_gone() {
     }
     assert_eq!(page["more"], false);
     assert_eq!(seen, journal);
+    let stop = Command::Dream(dream_wire::Command::Stop {
+        project: project.id.clone(),
+        run,
+    });
+    assert_eq!(app.command(stop).await, Ok(Reply::Accepted));
+    let (refused, error) = agent(
+        &mut app,
+        &commander,
+        &worker,
+        "project_memory",
+        json!({ "action": "list" }),
+    )
+    .await;
+    assert!(error && refused.contains("dream has ended"), "{refused}");
 }

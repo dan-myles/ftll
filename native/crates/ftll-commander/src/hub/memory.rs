@@ -168,6 +168,11 @@ pub enum Change {
         revision: u64,
         expected: u64,
     },
+    EditHabit {
+        habit: u32,
+        expected_text: String,
+        text: String,
+    },
     ProposeHabit {
         text: String,
     },
@@ -761,6 +766,40 @@ pub fn apply(core: &Core, signed: &Signed<'_>, change: Change) -> Result<Outcome
                     with: None,
                 },
             )
+        }
+        Change::EditHabit {
+            habit,
+            expected_text,
+            text,
+        } => {
+            if signed.actor != Actor::User {
+                return Err(Refused::new(
+                    ErrorCode::Forbidden,
+                    "Only a person can edit a kept habit.",
+                ));
+            }
+            let text = item_text("habit", &text)?;
+            let tx = conn.unchecked_transaction()?;
+            let changed = tx.execute(
+                "UPDATE memory_habits SET text = ?3, updated = ?4, actor = 'user', thread = NULL
+                 WHERE project = ?1 AND id = ?2 AND state = 'kept' AND text = ?5
+                 AND NOT EXISTS (SELECT 1 FROM memory_habits
+                     WHERE project = ?1 AND id != ?2 AND state IN ('probation', 'kept') AND text = ?3)",
+                params![project.as_str(), habit, text, signed.now, expected_text],
+            )?;
+            if changed == 0 {
+                return Err(Refused::new(
+                    ErrorCode::Conflict,
+                    "This habit changed or matches another habit. Review the list and try again.",
+                ));
+            }
+            let outcome = Outcome::Habit {
+                habit,
+                state: HabitState::Kept,
+            };
+            finish(&tx, signed, &outcome)?;
+            tx.commit()?;
+            Ok(outcome)
         }
         Change::ProposeHabit { text } => {
             let text = item_text("habit", &text)?;

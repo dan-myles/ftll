@@ -108,6 +108,8 @@ pub const DREAM: Subject = Subject {
     ",
         // 2 (N3/S5): whether a run's code drift was checked, so its worker hears it once.
         "ALTER TABLE dream_runs ADD COLUMN drift_checked INTEGER NOT NULL DEFAULT 0;",
+        // 3: a worker may start while a stop is in flight, or reconnect after a restart.
+        "CREATE TABLE dream_stops (run INTEGER PRIMARY KEY, thread TEXT NOT NULL, at INTEGER NOT NULL);",
     ],
     legacy: &[],
 };
@@ -695,9 +697,9 @@ impl Job {
                     attachments: Vec::new(),
                     delivery: ftll_protocol::composer::Delivery::Queue,
                 },
-                Delivery::WhenOnline {
-                    ttl: crate::tools::thread::AGENT_TTL,
-                },
+                // A delivery queued on a disconnected satellite could outlive the dream.
+                // The scheduler retries a live run with the same request id.
+                Delivery::Now,
             ),
             Job::Stop { thread, turn, .. } => (
                 request,
@@ -739,6 +741,7 @@ pub fn plan(core: &mut Core, now: Millis) -> crate::Result<Plan> {
     for run in going {
         step(core, run, now, &mut plan)?;
     }
+    stopped_workers(core, now, &mut plan)?;
     chief::schedule(core, now, &mut plan)?;
     for hub in super::rows(core.conn())?.into_iter().filter(|h| h.enabled) {
         if live(core.conn(), &hub.project)?.is_some() {
@@ -1049,6 +1052,65 @@ fn step(core: &mut Core, run: Row, now: Millis, plan: &mut Plan) -> crate::Resul
     Ok(())
 }
 
+enum Ending<'a> {
+    Stopped,
+    Message(&'a str),
+    Summary(&'a str),
+}
+
+/// Stop the run the person saw, even if their click arrives after a new one started.
+pub fn stop(core: &mut Core, project: &ProjectId, id: u64, now: Millis) -> Result<(), RpcError> {
+    let run = load(core.conn(), id)
+        .map_err(internal)?
+        .filter(|r| &r.project == project)
+        .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "No such dream in this project."))?;
+    if run.state.live() {
+        end_with(core, &run, RunState::Partial, Ending::Stopped, &[], now).map_err(internal)?;
+        core.scheduler_signal().bump();
+    }
+    Ok(())
+}
+
+/// Match the brief in the mirror. Stop can beat the reply, and other messages in this
+/// thread belong to the user. The first copy of the brief identifies the dream's turn.
+fn stopped_workers(core: &Core, now: Millis, plan: &mut Plan) -> crate::Result<()> {
+    let mut query = core
+        .conn()
+        .prepare_cached("SELECT run, thread, at FROM dream_stops")?;
+    let stops = query
+        .query_map([], |r| {
+            Ok((r.get::<_, u64>(0)?, ThreadId(r.get(1)?), r.get::<_, Millis>(2)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (run, thread, at) in stops {
+        let brief = if let Some(store) = core.thread_store(&thread)? {
+            store
+                .conn()
+                .query_row(
+                    "SELECT r.id, r.status FROM items i JOIN runs r ON r.id = i.run AND r.thread = i.thread
+                     WHERE i.thread = ?1 AND json_extract(i.json, '$.body.type') = 'user_message'
+                     AND instr(json_extract(i.json, '$.body.text'), ?2) = 1 ORDER BY i.ordinal LIMIT 1",
+                    params![thread.as_str(), format!("<ftll-dream run=\"{run}\">\n")],
+                    |r| Ok((RunId(r.get(0)?), r.get::<_, String>(1)?)),
+                )
+                .optional()?
+        } else {
+            None
+        };
+        match brief {
+            Some((turn, status)) if status == "running" => {
+                plan.jobs.push(Job::Stop { run, thread, turn });
+            }
+            None if now < at.saturating_add(DAY) => plan.at(at.saturating_add(DAY)),
+            _ => {
+                core.conn()
+                    .execute("DELETE FROM dream_stops WHERE run = ?1", [run])?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn stop_and_end(
     core: &mut Core,
     run: &Row,
@@ -1074,21 +1136,27 @@ fn stop_and_end(
 /// Ends `run` as `state`. A finished or partial run moves its swarm's coverage to what it read,
 /// and tells the swarm's orchestrator. Changes nothing on a run already ended.
 pub fn end(core: &mut Core, run: &Row, state: RunState, message: &str, now: Millis) -> crate::Result<bool> {
-    end_with(core, run, state, Some(message), None, &[], now)
+    end_with(core, run, state, Ending::Message(message), &[], now)
 }
 
 fn end_with(
     core: &mut Core,
     run: &Row,
     state: RunState,
-    message: Option<&str>,
-    summary: Option<&str>,
+    ending: Ending<'_>,
     proposals: &[(&str, &str)],
     now: Millis,
 ) -> crate::Result<bool> {
     let kept = matches!(state, RunState::Finished | RunState::Partial);
     let (project, id) = (run.project.clone(), run.id);
-    let (message, summary) = (message.map(str::to_owned), summary.map(str::to_owned));
+    let (message, summary) = match ending {
+        Ending::Stopped => (
+            Some("You stopped this dream. Its saved changes are still here.".to_owned()),
+            None,
+        ),
+        Ending::Message(message) => (Some(message.to_owned()), None),
+        Ending::Summary(summary) => (None, Some(summary.to_owned())),
+    };
     // What the orchestrator hears.
     let revised: i64 = core.conn().query_row(
         "SELECT count(*) FROM dream_steps WHERE run = ?1",
@@ -1120,6 +1188,10 @@ fn end_with(
             return Ok(());
         }
         changed = true;
+        if matches!(ending, Ending::Stopped) && let Some(thread) = &thread {
+            tx.execute("INSERT INTO dream_stops (run, thread, at) VALUES (?1, ?2, ?3)",
+                params![id, thread.as_str(), now])?;
+        }
         let commander = chief::owns(tx, &project)?;
         if commander {
             let request = RequestId(format!("chief/dream/{id}"));
@@ -1431,8 +1503,7 @@ pub fn finish(core: &mut Core, run: &Row, finish: Finish, now: Millis) -> Result
             core,
             run,
             RunState::Finished,
-            None,
-            Some(summary),
+            Ending::Summary(summary),
             &proposals,
             now,
         )?;
@@ -1495,7 +1566,7 @@ pub fn finish(core: &mut Core, run: &Row, finish: Finish, now: Millis) -> Result
         "UPDATE dream_runs SET tasks = ?2, habits = ?3 WHERE id = ?1 AND state IN ('starting', 'running')",
         params![run.id as i64, tasks_json, habits_json],
     )?;
-    end_with(core, run, RunState::Finished, None, Some(summary), &[], now)?;
+    end_with(core, run, RunState::Finished, Ending::Summary(summary), &[], now)?;
     Ok(json!({
         "run": run.id,
         "state": "finished",

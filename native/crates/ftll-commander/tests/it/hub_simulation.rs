@@ -1227,7 +1227,7 @@ impl World {
                 }
                 dream::created(self.core(), run, outcome, true, now).unwrap();
             }
-            dream::Job::Brief { run, thread, .. } => {
+            dream::Job::Brief { run, thread, text } => {
                 let outcome = match self.receipts.get(&request) {
                     Some(outcome) => outcome.clone(),
                     None => {
@@ -1235,13 +1235,26 @@ impl World {
                             Err(RpcError::new(ErrorCode::Conflict, "already running"))
                         } else {
                             let turn = self.start_run(&thread);
+                            let item = TurnItem {
+                                id: TurnItemId(self.id("brief")),
+                                thread: thread.clone(),
+                                run: Some(turn.clone()),
+                                ordinal: self.next,
+                                status: ItemStatus::Completed,
+                                body: TurnItemBody::UserMessage {
+                                    text,
+                                    attachments: Vec::new(),
+                                },
+                                parent: None,
+                                started_at: Some(now),
+                                ended_at: Some(now),
+                            };
+                            let id = item.id.clone();
+                            self.append(vec![Event::ItemUpserted { item }]);
                             self.dreaming.push((thread.clone(), turn.clone()));
                             *self.dream_briefs.entry(run).or_default() += 1;
                             self.trace.push(format!("briefed dream {run}"));
-                            Ok(Reply::MessageSent {
-                                run: turn,
-                                item: TurnItemId("i".into()),
-                            })
+                            Ok(Reply::MessageSent { run: turn, item: id })
                         };
                         self.receipts.insert(request, outcome.clone());
                         outcome
@@ -1386,6 +1399,37 @@ fn an_idle_trigger_fires_only_after_idle_minutes_with_min_events_inputs() {
     world.deliver_all();
     world.step(false);
     assert_eq!(world.dreaming.len(), 1, "{:?}", world.trace);
+}
+
+#[test]
+fn stopping_a_dream_survives_restart_and_an_old_click_cannot_stop_its_successor() {
+    let mut world = World::new(settings(0));
+    let now = world.now;
+    let project = PROJECT.into();
+    let (run, _) = dream::claim(world.core(), &project, Trigger::Manual, "first", now).unwrap();
+    world.step(false);
+    world.deliver_all();
+    // The satellite accepted the brief, but its reply and mirror have not arrived yet.
+    world.step(true);
+    let (worker, _) = world.dreaming[0].clone();
+    assert!(dream::stop(world.core(), &"other".into(), run, now).is_err());
+    assert!(dream::open_run(world.core(), &project, &worker).is_ok());
+    dream::stop(world.core(), &project, run, now).unwrap();
+    assert!(dream::open_run(world.core(), &project, &worker).is_err());
+    world.restart();
+    assert!(dream::plan(world.core(), now).unwrap().jobs.is_empty());
+    world.deliver_all();
+    world.step(false);
+    world.deliver_all();
+    assert!(world.dreaming.is_empty());
+    world.start_run(&worker);
+    world.deliver_all();
+    assert!(dream::plan(world.core(), now).unwrap().jobs.is_empty());
+    let (next, _) = dream::claim(world.core(), &project, Trigger::Manual, "second", now).unwrap();
+    dream::stop(world.core(), &project, run, now).unwrap();
+    assert_eq!(world.hub().dream.live().unwrap().id, next);
+    dream::stop(world.core(), &project, next, now).unwrap();
+    assert!(dream::plan(world.core(), now).unwrap().jobs.is_empty());
 }
 
 #[test]

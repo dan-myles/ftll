@@ -57,6 +57,18 @@ const TRANSFER_STEP: Cover = Excluded(
 /// Commands that are not one action each ([`crate::tools::commands::ROWS`] holds those).
 pub const COMMANDS: &[(&str, Cover)] = &[
     ("project.add", Action("project", "add")),
+    (
+        "memory.habit_add",
+        Excluded("an agent proposes its own habits through project_memory"),
+    ),
+    (
+        "memory.habit_edit",
+        Excluded("only a person can rewrite a kept habit"),
+    ),
+    (
+        "dream.stop",
+        Excluded("a person ends a specific dream from its live progress view"),
+    ),
     // Batches (H10): typed, so a thread's batch belongs to its own swarm.
     (
         "captain.repositories",

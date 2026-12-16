@@ -307,6 +307,9 @@ pub enum Command {
     /// Dream now. Refused while a dream runs. Replies [`Reply::Started`].
     #[serde(rename = "dream.start")]
     Start { project: ProjectId },
+    /// Stop just this run and keep its completed writes. Replies [`crate::Reply::Accepted`].
+    #[serde(rename = "dream.stop")]
+    Stop { project: ProjectId, run: u64 },
     /// Replace the swarm's dream config. Replies [`crate::Reply::Accepted`].
     #[serde(rename = "dream.configure")]
     Configure { project: ProjectId, config: Config },
@@ -321,6 +324,7 @@ impl Command {
         match self {
             Command::List { project }
             | Command::Start { project }
+            | Command::Stop { project, .. }
             | Command::Configure { project, .. }
             | Command::Revert { project, .. } => project,
         }

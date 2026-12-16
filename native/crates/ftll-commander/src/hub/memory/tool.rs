@@ -227,9 +227,8 @@ async fn read(
             let actor = role(core, &project, &thread)?;
             let now = core.now();
             // Dreaming (H8)
-            if actor == Actor::Dream
-                && let Ok(run) = crate::hub::dream::open_run(core, &project, &thread)
-            {
+            if actor == Actor::Dream {
+                let run = crate::hub::dream::open_run(core, &project, &thread)?;
                 crate::hub::dream::reading(core, &run, path.as_deref(), now)?;
             }
             f(core, &project, now)
@@ -337,6 +336,27 @@ pub async fn command(
                     },
                 )
                 .map(written),
+                Command::HabitAdd { text, .. } => {
+                    super::apply(core, &signed, Change::ProposeHabit { text })?;
+                    listing(core)
+                }
+                Command::HabitEdit {
+                    habit,
+                    expected_text,
+                    text,
+                    ..
+                } => {
+                    super::apply(
+                        core,
+                        &signed,
+                        Change::EditHabit {
+                            habit,
+                            expected_text,
+                            text,
+                        },
+                    )?;
+                    listing(core)
+                }
                 Command::Habit { habit, action, .. } => {
                     super::apply(core, &signed, Change::Habit { habit, action })?;
                     listing(core)
