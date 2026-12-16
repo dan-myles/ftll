@@ -879,7 +879,7 @@ fn viewer(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let sheet = glass::dialog(
         &th.solid(solid),
         col()
-            .key("image-zoom")
+            .key("image-sheet")
             .role("dialog")
             .label(title.to_owned())
             .w(width)
@@ -906,7 +906,7 @@ fn viewer(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
                     .on_press(close),
             ),
     )
-    .child(col().key("image-sheet").motion(motion::GLIDE).child(content))
+    .child(col().key("image-zoom").motion(motion::GLIDE).child(content))
     .child(
         row()
             .key("image-controls")
