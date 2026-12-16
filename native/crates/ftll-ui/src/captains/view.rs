@@ -267,6 +267,7 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
             ),
         );
     }
+    sections.push(super::repositories::view(s, th, captain));
     // Batches (H10): its batches as cards, and the way to start one.
     sections.extend(crate::captains::swarm::section(
         s,

@@ -1,0 +1,93 @@
+//! Drive the installed desktop executable against two disposable scripted satellites.
+use super::{MachineStatus, StreamItem, WAIT, fleet, thread_on, until_status};
+use crate::e2e_bootstrap::git;
+use crate::e2e_composer::{run_desktop_at_size, snapshot};
+use ftll_protocol::Request;
+use serde_json::json;
+
+#[tokio::test]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/swarms-ui.sh"]
+async fn desktop_attaches_a_second_repo_and_runs_the_batch_on_both_machines() {
+    let root = tempfile::tempdir().unwrap();
+    let repos = tempfile::tempdir().unwrap();
+    let init = |name: &str| {
+        let path = repos.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        git(&path, &["init", "-q", "-b", "main"]);
+        git(&path, &["commit", "--allow-empty", "-qm", "initial"]);
+        path
+    };
+    let fleet = fleet(root.path(), 2);
+    until_status(&fleet, &["sat-0", "sat-1"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (home, thread) = thread_on(&mut client, &init("app"), "sat-0").await;
+    let (docs, _) = thread_on(&mut client, &init("docs"), "sat-1").await;
+    let script = json!([
+        {"t":0.1,"type":"move","key":format!("thread-{}",thread.id),"wait_s":60},
+        {"t":0.2,"key":"rail-swarms","wait_s":60},
+        {"t":0.4,"key":"swarms-empty-new","wait_s":60},
+        {"t":0.6,"key":"named-swarm-repo","wait_s":60},
+        {"t":0.7,"key":format!("named-swarm-repo-{}",home.id),"wait_s":60},
+        {"t":0.9,"key":"named-swarm-name","wait_s":60},
+        {"t":1.0,"paste":"Release checks"},
+        {"t":1.2,"key":"named-swarm-create","wait_s":60},
+        {"t":1.7,"key":"swarm-repositories","wait_s":60},
+        {"t":1.9,"key":format!("swarm-attach-{}",docs.id),"wait_s":60},
+        {"t":2.1,"key":"swarm-attach-save","wait_s":60},
+        {"t":2.4,"key":"swarm-batch-start","wait_s":60},
+        {"t":2.8,"key":"batch-repos","wait_s":60},
+        {"t":3.0,"key":format!("batch-repo-{}",docs.id),"wait_s":60},
+        {"t":3.1,"key":"batch-repos","wait_s":60},
+        {"t":3.3,"key":"batch-start-title","wait_s":60},
+        {"t":3.4,"paste":"Release checks"},
+        {"t":3.6,"key":"batch-start-brief","wait_s":60},
+        {"t":3.7,"paste":"say Checked {key}"},
+        {"t":4.0,"type":"mark","name":"before"},
+        {"t":4.2,"key":"batch-start-go","wait_s":60},
+        {"t":4.5,"type":"move","key":"batch-report-text","wait_s":60},
+        {"t":5.0,"type":"mark","name":"after"}
+    ]);
+    let (sheet, rollup) = run_desktop_at_size(root.path(), fleet.commander().addr, script, "1440x900").await;
+    for (tree, key) in [
+        (&sheet, "batch-repos"),
+        (&sheet, "batch-routing"),
+        (&rollup, "batch-report-text"),
+        (&rollup, "batch-item-app"),
+        (&rollup, "batch-item-docs"),
+    ] {
+        assert!(
+            tree.iter().any(|el| el["key"] == key && el["exiting"] != true),
+            "missing {key}"
+        );
+    }
+    client.request(Request::SubscribeHub).await.unwrap();
+    let batch = tokio::time::timeout(WAIT, async {
+        loop {
+            if let StreamItem::Hub(hubs) = client.next_item_within(WAIT).await
+                && let Some(b) = hubs.batches.iter().find(|b| b.settled())
+            {
+                break b.clone();
+            }
+        }
+    })
+    .await
+    .expect("batch settled");
+    assert_eq!(batch.rollup().done, 2);
+    let mut worktrees = std::collections::HashSet::new();
+    for (target, machine) in [(&home, "sat-0"), (&docs, "sat-1")] {
+        let item = batch.items.iter().find(|i| i.project == target.id).unwrap();
+        let state = tokio::time::timeout(WAIT, snapshot(&mut client, item.thread.as_ref().unwrap()))
+            .await
+            .unwrap();
+        assert_eq!(state.thread.project, target.id);
+        assert_eq!(state.thread.machine.as_ref().unwrap().as_str(), machine);
+        let workspace = state.thread.workspace.unwrap();
+        assert!(workspace.worktree && workspace.repositories.is_empty());
+        assert_ne!(workspace.path, target.path);
+        assert!(worktrees.insert(workspace.path));
+    }
+    println!(
+        "Desktop created Release checks, attached docs and collected both results. Each task ran on its own satellite in a separate worktree."
+    );
+    fleet.stop().unwrap();
+}

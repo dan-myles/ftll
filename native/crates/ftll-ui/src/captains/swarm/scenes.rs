@@ -220,6 +220,39 @@ pub fn start(s: &mut State) {
     }
 }
 
+/// A named swarm spanning the home project and a second repository.
+pub fn repositories(s: &mut State) {
+    crate::swarms::scenes::list(s);
+    let Some(other) = s
+        .store
+        .shell
+        .projects
+        .iter()
+        .find(|p| p.name == "website")
+        .map(|p| p.id.clone())
+    else {
+        return;
+    };
+    let mut hubs = s.store.hubs.clone();
+    let lead = &mut hubs.captains[0];
+    lead.repositories = vec![other.clone()];
+    lead.repository_revision = 1;
+    lead.name = "Rust upgrades".into();
+    s.apply(Update::Stream {
+        topic: Topic::Hub,
+        item: StreamItem::Hub(Box::new(hubs)),
+    });
+    s.start_batch(Some((PROJECT.into(), named())));
+    if let Some(start) = &mut s.hub.batches.start {
+        start.repositories.push(other);
+        start.title = TextEdit::new("Rust 1.91 upgrade");
+        start.brief = TextEdit::new(
+            "Update the toolchain to Rust 1.91. Run the tests and open a pull request if they pass.",
+        );
+        start.parallel = 6;
+    }
+}
+
 /// Each completed item and its newly queued reviewer arrive in the same hub update.
 pub fn review_results(s: &mut State) {
     crate::captains::scenes::page(s);

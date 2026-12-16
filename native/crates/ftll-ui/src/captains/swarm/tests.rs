@@ -87,6 +87,7 @@ fn a_batch_starts_from_its_swarms_overview_and_its_view_opens_once_the_stream_ha
     type_into(&mut rt, "batch-start-title", "Bump deps");
     type_into(&mut rt, "batch-start-brief", "Bump {key}'s dependencies: {input}");
     type_into(&mut rt, "batch-start-items", "api: minor only, web, cli");
+    press(&mut rt, "batch-collect");
     press(&mut rt, "batch-collect-Review");
     press(&mut rt, "batch-start-go");
     let Some(Command::Swarm(wire::Command::Launch(launch))) = sent(&recorder).last().cloned() else {
@@ -100,6 +101,13 @@ fn a_batch_starts_from_its_swarms_overview_and_its_view_opens_once_the_stream_ha
         "it belongs to the swarm whose page it came from"
     );
     assert_eq!(launch.items.len(), 3);
+    assert!(
+        launch.worktree
+            && launch
+                .items
+                .iter()
+                .all(|item| item.project.as_ref() == Some(&launch.project))
+    );
     assert_eq!(launch.collect, wire::Collect::Review);
     assert_eq!(launch.items[0].input.as_deref(), Some("minor only"));
     assert_eq!((launch.max_parallel, launch.retry.attempts), (4, 2));
@@ -139,6 +147,67 @@ fn a_batch_starts_from_its_swarms_overview_and_its_view_opens_once_the_stream_ha
 }
 
 #[test]
+fn a_batch_uses_only_confirmed_repositories_and_one_worktree_per_item() {
+    let (mut rt, recorder) = runtime(crate::captains::scenes::page);
+    let other = rt
+        .state
+        .store
+        .shell
+        .projects
+        .iter()
+        .find(|p| p.name == "website")
+        .unwrap()
+        .id
+        .clone();
+    let key = format!("batch-repo-{other}");
+    press(&mut rt, "swarm-repositories");
+    press(&mut rt, &format!("swarm-attach-{other}"));
+    press(&mut rt, "swarm-attach-save");
+    let sent_commands = sent(&recorder);
+    assert!(
+        matches!(sent_commands.last(), Some(Command::Captain(ftll_protocol::captain::Command::Repositories {
+        projects, expected_revision: 0, ..
+    })) if projects == std::slice::from_ref(&other))
+    );
+    reply(&mut rt, sent_commands.len(), Reply::Accepted);
+    press(&mut rt, "swarm-batch-start");
+    press(&mut rt, "batch-repos");
+    assert!(rt.find(&key).is_none(), "the hub has not confirmed access");
+    let mut hubs = rt.state.store.hubs.clone();
+    hubs.captains[0].repositories.push(other.clone());
+    hubs.captains[0].repository_revision = 1;
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Hub,
+            item: StreamItem::Hub(Box::new(hubs)),
+        })
+    });
+    rt.frame(1. / 60.);
+    press(&mut rt, &key);
+    press(&mut rt, "batch-repos");
+    type_into(&mut rt, "batch-start-title", "Update Rust");
+    type_into(
+        &mut rt,
+        "batch-start-brief",
+        "Update the toolchain and run the tests.",
+    );
+    press(&mut rt, "batch-start-parallel");
+    press(&mut rt, "batch-start-parallel-2");
+    press(&mut rt, "batch-routing");
+    press(&mut rt, "batch-route-auto");
+    press(&mut rt, "batch-start-go");
+    let Some(Command::Swarm(wire::Command::Launch(launch))) = sent(&recorder).last().cloned() else {
+        panic!("no batch");
+    };
+    let tasks = launch.planned().unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0].project, launch.project);
+    assert_eq!(tasks[1].project, other);
+    assert!(launch.worktree);
+    assert_eq!(launch.max_parallel, 2);
+}
+
+#[test]
 fn a_batchs_card_opens_its_view_which_cancels_reads_its_report_and_opens_an_items_thread() {
     // Running: the card opens the view; Cancel asks once, then cancels.
     let (mut rt, recorder) = runtime(scenes::motion);
@@ -153,6 +222,17 @@ fn a_batchs_card_opens_its_view_which_cancels_reads_its_report_and_opens_an_item
             batch: BatchId(BATCH.into())
         }))
     );
+
+    let (mut rt, _) = runtime(scenes::view);
+    let waiting = rt.state.store.hubs.batches[0]
+        .items
+        .iter()
+        .find(|item| item.state == wire::ItemState::Waiting)
+        .unwrap()
+        .thread
+        .clone();
+    press(&mut rt, "batch-review");
+    assert_eq!(rt.state.selected, waiting);
 
     // Settled: its report is read once, and shows.
     let (mut rt, recorder) = runtime(scenes::settled);
@@ -174,6 +254,7 @@ fn a_batchs_card_opens_its_view_which_cancels_reads_its_report_and_opens_an_item
     );
     assert!(rt.find("batch-report-text").is_some());
     // An item opens its thread.
+    press(&mut rt, "batch-show-all");
     press(&mut rt, "batch-item-ftll-protocol");
     assert_eq!(rt.state.selected, Some("t-ftll-protocol".into()));
 }

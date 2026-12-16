@@ -519,6 +519,7 @@ pub const SCENES: &[Scene] = &[
     ("batch-view-settled", crate::captains::swarm::scenes::view_settled),
     ("batch-review", crate::captains::swarm::scenes::review),
     ("batch-start", crate::captains::swarm::scenes::start),
+    ("batch-repos", crate::captains::swarm::scenes::repositories),
     ("hub", crate::hub::scenes::page),
     ("hub-waiting", crate::hub::scenes::waiting),
     ("hub-empty", crate::hub::scenes::empty),

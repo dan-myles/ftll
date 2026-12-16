@@ -21,6 +21,7 @@ mod tests;
 use std::hash::{Hash, Hasher};
 
 use ftll_client::Update;
+use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::swarm::{self as wire, Batch, BatchId, BatchState, ItemState, Owner};
 use ftll_protocol::{Command, ProjectId, Reply, RequestId};
 use rune::{El, ScrollSpec, col, el, row};
@@ -49,6 +50,7 @@ pub struct BatchUi {
     pub report: Option<(BatchId, String)>,
     /// Cancel was pressed once: the next press cancels.
     pub confirm_cancel: bool,
+    show_all: bool,
 }
 
 /// An item's mark and its state in words.
@@ -127,6 +129,7 @@ impl State {
             }
         }
         self.hub.batches.confirm_cancel = false;
+        self.hub.batches.show_all = false;
         self.hub.batches.open = Some(id);
         self.batches_sync();
     }
@@ -325,9 +328,168 @@ pub fn section(s: &State, th: &Theme, project: &ProjectId, owner: &Owner) -> Vec
     out
 }
 
+fn waiting(s: &State, th: &Theme, item: &wire::Item) -> Option<El> {
+    let thread = item.thread.clone()?;
+    let entry = s
+        .store
+        .queue
+        .as_ref()
+        .and_then(|q| q.entries.iter().find(|e| e.thread.as_ref() == Some(&thread)));
+    let question = entry.map_or_else(|| th.tr("Open the thread").to_owned(), |e| e.title.clone());
+    let key = entry.map(|e| e.key.clone());
+    let p = palette(th);
+    Some(
+        row()
+            .key("batch-waiting")
+            .w_full()
+            .center_y()
+            .gap(space::X3)
+            .pl(space::X4)
+            .py(space::X1)
+            .border_sides([0., 0., 0., 2.], p.signal)
+            .child(
+                col()
+                    .w(0.)
+                    .grow(1.)
+                    .shrink()
+                    .gap(6.)
+                    .child(
+                        text::clipped(
+                            th,
+                            localized!(th, "{} needs you", "{} te necesita", item.key),
+                            brand::geist(14., 500., 21.),
+                        )
+                        .color(p.signal),
+                    )
+                    .child(text::clipped(th, question, brand::geist(16., 400., 24.)).color(p.foreground)),
+            )
+            .child(
+                theme::button(th, "batch-review", th.tr("Review"), Tone::Primary).on_press(
+                    move |s: &mut State| {
+                        if let Some(key) = &key {
+                            s.open_entry(key.clone());
+                        } else {
+                            s.select(thread.clone());
+                        }
+                    },
+                ),
+            ),
+    )
+}
+
+fn results(s: &State, th: &Theme, batch: &Batch, now: i64) -> Vec<El> {
+    let mut rows = Vec::new();
+    let p = palette(th);
+    if let Some(prompt) = batch
+        .items
+        .iter()
+        .find(|i| i.state == ItemState::Waiting)
+        .and_then(|item| waiting(s, th, item))
+    {
+        rows.push(prompt);
+    }
+    let all = s.hub.batches.show_all;
+    let n = batch.items.len();
+    let title = if all {
+        localized!(th, "All results", "Todos los resultados")
+    } else {
+        localized!(th, "Latest results", "Últimos resultados")
+    };
+    rows.push(
+        row()
+            .key("batch-agents")
+            .h(56.)
+            .w_full()
+            .center_y()
+            .child(text::line(th, title, brand::geist(17., 520., 26.)).color(p.foreground))
+            .child(el().grow(1.))
+            .children((n > 6).then(|| {
+                let label = if all {
+                    localized!(th, "Show latest", "Mostrar recientes")
+                } else {
+                    localized!(th, "Show all {n}", "Ver los {n}")
+                };
+                theme::button(th, "batch-show-all", &label, Tone::Quiet)
+                    .on_press(move |s: &mut State| s.hub.batches.show_all = !all)
+            })),
+    );
+    let mut items: Vec<_> = batch.items.iter().enumerate().collect();
+    if !all {
+        items.sort_by_key(|(_, item)| std::cmp::Reverse(item.ended_at.or(item.started_at)));
+        items.truncate(6);
+    }
+    for (index, item) in items {
+        let (mark, word) = status_of(item.state);
+        let word = th.tr(word);
+        let mut meta = match (&item.answer, &item.note, item.state) {
+            (Some(answer), _, ItemState::Done) => answer.clone(),
+            (_, Some(note), ItemState::Failed | ItemState::Queued) => note.clone(),
+            _ => word.to_owned(),
+        };
+        if item.attempt > 1 {
+            meta.push_str(&localized!(th, " · try {}", " · intento {}", item.attempt));
+        }
+        let tail = item
+            .started_at
+            .map(|start| elapsed(item.ended_at.unwrap_or(now) - start));
+        let title = item_title(batch, item);
+        let key = if batch.models.len() > 1 {
+            format!("batch-item-{index}-{}", item.key)
+        } else {
+            format!("batch-item-{}", item.key)
+        };
+        let machine = item.machine.as_ref().map_or("", |m| m.as_str());
+        let line = row()
+            .key(key.clone())
+            .h(size::THREAD_TWO)
+            .w_full()
+            .gap(space::X3)
+            .center_y()
+            .trace_name(ftll_design::audit::render::BATCH_ROW_TRACE)
+            .border_sides(glass::TOP, p.border)
+            .child(parts::mark(th, mark))
+            .child(
+                text::clipped(th, &title, brand::geist(14., 500., 21.))
+                    .color(p.foreground)
+                    .w(0.)
+                    .grow(1.),
+            )
+            .child(
+                text::clipped(th, machine, text::UI)
+                    .color(p.muted_foreground)
+                    .w(76.),
+            )
+            .child(motion::screen(
+                text::clipped(th, meta, brand::geist(14., 400., 21.))
+                    .key(format!("{key}-meta-{word}"))
+                    .w(0.)
+                    .grow(1.5)
+                    .color(p.muted_foreground),
+            ))
+            .child(
+                text::line(th, tail.unwrap_or_default(), text::FIGURE)
+                    .w(62.)
+                    .color(p.muted_foreground),
+            );
+        rows.push(match item.thread.clone() {
+            Some(thread) => motion::hover(
+                line.role("button")
+                    .label(format!("{title}, {word}"))
+                    .focusable(true)
+                    .hit(),
+                p.accent,
+            )
+            .on_press(move |s: &mut State| s.select(thread.clone())),
+            None => line,
+        });
+    }
+    rows
+}
+
 /// The batch's view, in its swarm page's right column.
 pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
     let now = s.sidebar.now();
+    let p = palette(th);
     let rollup = batch.rollup();
     let state = match batch.state {
         BatchState::Running => Status::Running,
@@ -336,16 +498,20 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
     let mut head = row()
         .key("batch-view-head")
         .w_full()
-        .h(size::BAR)
+        .min_h(76.)
         .px(space::X5)
         .gap(space::X3)
         .center_y()
         .border_sides(glass::BOTTOM, th.line)
         .child(parts::mark(th, state))
         .child(
-            text::clipped(th, batch.title.clone(), text::UI_STRONG)
-                .color(th.ink)
-                .shrink(),
+            text::clipped(
+                th,
+                batch.title.clone(),
+                brand::geist(32., 450., 40.).tracking(-1.12),
+            )
+            .color(th.ink)
+            .shrink(),
         )
         .child(el().grow(1.0));
     if !batch.settled() {
@@ -392,7 +558,7 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
             words.push_str(th.tr(" · canceled"));
         }
         motion::replace(
-            text::clipped(th, format!("{words} · {}", took(batch, now)), text::UI)
+            text::clipped(th, words, brand::BODY)
                 .key("batch-standing")
                 .color(th.ink2),
         )
@@ -412,7 +578,7 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
         if rollup.queued > 0 {
             parts.push(localized!(th, "{} queued", "{} en cola", rollup.queued));
         }
-        parts.push(took(batch, now));
+
         motion::replace(
             row()
                 .key("batch-standing-running")
@@ -425,8 +591,8 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
                     "batch-view-landed",
                     rollup.landed(),
                     rollup.total(),
-                    text::UI,
-                    th.ink2,
+                    brand::geist(34., 450., 51.),
+                    p.foreground,
                 ))
                 .child(
                     text::clipped(th, parts.join(" · "), text::UI)
@@ -436,7 +602,12 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
                 ),
         )
     };
-    let mut policy = vec![localized!(th, "{} at a time", "{} a la vez", batch.max_parallel)];
+    let began = crate::sidebar::threads::clock(batch.created_at);
+    let mut policy = vec![
+        localized!(th, "Started at {began}", "Inicio a las {began}"),
+        localized!(th, "{} elapsed", "{} transcurrido", took(batch, now)),
+        localized!(th, "{} at a time", "{} a la vez", batch.max_parallel),
+    ];
     policy.push(match batch.retry.attempts {
         1 => th.tr("no retries").into(),
         n => localized!(th, "up to {n} tries", "hasta {n} intentos"),
@@ -448,78 +619,9 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
         .pt(space::X4)
         .pb(space::X2)
         .gap(space::X1)
-        .child(standing)
-        .child(text::line(th, policy.join(" · "), text::FIGURE).color(th.ink3));
-    let mut rows: Vec<El> = Vec::with_capacity(batch.items.len() + 4);
-    rows.push(parts::pane_heading(
-        th,
-        "batch-agents",
-        &icon::BOT,
-        th.tr("Agents"),
-        Some(batch.items.len()),
-    ));
-    for item in &batch.items {
-        let (mark, word) = status_of(item.state);
-        let word = th.tr(word);
-        let mut meta = vec![word.to_owned()];
-        if let Some(machine) = &item.machine {
-            meta.push(machine.to_string());
-        }
-        // One reason, said once: how many tries a settled item took, which try a working one
-        // is on; a note only where it says why (failed, placed again).
-        if item.attempt > 1 {
-            meta.push(if item.state.settled() {
-                localized!(th, "{} tries", "{} intentos", item.attempt)
-            } else {
-                localized!(th, "try {}", "intento {}", item.attempt)
-            });
-        }
-        match (&item.answer, &item.note) {
-            (Some(answer), _) if item.state == ItemState::Done => {
-                meta.push(format!("\u{201c}{answer}\u{201d}"))
-            }
-            (_, Some(note)) if matches!(item.state, ItemState::Failed | ItemState::Queued) => {
-                meta.push(note.clone())
-            }
-            _ => {}
-        }
-        let tail = match (item.started_at, item.ended_at) {
-            (Some(start), Some(end)) => Some(elapsed(end - start)),
-            (Some(start), None) if item.state.at_work() => Some(elapsed(now - start)),
-            _ => None,
-        };
-        let title = item_title(batch, item);
-        // Clear the previous status before showing a result in the same line.
-        let meta = motion::screen(
-            text::clipped(th, meta.join(" · "), text::FIGURE)
-                .key(format!("batch-item-meta-{}.{word}", item.key))
-                .color(if mark == Status::Waiting { th.ink2 } else { th.ink3 }),
-        );
-        // The pane's row, in a family of its own: these line up with each other at the batch
-        // view's edge, not with the overview's rows.
-        let row = parts::two_line_row(
-            th,
-            &format!("batch-item-{}", item.key),
-            &title,
-            Some(mark),
-            meta,
-            tail,
-        )
-        .trace_name(ftll_design::audit::render::BATCH_ROW_TRACE);
-        // Motion (A1): an item placed later (a retry on another machine) rises in.
-        let row = motion::enter(row);
-        rows.push(match &item.thread {
-            Some(thread) => {
-                let thread = thread.clone();
-                motion::hover(
-                    row.role("button").label(format!("{title}, {word}")).hit(),
-                    th.hover,
-                )
-                .on_press(move |s: &mut State| s.select(thread.clone()))
-            }
-            None => row,
-        });
-    }
+        .child(text::clipped(th, policy.join(" · "), brand::geist(14., 400., 21.)).color(p.muted_foreground))
+        .child(standing);
+    let mut rows = results(s, th, batch, now);
     if batch.settled() && batch.report {
         rows.push(parts::pane_heading(
             th,
@@ -531,7 +633,7 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
         match s.hub.batches.report.as_ref().filter(|(b, _)| b == &batch.id) {
             Some((_, text)) => {
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                (theme::key(th), &batch.id, text.len()).hash(&mut hasher);
+                (theme::key(th), &batch.id, text).hash(&mut hasher);
                 let (theme, src) = (*th, text.clone());
                 // Motion (A1): the report rises in under the agents when the commander has it.
                 rows.push(

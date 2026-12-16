@@ -14,6 +14,7 @@
 pub mod create;
 pub mod drive;
 mod form;
+mod repositories;
 pub mod scenes;
 // Batches (H10)
 pub mod swarm;
@@ -49,6 +50,7 @@ pub struct CaptainsUi {
     /// The create sheet, while it shows.
     pub create: Option<create::Create>,
     pub drive: drive::DriveUi,
+    repositories: Option<repositories::Edit>,
     /// Delete was pressed once on the open page: the next press deletes.
     pub confirm_delete: bool,
     /// A swarm just made, whose page opens once the stream has it.
@@ -75,6 +77,7 @@ impl State {
         let same = self.hub.captains.open.as_ref() == Some(&id);
         self.open_hub(captain.project.clone());
         if !same {
+            self.hub.captains.repositories = None;
             self.hub.captains.tab = Tab::Chat;
             self.hub.captains.drive = drive::DriveUi::default();
         }
@@ -241,6 +244,7 @@ impl State {
 
     /// Answers to the Drive's reads and saves, and the create sheet's.
     pub(crate) fn captains_update(&mut self, update: &Update) {
+        self.repositories_update(update);
         self.drive_update(update);
         self.create_update(update);
         // Batches (H10)
