@@ -548,11 +548,13 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         }
         if s.viewing_project_overview() || s.hub.threads.shown || memory_open(s, project) {
             let body = if memory_open(s, project) {
-                memory::view(s, th)
+                motion::screen(memory::view(s, th))
             } else if s.hub.threads.shown {
-                threads::view(s, th, project)
+                // The scroll surface meets the selected rule. Only the
+                // heading and rows fade in when the split closes.
+                motion::cut(threads::view(s, th, project))
             } else {
-                workspace::view(s, th, hub)
+                motion::screen(workspace::view(s, th, hub))
             };
             return rune::col()
                 .key("hub")
@@ -562,11 +564,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .shrink()
                 .w_full()
                 .h(0.)
-                // Keep the surface behind the new tab opaque while its
-                // contents arrive over the space the transcript just left.
-                .fill(ftll_design::theme::brand::palette(th).background)
                 .child(memory::tabs(s, th, window.0 - s.side_width()))
-                .child(motion::screen(body));
+                .child(body);
         }
     }
     let right = !artifacts_open(s, project)
@@ -642,7 +641,6 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         ));
     let root = row()
         .key("hub")
-        .fill(ftll_design::theme::brand::palette(th).background)
         .role("main")
         .label(th.tr("Swarm"))
         .grow(1.0)

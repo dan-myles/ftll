@@ -432,7 +432,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                 .fill(p.background)
                 .scroll(ScrollSpec { stick_bottom: false })
                 .child(
-                    col()
+                    motion::screen(col().key("hub-threads-heading"))
                         .w_full()
                         .max_w(940.)
                         .gap(4.)
@@ -449,7 +449,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                             .color(p.muted_foreground),
                         ),
                 )
-                .child(list),
+                .child(motion::screen(list)),
         )
 }
 
