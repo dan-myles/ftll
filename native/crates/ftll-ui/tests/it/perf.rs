@@ -1288,7 +1288,20 @@ fn model_catalog_keys() {
             }
         }
         let search = emit_spread("composer.catalog.search", n, &mut search).1;
-        runs.push(opened.max(down).max(search));
+        // Filter to a hundred matches and move beyond the first viewport.
+        press(&mut rt, Key::Text("model-00".into()), Mods::default());
+        steps.clear();
+        for _ in 0..64 {
+            steps.push(press(&mut rt, Key::Down, Mods::default()));
+        }
+        let filtered = emit_spread("composer.catalog.filtered_down", n, &mut steps).1;
+        for _ in 0..120 {
+            rt.frame(FRAME);
+        }
+        let (_, y) = rt.find("model-provider-2/model-0064").unwrap();
+        let [_, top, _, height] = rt.presented("picker").unwrap().0;
+        assert!((top..top + height).contains(&y));
+        runs.push(opened.max(down).max(search).max(filtered));
     }
     assert!(
         runs.iter().min().unwrap() < &Duration::from_micros(8_333),

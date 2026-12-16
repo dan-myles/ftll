@@ -294,3 +294,104 @@ fn sent_images_and_the_viewer_rest_between_actions() {
     runs.sort();
     assert!(runs[1] < Duration::from_millis(8), "image viewer {runs:?}");
 }
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::thread::composer_ -- --nocapture --test-threads=1"
+)]
+fn composer_choices_and_previews_rest_between_edits() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("composer-suggestion", "use-suggestion"),
+        ("composer-goal", "thread-goal"),
+        ("composer-compare", "compare-send"),
+        ("composer-pr", "reference-96"),
+        ("composer-pr-history", "reference-94"),
+        ("composer-mention", "mention-file-apps/daemon/src/projects.rs"),
+        (
+            "composer-mentions",
+            "mention-file-crates/ftll-opencode/src/openapi.rs",
+        ),
+        ("composer-skills", "skill-perf-profile"),
+        ("composer-context", "composer-terminal-preview"),
+        ("host-picker", "host-menu"),
+        ("composer-attachments", "attachment-1"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+}
+
+/// The goal can be thousands of turns behind the current plan. Only the
+/// plan changes while an agent works through it.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::thread::composer_ -- --nocapture --test-threads=1"
+)]
+fn composer_goal_progress_in_a_long_thread_stays_within_a_frame() {
+    use ftll_client::Topic;
+    use ftll_protocol::{Event, Todo, TodoStatus, TurnItemBody};
+    use ftll_ui::motion;
+    const TURNS: usize = 5_000;
+    let _alone = budget_alone();
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let mut update = transcript(1, TURNS);
+        let Update::Stream {
+            item: StreamItem::Thread(snapshot),
+            ..
+        } = &mut update
+        else {
+            unreachable!()
+        };
+        snapshot.items[0].body = ftll_ui::thread::scenes::user("/goal Check every revision");
+        let plan = |done| TurnItemBody::TodoList {
+            todos: (0..4)
+                .map(|i| Todo {
+                    content: format!("Check revision {i}"),
+                    status: if i < done {
+                        TodoStatus::Completed
+                    } else {
+                        TodoStatus::Pending
+                    },
+                })
+                .collect(),
+        };
+        let at = snapshot.items.len() - 2;
+        snapshot.items[at].body = plan(0);
+        let mut item = snapshot.items[at].clone();
+        let mut rt = window(|s| {
+            connected(s);
+            s.apply(shell(100));
+            s.select("t1".into());
+            s.apply(update);
+        });
+        rt.set_viewport(NARROW, 2.);
+        rt.frame(0.);
+        rests(&mut rt, "active goal");
+        assert!(rt.find("thread-goal").is_some());
+        let mut frames = Vec::with_capacity(120);
+        for step in 1..=120 {
+            let done = step % 5;
+            item.body = plan(done);
+            let change = motion::event(
+                Topic::Thread(item.thread.clone()),
+                100 + step,
+                Event::ItemUpserted { item: item.clone() },
+            );
+            let start = Instant::now();
+            rt.update(move |s, tx| motion::apply(s, change, tx));
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+            if step <= 5 || step == 120 {
+                let label = format!("Active goal · {done} of 4 steps");
+                assert!(rt.elements().iter().any(|e| e.text.as_ref() == Some(&label)));
+            }
+        }
+        *run = emit_spread("composer.goal.progress", TURNS, &mut frames).1;
+        rests(&mut rt, "goal progress");
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(8), "goal progress {runs:?}");
+}
