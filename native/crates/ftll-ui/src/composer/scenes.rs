@@ -727,7 +727,7 @@ pub fn goal_changes(s: &mut State) {
         ))
     };
     let next = |ordinal, body| TurnItem {
-        id: format!("goal-{ordinal}").into(),
+        id: ftll_protocol::TurnItemId(format!("goal-{ordinal}")),
         ordinal,
         body,
         ..request.clone()
