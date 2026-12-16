@@ -37,6 +37,36 @@ pub(super) async fn capture(desktop: &mut Desktop, key: &str, name: &str) {
     println!("Construct {name} showed {key}");
 }
 
+/// A covered macOS window can stop presenting halfway through a transition.
+/// Focus and Space still reach the control even when its pointer target is moving.
+pub(super) async fn activate(desktop: &mut Desktop, key: &str) {
+    desktop.wait("main", key).await;
+    desktop
+        .call("input", json!({"window":"main", "focus_key":key}))
+        .await;
+    timeout(WAIT, async {
+        loop {
+            let tree = desktop.call("tree", json!({"window":"main"})).await;
+            if tree["tree"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["key"] == key && e["exiting"] != true && e["focused"] == true)
+            {
+                break;
+            }
+            desktop
+                .call("input", json!({"window":"main","focus_key":key}))
+                .await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("could not focus {key}"));
+    desktop
+        .call("input", json!({"window":"main","type":"type","text":" "}))
+        .await;
+}
+
 /// The model follows the scripted satellite. The native client and all links are real.
 pub(super) async fn fleet(
     root: &Path,
@@ -195,16 +225,16 @@ async fn route_an_idea_and_review_the_brief() {
         .await
         .unwrap();
     capture(&mut desktop, "chief-brief-read", "catch-up").await;
-    desktop.click("main", "chief-brief-read").await;
+    activate(&mut desktop, "chief-brief-read").await;
     desktop.wait("main", "brief-construct").await;
     capture(&mut desktop, "decision-diagram-0", "brief").await;
-    desktop.click("main", "brief-review-decision").await;
+    activate(&mut desktop, "brief-review-decision").await;
     let key = entry.key;
-    desktop.click("main", &format!("option-{key}-0-0")).await;
-    desktop.click("main", &format!("option-{key}-0-1")).await;
+    activate(&mut desktop, &format!("option-{key}-0-0")).await;
+    activate(&mut desktop, &format!("option-{key}-0-1")).await;
     let submit = format!("submit-{key}");
     capture(&mut desktop, &submit, "decision").await;
-    desktop.click("main", &submit).await;
+    activate(&mut desktop, &submit).await;
     let answer = timeout(WAIT, async {
         loop {
             if let Some(answer) = commander
