@@ -141,7 +141,9 @@ The checkout lives in the satellite's data folder (`repos/<host>/<owner>/<repo>`
 the upstream URL, so `git remote -v` and tools read true, but fetches and pushes for FTLL go
 through the construct. A shell command uses the shell's own Git configuration. Use `ftll_git` for
 the construct's authentication. FTLL rejects addresses with embedded HTTP credentials or SSH
-passwords. Existing checkouts outside the managed directory keep their own Git and forge settings.
+passwords. Existing GitHub folders also use the Construct for fetches, pushes, PR checkout and
+thread sync. FTLL refuses a GitHub push when the effective destination differs from the
+registered origin. Existing GitLab folders keep their local Git and glab settings.
 
 ### 2.4 Pushes and pull requests go through the construct
 
@@ -160,7 +162,7 @@ passwords. Existing checkouts outside the managed directory keep their own Git a
 
 ### 2.5 One GitHub client, on the construct
 
-The repo picker, GitHub issues, PR reviews and creation, managed thread sync and Autopilot
+The repo picker, GitHub issues, PR reviews and creation, thread sync and Autopilot
 share one gateway on the Construct.
 
 - **Reviews.** The project machine asks for the list, page, patch or current head over its

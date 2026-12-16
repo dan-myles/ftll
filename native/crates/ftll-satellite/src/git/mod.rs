@@ -27,6 +27,7 @@ pub mod ops;
 pub mod parse;
 pub mod pr;
 mod publish;
+mod upstream;
 // Pull requests (N3)
 pub mod review;
 // Issues (N3)
@@ -190,11 +191,6 @@ impl Git {
         Ok(forge)
     }
 
-    /// Select per checkout, before asking either CLI about the user's login.
-    async fn forge_for(&self, dir: &Path) -> Arc<dyn forge::Forge> {
-        self.gitlab.for_repo(dir).await.unwrap_or_else(|| self.forge())
-    }
-
     /// Uses `forge` for pull requests, read on `timing`.
     pub fn configure_forge(&self, forge: Arc<dyn forge::Forge>, timing: pr::Timing) {
         self.prs.configure(forge, timing);
@@ -346,7 +342,10 @@ impl<B: Backend> Orchestrator<B> {
                 let target = self.git_target(&thread).await?;
                 let forge = match self.managed_push(&target, request, false).await? {
                     Some(managed) => managed.forge().await?,
-                    None => self.git.forge_for(&target.dir).await.status().await,
+                    None => match self.git.local_forge(&target.dir).await {
+                        Ok(forge) => forge.status().await,
+                        Err(_) => ftll_protocol::git::Forge::Unknown,
+                    },
                 };
                 Ok(Reply::Forge { forge })
             }

@@ -393,7 +393,7 @@ impl<B: Backend> Orchestrator<B> {
             None
         };
         if pr.is_some() && managed.is_none() {
-            let forge = self.git.forge_for(&target.dir).await;
+            let forge = self.git.local_forge(&target.dir).await?;
             let state = forge.status().await;
             if let Some(why) = state.why() {
                 return Err(RpcError::new(ErrorCode::Unsupported, why));
@@ -527,6 +527,12 @@ impl<B: Backend> Orchestrator<B> {
             if let Some(managed) = managed {
                 managed.push(target, &status, plan, approved_hooks, done).await?;
             } else {
+                // A commit hook may have changed the remote since we chose the route.
+                if self.git.upstream_link(dir, &target.common).await?.is_some() {
+                    return Err(conflict(
+                        "The push destination changed. Review it before pushing again.",
+                    ));
+                }
                 let mut args = vec!["push", "--porcelain"];
                 if !tracked {
                     args.push("--set-upstream");
@@ -561,7 +567,7 @@ impl<B: Backend> Orchestrator<B> {
             done.pr = Some(self.pr_link(&target.thread, &detail).await?);
             return Ok(None);
         }
-        let forge = self.git.forge_for(dir).await;
+        let forge = self.git.local_forge(dir).await?;
         let found = forge
             .view(dir, &on_remote)
             .await

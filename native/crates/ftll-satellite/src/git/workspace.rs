@@ -304,7 +304,7 @@ async fn pull_request(
     number: u64,
     git_state: &super::Git,
 ) -> Result<(PathBuf, ftll_protocol::ThreadPr), RpcError> {
-    let link = git_state.managed_link(root).await?;
+    let link = git_state.upstream_link(root, root).await?;
     let detail = git_state
         .find_pr(&project.id, root, root, number.to_string())
         .await?;
@@ -347,7 +347,7 @@ async fn pull_request(
             .map_err(git_error)?;
         }
     } else {
-        let forge = git_state.forge_for(root).await;
+        let forge = git_state.local_forge(root).await?;
         let fetch = format!("+{}:{local}", forge.head_ref(number));
         git(
             root,
