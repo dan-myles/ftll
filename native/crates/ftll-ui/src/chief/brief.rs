@@ -196,7 +196,7 @@ pub(crate) fn request(s: &State, th: &Theme) -> Option<El> {
                     }) = s.queue.item.as_ref().map(|t| t.body.clone())
                         && let [question] = questions.as_slice()
                     {
-                        s.pick(&request, question, &value);
+                        s.draft_choice(&request, question, &value);
                     }
                 }),
             );

@@ -339,6 +339,9 @@ fn the_overview_can_collapse_filter_activity_and_append_to_the_profile_it_read()
 fn the_inline_question_opens_the_exact_choice_for_review_before_sending() {
     let (mut rt, sent) = runtime(scenes::today);
     press(&mut rt, "chief-choice-1");
+    rt.update(|s: &mut State, _| s.close_entry());
+    rt.frame(1. / 60.);
+    press(&mut rt, "chief-choice-1");
     assert!(sent.0.lock().unwrap().is_empty());
     press(&mut rt, "submit-notice:n:merge");
     assert!(matches!(sent.0.lock().unwrap().last(),
