@@ -202,7 +202,27 @@ fn today_opens_idea_activity_and_undo_targets_the_selected_route() {
         sent.0.lock().unwrap().last(),
         Some(Command::Chief(wire::Command::Activity))
     ));
-    let (mut rt, sent) = runtime(scenes::activity);
+    let (mut rt, sent) = runtime(|s| {
+        scenes::activity(s);
+        let failure = s.chief.activity.last_mut().unwrap();
+        failure.action = "chief.errand".into();
+        failure.summary.clone_from(&failure.action);
+        failure.outcome = "refused: Daily budget reached".into();
+    });
+    let rows = rt.elements();
+    assert!(rows.iter().any(|e| {
+        e.text
+            .as_deref()
+            .is_some_and(|t| t.contains("Refused: Daily budget reached"))
+    }));
+    assert!(rows.iter().any(|e| e.text.as_deref() == Some("Started a thread")));
+    for status in ["started", "attention", "Sent to the lead"] {
+        assert!(
+            !rows
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|t| t.ends_with(status)))
+        );
+    }
     press(&mut rt, "chief-undo-17");
     assert!(matches!(
         sent.0.lock().unwrap().last(),

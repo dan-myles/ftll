@@ -696,23 +696,21 @@ fn activity(s: &State, th: &Theme) -> El {
             .child(text::para(th, th.tr("No activity yet."), text::UI).color(palette(th).muted_foreground));
     }
     for entry in &s.chief.activity {
-        let mut detail =
-            col().w(0.).grow(1.).shrink().gap(space::X1).child(
-                text::para(th, activity_title(th, entry), text::UI_STRONG).color(palette(th).foreground),
+        let mut detail = col().w(0.).grow(1.).shrink().gap(space::X1).child(
+            text::para(th, activity_title(th, entry), brand::geist(14., 500., 21.))
+                .color(palette(th).foreground),
+        );
+        if let Some(context) = activity_context(th, entry) {
+            detail = detail.child(
+                text::para(th, context, brand::geist(13., 400., 20.)).color(palette(th).muted_foreground),
             );
-        if let Some(target) = &entry.target
-            && entry.action != "idea.route"
-        {
-            detail = detail.child(text::para(th, target, text::UI).color(palette(th).muted_foreground));
-        }
-        if entry.reason != "(no reason given)" {
-            detail =
-                detail.child(text::para(th, &entry.reason, text::UI).color(palette(th).muted_foreground));
         }
         body = body.child(
             row()
                 .w_full()
-                .gap(space::X4)
+                .gap(12.)
+                .pb(14.)
+                .border_sides(glass::BOTTOM, palette(th).border)
                 .child(
                     text::figure(
                         th,
@@ -727,24 +725,13 @@ fn activity(s: &State, th: &Theme) -> El {
                     )
                     .color(palette(th).muted_foreground),
                 )
-                .child(
-                    detail
-                        .child(text::para(th, &entry.outcome, text::UI).color(palette(th).muted_foreground))
-                        .children(entry.idea.map(|idea| {
-                            row().child(
-                                theme::button(
-                                    th,
-                                    &format!("chief-undo-{idea}"),
-                                    th.tr("Undo"),
-                                    Tone::Secondary,
-                                )
-                                .disabled(s.chief.control.is_some())
-                                .on_press(move |s: &mut State| {
-                                    s.control_chief(wire::Command::UndoIdea { idea })
-                                }),
-                            )
-                        })),
-                ),
+                .child(detail.children(entry.idea.map(|idea| {
+                    row().child(
+                        theme::button(th, &format!("chief-undo-{idea}"), th.tr("Undo"), Tone::Secondary)
+                            .disabled(s.chief.control.is_some())
+                            .on_press(move |s: &mut State| s.control_chief(wire::Command::UndoIdea { idea })),
+                    )
+                }))),
         );
     }
     body
@@ -758,12 +745,71 @@ fn activity_title(th: &Theme, entry: &wire::Activity) -> String {
         "idea.ask" => th.tr("Asked where to send an idea"),
         "idea.answer" => th.tr("Recorded your choice"),
         "idea.withdraw" => th.tr("Withdrew an idea"),
+        "notify_user" if entry.outcome == "urgent" => {
+            return localized!(th, "Sent an urgent notice", "Envió un aviso urgente");
+        }
         "notify_user" => th.tr("Sent a notice"),
         "thread.launch" => th.tr("Started a thread"),
+        "chief.errand" if entry.outcome == "finished" => {
+            return localized!(th, "Finished an errand", "Terminó un encargo");
+        }
+        "chief.errand" if entry.outcome == "failed" => {
+            return localized!(th, "An errand failed", "Falló un encargo");
+        }
+        "chief.errand" if entry.outcome.starts_with("refused") => {
+            return localized!(th, "Couldn’t start an errand", "No se pudo iniciar un encargo");
+        }
         "chief.errand" => th.tr("Started an errand"),
         "chief.pause" => th.tr("Paused Construct"),
         "chief.resume" => th.tr("Resumed Construct"),
-        _ => return entry.action.replace(['.', '_'], " "),
+        _ => return sentence(&entry.action.replace(['.', '_'], " ")),
     }
     .to_owned()
+}
+
+fn sentence(words: &str) -> String {
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// The audit records both the action and its result. Show a result only
+/// when it tells the reader something the title has not already said.
+fn activity_context(th: &Theme, entry: &wire::Activity) -> Option<String> {
+    let mut detail = Vec::new();
+    if entry.action != "idea.route"
+        && let Some(target) = entry.target.as_deref().filter(|t| !t.is_empty())
+    {
+        detail.push(target);
+    }
+    if !entry.reason.is_empty() && entry.reason != "(no reason given)" {
+        detail.push(&entry.reason);
+    }
+    let result = match (entry.action.as_str(), entry.outcome.trim()) {
+        (_, "" | "done")
+        | ("thread.launch", "started" | "launched")
+        | ("chief.errand", "accepted" | "finished" | "failed")
+        | ("notify_user", "attention" | "urgent")
+        | ("idea.route", "Sent to the lead") => None,
+        ("notify_user", "silent") => Some(localized!(
+            th,
+            "Saved without a notification",
+            "Guardado sin aviso"
+        )),
+        ("notify_user", "digest") => Some(localized!(th, "Included in the digest", "Incluido en el resumen")),
+        ("chief.pause", "paused, its running work stopped") => Some(localized!(
+            th,
+            "Stopped running work",
+            "Se detuvo el trabajo en curso"
+        )),
+        (_, "declined by the user") => Some(localized!(th, "You declined", "Lo rechazaste")),
+        (_, "it ran") => Some(localized!(th, "Completed", "Completado")),
+        (_, outcome) => Some(sentence(outcome)),
+    };
+    if let Some(result) = &result {
+        detail.push(result);
+    }
+    (!detail.is_empty()).then(|| detail.join(" · "))
 }
