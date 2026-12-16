@@ -353,15 +353,25 @@ fn files(s: &mut State, dir: crate::files::Dir) {
 
 pub fn files_loading(s: &mut State) {
     files(s, crate::files::Dir::Loading);
+    s.store.fleet = Some(crate::machines::scenes::fleet());
 }
 
 pub fn files_empty(s: &mut State) {
-    files(
-        s,
+    crate::files::scenes::tree(s);
+    s.files.dirs.insert(
+        "docs".into(),
         crate::files::Dir::Loaded {
             entries: vec![],
             truncated: false,
         },
+    );
+    s.files_toggle_dir("docs");
+}
+
+pub fn files_unavailable(s: &mut State) {
+    files(
+        s,
+        crate::files::Dir::Failed("studio went offline before the folder finished loading.".into()),
     );
 }
 

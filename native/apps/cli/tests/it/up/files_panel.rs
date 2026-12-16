@@ -151,6 +151,30 @@ async fn edit_files_and_restore_the_panel() {
     assert!(find(&editors, "open-in-files").is_some());
     println!("Found the saved line by name and content. Go to file opened main.rs and listed its editors.");
 
+    // Both folders belong to this disposable checkout. The unreadable one is still
+    // visible in its parent, so it exercises the real satellite's list failure.
+    let blocked = repo.join("unreadable");
+    fs::create_dir(repo.join("empty")).unwrap();
+    fs::create_dir(&blocked).unwrap();
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+    let (empty, failed) = desktop(json!([
+        {"t":0.1,"key":format!("thread-{id}"),"wait_s":60},
+        {"t":0.2,"key":"panel-toggle","wait_s":60},
+        {"t":0.3,"key":"tree-empty","wait_s":60},
+        {"t":0.4,"type":"move","key":"files-up","wait_s":60},
+        {"t":0.5,"type":"mark","name":"before"},
+        {"t":0.6,"key":"files-up","wait_s":60},
+        {"t":0.7,"key":"tree-unreadable","wait_s":60},
+        {"t":0.8,"key":"files-retry","wait_s":60},
+        {"t":0.9,"type":"move","key":"files-failed","wait_s":60},
+        {"t":1.0,"type":"mark","name":"after"}
+    ]))
+    .await;
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(find(&empty, "files-empty").is_some());
+    assert!(find(&failed, "files-retry").is_some());
+    println!("Returned from an empty folder and retried an unreadable folder.");
+
     // Pin only after the editor has a draft. The new group acknowledges the external writer,
     // so the stale save cannot race either the initial read or the replacement.
     let writer = async {
