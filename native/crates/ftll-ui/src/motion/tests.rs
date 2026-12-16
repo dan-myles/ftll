@@ -966,6 +966,16 @@ fn the_beats_spring_without_snapping() {
                     "missing {key}"
                 );
             }
+            let surface = run
+                .rec
+                .tracks
+                .iter()
+                .find(|t| t.path.ends_with("/hub-threads-list"))
+                .unwrap();
+            assert_eq!(
+                surface.frames[0].1.op, 1.,
+                "Threads faded its background under the tab rule"
+            );
             assert!(run.rt.find("workspace-overview").is_some());
             assert!(run.rt.find("workspace-send").is_none());
             assert!(run.rt.find("hub-chat").is_none());

@@ -418,8 +418,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         .w_full()
         .h(0.0)
         .child(
-            col()
-                .key("hub-threads-list")
+            motion::cut(col().key("hub-threads-list"))
                 .w_full()
                 .grow(1.0)
                 .shrink()
