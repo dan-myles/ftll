@@ -127,6 +127,21 @@ fn the_map_opens_on_the_fleet_follows_its_traffic_and_opens_what_is_pressed() {
     assert!(rt.find("map-side").is_none());
     assert!((rt.find("map-node-m-pi").unwrap().0 - pi).abs() < 0.5);
 
+    // Close again while the ring is still making room. The return starts where it is.
+    press(&mut rt, "map-link-m-studio");
+    for _ in 0..5 {
+        rt.frame(1.0 / 60.0);
+    }
+    let fitting = rt.state.fleet.map.fit.fraction;
+    assert!(fitting > 0.0 && fitting < 1.0);
+    rt.update(|s, _| s.map_select(None));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.fleet.map.fit.fraction, fitting);
+    for _ in 0..45 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!((rt.find("map-node-m-pi").unwrap().0 - pi).abs() < 0.5);
+
     // A link's readout opens its lanes.
     press(&mut rt, "map-link-m-studio");
     for _ in 0..45 {

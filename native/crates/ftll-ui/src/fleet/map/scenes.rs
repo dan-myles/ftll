@@ -191,7 +191,7 @@ pub fn motion(s: &mut State) {
     busy.at = 1000;
     busy.links[0].rates[1] = rate(FlowKind::Files, 24_000_000, 180_000);
     let mut quiet = busy.clone();
-    quiet.at = 3000;
+    quiet.at = 4600;
     for link in &mut quiet.links {
         link.rates.clear();
     }
@@ -202,8 +202,9 @@ pub fn motion(s: &mut State) {
             1.4,
             Step::Act(|s| s.map_open_link(Some(super::Node::Machine("studio".into())))),
         ),
-        (2.1, Step::Act(|s| s.map_open_link(None))),
-        (2.35, fleet(smaller)),
-        (3.0, sample(quiet)),
+        // Read the rates, then close. The Runtime test also interrupts the fit.
+        (2.7, Step::Act(|s| s.map_open_link(None))),
+        (3.65, fleet(smaller)),
+        (4.6, sample(quiet)),
     ]));
 }

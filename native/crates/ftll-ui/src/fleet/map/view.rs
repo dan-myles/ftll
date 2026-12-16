@@ -138,17 +138,17 @@ pub fn view(s: &State, th: &Theme) -> El {
     let rect = s.fleet.map.rect;
     let (w, h) = (rect[2].max(320.0), rect[3].max(320.0));
     let (pan, zoom) = s.fleet.map.view();
-    // Keep the full height of the ring. On a narrow stage, scale the cards
-    // together only once two machines and the commander no longer fit across.
+    // Narrow the cards with the ring. Keep text, icons and hit heights at
+    // their normal sizes, even beside the inspector in a small window.
     let room = stage_width(w, s.fleet.map.fit.fraction);
-    let across = 2.0 * CARD[0] + COMMANDER_CARD[0] + 4.0 * space::X5;
-    let scale = (room / across).min(1.0);
-    let nodes = placed(s, [room / (2.0 * scale), h / 2.0]);
+    let across = 2.0 * CARD[0] + COMMANDER_CARD[0] + 6.0 * space::X5;
+    let width = (room / across).min(1.0);
+    let nodes = placed(s, [room / (2.0 * width), h / 2.0]);
     let flows = s.store.flows.as_ref();
     let reduced = s.motion.reduced();
     let place = |p: &Placed| {
         [
-            room / 2.0 + pan[0] + p.at[0] * zoom * scale,
+            room / 2.0 + pan[0] + p.at[0] * zoom * width,
             h / 2.0 + pan[1] + p.at[1] * zoom,
         ]
     };
@@ -162,7 +162,7 @@ pub fn view(s: &State, th: &Theme) -> El {
         let curve = Curve::new(centre, to);
         if p.kind == Kind::Ghost {
             lines = curve.stroke(lines, Stroke::Dotted, 1.0, th.line_strong);
-            lines = ghost_frame(lines, to, th);
+            lines = ghost_frame(lines, to, th, width);
             continue;
         }
         let link = link_of(flows, &p.node);
@@ -225,9 +225,9 @@ pub fn view(s: &State, th: &Theme) -> El {
     // The camera may move a node beyond the stage. Keep its link, but never half a label.
     let visible = nodes
         .iter()
-        .filter(|p| fits(place(p), card_size(p.kind).map(|n| n * scale), [w, h]));
+        .filter(|p| fits(place(p), card_size(p.kind, width), [w, h]));
     let order: Vec<Node> = visible.clone().map(|p| p.node.clone()).collect();
-    let cards = visible.map(|p| card(s, th, p, place(p)).scale(scale));
+    let cards = visible.map(|p| card(s, th, p, place(p), width));
     // The field drifts a quarter as far as the map pans: depth, without a seam.
     let drift = |v: f32| (v * 0.25).clamp(-FIELD_MARGIN, FIELD_MARGIN);
     let field = dither::slot(
@@ -292,8 +292,8 @@ fn keys(s: &mut State, k: &KeyEvent, order: &[Node], tx: &mut Tx) -> bool {
 }
 
 /// A ghost place's dashed frame.
-fn ghost_frame(mut shape: Shape, c: [f32; 2], th: &Theme) -> Shape {
-    let (hw, hh) = (GHOST_CARD[0] / 2.0, GHOST_CARD[1] / 2.0);
+fn ghost_frame(mut shape: Shape, c: [f32; 2], th: &Theme, width: f32) -> Shape {
+    let (hw, hh) = (GHOST_CARD[0] * width / 2.0, GHOST_CARD[1] / 2.0);
     let corners = [
         [c[0] - hw, c[1] - hh],
         [c[0] + hw, c[1] - hh],
@@ -508,20 +508,21 @@ fn fits([x, y]: [f32; 2], [w, h]: [f32; 2], stage: [f32; 2]) -> bool {
     x >= w / 2.0 && y >= h / 2.0 && x + w / 2.0 <= stage[0] && y + h / 2.0 <= stage[1]
 }
 
-fn card_size(kind: Kind) -> [f32; 2] {
-    match kind {
+fn card_size(kind: Kind, width: f32) -> [f32; 2] {
+    let [w, h] = match kind {
         Kind::Commander => COMMANDER_CARD,
         Kind::Ghost => GHOST_CARD,
         _ => CARD,
-    }
+    };
+    [w * width, h]
 }
 
 /// A node's card at its place, lifted off the field: mark, name and active runs; what it is; a
 /// machine's role lamps. The commander's is larger, its runs a dot-matrix figure. Offline nodes
 /// are ghosted; the ghost place offers a pair.
-fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2]) -> El {
+fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], width: f32) -> El {
     let commander = p.kind == Kind::Commander;
-    let size_of = card_size(p.kind);
+    let size_of = card_size(p.kind, width);
     let selected = s.fleet.map.selected.as_ref() == Some(&p.node);
     let runs = p
         .machine
