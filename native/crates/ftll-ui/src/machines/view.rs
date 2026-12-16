@@ -5,7 +5,7 @@ use crate::i18n::Translate;
 use ftll_design::theme::brand::{self, MachineIcon};
 use ftll_protocol::link::Role;
 use ftll_protocol::machine::{Device, DeviceStatus, FleetMachine, MachineStatus, Route};
-use rune::{El, ScrollSpec, col, el, row, text_input};
+use rune::{El, ScrollSpec, col, el, row};
 
 use super::{ago, fleet};
 use crate::app::State;
@@ -697,26 +697,10 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
     let id = machine.id.clone();
     let online = machine.status == MachineStatus::Online;
     let home = super::home(s) == Some(&machine.id);
-    let renaming = s.machines.rename.as_ref().filter(|(r, _)| *r == machine.id);
-    let name: El = match renaming {
-        Some((_, edit)) => text_input(edit, th.text(text::UI_STRONG))
-            .key(format!("rename-field-{id}"))
-            .label(th.tr("Machine name"))
-            .color(th.ink)
-            .grow(1.0)
-            .shrink()
-            .px(space::X2)
-            .py(space::X1)
-            .radius(theme::radius::CONTROL)
-            .fill(th.well)
-            .border(1.0, th.line_strong)
-            .on_edit(|s: &mut State| &mut s.machines.rename.as_mut().expect("renaming").1)
-            .on_submit(|s: &mut State, _| s.save_machine_rename()),
-        None => text::clipped(th, machine.display_name(), brand::geist(18., 550., 27.))
-            .key(format!("machine-name-{id}"))
-            .color(if online { th.ink } else { th.ink2 })
-            .shrink(),
-    };
+    let name = text::clipped(th, machine.display_name(), brand::geist(18., 550., 27.))
+        .key(format!("machine-name-{id}"))
+        .color(if online { th.ink } else { th.ink2 })
+        .shrink();
     let system = hardware(m);
     let kind = if home {
         localized!(
@@ -945,8 +929,13 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
         facts = facts.child(fact(th, format!("machine-build-{id}"), None, words, th.ink));
     }
     // S5: a machine whose history went backwards mirrors nothing new until a person says so.
-    // The machine's own words go in the confirmation, where there's room for them.
-    if machine.diverged.is_some() {
+    if let Some(diverged) = &machine.diverged {
+        details.push(
+            text::para(th, diverged.reason.clone(), text::UI)
+                .key(format!("machine-divergence-{id}"))
+                .w_full()
+                .color(th.ink2),
+        );
         facts = facts.child(fact(
             th,
             format!("machine-diverged-{id}"),
@@ -1067,12 +1056,7 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
     } else {
         head
     };
-    // Revoking is for paired machines: the commander's own satellite has no device to revoke.
-    let device = fleet(s).and_then(|f| {
-        f.devices
-            .iter()
-            .find(|d| d.role == Role::Satellite && d.name == machine.name && d.status == DeviceStatus::Active)
-    });
+    let head = head.child(super::actions::trigger(th, machine));
     let admin = fleet(s).is_some_and(|f| f.admin);
     // Self-update (U6): Update and an agent install can crowd it, so it wraps.
     // Boat machines (V1): a rented machine's actions lead the one row, and Delete ends it in
@@ -1093,60 +1077,12 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
         Some(crate::boat::view::Foot::Confirm(confirm)) => (None, Some(confirm)),
         None => (None, None),
     };
-    if admin && renaming.is_none() {
-        foot = foot.child(
-            // Text only beside a rented machine's actions, so the row fits a narrow tile.
-            theme::button(
-                th,
-                &format!("rename-{id}"),
-                th.tr("Rename"),
-                if is_rented { Tone::Quiet } else { Tone::Secondary },
-            )
-            .on_press({
-                let id = id.clone();
-                move |s: &mut State| s.start_machine_rename(id.clone())
-            }),
-        );
-    }
-    // Self-update (U6)
-    if admin && renaming.is_none() {
-        foot = foot
-            .children(super::update::button(s, th, machine))
-            .children(super::update::opencode_button(s, th, m));
-    }
-    if admin && renaming.is_none() && machine.diverged.is_some() {
-        foot = foot.child(
-            theme::button(
-                th,
-                &format!("remirror-{id}"),
-                th.tr("Mirror again"),
-                Tone::Secondary,
-            )
-            .on_press({
-                let id = id.clone();
-                move |s: &mut State| s.ask_remirror(id.clone())
-            }),
-        );
-    }
-    if renaming.is_some() {
-        foot = foot
-            .child(
-                theme::button(th, &format!("rename-cancel-{id}"), th.tr("Cancel"), Tone::Quiet)
-                    .on_press(State::cancel_machine_rename),
-            )
-            .child(
-                theme::button(th, &format!("rename-save-{id}"), th.tr("Save"), Tone::Secondary)
-                    .on_press(State::save_machine_rename),
-            );
-    }
+    let update = admin.then(|| super::update::button(s, th, machine)).flatten();
+    let install = admin.then(|| super::update::opencode_button(s, th, m)).flatten();
+    let has_foot = is_rented || update.is_some() || install.is_some();
+    foot = foot.children(update).children(install);
     if let Some(delete) = rented_delete {
         foot = foot.child(el().grow(1.0)).child(delete);
-    } else if let Some(device) = device.filter(|_| admin) {
-        let device = device.id.clone();
-        foot = foot.child(el().grow(1.0)).child(
-            theme::button(th, &format!("revoke-{id}"), th.tr("Revoke"), Tone::Quiet)
-                .on_press(move |s: &mut State| s.ask_revoke(device.clone())),
-        );
     }
     // Motion (A1): a rented machine's row is the closed form its confirm folds back into,
     // whatever buttons it holds; it shows once the confirm's words have gone.
@@ -1192,7 +1128,7 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
             crate::boat::rented_as(s, &machine.id)
                 .map(|rented| crate::boat::view::in_fleet_tile(s, th, rented)),
         )
-        .child(foot);
+        .children(has_foot.then_some(foot));
     // Motion (A1): a rented machine that just registered unfolds into the grid as its tile in
     // Boat's strip folds away (`boat::view`).
     if crate::boat::rented_as(s, &machine.id).is_some() {

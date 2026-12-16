@@ -443,3 +443,127 @@ async fn boat_setup() {
     println!("Cancel removed the mock VM and cleared live rentals before installation.");
     desktop.quit().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a macOS desktop. Run scripts/e2e/macos.sh up::construct::machine_actions"]
+async fn machine_actions() {
+    use ftll_protocol::machine::{Machine, MachineStatus};
+    use ftll_protocol::setup;
+    use ftll_satellite::config::DATABASE;
+
+    async fn satellite(app: &mut Client, matches: impl Fn(&Machine) -> bool) -> Machine {
+        timeout(WAIT, async {
+            loop {
+                if let StreamItem::Fleet(fleet) = app.next_item().await
+                    && let Some(sat) = fleet.machine(&"sat-1".into())
+                    && matches(&sat.machine)
+                {
+                    break sat.machine.clone();
+                }
+            }
+        })
+        .await
+        .expect("sat-1 fleet update")
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (commander, sat, mut app, addr) = fleet(&root).await;
+    app.command(Command::Setup(setup::Command::Save {
+        progress: setup::Progress {
+            finished: true,
+            ..Default::default()
+        },
+    }))
+    .await
+    .unwrap();
+    let website = project(&mut app, &root.join("website")).await;
+    let create = |title: &str| Command::ThreadCreate {
+        project: website.id.clone(),
+        title: Some(title.into()),
+        model: None,
+        workspace: Default::default(),
+    };
+    let Reply::Thread { thread: kept } = app.command(create("Before backup")).await.unwrap() else {
+        panic!("original thread")
+    };
+    let restored = root.join("restored");
+    std::fs::create_dir(&restored).unwrap();
+    rusqlite::Connection::open(root.join("satellite").join(DATABASE))
+        .unwrap()
+        .execute("VACUUM INTO ?1", [restored.join(DATABASE).to_str().unwrap()])
+        .unwrap();
+    let Reply::Thread { thread: newer } = app.command(create("After backup")).await.unwrap() else {
+        panic!("newer thread")
+    };
+    app.request(Request::SubscribeFleet).await.unwrap();
+    let original = satellite(&mut app, |m| m.status == MachineStatus::Online).await;
+    let mut desktop = open_desktop(&root, addr).await;
+    desktop.click("main", "rail-machines").await;
+    desktop.click("main", "fleet-tabs-Machines").await;
+    desktop.click("main", "machine-actions-sat-1").await;
+    capture(&mut desktop, "machine-actions-menu", "machine-actions").await;
+    desktop.click("main", "rename-sat-1").await;
+    desktop.click("main", "rename-field-sat-1").await;
+    desktop
+        .call("input", json!({"window":"main","type":"type","text":"-studio"}))
+        .await;
+    capture(&mut desktop, "rename-host", "rename").await;
+    desktop.click("main", "rename-save-sat-1").await;
+    let label = format!("{}-studio", original.display_name());
+    let renamed = satellite(&mut app, |m| m.label.as_ref() == Some(&label)).await;
+    assert_eq!(renamed.name, original.name);
+    assert_eq!(renamed.id, original.id);
+    desktop.click("main", "machine-actions-sat-1").await;
+    desktop.click("main", "threads-sat-1").await;
+    desktop
+        .click("main", &format!("machine-thread-{}", newer.id))
+        .await;
+    capture(&mut desktop, &format!("title-of-{}", newer.id), "newer-thread").await;
+
+    // The same log comes back from a real backup, behind the open thread.
+    sat.stop_and_wait().await;
+    satellite(&mut app, |m| m.status == MachineStatus::Offline).await;
+    let mut sat = Daemon::start(&restored).await;
+    sat.dial_commander(
+        "sat-1",
+        ftll_satellite::uplink::Target {
+            addr: addr.to_string(),
+            pin: None,
+            auth: Some(commander.trust().local_credential()),
+            iroh: None,
+        },
+        Duration::from_millis(50),
+    );
+    satellite(&mut app, |m| m.diverged.is_some()).await;
+    desktop.click("main", "rail-machines").await;
+    desktop.wait("main", "machine-diverged-sat-1").await;
+    desktop.click("main", "machine-actions-sat-1").await;
+    desktop.click("main", "remirror-sat-1").await;
+    capture(&mut desktop, "remirror-dialog", "remirror").await;
+    desktop.click("main", "remirror-yes").await;
+    let synced = satellite(&mut app, |m| {
+        m.status == MachineStatus::Online && m.diverged.is_none()
+    })
+    .await;
+    assert_eq!(synced.label, Some(label));
+    desktop.click("main", "machine-actions-sat-1").await;
+    desktop.click("main", "threads-sat-1").await;
+    desktop
+        .click("main", &format!("machine-thread-{}", kept.id))
+        .await;
+    capture(&mut desktop, &format!("title-of-{}", kept.id), "restored-thread").await;
+    let shell = commander.read(|core| core.shell_snapshot().unwrap()).await;
+    assert!(shell.threads.iter().any(|t| t.id == kept.id));
+    assert!(!shell.threads.iter().any(|t| t.id == newer.id));
+    assert!(
+        std::fs::read_dir(root.join("commander/mirrors"))
+            .unwrap()
+            .any(|entry| entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".diverged-"))
+    );
+    desktop.quit().await;
+}

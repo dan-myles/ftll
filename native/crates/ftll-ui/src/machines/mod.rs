@@ -14,6 +14,7 @@
 //! so a reply that arrives after its dialog closed changes nothing.
 
 use crate::i18n::Translate;
+mod actions;
 pub mod dialogs;
 // Host picker (U6)
 pub mod host;
@@ -95,10 +96,7 @@ pub struct Machines {
     pub approve: Option<DeviceId>,
     /// A device about to be revoked.
     pub revoke: Option<DeviceId>,
-    /// A machine whose history went backwards, about to be mirrored again (S5).
-    pub remirror: Option<MachineId>,
-    /// A machine being renamed, and the field.
-    pub rename: Option<(MachineId, TextEdit)>,
+    action: Option<actions::Action>,
     pub connect: Option<Connect>,
     pub picker: Option<picker::Picker>,
     /// A first checkout requested for a new thread.
@@ -279,7 +277,7 @@ impl State {
 
     pub fn close_machines(&mut self) {
         self.machines.open = false;
-        self.machines.rename = None;
+        self.machines.action = None;
     }
 
     pub fn toggle_machines(&mut self) {
@@ -428,63 +426,17 @@ impl State {
         );
     }
 
-    // S5: re-mirroring a machine whose history went backwards
-
-    pub fn ask_remirror(&mut self, machine: MachineId) {
-        self.machines.remirror = Some(machine);
-    }
-
-    pub fn cancel_remirror(&mut self) {
-        self.machines.remirror = None;
-    }
-
-    pub fn remirror(&mut self) {
-        let Some(id) = self.machines.remirror.take() else {
-            return;
-        };
-        self.ask(
-            Command::Machine(machine::Command::Remirror { machine: id.clone() }),
-            Asked::Remirror(id),
-        );
-    }
-
-    // Renaming
-
-    pub fn start_machine_rename(&mut self, id: MachineId) {
-        let current = name_of(self, &id);
-        self.machines.rename = Some((id, TextEdit::new(current)));
-    }
-
-    pub fn cancel_machine_rename(&mut self) {
-        self.machines.rename = None;
-    }
-
-    /// Saves the name being typed. Nothing goes when it is unchanged; a bad one says why.
-    pub fn save_machine_rename(&mut self) {
-        let Some((id, edit)) = self.machines.rename.take() else {
-            return;
-        };
-        let name = edit.text.trim().to_owned();
-        if name == name_of(self, &id) {
-            return;
-        }
-        if let Err(error) = machine::label_of(&name) {
-            self.machines.error = Some(error);
-            self.machines.rename = Some((id, edit));
-            return;
-        }
-        self.ask(
-            Command::Machine(machine::Command::Rename {
-                machine: id.clone(),
-                name,
-            }),
-            Asked::Rename(id),
-        );
-    }
-
     // Answers
 
     pub(crate) fn machines_update(&mut self, update: &Update) {
+        if let Update::Stream {
+            item: ftll_protocol::StreamItem::Fleet(fleet),
+            ..
+        } = update
+            && self.machines.action.as_ref().is_some_and(|a| !a.available(fleet))
+        {
+            self.machines.action = None;
+        }
         let language = self.keys.remembered.language;
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),

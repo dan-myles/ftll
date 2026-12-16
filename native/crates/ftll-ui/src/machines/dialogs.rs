@@ -24,7 +24,7 @@ impl State {
         m.pair.is_some()
             || m.approve.is_some()
             || m.revoke.is_some()
-            || m.remirror.is_some()
+            || m.action.is_some()
             // Roles (O2): during setup, connecting is setup's own step, not a dialog.
             || (m.connect.is_some() && !self.onboarding.open)
             || m.picker.is_some()
@@ -47,7 +47,7 @@ impl State {
         m.pair = None;
         m.approve = None;
         m.revoke = None;
-        m.remirror = None;
+        m.action = None;
         m.picker = None;
         // SSH bootstrap (P2)
         m.ssh = None;
@@ -339,47 +339,6 @@ fn revoke(s: &State, th: &Theme) -> Option<El> {
                     .on_press(State::cancel_revoke),
                 theme::button(th, "revoke-yes", yes, Tone::Secondary).on_press(State::revoke),
             ])),
-    )
-}
-
-/// S5: mirroring again a machine whose history went backwards.
-fn remirror(s: &State, th: &Theme) -> Option<El> {
-    let id = s.machines.remirror.as_ref()?;
-    let name = super::name_of(s, id);
-    let head = localized!(th, "Mirror {name} again?", "¿Volver a sincronizar {name}?");
-    let said = fleet(s)
-        .and_then(|f| f.machines.iter().find(|m| &m.machine.id == id))
-        .and_then(|m| m.machine.diverged.as_ref())
-        .map(|d| localized!(th, "It says {}. ", "Indica {}. ", d.reason))
-        .unwrap_or_default();
-    let body = localized!(
-        th,
-        "Its history went backwards, as after restoring an older backup. {said}The construct sets its copy aside \
-         (kept on disk, with the history only it holds) and copies this machine's threads again from the start. \
-         Until then they leave the list.",
-        "Su historial ha retrocedido, como al restaurar una copia de seguridad anterior. {said}El constructo guarda su copia en disco con el historial exclusivo que contiene y vuelve a copiar desde el principio los hilos de este equipo. Hasta entonces, no aparecerán en la lista."
-    );
-    Some(
-        col()
-            .key("remirror-dialog")
-            .role("dialog")
-            .label(head.clone())
-            .w(size::DIALOG)
-            .gap(space::X3)
-            .child(title(th, head))
-            .child(text::para(th, body, text::READ).color(th.ink2))
-            .child(parts::sheet_actions(th).children(vec![
-                    theme::button_keys(
-                        th,
-                        "remirror-cancel",
-                        th.tr("Cancel"),
-                        Tone::Quiet,
-                        Keys::Text("esc"),
-                    )
-                    .on_press(State::cancel_remirror),
-                    theme::button(th, "remirror-yes", th.tr("Mirror again"), Tone::Secondary)
-                        .on_press(State::remirror),
-                ])),
     )
 }
 
@@ -741,6 +700,9 @@ fn connect(s: &State, th: &Theme) -> Option<El> {
 /// Leave the positioning layer mounted between dialogs. A new parent would
 /// fade in with the scrim and show the thread list through the picker.
 pub fn view(s: &State, th: &Theme) -> El {
+    if let Some(menu) = super::actions::menu(s, th) {
+        return menu;
+    }
     let leaving = s.appearance.blur.holder() == Some(MACHINES_GLASS);
     if s.machines.picker.is_some() || (!s.machines_dialog() && !leaving) {
         return widgets::solid_sheet(
@@ -758,17 +720,22 @@ pub fn view(s: &State, th: &Theme) -> El {
         .or_else(|| pair(s, th))
         .or_else(|| approve(s, th))
         .or_else(|| revoke(s, th))
-        .or_else(|| remirror(s, th))
+        .or_else(|| super::actions::sheet(s, th))
         .or_else(|| connect(s, th))
         // SSH bootstrap (P2)
         .or_else(|| super::ssh::view(s, th));
-    widgets::sheet(
+    widgets::sheet_with(
         th,
         "machines-dialog",
         MACHINES_GLASS,
         content,
         State::close_machines_dialog,
         State::admit_machines,
+        if s.machines.action.is_some() {
+            glass::dialog
+        } else {
+            glass::sheet
+        },
     )
 }
 
@@ -789,6 +756,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             s.close_machines_dialog();
             true
         }
+        Key::Enter if super::actions::confirm(s) => true,
         Key::Enter if s.machines.approve.is_some() => {
             s.approve();
             true

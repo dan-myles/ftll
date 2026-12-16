@@ -467,6 +467,8 @@ pub const SCENES: &[Scene] = &[
     // Roles (O2)
     ("machines-connect-nearby", crate::machines::scenes::connect_nearby),
     ("machines-connect-asking", crate::machines::scenes::connect_asking),
+    ("machines-actions", crate::machines::scenes::actions),
+    ("machines-threads", crate::machines::scenes::threads),
     ("machines-rename", crate::machines::scenes::rename),
     ("machines-diverged", crate::machines::scenes::diverged),
     ("machines-remirror", crate::machines::scenes::remirror),

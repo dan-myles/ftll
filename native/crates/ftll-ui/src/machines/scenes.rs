@@ -519,12 +519,25 @@ pub fn diverged(s: &mut State) {
 
 pub fn remirror(s: &mut State) {
     diverged(s);
-    s.ask_remirror("studio".into());
+    s.machines.action = Some(super::actions::Action::Remirror("studio".into()));
 }
 
 pub fn rename(s: &mut State) {
     screen(s);
-    s.start_machine_rename("studio".into());
+    s.machines.action = Some(super::actions::Action::Rename(
+        "studio".into(),
+        Box::new(rune::TextEdit::new("Design studio")),
+    ));
+}
+
+pub fn actions(s: &mut State) {
+    diverged(s);
+    s.machines.action = Some(super::actions::Action::Menu("studio".into()));
+}
+
+pub fn threads(s: &mut State) {
+    screen(s);
+    s.machines.action = Some(super::actions::Action::Threads("this-mac".into()));
 }
 
 /// Studio runs threads too, but has no copy of the website yet.

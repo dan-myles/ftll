@@ -204,35 +204,93 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
         "an offline machine's backend says nothing"
     );
     assert!(
-        rt.find("revoke-this-mac").is_none(),
-        "home has no device to revoke"
-    );
-    assert!(
         rt.find("pending-dev_build").is_some(),
         "the machine asking to join waits on top"
     );
 
-    // The sparser final row keeps the first row's column. All actions fit
-    // inside the studio card even with the extra approval line.
+    // The sparser final row keeps the first row's column.
     let rect = |key| element(&rt, key).unwrap().rect;
     let home = rect("machine-this-mac");
     let pi = rect("machine-pi");
     let studio = rect("machine-studio");
     assert_eq!((home[0], home[2]), (pi[0], pi[2]));
-    for action in ["rename-studio", "revoke-studio"] {
-        let button = rect(action);
+    let button = rect("machine-actions-studio");
+    assert!(
+        button[0] >= studio[0]
+            && button[0] + button[2] <= studio[0] + studio[2]
+            && button[1] + button[3] < studio[1] + studio[3],
+        "the action button leaves the card"
+    );
+    press(&mut rt, "machine-actions-this-mac");
+    assert!(
+        rt.find("revoke-this-mac").is_none(),
+        "home has no device to revoke"
+    );
+    key(&mut rt, Key::Escape);
+    press(&mut rt, "machine-actions-studio");
+    let entering = element(&rt, "machine-actions-menu").unwrap().rect;
+    for _ in 0..30 {
+        rt.frame(1. / 60.);
+    }
+    let menu = element(&rt, "machine-actions-menu").unwrap().rect;
+    assert!(entering[2] < menu[2], "{entering:?} to {menu:?}");
+    assert_eq!(menu[2], 236.);
+    for action in [
+        "rename-studio",
+        "threads-studio",
+        "remirror-studio",
+        "revoke-studio",
+    ] {
+        let button = element(&rt, action).unwrap().rect;
         assert!(
-            button[0] >= studio[0]
-                && button[0] + button[2] <= studio[0] + studio[2]
-                && button[1] + button[3] < studio[1] + studio[3],
-            "{action} leaves the card"
+            button[0] >= menu[0]
+                && button[0] + button[2] <= menu[0] + menu[2]
+                && button[1] >= menu[1]
+                && button[1] + button[3] < menu[1] + menu[3],
+            "{action} leaves the menu"
         );
     }
+    rt.click("remirror-studio");
+    rt.frame(0.);
+    assert!(element(&rt, "remirror-dialog").is_none(), "the mirror is current");
+    press(&mut rt, "threads-studio");
+    assert!(element(&rt, "machine-threads-empty").is_some());
+    key(&mut rt, Key::Escape);
 
     // Opening a thread leaves the screen.
     rt.update(|s: &mut State, _| s.select("t-copy".into()));
     rt.frame(1.0 / 60.0);
     assert!(rt.find("machines").is_none());
+}
+
+#[test]
+fn a_viewer_can_open_only_the_chosen_machines_threads() {
+    let (mut rt, _) = runtime_sized(
+        |s| {
+            scenes::screen(s);
+            s.store.fleet.as_mut().unwrap().admin = false;
+        },
+        (1440., 900.),
+    );
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    press(&mut rt, "machine-actions-pi");
+    assert_eq!(element(&rt, "machine-actions-menu").unwrap().rect[2], 236.);
+    for key in ["rename-pi", "remirror-pi", "revoke-pi"] {
+        assert!(element(&rt, key).is_none(), "{key} requires an administrator");
+    }
+    press(&mut rt, "threads-pi");
+    let rows: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.key)
+        .filter(|k| k.starts_with("machine-thread-"))
+        .collect();
+    assert_eq!(rows, ["machine-thread-t-copy"]);
+    press(&mut rt, "machine-thread-t-copy");
+    assert_eq!(rt.state.selected.as_ref().unwrap().as_str(), "t-copy");
+    assert!(!rt.state.machines.open && !rt.state.machines_dialog());
 }
 
 #[test]
@@ -332,6 +390,7 @@ fn approving_compares_the_phrase_first_and_revoking_asks_first() {
     );
     assert!(rt.state.machines.approve.is_none());
 
+    press(&mut rt, "machine-actions-studio");
     press(&mut rt, "revoke-studio");
     assert!(rt.find("revoke-dialog").is_some());
     press(&mut rt, "revoke-yes");
@@ -355,6 +414,7 @@ fn approving_compares_the_phrase_first_and_revoking_asks_first() {
 #[test]
 fn renaming_sends_the_new_name_and_an_unchanged_one_sends_nothing() {
     let (mut rt, recorder) = runtime(scenes::screen);
+    press(&mut rt, "machine-actions-studio");
     press(&mut rt, "rename-studio");
     assert!(rt.find("rename-field-studio").is_some());
     press(&mut rt, "rename-save-studio");
@@ -363,12 +423,34 @@ fn renaming_sends_the_new_name_and_an_unchanged_one_sends_nothing() {
         "the same name goes nowhere"
     );
 
+    rt.poll = Some(crate::fleet::map::poll);
+    press(&mut rt, "fleet-tabs-Map");
+    press(&mut rt, "map-node-m-studio");
+    for _ in 0..45 {
+        rt.frame(1. / 60.);
+    }
+    press(&mut rt, "machine-actions-studio");
     press(&mut rt, "rename-studio");
-    rt.update(|s: &mut State, _| {
-        s.machines.rename.as_mut().unwrap().1 = TextEdit::new("Studio Linux");
-    });
-    rt.frame(1.0 / 60.0);
-    press(&mut rt, "rename-save-studio");
+    assert_eq!(
+        text(&rt, "rename-host").as_deref(),
+        Some("The machine’s hostname stays studio.")
+    );
+    press(&mut rt, "rename-field-studio");
+    let select_all = KeyEvent {
+        key: Key::Command('a'),
+        mods: Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    };
+    rt.key(select_all.clone());
+    rt.paste("x".repeat(256));
+    key(&mut rt, Key::Enter);
+    assert!(element(&rt, "rename-error").is_some());
+    assert!(recorder.sent.lock().unwrap().is_empty());
+    rt.key(select_all);
+    rt.paste("Studio Linux");
+    key(&mut rt, Key::Enter);
     assert_eq!(
         last(&recorder),
         Command::Machine(machine::Command::Rename {
@@ -799,7 +881,10 @@ fn a_diverged_machine_is_mirrored_again_only_once_confirmed() {
         text(&rt, "machine-diverged-studio").is_some_and(|t| t.contains("history went backwards")),
         "the tile says what happened"
     );
+    press(&mut rt, "machine-details-studio");
+    assert!(text(&rt, "machine-divergence-studio").is_some_and(|reason| reason.contains("3,960")));
     let sent = recorder.sent.lock().unwrap().len();
+    press(&mut rt, "machine-actions-studio");
     press(&mut rt, "remirror-studio");
     press(&mut rt, "remirror-cancel");
     assert_eq!(
@@ -807,6 +892,18 @@ fn a_diverged_machine_is_mirrored_again_only_once_confirmed() {
         sent,
         "cancelled: nothing went"
     );
+    press(&mut rt, "machine-actions-studio");
+    press(&mut rt, "remirror-studio");
+    rt.update(|s, _| scenes::with_fleet(s, scenes::fleet()));
+    rt.frame(0.);
+    assert!(
+        element(&rt, "remirror-dialog").is_none(),
+        "another client resolved it"
+    );
+    assert_eq!(recorder.sent.lock().unwrap().len(), sent);
+    rt.update(|s, _| scenes::diverged(s));
+    rt.frame(0.);
+    press(&mut rt, "machine-actions-studio");
     press(&mut rt, "remirror-studio");
     press(&mut rt, "remirror-yes");
     assert_eq!(
