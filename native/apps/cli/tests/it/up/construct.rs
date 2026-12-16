@@ -246,8 +246,9 @@ async fn route_an_idea_and_review_the_brief() {
     desktop.quit().await;
 }
 
-/// Click the center of the painted control three times. Escape returns
-/// to the conversation without dismissing the brief.
+/// Click the control's center three times. Escape returns to the conversation
+/// without dismissing the brief. A covered window can leave the fade pending
+/// even with reduced motion, so only the animated run waits for opacity.
 async fn check_read_target(desktop: &mut Desktop) {
     for pass in 1..=3 {
         desktop.wait("main", "chief-brief-read").await;
@@ -266,14 +267,16 @@ async fn check_read_target(desktop: &mut Desktop) {
                 let rect = &button["rect"];
                 let target = &button["target"];
                 let alpha = button["opacity"].as_f64().unwrap();
+                let reduced = snapshot["tree"]["reduced_motion"] == true
+                    && std::env::var_os("FTLL_BRIEF_MOTION").is_none();
                 if first {
                     println!(
-                        "Read {pass} started on frame {frame}, rect {rect}, target {target}, opacity {alpha}"
+                        "Read {pass} started on frame {frame}, rect {rect}, target {target}, opacity {alpha}, reduced motion {reduced}"
                     );
                     first = false;
                 }
                 last = Some((frame, rect.clone(), target.clone(), alpha));
-                if alpha >= 0.99 && (target.is_null() || target == rect) {
+                if (reduced || alpha >= 0.99) && (target.is_null() || target == rect) {
                     return (frame, rect.clone());
                 }
                 tokio::task::yield_now().await;
