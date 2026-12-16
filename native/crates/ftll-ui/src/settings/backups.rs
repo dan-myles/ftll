@@ -64,6 +64,7 @@ impl Backups {
 
 /// A step is one completed database. Wait for each answer before polling again.
 pub(super) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) {
+    const PROGRESS: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"backupdb"));
     let backups = &mut s.settings.backups;
     if !s.sidebar.settings
         || s.settings.page != ftll_protocol::settings::Page::Backups
@@ -72,7 +73,9 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) {
         || !backups.running()
         || backups.asked.values().any(|asked| !asked.now)
     {
-        backups.next_poll = None;
+        if backups.next_poll.take().is_some() {
+            tx.cancel_wake(PROGRESS);
+        }
         return;
     }
     let due = *backups.next_poll.get_or_insert(now + 0.5);
@@ -80,7 +83,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) {
         backups.next_poll = None;
         s.read_backups();
     } else {
-        tx.wake_at(due);
+        tx.wake_at_key(PROGRESS, due);
     }
 }
 
