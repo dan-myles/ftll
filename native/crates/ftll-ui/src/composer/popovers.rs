@@ -2,6 +2,7 @@
 //! finds threads, projects, models and workspace files, `$` lists the backend's skills (U6).
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use ftll_protocol::{FileMatch, RequestId, SlashCommand};
 use rune::{Align, El, Key, KeyEvent, Side, col, row};
 
@@ -474,25 +475,47 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             if entries.is_empty() {
                 return None;
             }
+            let mut options = col()
+                .w_full()
+                .growth(rune::GrowthSpec::default())
+                .virtualize(64.)
+                .reveal_selected(true);
             for (at, entry) in entries.iter().enumerate() {
-                let title = text::line(th, format!("/{}", entry.name), text::UI).color(th.ink);
-                list = list.child(entry_row(
-                    th,
-                    format!("slash-{}", entry.name),
-                    at == *selected,
-                    title,
-                    Some(if entry.built_in {
-                        BUILT_IN
-                            .iter()
-                            .find(|(name, _)| *name == entry.name)
-                            .map(|(_, description)| th.tr(description).to_owned())
-                            .unwrap_or_default()
-                    } else {
-                        entry.description.clone()
-                    }),
-                    at,
-                ));
+                let detail = if entry.built_in {
+                    BUILT_IN
+                        .iter()
+                        .find(|(name, _)| *name == entry.name)
+                        .map(|(_, description)| th.tr(description))
+                        .unwrap_or_default()
+                } else {
+                    entry.description.as_str()
+                };
+                let option = col()
+                    .key(format!("slash-{}", entry.name))
+                    .role("option")
+                    .focus_selected(at == *selected)
+                    .w_full()
+                    .py(10.)
+                    .px(space::X3)
+                    .gap(1.)
+                    .radius(brand::RADIUS_CARD)
+                    .on_press(move |s: &mut State| s.accept_popover(at))
+                    .child(
+                        text::clipped(th, format!("/{}", entry.name), brand::geist(15., 480., 23.))
+                            .color(th.ink),
+                    )
+                    .child(text::clipped(th, detail.to_owned(), text::TURN_DETAIL).color(th.ink3));
+                options = options.child(if at == *selected {
+                    option.fill(brand::palette(th).input)
+                } else {
+                    motion::hover(option, th.hover)
+                });
             }
+            list = list
+                .key("slash-list")
+                .scroll(Default::default())
+                .h(64. * entries.len().min(5) as f32)
+                .child(options);
         }
         // `$` skills (U6)
         Popover::Skills { query, selected, .. } => {
@@ -620,12 +643,13 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             }
         }
     }
+    let slash = matches!(s.composer.popover, Popover::Slash { .. });
     let panel = glass::submenu(
         th,
         col()
             .key("composer-popover")
-            .w(520.0)
-            .padding(space::X1)
+            .w(if slash { 440. } else { 520. })
+            .padding(if slash { space::X3 } else { space::X1 })
             .anchored("composer", Side::Top, Align::Start, space::X2),
     )
     .child(list);

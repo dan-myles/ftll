@@ -1040,3 +1040,54 @@ async fn desktop_finds_a_folded_command_and_retains_the_follow_up_in_details() {
     drop(watcher);
     fleet.stop().unwrap();
 }
+
+/// Use the satellite's actual fork history. A snapshot of an ordinary thread with a different
+/// label wouldn't exercise the boundary between copied items and new runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/side.sh"]
+async fn desktop_shows_the_fork_beside_its_source_and_opens_the_parent() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (_, source) = thread_on(&mut client, folder.path(), "sat-0").await;
+    let mut watcher = Watcher::start(&fleet);
+    watcher.watch(&source.id);
+    client.command(send(&source.id, "say Copper")).await.unwrap();
+    watcher.finished(&source.id, 1);
+    let Reply::Thread { thread: side } = client
+        .command(Command::ThreadSideChat { thread: source.id })
+        .await
+        .unwrap()
+    else {
+        panic!("a side conversation")
+    };
+    watcher.watch(&side.id);
+    client.command(send(&side.id, "say Indigo")).await.unwrap();
+    watcher.finished(&side.id, 1);
+    let script = serde_json::json!([
+        {"t": 0.1, "key": format!("thread-{}", side.id), "wait_s": 60},
+        {"t": 0.3, "type": "move", "key": "side-history-items", "wait_s": 60},
+        {"t": 0.8, "type": "mark", "name": "before"},
+        {"t": 1.0, "key": "side-parent", "wait_s": 60},
+        {"t": 1.2, "type": "move", "key": "transcript-items", "wait_s": 60},
+        {"t": 1.3, "focus_key": "composer-input", "wait_s": 60},
+        {"t": 1.4, "type": "type", "text": "/si", "every": 0.01},
+        {"t": 1.6, "type": "move", "key": "slash-side", "wait_s": 60},
+        {"t": 2.1, "type": "mark", "name": "after"}
+    ]);
+    let (split, parent) =
+        super::e2e_composer::run_desktop_at_size(root.path(), fleet.commander().addr, script, "1440x900")
+            .await;
+    let active = |e: &&serde_json::Value| e["inert"] != true;
+    let message =
+        |tree: &[serde_json::Value], words: &str| tree.iter().filter(active).any(|e| e["text"] == words);
+    assert!(message(&split, "say Copper") && message(&split, "say Indigo"));
+    assert!(message(&parent, "say Copper") && !message(&parent, "say Indigo"));
+    assert!(parent.iter().filter(active).any(|e| e["key"] == "slash-side"));
+    println!(
+        "The fork showed both turns. Opening its parent restored only the original turn and /si offered /side."
+    );
+    fleet.stop().unwrap();
+}

@@ -57,6 +57,18 @@ A code block in mermaid."
             .and_then(|e| e.label)
     };
     assert_eq!(label(&rt).as_deref(), Some("Stop reading"));
+    rt.click("reading-pause");
+    step(&mut rt);
+    assert!(*recorder.paused.lock().unwrap());
+    let held = rt.state.speech.playback.elapsed;
+    rt.frame(1.);
+    assert_eq!(rt.state.speech.playback.elapsed, held);
+    rt.click("reading-speed");
+    step(&mut rt);
+    assert_eq!(*recorder.rate.lock().unwrap(), Some(225.));
+    rt.click("reading-pause");
+    step(&mut rt);
+    assert!(!*recorder.paused.lock().unwrap());
     // Pressed again: it stops.
     rt.click("read-r1");
     step(&mut rt);
@@ -65,6 +77,7 @@ A code block in mermaid."
     // Read again, it ends on its own and the button comes back.
     rt.click("read-r1");
     step(&mut rt);
+    assert_eq!(*recorder.rate.lock().unwrap(), Some(180.));
     recorder.finish();
     step(&mut rt);
     assert_eq!(rt.state.speech.reading, None);

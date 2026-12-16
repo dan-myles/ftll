@@ -7,7 +7,7 @@ use crate::i18n::Translate;
 use rune::{El, row};
 
 use crate::app::State;
-use crate::theme::{Theme, glass, motion, parts, radius, size, space, text};
+use crate::theme::{Theme, motion, parts, radius, size, space, text};
 
 /// The most context chips a draft holds; adding another drops the oldest.
 pub const MAX_CONTEXTS: usize = 8;
@@ -135,39 +135,47 @@ pub fn chips(s: &State, th: &Theme) -> Vec<El> {
             let id = context.id;
             let label = th.tr(context.source.label());
             let summary = context.summary(th);
-            glass::well(
-                th,
-                row()
-                    .key(format!("context-{id}"))
-                    .label(format!("{label}, {summary}"))
-                    .h(size::PILL)
-                    .pl(space::X2)
-                    .gap(space::X1 + 2.0)
-                    .center_y(),
-                radius::CHIP,
-            )
-            .child(text::line(th, label, text::FIGURE).color(th.ink3))
-            .child(text::line(th, summary, text::UI).color(th.ink))
-            .child(
-                motion::hover(
-                    row()
-                        .key(format!("remove-context-{id}"))
-                        .role("button")
-                        .label(localized!(
-                            th,
-                            "Remove the {} excerpt",
-                            "Quitar el fragmento de {}",
-                            label.to_lowercase()
-                        ))
-                        .hit()
-                        .size(size::PILL, size::PILL)
-                        .center()
-                        .radius(radius::CHIP),
-                    th.hover,
+            let preview = if context.source == Source::Quote {
+                format!("“{summary}”")
+            } else {
+                format!("{label} · {summary}")
+            };
+            row()
+                .key(format!("context-{id}"))
+                .label(format!("{label}, {summary}"))
+                .min_h(30.)
+                .max_w(360.)
+                .pl(9.)
+                .gap(space::X2)
+                .center_y()
+                .fill(th.raised)
+                .border(1., th.line)
+                .radius(radius::EXCERPT)
+                .child(
+                    text::clipped(th, preview, text::TURN_DETAIL)
+                        .color(th.ink)
+                        .shrink(),
                 )
-                .child(parts::glyph(parts::Glyph::Close, th.ink3))
-                .on_press(move |s: &mut State| s.remove_context(id)),
-            )
+                .child(
+                    motion::hover(
+                        row()
+                            .key(format!("remove-context-{id}"))
+                            .role("button")
+                            .label(localized!(
+                                th,
+                                "Remove the {} excerpt",
+                                "Quitar el fragmento de {}",
+                                label.to_lowercase()
+                            ))
+                            .hit()
+                            .size(size::PILL, size::PILL)
+                            .center()
+                            .radius(radius::CHIP),
+                        th.hover,
+                    )
+                    .child(parts::glyph(parts::Glyph::Close, th.ink3))
+                    .on_press(move |s: &mut State| s.remove_context(id)),
+                )
         })
         .collect()
 }

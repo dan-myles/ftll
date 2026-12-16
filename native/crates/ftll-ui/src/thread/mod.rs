@@ -20,6 +20,7 @@ pub mod output;
 pub mod quote;
 pub(crate) mod recovery;
 pub mod scenes;
+mod side;
 pub mod state;
 pub mod timeline;
 pub mod tools;
@@ -84,17 +85,47 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let request = (chief && brief.is_none())
         .then(|| crate::chief::brief::request(s, th))
         .flatten();
-    thread = thread
-        .child(brief.unwrap_or_else(|| transcript(s, th)))
-        .children(request.map(|card| {
-            col()
+    let split = side::split(s, window);
+    let from = if split {
+        s.transcript.timeline.inherited_rows
+    } else {
+        0
+    };
+    let transcript = brief.unwrap_or_else(|| transcript(s, th, from));
+    let footer = (!missing).then(|| footer(s, th));
+    thread = if split {
+        thread.child(
+            row()
+                .key("side-panes")
                 .w_full()
-                .px(48.)
-                .pb(16.)
-                .items_center()
-                .child(card.max_w(size::MEASURE))
-        }))
-        .children((!missing).then(|| footer(s, th)));
+                .grow(1.)
+                .shrink()
+                .child(side::history(s, th, from))
+                .child(
+                    col()
+                        .key("side-conversation")
+                        .w(0.)
+                        .grow(534.)
+                        .min_w(0.)
+                        .shrink()
+                        .child(side::heading(s, th))
+                        .child(transcript)
+                        .children(footer),
+                ),
+        )
+    } else {
+        thread
+            .child(transcript)
+            .children(request.map(|card| {
+                col()
+                    .w_full()
+                    .px(48.)
+                    .pb(16.)
+                    .items_center()
+                    .child(card.max_w(size::MEASURE))
+            }))
+            .children(footer)
+    };
     thread
         .children(images::zoomed(s, th))
         // Agents' visuals (V1)
@@ -152,7 +183,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
         thread: s.selected.clone(),
         side_parent: shell_thread
             .and_then(|t| t.forked_from.as_deref())
-            .filter(|o| o.side_chat)
+            .filter(|o| o.side_chat && !side::split(s, window))
             .map(|o| {
                 (
                     o.thread.clone(),
@@ -500,7 +531,7 @@ fn check_media_at_foot(s: &mut State, rows: std::ops::Range<usize>) -> bool {
     changed && !s.transcript.at_bottom
 }
 
-fn transcript(s: &State, th: &Theme) -> El {
+fn transcript(s: &State, th: &Theme, from: usize) -> El {
     let ring = ftll_design::theme::FOCUS_RING;
     // The extra scroll extent and the overlap cancel at the tail. The
     // last reply clears the composer by the same amount at every draft height.
@@ -515,7 +546,13 @@ fn transcript(s: &State, th: &Theme) -> El {
         .shrink()
         .w_full()
         .px(if s.chief_selected() { 48. } else { space::X6 })
-        .pt(if s.chief_selected() { 58. } else { space::X10 })
+        .pt(if s.chief_selected() {
+            58.
+        } else if from == 0 {
+            space::X10
+        } else {
+            space::X6
+        })
         .pb(space::X5)
         .mb(-overlap)
         .scroll_margin(overlap)
@@ -590,7 +627,7 @@ fn transcript(s: &State, th: &Theme) -> El {
     let running = working(view);
     let timeline = &s.transcript.timeline;
     // A filter may hide every tool row before the first words arrive.
-    if running && timeline.rows.is_empty() {
+    if running && timeline.rows.len() == from {
         return scroller.child(col().w_full().max_w(size::MEASURE).child(live(s, th)));
     }
     if view.items.is_empty() {
@@ -646,10 +683,11 @@ fn transcript(s: &State, th: &Theme) -> El {
                 // Clear the work before the answer crosses its old lines.
                 .child_exit_motion(rune::Anim::INSTANT)
                 .virtual_rows(
-                    timeline.rows.len(),
+                    timeline.rows.len() - from,
                     ESTIMATED_ROW,
-                    |s: &State, i| s.transcript.timeline.keys[i].as_str().into(),
+                    move |s: &State, i| s.transcript.timeline.keys[from + i].as_str().into(),
                     move |s: &State, i| {
+                        let i = from + i;
                         let row = row_view(s, &theme, i);
                         let last = s.transcript.timeline.rows.len().checked_sub(1) == Some(i);
                         // Keep the same parent when the live strip moves on. Reparenting
@@ -661,12 +699,14 @@ fn transcript(s: &State, th: &Theme) -> El {
                             .children((running && last).then(|| live(s, &theme)))
                     },
                 )
-                .on_visible_rows(check_media_at_foot)
+                .on_visible_rows(move |s: &mut State, rows| {
+                    check_media_at_foot(s, rows.start + from..rows.end + from)
+                })
                 // Rune otherwise keeps at least 32 rows at the tail, even when just a few
                 // tall replies fill the viewport. Each tool update lays those rows out again.
                 // Keep three quarters of a screen in reserve and refill with a quarter left.
                 .virtual_overscan(0.75, 0.25)
-                .virtual_rows_version(timeline.version)
+                .virtual_rows_version((timeline.version, from))
                 .virtual_rows_append_only(),
         )
 }
@@ -1053,6 +1093,7 @@ fn footer(s: &State, th: &Theme) -> El {
     footer
         .children(transfer)
         .children(offline)
+        .children(crate::speech::transport(s, th))
         .child(composer::view(s, th, over_text))
 }
 
