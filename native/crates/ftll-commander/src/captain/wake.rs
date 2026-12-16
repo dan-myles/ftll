@@ -130,6 +130,7 @@ pub fn plan(core: &mut Core, now: Millis) -> crate::Result<Plan> {
     for log in logs {
         plan.changed |= inbox::feed(core, &log, now)?;
     }
+    crate::chief::guard::resume_due(core, now, &mut plan)?;
     crate::chief::errand::plan(core, now, &mut plan)?;
     // The Chief of Staff (C1): its follow-ups that are due become its inbox events first.
     if let Some(next) = crate::chief::follow_ups_due(core, now)? {

@@ -363,6 +363,11 @@ One switch, on the Construct screen and in the palette (`Construct: Pause`):
 - shows everywhere the chief is mentioned, until Resume. A budget pause is the same state with a
   reason.
 
+A client can also send `chief.pause_until` with a future deadline. The host stores the
+deadline with the pause. Its wake loop resumes once, including after a restart. A manual
+pause clears the previous deadline. Resume ends either kind immediately. Retrying the
+original request after Resume leaves Construct running.
+
 ## 8. The Construct dream
 
 A nightly run (04:00 by default, after project dreams at 03:00) with the dream worker's machinery
@@ -454,7 +459,7 @@ What is reuse (the captain machinery, §4) and what is new:
   reservations, its scratch project), `chief_followups`, `chief_audit`, `chief_errands`,
   `chief_notices`, `chief_receipts`.
 - **Commands** (`chief.*`): `chief.snapshot` (read), `chief.say` (a user message; the composer
-  sends it), `chief.pause` and `chief.resume` (operate), `chief.settings` (admin), `chief.memory`
+  sends it), `chief.pause`, `chief.pause_until` and `chief.resume` (operate), `chief.settings` (admin), `chief.memory`
   (read, write, promote, dismiss), `chief.errand` (operate), `chief.activity` (read).
 - **Subscription** `subscribe_chief`: the Chief snapshot (state, Today, budget) on each change, like
   `subscribe_hub`. The conversation itself is a thread subscription, unchanged.

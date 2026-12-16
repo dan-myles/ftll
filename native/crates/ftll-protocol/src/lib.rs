@@ -314,7 +314,8 @@ use serde::{Deserialize, Serialize};
 /// 123: AP1, `repos.autopilot` binds the PR to a satellite and requests a tool-free session proposal.
 /// 124: C1, idea routes in Today and Activity, and chief.undo_idea.
 /// 125: AP1, isolated agent turns, metered patches and checks on a pinned candidate.
-pub const PROTOCOL_VERSION: u32 = 125;
+/// 126: Construct can pause until a specific instant.
+pub const PROTOCOL_VERSION: u32 = 126;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

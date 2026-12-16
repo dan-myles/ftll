@@ -780,3 +780,37 @@ fn commander_dreams_once_at_four_even_after_a_restart() {
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].trigger, Trigger::Nightly);
 }
+
+#[test]
+fn a_timed_pause_resumes_once_after_restart_and_a_manual_pause_cancels_the_deadline() {
+    use ftll_commander::chief::guard;
+    let mut w = World::new(600_000);
+    let db = rusqlite::Connection::open(w.dir.path().join(ftll_commander::core::DATABASE)).unwrap();
+    db.execute(
+        "INSERT INTO chief (id, created, updated) VALUES (1, ?1, ?1)",
+        [w.now],
+    )
+    .unwrap();
+    let at = w.now + 3_600_000;
+    guard::set_paused(&db, Some("one hour"), Some(at), w.now).unwrap();
+    w.restart();
+    let plan = wake::plan(w.core(), at - 1).unwrap();
+    assert_eq!(plan.next, Some(at));
+    assert!(guard::paused(&db).unwrap().is_some());
+    wake::plan(w.core(), at).unwrap();
+    w.restart();
+    wake::plan(w.core(), at + 1).unwrap();
+    assert!(guard::paused(&db).unwrap().is_none());
+    let count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM chief_audit WHERE action = 'chief.resume'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+    guard::set_paused(&db, Some("one hour"), Some(at + 100), at + 2).unwrap();
+    guard::set_paused(&db, Some("manual"), None, at + 3).unwrap();
+    wake::plan(w.core(), at + 100).unwrap();
+    assert_eq!(guard::paused(&db).unwrap().as_deref(), Some("manual"));
+}
