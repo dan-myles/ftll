@@ -1159,3 +1159,64 @@ async fn desktop_reads_the_sent_images_and_skips_a_log_in_the_viewer() {
     println!("The desktop opened first.png and Next skipped scene.log to show second.png.");
     fleet.stop().unwrap();
 }
+
+/// Filtering reaches the satellite, but picking a reference only edits the local draft.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/compose.sh"]
+async fn desktop_combines_a_thread_and_a_file_without_sending() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("cobalt.rs"), "fn main() {}").unwrap();
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (project, source) = thread_on(&mut client, folder.path(), "sat-0").await;
+    client
+        .command(Command::ThreadRename {
+            thread: source.id.clone(),
+            title: "Cobalt rendering".into(),
+        })
+        .await
+        .unwrap();
+    let Reply::Thread { thread } = client
+        .command(Command::Placement(placement::Command::ThreadCreate {
+            project: project.id,
+            title: Some("Review rendering".into()),
+            model: None,
+            workspace: Default::default(),
+            on: Place::Machine {
+                machine: "sat-0".into(),
+            },
+        }))
+        .await
+        .unwrap()
+    else {
+        panic!("a thread")
+    };
+    let reference = format!("mention-thread-{}", source.id);
+    let script = serde_json::json!([
+        {"t": 0.1, "key": format!("thread-{}", thread.id), "wait_s": 60},
+        {"t": 0.2, "focus_key": "composer-input", "wait_s": 60},
+        {"t": 0.3, "type": "type", "text": "Review @cobalt", "every": 0.01},
+        {"t": 0.8, "type": "move", "key": "mention-file-cobalt.rs", "wait_s": 60},
+        {"t": 1.0, "type": "mark", "name": "before"},
+        {"t": 1.2, "key": reference, "wait_s": 60},
+        {"t": 1.6, "focus_key": "composer-input", "wait_s": 60},
+        {"t": 1.7, "type": "type", "text": "@cobalt.rs", "every": 0.01},
+        {"t": 2.3, "key": "mention-file-cobalt.rs", "wait_s": 60},
+        {"t": 2.9, "type": "mark", "name": "after"}
+    ]);
+    let (menu, draft) = super::e2e_composer::run_desktop(root.path(), fleet.commander().addr, script).await;
+    assert!(menu.iter().any(|e| e["key"] == reference));
+    assert!(menu.iter().any(|e| e["key"] == "mention-file-cobalt.rs"));
+    let input = draft.iter().find(|e| e["key"] == "composer-input").unwrap();
+    let text = input["text"].as_str().unwrap();
+    assert!(
+        text.contains(source.id.as_str()) && text.ends_with("@cobalt.rs "),
+        "{text}"
+    );
+    let snapshot = super::e2e_composer::snapshot(&mut client, &thread.id).await;
+    assert!(snapshot.runs.is_empty() && snapshot.queue.is_empty() && snapshot.items.is_empty());
+    println!("Picked Cobalt rendering and cobalt.rs in the same draft. No runs, items or queued messages.");
+    fleet.stop().unwrap();
+}

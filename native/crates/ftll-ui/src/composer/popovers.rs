@@ -4,11 +4,11 @@
 use crate::i18n::Translate;
 use ftll_design::theme::brand;
 use ftll_protocol::{FileMatch, RequestId, SlashCommand};
-use rune::{Align, El, Key, KeyEvent, Side, col, row};
+use rune::{Align, El, Key, KeyEvent, Side, col};
 
 use super::Composer;
 use crate::app::State;
-use crate::theme::{Theme, glass, motion, radius, size, space, text};
+use crate::theme::{Theme, glass, icon, motion, space, text};
 
 /// How many files the `@` popover shows.
 pub const FILE_RESULTS: u32 = 8;
@@ -360,7 +360,7 @@ impl State {
 fn rows(composer: &Composer, s: &State) -> usize {
     match &composer.popover {
         Popover::Slash { .. } => s.slash_menu().len(),
-        Popover::Pulls(refs) => refs.shown.len(),
+        Popover::Pulls(refs) => refs.shown.len() + usize::from(refs.can_browse()),
         Popover::Files { local, results, .. } => local.len() + results.len(),
         Popover::Skills { query, .. } => skill_entries(query, s.composer_commands()).len(),
         Popover::Closed => 0,
@@ -402,29 +402,87 @@ pub fn key(s: &mut State, key: &KeyEvent) -> bool {
     }
 }
 
-fn entry_row(th: &Theme, key: String, selected: bool, title: El, detail: Option<String>, at: usize) -> El {
-    let row = row()
+/// Arrow keys move these menus while the editor keeps focus. The slash list
+/// handles its own reveal through Rune's virtual stack.
+pub(super) fn selected_key(s: &State) -> Option<String> {
+    match &s.composer.popover {
+        Popover::Pulls(refs) => refs
+            .shown
+            .get(refs.selected)
+            .map(|i| format!("reference-{}", refs.recent[*i].number))
+            .or_else(|| refs.can_browse().then(|| "reference-history".to_owned())),
+        Popover::Files {
+            local,
+            results,
+            selected,
+            ..
+        } => local.get(*selected).map(|pick| pick.key()).or_else(|| {
+            results
+                .get(selected.checked_sub(local.len())?)
+                .map(|f| format!("mention-file-{}", f.path))
+        }),
+        Popover::Skills { selected, query, .. } => skill_entries(query, s.composer_commands())
+            .get(*selected)
+            .map(|skill| format!("skill-{}", skill.name)),
+        Popover::Closed | Popover::Slash { .. } => None,
+    }
+}
+
+fn entry_row(
+    th: &Theme,
+    key: String,
+    selected: bool,
+    title: String,
+    detail: Option<String>,
+    at: usize,
+    glyph: Option<&'static rune::Icon>,
+) -> El {
+    // Only the highlight fades. The rows follow the panel as one when results arrive.
+    let highlight = rune::el()
+        .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+        .radius(brand::RADIUS_CARD)
+        .fill(brand::palette(th).input)
+        .motion(motion::HAND)
+        .opacity(if selected { 1. } else { 0. });
+    rune::row()
         .key(key)
         .role("option")
+        .focus_selected(selected)
         .w_full()
-        .h(size::ROW)
+        .py(10.)
         .px(space::X3)
         .gap(space::X3)
         .center_y()
-        .radius(radius::CONTROL)
+        .radius(brand::RADIUS_CARD)
+        .hover_fill(th.hover)
         .on_press(move |s: &mut State| s.accept_popover(at))
-        .child(title)
-        .children(detail.map(|d| text::clipped(th, d, text::UI).color(th.ink3)));
-    if selected {
-        glass::lit(th, row)
-    } else {
-        motion::hover(row, th.hover)
-    }
+        .child(highlight)
+        .children(
+            glyph.map(|icon| rune::icon(icon, icon::QUERY).color(if selected { th.ink } else { th.ink3 })),
+        )
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .min_w(0.)
+                .gap(1.)
+                .child(text::clipped(th, title, brand::geist(15., 480., 23.)).color(th.ink))
+                .children(detail.map(|d| text::clipped(th, d, text::TURN_DETAIL).color(th.ink3))),
+        )
+}
+
+pub(super) fn group(th: &Theme, label: &str) -> El {
+    text::clipped(th, label.to_owned(), brand::geist(12., 540., 18.))
+        .color(th.ink3)
+        .w_full()
+        .pt(space::X3)
+        .pb(6.)
+        .px(10.)
 }
 
 /// The open popover, above the composer.
 pub fn view(s: &State, th: &Theme) -> Option<El> {
-    let mut list = col().w_full().gap(space::X1);
+    let mut list = col().w_full();
     if matches!(&s.composer.popover, Popover::Pulls(_) | Popover::Files { .. }) {
         // Inherit the menu's own spring so the lower edge never passes the composer.
         list = list.key("reference-list").clip_soft(space::X1);
@@ -447,27 +505,56 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                         .padding(space::X2),
                 ));
             }
+            let mut previous = None;
             for (at, &index) in refs.shown.iter().enumerate() {
+                use ftll_protocol::git::PrState;
                 let pr = &refs.recent[index];
-                let title = row()
-                    .grow(1.)
-                    .shrink()
-                    .min_w(0.)
-                    .gap(space::X2)
-                    .child(text::line(th, format!("#{}", pr.number), text::UI_STRONG).color(th.ink))
-                    .child(text::clipped(th, pr.title.clone(), text::UI).color(th.ink2));
+                let state = match pr.state {
+                    PrState::Merged => th.tr("Merged"),
+                    PrState::Closed => th.tr("Closed"),
+                    PrState::Open => th.tr("Open"),
+                    PrState::Draft => th.tr("Draft"),
+                };
+                if refs.history && previous != Some(pr.state) {
+                    list = list.child(group(th, state));
+                }
+                previous = Some(pr.state);
+                let detail = if refs.history {
+                    pr.updated
+                        .and_then(|at| jiff::Timestamp::from_millisecond(at).ok())
+                        .map(|at| {
+                            at.to_zoned(jiff::tz::TimeZone::system())
+                                .strftime("%b %-d")
+                                .to_string()
+                        })
+                } else {
+                    Some(
+                        pr.author
+                            .as_ref()
+                            .map_or_else(|| state.to_owned(), |a| format!("{state} · {a}")),
+                    )
+                };
                 list = list.child(motion::screen(entry_row(
                     th,
                     format!("reference-{}", pr.number),
                     at == refs.selected,
-                    title,
-                    match pr.state {
-                        ftll_protocol::git::PrState::Merged => Some(th.tr("Merged").into()),
-                        ftll_protocol::git::PrState::Closed => Some(th.tr("Closed").into()),
-                        _ => pr.author.clone(),
-                    },
+                    format!("#{} {}", pr.number, pr.title),
+                    detail,
                     at,
+                    Some(&icon::GIT_PULL_REQUEST),
                 )));
+            }
+            if refs.can_browse() {
+                let at = refs.shown.len();
+                list = list.child(entry_row(
+                    th,
+                    "reference-history".into(),
+                    at == refs.selected,
+                    localized!(th, "Past pull requests", "Solicitudes anteriores"),
+                    None,
+                    at,
+                    None,
+                ));
             }
         }
         Popover::Slash { selected, .. } => {
@@ -490,26 +577,15 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 } else {
                     entry.description.as_str()
                 };
-                let option = col()
-                    .key(format!("slash-{}", entry.name))
-                    .role("option")
-                    .focus_selected(at == *selected)
-                    .w_full()
-                    .py(10.)
-                    .px(space::X3)
-                    .gap(1.)
-                    .radius(brand::RADIUS_CARD)
-                    .on_press(move |s: &mut State| s.accept_popover(at))
-                    .child(
-                        text::clipped(th, format!("/{}", entry.name), brand::geist(15., 480., 23.))
-                            .color(th.ink),
-                    )
-                    .child(text::clipped(th, detail.to_owned(), text::TURN_DETAIL).color(th.ink3));
-                options = options.child(if at == *selected {
-                    option.fill(brand::palette(th).input)
-                } else {
-                    motion::hover(option, th.hover)
-                });
+                options = options.child(entry_row(
+                    th,
+                    format!("slash-{}", entry.name),
+                    at == *selected,
+                    format!("/{}", entry.name),
+                    Some(detail.to_owned()),
+                    at,
+                    None,
+                ));
             }
             list = list
                 .key("slash-list")
@@ -538,7 +614,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 );
             }
             for (at, skill) in skills.iter().enumerate() {
-                let title = text::line(th, format!("${}", skill.name), text::UI).color(th.ink);
+                let title = format!("${}", skill.name);
                 list = list.child(entry_row(
                     th,
                     format!("skill-{}", skill.name),
@@ -546,6 +622,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     title,
                     skill.description.clone(),
                     at,
+                    None,
                 ));
             }
         }
@@ -586,13 +663,15 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 .w_full()
                 .gap(space::X1)
                 .clip_soft(space::X1);
+            if !local.is_empty() && !results.is_empty() {
+                picks = picks.child(group(
+                    th,
+                    &localized!(th, "Threads and projects", "Hilos y proyectos"),
+                ));
+            }
             for (at, pick) in local.iter().enumerate() {
                 let (name, detail) = pick.label(th);
-                let title = row()
-                    .grow(1.)
-                    .shrink()
-                    .min_w(0.)
-                    .child(text::clipped(th, name.to_owned(), text::UI).color(th.ink));
+                let title = name.to_owned();
                 picks = picks.child(motion::screen(entry_row(
                     th,
                     pick.key(),
@@ -600,37 +679,40 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     title,
                     Some(detail),
                     at,
+                    match pick {
+                        super::mentions::Mention::Thread { .. } => Some(&icon::GIT_BRANCH),
+                        super::mentions::Mention::Project { .. } => Some(&icon::FOLDER),
+                        super::mentions::Mention::Model { .. } => None,
+                    },
                 )));
+            }
+            // Add both headings to the growing block. Files already on screen
+            // stay at the same distance from the bottom of the menu.
+            if !local.is_empty() && !results.is_empty() {
+                picks = picks.child(group(th, th.tr("Files")));
             }
             let mut files = col().key("mention-files").w_full().gap(space::X1);
             for (index, found) in results.iter().enumerate() {
                 let at = index + local.len();
-                let mut title = row().grow(1.0).shrink();
-                let (folder, name) = match found.path.rsplit_once('/') {
-                    Some((folder, name)) => (Some(folder), name),
-                    None => (None, found.path.as_str()),
-                };
+
+                let name = found.path.rsplit('/').next().unwrap_or_default();
                 let name = if found.directory {
                     format!("{name}/")
                 } else {
                     name.to_owned()
                 };
-                let kind = if found.directory {
-                    th.tr("Folder")
-                } else {
-                    th.tr("File")
-                };
-                title = title.child(text::clipped(th, name, text::UI).color(th.ink));
                 files = files.child(motion::screen(entry_row(
                     th,
                     format!("mention-file-{}", found.path),
                     at == *selected,
-                    title,
-                    Some(match folder {
-                        Some(folder) => format!("{kind} · {folder}"),
-                        None => kind.to_owned(),
-                    }),
+                    name,
+                    Some(found.path.clone()),
                     at,
+                    Some(if found.directory {
+                        &icon::FOLDER
+                    } else {
+                        &icon::FILE_TEXT
+                    }),
                 )));
             }
             if !local.is_empty() || !results.is_empty() {
@@ -643,16 +725,29 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             }
         }
     }
-    let slash = matches!(s.composer.popover, Popover::Slash { .. });
     let panel = glass::submenu(
         th,
         col()
             .key("composer-popover")
-            .w(if slash { 440. } else { 520. })
-            .padding(if slash { space::X3 } else { space::X1 })
-            .anchored("composer", Side::Top, Align::Start, space::X2),
+            .w(440.)
+            .padding(space::X3)
+            .anchored_fit("composer", Side::Top, Align::Start, space::X2),
     )
-    .child(list);
+    .child(
+        col()
+            .w_full()
+            // Size both groups before Rune fits the menu to the available space.
+            // A fixed five-row cap can leave just the Files heading in view.
+            .max_h(if matches!(s.composer.popover, Popover::Files { .. }) {
+                640.
+            } else {
+                360.
+            })
+            .min_h(0.)
+            .shrink()
+            .scroll(Default::default())
+            .child(list),
+    );
     Some(crate::widgets::above_composer(th, panel))
 }
 

@@ -208,12 +208,54 @@ fn pull_menu(s: &mut State, rows: &[ftll_protocol::pulls::Row]) {
     idle(s);
     s.composer.set_draft("Check the release notes against #9");
     let mut refs = super::references::References::new(s.composer.draft.text.find('#').unwrap(), "9");
+    refs.history = rows.iter().all(|r| !r.state.is_open());
     refs.loaded(rows);
     s.composer.popover = Popover::Pulls(refs);
 }
 
 pub fn goal(s: &mut State) {
     idle(s);
+    use ftll_protocol::{Todo, TodoStatus};
+    let todos = [
+        "Reproduce the jump",
+        "Keep the selected line",
+        "Check narrow widths",
+        "Add a regression test",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, content)| Todo {
+        content: content.into(),
+        status: match i {
+            0 | 1 => TodoStatus::Completed,
+            2 => TodoStatus::InProgress,
+            _ => TodoStatus::Pending,
+        },
+    })
+    .collect();
+    crate::thread::scenes::Script::default()
+        .run("goal-run", RunStatus::Completed)
+        .item(
+            "goal-request",
+            ItemStatus::Completed,
+            TurnItemBody::UserMessage {
+                text: "/goal Keep the cursor visible at every width".into(),
+                attachments: vec![],
+            },
+        )
+        .item(
+            "goal-plan",
+            ItemStatus::Completed,
+            TurnItemBody::TodoList { todos },
+        )
+        .item(
+            "goal-update",
+            ItemStatus::Completed,
+            crate::thread::scenes::reply(
+                "Both panes now follow the same line. I’ll check the behavior at narrow widths.",
+            ),
+        )
+        .apply(s, "Keep the cursor in view");
     s.composer.commands.insert(
         "p-ftll".into(),
         vec![ftll_protocol::SlashCommand {
@@ -222,8 +264,6 @@ pub fn goal(s: &mut State) {
             skill: None,
         }],
     );
-    s.composer.set_draft("/goal");
-    s.draft_changed();
 }
 
 /// The open # menu grows above the composer, then a pick fills in the number.

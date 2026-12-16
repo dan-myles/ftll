@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use ftll_protocol::composer::MAX_PROMPT_CHARS;
 use ftll_protocol::{Command, ModelInfo};
 use rune::{Align, El, Key, KeyEvent, Side, TextEdit, Tx, col, row, text_input};
@@ -33,11 +34,11 @@ fn model_filter(search: &str) -> impl Fn(&ModelInfo) -> bool {
     }
 }
 
-/// `12.3k / 200k`, or just the tokens when the window is unknown.
-pub fn usage_label(tokens: u64, window: Option<u64>) -> String {
+/// `12.3k of 200k`, or just the tokens when the window is unknown.
+pub(crate) fn usage_label(th: &Theme, tokens: u64, window: Option<u64>) -> String {
     use crate::hub::overview::tokens as short;
-    match window {
-        Some(window) => format!("{} / {}", short(tokens), short(window)),
+    match window.filter(|n| *n > 0) {
+        Some(window) => localized!(th, "{} of {}", "{} de {}", short(tokens), short(window)),
         None => format!("{} tokens", short(tokens)),
     }
 }
@@ -414,7 +415,7 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
                         .filter(|_| roomy(680.0))
                         .map(|w| parts::level_meter(th, usage.context_tokens, w, ink)),
                 )
-                .child(text::figure(th, usage_label(usage.context_tokens, window)).color(ink)),
+                .child(text::figure(th, usage_label(th, usage.context_tokens, window)).color(ink)),
         );
     }
     let bar = bar.child(send_buttons(s, th));
@@ -494,7 +495,8 @@ fn option_row(
     }
 }
 
-/// Keep each provider heading with its first model so the selected key reveals both.
+/// Keep the provider, active account and model in one virtual row so a search
+/// or keyboard reveal always shows whose model it is.
 fn model_rows(th: &Theme, models: Vec<ModelInfo>, selected: usize, current: Option<String>) -> El {
     let th = *th;
     let models = std::rc::Rc::new(models);
@@ -504,67 +506,98 @@ fn model_rows(th: &Theme, models: Vec<ModelInfo>, selected: usize, current: Opti
     col()
         .key("picker-list")
         .w_full()
-        .gap(1.0)
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
             models.len(),
-            size::ROW,
-            move |_: &State, at| format!("picker-row-{}", keys[at].id).into(),
+            64.,
+            move |_: &State, at| format!("model-{}", keys[at].id).into(),
             move |s: &State, at| {
                 let model = &rows[at];
-                let mut entry = col().w_full().gap(1.0);
-                if at == 0 || rows[at - 1].provider_name != model.provider_name {
-                    let account = crate::settings::accounts::active_label(s, &model.provider);
-                    entry = entry.child(
-                        row()
-                            .key(format!("picker-provider-{}", model.provider))
-                            .px(space::X3)
-                            .pt(space::X2)
-                            .gap(space::X2)
-                            .center_y()
-                            // Provider and account in one caption face, as a group header.
-                            .child(text::figure(&th, model.provider_name.clone()))
-                            .children(account.map(|label| {
-                                text::caption(&th, label)
-                                    .key(format!("picker-account-{}", model.provider))
-                                    .shrink()
-                            })),
-                    );
-                }
-                let detail = match &s.composer.compare {
-                    Some(chosen) => {
-                        // Keep the name at the same width while the selection fades in or out.
-                        let label = th.tr("Selected");
-                        Some(if chosen.contains(&model.id) {
-                            motion::appear(text::line(&th, label, text::UI).color(th.ink3))
-                                .key(format!("chosen-{}", model.id))
-                        } else {
-                            row().w(rune::text::measure(label, &[], th.text(text::UI), None).0)
-                        })
-                    }
-                    None => (current.as_ref() == Some(&model.id))
-                        .then(|| text::line(&th, th.tr("current"), text::UI).color(th.ink3)),
-                };
+                let first = at == 0 || rows[at - 1].provider != model.provider;
                 let id = model.id.clone();
-                entry.child(option_row(
-                    &th,
-                    format!("model-{}", model.id),
-                    at == selected,
-                    model.name.clone(),
-                    detail,
-                    move |s| {
-                        // A catalog refresh can remove a mounted row before its click arrives.
+                let chosen = s.composer.compare.as_ref().map(|v| v.contains(&id));
+                let label = format!("{} · {}", model.provider_name, model.name);
+                let option = row()
+                    .w_full()
+                    .gap(10.)
+                    .center_y()
+                    .role(if chosen.is_some() { "checkbox" } else { "option" })
+                    .label(label.clone())
+                    .checked(chosen.unwrap_or(current.as_ref() == Some(&id)))
+                    .px(space::X3)
+                    .py(10.)
+                    .radius(brand::RADIUS_CARD)
+                    .on_press_tx(move |s: &mut State, tx| {
                         if matches!(s.composer.picker, Some(Picker::Model { .. }))
                             && s.picker_models().iter().any(|m| m.id == id)
                         {
                             s.accept_model(id.clone());
+                            if s.composer.picker.is_none() {
+                                tx.focus("composer-input", false);
+                            }
                         }
-                    },
-                ))
+                    });
+                let option = if let Some(checked) = chosen {
+                    let box_ = row()
+                        .size(16., 16.)
+                        .radius(crate::theme::radius::CHECKBOX)
+                        .center()
+                        .border(1., brand::palette(&th).input)
+                        .children(checked.then(|| {
+                            motion::appear(
+                                row()
+                                    .key(format!("chosen-{}", model.id))
+                                    .size(16., 16.)
+                                    .radius(crate::theme::radius::CHECKBOX)
+                                    .center()
+                                    .fill(th.ink)
+                                    .child(icon::small(&icon::CHECK, th.base)),
+                            )
+                        }));
+                    option
+                        .child(box_)
+                        .child(text::clipped(&th, label, text::ACTIVITY).color(th.ink).shrink())
+                } else {
+                    let mut owner =
+                        text::clipped(&th, model.provider_name.clone(), brand::geist(15., 480., 23.))
+                            .color(th.ink)
+                            .shrink();
+                    if first {
+                        owner = owner.key(format!("picker-provider-{}", model.provider));
+                    }
+                    let account = crate::settings::accounts::active_label(s, &model.provider);
+                    option
+                        .child(
+                            col()
+                                .grow(1.)
+                                .min_w(0.)
+                                .shrink()
+                                .gap(1.)
+                                .child(row().w_full().center_y().gap(space::X2).child(owner).children(
+                                    account.map(|a| {
+                                        text::clipped(&th, a, text::TURN_DETAIL)
+                                            .key(format!("picker-account-{}", model.id))
+                                            .color(th.ink3)
+                                            .shrink()
+                                    }),
+                                ))
+                                .child(
+                                    text::clipped(&th, model.name.clone(), text::TURN_DETAIL).color(th.ink3),
+                                ),
+                        )
+                        .children(
+                            (current.as_ref() == Some(&model.id)).then(|| icon::small(&icon::CHECK, th.ink)),
+                        )
+                };
+                if at == selected {
+                    option.fill(brand::palette(&th).input)
+                } else {
+                    motion::hover(option, th.hover)
+                }
             },
         )
         .reveal_selected(true)
-        .virtual_selected_row(selected_key.map(|id| format!("picker-row-{id}")).as_deref())
+        .virtual_selected_row(selected_key.map(|id| format!("model-{id}")).as_deref())
 }
 
 /// The open picker, above the whole card: it never covers the field it chooses for.
@@ -572,6 +605,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
     let picker = s.composer.picker.as_ref()?;
     let thread = s.current_thread()?;
     let mut list = col().key("picker-list").w_full().gap(1.0);
+    let mut providers = None;
     let (anchor, header) = match picker {
         Picker::Model { search, selected } => {
             let models = s.picker_models();
@@ -592,12 +626,19 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 );
             }
             if !models.is_empty() {
+                providers = Some(
+                    models
+                        .iter()
+                        .map(|m| &m.provider)
+                        .collect::<std::collections::HashSet<_>>()
+                        .len(),
+                );
                 list = model_rows(th, models.into_owned(), *selected, thread.model.clone());
             }
-            let field = text_input(search, th.text(text::UI))
+            let field = text_input(search, th.text(text::REPLY))
                 .key("model-search")
                 .label(th.tr("Search models"))
-                .placeholder(th.tr("Search models"), th.ink3)
+                .placeholder(localized!(th, "Find a model", "Buscar un modelo"), th.ink3)
                 .color(th.ink)
                 .single_line()
                 .grow(1.0)
@@ -625,7 +666,10 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                         *selected = 0;
                     }
                 }));
-            ("composer", Some(glass::well(th, field, radius::CONTROL)))
+            (
+                "composer",
+                Some(glass::well(th, field.h(46.).px(6.), brand::RADIUS_FIELD)),
+            )
         }
         Picker::Effort { selected } => {
             let model = s.current_model()?;
@@ -650,13 +694,21 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
     Some(
         glass::submenu(th, col())
             .key("picker")
-            .w(340.0)
-            .max_h(420.0)
-            .padding(space::X2)
+            .w(440.)
+            .max_h(420.)
+            .padding(space::X3)
             .gap(space::X2)
             .focusable(true)
             .on_key(picker_key)
             .anchored_fit(anchor, Side::Top, Align::Start, 6.0)
+            .children(s.composer.compare.as_ref().map(|_| {
+                text::line(
+                    th,
+                    localized!(th, "Compare replies", "Comparar respuestas"),
+                    brand::SECTION,
+                )
+                .color(th.ink)
+            }))
             .children(header)
             .child(
                 col()
@@ -666,11 +718,34 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .scroll(rune::ScrollSpec { stick_bottom: false })
                     .child(list),
             )
+            .children(providers.filter(|_| s.composer.compare.is_none()).map(|count| {
+                let caption = if count == 1 {
+                    localized!(th, "1 provider", "1 proveedor")
+                } else {
+                    localized!(th, "{count} providers", "{count} proveedores")
+                };
+                row()
+                    .w_full()
+                    .border_sides(glass::TOP, th.line)
+                    .pt(space::X3)
+                    .px(10.)
+                    .child(text::line(th, caption, text::TURN_META).color(th.ink3))
+                    .child(row().grow(1.))
+                    .child(
+                        text::line(th, localized!(th, "↵ Choose", "↵ Elegir"), text::TURN_META)
+                            .color(th.ink3),
+                    )
+            }))
             .children(s.composer.compare.as_ref().map(|ids| {
                 col()
                     .w_full()
                     .gap(space::X2)
-                    .child(text::line(th, th.tr("Each model gets its own worktree"), text::UI).color(th.ink2))
+                    .pt(space::X3)
+                    .border_sides(glass::TOP, th.line)
+                    .child(
+                        text::line(th, th.tr("Each model gets its own worktree"), text::TURN_DETAIL)
+                            .color(th.ink3),
+                    )
                     .child(
                         parts::Button::new(if ids.len() < 2 {
                             th.tr("Choose at least two models").to_owned()
@@ -722,8 +797,9 @@ mod tests {
 
     #[test]
     fn usage_reads_short() {
-        assert_eq!(usage_label(12_345, Some(200_000)), "12.3k / 200k");
-        assert_eq!(usage_label(1_500_000, Some(4_000_000)), "1.5M / 4M");
-        assert_eq!(usage_label(900, None), "900 tokens");
+        let th = &Theme::new(true);
+        assert_eq!(usage_label(th, 12_345, Some(200_000)), "12.3k of 200k");
+        assert_eq!(usage_label(th, 1_500_000, Some(4_000_000)), "1.5M of 4M");
+        assert_eq!(usage_label(th, 900, None), "900 tokens");
     }
 }

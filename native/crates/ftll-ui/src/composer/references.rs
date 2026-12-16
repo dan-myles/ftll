@@ -13,6 +13,7 @@ pub struct Reference {
     pub author: Option<String>,
     pub state: PrState,
     head: String,
+    pub(super) updated: Option<ftll_protocol::Millis>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +25,7 @@ pub struct References {
     pub(super) recent: Vec<Reference>,
     pub(super) shown: Vec<usize>,
     pub(super) failed: bool,
+    pub(super) history: bool,
 }
 
 impl References {
@@ -36,6 +38,7 @@ impl References {
             recent: Vec::new(),
             shown: Vec::new(),
             failed: false,
+            history: false,
         }
     }
 
@@ -50,9 +53,22 @@ impl References {
                     state: r.state,
                     author: r.author.clone(),
                     head: r.head.clone(),
+                    updated: Some(r.updated),
                 }),
         );
+        if self.history {
+            // Keep the newest first within each history section.
+            self.recent.sort_by_key(|r| match r.state {
+                PrState::Merged => 0,
+                PrState::Closed => 1,
+                PrState::Draft | PrState::Open => 2,
+            });
+        }
         self.filter();
+    }
+
+    pub(super) fn can_browse(&self) -> bool {
+        !self.history && self.request.is_none() && !self.failed
     }
 
     fn filter(&mut self) {
@@ -99,6 +115,7 @@ impl State {
                 author: None,
                 state: pr.state,
                 head: pr.head.clone(),
+                updated: None,
             });
             refs.filter();
         }
@@ -141,6 +158,7 @@ impl State {
             refs.request = None;
             if let Some(Reply::Pulls(pulls::Reply::List { rows, .. })) = reply {
                 if rows.is_empty() && filter == pulls::Filter::Open {
+                    refs.history = true;
                     self.request_pulls(project, pulls::Filter::Closed);
                 } else {
                     refs.loaded(rows);
@@ -152,6 +170,15 @@ impl State {
     }
 
     pub(super) fn insert_pull(&mut self, refs: &References, at: usize) {
+        if refs.can_browse() && at == refs.shown.len() {
+            if let Some(project) = self.current_project() {
+                let mut past = References::new(refs.start, &refs.query);
+                past.history = true;
+                self.composer.popover = Popover::Pulls(past);
+                self.request_pulls(project, pulls::Filter::Closed);
+            }
+            return;
+        }
         let Some(&index) = refs.shown.get(at) else { return };
         let draft = &mut self.composer.draft;
         let (_, caret) = draft.range();

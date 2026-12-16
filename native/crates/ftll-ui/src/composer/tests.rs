@@ -167,6 +167,26 @@ fn arrow_up_recalls_sent_prompts_and_down_comes_back() {
 }
 
 #[test]
+fn mixed_mentions_show_the_file_below_the_local_results() {
+    let (mut rt, _) = runtime(scenes::mixed_mentions);
+    rt.settle_all();
+    rt.frame(0.);
+    let file = "mention-file-crates/ftll-opencode/src/openapi.rs";
+    let [_, y, _, h] = rt.presented(file).unwrap().0;
+    let [_, top, _, height] = rt.presented("composer-popover").unwrap().0;
+    assert!(y >= top && y + h <= top + height);
+    rt.click(file);
+    rt.frame(0.);
+    assert!(
+        rt.state
+            .composer
+            .draft
+            .text
+            .ends_with("@crates/ftll-opencode/src/openapi.rs ")
+    );
+}
+
+#[test]
 fn at_opens_file_search_and_return_mentions_the_pick() {
     let (mut rt, recorder) = runtime(scenes::idle);
     // Use a path prefix that doesn't match a local thread, project or model.
@@ -230,7 +250,7 @@ fn at_opens_file_search_and_return_mentions_the_pick() {
     assert!(
         rt.elements()
             .iter()
-            .any(|e| e.text.as_deref() == Some("File · apps/daemon/src"))
+            .any(|e| e.text.as_deref() == Some("apps/daemon/src/projects.rs"))
     );
     let opacity = rt
         .presented("mention-file-apps/daemon/src/projects.rs")
@@ -519,7 +539,7 @@ fn pasted_and_dropped_images_keep_their_previews_until_removed_or_sent() {
     assert_eq!(files.len(), 2);
     let [first, second] = [0, 1].map(|i| {
         let image = files[i].preview.as_ref().unwrap();
-        assert_eq!(image.wait().unwrap(), [44, 44]);
+        assert_eq!(image.wait().unwrap(), [128, 128]);
         assert_eq!(image.frame_count(), 1);
         image.id()
     });
@@ -528,7 +548,8 @@ fn pasted_and_dropped_images_keep_their_previews_until_removed_or_sent() {
     rt.update(|_, _| {});
     rt.frame(0.);
     rt.settle_all();
-    assert!(rt.find("attachment-preview-1").is_some());
+    rt.frame(0.);
+    assert_eq!(rt.presented("attachment-preview-1").unwrap().0[2..], [112., 112.]);
     assert!(rt.find("attachment-preview-3").is_some());
     rt.click("remove-attachment-1");
     rt.frame(0.);
@@ -1087,6 +1108,7 @@ fn a_context_chip_goes_with_the_message_and_can_be_removed() {
         s.add_context(Source::Terminal, "error: linker `cc` not found".into());
     });
     rt.frame(2.0 / 60.0);
+    assert!(rt.find("composer-terminal-preview").is_some());
     let dropped = rt.state.composer.contexts[0].id;
     rt.click(&format!("remove-context-{dropped}"));
     rt.frame(3.0 / 60.0);
@@ -1359,15 +1381,40 @@ fn the_running_send_disc_says_whether_return_queues_or_steers() {
 #[test]
 fn goal_commands_use_the_session_instead_of_sending_chat_text() {
     let (mut rt, recorder) = runtime(scenes::goal);
-    for argument in ["", "make the replay tests pass", "pause", "resume", "clear"] {
-        if !argument.is_empty() {
-            typed(&mut rt, &format!("/goal {argument}"));
+    assert!(rt.find("thread-goal").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Active goal · 2 of 4 steps"))
+    );
+    rt.update(|s, _| s.composer.set_draft("Keep this draft"));
+    rt.frame(1. / 60.);
+    rt.click("edit-goal");
+    assert_eq!(rt.state.composer.draft.text, "Keep this draft");
+    rt.update(|s, _| s.composer.set_draft(""));
+    rt.frame(1. / 60.);
+    rt.click("edit-goal");
+    rt.frame(1. / 60.);
+    assert_eq!(
+        rt.state.composer.draft.text,
+        "/goal Keep the cursor visible at every width"
+    );
+    assert!(recorder.commands().is_empty());
+    for argument in [
+        "Keep the cursor visible at every width",
+        "",
+        "pause",
+        "resume",
+        "clear",
+    ] {
+        if rt.state.composer.draft.text.is_empty() {
+            typed(&mut rt, format!("/goal {argument}").trim_end());
         }
         press(&mut rt, Key::Enter, Mods::default());
         assert_eq!(
             recorder.last().1,
             Command::SlashCommandRun {
-                thread: "t-sqlite".into(),
+                thread: "t-stream".into(),
                 name: "goal".into(),
                 arguments: argument.into(),
             }
@@ -1536,7 +1583,7 @@ fn hash_filters_recent_pulls_without_sending_on_pick() {
         let ([_, y, _, h], _) = rt.presented("composer-popover").unwrap();
         let ([_, top, _, height], _) = rt.presented("reference-list").unwrap();
         assert!(
-            (y + h - top - height - crate::theme::space::X1).abs() <= 0.5,
+            (y + h - top - height - crate::theme::space::X3).abs() <= 0.5,
             "the last result stays inside the menu as it grows"
         );
     };
@@ -1549,6 +1596,19 @@ fn hash_filters_recent_pulls_without_sending_on_pick() {
     assert!(sends(&recorder).is_empty());
     press(&mut rt, Key::Enter, Mods::default());
     assert_eq!(sends(&recorder), [("Review #95".into(), Delivery::Queue)]);
+}
+
+#[test]
+fn past_pulls_can_be_browsed_while_open_pulls_match() {
+    use ftll_protocol::pulls;
+    let (mut rt, recorder) = runtime(scenes::pull_reference);
+    rt.click("reference-history");
+    rt.frame(1. / 60.);
+    assert!(matches!(recorder.last().1, Command::Pulls(pulls::Command::List {
+        filter: pulls::Filter::Closed, query, ..
+    }) if query.is_empty()));
+    assert_eq!(rt.state.composer.draft.text, "Check the release notes against #9");
+    assert!(sends(&recorder).is_empty());
 }
 
 #[test]

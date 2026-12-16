@@ -11,9 +11,10 @@ use rune::{Align, El, Side, col, row};
 
 use super::{fleet, is_offline, name_of, picker};
 use crate::app::State;
-use crate::theme::{Status, Theme, glass, icon, motion, parts, size, space, text};
+use crate::theme::{Theme, glass, icon, motion, parts, space, text};
+use ftll_design::theme::brand;
 
-const MENU_WIDTH: f32 = 300.0;
+const MENU_WIDTH: f32 = 440.;
 
 /// The empty thread a move replaces, once the new one exists.
 #[derive(Debug, Clone, PartialEq)]
@@ -157,86 +158,114 @@ pub fn menu(s: &State, th: &Theme) -> Option<El> {
             .key("host-menu")
             .role("menu")
             .w(MENU_WIDTH)
-            .max_h(8.0 * size::ROW)
+            .max_h(392.)
             .scroll(rune::ScrollSpec { stick_bottom: false })
-            .py(space::X1)
-            .anchored("host-chip", Side::Top, Align::Start, space::X1)
+            .padding(space::X3)
+            .anchored_fit("composer", Side::Top, Align::Start, space::X2)
             .modal(true, |s: &mut State| s.machines.host_menu = false),
     );
-    // "Any machine" first: the commander's pick, and where it put this one.
-    let any = pin.is_none();
-    let now_on = here.as_ref().map_or_else(String::new, |m| {
-        localized!(th, "now {}", "ahora {}", name_of(s, m))
-    });
-    let item = row()
-        .key("host-any")
-        .role("menuitemradio")
-        .label(th.tr("Any machine"))
-        .checked(any)
-        .focusable(true)
-        .w_full()
-        .h(size::ROW)
-        .px(space::X3)
-        .gap(space::X2)
-        .center_y()
-        .child(rune::el().size(icon::SMALL, icon::SMALL))
-        .child(text::line(th, th.tr("Any machine"), text::UI).color(th.ink))
-        .child(text::caption(th, now_on).shrink())
-        .child(row().grow(1.0))
-        .children(any.then(|| icon::small(&icon::CHECK, th.ink)));
-    menu = menu.child(if any {
-        glass::lit(th, item)
-    } else {
-        motion::hover(item, th.hover).on_press(|s: &mut State| s.move_new_thread(Place::Auto))
-    });
-    for machine in machines {
-        let chosen = pin.as_ref() == Some(&machine);
-        let offline = is_offline(s, &machine);
-        let name = name_of(s, &machine);
-        let cold = !offline && !picker::holds(s, &project, &machine);
-        let item = row()
-            .key(format!("host-{machine}"))
+    menu = menu.child(
+        text::line(
+            th,
+            localized!(th, "Run this thread on", "Ejecutar este hilo en"),
+            brand::geist(12., 540., 18.),
+        )
+        .color(th.ink3)
+        .px(10.)
+        .pt(space::X3)
+        .pb(6.),
+    );
+    let option = |key: String, name: String, detail: String, chosen: bool, offline: bool| {
+        let line = row()
+            .key(key)
             .role("menuitemradio")
             .label(if offline {
-                format!("{name}, offline")
+                format!("{name}, {}", th.tr("Offline"))
             } else {
                 name.clone()
             })
             .checked(chosen)
             .focusable(!offline)
             .w_full()
-            .h(size::ROW)
+            .py(10.)
             .px(space::X3)
-            .gap(space::X2)
+            .radius(brand::RADIUS_CARD)
             .center_y()
-            // The offline mark in the icon's box, so every name starts on one line.
+            .gap(space::X2)
             .child(
-                rune::el()
-                    .size(icon::SMALL, icon::SMALL)
-                    .center()
-                    .child(if offline {
-                        parts::mark(th, Status::Offline)
-                    } else {
-                        icon::small(&icon::SERVER, th.ink3)
-                    }),
-            )
-            .child(
-                text::clipped(th, name, text::UI)
+                col()
+                    .grow(1.)
                     .shrink()
-                    .color(if offline { th.ink3 } else { th.ink }),
+                    .min_w(0.)
+                    .gap(1.)
+                    .child(
+                        text::clipped(th, name, brand::geist(15., 480., 23.)).color(if offline {
+                            th.ink3
+                        } else {
+                            th.ink
+                        }),
+                    )
+                    .child(text::clipped(th, detail, text::TURN_DETAIL).color(th.ink3)),
             )
-            .child(row().grow(1.0))
-            .children(chosen.then(|| icon::small(&icon::CHECK, th.ink)))
-            .children(cold.then(|| text::caption(th, localized!(th, "Clones first", "Clona primero"))))
-            .children(offline.then(|| text::caption(th, th.tr("Offline"))));
-        menu = menu.child(match (chosen, offline) {
-            (true, _) => glass::lit(th, item),
-            (false, true) => item,
-            (false, false) => {
-                let to = machine.clone();
-                motion::hover(item, th.hover)
-                    .on_press(move |s: &mut State| s.move_new_thread(Place::Machine { machine: to.clone() }))
-            }
+            .children(chosen.then(|| icon::small(&icon::CHECK, th.ink)));
+        if chosen {
+            line.fill(brand::palette(th).input)
+        } else {
+            line
+        }
+    };
+    let now_on = here.as_ref().map_or_else(String::new, |m| {
+        localized!(th, "Now on {}", "Ahora en {}", name_of(s, m))
+    });
+    let any = option(
+        "host-any".into(),
+        th.tr("Any machine").into(),
+        now_on,
+        pin.is_none(),
+        false,
+    );
+    menu = menu.child(if pin.is_none() {
+        any
+    } else {
+        motion::hover(any, th.hover).on_press(|s: &mut State| s.move_new_thread(Place::Auto))
+    });
+    for machine in machines {
+        let chosen = pin.as_ref() == Some(&machine);
+        let offline = is_offline(s, &machine);
+        let home = super::home(s) == Some(&machine);
+        let mut detail = if home {
+            th.tr("Construct").to_owned()
+        } else {
+            localized!(th, "Satellite", "Satélite")
+        };
+        if offline {
+            detail.push_str(&format!(" · {}", th.tr("Offline")));
+        } else if !picker::holds(s, &project, &machine) {
+            detail.push_str(&localized!(th, " · Clones first", " · Clona primero"));
+        } else if !home
+            && let Some(ms) = crate::fleet::map::link_of(
+                s.store.flows.as_ref(),
+                &crate::fleet::map::Node::Machine(machine.clone()),
+            )
+            .and_then(|link| link.rtt_ms)
+        {
+            detail.push_str(&format!(" · {ms} ms"));
+        }
+        let item = option(
+            format!("host-{machine}"),
+            name_of(s, &machine),
+            detail,
+            chosen,
+            offline,
+        );
+        menu = menu.child(if chosen || offline {
+            item
+        } else {
+            motion::hover(item, th.hover).on_press(move |s: &mut State| {
+                s.move_new_thread(Place::Machine {
+                    machine: machine.clone(),
+                })
+            })
         });
     }
     Some(menu)
