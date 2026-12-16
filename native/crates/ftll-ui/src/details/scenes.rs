@@ -169,3 +169,37 @@ pub fn image_pixels(s: &mut State) {
     image_zoom(s);
     crate::thread::images::magnify(s, 1.);
 }
+
+/// Follow a change of model, context use and the attached pull request.
+pub fn inspect(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    details(s);
+    s.git.open = false;
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Act(|s| s.git.open = true)),
+        (
+            1.1,
+            Step::Act(|s| with_thread(s, |t| t.model = Some("opencode/deepseek-v4.1-flash-free".into()))),
+        ),
+        (
+            1.8,
+            Step::Act(|s| {
+                let view = s.store.threads.get_mut(&THREAD.into()).unwrap();
+                view.usage.as_mut().unwrap().context_tokens = 58_368;
+            }),
+        ),
+        (2.5, Step::Act(|s| with_thread(s, |t| t.pr = None))),
+        (
+            3.2,
+            Step::Act(|s| {
+                with_thread(s, |t| {
+                    t.pr = Some(crate::git::actions_scenes::pr(
+                        ftll_protocol::git::PrChecks::Passing,
+                        false,
+                    ))
+                })
+            }),
+        ),
+        (3.9, Step::Act(|s| s.git.open = false)),
+    ]));
+}

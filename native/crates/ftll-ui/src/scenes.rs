@@ -303,6 +303,7 @@ pub const SCENES: &[Scene] = &[
     ("quote", crate::thread::scenes::quote),
     ("side-slash", crate::windows::slash_scene),
     ("side-nested", crate::windows::nested_scene),
+    ("motion-side", crate::speech::side_playback),
     ("side-chat", crate::windows::side_scene),
     ("thread-window", crate::windows::window_scene),
     ("quote-chip", crate::thread::scenes::quote_chip),
@@ -341,6 +342,8 @@ pub const SCENES: &[Scene] = &[
     ("fork-link", crate::details::scenes::fork_link),
     ("image-zoom", crate::details::scenes::image_zoom),
     ("image-pixels", crate::details::scenes::image_pixels),
+    ("motion-images", crate::thread::images::inspect),
+    ("motion-image-retry", crate::thread::images::recover),
     // Agents' visuals (V1)
     ("visual-chart", crate::visual::scenes::chart),
     ("visual-html", crate::visual::scenes::html),
@@ -467,6 +470,10 @@ pub const SCENES: &[Scene] = &[
     ("motion-search", motion::search),
     ("motion-inbox", motion::inbox),
     ("motion-thread", motion::thread),
+    ("motion-reading", crate::thread::scenes::reading),
+    ("motion-details", crate::details::scenes::inspect),
+    ("motion-goal", crate::composer::scenes::goal_changes),
+    ("motion-pickers", crate::composer::scenes::pickers),
     ("motion-approval", motion::approval),
     (
         "motion-approval-arrive",

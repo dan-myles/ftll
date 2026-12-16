@@ -111,7 +111,17 @@ fn docked_details_keeps_permissions_and_send_beside_the_model() {
         let [_, top, _, h] = rect(key);
         assert!((top + h / 2. - y - height / 2.).abs() < 1., "{key} left the row");
     }
-    assert_eq!(rect("runtime-mode")[2], crate::theme::size::PILL);
+    let shield = rect("runtime-mode");
+    assert_eq!(shield[2], crate::theme::size::PILL);
+    assert!(rt.find("mode-warning").is_none());
+    // A confirmed change adds a mark inside the same hit target.
+    rt.update(|s, _| {
+        let id = s.selected.as_ref().unwrap();
+        s.store.threads.get_mut(id).unwrap().thread.runtime_mode = ftll_protocol::RuntimeMode::FullAccess;
+    });
+    rt.frame(1. / 120.);
+    assert!(rt.find("mode-warning").is_some());
+    assert_eq!(rt.presented("runtime-mode").unwrap().0, shield);
     press(&mut rt, "runtime-mode");
     assert!(rt.find("runtime-mode-menu").is_some());
 }

@@ -181,6 +181,11 @@ pub fn text_sheet<S: 'static>(
         let panel = opaque(th, panel, rise, rune::Edge::Top);
         panel.child(col().padding(space::X6).modal(true, close).child(content))
     });
+    modal_layer(th, key, panel)
+}
+
+/// Keep a dismissed modal's scrim alive for the exit, but let the wheel reach the page underneath.
+pub(crate) fn modal_layer(th: &Theme, key: &str, panel: Option<El>) -> El {
     let scrim = panel.is_some().then(|| {
         el().key(format!("{key}-scrim"))
             .absolute(0., 0.)

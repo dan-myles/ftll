@@ -21,7 +21,7 @@ use rune::{El, col, row};
 
 use crate::app::State;
 use crate::hub::overview::tokens;
-use crate::theme::{Status, Theme, glass, icon, parts, size, space, text};
+use crate::theme::{Status, Theme, glass, icon, motion, parts, size, space, text};
 
 /// Requests this window made whose answers it waits on.
 #[derive(Debug, Default)]
@@ -116,6 +116,8 @@ fn tail(th: &Theme, words: impl Into<String>) -> Option<El> {
 }
 
 fn reading(th: &Theme, key: &str, label: &str, value: impl Into<String>, ink: rune::Color) -> El {
+    let value = value.into();
+    let reading = rune::memo::digest(&value).0;
     row()
         .key(key.to_owned())
         .w_full()
@@ -125,12 +127,14 @@ fn reading(th: &Theme, key: &str, label: &str, value: impl Into<String>, ink: ru
         .border_sides(glass::TOP, th.line)
         .child(text::line(th, label, text::ACTIVITY).color(th.ink3))
         .child(rune::el().grow(1.))
-        .child(
+        .child(motion::words(
+            th,
             text::clipped(th, value, ftll_design::theme::brand::CODE)
+                .key(format!("value-{reading}"))
                 .shrink()
                 .selectable(true)
                 .color(ink),
-        )
+        ))
 }
 
 /// The Details tab's body.
@@ -216,10 +220,13 @@ pub fn body(s: &State, th: &Theme) -> El {
             ftll_protocol::git::PrState::Merged => "merged",
             ftll_protocol::git::PrState::Draft => "draft",
         });
-        summary = summary.child(value(
-            "details-pr",
-            th.tr("Pull request"),
-            format!("#{} {} · {state}", pr.number, pr.title),
+        summary = summary.child(motion::above_controls(
+            th,
+            value(
+                "details-pr",
+                th.tr("Pull request"),
+                format!("#{} {} · {state}", pr.number, pr.title),
+            ),
         ));
     }
     summary = summary.child(value(
@@ -298,7 +305,11 @@ pub fn body(s: &State, th: &Theme) -> El {
                     .px(space::X2)
                     .gap(space::X2)
                     .center_y()
-                    .child(parts::mark(th, status))
+                    .child(motion::swap(
+                        "task-mark",
+                        format_args!("{status:?}"),
+                        parts::mark(th, status),
+                    ))
                     .child(
                         text::clipped(th, todo.content.clone(), text::UI)
                             .color(if status == Status::Done { th.ink3 } else { th.ink })
@@ -320,7 +331,7 @@ pub fn body(s: &State, th: &Theme) -> El {
         "details-tasks",
         th.tr("Tasks"),
         false,
-        tasks,
+        tasks.into_iter().map(motion::unfold_late).collect(),
     ));
 
     // Threads it came from and made.
@@ -405,7 +416,7 @@ pub fn body(s: &State, th: &Theme) -> El {
         "details-related",
         th.tr("Related"),
         false,
-        related,
+        related.into_iter().map(motion::unfold_late).collect(),
     ));
 
     if s.can_bootstrap() {

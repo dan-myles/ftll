@@ -109,6 +109,7 @@ pub(super) fn heading(s: &State, th: &Theme) -> El {
             motion::hover(
                 row()
                     .key("side-parent")
+                    .press_fill(th.select)
                     .role("link")
                     .label(label.clone())
                     .focusable(true)

@@ -179,12 +179,29 @@ fn mod_f_opens_find_return_searches_and_escape_closes_it() {
         [ftll_protocol::TurnItemId::from("a1")],
         "the reply mentions it; the question doesn't"
     );
+    rt.settle_all();
+    step(&mut rt);
+    let marked = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("find-current"))
+        .unwrap();
+    let paragraph = marked.path.split_once("#mark-").unwrap().0;
     rt.key(KeyEvent {
         key: Key::Escape,
         mods: Mods::default(),
     });
     step(&mut rt);
     assert!(rt.find("find-bar").is_none());
+    // The highlight belongs to the text. Escape clears it in the same frame
+    // without replacing or fading the paragraph underneath.
+    let elements = rt.elements();
+    assert!(elements.iter().all(|e| e.key.as_deref() != Some("find-current")));
+    assert!(
+        elements
+            .iter()
+            .any(|e| e.path == paragraph && e.opacity == 1. && !e.exiting)
+    );
 }
 
 #[test]
