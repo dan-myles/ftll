@@ -469,6 +469,9 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         }
         "Applies to this device." => "Se aplica a este dispositivo.",
         "Approval required" => "Aprobación necesaria",
+        "Ask before changes" => "Preguntar antes de cambiar",
+        "Accept edits" => "Aceptar ediciones",
+        "Automatic" => "Automático",
         "Approve" => "Aprobar",
         "Approved" => "Aprobada",
         "Approving" => "Aprobando",

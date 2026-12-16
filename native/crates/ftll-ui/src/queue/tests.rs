@@ -443,7 +443,10 @@ fn push_hooks_in_the_inbox_answer_only_the_open_request() {
 
 #[test]
 fn secret_requests_wipe_the_masked_field_on_switch_submit_and_dismiss() {
-    let (mut rt, sent, _) = runtime(super::scenes::secret_request);
+    let (mut rt, sent, _) = runtime(|s| {
+        super::scenes::secret_request(s);
+        s.queue.private = Default::default();
+    });
     press(&mut rt, "secret-input");
     rt.paste("never-print-this");
     rt.frame(1.0 / 60.0);

@@ -34,8 +34,16 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
     let key = format!("queue-{}", e.key);
     let open = s.queue.open.as_deref() == Some(e.key.as_str());
     let now = s.sidebar.now();
-    let source = place(s, e);
     let title = asker(s, e);
+    let private = e.secret_name.is_some();
+    let source = if private {
+        e.machine.as_ref().map_or_else(
+            || title.clone(),
+            |machine| format!("{title} · {}", crate::machines::name_of(s, machine)),
+        )
+    } else {
+        place(s, e)
+    };
     let version = (
         &source,
         &title,
@@ -46,11 +54,14 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
         theme::key(th),
     );
     memo(key.clone(), version, || {
-        let what = if e.urgent {
-            localized!(th, "Urgent · {}", "Urgente · {}", ask_line(s, e))
+        let mut what = if private {
+            localized!(th, "Provide a secret", "Proporcionar un secreto")
         } else {
             ask_line(s, e)
         };
+        if e.urgent {
+            what = localized!(th, "Urgent · {what}", "Urgente · {what}");
+        }
         let p = brand::palette(th);
         let meta = if e.key.starts_with("alert:breaker:") && !e.detail.is_empty() {
             &e.detail

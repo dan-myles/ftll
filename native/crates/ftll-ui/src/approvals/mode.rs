@@ -28,39 +28,27 @@ fn slug(mode: RuntimeMode) -> &'static str {
     }
 }
 
-fn description(th: &Theme, mode: RuntimeMode) -> (String, String) {
+fn description(th: &Theme, mode: RuntimeMode) -> String {
     match mode {
-        RuntimeMode::ApprovalRequired => (
-            localized!(th, "Ask before changes", "Preguntar antes de cambiar"),
-            localized!(
-                th,
-                "Approve each command and edit",
-                "Aprueba cada comando y edición"
-            ),
+        RuntimeMode::ApprovalRequired => localized!(
+            th,
+            "Approve each command and edit",
+            "Aprueba cada comando y edición"
         ),
-        RuntimeMode::AutoAcceptEdits => (
-            localized!(th, "Accept edits", "Aceptar ediciones"),
-            localized!(
-                th,
-                "Ask before running commands",
-                "Pregunta antes de ejecutar comandos"
-            ),
+        RuntimeMode::AutoAcceptEdits => localized!(
+            th,
+            "Ask before running commands",
+            "Pregunta antes de ejecutar comandos"
         ),
-        RuntimeMode::Auto => (
-            localized!(th, "Automatic", "Automático"),
-            localized!(
-                th,
-                "OpenCode asks before each change",
-                "OpenCode pregunta antes de cada cambio"
-            ),
+        RuntimeMode::Auto => localized!(
+            th,
+            "OpenCode asks before each change",
+            "OpenCode pregunta antes de cada cambio"
         ),
-        RuntimeMode::FullAccess => (
-            th.tr("Full access").into(),
-            localized!(
-                th,
-                "Only ask before publishing an artifact",
-                "Pregunta solo antes de publicar un artefacto"
-            ),
+        RuntimeMode::FullAccess => localized!(
+            th,
+            "Only ask before publishing an artifact",
+            "Pregunta solo antes de publicar un artefacto"
         ),
     }
 }
@@ -135,13 +123,14 @@ fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
     );
     for (index, mode) in RuntimeMode::ALL.into_iter().enumerate() {
         let chosen = mode == current;
-        let (name, detail) = description(th, mode);
+        let name = th.tr(mode_label(mode));
+        let detail = description(th, mode);
         let item = row()
             .key(format!("mode-{}", slug(mode)))
             .role("menuitemradio")
             .checked(chosen)
             .press_fill(th.select)
-            .label(name.clone())
+            .label(name)
             .focusable(true)
             .hit()
             .w_full()
@@ -230,7 +219,12 @@ fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
         .child(
             text::line(
                 th,
-                localized!(th, "New: {}", "Nuevo: {}", th.tr(mode_label(default))),
+                localized!(
+                    th,
+                    "Default · {}",
+                    "Predeterminado · {}",
+                    th.tr(mode_label(default))
+                ),
                 text::UI,
             )
             .key("default-mode")

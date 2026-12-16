@@ -200,6 +200,22 @@ async fn review_project_and_private_input() {
     desktop.click("main", "runtime-mode").await;
     capture(&mut desktop, "runtime-mode-menu", "permission-mode").await;
     desktop.click("main", "mode-approval-required").await;
+    timeout(WAIT, async {
+        loop {
+            desktop.wait("main", "runtime-mode").await;
+            let tree = desktop.call("tree", json!({"window":"main"})).await;
+            if !tree["tree"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["exiting"] != true && e["key"] == "runtime-mode-menu")
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("permission mode menu closed");
     app.request(Request::SubscribeQueue).await.unwrap();
     let args = json!({"name":"GARDEN_DEMO", "reason":"Check the private planting calendar."});
     ask(&mut app, &garden.id, &format!("tool request_secret {args}")).await;
@@ -220,6 +236,9 @@ async fn review_project_and_private_input() {
     .expect("private request in the Inbox");
     desktop.log_until("ftll-desktop: Dock 1").await;
     desktop.click("main", "rail-inbox").await;
+    let row = format!("queue-{key}");
+    capture(&mut desktop, &row, "private-inbox").await;
+    desktop.click("main", &row).await;
     desktop.wait("main", &format!("private-{key}")).await;
     desktop.click("main", "secret-input").await;
     let sample = "fictional-input";
@@ -243,6 +262,6 @@ async fn review_project_and_private_input() {
     })
     .await
     .expect("request dismissed");
-    println!("Ran without local config, chose Approval required and dismissed the masked request.");
+    println!("Ran without local config, chose Ask before changes and dismissed the masked request.");
     desktop.quit().await;
 }

@@ -280,9 +280,9 @@ pub fn waiting_label(s: &State) -> Option<String> {
 
 fn mode_label(mode: RuntimeMode) -> &'static str {
     match mode {
-        RuntimeMode::ApprovalRequired => "Approval required",
-        RuntimeMode::AutoAcceptEdits => "Auto-accept edits",
-        RuntimeMode::Auto => "Auto",
+        RuntimeMode::ApprovalRequired => "Ask before changes",
+        RuntimeMode::AutoAcceptEdits => "Accept edits",
+        RuntimeMode::Auto => "Automatic",
         RuntimeMode::FullAccess => "Full access",
     }
 }

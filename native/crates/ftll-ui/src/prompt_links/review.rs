@@ -100,6 +100,7 @@ pub(crate) fn sheet(s: &State, th: &Theme) -> El {
                             )
                             .child(
                                 theme::button_keys(th, "prompt-open", &label, Tone::Primary, Keys::Return)
+                                    .autofocus()
                                     .on_press(State::open_prompt_draft),
                             ),
                     ),

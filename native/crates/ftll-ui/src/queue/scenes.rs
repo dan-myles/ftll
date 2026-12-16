@@ -430,7 +430,14 @@ pub fn settings(s: &mut State) {
 }
 
 pub fn secret_manual(s: &mut State) {
-    base(s);
+    crate::scenes::projects(s);
+    s.sidebar.view = crate::sidebar::View::Inbox;
+    for thread in &mut s.store.shell.threads {
+        if thread.id.as_str() == "t-proto" {
+            thread.title = "Release build".into();
+            thread.status = ThreadStatus::NeedsApproval;
+        }
+    }
     let mut ask = entry(
         "ask:secret:test",
         Kind::Question,
@@ -438,9 +445,11 @@ pub fn secret_manual(s: &mut State) {
         "The release build needs a token to download private packages.",
     );
     ask.thread = Some("t-proto".into());
+    ask.machine = Some("forge".into());
     ask.secret_name = Some("REGISTRY_TOKEN".into());
     with_queue(s, queue(vec![ask]));
     s.open_entry("ask:secret:test".into());
+    s.queue.private.value = rune::TextEdit::new("fictional-demo-value").secure();
 }
 
 pub fn secret_request(s: &mut State) {
@@ -451,6 +460,7 @@ pub fn secret_request(s: &mut State) {
 pub fn secret_reference(s: &mut State) {
     secret_request(s);
     s.queue.private.reference = true;
+    s.queue.private.value = rune::TextEdit::default().secure();
 }
 
 pub(crate) fn workflow_diff(s: &mut State) {

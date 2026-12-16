@@ -66,7 +66,16 @@ fn a_prompt_link_opens_a_new_thread_with_its_draft_and_never_sends() {
     assert!(recorder.0.lock().unwrap().is_empty());
     crate::scenes::sidebar_statuses(&mut s);
     s.prompt_poll();
-    assert!(recorder.0.lock().unwrap().is_empty());
+    assert!(
+        matches!(&s.prompt_link, Some(super::Pending::Review { project, .. }) if project.as_str() == "p-site")
+    );
+    // Connecting also asks for setup. The link must wait for Open draft.
+    assert!(!recorder.0.lock().unwrap().iter().any(|(_, command)| {
+        matches!(
+            command,
+            Command::ThreadCreate { .. } | Command::Placement(_) | Command::MessageSend { .. }
+        )
+    }));
     s.open_prompt_draft();
     let (request, command) = recorder
         .0
@@ -192,7 +201,10 @@ fn a_picker_keeps_its_prompt_across_an_earlier_create_reply() {
     assert_eq!(rt.state.opening().as_ref(), Some(&prior));
     rt.update(|s, tx| links::on_open_url(s, "ftll://new?project=p-site&prompt=Review+the+copy", tx));
     rt.frame(1. / 60.);
-    rt.click("prompt-open");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: Default::default(),
+    });
     let glass = "picker-panel";
     for _ in 0..24 {
         rt.frame(1.0 / 60.0);
