@@ -110,6 +110,16 @@ fn android_api(sdk: &Path) -> Option<u32> {
         .max()
 }
 
+/// Publish only the model family. A hardware report also contains identifiers
+/// that must never appear in a fleet label.
+#[cfg(any(target_os = "macos", test))]
+fn mac_family(report: &str) -> Option<String> {
+    let report: serde_json::Value = serde_json::from_str(report).ok()?;
+    let name = report["SPHardwareDataType"][0]["machine_name"].as_str()?;
+    let family = name.split_whitespace().collect::<Vec<_>>().join("-");
+    Label::parse(&format!("hardware={family}"))?.value
+}
+
 /// Everything this machine finds it has. Blocking: call it with `spawn_blocking`.
 pub fn detect() -> Vec<Label> {
     let mut labels = vec![
@@ -125,6 +135,22 @@ pub fn detect() -> Vec<Label> {
             ));
         }
     };
+    #[cfg(target_os = "macos")]
+    add(
+        "hardware",
+        probe(
+            "/usr/sbin/system_profiler",
+            &[
+                "SPHardwareDataType",
+                "-detailLevel",
+                "mini",
+                "-timeout",
+                "4",
+                "-json",
+            ],
+        )
+        .and_then(|report| mac_family(&report)),
+    );
     // Xcode only when the developer directory is a full Xcode: Command Line Tools have no
     // simulators and no xcodebuild that works.
     if cfg!(target_os = "macos") && probe("xcode-select", &["-p"]).is_some_and(|dir| dir.contains(".app/")) {
@@ -232,6 +258,20 @@ mod tests {
             Some("21")
         );
         assert_eq!(version("0.11.0\n", 3).as_deref(), Some("0.11.0"));
+    }
+
+    #[test]
+    fn the_hardware_label_only_names_the_model_family() {
+        let report = r#"{"SPHardwareDataType":[{"machine_name":"Mac Studio","serial_number":"private"}]}"#;
+        assert_eq!(mac_family(report).as_deref(), Some("Mac-Studio"));
+        assert_eq!(
+            mac_family(r#"{"SPHardwareDataType":[{"serial_number":"private"}]}"#),
+            None
+        );
+        assert_eq!(
+            mac_family(r#"{"SPHardwareDataType":[{"machine_name":"bad,tag"}]}"#),
+            None
+        );
     }
 
     #[test]
