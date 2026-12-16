@@ -12,7 +12,7 @@ use rune::{El, row};
 
 use super::Asked;
 use crate::app::State;
-use crate::theme::{Theme, text};
+use crate::theme::{self, Theme, parts::Tone, text};
 
 /// The meter shows from this much used, in percent.
 pub const SHOWN_FROM: f32 = 75.0;
@@ -153,40 +153,65 @@ pub fn meter(s: &State, th: &Theme) -> Option<El> {
         let when = crate::hub::automation::view::until(th, s.sidebar.now(), at);
         help.push_str(&localized!(th, " · Resets {when}", " · Se restablece {when}"));
     }
-    let mut out = row()
-        .key("usage-limits")
-        .w_full()
-        .px(crate::theme::space::X4)
-        .pt(crate::theme::space::X3)
-        .gap(crate::theme::space::X2)
-        .center_y()
-        .child(
-            text::line(th, words, text::FIGURE)
-                .key("usage-limit")
-                .color(if meter.limited { th.ink2 } else { th.ink3 })
-                .help(help),
-        );
     let stopped = s.selected.as_ref().and_then(|t| s.stopped_after(t)).is_some();
-    // A known 429 puts the action in the transcript. Retain the meter
-    // control for backends which report exhaustion without an error item.
-    if reset.is_some() && stopped && !crate::thread::recovery::limit_card(s) {
+    // Keep a single action when a gateway error is already in the transcript.
+    if let Some(reset) = reset
+        && stopped
+        && !crate::thread::recovery::limit_card(s)
+    {
         let armed = s
             .selected
             .as_ref()
             .and_then(|t| s.store.shell.thread(t))
             .and_then(crate::sidebar::threads::resumes_at);
-        let label = match armed {
-            Some(at) => localized!(
-                th,
-                "Resumes at {}",
-                "Se reanudará a las {}",
-                crate::sidebar::threads::clock(at)
-            ),
-            None => th.tr("Resume when it resets").to_owned(),
-        };
-        out = out.child(
-            super::chip(th, "resume-at-reset", &label).on_press(|s: &mut State| s.toggle_resume_at_reset()),
+        let (title, detail, button) = retry(
+            th,
+            armed.unwrap_or(reset),
+            armed.is_some(),
+            localized!(th, "{} limit reached", "Se alcanzó el límite de {}", meter.label),
+        );
+        return Some(
+            super::status_strip(th, "usage-limit".into(), &title, &detail, armed.is_some(), button)
+                .key("usage-limits")
+                .help(help)
+                .mb(11.),
         );
     }
-    Some(out)
+    Some(
+        row().key("usage-limits").w_full().pb(11.).child(
+            text::clipped(th, words, text::ACTIVITY)
+                .key("usage-limit")
+                .color(if meter.limited { th.ink2 } else { th.ink3 })
+                .help(help),
+        ),
+    )
+}
+
+/// Both the account meter and the last gateway failure schedule the same retry.
+pub(crate) fn retry(th: &Theme, at: Millis, scheduled: bool, heading: String) -> (String, String, El) {
+    let when = crate::sidebar::threads::clock(at);
+    let (title, detail, action) = if scheduled {
+        (
+            localized!(th, "Resuming at {when}", "Se reanudará a las {when}"),
+            localized!(
+                th,
+                "FTLL will retry when the allowance resets.",
+                "FTLL lo reintentará cuando se restablezca el límite."
+            ),
+            localized!(th, "Cancel retry", "Cancelar reintento"),
+        )
+    } else {
+        (
+            heading,
+            localized!(
+                th,
+                "The next allowance resets at {when}.",
+                "El límite se restablece a las {when}."
+            ),
+            localized!(th, "Resume at {when}", "Reanudar a las {when}"),
+        )
+    };
+    let button = theme::button(th, "resume-at-reset", &action, Tone::Secondary)
+        .on_press(State::toggle_resume_at_reset);
+    (title, detail, button)
 }

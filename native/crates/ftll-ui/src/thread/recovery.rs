@@ -6,7 +6,7 @@ use ftll_protocol::{Millis, RunStatus, ThreadStatus, TurnItem};
 use rune::{El, Tx, col, row};
 
 use crate::app::State;
-use crate::sidebar::threads::{clock, resumes_at};
+use crate::sidebar::threads::resumes_at;
 use crate::theme::parts::Tone;
 use crate::theme::{self, Theme, motion, parts, space, text};
 
@@ -142,31 +142,12 @@ pub(super) fn view(s: &State, th: &Theme, item: &TurnItem, message: &str, curren
             action(th.tr("Open Accounts")).on_press(State::open_accounts_page),
         ),
         Some(Failure::Limit) => {
-            let schedule = |label: &str| {
-                theme::button(th, "resume-at-reset", label, Tone::Secondary)
-                    .on_press(State::toggle_resume_at_reset)
-            };
-            if let Some(at) = current.resume {
-                (
+            if let Some(at) = current.resume.or(current.reset) {
+                crate::composer::limits::retry(
+                    th,
+                    at,
+                    current.resume.is_some(),
                     localized!(th, "Waiting for capacity", "Esperando disponibilidad"),
-                    localized!(
-                        th,
-                        "Resumes at {} when the limit resets.",
-                        "Se reanuda a las {} cuando se restablezca el límite.",
-                        clock(at)
-                    ),
-                    schedule(th.tr("Cancel resume")),
-                )
-            } else if let Some(at) = current.reset {
-                (
-                    localized!(th, "Waiting for capacity", "Esperando disponibilidad"),
-                    localized!(
-                        th,
-                        "The next allowance resets at {}.",
-                        "La cuota se restablece a las {}.",
-                        clock(at)
-                    ),
-                    schedule(&localized!(th, "Resume then", "Reanudar entonces")),
                 )
             } else {
                 (
@@ -213,7 +194,15 @@ pub(super) fn view(s: &State, th: &Theme, item: &TurnItem, message: &str, curren
                 .center_y()
                 .gap(14.)
                 .flex_wrap()
-                .child(parts::lamp(th, parts::Lamp::Signal, 7.))
+                .child(parts::lamp(
+                    th,
+                    if matches!(kind, Some(Failure::Limit)) && current.resume.is_some() {
+                        parts::Lamp::Live
+                    } else {
+                        parts::Lamp::Signal
+                    },
+                    7.,
+                ))
                 .child(
                     col()
                         .grow(1.)

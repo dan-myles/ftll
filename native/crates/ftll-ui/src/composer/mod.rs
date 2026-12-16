@@ -44,7 +44,7 @@ pub use prefs::Prefs;
 
 use crate::app::State;
 use crate::theme::parts::Tone;
-use crate::theme::{self, Theme, glass, motion, radius, size, space, text};
+use crate::theme::{self, Theme, glass, space, text};
 
 /// A model list from the daemon, for one project.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -59,6 +59,7 @@ enum Asked {
     Models(ProjectId),
     Commands(ProjectId),
     Files,
+    ClearQueue(ThreadId, Vec<QueuedId>),
     Pulls(ProjectId, ftll_protocol::pulls::Filter),
     /// A `thread.create` whose new thread gets the default variant.
     NewThread,
@@ -123,6 +124,8 @@ pub struct Composer {
     pub recall: Option<Recall>,
     /// A queued message being edited in the field; sending saves it back to the queue.
     pub editing: Option<QueuedId>,
+    /// Only these messages can be removed by the pending Clear confirmation.
+    clear_queue: Vec<QueuedId>,
     /// The card's width as last laid out. A Cell so the build where the side panel docks can
     /// hand it the width it is about to get (Motion, A1): the toolbar then folds or unfolds in
     /// the same frame as the conversation reflows, not a frame after.
@@ -182,6 +185,7 @@ impl Composer {
         self.compare = None;
         self.recall = None;
         self.editing = None;
+        self.clear_queue.clear();
     }
 }
 
@@ -337,6 +341,7 @@ impl State {
             (Asked::Pulls(project, filter), reply) => {
                 self.pull_references_arrived(request, project, filter, reply)
             }
+            (Asked::ClearQueue(thread, rest), Some(Reply::Accepted)) => self.clear_queued(thread, rest),
             (Asked::Files, Some(Reply::Files { files })) => {
                 self.composer.popover.found(request, files.clone())
             }
@@ -604,8 +609,6 @@ pub fn view(s: &State, th: &Theme, frost: bool, measure: f32) -> El {
     } else {
         theme::parts::console(th, base)
     }
-    .children(queue)
-    .children(limits)
     .child(input::field(s, th, frost))
     .children(
         (s.disconnected_commander().is_some()
@@ -625,6 +628,8 @@ pub fn view(s: &State, th: &Theme, frost: bool, measure: f32) -> El {
         .key("composer-area")
         .w_full()
         .max_w(measure)
+        .children(queue)
+        .children(limits)
         .children(input::suggestion(s, th))
         .children(attachments)
         .child(card)
@@ -640,25 +645,6 @@ pub fn opened(s: &mut State) {
 /// A quiet text button, keyed `key`: the composer's small actions and chips.
 pub(crate) fn chip(th: &Theme, key: &str, label: &str) -> El {
     theme::button(th, key, label, Tone::Quiet)
-}
-
-/// A chip that acts at once (a queued message's controls): its word in the
-/// toolbar's voice, `UI` in `ink`, no chevron.
-pub(crate) fn quiet_chip(th: &Theme, key: &str, words: &str, ink: rune::Color) -> El {
-    motion::hover(
-        row()
-            .key(key.to_owned())
-            .role("button")
-            .label(words.to_owned())
-            .hit()
-            .focusable(true)
-            .min_h(size::PILL)
-            .px(space::X2)
-            .center_y()
-            .radius(radius::CHIP),
-        th.hover,
-    )
-    .child(text::line(th, words, text::UI).color(ink))
 }
 
 /// The attachment preview, delivery state and edit actions share the message row's memo.
@@ -680,33 +666,88 @@ pub fn footer_revision(item: &TurnItem, s: &State, view: &ThreadView) -> u64 {
     hasher.finish()
 }
 
+/// A retry or allowance belongs to the message that caused it. Both use
+/// the same two-line status and keep their actions reachable at narrow widths.
+pub(crate) fn status_strip(
+    th: &Theme,
+    key: String,
+    title: &str,
+    detail: &str,
+    armed: bool,
+    actions: El,
+) -> El {
+    row()
+        .w_full()
+        .border_sides([1., 0., 1., 0.], th.line)
+        .py(18.)
+        .gap(14.)
+        .center_y()
+        .flex_wrap()
+        .child(theme::parts::lamp(
+            th,
+            if armed {
+                theme::parts::Lamp::Live
+            } else {
+                theme::parts::Lamp::Signal
+            },
+            7.,
+        ))
+        .child(
+            col()
+                .grow(1.)
+                .min_w(160.)
+                .shrink()
+                .gap(3.)
+                .child(text::clipped(th, title, text::TURN_TITLE).key(key).color(th.ink))
+                .child(
+                    text::para(th, detail, text::ACTIVITY)
+                        .wrap_anywhere()
+                        .color(th.ink3),
+                ),
+        )
+        .child(actions)
+}
+
 pub fn sent_footer(item: &TurnItem, view: &ThreadView, th: &Theme) -> El {
     let id = item.id.clone();
     let footer = row().gap(space::X1).pt(space::X1).center_y();
     match view.undelivered.iter().find(|u| u.item == item.id) {
         Some(undelivered) => {
             let (line, actions) = delivery_line(th.language, undelivered.state, &undelivered.error);
-            let color = if actions { th.fail } else { th.ink3 };
-            let mut footer = footer.child(
-                text::clipped(th, line, text::UI)
-                    .key(format!("undelivered-{id}"))
-                    .color(color)
-                    .max_w(320.0)
-                    .px(space::X2),
-            );
-            if actions {
-                let (retry, discard) = (id.clone(), id.clone());
-                footer = footer
-                    .child(
-                        chip(th, &format!("retry-{id}"), th.tr("Retry"))
-                            .on_press(move |s: &mut State| s.retry_delivery(retry.clone())),
-                    )
-                    .child(
-                        chip(th, &format!("discard-{id}"), th.tr("Discard"))
-                            .on_press(move |s: &mut State| s.discard_delivery(discard.clone())),
-                    );
+            let key = format!("undelivered-{id}");
+            if !actions {
+                return footer.child(text::para(th, line, text::TURN_DETAIL).key(key).color(th.ink3));
             }
-            footer
+            let title = if undelivered.state == DeliveryState::Unconfirmed {
+                localized!(th, "Delivery unconfirmed", "Entrega sin confirmar")
+            } else {
+                localized!(th, "Not delivered", "No se entregó")
+            };
+            let (retry, discard) = (id.clone(), id.clone());
+            let controls = row()
+                .gap(10.)
+                .child(
+                    theme::button(th, &format!("discard-{id}"), th.tr("Discard"), Tone::Secondary)
+                        .on_press(move |s: &mut State| s.discard_delivery(discard.clone())),
+                )
+                .child(
+                    theme::button(th, &format!("retry-{id}"), th.tr("Retry"), Tone::Primary)
+                        .on_press(move |s: &mut State| s.retry_delivery(retry.clone())),
+                );
+            let detail = if undelivered.state == DeliveryState::Unconfirmed
+                && undelivered.error.contains("connection reset")
+            {
+                localized!(
+                    th,
+                    "The connection dropped before the agent replied.",
+                    "Se perdió la conexión antes de que el agente respondiera."
+                )
+            } else {
+                undelivered.error.clone()
+            };
+            status_strip(th, key, &title, &detail, false, controls)
+                .help(undelivered.error.clone())
+                .label(line)
         }
         None if view.session_from.is_some_and(|from| item.ordinal < from) => footer,
         None => {

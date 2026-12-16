@@ -466,6 +466,14 @@ fn mod_s_stashes_the_draft_and_brings_it_back() {
 #[test]
 fn the_queue_list_sends_now_edits_and_moves() {
     let (mut rt, recorder) = runtime(scenes::queue);
+    let elements = rt.elements();
+    for (key, label) in [("queued-state-q1", "Next"), ("queued-state-q2", "Waiting")] {
+        assert!(
+            elements
+                .iter()
+                .any(|e| e.key.as_deref() == Some(key) && e.text.as_deref() == Some(label))
+        );
+    }
     rt.click("queued-send-q2");
     rt.frame(1.0 / 60.0);
     rt.click("queued-up-q2");
@@ -892,6 +900,32 @@ fn an_offline_offer_holds_the_refused_draft_until_cancel() {
             }
         );
     }
+}
+
+#[test]
+fn clear_queue_only_removes_confirmed_messages_and_removes_the_head_last() {
+    let (mut rt, recorder) = runtime(scenes::queue_paused);
+    let before = recorder.commands();
+    rt.click("queue-clear");
+    rt.settle_all();
+    rt.frame(0.);
+    assert_eq!(recorder.commands(), before);
+    rt.update(|s, _| {
+        let view = s.store.threads.get_mut(&"t-sqlite".into()).unwrap();
+        let mut later = view.queue[0].clone();
+        later.id = "later".into();
+        view.queue.push(later);
+    });
+    rt.settle_all();
+    rt.frame(0.);
+    rt.click("queue-confirm");
+    rt.frame(0.);
+    for expected in ["q2", "q1"] {
+        let (request, command) = recorder.last();
+        assert!(matches!(command, Command::QueueRemove { id, .. } if id.as_str() == expected));
+        rt.update(move |s, _| s.composer_reply(&request, Some(&Reply::Accepted)));
+    }
+    assert_eq!(recorder.commands().len(), before.len() + 2);
 }
 
 #[test]
