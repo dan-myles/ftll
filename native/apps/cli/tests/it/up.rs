@@ -804,8 +804,6 @@ async fn gateway_tool_turn(
     text: &str,
     allowed: &[&str],
 ) -> ftll_protocol::TokenUsage {
-    use ftll_protocol::{ApprovalDecision, ItemStatus, TurnItemBody};
-
     app.command(Command::MessageSend {
         thread: thread.clone(),
         text: text.into(),
@@ -814,6 +812,18 @@ async fn gateway_tool_turn(
     })
     .await
     .unwrap();
+    gateway_reply(app, thread, allowed).await.1
+}
+
+// Also used after a desktop send or an automatic wake, without sending another message.
+#[cfg(unix)]
+async fn gateway_reply(
+    app: &mut Client,
+    thread: &ftll_protocol::ThreadId,
+    allowed: &[&str],
+) -> (ftll_protocol::RunId, ftll_protocol::TokenUsage) {
+    use ftll_protocol::{ApprovalDecision, ItemStatus, TurnItemBody};
+
     let deadline = Instant::now() + Duration::from_secs(180);
     let mut last = None;
     loop {
@@ -856,7 +866,7 @@ async fn gateway_tool_turn(
                     "Turn {run}: {} in, {} out, {} cache read, {} cache write",
                     usage.input, usage.output, usage.cache_read, usage.cache_write
                 );
-                return usage;
+                return (run, usage);
             }
             _ => {}
         }

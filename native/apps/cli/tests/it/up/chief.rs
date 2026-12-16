@@ -1,9 +1,10 @@
-//! Commander on a disposable installation. All repos are local, with no remotes.
+//! Construct on a disposable installation. All repos are local, with no remotes.
 //! Check what each real tool did independently of what the model says happened.
 
 use std::path::Path;
 use std::process::Command as Process;
 
+use ftll_protocol::hub::{dream, memory};
 use ftll_protocol::{
     Command, Event, ProjectId, Reply, Request, StreamItem, ThreadId, TurnItemBody, captain, chief,
     credential, queue, swarm,
@@ -13,7 +14,7 @@ use serde_json::json;
 
 use super::git::git;
 use super::hubs::{enable, hubs};
-use super::{Up, WAIT, gateway_tool_turn, local_auth};
+use super::{Up, WAIT, gateway_reply, gateway_tool_turn, local_auth};
 use crate::e2e_composer::snapshot;
 
 fn isolate(command: &mut Process, root: &Path) {
@@ -40,7 +41,7 @@ async fn endpoint(app: &mut Client) -> String {
     app.command(Command::Account(credential::Command::AddEndpoint {
         endpoint: credential::Endpoint {
             id: "chief-e2e".into(),
-            name: "Commander e2e".into(),
+            name: "Construct e2e".into(),
             base_url,
             models: vec![credential::EndpointModel {
                 id: model.clone(),
@@ -106,7 +107,7 @@ async fn project(app: &mut Client, root: &Path, name: &str) -> ProjectId {
 
 async fn state(app: &mut Client, command: chief::Command) -> chief::Chief {
     let Reply::Chief(chief::Reply::Chief(state)) = app.command(Command::Chief(command)).await.unwrap() else {
-        panic!("expected a Commander snapshot");
+        panic!("expected a Construct snapshot");
     };
     *state
 }
@@ -155,7 +156,7 @@ async fn ask(app: &mut Client, thread: &ThreadId, text: &str, tool: &str, action
             _ => {}
         }
     }
-    assert!(answered, "Commander replied to the user");
+    assert!(answered, "Construct replied to the user");
     assert_eq!(calls.len(), 1, "expected one {tool} {action} call");
     calls.pop().unwrap()
 }
@@ -174,7 +175,7 @@ async fn limits(app: &mut Client, thread: &ThreadId, project: &ProjectId, model:
         }
     })
     .await
-    .expect("Commander charged the Today turn");
+    .expect("Construct charged the Today turn");
     for (count, reason) in [(21, "at most 20"), (20, "today's budget")] {
         let items: Vec<_> = (1..=count).map(|n| format!("task-{n}")).collect();
         let input = json!({
@@ -223,9 +224,7 @@ async fn delegate(app: &mut Client, watch: &mut Client, thread: &ThreadId, proje
         Reply with text only and do not use tools.' Tell me the errand id, then stop.";
     let result = ask(app, thread, prompt, "ftll_chief", "errand").await;
     let settled = hubs(watch, |h| {
-        h.batches
-            .iter()
-            .any(|b| b.by == thread.as_str() && b.state != swarm::BatchState::Running)
+        h.batches.iter().any(|b| b.by == thread.as_str() && b.settled())
     })
     .await;
     let [batch] = settled.batches.as_slice() else {
@@ -233,7 +232,10 @@ async fn delegate(app: &mut Client, watch: &mut Client, thread: &ThreadId, proje
     };
     assert_eq!(&batch.project, project);
     assert!(launched.contains(batch.id.as_str()));
-    assert_eq!(batch.items.len(), 2);
+    assert_eq!(
+        batch.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
+        ["red", "blue"]
+    );
     for item in &batch.items {
         assert_eq!(item.state, swarm::ItemState::Done);
         assert_eq!(item.answer.as_deref().unwrap().trim(), item.key);
@@ -279,7 +281,7 @@ async fn delegate(app: &mut Client, watch: &mut Client, thread: &ThreadId, proje
             .contains("friday")
     );
     println!(
-        "Commander launched both batch items. The projectless errand reported Friday in its Drive result."
+        "Construct launched both batch items. The projectless errand reported Friday in its Drive result."
     );
 }
 
@@ -295,21 +297,162 @@ async fn decision(app: &mut Client) -> queue::Entry {
         }
     })
     .await
-    .expect("a Commander decision")
+    .expect("a Construct decision")
+}
+
+fn card(question: &str, context: &str, approve: &str, decline: &str) -> serde_json::Value {
+    json!({
+        "question":question, "context":context,
+        "why_human":"Only the owner can authorize this change.",
+        "links":[{"kind":"source","label":"Original request"}],
+        "options":[
+            {"label":"Approve","consequence":approve,
+             "diagram":{"action":"mermaid","source":"flowchart LR\n  Request --> Approved"}},
+            {"label":"Decline","consequence":decline}
+        ],
+        "recommendation":approve
+    })
+}
+
+fn check_card(entry: &queue::Entry, thread: &ThreadId) {
+    assert_eq!(entry.thread.as_ref(), Some(thread));
+    let mut card = entry.decision_card.clone().expect("decision card");
+    card.check(Some(&entry.title), &entry.options).unwrap();
+    assert!(
+        card.links
+            .iter()
+            .any(|l| matches!(l, queue::Evidence::Source { .. }))
+    );
+    assert!(
+        card.options
+            .iter()
+            .any(|o| matches!(o.diagram, Some(queue::Diagram::Mermaid { .. })))
+    );
+    assert!(card.recommendation.is_some());
+}
+
+// Reproduce the end of do-not-disturb with the pending decision still open.
+// The return brief is made from completed turns in this window.
+async fn returned(app: &mut Client, thread: &ThreadId, key: &str) {
+    app.command(Command::Queue(queue::Command::Pause { until: None }))
+        .await
+        .unwrap();
+    app.command(Command::Queue(queue::Command::Seen)).await.unwrap();
+    app.request(Request::SubscribeQueue).await.unwrap();
+    let q = tokio::time::timeout(WAIT, async {
+        loop {
+            if let StreamItem::Queue(q) = app.next_item().await
+                && q.brief.as_ref().is_some_and(|b| {
+                    b.dnd
+                        && b.completed
+                            .iter()
+                            .any(|line| line.thread.as_ref() == Some(thread))
+                })
+                && q.entries.iter().any(|e| e.key == key)
+            {
+                break q;
+            }
+        }
+    })
+    .await
+    .expect("brief and pending approval together");
+    check_card(q.entries.iter().find(|e| e.key == key).unwrap(), thread);
+    println!("The return brief showed the completed turn alongside the decision card.");
+}
+
+async fn nightly(app: &mut Client, watch: &mut Client, project: &ProjectId, model: &str) {
+    // Use the scheduler, with the next UTC minute as this fleet's nightly slot.
+    let slot = jiff::Timestamp::from_millisecond(ftll_store::now() + 60_000)
+        .unwrap()
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .strftime("%H:%M")
+        .to_string();
+    app.command(Command::Dream(dream::Command::Configure {
+        project: project.clone(),
+        config: dream::Config {
+            model: Some(model.into()),
+            idle: false,
+            nightly: true,
+            nightly_at: slot,
+            timezone: Some("UTC".into()),
+            ..Default::default()
+        },
+    }))
+    .await
+    .unwrap();
+    let run = tokio::time::timeout(WAIT * 5, async {
+        loop {
+            let Reply::Dream(dream::Reply::Runs { runs, .. }) = app
+                .command(Command::Dream(dream::Command::List {
+                    project: project.clone(),
+                }))
+                .await
+                .unwrap()
+            else {
+                panic!("dream history")
+            };
+            if let Some(run) = runs
+                .into_iter()
+                .find(|r| r.trigger == dream::Trigger::Nightly && !r.state.live())
+            {
+                break run;
+            }
+            watch.next_item_within(WAIT * 5).await;
+        }
+    })
+    .await
+    .expect("the scheduled dream finished");
+    assert_eq!(run.state, dream::RunState::Finished, "{:?}", run.message);
+    assert_eq!(run.model.as_deref(), Some(model));
+    assert!(run.inputs > 0);
+    let step = run
+        .revised()
+        .find(|s| s.path == memory::NOTES || s.path.starts_with("facts/") || s.path.starts_with("topics/"))
+        .expect("a new Construct memory revision");
+    assert!(step.after > step.before);
+    let Reply::Memory(memory::Reply::History { revisions, .. }) = app
+        .command(Command::Memory(memory::Command::History {
+            project: project.clone(),
+            path: step.path.clone(),
+        }))
+        .await
+        .unwrap()
+    else {
+        panic!("memory history")
+    };
+    let revision = revisions.iter().find(|r| r.revision == step.after).unwrap();
+    assert!(revision.size > 0);
+    assert_eq!(revision.actor, memory::Actor::Dream);
+    assert_eq!(revision.thread, run.thread);
+    println!(
+        "Nightly dream {} read {} inputs and revised {} files.",
+        run.id,
+        run.inputs,
+        run.revised().count()
+    );
 }
 
 async fn pause(app: &mut Client, thread: &ThreadId, project: &ProjectId) {
-    // A human decision normally wakes Commander immediately. Decline a proposed
+    // A human decision normally wakes Construct immediately. Decline a proposed
     // merge in a repo without a remote, then check when its reply was delivered.
     let head = "0123456789abcdef0123456789abcdef01234567";
+    let card = card(
+        "Merge test PR #7?",
+        "The repository has no remote.",
+        "Merge the test branch.",
+        "Leave it open.",
+    );
     let prompt = format!(
         "Test a decision. Call ftll_project once with action pr_act, project {project}, \
         number 7, act merge, method squash, head {head}, delete_branch false and reason 'Approval check'. \
-        Stop at the approval request. When the user declines, acknowledge with OK and use no tools."
+        Include this exact decision_card object: {card}. Stop at the approval request. \
+        When the user declines, acknowledge with OK and use no tools."
     );
     let result = ask(app, thread, &prompt, "ftll_project", "pr_act").await;
+    assert!(result.contains("Asked the user"), "{result}");
     let entry = decision(app).await;
     assert!(result.contains(&entry.key) && entry.detail.contains("pr.act") && entry.detail.contains(head));
+    check_card(&entry, thread);
     let paused = state(app, chief::Command::Pause { stop_work: false }).await;
     assert_eq!(paused.state, chief::State::Paused);
     let before = transcript(app, thread).await.runs;
@@ -340,36 +483,65 @@ async fn pause(app: &mut Client, thread: &ThreadId, project: &ProjectId) {
     let resume_at = ftll_store::now();
     let resumed = state(app, chief::Command::Resume).await;
     assert_ne!(resumed.state, chief::State::Paused);
-    tokio::time::timeout(WAIT * 3, async {
-        loop {
-            if let StreamItem::Event(record) = app.next_item_within(WAIT * 3).await
-                && let Event::RunFinished {
-                    thread: owner,
-                    outcome,
-                    ..
-                } = record.event
-                && &owner == thread
-            {
-                assert!(matches!(outcome, ftll_protocol::RunOutcome::Completed));
-                break;
-            }
-        }
-    })
-    .await
-    .expect("Resume delivered the waiting decision");
+    let run = gateway_reply(app, thread, &[]).await.0;
     let after = transcript(app, thread).await;
     let wake = after.runs.last().unwrap();
+    assert_eq!(wake.id, run);
     assert!(wake.started_at >= resume_at);
-    assert!(after.items.iter().filter(|i| i.run.as_ref() == Some(&wake.id)).any(|i| {
-        matches!(&i.body, TurnItemBody::UserMessage { text, .. } if text.contains("declined") && text.contains("pr.act"))
-    }));
-    println!("Pause blocked delegation. Resume delivered the held decision to Commander.");
+    let mut messages = after.items.iter().filter(|i| i.run.as_ref() == Some(&wake.id));
+    assert!(messages.any(|i| matches!(
+        &i.body, TurnItemBody::UserMessage { text, .. }
+            if text.contains("declined") && text.contains("pr.act")
+    )));
+    println!("Pause blocked delegation. Resume delivered the held decision to Construct.");
+}
+
+async fn desktop(root: &Path, up: &Up, script: serde_json::Value) {
+    std::fs::write(root.join("ui.json"), script.to_string()).unwrap();
+    let mut desktop = Process::new(Path::new(super::FTLL).with_file_name("ftll-desktop"));
+    isolate(&mut desktop, root);
+    desktop.env("FTLL_PORT", up.addr.port().to_string()).args([
+        "--realtime",
+        "--script",
+        "ui.json",
+        "--snap",
+        "ui.png",
+        "--size",
+        "1320x1140",
+        "--at",
+        "mark:done",
+    ]);
+    let output = tokio::time::timeout(
+        WAIT * 5,
+        tokio::process::Command::from(desktop).kill_on_drop(true).output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "Inbox: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 async fn approve(root: &Path, up: &Up, app: &mut Client, thread: &ThreadId, target: &ThreadId) {
+    app.command(Command::Queue(queue::Command::Pause {
+        until: Some(ftll_store::now() + 3_600_000),
+    }))
+    .await
+    .unwrap();
+    let card = card(
+        "Delete the empty thread?",
+        "The fixture has no messages.",
+        "Remove the empty thread.",
+        "Keep the empty thread.",
+    );
     let prompt = format!(
         "This is a disposable empty test thread. Call ftll_thread exactly once with \
-        action delete, thread {target}, reason 'Remove the empty fixture'. Stop when approval is requested."
+        action delete, thread {target}, reason 'Remove the empty fixture'. Pass this exact \
+        decision_card object: {card}. Stop when approval is requested. \
+        On approval, acknowledge with OK and use no tools."
     );
     let result = ask(app, thread, &prompt, "ftll_thread", "delete").await;
     assert!(result.contains("Asked the user"), "{result}");
@@ -377,7 +549,21 @@ async fn approve(root: &Path, up: &Up, app: &mut Client, thread: &ThreadId, targ
     let entry = decision(&mut observer).await;
     assert!(entry.detail.contains("thread.delete") && entry.detail.contains(target.as_str()));
     assert_eq!(entry.options, ["Approve", "Decline"]);
+    check_card(&entry, thread);
     let key = entry.key;
+    returned(&mut observer, thread, &key).await;
+    let brief = gateway_reply(app, thread, &[]).await.0;
+    let log = transcript(app, thread).await;
+    let mut delivered = false;
+    let mut replied = false;
+    for item in log.items.iter().filter(|item| item.run.as_ref() == Some(&brief)) {
+        match &item.body {
+            TurnItemBody::UserMessage { text, .. } => delivered = text.contains("The user returned"),
+            TurnItemBody::AssistantMessage { text, .. } => replied |= !text.trim().is_empty(),
+            _ => {}
+        }
+    }
+    assert!(delivered && replied, "Construct posted a catch-up in chat");
     assert!(result.contains(&key));
     observer
         .request(Request::SubscribeShell { after: None })
@@ -394,34 +580,9 @@ async fn approve(root: &Path, up: &Up, app: &mut Client, thread: &ThreadId, targ
         {"t":0.5,"key":format!("queue-{key}"),"wait_s":60},
         {"t":0.9,"key":format!("option-{key}-0-0"),"wait_s":60},
         {"t":1.2,"key":format!("submit-{key}"),"wait_s":60},
-        {"t":2.0,"type":"mark","name":"approved"}
+        {"t":2.0,"type":"mark","name":"done"}
     ]);
-    std::fs::write(root.join("approve.json"), script.to_string()).unwrap();
-    let mut desktop = Process::new(Path::new(super::FTLL).with_file_name("ftll-desktop"));
-    isolate(&mut desktop, root);
-    desktop.env("FTLL_PORT", up.addr.port().to_string()).args([
-        "--realtime",
-        "--script",
-        "approve.json",
-        "--snap",
-        "approved.png",
-        "--size",
-        "1320x1140",
-        "--at",
-        "mark:approved",
-    ]);
-    let output = tokio::time::timeout(
-        WAIT * 5,
-        tokio::process::Command::from(desktop).kill_on_drop(true).output(),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert!(
-        output.status.success(),
-        "Inbox: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    desktop(root, up, script).await;
     tokio::time::timeout(WAIT, async {
         loop {
             if let StreamItem::Event(record) = observer.next_item().await
@@ -434,12 +595,31 @@ async fn approve(root: &Path, up: &Up, app: &mut Client, thread: &ThreadId, targ
     })
     .await
     .expect("Approve deleted the disposable thread");
-    println!("Inbox Approve ran the exact thread deletion.");
+    let approved = gateway_reply(app, thread, &[]).await.0;
+    let log = transcript(app, thread).await;
+    assert!(log.items.iter().any(|item| item.run.as_ref() == Some(&approved)
+        && matches!(&item.body, TurnItemBody::UserMessage {text, ..}
+            if text.contains("approved") && text.contains("thread.delete"))));
+    let Reply::Chief(chief::Reply::Activity { entries }) = app
+        .command(Command::Chief(chief::Command::Activity))
+        .await
+        .unwrap()
+    else {
+        panic!("Construct activity")
+    };
+    for (action, outcome) in [("pr.act", "declined by the user"), ("thread.delete", "it ran")] {
+        let count = entries
+            .iter()
+            .filter(|e| e.action == action && e.outcome == outcome)
+            .count();
+        assert_eq!(count, 1, "{action} must appear once as {outcome}");
+    }
+    println!("Inbox Approve ran the exact thread deletion. Construct received the approval.");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs OpenCode and the e2e gateway. Run scripts/e2e/chief.sh"]
-async fn commander_delegates_with_limits_and_dreams() {
+async fn construct_delegates_with_limits_and_dreams() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     std::fs::create_dir(root.join("tmp")).unwrap();
@@ -492,11 +672,12 @@ async fn commander_delegates_with_limits_and_dreams() {
     let prompt = "What's running? Call ftll_chief with action today and give me a one-sentence answer.";
     let today = ask(&mut app, &thread, prompt, "ftll_chief", "today").await;
     assert!(today.contains("running") && today.contains("online"), "{today}");
-    println!("Commander answered from Today.");
+    println!("Construct answered from Today.");
     enable(&mut app, &mut watch, &project, &model, &model, &model).await;
     limits(&mut app, &thread, &project, &model, &target.id).await;
     delegate(&mut app, &mut watch, &thread, &project, &model).await;
     pause(&mut app, &thread, &project).await;
     approve(&root, &up, &mut app, &thread, &target.id).await;
+    nightly(&mut app, &mut watch, &scratch, &model).await;
     up.stop();
 }

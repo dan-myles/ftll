@@ -568,7 +568,7 @@ async fn errands_use_separate_folders_and_report_once_even_at_the_limit() {
     })
     .await
     .unwrap();
-    until("Commander mirrored the model choice", async || {
+    until("Construct mirrored the model choice", async || {
         let id = chief.id.clone();
         commander
             .read(move |core| ftll_commander::hub::mirrored(core, &id))

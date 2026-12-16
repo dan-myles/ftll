@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A real Commander on a disposable installation. Only the test reads the gateway key.
+# A real Construct on a disposable installation. Only the test reads the gateway key.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 command -v opencode >/dev/null
