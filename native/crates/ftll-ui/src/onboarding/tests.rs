@@ -1091,6 +1091,23 @@ fn a_fresh_client_opens_on_the_commander_it_joined() {
         "a client never saves the construct's setup"
     );
     assert!(!rt.state.onboarding.open, "the app opens on tower");
+    let (mut asking, _) = runtime(super::scenes::connect_asking);
+    assert!(asking.find("connect-phrase").is_some());
+    asking.click("connect-use-link");
+    asking.frame(1. / 60.);
+    assert!(asking.find("connect-link").is_some());
+    asking.paste(link);
+    asking.frame(1. / 60.);
+    assert!(asking.find("connect-go").is_some());
+    assert!(
+        !asking
+            .elements()
+            .iter()
+            .any(|el| el.text.as_deref().is_some_and(|t| t.contains(link)))
+    );
+    assert!(asking.find("connect-phrase").is_none());
+    asking.update(|s, _| s.asked_phrase(1, "a late answer".into()));
+    assert!(asking.state.machines.connect.as_ref().unwrap().asking.is_none());
     // The same link arriving from the OS still needs confirmation. A fast
     // connection can arrive before the app gets the pairing receipt.
     let (mut direct, _) = runtime(super::scenes::launch);

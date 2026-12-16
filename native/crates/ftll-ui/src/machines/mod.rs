@@ -580,7 +580,10 @@ impl State {
     // Connecting to a commander
 
     pub fn open_connect(&mut self) {
-        self.machines.connect = Some(Connect::default());
+        self.machines.connect = Some(Connect {
+            link: TextEdit::default().secure(),
+            ..Default::default()
+        });
         // Roles (O2): commanders on this LAN, while the dialog is open.
         if let Some(connector) = &self.machines.connector {
             connector.browse(true);

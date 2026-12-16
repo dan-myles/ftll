@@ -601,6 +601,7 @@ fn connect_form(s: &State, th: &Theme) -> Option<(&'static str, Vec<El>)> {
     let busy = connect.busy.is_some();
     let field = text_input(&connect.link, th.text(text::CODE))
         .key("connect-link")
+        .secure()
         .label(th.tr("Pairing link"))
         .placeholder("ftll://…", th.ink3)
         .color(th.ink)

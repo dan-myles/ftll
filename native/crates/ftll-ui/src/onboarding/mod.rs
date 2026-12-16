@@ -327,7 +327,7 @@ impl State {
             self.open_connect();
         }
         if let Some(connect) = &mut self.machines.connect {
-            connect.link = rune::TextEdit::new(link);
+            connect.link = rune::TextEdit::new(link).secure();
             connect.link.focused = true;
         }
     }
