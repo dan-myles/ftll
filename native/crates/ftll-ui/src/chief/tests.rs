@@ -205,4 +205,12 @@ fn today_opens_idea_activity_and_undo_targets_the_selected_route() {
         sent.0.lock().unwrap().last(),
         Some(Command::Chief(wire::Command::UndoIdea { idea: 17 }))
     ));
+
+    let (mut rt, sent) = runtime(scenes::ideas);
+    press(&mut rt, "decision-link-0");
+    assert!(rt.state.queue.open.is_none());
+    assert!(matches!(
+        sent.0.lock().unwrap().last(),
+        Some(Command::Chief(wire::Command::Activity))
+    ));
 }

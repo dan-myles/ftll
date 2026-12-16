@@ -233,3 +233,57 @@ pub fn decision(s: &mut State) {
     let key = s.store.queue.as_ref().unwrap().entries[0].key.clone();
     s.open_entry(key);
 }
+
+pub fn ideas(s: &mut State) {
+    use ftll_protocol::queue::{Decision, Evidence, Kind, OptionChange};
+    today(s);
+    let entry = &mut s.store.queue.as_mut().unwrap().entries[0];
+    entry.key = "idea:42".into();
+    entry.title = "Which swarm should take this idea?".into();
+    entry.kind = Kind::Question;
+    entry.project = None;
+    entry.thread = None;
+    entry.machine = None;
+    entry.swarm = false;
+    entry.detail.clear();
+    entry.recommended = None;
+    entry.other = false;
+    let options = [
+        (
+            "1. ledger",
+            "Send the idea to ledger for planning under its own rules.",
+        ),
+        (
+            "2. website",
+            "Send the idea to website for planning under its own rules.",
+        ),
+        (
+            "Plan a new swarm",
+            "Ask Commander to draft a scope. No swarm or repository is created.",
+        ),
+        (
+            "Leave unassigned",
+            "Keep the idea in Activity without sending it to a swarm.",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, consequence)| OptionChange {
+        label: label.into(),
+        consequence: consequence.into(),
+        diagram: None,
+    })
+    .collect::<Vec<_>>();
+    entry.options = options.iter().map(|o| o.label.clone()).collect();
+    entry.decision_card = Some(Box::new(Decision {
+        question: entry.title.clone(),
+        context: "Translate customer notifications.".into(),
+        links: vec![Evidence::Source {
+            label: "Idea 42 in Activity".into(),
+        }],
+        options,
+        recommendation: None,
+        why_human: "The evidence doesn’t identify one clear owner. You decide which lead should plan it."
+            .into(),
+    }));
+    s.open_entry("idea:42".into());
+}

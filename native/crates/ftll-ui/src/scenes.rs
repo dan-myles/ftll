@@ -111,6 +111,7 @@ pub const SCENES: &[Scene] = &[
     ("commander-catch-up", crate::chief::scenes::catch_up),
     ("commander-morning", crate::chief::scenes::morning),
     ("commander-decision", crate::chief::scenes::decision),
+    ("commander-ideas", crate::chief::scenes::ideas),
     ("commander-memory", crate::chief::scenes::memory),
     ("commander-activity", crate::chief::scenes::activity),
     ("commander-pause", crate::chief::scenes::pause),
