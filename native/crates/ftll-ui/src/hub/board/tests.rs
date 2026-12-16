@@ -100,8 +100,14 @@ fn the_board_tab_filters_sorts_and_opens_a_task_by_asking_the_commander_for_page
     press(&mut rt, "board-grant");
     let sent = recorder.sent.lock().unwrap().clone();
     assert!(
-        sent.iter()
-            .any(|c| matches!(c, Command::Board(board::Command::ReviewGrant { seq: 10_402, .. }))),
+        sent.iter().any(|c| matches!(
+            c,
+            Command::Board(board::Command::ReviewGrant {
+                seq: 10_402,
+                ask: 3,
+                ..
+            })
+        )),
         "{sent:?}"
     );
     press(&mut rt, "board-back");

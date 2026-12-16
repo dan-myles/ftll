@@ -1,9 +1,9 @@
 //! The Board's part of the decision queue (`docs/COMMANDER.md` §3.8): what on a Board only a
 //! person can settle, as queue entries, and their answers carried back through [`super::apply`].
 //!
-//! - `board:grant:<project>:<seq>:<cap>`: a task wants a review round past its cap. "Grant another
+//! - `board:grant:<project>:<seq>:<cap>.<ask>`: a task wants a review round past its cap. "Grant another
 //!   round" grants it ([`Op::Grant`]); dismissing it declines ([`Op::Decline`]), and its worker
-//!   hears either way. The cap in the key makes a later ask a new entry.
+//!   hears either way. A later ask gets a new key even if the cap stays put.
 //! - `board:post:<project>:<post>`: a question or review post no agent was asked. Words answer it
 //!   on the Board ([`Op::Post`] with `answers`); dismissing it stops it waiting ([`Op::Settle`]).
 //!
@@ -47,12 +47,21 @@ fn entry(key: String, at: Millis, title: String) -> Entry {
     }
 }
 
+/// An existing ask keeps its key when an old database opens.
+fn grant_key(cap: i64, ask: u64) -> String {
+    if ask == 0 {
+        cap.to_string()
+    } else {
+        format!("{cap}.{ask}")
+    }
+}
+
 /// Every Board item waiting on the user, on every project, oldest first (at most `limit`).
 pub fn entries(core: &Core, limit: usize) -> crate::Result<Vec<Entry>> {
     let conn = core.conn();
     let mut out = Vec::new();
     let mut statement = conn.prepare_cached(
-        "SELECT project, seq, title, round, cap, lease_thread, lease_machine, updated FROM board_tasks
+        "SELECT project, seq, title, round, cap, lease_thread, lease_machine, updated, review_ask FROM board_tasks
           WHERE review_waiting = 1 ORDER BY updated, project, seq LIMIT ?1",
     )?;
     let rows = statement.query_map([limit as i64], |r| {
@@ -65,12 +74,13 @@ pub fn entries(core: &Core, limit: usize) -> crate::Result<Vec<Entry>> {
             r.get::<_, Option<String>>(5)?,
             r.get::<_, Option<String>>(6)?,
             r.get::<_, Millis>(7)?,
+            r.get::<_, u64>(8)?,
         ))
     })?;
     for row in rows {
-        let (project, seq, title, round, cap, holder, machine, at) = row?;
+        let (project, seq, title, round, cap, holder, machine, at, ask) = row?;
         let mut e = entry(
-            format!("board:grant:{project}:{seq}:{cap}"),
+            format!("board:grant:{project}:{seq}:{}", grant_key(cap, ask)),
             at,
             format!("#{seq} {title} wants review round {}", round + 1),
         );
@@ -140,12 +150,26 @@ pub fn answer(core: &mut Core, key: &str, rest: &str, answer: &Answer) -> Result
                 ProjectId(project.to_owned()),
                 seq.parse::<u64>().map_err(|_| unknown())?,
             );
-            let _cap = id;
+            // A crash between applying the answer and recording it in the queue
+            // leaves a receipt. Allow that replay even though the ask is gone.
+            let applied = super::receipt(core.conn(), &request)
+                .map_err(RpcError::internal)?
+                .is_some();
             let row = load(core.conn(), &project, seq)
                 .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?
                 .ok_or_else(unknown)?;
+            if !applied && (!row.review.waiting || grant_key(i64::from(row.review.cap), row.review.ask) != id)
+            {
+                return Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    "This review request changed. Check the Board.",
+                ));
+            }
             let op = match answer {
-                Answer::Text { text } if text == GRANT => Op::Grant { seq },
+                Answer::Text { text } if text == GRANT => Op::Grant {
+                    seq,
+                    ask: row.review.ask,
+                },
                 Answer::Dismiss => Op::Decline { seq },
                 _ => {
                     return Err(RpcError::new(

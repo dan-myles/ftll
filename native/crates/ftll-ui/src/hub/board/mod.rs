@@ -188,11 +188,11 @@ impl State {
     }
 
     /// Lets task `seq` go to review once more. Only a person can.
-    pub fn board_grant(&mut self, seq: u64) {
+    pub fn board_grant(&mut self, seq: u64, ask: u64) {
         let Some(project) = self.hub.open.clone() else {
             return;
         };
-        self.send(Command::Board(board::Command::ReviewGrant { project, seq }));
+        self.send(Command::Board(board::Command::ReviewGrant { project, seq, ask }));
     }
 
     /// Moves task `seq` by hand: cancel, reopen or done.

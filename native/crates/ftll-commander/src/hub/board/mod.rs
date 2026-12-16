@@ -140,6 +140,8 @@ pub const BOARD: Subject = Subject {
     );
     CREATE INDEX board_task_artifacts_by_slug ON board_task_artifacts (project, slug, seq);
     ",
+        // 4: two asks can have the same cap after a person requests changes or declines.
+        "ALTER TABLE board_tasks ADD COLUMN review_ask INTEGER NOT NULL DEFAULT 0;",
     ],
     legacy: &[],
 };
@@ -264,9 +266,18 @@ pub enum Op {
         seq: u64,
         summary: String,
     },
+    /// A review comment and its disposition, committed together.
+    ReviewChanges {
+        seq: u64,
+        expected_round: u32,
+        expected_ask: u64,
+        expected_updated: Millis,
+        body: String,
+    },
     /// One more review round past the cap. A person's only.
     Grant {
         seq: u64,
+        ask: u64,
     },
     /// No more review rounds: the ask stops waiting. A person's only.
     Decline {
@@ -340,7 +351,7 @@ pub struct Row {
 }
 
 pub(crate) const ROW: &str = "SELECT seq, title, body, status, priority, creator, result, lease_thread, lease_machine, \
-                   lease_title, lease_until, branch, head, pr, round, cap, review_waiting, created, updated \
+                   lease_title, lease_until, branch, head, pr, round, cap, review_waiting, created, updated, review_ask \
                    FROM board_tasks";
 
 pub(crate) fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
@@ -373,6 +384,7 @@ pub(crate) fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
             round: u32::try_from(r.get::<_, i64>(14)?).unwrap_or_default(),
             cap: u32::try_from(r.get::<_, i64>(15)?).unwrap_or(REVIEW_CAP),
             waiting: r.get::<_, i64>(16)? != 0,
+            ask: r.get(19)?,
         },
         created: r.get(17)?,
         updated: r.get(18)?,
@@ -1419,7 +1431,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                             &who.name(),
                             PostKind::Review,
                             &format!("#{seq} {} wants review round {round}", row.title),
-                            &format!("board:review:{project}:{seq}:{round}"),
+                            &format!("board:review:{project}:{seq}:{round}:{}", row.review.ask + 1),
                         );
                     }
                     let message = format!(
@@ -1431,7 +1443,8 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                         write: first.then(|| -> RowWrite {
                             Box::new(move |tx| {
                                 tx.execute(
-                                    "UPDATE board_tasks SET review_waiting = 1, updated = ?3 WHERE project = ?1 AND seq = ?2",
+                                    "UPDATE board_tasks SET review_waiting = 1, review_ask = review_ask + 1,
+                                     updated = max(updated + 1, ?3) WHERE project = ?1 AND seq = ?2",
                                     params![p.as_str(), int(seq), now],
                                 )?;
                                 Ok(())
@@ -1448,6 +1461,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                         round,
                         cap: row.review.cap,
                         waiting: false,
+                        ask: row.review.ask,
                     };
                     effects.moved(project, &row, TaskStatus::InReview, who);
                     effects.inbox(
@@ -1544,7 +1558,33 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
             }
             back_to_todo(conn, project, row, summary, who, now, &mut effects)?
         }
-        Op::Grant { seq } => {
+        Op::ReviewChanges {
+            seq,
+            expected_round,
+            expected_ask,
+            expected_updated,
+            body,
+        } => {
+            if who != &Who::User {
+                refuse!(RpcError::new(
+                    ErrorCode::Forbidden,
+                    "Only a person can request changes here."
+                ));
+            }
+            let row = task_or_refuse!(seq);
+            let in_review = row.status == TaskStatus::InReview;
+            if row.review.round != expected_round
+                || row.review.ask != expected_ask
+                || row.updated != expected_updated
+                || !(in_review || row.review.waiting && !row.status.settled())
+            {
+                refuse!(conflict(format!(
+                    "Review #{seq} changed. Check the latest version before sending."
+                )));
+            }
+            return request_changes(core, project, row, body, now);
+        }
+        Op::Grant { seq, ask } => {
             if who != &Who::User {
                 refuse!(RpcError::new(
                     ErrorCode::Forbidden,
@@ -1552,6 +1592,9 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                 ));
             }
             let row = task_or_refuse!(seq);
+            if !row.review.waiting || row.review.ask != ask {
+                refuse!(conflict("This review request changed. Check the Board."));
+            }
             let cap = row.review.cap.max(row.review.round) + 1;
             effects.events.push(wire::Event::ReviewGranted {
                 project: p.clone(),
@@ -1880,6 +1923,76 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
             }
         }
     };
+    Ok(decided)
+}
+
+/// Reuse posting for its validation, history and receipt. A worker still holding the
+/// task gets the note directly. Reviewed work has no lease and returns to the queue.
+fn request_changes(
+    core: &Core,
+    project: &ProjectId,
+    row: Row,
+    body: String,
+    now: Millis,
+) -> crate::Result<Decided> {
+    let seq = row.seq;
+    let now = now.max(row.updated.saturating_add(1));
+    let post = Op::Post {
+        channel: Some("review".into()),
+        kind: PostKind::Review,
+        body: body.clone(),
+        task: Some(seq),
+        mentions: Vec::new(),
+        answers: None,
+    };
+    let mut decided = decide(core, &Who::User, project, post, now)?;
+    if decided.answer.is_err() {
+        return Ok(decided);
+    }
+    decided.effects.inbox(
+        InboxKind::BoardAnswer,
+        format!("Changes requested on #{seq} {}", row.title),
+        body.clone(),
+    );
+    if let Some(lease) = &row.lease {
+        decided.effects.notices.push((
+            lease.thread.clone(),
+            format!("Changes requested on task #{seq}. The review cap is unchanged.\n\n{body}"),
+        ));
+    }
+    let update = if row.status == TaskStatus::InReview {
+        let mut reopened = back_to_todo(
+            core.conn(),
+            project,
+            row,
+            Some(body),
+            &Who::User,
+            now,
+            &mut decided.effects,
+        )?;
+        decided.effects = reopened.effects;
+        reopened.write.take()
+    } else {
+        let project = project.clone();
+        let write: RowWrite = Box::new(move |tx| {
+            tx.execute(
+                "UPDATE board_tasks SET review_waiting = 0, updated = ?3 WHERE project = ?1 AND seq = ?2",
+                params![project.as_str(), int(seq), now],
+            )?;
+            Ok(())
+        });
+        Some(write)
+    };
+    let post = decided.write.take();
+    decided.write = Some(Box::new(move |tx| {
+        if let Some(post) = post {
+            post(tx)?;
+        }
+        if let Some(update) = update {
+            update(tx)?;
+        }
+        Ok(())
+    }));
     Ok(decided)
 }
 
@@ -2254,7 +2367,21 @@ pub async fn command(
             artifacts,
         },
         wire::Command::TaskSetStatus { seq, status, .. } => Op::SetStatus { seq, status },
-        wire::Command::ReviewGrant { seq, .. } => Op::Grant { seq },
+        wire::Command::ReviewGrant { seq, ask, .. } => Op::Grant { seq, ask },
+        wire::Command::ReviewChanges {
+            seq,
+            expected_round,
+            expected_ask,
+            expected_updated,
+            body,
+            ..
+        } => Op::ReviewChanges {
+            seq,
+            expected_round,
+            expected_ask,
+            expected_updated,
+            body,
+        },
         wire::Command::Post {
             channel,
             kind,

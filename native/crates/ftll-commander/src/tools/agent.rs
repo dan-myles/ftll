@@ -147,6 +147,19 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
             "Only a person can edit habits or stop a dream. Agents can propose habits through project_memory.",
         ));
     }
+    if matches!(
+        command,
+        Command::Board(
+            ftll_protocol::hub::board::Command::ReviewChanges { .. }
+                | ftll_protocol::hub::board::Command::ReviewGrant { .. }
+        )
+    ) || matches!(command, Command::Queue(ftll_protocol::queue::Command::Answer { entry, .. })
+        if entry.starts_with("board:grant:"))
+    {
+        return Err(ToolResult::error(
+            "Only a person can request changes or grant another review round.",
+        ));
+    }
     if matches!(command, Command::Hub(ftll_protocol::hub::Command::Pause { .. })) {
         return Err(ToolResult::error(
             "Only a person can pause or resume a project swarm.",

@@ -163,8 +163,10 @@ pub(super) async fn check(app: &mut Client, watch: &mut Client, thread: &Thread)
     let held = task(watch, |t| t.review.as_ref().is_some_and(|r| r.waiting)).await;
     assert_eq!(held.status, TaskStatus::InProgress);
     assert_eq!(held.lease.unwrap().thread, thread.id);
-    assert_eq!(held.review.unwrap().round, 2);
+    let review = held.review.unwrap();
+    assert_eq!(review.round, 2);
     app.command(Command::Board(board::Command::ReviewGrant {
+        ask: review.ask,
         project: project.clone(),
         seq: 1,
     }))

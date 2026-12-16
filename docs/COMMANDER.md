@@ -880,6 +880,11 @@ Turning the hub on for a project creates its PM thread and these stores, all on 
   state until landed, a review-round cap of 2 with a human override) and channels with posts
   (`note`, `status`, `decision`, `handoff`, `question`, `review`), mentions and peer notices between
   workers with hop and rate limits.
+  **Request changes** checks the round, request number and last update before saving a review
+  post and notifying the swarm. Work in review returns to Ready. When a worker is waiting
+  for a grant, it keeps the lease and gets the note. The cap stays the same in both cases.
+  Each new request for another round has its own number. A delayed grant in the Inbox or
+  Board cannot approve a later request for the same round.
 - **Outbox.** `notify_user` at `silent`, `digest`, `attention` or `urgent`, with 2 to 6 options, one
   marked recommended, and a free-text "Other". An answer returns to the asker as an inbox event.
   Attention policy: mode (`quiet`, `balanced`, `active`), digest interval, dedupe window, **quiet
@@ -1729,7 +1734,7 @@ third review round is refused until a user grants it. Runtime tests and snaps.
   moves. A question or review post that names no one waits on a person (`board::needs_person`):
   the orchestrator hears of it, the Board shows it waiting, and it is in the Inbox.
 - **In the Inbox.** What on a Board only a person can settle is a source of H4's decision queue
-  (`board/queue.rs`): `board:grant:<project>:<seq>:<cap>` (a review round past the cap; "Grant
+  (`board/queue.rs`): `board:grant:<project>:<seq>:<cap>.<ask>` (a review round past the cap; "Grant
   another round", or dismiss to decline) and `board:post:<project>:<id>` (a question no agent was
   asked; words answer it on the Board, dismissing settles it). Answers run through `board::apply`
   as the user under `queue/<entry>`. Each `Hub` also carries `board` (`board::Summary`), so a

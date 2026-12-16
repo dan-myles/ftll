@@ -340,6 +340,10 @@ Settings › Updates",
     ("board.task_set_status", Action("project_board", "update_task")),
     ("board.post", Action("project_board", "post")),
     (
+        "board.review_changes",
+        Excluded("a person's response to a review, including work waiting for a grant"),
+    ),
+    (
         "board.review_grant",
         Excluded(
             "a review round past its cap is a person's grant, never an agent's; agents ask, and the person \
