@@ -1,5 +1,5 @@
-//! GitHub through gh and GitLab through glab. Both use the CLI's own login and bounded,
-//! non-interactive subprocesses on the satellite.
+//! GitLab through glab and shared parsing for the Construct's GitHub records.
+//! Scripted tests can also supply a local forge.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -254,19 +254,6 @@ pub trait Forge: Send + Sync {
         branch: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), ForgeError>>;
 
-    // New and publish (N1)
-    /// Makes repository `name` (`name` or `owner/name`) from the repository in `dir` and adds
-    /// it as `origin`, without pushing. Returns its web address.
-    fn publish<'a>(
-        &'a self,
-        dir: &'a Path,
-        name: &'a str,
-        private: bool,
-    ) -> BoxFuture<'a, Result<String, ForgeError>>;
-
-    /// The organizations the signed-in account belongs to, at most `limit`.
-    fn orgs(&self, limit: usize) -> BoxFuture<'_, Result<Vec<String>, ForgeError>>;
-
     // Issues (N3)
     /// The issues `filter` and `query` pick, most recently updated first.
     fn issue_list<'a>(
@@ -293,7 +280,7 @@ pub trait Forge: Send + Sync {
     ) -> BoxFuture<'a, Result<(), ForgeError>>;
 }
 
-/// GitHub through `gh`.
+/// Only test builds can construct a local GitHub adapter.
 pub struct Gh {
     bin: PathBuf,
     checked: Mutex<Option<(Instant, ForgeState)>>,
@@ -301,6 +288,7 @@ pub struct Gh {
 
 impl Gh {
     /// `gh` at `bin`; a bare name is looked up on `PATH`.
+    #[cfg(feature = "test-seams")]
     pub fn new(bin: impl Into<PathBuf>) -> Self {
         Self {
             bin: bin.into(),
@@ -422,45 +410,6 @@ impl Forge for Gh {
         branch: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), ForgeError>> {
         Box::pin(super::review::act(self, dir, number, act, branch))
-    }
-
-    // New and publish (N1)
-    fn publish<'a>(
-        &'a self,
-        dir: &'a Path,
-        name: &'a str,
-        private: bool,
-    ) -> BoxFuture<'a, Result<String, ForgeError>> {
-        Box::pin(async move {
-            let visibility = if private { "--private" } else { "--public" };
-            let out = self
-                .run(
-                    Some(dir),
-                    &[
-                        "repo", "create", name, visibility, "--source", ".", "--remote", "origin",
-                    ],
-                )
-                .await?;
-            out.lines()
-                .rev()
-                .map(str::trim)
-                .find(|l| l.starts_with("http"))
-                .map(str::to_owned)
-                .ok_or_else(|| ForgeError::Failed("gh made the repository but printed no URL".into()))
-        })
-    }
-
-    fn orgs(&self, limit: usize) -> BoxFuture<'_, Result<Vec<String>, ForgeError>> {
-        Box::pin(async move {
-            let out = self.run(None, &["api", "user/orgs", "--jq", ".[].login"]).await?;
-            Ok(out
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty() && l.len() <= 100)
-                .take(limit)
-                .map(str::to_owned)
-                .collect())
-        })
     }
 
     // Issues (N3)

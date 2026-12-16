@@ -109,9 +109,17 @@ impl<B: Backend> Orchestrator<B> {
         if !self.can_check(lease).await {
             return Ok(refused("Autopilot stopped"));
         }
-        if publish::dry_run(target, &lease.branch, Some(head), &plan, None, true)
-            .await
-            .is_err()
+        if publish::dry_run(
+            &target.dir,
+            &target.common,
+            &lease.branch,
+            Some(head),
+            &plan,
+            None,
+            true,
+        )
+        .await
+        .is_err()
             || !unchanged(&target.dir, candidate).await
         {
             return Ok(Response::Failed {

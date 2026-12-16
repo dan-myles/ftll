@@ -149,7 +149,16 @@ pub(crate) async fn run(
             .await?,
         );
     } else {
-        carry::push_head(commander, machine, &key, &url, &step.branch, Some(&step)).await?;
+        carry::push_head(
+            commander,
+            machine,
+            &key,
+            &url,
+            &step.branch,
+            Some((&step.source, &step.commit)),
+            std::future::ready(Ok(())),
+        )
+        .await?;
         let thread = step.thread.clone();
         commander
             .read(move |core| crate::autopilot::wake(core, &thread))

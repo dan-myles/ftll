@@ -550,13 +550,19 @@ impl<B: Backend> Orchestrator<B> {
             C::GitPublish {
                 project,
                 name,
-                private,
                 approved_hooks,
-            } => return self.git_publish(project, name, private, approved_hooks).await,
+                ..
+            } => {
+                return self.git_publish(request, project, name, approved_hooks).await;
+            }
             C::GitHookPreview { hooks, index } => R::GitHookPreview {
                 text: self.hook_preview(hooks, index).await?,
             },
-            C::GitPublishOwners { .. } => self.publish_owners().await,
+            C::GitPublishOwners { .. } => {
+                return Err(ftll_protocol::RpcError::bad_request(
+                    "Ask the Construct for GitHub accounts.",
+                ));
+            }
         };
         Ok(Reply::Repo(reply))
     }

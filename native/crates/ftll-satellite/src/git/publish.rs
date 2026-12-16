@@ -182,7 +182,16 @@ impl Managed {
             .output()
             .await
             .ok();
-        dry_run(target, branch, previous.as_deref(), &plan, approved, false).await?;
+        dry_run(
+            &target.dir,
+            &target.common,
+            branch,
+            previous.as_deref(),
+            &plan,
+            approved,
+            false,
+        )
+        .await?;
         self.check(target, status).await?;
         done.pushed = self.publish(target, source, branch, &head, None).await?.pushed;
         let tracking_error = |e: RpcError| {
@@ -245,7 +254,8 @@ async fn head(target: &Target) -> Result<String, RpcError> {
 /// Run the inspected hooks against a local receiver, never against the host.
 /// The receiver has the previous tip, including when checking a leased rebase.
 pub(super) async fn dry_run(
-    target: &Target,
+    dir: &std::path::Path,
+    common: &std::path::Path,
     branch: &str,
     previous: Option<&str>,
     plan: &Plan,
@@ -263,7 +273,7 @@ pub(super) async fn dry_run(
             .path()
             .to_str()
             .ok_or_else(|| conflict("Invalid temporary repository path"))?;
-        git(&target.dir, ["init", "--bare", "--quiet", path])
+        git(dir, ["init", "--bare", "--quiet", path])
             .output()
             .await
             .map_err(git_error)?;
@@ -280,7 +290,7 @@ pub(super) async fn dry_run(
             )
             .env(
                 "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-                target.common.join("objects").to_string_lossy(),
+                common.join("objects").to_string_lossy(),
             )
             .output()
             .await
@@ -290,7 +300,7 @@ pub(super) async fn dry_run(
         let spec = format!("{prefix}HEAD:refs/heads/{branch}");
         plan.clone()
             .run(
-                &target.dir,
+                dir,
                 vec!["push", "--dry-run", "--porcelain", "--", path, &spec],
                 approved,
             )

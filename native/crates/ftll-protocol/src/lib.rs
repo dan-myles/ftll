@@ -332,7 +332,8 @@ use serde::{Deserialize, Serialize};
 /// 141: request changes on a Board review and bind each grant to its request.
 /// 142: select files for commits and restores, and review outgoing commits before pushing.
 /// 143: name a Boat rental and cancel setup before it finishes.
-pub const PROTOCOL_VERSION: u32 = 143;
+/// 144: create a GitHub repository and push its first branch through the Construct.
+pub const PROTOCOL_VERSION: u32 = 144;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

@@ -261,14 +261,15 @@ async fn review(up: &Up, data: &Path, app: &mut Client, thread: &Thread) {
 }
 
 /// Exercise both sheets against one real local checkout. The stand-in only
-/// accepts the exact private publish requested here and can only add a file remote.
+/// accepts the exact private publish requested here. Only the mirror can reach the bare repo.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs ftll-desktop, Git, OpenCode and the e2e gateway"]
 async fn create_and_publish_from_the_desktop() {
     use crate::e2e_composer::run_desktop;
     use ftll_protocol::{Request, StreamItem};
     use serde_json::json;
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use std::fs;
+    use tokio::io::AsyncWriteExt;
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let data = root.join("data");
@@ -276,34 +277,62 @@ async fn create_and_publish_from_the_desktop() {
     let seed = root.join("seed");
     fs::create_dir(&seed).unwrap();
     fs::create_dir(&parent).unwrap();
-    let gh = root.join("gh");
-    fs::write(
-        &gh,
-        r#"#!/bin/sh
-set -eu
-d=$(dirname "$0")
-case "$1 $2" in
-    "auth status") exit 0 ;;
-    "api user") echo tester ;;
-    "api user/orgs") echo garden ;;
-    "repo create")
-        test "$*" = "repo create garden/weather-station --private --source . --remote origin"
-        git init -q --bare -b main "$d/origin.git"
-        git remote add origin "$d/origin.git"
-        echo "https://github.com/garden/weather-station" ;;
-    *) exit 1 ;;
-esac
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    let bare = root.join("origin.git");
+    let mirror = data.join("commander/repos/github.com/garden/weather-station.git");
+    for dir in [&bare, &mirror] {
+        fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-q", "--bare", "-b", "main"]);
+    }
+    git(
+        &mirror,
+        &["config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"],
+    );
+    git(
+        &mirror,
+        &[
+            "config",
+            &format!("url.file://{}.insteadOf", bare.display()),
+            "https://github.com/garden/weather-station.git",
+        ],
+    );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let github = tokio::spawn(async move {
+        let mut created = false;
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let Some((path, body)) =
+                tokio::time::timeout(WAIT, crate::e2e_delegate::read_request(&mut stream))
+                    .await
+                    .unwrap()
+            else {
+                continue;
+            };
+            let response = match path.as_str() {
+                "/graphql" => json!({"data":{"viewer":{"login":"tester","organizations":{"nodes":[{"login":"garden"}]}}}}),
+                "/orgs/garden/repos" | "/repos/garden/weather-station" => {
+                    if path == "/orgs/garden/repos" {
+                        assert!(!created);
+                        assert_eq!(
+                            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                            json!({"name": "weather-station", "private": true})
+                        );
+                        created = true;
+                    }
+                    assert!(created);
+                    json!({"id":9,"full_name":"garden/weather-station","private":true})
+                }
+                _ => panic!("unexpected GitHub request {path}"),
+            }.to_string();
+            let message = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                response.len()
+            );
+            stream.write_all(message.as_bytes()).await.unwrap();
+        }
+    });
     let (up, mut app, seed) = super::gateway_thread_with(&data, &seed, |cmd| {
-        let path = std::env::join_paths(
-            std::iter::once(root.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-        )
-        .unwrap();
-        cmd.env("FTLL_GH", &gh)
-            .env("PATH", path)
+        cmd.env("FTLL_TEST_GITHUB_PORT", port.to_string())
             .env("GIT_ALLOW_PROTOCOL", "file")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -387,4 +416,5 @@ esac
         "The desktop created and published the initial README commit to the bare remote. The first thread completed a gateway turn."
     );
     up.stop();
+    github.abort();
 }

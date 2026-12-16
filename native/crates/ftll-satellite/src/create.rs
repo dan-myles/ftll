@@ -5,11 +5,8 @@
 //!   made, or the repository started) is finished by the next one: a folder holding nothing but
 //!   what a create writes counts as its own. Any other folder there is refused, never written
 //!   into.
-//! - `git.publish` asks the machine's forge (`gh`) for a new repository with the folder as its
-//!   source and `origin` as its remote, then pushes the branch with git. A publish that made the
-//!   repository but died before the push is finished by the next one: `origin` is there and the
-//!   branch tracks nothing yet, so it pushes. A branch that already tracks a remote is published.
-//!   Both run under the repository's lock, so two publishes can't make two repositories.
+//! - `git.publish` holds the checkout lock while the Construct creates the repository
+//!   and publishes the reviewed branch. A retry can resume a confirmed creation.
 
 use std::path::{Path, PathBuf};
 
@@ -119,9 +116,9 @@ impl<B: Backend> Orchestrator<B> {
     /// `git.publish`: the repository's web address.
     pub(crate) async fn git_publish(
         &self,
+        request: ftll_protocol::RequestId,
         project: ProjectId,
         name: Option<String>,
-        private: bool,
         approved_hooks: Option<ftll_protocol::git::HookApproval>,
     ) -> crate::store::Outcome {
         let id = project.clone();
@@ -168,84 +165,17 @@ impl<B: Backend> Orchestrator<B> {
         .is_ok();
         let origin = remote_url(&root).await?;
         if tracked && origin.is_some() {
-            return Err(conflict(format!(
-                "This project is already published at {}",
-                origin.unwrap_or_default()
-            )));
+            return Err(conflict("This project is already published."));
         }
-        // Ask before creating anything on the forge. A resumed publish checks again.
-        let has_commits = git(&root, ["rev-parse", "--verify", "--quiet", "HEAD"])
-            .output()
-            .await
-            .is_ok();
-        if has_commits {
-            let plan = publish_hooks(&root, &project.id).await?;
-            if let Some(hooks) = plan.request(self, approved_hooks.as_ref()).await? {
-                return Ok(ftll_protocol::Reply::PushHooks { hooks });
-            }
-        }
-        let forge = self.git.forge();
-        let url = match &origin {
-            // An earlier publish made it and died before the push.
-            Some(url) => web_url(url),
-            None => forge
-                .publish(&root, &name, private)
-                .await
-                .map_err(crate::git::pr::forge_error)?,
-        };
-        if has_commits {
-            let plan = publish_hooks(&root, &project.id).await?;
-            if plan.request(self, approved_hooks.as_ref()).await?.is_some() {
-                return Err(conflict(
-                    "Push hooks changed. Review them before publishing again.",
-                ));
-            }
-            plan.run(
-                &root,
-                vec!["push", "--quiet", "--set-upstream", "origin", "HEAD"],
-                approved_hooks.as_ref(),
-            )
-            .await?;
-        }
-        self.git.watch.refresh(&root);
-        Ok(ftll_protocol::Reply::Repo(repo::Reply::Published { url }))
-    }
-}
-
-async fn publish_hooks(root: &Path, project: &ProjectId) -> Result<crate::git::hooks::Plan, RpcError> {
-    let branch = git(root, ["symbolic-ref", "--short", "HEAD"])
-        .output()
+        self.publish_folder(
+            request,
+            &project.id,
+            &root,
+            &common,
+            origin,
+            approved_hooks.as_ref(),
+        )
         .await
-        .map_err(git_error)?;
-    crate::git::hooks::inspect(root, project, None, format!("origin/{}", branch.trim_end())).await
-}
-
-impl<B: Backend> Orchestrator<B> {
-    /// `git.publish_owners`: the sign-in and its organizations, or why there are none.
-    pub(crate) async fn publish_owners(&self) -> repo::Reply {
-        use ftll_protocol::git::Forge as State;
-        let forge = self.git.forge();
-        let (login, why) = match forge.status().await {
-            State::Ready { login } => (login, None),
-            State::Missing => (
-                None,
-                Some(
-                    "Publishing needs the GitHub CLI. Install gh on this machine, then run gh auth login."
-                        .to_owned(),
-                ),
-            ),
-            State::CommanderSignedOut => (None, State::CommanderSignedOut.why().map(str::to_owned)),
-            State::SignedOut | State::Unknown | State::GlabMissing | State::GlabSignedOut => (
-                None,
-                Some("Publishing needs GitHub sign-in. Run gh auth login on this machine.".to_owned()),
-            ),
-        };
-        // The organizations are a choice beside the login; without them it still publishes.
-        let orgs = match &why {
-            None => forge.orgs(repo::MAX_OWNERS).await.unwrap_or_default(),
-            Some(_) => Vec::new(),
-        };
-        repo::Reply::PublishOwners { login, orgs, why }
     }
 }
 
@@ -286,29 +216,5 @@ async fn remote_url(root: &Path) -> Result<Option<String>, RpcError> {
         Ok(url) => Ok(Some(url.trim().to_owned())),
         Err(GitError::Failed { .. }) => Ok(None),
         Err(error) => Err(git_error(error)),
-    }
-}
-
-/// A remote's web address: `git@github.com:o/r.git` and `https://github.com/o/r.git` are
-/// `https://github.com/o/r`.
-fn web_url(remote: &str) -> String {
-    let remote = remote.trim().trim_end_matches(".git");
-    match remote.strip_prefix("git@").and_then(|r| r.split_once(':')) {
-        Some((host, path)) => format!("https://{host}/{path}"),
-        None => remote.to_owned(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn remotes_read_as_web_addresses() {
-        assert_eq!(web_url("git@github.com:o/app.git"), "https://github.com/o/app");
-        assert_eq!(
-            web_url("https://github.com/o/app.git\n"),
-            "https://github.com/o/app"
-        );
     }
 }

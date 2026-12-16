@@ -62,6 +62,7 @@ async fn send(
     command: &Command,
 ) -> Sent {
     let _action = commander.repos().actions.forwarding(machine, id, command);
+    let _create = commander.repos().creates.forwarding(machine, id, command);
     let payload = match Payload::json(&ClientRequest::new(id.clone(), Request::Command(command.clone()))) {
         Ok(payload) => payload,
         Err(error) => return Sent::Answered(Box::new(Err(internal(error)))),
@@ -207,6 +208,9 @@ async fn answer(
             machine,
             destination,
         }) => crate::repos::add(commander, &url, machine, destination.map(|d| (id, d))).await,
+        Command::Repo(ftll_protocol::repo::Command::GitPublishOwners { project }) => {
+            crate::repos::create::owners(commander, project).await
+        }
         Command::Repo(ftll_protocol::repo::Command::CloneStart { url, machine, parent }) => {
             let destination = placement::CloneDestination { parent, folder: None };
             crate::repos::add(commander, &url, machine, Some((id, destination))).await

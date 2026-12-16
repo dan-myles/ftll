@@ -242,6 +242,13 @@ pub enum Uplink {
     /// The upstream step of a git action the commander is currently forwarding to this machine.
     #[serde(rename = "repos.publish")]
     Publish(crate::repos::Publish),
+    /// One step of the current git.publish request. Replies with the new repository key.
+    #[serde(rename = "repos.create")]
+    RepoCreate {
+        request: crate::RequestId,
+        project: crate::ProjectId,
+        step: crate::repos::CreateStep,
+    },
     /// Whether the commander can open GitHub pull requests. No token crosses the link.
     #[serde(rename = "repos.forge")]
     RepoForge,
