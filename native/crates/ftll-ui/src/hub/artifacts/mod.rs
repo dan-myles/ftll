@@ -21,6 +21,7 @@
 use crate::i18n::Translate;
 pub mod json;
 pub mod scenes;
+pub(crate) mod sharing;
 // H1: the Artifact Studio
 pub mod studio;
 #[cfg(test)]
@@ -193,6 +194,8 @@ pub struct ArtifactsUi {
 
 #[derive(Default)]
 struct SharePanel {
+    through: Option<u64>,
+    comments: u32,
     generation: String,
     link: Option<String>,
     expires: Option<i64>,
@@ -315,6 +318,7 @@ impl State {
 
     /// Leaves the Artifacts tab for the chat or Memory.
     pub fn close_artifacts(&mut self) {
+        self.hub.artifacts.share = None;
         self.hub.artifacts.shown = false;
         self.hub.artifacts.expanded = false;
     }
@@ -896,11 +900,13 @@ impl State {
                             generation,
                             link,
                             expires,
-                            ..
+                            comments,
                         })) => {
                             panel.generation.clone_from(generation);
                             panel.link.clone_from(link);
                             panel.expires = *expires;
+                            panel.comments = *comments;
+                            panel.through = None;
                         }
                         Err(e) => panel.error = Some(e.message.clone()),
                         _ => panel.error = Some(language.tr("Could not check the link.").into()),

@@ -1,6 +1,7 @@
 //! The Artifacts tab drawn: the index in the overview's column, the reader, and the comment rail.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand::{self, palette};
 use std::hash::{Hash, Hasher};
 
 use ftll_protocol::hub::artifact::{Anchor, Artifact, Comment, Kind, Share};
@@ -17,11 +18,9 @@ use crate::theme::parts::{self, Tone};
 use crate::theme::{self, Status, Theme, glass, icon, motion, radius, size, space, text};
 
 /// The reader's measure, as the transcript's.
-const MEASURE: f32 = 680.0;
-/// The comment rail's width.
-pub const RAIL: f32 = 300.0;
+const MEASURE: f32 = 763.0;
 /// The index's width, beside the sidebar, while it shows.
-pub const INDEX: f32 = 240.0;
+pub const INDEX: f32 = 225.0;
 /// Windows narrower than this keep the document wide: the index folds into a picker.
 pub const WIDE: f32 = 1360.0;
 
@@ -58,30 +57,53 @@ fn by(actor: Actor) -> &'static str {
 
 fn row_for(s: &State, th: &Theme, artifact: &Artifact) -> El {
     let picked = s.hub.artifacts.pick.as_deref() == Some(artifact.slug.as_str());
-    let mut meta = format!("{} · v{}", th.tr(kind_word(artifact.kind)), artifact.version);
-    match artifact.open_comments {
-        0 => {}
-        1 => meta.push_str(" · 1 comment"),
-        n => meta.push_str(&localized!(th, " · {n} comments", " · {n} comentarios")),
-    }
+    let p = palette(th);
+    let kind = th.tr(kind_word(artifact.kind));
+    let extra = match artifact.open_comments {
+        0 => ago(s.sidebar.now(), artifact.updated),
+        1 => localized!(th, "1 comment", "1 comentario"),
+        n => localized!(th, "{n} comments", "{n} comentarios"),
+    };
     let slug = artifact.slug.clone();
-    let r = parts::two_line_row(
-        th,
-        &format!("artifact-row-{}", artifact.slug),
-        &artifact.title,
-        None,
-        text::caption(th, meta).color(th.ink3),
-        Some(ago(s.sidebar.now(), artifact.updated)),
-    )
-    .role("button")
-    .focusable(true)
-    .hit()
-    .on_press(move |s: &mut State| s.artifact_pick(slug.clone()));
-    // Motion (A1): an artifact an agent publishes rises into the index.
+    let glyph = match artifact.kind {
+        Kind::Html => &icon::GLOBE,
+        Kind::Json | Kind::CodeRef => &icon::TERMINAL,
+        Kind::Image | Kind::FileRef => &icon::FILE_SEARCH,
+        Kind::Markdown => &icon::FILE_TEXT,
+    };
+    let r = row()
+        .key(format!("artifact-row-{}", artifact.slug))
+        .role("button")
+        .label(artifact.title.clone())
+        .focusable(true)
+        .hit()
+        .center_y()
+        .w_full()
+        .gap(12.)
+        .px(12.)
+        .py(10.)
+        .radius(brand::RADIUS_CARD)
+        .child(icon::small(glyph, p.muted_foreground))
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .w(0.)
+                .gap(1.)
+                .child(
+                    text::clipped(th, artifact.title.clone(), brand::geist(15., 480., 23.))
+                        .color(p.foreground),
+                )
+                .child(
+                    text::clipped(th, format!("{kind} · {extra}"), text::NEW_THREAD_META)
+                        .color(p.muted_foreground),
+                ),
+        )
+        .on_press(move |s: &mut State| s.artifact_pick(slug.clone()));
     motion::enter(if picked {
-        glass::lit(th, r)
+        r.fill(p.input)
     } else {
-        motion::hover(r, th.hover)
+        motion::hover(r, p.accent)
     })
 }
 
@@ -228,10 +250,10 @@ pub fn list(s: &State, th: &Theme) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(
             entries.len(),
-            size::THREAD_TWO,
+            67.,
             move |s: &State, i| Cow::Owned(keys.get(i).map_or_else(String::new, |&e| entry_key(s, e))),
             move |s: &State, i| match rows.get(i) {
-                Some(&entry) => col().w_full().child(entry_view(s, &theme, entry)),
+                Some(&entry) => col().w_full().pb(3.).child(entry_view(s, &theme, entry)),
                 None => col(),
             },
         )
@@ -261,7 +283,9 @@ pub fn list(s: &State, th: &Theme) -> El {
                 .grow(1.0)
                 .w_full()
                 .h(0.0)
-                .px(space::X2)
+                .pt(25.)
+                .pr(16.)
+                .pl(10.)
                 .scroll(ScrollSpec { stick_bottom: false })
                 .child(index),
         )
@@ -313,7 +337,7 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
         .child(
             text::line(
                 th,
-                localized!(th, "Version {n} of {newest}", "Versión {n} de {newest}"),
+                localized!(th, "Revision {n} of {newest}", "Revisión {n} de {newest}"),
                 text::FIGURE,
             )
             .key("artifact-version")
@@ -378,7 +402,7 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
             .on_press(move |s: &mut State| s.artifact_expand(!expanded))
         }));
     // With the list folded, the title picks another artifact.
-    let title = text::clipped(th, shown.title.clone(), text::TITLE)
+    let title = text::clipped(th, shown.title.clone(), text::ARTIFACT_TITLE)
         .color(th.ink)
         .shrink();
     let title = if picker {
@@ -449,9 +473,11 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
     col()
         .key("artifact-head")
         .w_full()
-        .pt(space::X5)
-        .pb(space::X4)
-        .gap(space::X2)
+        .pt(25.)
+        .pb(17.)
+        .mb(17.)
+        .gap(10.)
+        .border_sides(glass::BOTTOM, palette(th).border)
         .child(
             row()
                 .w_full()
@@ -464,7 +490,11 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
                         .min_w(0.0)
                         .gap(space::X1)
                         .child(title)
-                        .child(text::caption(th, meta).key("artifact-meta").color(th.ink3)),
+                        .child(
+                            text::clipped(th, meta, brand::geist(14., 400., 21.))
+                                .key("artifact-meta")
+                                .color(palette(th).muted_foreground),
+                        ),
                 )
                 .child(tools),
         )
@@ -486,13 +516,6 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
                     }),
                 )
                 .children(state.map(|w| text::figure(th, w).key("artifact-state").color(th.ink3))),
-        )
-        .children(
-            s.hub
-                .artifacts
-                .share
-                .as_ref()
-                .map(|panel| sharing(th, panel, now)),
         )
         .children(tasks)
         // H1: what a live page reads, and the libraries it would load.
@@ -610,83 +633,6 @@ fn studio_lines(s: &State, th: &Theme, open: &Opened) -> Vec<El> {
     out
 }
 
-fn sharing(th: &Theme, panel: &super::SharePanel, now: i64) -> El {
-    let generation = panel.generation.clone();
-    let mut area = col().w_full().gap(space::X2);
-    if panel.pending.is_some() {
-        return area.child(text::line(th, th.tr("Checking link…"), text::UI).color(th.ink2));
-    }
-    if let Some(error) = panel.error.as_deref() {
-        return area
-            .child(text::para(th, error.to_owned(), text::UI).color(th.ink))
-            .child(
-                theme::button(th, "share-check", th.tr("Check again"), Tone::Quiet)
-                    .on_press(|s: &mut State| s.artifact_share(Share::Check)),
-            );
-    }
-    if let Some(url) = panel.link.clone()
-        && let Some(end) = panel.expires
-        && end > now
-    {
-        let until = crate::hub::automation::view::until(th, now, end);
-        let who = if url.starts_with("http://127.")
-            || url.starts_with("http://[::1]")
-            || url.starts_with("http://localhost:")
-        {
-            th.tr("This link works only on the construct.")
-        } else {
-            th.tr("Anyone on this network with the link can read this version.")
-        };
-        area = area
-            .child(
-                text::para(
-                    th,
-                    localized!(
-                        th,
-                        "{who} Expires {until} or when the construct restarts.",
-                        "{who} Caduca {until} o al reiniciar el constructo."
-                    ),
-                    text::UI,
-                )
-                .color(th.ink2),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .gap(space::X2)
-                    .center_y()
-                    .wrap()
-                    .child(
-                        theme::button(th, "share-copy", th.tr("Copy link"), Tone::Primary)
-                            .on_press_tx(move |_: &mut State, tx: &mut rune::Tx| tx.copy(url.clone())),
-                    )
-                    .child(
-                        theme::button(th, "share-revoke", th.tr("Revoke link"), Tone::Quiet).on_press(
-                            move |s: &mut State| {
-                                s.artifact_share(Share::Revoke {
-                                    generation: generation.clone(),
-                                })
-                            },
-                        ),
-                    ),
-            );
-    } else {
-        let note = th.tr("Anyone who can reach the construct with this link can read this version for up to 24 hours. Check for private details. FTLL scans for common secrets.");
-        area = area
-            .child(text::para(th, note, text::UI).color(th.ink2))
-            .child(row().w_full().child(
-                theme::button(th, "share-create", th.tr("Create read-only link"), Tone::Primary).on_press(
-                    move |s: &mut State| {
-                        s.artifact_share(Share::Create {
-                            generation: generation.clone(),
-                        })
-                    },
-                ),
-            ));
-    }
-    area
-}
-
 fn markdown(s: &State, th: &Theme, open: &Opened, text_of: &str) -> El {
     // Anchors belong to the document. Resolving a thread only clears its wash.
     // Keep each anchor addressable when the reviewer opens the resolved list.
@@ -759,8 +705,8 @@ fn json_tree(s: &State, th: &Theme) -> El {
         .radius(radius::CONTROL)
         .fill(th.well)
         .border(1.0, th.line);
-    for r in rows {
-        let indent = space::X3 + f32::from(r.depth) * space::X4;
+    for (number, r) in rows.into_iter().enumerate() {
+        let indent = f32::from(r.depth) * space::X4;
         let glyph = match r.open {
             Some(true) => Some(icon::small(&icon::CHEVRON_DOWN, th.ink3)),
             Some(false) => Some(icon::small(&icon::CHEVRON_RIGHT, th.ink3)),
@@ -775,7 +721,13 @@ fn json_tree(s: &State, th: &Theme) -> El {
             .key(format!("artifact-json-{}", r.path))
             .w_full()
             .h(size::ROW)
-            .pl(indent)
+            .pl(space::X3)
+            .child(
+                text::line(th, (number + 1).to_string(), text::NEW_THREAD_TIME)
+                    .w(32.)
+                    .color(palette(th).muted_foreground),
+            )
+            .child(el().w(indent))
             .pr(space::X3)
             .gap(space::X1)
             .center_y()
@@ -958,11 +910,16 @@ fn comment_card(s: &State, th: &Theme, root: &Comment, replies: &[&Comment]) -> 
         .frame_motion(motion::SNAP)
         .key(format!("artifact-comment-{id}"))
         .w_full()
-        .padding(space::X3)
-        .gap(space::X2)
-        .radius(radius::CONTROL)
-        .border(1.0, if focused { th.line_strong } else { th.line })
-        .fill(th.raised)
+        .py(13.)
+        .gap(6.)
+        .border_sides(
+            glass::TOP,
+            if focused {
+                th.line_strong
+            } else {
+                palette(th).border
+            },
+        )
         .hit()
         .on_press(move |s: &mut State| s.artifact_focus(if focused { None } else { Some(id) }));
     if let Anchor::Text { quote, .. } = &root.anchor {
@@ -1100,13 +1057,12 @@ fn rail(s: &State, th: &Theme, open: &Opened) -> El {
     let artifacts = &s.hub.artifacts;
     let roots: Vec<&Comment> = open.comments.iter().filter(|c| c.parent.is_none()).collect();
     let open_count = roots.iter().filter(|c| !c.resolved).count();
-    let mut out = col()
+    let out = col()
         .key("artifact-rail")
         .role("complementary")
         .label(th.tr("Comments"))
-        .w(RAIL)
-        .h_full()
-        .border_sides(glass::LEFT, th.line);
+        .w_full()
+        .pt(17.);
     let mut body: Vec<El> = vec![parts::pane_heading(
         th,
         "artifact-comments",
@@ -1210,16 +1166,7 @@ fn rail(s: &State, th: &Theme, open: &Opened) -> El {
         }
     }
     body.push(threads);
-    out = out.child(
-        col()
-            .w_full()
-            .grow(1.0)
-            .h(0.0)
-            .pb(space::X6)
-            .scroll(ScrollSpec { stick_bottom: false })
-            .children(body),
-    );
-    out
+    out.children(body)
 }
 
 /// The folded list, under the title that opened it: every artifact, pinned first, then the
@@ -1241,9 +1188,12 @@ fn picker_list(s: &State, th: &Theme) -> El {
         .role("listbox")
         .label(th.tr("Artifacts"))
         .w_full()
+        .max_w(412.)
+        .max_h(480.)
+        .scroll(ScrollSpec { stick_bottom: false })
         .mb(space::X4)
-        .padding(space::X1)
-        .radius(radius::CONTROL)
+        .padding(6.)
+        .radius(brand::RADIUS_CARD)
         .border(1.0, th.line)
         .fill(th.raised)
         .children(all.iter().chain(archived).map(|a| row_for(s, th, a)))
@@ -1331,7 +1281,8 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
     } else {
         col()
     };
-    let mut page = row()
+    let body = body.children(artifacts.open.as_ref().map(|open| rail(s, th, open)));
+    row()
         .key("artifacts")
         .role("region")
         .label(th.tr("Artifacts"))
@@ -1347,9 +1298,5 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
                 .h_full()
                 .scroll(ScrollSpec { stick_bottom: false })
                 .child(body),
-        );
-    if let Some(open) = &artifacts.open {
-        page = page.child(motion::screen(rail(s, th, open)));
-    }
-    page
+        )
 }

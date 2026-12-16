@@ -51,6 +51,9 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return false;
     }
+    if crate::hub::artifacts::sharing::on_key(s, ev, tx) {
+        return true;
+    }
     if ev.mods.cmd && ev.mods.shift && ev.key == Key::Command('a') {
         s.toggle_mode_picker();
         return true;

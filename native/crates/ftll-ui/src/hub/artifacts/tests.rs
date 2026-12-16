@@ -263,6 +263,11 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
             expires: Some(i64::MAX / 2),
         },
     );
+    assert!(!rt.elements().iter().any(|e| {
+        e.text
+            .as_deref()
+            .is_some_and(|text| text.contains("/shared/example"))
+    }));
     press(&mut rt, "share-copy");
     press(&mut rt, "share-revoke");
     let (revoke, command) = sent(&recorder).last().cloned().unwrap();
@@ -484,6 +489,43 @@ fn late_comment_receipts_preserve_the_current_editor() {
     reply(&mut rt, sent, receipt(8));
     assert_eq!(rt.state.hub.artifacts.replying, Some(3));
     assert_eq!(rt.state.hub.artifacts.reply.text, "Let's wait.");
+}
+
+#[test]
+fn sharing_includes_only_the_comments_the_reviewer_saw() {
+    let (mut rt, recorder) = runtime();
+    rt.update(|s, _| {
+        super::scenes::share(s);
+        s.hub.artifacts.share.as_mut().unwrap().generation = "review".into();
+    });
+    rt.frame(0.);
+    let last = {
+        let open = rt.state.hub.artifacts.open.as_ref().unwrap();
+        open.comments
+            .iter()
+            .rev()
+            .find(|comment| comment.version == open.version.version)
+            .unwrap()
+            .id
+    };
+    assert!(rt.state.hub.artifacts.share.as_ref().unwrap().through.is_none());
+    press(&mut rt, "share-comments");
+    rt.update(|s, _| {
+        let open = s.hub.artifacts.open.as_mut().unwrap();
+        let mut new = open.comments.last().unwrap().clone();
+        new.id += 1;
+        new.version = open.version.version;
+        open.comments.push(new);
+    });
+    rt.frame(1. / 60.);
+    press(&mut rt, "share-create");
+    assert!(matches!(sent(&recorder).last(),
+        Some((_, wire::Command::Share {
+            share: wire::Share::CreateWithComments { generation, through }, ..
+        })) if *through == last && generation == "review"
+    ));
+    press(&mut rt, "share-cancel");
+    assert!(rt.state.hub.artifacts.share.is_none());
 }
 
 /// The design audit runs every scene at 1180; the tab's layout changes at [`super::view::WIDE`],

@@ -20,6 +20,8 @@ pub const CONTACT: TextStyle = super::brand::geist(30., 480., 45.).tracking(-0.8
 pub const DIAL: TextStyle = super::brand::geist(26., 450., 39.).tracking(-0.65);
 /// Modal sheet heading in Paper 06.
 pub const SHEET_TITLE: TextStyle = super::brand::geist(25., 510., 37.).tracking(-0.7);
+/// The document name in the artifact reader.
+pub const ARTIFACT_TITLE: TextStyle = super::brand::geist(23., 480., 35.).tracking(-0.644);
 /// Home and Inbox in Paper.
 pub const HOME_HEAD: TextStyle = super::brand::geist(32., 450., 48.).tracking(-1.12);
 pub const HOME_SECTION: TextStyle = super::brand::SECTION;
@@ -69,13 +71,14 @@ pub const FIGURE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).features(TNUM
 pub const READING: TextStyle = TextStyle::new(11.0, 500.0).mono().lh(16.0);
 
 /// Every size the type scale allows, before the system text scale.
-pub const SIZES: [f32; 28] = [
+pub const SIZES: [f32; 29] = [
     29.,
     CONTACT.size,
     DIAL.size,
     SHEET_TITLE.size,
     super::brand::SECTION.size,
     super::brand::PANEL_TITLE.size,
+    ARTIFACT_TITLE.size,
     // Construct inspector, inline decision, Pause and the return brief.
     17.,
     24.,

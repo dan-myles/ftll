@@ -8,6 +8,7 @@
 
 use crate::i18n::Translate;
 mod card;
+pub(crate) use card::choice_mark;
 // Agent questions (U6)
 mod files;
 mod inbox;
