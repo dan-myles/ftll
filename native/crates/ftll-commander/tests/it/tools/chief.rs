@@ -272,7 +272,25 @@ async fn commander_acts_within_its_budgets_is_audited_and_pauses() {
     .await;
     assert!(error && text.contains("at most 20"), "{text}");
 
-    // Paused, it starts nothing; resumed, it can again.
+    // An expired timer must not turn into an indefinite pause.
+    let timed = |until| {
+        Command::Chief(wire::Command::PauseUntil {
+            until,
+            stop_work: false,
+        })
+    };
+    assert_eq!(
+        app.command(timed(1)).await.unwrap_err().code,
+        ftll_protocol::ErrorCode::BadRequest
+    );
+    let pause_id = app.id();
+    let deadline = ftll_store::now() + 3_600_000;
+    let paused = chief_reply(
+        app.command_with(pause_id.clone(), timed(deadline), Default::default())
+            .await,
+    );
+    assert_eq!(paused.state, State::Paused);
+    // A manual pause supersedes the timer. Resuming still works immediately.
     let paused = chief_reply(
         app.command(Command::Chief(wire::Command::Pause { stop_work: true }))
             .await,
@@ -290,6 +308,12 @@ async fn commander_acts_within_its_budgets_is_audited_and_pauses() {
     assert!(error && text.contains("paused"), "{text}");
     let resumed = chief_reply(app.command(Command::Chief(wire::Command::Resume)).await);
     assert_ne!(resumed.state, State::Paused);
+
+    let retry = chief_reply(
+        app.command_with(pause_id, timed(deadline), Default::default())
+            .await,
+    );
+    assert_ne!(retry.state, State::Paused, "a late retry must not pause it again");
 
     // Its follow-ups: added, listed, closed.
     let (text, error) = agent(

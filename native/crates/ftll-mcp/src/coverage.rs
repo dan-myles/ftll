@@ -279,6 +279,10 @@ Settings › Updates",
         Excluded("pausing Construct is the person's control over it; an agent never pauses or resumes it"),
     ),
     (
+        "chief.pause_until",
+        Excluded("only a person may choose when Construct resumes"),
+    ),
+    (
         "chief.resume",
         Excluded("pausing Construct is the person's control over it; an agent never pauses or resumes it"),
     ),

@@ -97,6 +97,9 @@ pub const CHIEF: Subject = Subject {
         errand::STEP_4,
         dream::STEP_5,
         idea::STEP_6,
+        "ALTER TABLE chief ADD COLUMN resume_at INTEGER;
+         CREATE INDEX chief_audit_control ON chief_audit(request)
+           WHERE action IN ('chief.pause', 'chief.resume');",
     ],
     legacy: &[],
 };
@@ -541,15 +544,29 @@ async fn pause(
     commander: &Arc<Commander>,
     id: &RequestId,
     paused: bool,
+    until: Option<Millis>,
     stop_work: bool,
 ) -> Result<(), RpcError> {
     let request = id.clone();
     let running = commander
         .with(move |inner| {
             let now = inner.core.now();
+            // A lost reply can be retried after the person has changed the
+            // pause again. Return the current snapshot without undoing that choice.
+            if inner.core.conn().query_row(
+                "SELECT EXISTS(SELECT 1 FROM chief_audit WHERE request = ?1
+                 AND action IN ('chief.pause', 'chief.resume'))",
+                [request.as_str()],
+                |row| row.get::<_, bool>(0),
+            )? {
+                return Ok(Some(Vec::new()));
+            }
+            if until.is_some_and(|at| at <= now) {
+                return Ok::<_, crate::Error>(None);
+            }
             let why = paused.then_some("a person paused it");
             inner.core.write(Vec::new(), |tx| {
-                guard::set_paused(tx, why, now)?;
+                guard::set_paused(tx, why, until, now)?;
                 guard::audit(
                     tx,
                     &request,
@@ -566,7 +583,7 @@ async fn pause(
             inner.core.hub_signal().bump();
             inner.core.scheduler_signal().bump();
             if !stop_work {
-                return Ok::<_, crate::Error>(Vec::new());
+                return Ok(Some(Vec::new()));
             }
             crate::feedback::cleanup::stop(&mut inner.core, now)?;
             let crew = crate::captain::crew(&inner.core, &self::id(), 500)?;
@@ -579,10 +596,11 @@ async fn pause(
                     running.push((worker.thread, run, machine));
                 }
             }
-            Ok(running)
+            Ok(Some(running))
         })
         .await
-        .map_err(internal)?;
+        .map_err(internal)?
+        .ok_or_else(|| RpcError::new(ErrorCode::BadRequest, "Choose a future time to resume Construct."))?;
     for (thread, run, machine) in running {
         let stop = Command::RunInterrupt {
             thread: thread.clone(),
@@ -653,8 +671,11 @@ pub async fn command(
             return Ok(Reply::Chief(wire::Reply::Errand { id }));
         }
         wire::Command::Open => open(commander).await?,
-        wire::Command::Pause { stop_work } => pause(commander, &id, true, stop_work).await?,
-        wire::Command::Resume => pause(commander, &id, false, false).await?,
+        wire::Command::Pause { stop_work } => pause(commander, &id, true, None, stop_work).await?,
+        wire::Command::PauseUntil { until, stop_work } => {
+            pause(commander, &id, true, Some(until), stop_work).await?
+        }
+        wire::Command::Resume => pause(commander, &id, false, None, false).await?,
     }
     let chief = commander
         .read(|core| snapshot(core, core.now()))

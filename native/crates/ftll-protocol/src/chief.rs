@@ -209,6 +209,13 @@ pub enum Command {
         #[serde(default)]
         stop_work: bool,
     },
+    /// Pause until a deadline chosen in the person's local time zone, even across restarts.
+    #[serde(rename = "chief.pause_until")]
+    PauseUntil {
+        until: Millis,
+        #[serde(default)]
+        stop_work: bool,
+    },
     /// Needs `operate`. Replies [`Reply::Chief`].
     #[serde(rename = "chief.resume")]
     Resume,

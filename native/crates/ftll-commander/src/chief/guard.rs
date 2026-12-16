@@ -10,7 +10,7 @@
 //! - **Reasons and audit.** Every changing call the chief makes carries a `reason` argument, taken
 //!   off before the tool parses its arguments ([`take_reason`]); the act and its reason are an audit
 //!   row ([`audit`]).
-//! - **Pause** ([`paused`]): no wakes, no new delegation, until a person resumes it.
+//! - **Pause** ([`paused`]): no wakes, no new delegation, until the chosen deadline or a manual resume.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -96,12 +96,55 @@ pub fn paused(conn: &Connection) -> crate::Result<Option<String>> {
         .map(|(_, reason)| reason.unwrap_or_else(|| "a person paused it".into())))
 }
 
-pub fn set_paused(tx: &Connection, paused: Option<&str>, now: Millis) -> crate::Result<()> {
+pub fn set_paused(
+    tx: &Connection,
+    paused: Option<&str>,
+    until: Option<Millis>,
+    now: Millis,
+) -> crate::Result<()> {
     tx.execute(
-        "UPDATE chief SET paused = ?1, pause_reason = ?2, updated = ?3 WHERE id = 1",
-        params![paused.is_some(), paused, now],
+        "UPDATE chief SET paused = ?1, pause_reason = ?2, updated = ?3, resume_at = ?4 WHERE id = 1",
+        params![paused.is_some(), paused, now, until],
     )?;
     crate::autopilot::reschedule(tx, now)
+}
+
+/// The wake loop reads the current deadline under the core lock. A later manual
+/// pause cancels the timer, even if the previous wake has already been scheduled.
+pub(crate) fn resume_due(
+    core: &mut Core,
+    now: Millis,
+    plan: &mut crate::captain::wake::Plan,
+) -> crate::Result<()> {
+    let Some(at) = core
+        .conn()
+        .query_row(
+            "SELECT resume_at FROM chief WHERE id = 1 AND paused = 1 AND resume_at IS NOT NULL",
+            [],
+            |r| r.get::<_, Millis>(0),
+        )
+        .optional()?
+    else {
+        return Ok(());
+    };
+    if at > now {
+        plan.at(at);
+        return Ok(());
+    }
+    core.write(Vec::new(), |tx| {
+        set_paused(tx, None, None, now)?;
+        audit(
+            tx,
+            &RequestId(format!("chief/resume/{at}")),
+            "chief.resume",
+            None,
+            "The scheduled pause ended.",
+            now,
+        )
+    })?;
+    plan.changed = true;
+    core.scheduler_signal().bump();
+    Ok(())
 }
 
 /// The start of the commander's day (UTC).
