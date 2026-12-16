@@ -81,6 +81,11 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
         Head::Scratch => th.tr("Scratch").to_owned(),
         Head::When(w) => th.tr(w.title()).to_owned(),
         Head::Working => th.tr("Working").to_owned(),
+        Head::Project {
+            name,
+            needs_init: true,
+            ..
+        } => localized!(th, "{name} · Not a git repo", "{name} · No es un repositorio Git"),
         Head::Named(_) | Head::Project { .. } => group.title(),
     };
     // Thread groups (N1): a named group's quiet label, with its menu (rename, ungroup).
@@ -192,7 +197,16 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
         .group_opacity(0.0, 1.0);
     let plus = || icon::small(&icon::PLUS, th.ink2);
     match &group.of {
-        Head::Project { id: project, .. } => {
+        Head::Project {
+            id: project,
+            needs_init,
+            ..
+        } => {
+            let action = if *needs_init {
+                localized!(th, "Make it a repo", "Crear repositorio")
+            } else {
+                th.tr("New thread").to_owned()
+            };
             let (menu, secondary, new) = (project.clone(), project.clone(), project.clone());
             h.on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| {
                 s.sidebar.menu = Some(MenuState::new(
@@ -217,7 +231,7 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
                         }),
                     )
                     .child(
-                        icon_button(th, format!("new-thread-{project}"), th.tr("New thread"), plus())
+                        icon_button(th, format!("new-thread-{project}"), &action, plus())
                             .on_press(move |s: &mut State| s.new_thread(new.clone())),
                     ),
             )

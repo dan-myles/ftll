@@ -352,6 +352,14 @@ pub fn tools_add(s: &mut State) {
 /// Source control for one machine: the prefix it overrides.
 pub fn source_control(s: &mut State) {
     on(s, Page::SourceControl);
+    let now = SCENE_EPOCH + 4 * 3_600_000;
+    s.settings.github_budget = Some(ftll_protocol::repos::GitHubBudget {
+        remaining: Some(3840),
+        limit: Some(5000),
+        reset: Some(now + 1_800_000),
+        waiting_until: Some(now + 120_000),
+        authenticated: true,
+    });
     s.settings_context(Level::Machine {
         machine: "studio".into(),
     });

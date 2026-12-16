@@ -191,6 +191,42 @@ fn build(s: &State, th: &Theme) -> El {
     {
         // Match the destination of ⌘N, including a pinned project.
         match crate::sidebar::Layout::new(shell, &s.sidebar).projects.first() {
+            Some(project) if project.git == Some(false) && !project.sidebar.scratch => {
+                let id = project.id.clone();
+                let name = &project.name;
+                col()
+                    .key("first-repo")
+                    .w_full()
+                    .max_w(size::MEASURE)
+                    .gap(space::X3)
+                    .child(
+                        text::display(th, localized!(th, "Not a git repo", "No es un repositorio Git"))
+                            .color(th.ink),
+                    )
+                    .child(
+                        text::para(
+                            th,
+                            localized!(
+                                th,
+                                "Initialize Git in {name} to start a thread.",
+                                "Inicializa Git en {name} para iniciar un hilo."
+                            ),
+                            text::READ,
+                        )
+                        .color(th.ink2),
+                    )
+                    .child(
+                        row().child(
+                            theme::button(
+                                th,
+                                "make-repo",
+                                &localized!(th, "Make it a repo", "Crear repositorio"),
+                                Tone::Primary,
+                            )
+                            .on_press(move |s: &mut State| s.new_thread(id.clone())),
+                        ),
+                    )
+            }
             Some(project) => first_thread(th, &project.name),
             None => start(th),
         }

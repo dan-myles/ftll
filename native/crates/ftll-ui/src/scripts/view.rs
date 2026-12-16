@@ -784,7 +784,62 @@ fn restore_dialog(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
+fn init_dialog(s: &State, th: &Theme) -> Option<El> {
+    let init = s.scripts.init.as_ref()?;
+    let project = s.store.shell.projects.iter().find(|p| p.id == init.project)?;
+    let name = &project.name;
+    let busy = init.request.is_some();
+    let make = localized!(th, "Make it a repo", "Crear repositorio");
+    let explanation = localized!(
+        th,
+        "Initialize Git in {name} to start new threads. Other machines can clone it once you push to the origin.",
+        "Inicializa Git en {name} para iniciar hilos. Otros equipos podrán clonarlo cuando subas los cambios al origen."
+    );
+    let field = repo_field(th, &init.remote)
+        .key("init-remote")
+        .disabled(busy)
+        .on_edit(|s: &mut State| match &mut s.scripts.init {
+            Some(init) => &mut init.remote,
+            None => &mut s.git.scratch,
+        })
+        .on_submit(|s: &mut State, _| s.confirm_init());
+    let cancel = theme::button_keys(th, "init-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
+        .on_press(close_dialogs);
+    let go = parts::Button::new(make.clone())
+        .tone(Tone::Primary)
+        .keys(Keys::Return)
+        .look(if busy { Look::Busy } else { Look::Rest })
+        .build(th)
+        .key("init-go")
+        .on_press(State::confirm_init);
+    Some(
+        col()
+            .key("init-dialog")
+            .role("dialog")
+            .label(make)
+            .w(size::DIALOG)
+            .gap(space::X3)
+            .child(title(
+                th,
+                localized!(th, "Not a git repo", "No es un repositorio Git"),
+            ))
+            .child(
+                text::para(th, explanation, text::READ)
+                    .color(th.ink2)
+                    .wrap_anywhere(),
+            )
+            .child(text::caption(
+                th,
+                localized!(th, "Origin (optional)", "Origen (opcional)"),
+            ))
+            .child(field)
+            .children(init.error.clone().map(|e| failed_line(th, "init-error", e)))
+            .child(parts::sheet_actions(th).child(cancel).child(go)),
+    )
+}
+
 fn close_dialogs(s: &mut State) {
+    s.scripts.init = None;
     s.close_clone();
     s.close_restore();
 }
@@ -796,7 +851,9 @@ pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
     if s.scripts.dialog() || leaving {
         let th = glass::admitted(th, s.scripts.admission);
         let th = &th;
-        let content = clone_dialog(s, th).or_else(|| restore_dialog(s, th));
+        let content = init_dialog(s, th)
+            .or_else(|| clone_dialog(s, th))
+            .or_else(|| restore_dialog(s, th));
         out.push(widgets::sheet(
             th,
             "scripts-dialog",

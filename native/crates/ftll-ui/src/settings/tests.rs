@@ -135,6 +135,40 @@ fn values(rt: &mut Runtime<State>, request: RequestId, values: Values) {
     );
 }
 
+#[test]
+fn source_control_shows_the_commanders_last_github_limit_and_wait() {
+    use ftll_protocol::{placement, repos};
+    let (mut rt, sent, _) = runtime(super::scenes::general);
+    let open = |s: &mut State, _: &mut rune::Tx| s.settings_page(Page::SourceControl);
+    rt.update(open);
+    let (first, command) = sent.last();
+    assert_eq!(command, Command::Placement(placement::Command::GitHubBudget));
+    rt.update(open);
+    let (second, _) = sent.last();
+    let now = rt.state.sidebar.now();
+    let reply = |remaining| {
+        Ok(Reply::Repos(repos::Reply::Budget {
+            budget: repos::GitHubBudget {
+                remaining: Some(remaining),
+                limit: Some(5000),
+                reset: Some(now + 600_000),
+                waiting_until: Some(now + 120_000),
+                authenticated: true,
+            },
+        }))
+    };
+    answer(&mut rt, second, reply(120));
+    answer(&mut rt, first, reply(300));
+    let words = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.text)
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(words.contains("120 of 5000 left"));
+    assert!(words.contains("Waiting for GitHub until") && words.contains("Resets at"));
+}
+
 fn fleet(s: &mut State) {
     crate::machines::scenes::fleet_projects(s);
 }

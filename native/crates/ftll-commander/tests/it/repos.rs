@@ -215,6 +215,14 @@ async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_aski
     let github = &commander.repos().github;
     github.point_at(&base, Arc::new(|| Some("t0k".to_owned())));
 
+    let read = Command::Placement(placement::Command::GitHubBudget);
+    assert_eq!(
+        app.command(read.clone()).await.unwrap(),
+        Reply::Repos(repos::Reply::Budget {
+            budget: Default::default()
+        })
+    );
+    assert_eq!(github.sent(), 0);
     let list = Command::Placement(placement::Command::GitHubRepos);
     let first = app.command(list.clone()).await.unwrap();
     let again = app.command(list.clone()).await.unwrap();
@@ -257,6 +265,10 @@ async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_aski
     assert!(repos.is_empty());
     assert_eq!(budget.waiting_until, Some(until));
     assert!(why.unwrap().contains("Paste the address"));
+    assert_eq!(
+        app.command(read).await.unwrap(),
+        Reply::Repos(repos::Reply::Budget { budget })
+    );
     assert_eq!(github.sent(), sent, "and nothing was sent");
     assert_eq!(github.budget().waiting_until, Some(until));
 }

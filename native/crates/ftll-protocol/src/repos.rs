@@ -170,6 +170,9 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
     },
+    /// The shared commander's last observation, read without a GitHub request.
+    #[serde(rename = "repos.github_budget")]
+    Budget { budget: GitHubBudget },
     /// The branch's commit and a bundle of what the mirror lacks of it (none when it lacks
     /// nothing).
     #[serde(rename = "repos.bundle")]

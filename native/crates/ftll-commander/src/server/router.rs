@@ -198,6 +198,11 @@ async fn answer(
         Command::Placement(placement::Command::RepoAdd { url, machine }) => {
             crate::repos::add(commander, &url, machine).await
         }
+        Command::Placement(placement::Command::GitHubBudget) => {
+            Ok(Reply::Repos(ftll_protocol::repos::Reply::Budget {
+                budget: crate::repos::budget(commander),
+            }))
+        }
         Command::Placement(placement::Command::GitHubRepos) => {
             Ok(crate::repos::github_repos(commander).await)
         }

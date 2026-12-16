@@ -296,6 +296,12 @@ pub(crate) fn fleet_projects(s: &mut State) {
     with_fleet(s, fleet());
     for project in &mut s.store.shell.projects {
         if project.id.as_str() == "p-site" {
+            project.git = Some(true);
+            project.remote = Some("https://github.com/acme/website.git".into());
+            project.repo = project
+                .remote
+                .as_deref()
+                .and_then(ftll_protocol::repos::RepoKey::parse);
             project.checkouts = ["this-mac", "studio", "pi"]
                 .into_iter()
                 .map(|m| Checkout {
@@ -519,8 +525,36 @@ pub fn rename(s: &mut State) {
     s.start_machine_rename("studio".into());
 }
 
-pub fn picker(s: &mut State) {
+/// Studio runs threads too, but has no copy of the website yet.
+fn website(s: &mut State) {
     fleet_projects(s);
+    if let Some(studio) = s.store.fleet.as_mut().and_then(|fleet| {
+        fleet
+            .machines
+            .iter_mut()
+            .find(|m| m.machine.id.as_str() == "studio")
+    }) {
+        let host = studio.host.as_mut().unwrap();
+        host.roles.threads = true;
+        if let Some(cap) = host.capabilities.iter_mut().find(|cap| cap.key == "threads") {
+            cap.state = ftll_protocol::fleet::CapState::Available;
+        }
+    }
+    for p in &mut s.store.shell.projects {
+        p.checkouts.retain(|c| c.machine.as_str() != "studio");
+    }
+}
+
+pub fn preparing(s: &mut State) {
+    picker(s);
+    s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+    s.place_picked();
+    s.open_machines();
+    s.fleet.tab = crate::fleet::Tab::Machines;
+}
+
+pub fn picker(s: &mut State) {
+    website(s);
     s.machines.places.insert(
         "p-site".into(),
         ftll_protocol::placement::Place::Machine {
@@ -531,9 +565,9 @@ pub fn picker(s: &mut State) {
 }
 
 // Host picker (U6)
-/// A new, empty thread in the website project, which three machines hold, its machine menu open.
+/// A new, empty thread in the website project, its machine menu open.
 pub fn host_picker(s: &mut State) {
-    fleet_projects(s);
+    website(s);
     let mut thread =
         crate::scenes::thread("t-new", "p-site", "New thread", ftll_protocol::ThreadStatus::Idle);
     thread.machine = Some("this-mac".into());

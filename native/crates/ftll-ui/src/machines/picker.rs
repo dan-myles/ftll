@@ -1,7 +1,5 @@
-//! Where a new thread runs. A project held on one machine starts its threads there with no
-//! question. Held on several, New thread asks first: Any machine (the commander's choice: home when it
-//! holds the project, else the least busy machine holding it) or one machine. The choice is
-//! remembered per project and offered first next time; Return takes it.
+//! A new thread can start on any machine that runs threads. The commander supplies a missing
+//! checkout from its mirror. A local project stays on the machines that already hold it.
 
 use crate::i18n::Translate;
 use ftll_protocol::placement::Place;
@@ -17,8 +15,8 @@ use crate::theme::{self, Status, Theme, icon, motion, parts, radius, size, space
 #[derive(Debug, Clone, PartialEq)]
 pub struct Picker {
     pub project: ProjectId,
-    /// Into [`choices`]: 0 is Auto.
-    pub at: usize,
+    /// A fleet update can reorder the rows while the picker is open.
+    pub selected: Place,
     /// N2: draft carried only by a picker opened from a prompt link.
     pub(crate) prompt: Option<String>,
 }
@@ -37,11 +35,76 @@ pub fn machines(s: &State, project: &ProjectId) -> Vec<MachineId> {
     out
 }
 
+/// New threads can use a cold machine. Moving an existing thread still needs a checkout.
+pub(super) fn targets(s: &State, project: &ProjectId) -> Vec<MachineId> {
+    use ftll_protocol::settings::{self, Level};
+    let Some(fleet) = fleet(s) else { return Vec::new() };
+    let Some(p) = s.store.shell.projects.iter().find(|p| &p.id == project) else {
+        return Vec::new();
+    };
+    let members = s
+        .settings
+        .commander
+        .as_ref()
+        .and_then(|values| {
+            values.get(
+                settings::REPOSITORIES,
+                &Level::Project {
+                    project: project.clone(),
+                },
+            )
+        })
+        .and_then(|value| settings::repositories(value).ok())
+        .unwrap_or_default();
+    let can_clone = p.repo.is_some() && p.remote.is_some() && !p.sidebar.scratch;
+    let mut targets = Vec::new();
+    let mut cold = Vec::new();
+    for m in &fleet.machines {
+        if m.host
+            .as_ref()
+            .is_some_and(|h| !h.roles.threads || h.roles.cordon)
+        {
+            continue;
+        }
+        let id = &m.machine.id;
+        // A multi-repository workspace still needs all its members on the same machine.
+        if !members.iter().all(|r| holds(s, &r.project, id)) {
+            continue;
+        }
+        if p.checkouts.iter().any(|c| &c.machine == id) {
+            targets.push(id.clone());
+        } else if can_clone {
+            cold.push(id.clone());
+        }
+    }
+    targets.extend(cold);
+    targets
+}
+
+pub(crate) fn holds(s: &State, project: &ProjectId, machine: &MachineId) -> bool {
+    s.store
+        .shell
+        .projects
+        .iter()
+        .find(|p| &p.id == project)
+        .is_some_and(|p| p.checkouts.iter().any(|c| &c.machine == machine))
+}
+
+/// A requested first checkout, until the shell confirms it or the thread request ends.
+pub(crate) fn preparing(s: &State) -> Option<(&MachineId, &str)> {
+    let (request, project, machine) = s.machines.preparing.as_ref()?;
+    if !s.opens_on(request) || holds(s, project, machine) {
+        return None;
+    }
+    let p = s.store.shell.projects.iter().find(|p| &p.id == project)?;
+    Some((machine, p.repo.as_ref()?.short()))
+}
+
 /// What the picker offers, Auto first.
 pub fn choices(s: &State, project: &ProjectId) -> Vec<Place> {
     std::iter::once(Place::Auto)
         .chain(
-            machines(s, project)
+            targets(s, project)
                 .into_iter()
                 .map(|machine| Place::Machine { machine }),
         )
@@ -52,15 +115,15 @@ impl State {
     /// New thread in `project`: asks where it runs when more than one machine could run it, else
     /// starts it at once. True when it asked.
     pub(crate) fn pick_machine(&mut self, project: &ProjectId) -> bool {
-        if fleet(self).is_none() || machines(self, project).len() < 2 {
+        let choices = choices(self, project);
+        if choices.len() < 3 {
             return false;
         }
-        let choices = choices(self, project);
         let remembered = self.machines.places.get(project).cloned().unwrap_or_default();
-        let at = choices.iter().position(|c| *c == remembered).unwrap_or(0);
+        let selected = choices.into_iter().find(|c| *c == remembered).unwrap_or_default();
         self.machines.picker = Some(Picker {
             project: project.clone(),
-            at,
+            selected,
             prompt: None,
         });
         true
@@ -71,12 +134,9 @@ impl State {
         let Some(picker) = self.machines.picker.take() else {
             return;
         };
-        let choices = choices(self, &picker.project);
-        let Some(place) = choices.get(picker.at).cloned() else {
-            return;
-        };
+        let place = picker.selected.clone();
         if let Place::Machine { machine } = &place
-            && is_offline(self, machine)
+            && (is_offline(self, machine) || !targets(self, &picker.project).contains(machine))
         {
             self.machines.picker = Some(picker);
             return;
@@ -88,14 +148,6 @@ impl State {
         }
     }
 
-    /// Highlights choice `at` and starts the thread there.
-    pub fn place_at(&mut self, at: usize) {
-        if let Some(picker) = &mut self.machines.picker {
-            picker.at = at;
-        }
-        self.place_picked();
-    }
-
     pub fn close_picker(&mut self) {
         self.machines.picker = None;
     }
@@ -104,14 +156,17 @@ impl State {
         let Some(project) = self.machines.picker.as_ref().map(|p| p.project.clone()) else {
             return;
         };
-        let n = choices(self, &project).len() as isize;
+        let choices = choices(self, &project);
         if let Some(picker) = &mut self.machines.picker {
-            picker.at = (picker.at as isize + by).rem_euclid(n.max(1)) as usize;
+            let at = choices.iter().position(|p| p == &picker.selected).unwrap_or(0);
+            let next = (at as isize + by).rem_euclid(choices.len() as isize) as usize;
+            picker.selected = choices[next].clone();
         }
     }
 }
 
-fn choice(s: &State, th: &Theme, at: usize, place: &Place, on: bool) -> El {
+fn choice(s: &State, th: &Theme, picker: &Picker, place: &Place) -> El {
+    let on = picker.selected == *place;
     let (key, name, detail, status, offline) = match place {
         Place::Auto => (
             "place-auto".to_owned(),
@@ -135,6 +190,9 @@ fn choice(s: &State, th: &Theme, at: usize, place: &Place, on: bool) -> El {
             let runs = m.and_then(|m| m.machine.load).map_or(0, |l| l.running_runs);
             let detail = match (offline, runs) {
                 (true, _) => th.tr("Offline").to_owned(),
+                (false, _) if !holds(s, &picker.project, machine) => {
+                    localized!(th, "Clones the repo first", "Primero clona el repositorio")
+                }
                 (false, 0) => th.tr("Idle").to_owned(),
                 (false, 1) => th.tr("1 run going").to_owned(),
                 (false, n) => localized!(th, "{n} runs going", "{n} ejecuciones activas"),
@@ -169,7 +227,13 @@ fn choice(s: &State, th: &Theme, at: usize, place: &Place, on: bool) -> El {
     if offline {
         r = r.disabled(true);
     } else {
-        r = r.on_press(move |s: &mut State| s.place_at(at));
+        let selected = place.clone();
+        r = r.on_press(move |s: &mut State| {
+            if let Some(picker) = &mut s.machines.picker {
+                picker.selected = selected.clone();
+                s.place_picked();
+            }
+        });
     }
     r.child(
         el().size(size::MARK, size::MARK)
@@ -222,14 +286,11 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .key("place-choices")
                     .role("radiogroup")
                     .label(th.tr("Machine"))
+                    .max_h(6.0 * (size::ROW_TWO + space::X1))
+                    .scroll(rune::ScrollSpec { stick_bottom: false })
                     .w_full()
                     .gap(space::X1)
-                    .children(
-                        choices
-                            .iter()
-                            .enumerate()
-                            .map(|(i, place)| choice(s, th, i, place, i == picker.at)),
-                    ),
+                    .children(choices.iter().map(|place| choice(s, th, picker, place))),
             )
             .child(
                 parts::sheet_actions(th)

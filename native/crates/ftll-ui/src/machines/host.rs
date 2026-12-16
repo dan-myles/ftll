@@ -1,5 +1,5 @@
 //! Host picker (U6): where a new thread runs, chosen in its composer. Until its first message, a
-//! thread in a project held on several machines shows a picker: "Any machine" (placement's word,
+//! thread that can run on several machines shows a picker: "Any machine" (placement's word,
 //! H7 and H9: the commander picks), the default unless the project pins one, then each machine.
 //! Picking a machine other than the thread's starts the thread there and lets the empty one go. The new one is made first, so a crash in
 //! between leaves an extra empty thread, never none.
@@ -23,7 +23,7 @@ pub struct Moving {
 }
 
 /// The selected thread's project and the machines that could run it, when it can still move:
-/// nothing sent or queued, and more than one machine holds the project.
+/// nothing sent or queued, and more than one machine can run the thread.
 pub fn movable(s: &State) -> Option<(ProjectId, Vec<MachineId>)> {
     fleet(s)?;
     let view = s.thread()?;
@@ -31,7 +31,7 @@ pub fn movable(s: &State) -> Option<(ProjectId, Vec<MachineId>)> {
         return None;
     }
     let project = view.thread.project.clone();
-    let machines = picker::machines(s, &project);
+    let machines = picker::targets(s, &project);
     (machines.len() >= 2).then_some((project, machines))
 }
 
@@ -157,6 +157,8 @@ pub fn menu(s: &State, th: &Theme) -> Option<El> {
             .key("host-menu")
             .role("menu")
             .w(MENU_WIDTH)
+            .max_h(8.0 * size::ROW)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
             .py(space::X1)
             .anchored("host-chip", Side::Top, Align::Start, space::X1)
             .modal(true, |s: &mut State| s.machines.host_menu = false),
@@ -191,6 +193,7 @@ pub fn menu(s: &State, th: &Theme) -> Option<El> {
         let chosen = pin.as_ref() == Some(&machine);
         let offline = is_offline(s, &machine);
         let name = name_of(s, &machine);
+        let cold = !offline && !picker::holds(s, &project, &machine);
         let item = row()
             .key(format!("host-{machine}"))
             .role("menuitemradio")
@@ -217,9 +220,14 @@ pub fn menu(s: &State, th: &Theme) -> Option<El> {
                         icon::small(&icon::SERVER, th.ink3)
                     }),
             )
-            .child(text::line(th, name, text::UI).color(if offline { th.ink3 } else { th.ink }))
+            .child(
+                text::clipped(th, name, text::UI)
+                    .shrink()
+                    .color(if offline { th.ink3 } else { th.ink }),
+            )
             .child(row().grow(1.0))
             .children(chosen.then(|| icon::small(&icon::CHECK, th.ink)))
+            .children(cold.then(|| text::caption(th, localized!(th, "Clones first", "Clona primero"))))
             .children(offline.then(|| text::caption(th, th.tr("Offline"))));
         menu = menu.child(match (chosen, offline) {
             (true, _) => glass::lit(th, item),
