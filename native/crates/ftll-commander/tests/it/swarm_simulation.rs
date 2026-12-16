@@ -587,6 +587,23 @@ fn a_two_repo_batch_keeps_its_targets_through_a_restart_and_review() {
         machines: vec!["sat-1".into()],
     };
     assert!(swarm::launch(world.core(), misplaced, "user", now).is_err());
+    let restrict = |runs_on| named::Command::Configure {
+        captain: "fanout".into(),
+        name: None,
+        settings: Box::default(),
+        runs_on: Some(runs_on),
+    };
+    captain::apply(
+        world.core(),
+        &"restrict".into(),
+        restrict(RunsOn::Machines {
+            machines: vec!["sat-1".into()],
+        }),
+        now,
+    )
+    .unwrap();
+    assert!(swarm::launch(world.core(), launch.clone(), "user", now).is_err());
+    captain::apply(world.core(), &"allow".into(), restrict(RunsOn::Any), now).unwrap();
     swarm::launch(world.core(), launch.clone(), "user", now).unwrap();
     swarm::launch(world.core(), launch, "user", now).unwrap();
     assert!(captain::apply(world.core(), &"busy".into(), config(vec![], 1), now).is_err());

@@ -380,6 +380,7 @@ fn check_launch(core: &Core, launch: &wire::Launch) -> Result<Vec<wire::Planned>
         ));
     }
     let mut attached = Vec::new();
+    let mut runs_on = RunsOn::Any;
     match &launch.owner {
         Owner::Named { captain } => {
             let Some(found) = crate::captain::load(core.conn(), captain).map_err(internal)? else {
@@ -392,6 +393,7 @@ fn check_launch(core: &Core, launch: &wire::Launch) -> Result<Vec<wire::Planned>
                 return Err(bad("the batch owner must match the swarm’s home project"));
             }
             attached = found.repositories;
+            runs_on = found.runs_on;
             if found.archived {
                 return Err(RpcError::new(
                     ErrorCode::Conflict,
@@ -411,6 +413,7 @@ fn check_launch(core: &Core, launch: &wire::Launch) -> Result<Vec<wire::Planned>
             }
         }
     }
+    let allowed = allowed_machines(&launch.placement, runs_on);
     let mut checked = std::collections::HashSet::new();
     for item in &planned {
         if !checked.insert(&item.project) {
@@ -427,11 +430,11 @@ fn check_launch(core: &Core, launch: &wire::Launch) -> Result<Vec<wire::Planned>
                 return Err(bad("an attached repository is unavailable for new threads"));
             }
         }
-        if let Placement::Machines { machines } = &launch.placement {
+        if let Some(machines) = &allowed {
             let held = core.checkouts(&item.project).map_err(internal)?;
             if !held.iter().any(|h| machines.contains(&h.machine)) {
                 return Err(bad(format!(
-                    "no selected machine holds a checkout of {}",
+                    "no machine allowed by both the swarm and the batch holds a checkout of {}",
                     item.project
                 )));
             }
@@ -756,24 +759,27 @@ async fn execute(commander: &Arc<Commander>, job: Job) -> bool {
 
 /// How the swarm a batch belongs to says where its agents run, when it holds them to machines.
 pub(crate) fn held_to(core: &Core, row: &Row) -> crate::Result<Option<Vec<MachineId>>> {
-    let requested = match &row.placement {
-        Placement::Machines { machines } => Some(machines.clone()),
-        Placement::Any => None,
-    };
-    let Some(captain) = captain_of(&row.owner) else {
-        return Ok(requested);
-    };
-    let Some(found) = crate::captain::load(core.conn(), captain)? else {
-        return Ok(requested);
-    };
-    match found.runs_on {
-        RunsOn::Machines { mut machines } => {
-            if let Some(requested) = requested {
-                machines.retain(|machine| requested.contains(machine));
-            }
-            Ok(Some(machines))
+    let runs_on = match captain_of(&row.owner) {
+        None => RunsOn::Any,
+        Some(id) => {
+            let Some(swarm) = crate::captain::load(core.conn(), id)? else {
+                return Ok(Some(Vec::new()));
+            };
+            swarm.runs_on
         }
-        RunsOn::Any => Ok(requested),
+    };
+    Ok(allowed_machines(&row.placement, runs_on))
+}
+
+fn allowed_machines(placement: &Placement, runs_on: RunsOn) -> Option<Vec<MachineId>> {
+    match (placement, runs_on) {
+        (Placement::Any, RunsOn::Any) => None,
+        (Placement::Any, RunsOn::Machines { machines }) => Some(machines),
+        (Placement::Machines { machines }, RunsOn::Any) => Some(machines.clone()),
+        (Placement::Machines { machines: requested }, RunsOn::Machines { mut machines }) => {
+            machines.retain(|machine| requested.contains(machine));
+            Some(machines)
+        }
     }
 }
 

@@ -748,6 +748,12 @@ mod tests {
                 .contains("not a list")
         );
         assert!(from_hook.with_payload("nope").unwrap_err().contains("JSON"));
+        assert!(
+            from_hook
+                .with_payload(r#"{"repos": [{"key":"web","project":"private"}]}"#)
+                .unwrap_err()
+                .contains("cannot select")
+        );
         let too_wide = BatchAction {
             items: vec![ItemSpec {
                 project: None,
