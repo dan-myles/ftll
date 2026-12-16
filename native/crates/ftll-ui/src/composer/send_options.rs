@@ -13,7 +13,7 @@ pub(super) enum After {
 }
 
 impl State {
-    pub(super) fn plain_draft(&self) -> bool {
+    pub(crate) fn plain_draft(&self) -> bool {
         let c = &self.composer;
         c.attachments.is_empty()
             && c.contexts.is_empty()

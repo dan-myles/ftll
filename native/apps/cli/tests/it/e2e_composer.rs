@@ -1457,6 +1457,7 @@ async fn move_a_draft_between_checkouts_and_recall_it_after_sending() {
         {"t":0.7,"type":"move","key":"branch-create","wait_s":60},
         {"t":0.8,"type":"mark","name":"before"},
         {"t":0.9,"key":"branch-create"},
+        {"t":1.0,"key":"branch-confirm","wait_s":60},
         {"t":1.2,"focus_key":"composer-input","wait_s":60},
         {"t":1.3,"type":"type","text":prompt,"every":0.003},
         {"t":1.5,"type":"key","name":"Enter"},

@@ -319,8 +319,11 @@ fn picker_refs() -> Vec<GitRef> {
         remote: remote.then(|| "origin".into()),
         current,
         worktree: worktree.then(|| "/Users/you/.ftll/worktrees/ftll/parity".into()),
-        tracking: None,
-        upstream: None,
+        tracking: (!remote && !current && !worktree).then_some(ftll_protocol::git::Tracking {
+            ahead: if name == "main" { 0 } else { 2 },
+            behind: 0,
+        }),
+        upstream: (!remote && !current && !worktree).then(|| format!("origin/{name}")),
         at: 0,
     };
     vec![
@@ -333,30 +336,36 @@ fn picker_refs() -> Vec<GitRef> {
 }
 
 pub fn branch_picker(s: &mut State) {
-    diff_turn(s);
-    s.git.open = false;
+    diff_uncommitted(s);
     s.git.picker = Some(Picker {
         refs: picker_refs(),
-        cursor: 1,
+        cursor: 0,
         answered: Some(String::new()),
         ..Picker::default()
     });
 }
 
 pub fn branch_failed(s: &mut State) {
-    branch_create(s);
-    s.git.picker.as_mut().unwrap().failed = true;
+    branch_picker(s);
+    let p = s.git.picker.as_mut().unwrap();
+    p.refs.clear();
+    p.failed = true;
 }
 
 pub fn branch_create(s: &mut State) {
-    diff_turn(s);
-    s.git.open = false;
-    s.git.picker = Some(Picker {
-        query: rune::TextEdit::new("fix/outbox-order"),
-        refs: Vec::new(),
-        answered: Some("fix/outbox-order".into()),
-        ..Picker::default()
-    });
+    branch_picker(s);
+    s.begin_branch();
+    let draft = s.git.picker.as_mut().unwrap().draft.as_mut().unwrap();
+    draft.name = rune::TextEdit::new("ftll/shared-anchor");
+    draft.from = Some("main".into());
+}
+
+pub fn branch_conflict(s: &mut State) {
+    branch_picker(s);
+    let p = s.git.picker.as_mut().unwrap();
+    p.blocked = Some("main".into());
+    p.edits.count = 1;
+    p.edits.files = vec![("git/panel.rs".into(), 2, 1)];
 }
 
 /// A new thread with nothing sent yet, its workspace menu open with a previous worktree.
@@ -414,8 +423,7 @@ pub fn workspace_menu(s: &mut State) {
 
 /// Deleting a thread alone in its worktree: the question.
 pub fn worktree_question(s: &mut State) {
-    diff_turn(s);
-    s.git.open = false;
+    diff_uncommitted(s);
     s.git.remove = Some(Remove::Ask {
         thread: THREAD.into(),
         path: "/Users/you/.ftll/worktrees/ftll/outbox-answers".into(),
@@ -424,6 +432,11 @@ pub fn worktree_question(s: &mut State) {
 
 pub fn worktree_dirty(s: &mut State) {
     worktree_question(s);
+    s.git.remove_edits.count = 2;
+    s.git.remove_edits.files = vec![
+        ("git/panel.rs".into(), 2, 1),
+        ("git/panel_tests.rs".into(), 36, 11),
+    ];
     s.git.remove = Some(Remove::Dirty {
         thread: THREAD.into(),
         path: "/Users/you/.ftll/worktrees/ftll/outbox-answers".into(),
