@@ -128,7 +128,12 @@ release. Machines that haven't updated yet must then be updated by hand once
   `updates.window` (`idle`: once no turn runs; `night`: at 3:00, once no turn runs). Only a
   running turn holds an update back; one waiting on an approval doesn't. Auto-update governs only
   when the construct applies; machines always follow the construct they run with.
-- **Apps** keep U6's path: the app takes its bundle from its construct ("Restart to update").
+- **The Mac app** normally takes its bundle from its construct with **Restart to update**.
+  If a newer construct refuses the link because the protocols differ, choose **Update this app**.
+  The app uses the version in the refusal to fetch that exact GitHub release. It verifies the
+  signed checksums, archive and bundled version before replacing the app. If macOS cannot open
+  the new app, FTLL restores the previous bundle. Pairing and role stay in place. If the release
+  is missing or fails verification, the app stays open and you can try again.
 
 ### Assets
 
@@ -136,7 +141,7 @@ These names come from `release.yml` (P1); the updater depends on them:
 
 | Asset | Who takes it |
 | --- | --- |
-| `FTLL-macos-arm64.zip` | a construct or `ftll update` running from FTLL.app |
+| `FTLL-macos-arm64.zip` | a refused Mac app, a construct or `ftll update` running from FTLL.app |
 | `ftll-aarch64-apple-darwin.tar.gz` | a Mac running a bare `ftll` |
 | `ftll-x86_64-unknown-linux-gnu.tar.gz`, `ftll-aarch64-unknown-linux-gnu.tar.gz` | Linux constructs and satellites (paused, see below) |
 | `SHA256SUMS`, `SHA256SUMS.minisig` | every updater, first |

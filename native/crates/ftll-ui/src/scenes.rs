@@ -130,6 +130,13 @@ pub const SCENES: &[Scene] = &[
     ("state-connecting", states::connecting),
     ("state-unavailable", states::unavailable),
     ("state-disconnected", states::disconnected),
+    ("client-upgrade", crate::app_update::scene),
+    ("client-upgrade-installing", crate::app_update::scene_installing),
+    ("client-upgrade-failed", crate::app_update::scene_failed),
+    ("client-upgrade-thread", |s| {
+        crate::connection::scene_client(s);
+        crate::app_update::scene(s);
+    }),
     ("state-disconnected-draft", |s| {
         states::disconnected(s);
         s.composer.set_draft("Add a test for a reconnect.");
