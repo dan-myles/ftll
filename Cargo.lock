@@ -2331,10 +2331,12 @@ name = "ftll-client"
 version = "0.1.1"
 dependencies = [
  "bytes",
+ "cap-std",
  "ftll-keychain",
  "ftll-link",
  "ftll-protocol",
  "jiff",
+ "nix",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",

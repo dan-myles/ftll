@@ -80,6 +80,10 @@ pub trait Device: Send + Sync {
     fn session_file(&self, _request: ftll_protocol::RequestId, _path: PathBuf) -> Result<(), String> {
         Err("This device can't read session files.".into())
     }
+    /// List exports in one directory chosen by the user. Dropping the receiver cancels the read.
+    fn sessions(&self, _folder: PathBuf) -> Result<crate::session_file::Sessions, String> {
+        Err("This device can't list session files.".into())
+    }
     /// Read `path` into the draft's `budget`; the answer arrives as [`DeviceEvent::Read`] with
     /// `request`.
     fn read(&self, request: u64, path: PathBuf, budget: Budget);
@@ -98,6 +102,10 @@ pub trait Device: Send + Sync {
 }
 
 enum Op {
+    Sessions(
+        PathBuf,
+        tokio::sync::oneshot::Sender<Result<crate::session_file::Batch, String>>,
+    ),
     SessionFile(ftll_protocol::RequestId, PathBuf),
     Read(u64, PathBuf, Budget),
     Save(String),
@@ -211,6 +219,10 @@ impl LocalDevice {
                 on_event(DeviceEvent::BundledBuild(crate::app_update::bundled_build()));
                 for op in rx {
                     match op {
+                        Op::Sessions(folder, reply) => {
+                            let result = crate::session_file::list(&folder, || reply.is_closed());
+                            let _ = reply.send(result);
+                        }
                         Op::SessionFile(request, path) => {
                             on_event(DeviceEvent::SessionFile {
                                 request,
@@ -249,6 +261,14 @@ impl LocalDevice {
 }
 
 impl Device for LocalDevice {
+    fn sessions(&self, folder: PathBuf) -> Result<crate::session_file::Sessions, String> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        self.ops
+            .send(Op::Sessions(folder, send))
+            .map_err(|_| "The file reader stopped.".to_owned())?;
+        Ok(receive)
+    }
+
     fn session_file(&self, request: ftll_protocol::RequestId, path: PathBuf) -> Result<(), String> {
         self.ops
             .send(Op::SessionFile(request, path))
