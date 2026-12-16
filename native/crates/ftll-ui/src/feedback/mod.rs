@@ -274,6 +274,29 @@ impl State {
         );
     }
 
+    /// A refresh may replace the issue before a mounted button's click arrives.
+    fn feedback_board(&mut self, project: &ftll_protocol::ProjectId, seq: u64, detail: bool) {
+        let Some(issue) = self.feedback.issue.as_ref() else {
+            return;
+        };
+        if !self.feedback.open
+            || self.feedback.viewing != Some(issue.summary.seq)
+            || !issue
+                .summary
+                .task
+                .as_ref()
+                .is_some_and(|task| task.project == *project && task.seq == seq)
+        {
+            return;
+        }
+        self.close_feedback();
+        self.open_hub(project.clone());
+        self.close_artifacts();
+        self.board_tab(ftll_protocol::hub::board::Tab::Tasks);
+        self.show_board(true);
+        self.board_open(detail.then_some(seq));
+    }
+
     /// Jumps to the thread that filed a report.
     pub fn open_reporting_thread(&mut self, thread: ThreadId) {
         self.close_feedback();

@@ -533,6 +533,56 @@ fn issue_row(s: &State, th: &Theme, issue: &Summary) -> El {
 }
 
 fn list(s: &State, th: &Theme) -> El {
+    if let Some(page) = &s.feedback.page
+        && s.feedback.error.is_none()
+        && page.issues.is_empty()
+        && page.stats.open == 0
+        && page.stats.closed == 0
+        && s.feedback.query == ftll_protocol::feedback::Query::default()
+        && s.feedback.search.text.is_empty()
+    {
+        return col()
+            .key("issues-empty")
+            .w_full()
+            .grow(1.)
+            .center()
+            .gap(16.)
+            .px(20.)
+            .pb(40.)
+            .child(rune::icon(&icon::CHECK, icon::RAIL).color(th.live))
+            .child(
+                text::para(
+                    th,
+                    localized!(th, "No issues reported", "No se han notificado incidencias"),
+                    text::CONTACT,
+                )
+                .color(th.ink),
+            )
+            .child(
+                text::para(
+                    th,
+                    localized!(
+                        th,
+                        "Issues agents find across the fleet will appear here.",
+                        "Aquí verás las incidencias que los agentes detecten en la flota."
+                    ),
+                    BODY,
+                )
+                .max_w(505.)
+                .color(th.ink2),
+            )
+            .child(
+                row().pt(10.).child(
+                    theme::button(
+                        th,
+                        "issues-refresh",
+                        &localized!(th, "Refresh", "Actualizar"),
+                        Tone::Secondary,
+                    )
+                    .on_press(State::read_feedback),
+                ),
+            );
+    }
     let mut out = col()
         .key("issues-list")
         .w_full()
@@ -600,12 +650,11 @@ fn list(s: &State, th: &Theme) -> El {
         );
     }
     if page.issues.is_empty() {
-        let line = if page.stats.open + page.stats.closed == 0 {
-            th.tr("No issues yet. Agents file one when something outside their task gets in the way.")
-        } else {
-            th.tr("No issues match.")
-        };
-        return out.child(text::para(th, line, text::UI).key("issues-empty").color(th.ink3));
+        return out.child(
+            text::para(th, th.tr("No issues match."), text::UI)
+                .key("issues-empty")
+                .color(th.ink3),
+        );
     }
     out.child(
         col()
@@ -843,12 +892,22 @@ fn task_control(th: &Theme, issue: &Issue) -> El {
         None => theme::button(th, "issue-make-task", th.tr("Make a task"), Tone::Primary)
             .on_press(State::make_feedback_task),
         Some(task) => {
+            let project = task.project.clone();
+            let seq = task.seq;
             let mut out = row()
                 .key("issue-task")
+                .flex_wrap()
                 .gap(space::X2)
                 .center_y()
-                .child(text::line(th, th.tr("Board task"), text::UI).color(th.ink3))
-                .child(text::line(th, format!("#{}", task.seq), text::CODE).color(th.ink2));
+                .child(
+                    theme::button(
+                        th,
+                        "issue-open-task",
+                        &localized!(th, "Open task", "Abrir tarea"),
+                        Tone::Secondary,
+                    )
+                    .on_press(move |s: &mut State| s.feedback_board(&project, seq, true)),
+                );
             if task.done {
                 out = out.child(text::line(th, th.tr("done"), text::UI).color(th.ink3));
                 if summary.status.is_open() {
@@ -1129,6 +1188,59 @@ fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
             })
         }));
     page = page
+        .children(summary.task.as_ref().filter(|task| !task.done).map(|task| {
+            let project = task.project.clone();
+            let seq = task.seq;
+            let body = match s.store.shell.projects.iter().find(|p| p.id == project) {
+                Some(p) => localized!(
+                    th,
+                    "Task #{seq} is on the {} swarm board.",
+                    "La tarea #{seq} está en el tablero del enjambre de {}.",
+                    p.name
+                ),
+                None => localized!(
+                    th,
+                    "Task #{seq} is on the swarm board.",
+                    "La tarea #{seq} está en el tablero del enjambre."
+                ),
+            };
+            row()
+                .key("issue-task-created")
+                .w_full()
+                .py(18.)
+                .gap(14.)
+                .center_y()
+                .border_sides([1., 0., 1., 0.], th.line)
+                .child(parts::lamp(th, parts::Lamp::Live, 7.))
+                .child(
+                    col()
+                        .grow(1.)
+                        .min_w(0.)
+                        .gap(3.)
+                        .child(
+                            text::para(
+                                th,
+                                localized!(th, "Task created", "Tarea creada"),
+                                brand::geist(15., 510., 23.),
+                            )
+                            .color(th.ink),
+                        )
+                        .child(
+                            text::para(th, body, brand::geist(14., 400., 21.))
+                                .color(th.ink2)
+                                .wrap_anywhere(),
+                        ),
+                )
+                .child(
+                    theme::button(
+                        th,
+                        "issue-view-board",
+                        &localized!(th, "View board", "Ver tablero"),
+                        Tone::Secondary,
+                    )
+                    .on_press(move |s: &mut State| s.feedback_board(&project, seq, false)),
+                )
+        }))
         .child(triage)
         .child(block(
             th,
