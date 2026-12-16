@@ -2332,6 +2332,22 @@ fn an_answered_act_is_a_beat_and_an_unasked_reply_is_not() {
 }
 
 #[test]
+fn closing_accounts_cancels_the_refresh_and_timestamp_timers() {
+    let mut rt = open(
+        |s| {
+            crate::settings::scenes::account_usage(s);
+            s.sidebar.clock = None;
+            s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+        },
+        false,
+    );
+    rt.frame(0.);
+    assert!(rt.next_wake().is_some());
+    rt.update(|s, _| s.close_settings());
+    check_clock(false, &mut rt);
+}
+
+#[test]
 fn only_the_visible_setup_list_moves_when_its_answer_arrives() {
     let mut s = State::default();
     crate::onboarding::scenes::done_one(&mut s);
