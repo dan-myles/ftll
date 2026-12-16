@@ -717,6 +717,13 @@ scenes! {
     "pixel/brand/mark" => |th, _, _| hug(th, On::Base, parts::brand(th)),
 
     "brand/identity" => |th, _, _| identity(th),
+    "brand/construct" => |th, _, _| hug(th, On::Base, col().items_center().gap(space::X6)
+        .child(row().center_y().gap(space::X6)
+            .children([16., 22., 24., 32., 48., 64.].map(|size| brand::construct(th, size))))
+        .child(row().center_y().gap(space::X6)
+            .child(brand::construct(th, 110.))
+            .child(brand::construct(th, 360.))
+            .child(brand::maya(th, 205.)))),
     "brand/type" => |th, _, _| type_sample(th),
     "brand/wind" => |th, _, _| brand::launch(th, 0.1 / brand::LAUNCH_SECONDS as f32, false),
     "brand/storm" => |th, _, _| brand::launch(th, 0.4 / brand::LAUNCH_SECONDS as f32, false),
