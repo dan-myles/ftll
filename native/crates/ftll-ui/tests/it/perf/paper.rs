@@ -413,7 +413,7 @@ fn construct_conversation_and_inspector_paint_and_rest() {
     for (name, key) in [
         ("commander", "chief-cleanup"),
         ("commander-memory", "chief-add-memory"),
-        ("commander-activity", "chief-activity-query"),
+        ("commander-activity", "chief-event-0"),
         ("commander-pause", "chief-pause-options"),
         ("commander-catch-up", "chief-brief-signature"),
     ] {
