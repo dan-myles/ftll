@@ -736,6 +736,9 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
     Some(
         crate::widgets::above_composer(th, glass::submenu(th, col()).key("picker"))
             .motion(motion::GLIDE)
+            // The bottom edge is anchored. Children remounted after an empty
+            // search still travel from the old layout as the menu grows up.
+            .clip_soft(0.)
             .w(440.)
             .max_h(420.)
             .padding(space::X3)

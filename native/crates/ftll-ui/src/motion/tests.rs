@@ -753,6 +753,37 @@ fn the_beats_spring_without_snapping() {
                 .unwrap();
             assert!(field.frames.len() > 120);
             assert!(field.frames.windows(2).all(|w| w[1].0 == w[0].0 + 1));
+            // An empty search collapses the panel. Clearing it must not
+            // draw the returning provider count over the draft, even when
+            // there is only placeholder text and no ink box for the field.
+            let mut top = vec![None; run.rec.frames];
+            for track in &run.rec.tracks {
+                if track.path.ends_with("/composer") {
+                    for &(frame, sample) in &track.frames {
+                        top[frame] = Some(sample.rect[1]);
+                    }
+                }
+            }
+            let mut seen = false;
+            for track in run
+                .rec
+                .tracks
+                .iter()
+                .filter(|t| t.path.contains("/picker-footer/"))
+            {
+                for &(frame, sample) in &track.frames {
+                    if sample.op > 0.
+                        && let Some(ink) = sample.text_rect
+                    {
+                        seen = true;
+                        assert!(
+                            ink[1] + ink[3] <= top[frame].expect("composer") + 0.5,
+                            "frame {frame}: picker footer {ink:?} crossed the draft"
+                        );
+                    }
+                }
+            }
+            assert!(seen, "missing picker footer");
             for key in ["/model-search-empty", "/effort-high", "/runtime-mode-menu"] {
                 assert!(
                     run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
