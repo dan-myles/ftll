@@ -2017,3 +2017,23 @@ fn each_login_only_shows_its_own_current_usage_and_never_switches_at_a_limit() {
             .any(|e| e.text.as_deref().is_some_and(|t| t.contains("92% used")))
     );
 }
+
+#[test]
+fn subscriptions_filter_the_same_accounts_without_changing_the_active_login() {
+    let (mut rt, sent, _) = runtime_sized(super::scenes::account_usage, (1440., 1100.));
+    assert!(rt.find("account-acc_gateway").is_some());
+    press(&mut rt, "account-subscriptions");
+    assert!(rt.find("subscriptions-list").is_some());
+    assert!(rt.find("account-acc_gateway").is_none() && rt.find("account-acc_work").is_none());
+    assert!(rt.find("account-active-acc_chatgpt").is_some());
+    assert!(rt.find("account-again-acc_pro").is_some());
+    press(&mut rt, "account-manage-acc_chatgpt");
+    assert!(rt.find("account-machines-acc_chatgpt").is_some());
+    press(&mut rt, "account-done");
+    press(&mut rt, "account-subscriptions");
+    assert!(rt.find("account-acc_gateway").is_some());
+    assert_eq!(
+        sent.count_of(|c| matches!(c, Command::Account(credential::Command::Activate { .. }))),
+        0
+    );
+}

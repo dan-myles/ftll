@@ -1,35 +1,12 @@
 //! Setup borrows the account editor and sign-in flow from Settings. Only the
 //! provider list and the summary of the user's choices differ here.
 use super::*;
-use crate::settings::{accounts as acc, providers};
+use crate::settings::{
+    accounts::{self as acc, login_label as label, subscription_name as name},
+    providers,
+};
 use ftll_design::theme::provider;
 use ftll_protocol::credential::{Account, Applied, Kind, Scope, State as Standing};
-
-fn name(id: &str, fallback: String) -> String {
-    match id {
-        "openai" | "codex" => "Codex".into(),
-        "anthropic" => "Claude".into(),
-        "google-antigravity" => "Antigravity".into(),
-        _ => fallback,
-    }
-}
-
-fn label(s: &State, a: &Account) -> String {
-    if let Some(endpoint) = &a.endpoint {
-        return endpoint.name.clone();
-    }
-    let provider = acc::provider_name(s, &a.integration);
-    let title = if a.kind == Kind::Oauth {
-        name(&a.integration, provider.clone())
-    } else {
-        provider.clone()
-    };
-    if a.label.is_empty() || a.label == title || a.label == provider {
-        title
-    } else {
-        format!("{title} · {}", a.label)
-    }
-}
 
 fn line(th: &Theme, id: &str, title: String, detail: El, action: El) -> El {
     row()
