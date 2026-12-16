@@ -102,6 +102,8 @@ struct Request {
     url: String,
     token: Option<String>,
     payload: Option<Value>,
+    rest_method: Option<reqwest::Method>,
+    diff: bool,
 }
 
 impl Request {
@@ -128,6 +130,53 @@ pub(super) struct Graph<'a> {
 }
 
 impl Graph<'_> {
+    fn rest(&self, path: &str) -> Request {
+        Request {
+            url: format!("{}{path}", self.request.url.trim_end_matches("/graphql")),
+            resource: Resource::Core,
+            payload: None,
+            ..self.request.clone()
+        }
+    }
+
+    pub(super) async fn get(&self, path: &str) -> Answer {
+        self.github.read(self.rest(path)).await
+    }
+
+    pub(super) async fn diff(&self, path: &str) -> Result<String, ftll_protocol::RpcError> {
+        let request = Request {
+            diff: true,
+            ..self.rest(path)
+        };
+        let value = self.github.send(&request, None).await.map_err(rpc_error)?;
+        let text = value
+            .as_str()
+            .filter(|s| s.len() <= 8 * 1024 * 1024 && value.to_string().len() <= 15 * 1024 * 1024)
+            .ok_or_else(|| {
+                ftll_protocol::RpcError::new(
+                    ftll_protocol::ErrorCode::Conflict,
+                    "This diff is too large to send.",
+                )
+            })?;
+        Ok(text.to_owned())
+    }
+
+    pub(super) async fn write(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        payload: Value,
+    ) -> Result<(), ftll_protocol::RpcError> {
+        let request = Request {
+            rest_method: Some(method),
+            payload: Some(payload),
+            ..self.rest(path)
+        };
+        let result = self.github.send(&request, None).await;
+        self.github.invalidate(&request).await;
+        result.map(drop).map_err(rpc_error)
+    }
+
     pub(super) async fn ask(&self, query: &str, variables: Value) -> Result<Value, ftll_protocol::RpcError> {
         use ftll_protocol::{ErrorCode, RpcError};
         let mut request = self.request.clone();
@@ -323,10 +372,14 @@ impl GitHub {
         let result = self.send(request, None).await;
         if query.trim_start().starts_with("mutation") {
             // Even a lost response may have changed the repository.
-            self.cache.invalidate(request.scope).await;
-            request.account.revision.fetch_add(1, Ordering::Release);
+            self.invalidate(request).await;
         }
         result
+    }
+
+    async fn invalidate(&self, request: &Request) {
+        self.cache.invalidate(request.scope).await;
+        request.account.revision.fetch_add(1, Ordering::Release);
     }
 
     /// Reading the secret store or gh can block.
@@ -364,6 +417,8 @@ impl GitHub {
             url: format!("{base}{path}"),
             token,
             payload,
+            rest_method: None,
+            diff: false,
         }
     }
 
@@ -404,7 +459,12 @@ impl GitHub {
     ) -> Answer {
         let slot = self.slots.acquire().await.expect("GitHub slots stay open");
         let mut builder = if let Some(payload) = &request.payload {
-            self.http.post(&request.url).json(payload)
+            self.http
+                .request(
+                    request.rest_method.clone().unwrap_or(reqwest::Method::POST),
+                    &request.url,
+                )
+                .json(payload)
         } else {
             let mut get = self.http.get(&request.url);
             if let Some(entry) = cached.as_ref().and_then(|(_, s)| s.entry.as_ref()) {
@@ -417,7 +477,14 @@ impl GitHub {
             get
         };
         builder = builder
-            .header("accept", "application/vnd.github+json")
+            .header(
+                "accept",
+                if request.diff {
+                    "application/vnd.github.diff"
+                } else {
+                    "application/vnd.github+json"
+                },
+            )
             .header("x-github-api-version", "2022-11-28");
         if let Some(token) = &request.token {
             builder = builder.bearer_auth(token);
@@ -450,7 +517,10 @@ impl GitHub {
             status,
             &headers,
             raw,
-            request.payload.as_ref().and(parsed.as_ref().ok()),
+            parsed
+                .as_ref()
+                .ok()
+                .filter(|_| request.resource == Resource::Graphql),
             now,
         )?;
         drop(slot);
@@ -485,6 +555,16 @@ impl GitHub {
                     |s| s.chars().take(4096).collect(),
                 );
             return Err(Error::Http { status, message });
+        }
+        if request.diff {
+            let diff = String::from_utf8(bytes).map_err(|_| Error::Http {
+                status,
+                message: "This diff is not UTF-8.".into(),
+            })?;
+            return Ok(Arc::new(Value::String(diff)));
+        }
+        if status == 204 && request.rest_method.is_some() {
+            return Ok(Arc::new(Value::Null));
         }
         let value = parse(status, parsed)?;
         #[cfg(test)]

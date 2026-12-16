@@ -174,6 +174,22 @@ impl Git {
         self.prs.forge()
     }
 
+    async fn local_forge(&self, dir: &Path) -> Result<Arc<dyn forge::Forge>, RpcError> {
+        let forge = match self.gitlab.for_repo(dir).await {
+            Some(forge) => forge,
+            #[cfg(feature = "test-seams")]
+            None => self.forge(),
+            #[cfg(not(feature = "test-seams"))]
+            None => {
+                return Err(RpcError::new(
+                    ErrorCode::Unsupported,
+                    "Open a project with a GitHub or GitLab origin to see issues and pull requests.",
+                ));
+            }
+        };
+        Ok(forge)
+    }
+
     /// Select per checkout, before asking either CLI about the user's login.
     async fn forge_for(&self, dir: &Path) -> Arc<dyn forge::Forge> {
         self.gitlab.for_repo(dir).await.unwrap_or_else(|| self.forge())

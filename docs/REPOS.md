@@ -160,8 +160,17 @@ passwords. Existing checkouts outside the managed directory keep their own Git a
 
 ### 2.5 One GitHub client, on the construct
 
-The repo picker, GitHub issues, PR creation, managed thread sync and Autopilot share one
-gateway on the Construct. The project review browser still uses the machine's forge CLI.
+The repo picker, GitHub issues, PR reviews and creation, managed thread sync and Autopilot
+share one gateway on the Construct.
+
+- **Reviews.** The project machine asks for the list, page, patch or current head over its
+  own link. The Construct checks that the machine holds a copy and resolves the repository.
+  It reads up to 3,000 files at one head, shows up to 100 checks with the overall result,
+  and loads stack details and the latest 100 line comments. FTLL checks the head after
+  reading the patch and again after writing a guide. The Construct handles client edits
+  under the same per-issue lock and receipts as issue commands. A merge names the reviewed
+  head. Optional branch deletion also names that head, so a later push keeps its branch.
+  Forks, the base branch and the default branch are never deletion targets.
 
 - **Issues.** For both existing GitHub folders and managed copies, the Construct resolves
   the repository from the project. It checks search results against that repository, reads

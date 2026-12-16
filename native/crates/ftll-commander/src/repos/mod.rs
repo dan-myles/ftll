@@ -8,6 +8,7 @@ pub(crate) mod issues;
 pub mod mirror;
 pub mod publish;
 pub mod pulls;
+pub(crate) mod review;
 
 use std::collections::HashMap;
 use std::path::Path;

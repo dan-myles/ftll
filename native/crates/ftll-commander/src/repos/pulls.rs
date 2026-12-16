@@ -89,6 +89,18 @@ pub async fn read(
     let Some(mut pr) = found.cloned() else {
         return Ok(PullRead::Missing);
     };
+    flatten(&mut pr);
+    let view = pr.to_string();
+    if view.len() > 2 * 1024 * 1024 {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "The pull request is too large to sync",
+        ));
+    }
+    Ok(PullRead::Found { login, view })
+}
+
+pub(super) fn flatten(pr: &mut Value) {
     let checks = pr
         .pointer("/commits/nodes/0/commit/statusCheckRollup/contexts/nodes")
         .cloned()
@@ -114,12 +126,4 @@ pub async fn read(
     if let Some(fields) = pr.as_object_mut() {
         fields.retain(|name, _| !name.starts_with("signal"));
     }
-    let view = pr.to_string();
-    if view.len() > 2 * 1024 * 1024 {
-        return Err(RpcError::new(
-            ErrorCode::Conflict,
-            "The pull request is too large to sync",
-        ));
-    }
-    Ok(PullRead::Found { login, view })
 }

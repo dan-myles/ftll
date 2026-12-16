@@ -1,12 +1,6 @@
-//! Reviewing a project's pull requests (`pr.*`): the list, one pull request's page, its diff, and
-//! acting on it, through `gh` in the project's folder.
-//!
-//! Every value that reaches `gh`'s arguments goes as `--flag=value`, so text that starts with a
-//! dash is never read as a flag; [`Act::invalid`] refuses names with commas or control
-//! characters. Acts on one pull request run one at a time on this machine. A merge names the head
-//! the user reviewed (`--match-head-commit`), so GitHub refuses it if the branch moved since, and
-//! the machine's checkout is never touched: a branch deleted after a merge is deleted on the
-//! remote only, through GitHub's API.
+//! The project machine parses the review and generates guides. The Construct
+//! reads GitHub and handles every GitHub edit. GitLab uses the local forge.
+//! The CLI helpers also support stand-ins in the integration tests.
 
 use std::path::{Path, PathBuf};
 
@@ -75,6 +69,8 @@ struct Page {
     #[serde(flatten)]
     item: Item,
     #[serde(default)]
+    check_state: Option<String>,
+    #[serde(default)]
     url: String,
     #[serde(default)]
     body: Option<String>,
@@ -110,7 +106,7 @@ struct FileJson {
 }
 
 fn unreadable(e: serde_json::Error) -> ForgeError {
-    ForgeError::Failed(format!("gh printed something FTLL can't read: {e}"))
+    ForgeError::Failed(format!("FTLL couldn’t read the pull request. {e}"))
 }
 
 fn row_of(item: Item) -> pulls::Row {
@@ -140,7 +136,7 @@ fn row_of(item: Item) -> pulls::Row {
     }
 }
 
-/// What `gh pr list --json LIST_FIELDS` printed.
+/// Decode the list from the forge.
 pub fn rows(json: &str) -> Result<Vec<pulls::Row>, ForgeError> {
     let items: Vec<Item> = serde_json::from_str(json).map_err(unreadable)?;
     Ok(items.into_iter().map(row_of).collect())
@@ -167,7 +163,7 @@ fn change_of(change: &str) -> FileChange {
     }
 }
 
-/// What `gh pr view --json PAGE_FIELDS` printed, and whether its head lives in the same repository.
+/// Decode the review and check whether its head lives in the same repository.
 pub fn page_of(json: &str) -> Result<(pulls::View, bool), ForgeError> {
     let page: Page = serde_json::from_str(json).map_err(unreadable)?;
     let mut item = page.item;
@@ -212,8 +208,13 @@ pub fn page_of(json: &str) -> Result<(pulls::View, bool), ForgeError> {
         remarks.drain(..remarks.len() - MAX_REMARKS);
     }
     let mut row = row_of(item);
-    // The page's own checks decide its summary too, so the two never disagree.
-    row.checks = summary;
+    // When only the first 100 checks fit, GitHub's rollup includes the rest.
+    row.checks = match page.check_state.as_deref() {
+        None => summary,
+        Some("SUCCESS") => ftll_protocol::git::PrChecks::Passing,
+        Some("ERROR" | "FAILURE") => ftll_protocol::git::PrChecks::Failing,
+        Some(_) => ftll_protocol::git::PrChecks::Pending,
+    };
     let open = row.state.is_open();
     let view = pulls::View {
         stack: None,
@@ -314,6 +315,7 @@ pub(super) async fn page(gh: &Gh, dir: &Path, number: u64) -> Result<(pulls::Vie
 
 mod details;
 mod guide;
+mod source;
 
 pub(super) async fn diff(gh: &Gh, dir: &Path, number: u64) -> Result<(String, bool), ForgeError> {
     let number = number.to_string();
@@ -488,7 +490,7 @@ async fn verify_head(
 }
 
 impl<B: Backend> Orchestrator<B> {
-    /// The project's folder, resolved, for `gh` to run in.
+    /// Resolve the project folder before reading its review or writing a guide.
     pub(super) async fn pulls_dir(&self, project: ProjectId) -> Result<PathBuf, RpcError> {
         let found = self
             .read(move |store| store.project(&project))
@@ -503,16 +505,7 @@ impl<B: Backend> Orchestrator<B> {
     /// Runs a `pr.*` command.
     pub(crate) async fn pulls_command(&self, command: Command) -> Result<AnyReply, RpcError> {
         let dir = self.pulls_dir(command.project().clone()).await?;
-        let forge = self.git.forge_for(&dir).await;
-        let me = match forge.status().await {
-            ftll_protocol::git::Forge::Ready { login } => login,
-            other => {
-                let why = other
-                    .why()
-                    .unwrap_or("Pull requests aren't available on this machine yet");
-                return Err(RpcError::new(ErrorCode::Unsupported, why));
-            }
-        };
+        let source = self.review_source(command.project(), &dir).await?;
         let reply = match command {
             Command::List {
                 project: _,
@@ -529,25 +522,19 @@ impl<B: Backend> Orchestrator<B> {
                         "A search is at most {MAX_QUERY} characters on one line"
                     )));
                 }
-                let rows = forge
-                    .list(&dir, filter, &query, limit)
-                    .await
-                    .map_err(forge_error)?;
-                Reply::List { rows, me }
+                source.list(&dir, filter, query, limit).await?
             }
-            Command::View { number, .. } => {
-                let (mut view, _) = forge.page(&dir, number).await.map_err(forge_error)?;
-                view.me = me;
-                Reply::View { view: Box::new(view) }
-            }
+            Command::View { number, .. } => Reply::View {
+                view: Box::new(source.page(&dir, number).await?),
+            },
             Command::Diff {
                 project: _,
                 number,
                 head,
             } => {
-                let (text, cut) = forge.diff(&dir, number).await.map_err(forge_error)?;
+                let (text, cut) = source.diff(&dir, number).await?;
                 if let Some(head) = head {
-                    verify_head(forge.as_ref(), &dir, number, &head).await?;
+                    source.verify(&dir, number, &head).await?;
                 }
                 let (files, cut) = tokio::task::spawn_blocking(move || patches(&text, cut))
                     .await
@@ -559,11 +546,17 @@ impl<B: Backend> Orchestrator<B> {
                 number,
                 thread,
                 head,
-            } => self.review_guide(project, number, thread, head).await?,
+            } => self.review_guide(&source, project, number, thread, head).await?,
             Command::Act { number, act, .. } => {
                 if let Some(why) = act.invalid() {
                     return Err(bad(why));
                 }
+                let source::Source::Local { forge, .. } = source else {
+                    return Err(RpcError::new(
+                        ErrorCode::Forbidden,
+                        "Only the Construct can edit a GitHub pull request.",
+                    ));
+                };
                 // One act at a time on a pull request, from every client.
                 let held = self.git.repo_lock(&dir.join(format!(".ftll-pr-{number}")));
                 let _held = held.lock().await;

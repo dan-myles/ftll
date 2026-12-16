@@ -45,8 +45,19 @@ pub(super) async fn stack(gh: &Gh, dir: &Path, pr: u64) -> Result<Option<pulls::
         return Ok(None);
     };
     let path = format!("repos/{{owner}}/{{repo}}/stacks/{}", first.number);
-    let data: Stack = decode(&gh.run(Some(dir), &["api", &path]).await?)?;
-    if data.number != first.number
+    let raw = gh.run(Some(dir), &["api", &path]).await?;
+    let result = read_stack(&raw, pr)?;
+    if result.as_ref().is_none_or(|stack| stack.number != first.number) {
+        return Err(ForgeError::Failed(
+            "The stack changed. Refresh this pull request.".into(),
+        ));
+    }
+    Ok(result)
+}
+
+pub(super) fn read_stack(raw: &str, pr: u64) -> Result<Option<pulls::Stack>, ForgeError> {
+    let data: Stack = decode(raw)?;
+    if data.number == 0
         || data.pull_requests.len() > 100
         || !data.pull_requests.iter().any(|p| p.number == pr)
     {
@@ -80,6 +91,12 @@ pub(super) async fn stack(gh: &Gh, dir: &Path, pr: u64) -> Result<Option<pulls::
 }
 
 pub(super) async fn comments(gh: &Gh, dir: &Path, pr: u64) -> Result<Vec<pulls::LineComment>, ForgeError> {
+    let path =
+        format!("repos/{{owner}}/{{repo}}/pulls/{pr}/comments?sort=created&direction=desc&per_page=100");
+    read_comments(&gh.run(Some(dir), &["api", &path]).await?)
+}
+
+pub(super) fn read_comments(raw: &str) -> Result<Vec<pulls::LineComment>, ForgeError> {
     #[derive(Deserialize)]
     struct Comment {
         id: u64,
@@ -91,9 +108,7 @@ pub(super) async fn comments(gh: &Gh, dir: &Path, pr: u64) -> Result<Vec<pulls::
         line: Option<u32>,
         body: String,
     }
-    let path =
-        format!("repos/{{owner}}/{{repo}}/pulls/{pr}/comments?sort=created&direction=desc&per_page=100");
-    let comments: Vec<Comment> = decode(&gh.run(Some(dir), &["api", &path]).await?)?;
+    let comments: Vec<Comment> = decode(raw)?;
     Ok(comments
         .into_iter()
         .take(100)
