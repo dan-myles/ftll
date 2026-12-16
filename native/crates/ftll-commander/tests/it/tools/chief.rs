@@ -1154,6 +1154,15 @@ async fn ideas_reach_the_owning_lead_or_ask_once_before_delivery() {
     );
     let mut card = entry.decision_card.clone().unwrap();
     card.check(Some(&entry.title), &entry.options).unwrap();
+    let (refusal, error) = agent(
+        app,
+        commander,
+        &chief,
+        "queue",
+        json!({"action":"answer","entry":entry.key,"answer":{"answer":"text","text":entry.options[1]}}),
+    )
+    .await;
+    assert!(error && refusal.contains("Only a person"), "{refusal}");
     let pick = Command::Queue(queue::Command::Answer {
         entry: entry.key.clone(),
         answer: Answer::Text {
@@ -1185,6 +1194,29 @@ async fn ideas_reach_the_owning_lead_or_ask_once_before_delivery() {
         );
         assert_eq!(updated.today.ideas_today, 2);
     }
+    // One long-running responsibility can span repositories. Its lead,
+    // not the hub of the project that hosts it, gets the handoff.
+    use ftll_protocol::captain::{self, CaptainId, RunsOn};
+    app.command(Command::Captain(captain::Command::Create {
+        captain: CaptainId("localization".into()),
+        name: "Localization".into(),
+        project: website.id.clone(),
+        settings: Default::default(),
+        runs_on: RunsOn::Any,
+    }))
+    .await
+    .unwrap();
+    let cross_project = send(app, other, "Audit localization across all clients").await;
+    assert_eq!(delivery(cross_project), None);
+    assert_eq!(
+        db.query_row(
+            "SELECT captain FROM captain_inbox WHERE origin = ?1",
+            [format!("idea:{cross_project}")],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "localization"
+    );
     let unmatched = send(app, &chief, "Catalog meteorite samples").await;
     app.command(Command::Queue(queue::Command::Answer {
         entry: format!("idea:{unmatched}"),

@@ -259,7 +259,7 @@ pub fn ideas(s: &mut State) {
         ),
         (
             "Plan a new swarm",
-            "Ask Commander to draft a scope. No swarm or repository is created.",
+            "Ask Construct to draft a scope. No swarm or repository is created.",
         ),
         (
             "Leave unassigned",
