@@ -623,15 +623,20 @@ fn the_beats_spring_without_snapping() {
             assert!(run.rt.find("done-account-claude").is_some());
         }
         if name == "motion-local-setup" {
-            for key in ["/reach-This Mac only.knob", "/reach-Other machines.knob"] {
-                let slide = run.rec.tracks.iter().filter(|t| t.path.ends_with(key)).any(|t| {
-                    t.frames
-                        .windows(2)
-                        .filter(|w| (w[1].1.rect[0] - w[0].1.rect[0]).abs() > 0.25)
-                        .count()
-                        > 2
-                });
-                assert!(slide, "{key} should slide on confirmation");
+            let mut knobs = run
+                .rec
+                .tracks
+                .iter()
+                .filter(|t| t.path.ends_with("/setup-reach.knob"));
+            let knob = knobs.next().expect("local network switch");
+            assert!(knobs.next().is_none(), "the switch remounted");
+            for direction in [-1., 1.] {
+                let steps = knob
+                    .frames
+                    .windows(2)
+                    .filter(|w| (w[1].1.rect[0] - w[0].1.rect[0]) * direction > 0.25)
+                    .count();
+                assert!(steps > 2, "the switch should slide both ways on confirmation");
             }
             let qr = run
                 .rec
@@ -784,7 +789,14 @@ fn the_beats_spring_without_snapping() {
                     "done-facts/",
                     "onboarding-foot/",
                 ],
-                "motion-local-setup" => &["step-scroll-", "check-details/", "found-", "onboarding-foot/"],
+                "motion-local-setup" => &[
+                    "step-scroll-",
+                    "check-details/",
+                    "found-",
+                    "onboarding-foot/",
+                    "login-detail-",
+                    "machine-online/",
+                ],
                 "motion-tour" => &["step-scroll-", "tour-", "topology-"],
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
                 "motion-ssh" => &["ssh-step-", "ssh-transfer"],

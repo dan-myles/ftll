@@ -24,14 +24,14 @@ fn network(s: &State, th: &Theme) -> El {
     } else {
         "reach-Other machines"
     };
-    let switch = parts::action_switch(th, key, "setup-reach", outside)
-        .checked(outside)
-        .label(localized!(th, "Local network", "Red local"));
+    let action = el().key(key).label(localized!(th, "Local network", "Red local"));
     let switch = if fixed.is_none() && reach.now().is_some() && reach.setting.is_none() {
-        switch
-            .on_press(move |s: &mut State| s.set_reach(if outside { Reach::ThisMachine } else { Reach::Lan }))
+        let action = action.on_press(move |s: &mut State| {
+            s.set_reach(if outside { Reach::ThisMachine } else { Reach::Lan });
+        });
+        parts::action_switch(th, "setup-reach", outside, action)
     } else {
-        switch.opacity(0.5)
+        parts::action_switch(th, "setup-reach", outside, action).opacity(0.5)
     };
     col()
         .key("machine-reach")
@@ -285,6 +285,7 @@ pub(super) fn page(s: &State, th: &Theme) -> Page {
         };
         body = body.child(
             row()
+                .key("machine-online")
                 .gap(10.)
                 .center_y()
                 .py(12.)
@@ -320,7 +321,7 @@ pub(super) fn foot(s: &State, th: &Theme, label: String) -> El {
     }
     let ready = reach.setting.is_none();
     if reach.outside() {
-        buttons = buttons.child(create(th, ob.running() || !ready, true));
+        buttons = buttons.child(motion::words(th, create(th, ob.running() || !ready, true)));
     } else if reach
         .network
         .as_ref()

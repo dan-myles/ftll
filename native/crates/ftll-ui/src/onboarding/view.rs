@@ -1781,7 +1781,7 @@ fn login_page(s: &State, th: &Theme) -> El {
                             }),
                     ),
             )
-            .child(motion::words(
+            .child(motion::above_controls(
                 th,
                 prose(th, &detail, brand::geist(13., 400., 18.), th.ink2)
                     .wrap()
