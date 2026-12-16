@@ -8,10 +8,16 @@ use super::{Dir, PaneId};
 use crate::app::State;
 use crate::git::Tab;
 
-/// About what the floating panel holds at the scenes' window size.
-const SIZE: Size = Size::new(44, 34);
+/// Room for a full prompt before the first PTY resize.
+const SIZE: Size = Size::new(75, 32);
 
-const PROMPT: &str = "\x1b[1;36mftll\x1b[0m on \x1b[1;35mmain\x1b[0m \x1b[2m2.1s\x1b[0m\r\n\x1b[32m❯\x1b[0m ";
+const PROMPT: &str = "\x1b[32mdan@stapler ~/Developer/ftll ftll/diff-view\x1b[0m\r\n$ ";
+const TESTS: &str = "cargo test -p ftll-ui --test it scroll::\r\n\r\n\
+    \x1b[34m   Compiling ftll-ui v0.1.0\x1b[0m\r\n\
+    \x20   Finished test profile in 2.18s\r\n\
+    \x20    Running tests/it/main.rs\r\n\r\n\
+    running 8 tests\r\n\
+    \x1b[32mtest scroll::resize … ok\r\ntest scroll::anchor … ok\x1b[0m";
 
 fn open(s: &mut State) -> ThreadId {
     crate::scenes::streaming(s);
@@ -28,10 +34,11 @@ fn feed(s: &mut State, pane: PaneId, bytes: &str) {
     pane.session.refresh();
 }
 
-fn prompt_bytes() -> String {
-    format!(
-        "Last login: Wed Dec  9 09:12:44 on ttys004\r\n{PROMPT}cargo test -q -p ftll-protocol\r\n\r\nrunning 30 tests\r\n..............................\r\n\x1b[32mtest result: ok\x1b[0m. 30 passed; 0 failed\r\n\r\n{PROMPT}"
-    )
+/// Keep the second tab attached while the first shows its shell or split.
+fn cargo_tab(s: &mut State, thread: &ThreadId, first: PaneId) {
+    let other = s.terminal.add_offline(thread, SIZE, None);
+    feed(s, other, "\x1b]0;cargo\x07");
+    s.terminal.threads.get_mut(thread).unwrap().active = Some(first);
 }
 
 fn colours_bytes() -> String {
@@ -61,11 +68,25 @@ fn colours_bytes() -> String {
     )
 }
 
-/// A shell after a test run, at its prompt.
+/// A shell waiting for input.
 pub fn prompt(s: &mut State) {
     let thread = open(s);
     let pane = s.terminal.add_offline(&thread, SIZE, None);
-    feed(s, pane, &prompt_bytes());
+    feed(s, pane, PROMPT);
+    cargo_tab(s, &thread, pane);
+}
+
+pub fn tests(s: &mut State) {
+    let thread = open(s);
+    let pane = s.terminal.add_offline(&thread, SIZE, None);
+    feed(
+        s,
+        pane,
+        &format!(
+            "{PROMPT}{TESTS}\r\n\x1b[32mtest scroll::wrap … ok\r\n…\r\n\r\ntest result: ok. 8 passed, 0 failed\x1b[0m\r\n\r\n{PROMPT}"
+        ),
+    );
+    cargo_tab(s, &thread, pane);
 }
 
 /// `ls --color`, a git log graph, the 256-colour cube and truecolor, and every text style.
@@ -75,38 +96,20 @@ pub fn colours(s: &mut State) {
     feed(s, pane, &colours_bytes());
 }
 
-/// Two tabs, the first split beside and below.
+/// Test output above a second shell checking the same branch.
 pub fn split(s: &mut State) {
     let thread = open(s);
-    let first = s.terminal.add_offline(&thread, Size::new(21, 34), None);
-    feed(s, first, &prompt_bytes());
-    let second = s
-        .terminal
-        .add_offline(&thread, Size::new(21, 16), Some(Dir::Across));
+    let first = s.terminal.add_offline(&thread, SIZE, None);
+    feed(s, first, &format!("{PROMPT}{TESTS}\x1b[?25l"));
+    let second = s.terminal.add_offline(&thread, SIZE, Some(Dir::Down));
     feed(
         s,
         second,
         &format!(
-            "{PROMPT}npm run dev\r\n\r\n  \x1b[32mVITE\x1b[0m ready in 412 ms\r\n\r\n  ➜  Local: \x1b[36mhttp://localhost:5173/\x1b[0m\r\n"
+            "{PROMPT}git status\r\n\x1b[34mOn branch ftll/diff-view\x1b[0m\r\nChanges to be committed\r\n\x1b[32m  modified: git/panel.rs\x1b[0m\r\n\r\n{PROMPT}"
         ),
     );
-    let third = s
-        .terminal
-        .add_offline(&thread, Size::new(21, 16), Some(Dir::Down));
-    feed(
-        s,
-        third,
-        &format!(
-            "{PROMPT}git status -sb\r\n## \x1b[32mmain\x1b[0m...\x1b[31morigin/main\x1b[0m\r\n \x1b[31mM\x1b[0m crates/ftll-ui/src/lib.rs\r\n\x1b[31m??\x1b[0m notes.md\r\n{PROMPT}"
-        ),
-    );
-    let other = s.terminal.add_offline(&thread, SIZE, None);
-    feed(s, other, PROMPT);
-    // Back to the split tab, its first pane focused.
-    if let Some(group) = s.terminal.threads.get_mut(&thread) {
-        group.active = Some(first);
-        group.tabs[0].focus = first;
-    }
+    cargo_tab(s, &thread, first);
 }
 
 /// The first terminal closes on the machine while the middle tab has focus.

@@ -493,13 +493,43 @@ fn a_remote_close_keeps_the_selected_terminal_and_its_keyboard_focus() {
 #[test]
 fn the_buttons_open_and_split() {
     let (mut rt, machine) = shown();
+    rt.click("terminal-split-down");
+    until(&mut rt, "a second terminal to open", |_| machine.count() == 2);
+    machine.send(1, TerminalEvent::Attached(machine.info(1)));
+    machine.send(1, TerminalEvent::Reset { preamble: vec![] });
+    machine.send(1, TerminalEvent::Output(b"ready".to_vec()));
+    let pane = panes(&rt)[1];
+    until(&mut rt, "the second prompt", |rt| {
+        screen_text(rt, pane).contains("ready")
+    });
+    frames(&mut rt, 5);
+    let first = rt.presented("terminal-box-1").unwrap().0;
+    let second = rt.presented("terminal-box-2").unwrap().0;
+    assert!(second[1] > first[1] + first[3]);
+    assert!((first[3] - second[3]).abs() <= 1.);
+    rt.click("terminal-maximize-2");
+    until(&mut rt, "the first pane to exit", |rt| {
+        rt.presented("terminal-box-1").is_none()
+    });
+    assert!(rt.presented("terminal-box-2").unwrap().0[3] > second[3]);
+    typed(&mut rt, "x");
+    rt.click("terminal-maximize-2");
+    until(&mut rt, "the restored split", |rt| {
+        rt.presented("terminal-box-1").is_some() && rt.presented_focus_key() == Some("terminal-pane-2")
+    });
+    typed(&mut rt, "y");
+    assert_eq!(machine.written(1), b"xy");
+    assert!(machine.written(0).is_empty());
+    rt.click("terminal-close-2");
+    frames(&mut rt, 2);
+    assert!(machine.ops(1).contains(&TerminalOp::Close));
     rt.click("terminal-split");
     frames(&mut rt, 2);
     assert_eq!(panes(&rt).len(), 2);
     rt.click("terminal-new");
     frames(&mut rt, 2);
     assert_eq!(rt.state.terminal.threads[&thread(&rt)].tabs.len(), 2);
-    assert_eq!(machine.count(), 3);
+    assert_eq!(machine.count(), 4);
 }
 
 #[test]
