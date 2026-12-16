@@ -1,7 +1,7 @@
 //! Save a selected backup in the desktop and restore it on its original Construct.
 #![cfg(unix)]
 
-use ftll_protocol::{Command, Reply, backup as wire};
+use ftll_protocol::{Command, Reply, backup as wire, settings};
 use serde_json::json;
 
 use super::e2e_composer::{run_desktop_at_size, start};
@@ -26,9 +26,22 @@ async fn a_mac_saves_an_older_backup_and_cli_restores_it() {
         panic!("manual copy")
     };
     let first = status.last().unwrap().name.clone();
+    let original_keep = status.keep;
+    // Give the two archives distinct state to check after the Construct starts again.
+    let changed_keep = if original_keep == 14 { 30 } else { 14 };
+    client
+        .command(Command::Settings(settings::Command::Set {
+            key: "backups.keep".into(),
+            level: settings::Level::Global,
+            value: Some(json!(changed_keep)),
+            expect: None,
+        }))
+        .await
+        .unwrap();
     let Reply::Backup(wire::Reply::Status { status }) = client.command(take).await.unwrap() else {
         panic!("second copy")
     };
+    assert_eq!(status.keep, changed_keep);
     assert_ne!(status.last().unwrap().name, first);
     assert!(status.backups.iter().skip(1).any(|backup| backup.name == first));
     let dest = data.path().join("selected.ftll-backup");
@@ -71,5 +84,20 @@ async fn a_mac_saves_an_older_backup_and_cli_restores_it() {
     assert!(
         response.starts_with(&format!("Restored {first}.")) && response.contains("before-restore"),
         "{response}"
+    );
+    let (_restarted, mut client) = start(data.path()).await;
+    let Reply::Backup(wire::Reply::Status { status }) = client
+        .command(Command::Backup(wire::Command::List))
+        .await
+        .unwrap()
+    else {
+        panic!("restored backup list")
+    };
+    assert_eq!(status.keep, original_keep);
+    assert!(
+        status
+            .backups
+            .iter()
+            .any(|b| b.reason == wire::Reason::BeforeRestore)
     );
 }
