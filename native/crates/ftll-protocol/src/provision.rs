@@ -14,6 +14,17 @@ pub const MAX_LISTED: usize = 200;
 /// The longest name a person may give a rented machine, in bytes.
 pub const MAX_NAME: usize = 40;
 
+/// Names shown in the fleet and sent to Boat. The satellite joins with a separate, generated id.
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 /// The person's limits for one provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Guard {
@@ -66,7 +77,7 @@ pub struct Rented {
     pub provider_status: String,
     /// pending, pairing, registered, healthy, degraded, offline.
     pub health: String,
-    /// What FTLL is doing to it: create, bootstrap, stop, resume, drain, delete.
+    /// What FTLL is doing to it: create, bootstrap, cancel, stop, resume, drain, delete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub op: Option<String>,
     /// Its satellite, once it registered.
@@ -121,6 +132,8 @@ pub enum Command {
     #[serde(rename = "provision.add")]
     Add {
         provider: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
         size: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ttl_secs: Option<u64>,
@@ -128,6 +141,9 @@ pub enum Command {
         #[serde(default)]
         duties: Vec<String>,
     },
+    /// Cancel an unfinished rental and remove its VM and disk. Refused once setup finishes.
+    #[serde(rename = "provision.cancel")]
+    Cancel { id: String },
     /// Stop a machine, keeping its disk. Work running on it ends. Replies [`Reply::Machine`].
     #[serde(rename = "provision.stop")]
     Stop { id: String },

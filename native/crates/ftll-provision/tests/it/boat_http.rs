@@ -156,6 +156,7 @@ async fn speaks_boats_api() {
     labels.insert(OWNER_LABEL.to_owned(), COMMANDER.to_owned());
     labels.insert(INTENT_LABEL.to_owned(), "i1".to_owned());
     let spec = Spec {
+        satellite: None,
         size: Size::Default,
         ttl_secs: 3600,
         name: "boat-test".into(),

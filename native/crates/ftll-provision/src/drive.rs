@@ -106,6 +106,8 @@ pub struct Driver {
     pub layout: Mutex<Layout>,
     pub patience: Patience,
     pub clock: Clock,
+    /// Wakes setup waits. The ledger decides which rental was cancelled, including after restart.
+    cancelled: tokio::sync::watch::Sender<()>,
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
@@ -134,6 +136,7 @@ impl Driver {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_millis() as i64)
             }),
+            cancelled: tokio::sync::watch::Sender::new(()),
             locks: Mutex::new(HashMap::new()),
         }
     }
@@ -192,34 +195,98 @@ impl Driver {
         Ok(self.ledger().begin_create(request, &self.commander, now)?)
     }
 
+    /// A client resend names the original rental even across a restart.
+    pub fn record_once(&self, request: &Request, key: &str) -> Result<(Intent, bool)> {
+        Ok(self
+            .ledger()
+            .record(request, &self.commander, self.now(), Some(key))?)
+    }
+
+    /// Claim cancellation under the same ledger lock as the transition to ready. The setup
+    /// task holds the per-machine lock through provider calls, so wake it without waiting on it.
+    pub fn request_cancel(&self, id: &str) -> Result<()> {
+        let mut ledger = self.ledger();
+        let intent = ledger.get(id)?.ok_or(LedgerError::NotFound)?;
+        match intent.op {
+            Some(Op::Cancel) => return Ok(()),
+            Some(Op::Create | Op::Bootstrap) if !intent.is_ready() => {}
+            _ => {
+                return Err(DriveError::Failed(
+                    "Setup has ended. Check the machine before deleting it.".into(),
+                ));
+            }
+        }
+        ledger.set_op(id, Some(Op::Cancel), self.now())?;
+        self.cancelled.send_replace(());
+        Ok(())
+    }
+
+    /// Finish a cancellation even if setup never started or the Construct restarted.
+    pub async fn finish_cancel(&self, id: &str) -> Result<Intent> {
+        let lock = self.lock_for(id);
+        let _held = lock.lock().await;
+        let intent = self.current(id)?;
+        if intent.op != Some(Op::Cancel) {
+            return Ok(intent);
+        }
+        self.delete_locked(id).await
+    }
+
     /// Carries an intent to ready from wherever it stands. Safe to call again after a crash.
     pub async fn run(&self, id: &str) -> Result<Intent> {
         let lock = self.lock_for(id);
         let _held = lock.lock().await;
         let outcome = self.run_locked(id).await;
-        if let Err(error) = &outcome {
-            let now = self.now();
-            tracing::warn!(intent = id, "rented machine setup failed: {error}");
-            self.ledger().fail(id, &error.to_string(), now)?;
+        {
+            let mut ledger = self.ledger();
+            let latest = ledger.get(id)?.ok_or(LedgerError::NotFound)?;
+            if latest.op != Some(Op::Cancel) {
+                if let Err(error) = &outcome {
+                    tracing::warn!(intent = id, "rented machine setup failed: {error}");
+                    ledger.fail(id, &error.to_string(), self.now())?;
+                }
+                return outcome;
+            }
         }
-        outcome
+        self.delete_locked(id).await
     }
 
     async fn run_locked(&self, id: &str) -> Result<Intent> {
         let mut intent = self.current(id)?;
+        if intent.op == Some(Op::Cancel) {
+            return Ok(intent);
+        }
         match intent.provider_state {
-            ProviderState::Deleted => return Err(DriveError::Failed("This machine was deleted.".into())),
+            ProviderState::Deleted => return Ok(intent),
             ProviderState::Stopped | ProviderState::Stopping => return Ok(intent),
             _ => {}
         }
         if intent.provider_id.is_none() {
             intent = self.create(intent).await?;
         }
-        intent = self.wait_running(&intent).await?;
-        if intent.health == Health::Pending {
-            intent = self.setup(intent).await?;
+        // A create must settle before deletion looks for its VM. The remaining waits can
+        // end immediately, including the long wait for a detached setup script.
+        let mut changed = self.cancelled.subscribe();
+        let cancelled = async {
+            loop {
+                let latest = self.current(id)?;
+                if latest.op == Some(Op::Cancel) {
+                    return Ok(latest);
+                }
+                changed.changed().await.expect("driver owns the sender");
+            }
+        };
+        tokio::select! {
+            biased;
+            result = cancelled => result,
+            result = async {
+                let mut running = self.wait_running(&intent).await?;
+                if running.health == Health::Pending {
+                    running = self.setup(running).await?;
+                }
+                self.wait_healthy(running).await
+            } => result,
         }
-        self.wait_healthy(intent).await
     }
 
     async fn create(&self, intent: Intent) -> Result<Intent> {
@@ -229,17 +296,22 @@ impl Driver {
         if let Some(vm) = self.find_by_intent(&intent.id).await? {
             return self.adopt(&intent.id, &vm);
         }
-        let provider = self.provider.clone();
-        let spec = intent.spec.clone();
-        let key = intent.idempotency_key.clone();
-        let vm = self
-            .retrying(move || {
-                let provider = provider.clone();
-                let spec = spec.clone();
-                let key = key.clone();
-                Box::pin(async move { provider.create(&spec, &key).await })
-            })
-            .await?;
+        // A cancelled request may have reached Boat. Let the in-flight call finish, but
+        // don't send another create while cancellation is waiting for the machine lock.
+        let mut attempt = 0;
+        let vm = loop {
+            let latest = self.current(&intent.id)?;
+            if latest.op == Some(Op::Cancel) {
+                return Ok(latest);
+            }
+            match self.provider.create(&intent.spec, &intent.idempotency_key).await {
+                Err(error) if error.retryable() && attempt + 1 < self.patience.attempts => {
+                    tokio::time::sleep(error.retry_after().unwrap_or_else(|| backoff(attempt))).await;
+                    attempt += 1;
+                }
+                outcome => break outcome?,
+            }
+        };
         self.adopt(&intent.id, &vm)
     }
 
@@ -335,11 +407,19 @@ impl Driver {
 
     async fn setup(&self, intent: Intent) -> Result<Intent> {
         let now = self.now();
-        self.ledger().set_op(&intent.id, Some(Op::Bootstrap), now)?;
+        // A resume keeps its disk. Only the initial rental can be cancelled and discarded.
+        if intent.op != Some(Op::Resume) {
+            let mut ledger = self.ledger();
+            let latest = ledger.get(&intent.id)?.ok_or(LedgerError::NotFound)?;
+            if latest.op == Some(Op::Cancel) {
+                return Ok(latest);
+            }
+            ledger.set_op(&intent.id, Some(Op::Bootstrap), now)?;
+        }
         let pins = self.pinner.pins().await.map_err(DriveError::Failed)?;
         let link = self.fleet.pair(&intent).await.map_err(DriveError::Failed)?;
         let layout = self.layout.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let script = bootstrap::script(&pins, &link, &intent.spec.name, &layout)
+        let script = bootstrap::script(&pins, &link, intent.satellite(), &layout)
             .map_err(|e| DriveError::Failed(e.to_string()))?;
         drop(link);
         let provider_id = intent.provider_id.clone().unwrap_or_default();
@@ -385,6 +465,10 @@ impl Driver {
             let now = self.now();
             {
                 let mut ledger = self.ledger();
+                let latest = ledger.get(&intent.id)?.ok_or(LedgerError::NotFound)?;
+                if latest.op == Some(Op::Cancel) {
+                    return Ok(latest);
+                }
                 if let Some(machine) = &view.machine {
                     ledger.set_machine(&intent.id, machine, now)?;
                 }
@@ -543,11 +627,19 @@ impl Driver {
             return Ok(intent);
         }
         let now = self.now();
-        self.ledger().set_op(id, Some(Op::Delete), now)?;
+        if intent.op != Some(Op::Cancel) {
+            self.ledger().set_op(id, Some(Op::Delete), now)?;
+        }
         // An unconfirmed create may still have made a VM: find it by its label first.
         let provider_id = match intent.provider_id.clone() {
             Some(provider_id) => Some(provider_id),
-            None => self.find_by_intent(id).await?.map(|vm| vm.id),
+            None => match self.find_by_intent(id).await {
+                Ok(found) => found.map(|vm| vm.id),
+                Err(error) => {
+                    self.ledger().fail(id, &error.to_string(), self.now())?;
+                    return Err(error);
+                }
+            },
         };
         if let Some(provider_id) = provider_id {
             let provider = self.provider.clone();
@@ -567,16 +659,15 @@ impl Driver {
                 }
             }
         }
-        let now = self.now();
-        self.ledger().mark_deleted(id, now)?;
-        if let Some(machine) = &intent.machine
-            && let Err(error) = self.fleet.forget(machine).await
-        {
+        // Setup may have spent the pairing before the first health check recorded its id.
+        let machine = intent.machine.as_deref().unwrap_or_else(|| intent.satellite());
+        if let Err(error) = self.fleet.forget(machine).await {
             tracing::warn!(
                 intent = id,
                 "couldn't forget the deleted machine's satellite: {error}"
             );
         }
+        self.ledger().mark_deleted(id, self.now())?;
         self.current(id)
     }
 

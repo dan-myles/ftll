@@ -6,8 +6,9 @@
 //! ftll providers boat disconnect                     remove the key; machines stay at Boat
 //! ftll providers boat guard [--sizes small,default] [--ttl 1h] [--ttl-max 8h] [--running N] [--cap 20] [--keep-alive on|off]
 //! ftll machines boat [list]
-//! ftll machines boat add [--size default] [--ttl 1h] [--roles builds,threads,devices]
+//! ftll machines boat add [--name NAME] [--size default] [--ttl 1h] [--roles builds,threads,devices]
 //! ftll machines boat stop|resume|delete|retry ID
+//! ftll machines boat cancel ID [--yes]
 //! ftll machines boat drain ID [--then stop|delete]
 //! ```
 //!
@@ -30,8 +31,9 @@ ftll providers boat guard [--sizes small,default] [--ttl 1h] [--ttl-max 8h] [--r
 
 pub const MACHINES_USAGE: &str = "\
 ftll machines boat [list]
-ftll machines boat add [--size small|default|large|xlarge] [--ttl 1h] [--roles threads,builds,devices]
+ftll machines boat add [--name NAME] [--size small|default|large|xlarge] [--ttl 1h] [--roles threads,builds,devices]
 ftll machines boat stop|resume|delete|retry ID
+ftll machines boat cancel ID [--yes]   (delete an unfinished VM and its disk)
 ftll machines boat drain ID [--then stop|delete]
 (each takes --port N, --data-dir D and --json)";
 
@@ -253,7 +255,7 @@ fn run_machines(args: Vec<String>) -> Result<(), Failure> {
             ask(&args, Command::Status)?
         }
         ["boat", "add"] => {
-            args.only(&["--size", "--ttl", "--roles"])?;
+            args.only(&["--name", "--size", "--ttl", "--roles"])?;
             let ttl_secs = args.flag("--ttl").map(duration).transpose()?;
             let duties = args
                 .flag("--roles")
@@ -268,12 +270,25 @@ fn run_machines(args: Vec<String>) -> Result<(), Failure> {
             ask(
                 &args,
                 Command::Add {
+                    name: args.flag("--name").map(str::to_owned),
                     provider: "boat".into(),
                     size: args.flag("--size").unwrap_or("default").to_owned(),
                     ttl_secs,
                     duties,
                 },
             )?
+        }
+        ["boat", "cancel", machine] => {
+            args.only(&["--yes"])?;
+            if !args.has("--yes")
+                && !crate::loadout::confirm(
+                    &format!("Cancel setup for {machine} and delete its VM and disk?"),
+                    false,
+                )?
+            {
+                return Ok(());
+            }
+            ask(&args, Command::Cancel { id: id(machine) })?
         }
         ["boat", "stop", machine] => ask(&args, Command::Stop { id: id(machine) })?,
         ["boat", "resume", machine] => ask(&args, Command::Resume { id: id(machine) })?,

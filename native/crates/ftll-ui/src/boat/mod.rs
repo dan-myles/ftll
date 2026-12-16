@@ -224,6 +224,7 @@ impl State {
         self.boat.error = None;
         self.ask_boat(
             Command::Add {
+                name: None,
                 provider: "boat".into(),
                 size: form.size,
                 ttl_secs: Some(form.ttl_hours * 3600),

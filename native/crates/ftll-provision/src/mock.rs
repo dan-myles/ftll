@@ -127,6 +127,7 @@ impl MockProvider {
             reason: None,
         };
         let spec = Spec {
+            satellite: None,
             size: crate::provider::Size::Small,
             ttl_secs: 3600,
             name: "foreign".into(),

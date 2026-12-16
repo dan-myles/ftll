@@ -39,6 +39,12 @@ impl Driver {
         let intents = self.ledger.lock().unwrap_or_else(|e| e.into_inner()).live()?;
 
         for intent in &intents {
+            if intent.op == Some(Op::Cancel) {
+                if self.idle(&intent.id) {
+                    report.resume.push(intent.id.clone());
+                }
+                continue;
+            }
             match &intent.provider_id {
                 None => {
                     if let Some(vm) = owned.iter().find(|vm| vm.intent() == Some(intent.id.as_str())) {
@@ -69,7 +75,7 @@ impl Driver {
                         Some(vm) => {
                             let seen = ledger.observe(&intent.id, &vm, now)?;
                             match seen.op {
-                                Some(Op::Create | Op::Bootstrap)
+                                Some(Op::Create | Op::Bootstrap | Op::Cancel)
                                     if seen.provider_state != ProviderState::Deleted
                                         && self.idle(&intent.id) =>
                                 {
