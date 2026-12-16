@@ -235,9 +235,20 @@ fn the_map_opens_on_the_fleet_follows_its_traffic_and_opens_what_is_pressed() {
 
 #[test]
 fn under_reduce_motion_nothing_travels_and_rates_stay_as_figures() {
-    let (mut rt, _) = runtime(scenes::map, true);
+    let (mut rt, _) = runtime_at(scenes::node, true, (1180., 760.));
     assert!(rt.find("map-traffic").is_none(), "no dots");
+    let studio = super::link_of(rt.state.store.flows.as_ref(), &Node::Machine("studio".into())).unwrap();
+    assert_eq!(super::view::stroke_of(studio.route), super::view::Stroke::Dashed);
     assert_eq!(text(&rt, "map-link-m-studio").as_deref(), Some("4.2 MB/s"));
+    // With the inspector open, only the dots fit. Each has a name on hover.
+    for kind in FlowKind::ALL {
+        let (x, y) = rt.find(&format!("map-filter-{kind:?}")).unwrap();
+        rt.pointer_move(x, y);
+        for _ in 0..75 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rt.help_tooltip().expect("named traffic filter").0, kind.label());
+    }
     press(&mut rt, "map-filter-Devices");
     assert_eq!(text(&rt, "map-link-m-studio").as_deref(), Some("2.6 MB/s"));
 }

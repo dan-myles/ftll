@@ -192,7 +192,7 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
     );
     assert_eq!(
         text(&rt, "machine-config-studio").as_deref(),
-        Some("Loadout revision 7 pending")
+        Some("Waiting for studio to confirm loadout revision 7.")
     );
     assert_eq!(
         text(&rt, "machine-config-this-mac").as_deref(),

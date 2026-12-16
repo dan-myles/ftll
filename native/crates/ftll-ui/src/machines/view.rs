@@ -791,8 +791,9 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
                 None,
                 localized!(
                     th,
-                    "Loadout revision {} pending",
-                    "Revisión {} del perfil pendiente",
+                    "Waiting for {} to confirm loadout revision {}.",
+                    "Esperando que {} confirme la revisión {} del perfil.",
+                    machine.display_name(),
                     config.wanted.0
                 ),
                 th.ink,
@@ -808,7 +809,16 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
                 th.ink3,
             ),
         };
-        let line = fact(th, format!("machine-config-{id}"), status, words, ink);
+        let key = format!("machine-config-{id}");
+        let line = if online && !config.in_sync && config.error.is_none() {
+            text::para(th, words, text::CAPTION)
+                .trace_name(text::CAPTION_TRACE)
+                .key(key)
+                .w_full()
+                .color(ink)
+        } else {
+            fact(th, key, status, words, ink)
+        };
         // In sync, it waits in Details; pending or failed, it shows.
         if config.error.is_none() && config.in_sync {
             details.push(line);
