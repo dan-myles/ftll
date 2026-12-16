@@ -287,6 +287,7 @@ fn the_create_sheet_makes_a_named_swarm_and_its_page_opens_once_the_stream_has_i
 #[test]
 fn the_directory_selects_repositories_before_creating_a_named_swarm() {
     let (mut rt, recorder) = runtime(scenes::directory);
+    assert!(rt.find("directory-named-release").is_some());
     press(&mut rt, "directory-back");
     press(&mut rt, "swarms-by-type");
     press(&mut rt, "directory-new");

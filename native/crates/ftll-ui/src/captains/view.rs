@@ -45,7 +45,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
     let owner = ftll_protocol::swarm::Owner::Named {
         captain: captain.id.clone(),
     };
-    let target = (captain.project.clone(), owner.clone());
+    let target = (captain.project.clone(), owner);
     row()
         .key("hub-title")
         .h_full()
@@ -65,12 +65,12 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
                 .child(parts::mark(th, status))
                 .child(text::line(th, word, text::UI).color(th.ink2)),
         )
-        .children(s.batch_shown(&captain.project, &owner).map(|_| {
+        .child(
             row().grow(1.).justify_end().child(
                 theme::button(th, "swarm-batch-start", th.tr("Start a batch"), Tone::Primary)
                     .on_press(move |s: &mut State| s.start_batch(Some(target.clone()))),
-            )
-        }))
+            ),
+        )
 }
 
 pub(crate) fn beside(s: &State, captain: &Captain, window: f32) -> f32 {
@@ -247,7 +247,10 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
             captain.is_captain(thread) || captain.crew.iter().any(|w| &w.thread == thread)
         })
     });
-    for entry in waiting.take(LISTED) {
+    for (index, entry) in waiting.take(LISTED).enumerate() {
+        if index == 0 {
+            sections.push(text::line(th, th.tr("Outbox"), brand::SECTION).color(colors.foreground));
+        }
         let key = entry.key.clone();
         sections.push(
             row()
@@ -329,15 +332,6 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
         );
     }
     sections.push(super::repositories::view(s, th, captain));
-    // Batches (H10): its batches as cards, and the way to start one.
-    sections.extend(crate::captains::swarm::section(
-        s,
-        th,
-        &captain.project,
-        &ftll_protocol::swarm::Owner::Named {
-            captain: captain.id.clone(),
-        },
-    ));
     sections.push(summary);
     sections.push(
         text::line(th, th.tr("Agents"), brand::SECTION)
@@ -417,6 +411,15 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
             th.tr("Nothing yet. An agent finishing or asking wakes it."),
         ));
     }
+    // The title bar starts a new batch. Existing batches open from their cards.
+    sections.extend(crate::captains::swarm::section(
+        s,
+        th,
+        &captain.project,
+        &ftll_protocol::swarm::Owner::Named {
+            captain: captain.id.clone(),
+        },
+    ));
     // Where it runs.
     sections.push(parts::pane_heading(
         th,

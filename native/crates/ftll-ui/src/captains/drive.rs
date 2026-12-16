@@ -525,7 +525,10 @@ fn history(s: &State, th: &Theme) -> El {
                 (theme::key(th), &d.captain, &d.path, rev, src).hash(&mut hash);
                 let (theme, src) = (*th, src.clone());
                 rune::memo("drive-preview", hash.finish(), move || {
-                    crate::thread::markdown::view(&theme, &src, false, None)
+                    col()
+                        .key("drive-revision-text")
+                        .w_full()
+                        .child(crate::thread::markdown::view(&theme, &src, false, None))
                 })
             }
             None => text::line(th, th.tr("Reading…"), brand::BODY).color(p.muted_foreground),

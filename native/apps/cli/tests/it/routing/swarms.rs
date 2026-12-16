@@ -213,6 +213,7 @@ async fn desktop_creates_a_named_swarm_and_reads_the_rules_it_saved() {
         {"t":3.7,"key":"drive-save","wait_s":60},
         {"t":4.0,"key":"drive-history-open","wait_s":60},
         {"t":4.3,"key":"drive-revision-1","wait_s":60},
+        {"t":4.5,"type":"move","key":"drive-revision-text","wait_s":60},
         {"t":4.6,"key":"drive-tab-rules","wait_s":60},
         {"t":5.0,"type":"move","key":"drive-text","wait_s":60},
         {"t":5.4,"type":"mark","name":"after"}
