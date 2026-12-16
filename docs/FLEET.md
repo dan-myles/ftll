@@ -105,6 +105,7 @@ machine's roles and labels together as `FleetMachine::host` (protocol 92):
 | `os=macos` / `linux` / `windows`, `arch=arm64` / `x86_64` | the satellite's own build |
 | `xcode=16.4` | `xcodebuild -version` (only when `xcode-select -p` is a full Xcode) |
 | `android-sdk=35`, `android-emulator` | `$ANDROID_HOME` or `~/Library/Android/sdk`, newest `platforms/android-*`, `emulator/emulator` present |
+| `hardware=Mac-Studio` | On macOS, only the model family from `system_profiler`. Spaces become hyphens. |
 | `java=21` | `java -version` |
 | `msvc=17` | `vswhere -latest -property catalog_productLineVersion` |
 | `node=22`, `rust=1.92`, `swift=6.1` | `node -v`, `rustc -V`, `swift --version` |

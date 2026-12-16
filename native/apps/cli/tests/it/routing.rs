@@ -487,6 +487,7 @@ fn the_app_pairs_a_third_satellite_and_runs_a_thread_on_it() {
         {"t": 1.5, "type": "move", "key": "pairing-link", "wait_s": 15},
         {"t": 1.6, "type": "mark", "name": "link"},
         {"t": 2.5, "key": "pair-done"},
+        {"t": 2.8, "key": "fleet-tabs-Machines", "wait_s": 60},
         {"t": 3.0, "type": "move", "key": "machine-sat-3", "wait_s": 60},
         {"t": 3.1, "type": "mark", "name": "paired"},
         {"t": 10.0, "key": format!("new-thread-{}", project.id)},
