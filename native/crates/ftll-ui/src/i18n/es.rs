@@ -2,6 +2,8 @@
 
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
+        "Thinking" => "Pensando",
+        "Calling a tool" => "Usando una herramienta",
         // Construct (C1)
         "Clear" => "Borrar",
         "Read full brief" => "Leer el resumen completo",

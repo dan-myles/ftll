@@ -322,6 +322,8 @@ Show the first five requests in Inbox order with a Review button for each. Until
 queue arrives, link directly to waiting threads and swarms. Home, the dock and Inbox
 share the waiting count. Keep failures apart from decisions. Show at most five threads
 per group, with 66 pt for updates and 49 pt for recent threads in an 836 pt column.
+Under each running title, show the activity from the thread list or the project name
+until it arrives. Align the machine and elapsed time at the right.
 
 New thread centers the composer in a 770 pt column. Name the project and branch above it.
 Below it, list the last three visible threads in that project. Hide the list once a draft starts.

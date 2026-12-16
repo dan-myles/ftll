@@ -59,6 +59,43 @@ async fn start_a_thread_and_return_to_recent_work() {
     let id = thread.id;
     let row = format!("home-recent-thread-{id}");
     capture(&mut desktop, &row, "home").await;
+    let Reply::MessageSent { run, .. } = app
+        .command(Command::MessageSend {
+            thread: id.clone(),
+            text: "hang".into(),
+            attachments: vec![],
+            delivery: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("expected a running thread")
+    };
+    let running = format!("home-running-thread-{id}");
+    tokio::time::timeout(super::WAIT, async {
+        loop {
+            desktop.wait("main", &running).await;
+            let tree = desktop.call("tree", serde_json::json!({"window":"main"})).await;
+            if tree["tree"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|el| el["text"] == "Writing" && el["exiting"] != true)
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("Home showed the current activity");
+    capture(&mut desktop, &running, "home-running").await;
+    app.command(Command::RunInterrupt {
+        thread: id.clone(),
+        run,
+    })
+    .await
+    .unwrap();
+    desktop.wait("main", &row).await;
     desktop.click("main", "home-new-thread").await;
     desktop.wait("main", "composer-input").await;
     let recent = format!("recent-thread-{id}");

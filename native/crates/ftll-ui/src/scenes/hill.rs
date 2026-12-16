@@ -703,14 +703,13 @@ pub fn home_review(s: &mut State) {
     home(s);
     for t in &mut s.store.shell.threads {
         if t.status == ThreadStatus::Running {
-            t.machine = Some(
-                if t.id.as_str() == SELECTED {
-                    "studio"
-                } else {
-                    "forge"
-                }
-                .into(),
-            );
+            let (machine, line) = if t.id.as_str() == SELECTED {
+                ("studio", "Reading panel.rs")
+            } else {
+                ("forge", "Running cargo test")
+            };
+            t.machine = Some(machine.into());
+            t.activity = Some(line.into());
         }
     }
     crate::queue::scenes::swarm_ask(s);

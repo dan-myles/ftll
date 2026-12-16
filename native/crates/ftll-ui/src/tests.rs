@@ -446,6 +446,33 @@ fn home_lists_what_waits_and_runs_and_opens_a_thread() {
 }
 
 #[test]
+fn home_shows_activity_from_the_shell_without_opening_transcripts() {
+    let (mut rt, recorder) = runtime(scenes::hill::home_review);
+    let visible =
+        |rt: &Runtime<State>, text: &str| rt.elements().iter().any(|el| el.text.as_deref() == Some(text));
+    assert!(visible(&rt, "Reading panel.rs"));
+    rt.update(|s, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(42),
+                at: 0,
+                event: ftll_protocol::Event::ThreadStatusChanged {
+                    thread: "t-hill".into(),
+                    status: ftll_protocol::ThreadStatus::Running,
+                    activity: Some("Writing layout.rs".into()),
+                },
+            }),
+        });
+    });
+    rt.frame(1. / 60.);
+    rt.settle_all();
+    assert!(visible(&rt, "Writing layout.rs"));
+    assert!(!visible(&rt, "Reading panel.rs"));
+    assert!(recorder.watched.lock().unwrap().is_empty());
+}
+
+#[test]
 fn new_thread_opens_a_recent_thread_from_its_own_project() {
     let (mut rt, _) = runtime(scenes::hill::new_thread);
     let recent: Vec<_> = rt

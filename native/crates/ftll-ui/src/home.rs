@@ -808,7 +808,11 @@ fn channel(th: &Theme, key: String, title: &str, status: Option<Status>, meta: S
                         .color(th.ink)
                         .help(title.to_owned()),
                 )
-                .children(detail.then(|| text::clipped(th, &meta, text::NEW_THREAD_META).color(th.ink3))),
+                .children(detail.then(|| {
+                    text::clipped(th, &meta, text::NEW_THREAD_META)
+                        .color(th.ink3)
+                        .help(meta.clone())
+                })),
         )
         .children((!detail).then(|| {
             text::clipped(th, meta, text::NEW_THREAD_TIME)
@@ -859,6 +863,22 @@ fn swarm_row(th: &Theme, swarm: &crate::sidebar::orchestrators::Orchestrator) ->
     .on_press(move |s: &mut State| opens.open(s))
 }
 
+/// Translate only the satellite's verbs. Keep the file or command as sent.
+fn activity(th: &Theme, line: &str) -> String {
+    if th.language == theme::Language::Spanish {
+        if let Some((verb, detail)) = line.split_once(' ') {
+            match verb {
+                "Reading" => return format!("Leyendo {detail}"),
+                "Writing" => return format!("Escribiendo {detail}"),
+                "Running" if line != "Running code" => return format!("Ejecutando {detail}"),
+                _ => {}
+            }
+        }
+        return crate::i18n::spanish(line).unwrap_or(line).to_owned();
+    }
+    line.to_owned()
+}
+
 /// A thread's row: its title with its state mark at the left, then its project, what it needs or
 /// where it runs, and how long ago at the right end. Opens it.
 /// `section` keys the row (`home-running-thread-t-1`): one key per place, so a thread that moves
@@ -871,15 +891,21 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
         _ if thread.status == ThreadStatus::Running => Some(Status::Running),
         _ => None,
     };
-    let project =
-        crate::sidebar::project_label(s, &thread.project).unwrap_or_else(|| th.tr("Scratch").to_owned());
-    let mut meta = vec![project];
-    if let Some(words) = glance
-        .filter(|g| *g != Glance::Failed)
-        .and_then(|g| g.words(th.language))
+    let meta = if thread.status == ThreadStatus::Running
+        && let Some(line) = &thread.activity
     {
-        meta.push(words.into_owned());
-    }
+        activity(th, line)
+    } else {
+        let project =
+            crate::sidebar::project_label(s, &thread.project).unwrap_or_else(|| th.tr("Scratch").to_owned());
+        match glance
+            .filter(|g| *g != Glance::Failed)
+            .and_then(|g| g.words(th.language))
+        {
+            Some(words) => format!("{project} · {words}"),
+            None => project,
+        }
+    };
     let age = ago(th.language, now, thread.updated_at);
     let time = match (&thread.status, &thread.machine) {
         (ThreadStatus::Running, Some(id)) => format!("{}  {age}", crate::machines::name_of(s, id)),
@@ -893,7 +919,7 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
         format!("{section}-thread-{}", thread.id),
         &thread.title,
         status,
-        meta.join(" · "),
+        meta,
         time,
     );
     let entry = if th.reduced_motion {
