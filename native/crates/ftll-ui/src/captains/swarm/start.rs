@@ -3,30 +3,47 @@
 //! a report. Start sends `swarm.launch` under an id made here; the batch's view opens once the
 //! commander's stream has it.
 
+use crate::captains::form::{field, label, select};
 use crate::i18n::Translate;
 use ftll_client::Update;
+use ftll_design::theme::brand::{self, palette};
+use ftll_protocol::MachineId;
+use ftll_protocol::captain::{Captain, RunsOn};
 use ftll_protocol::swarm::{self as wire, BatchId, Collect, ItemSpec, Owner, Placement, Retry};
 use ftll_protocol::{Command, ProjectId, Reply, RequestId};
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text_input};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row};
 
 use crate::app::State;
 use crate::theme::parts::{Keys, Look, Tone};
-use crate::theme::{self, Theme, glass, motion, parts, radius, space, text};
+use crate::theme::{self, Theme, glass, icon, motion, parts, space, text};
 use crate::widgets;
 
 /// The sheet's glass, as the blur slot knows it.
 pub const GLASS: &str = "batch-start-glass";
 
 /// Choices for how many agents work at once.
-pub const PARALLEL: [u32; 4] = [1, 2, 4, 8];
+pub const PARALLEL: [u32; 5] = [1, 2, 4, 6, 8];
 /// Choices for how many tries an item gets.
 pub const TRIES: [u32; 3] = [1, 2, 3];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Picker {
+    Swarm,
+    Repos,
+    Routing,
+    Parallel,
+    Collect,
+}
 
 #[derive(Debug)]
 pub struct Start {
     /// The swarm it belongs to: a project and its own swarm or a named one.
     pub owner: Option<(ProjectId, Owner)>,
+    pub advanced: bool,
     pub title: TextEdit,
+    pub repositories: Vec<ProjectId>,
+    machine: Option<MachineId>,
+    picker: Option<Picker>,
     pub brief: TextEdit,
     /// Items as typed: `key` or `key: input`, one per line or comma.
     pub items: TextEdit,
@@ -118,8 +135,13 @@ impl State {
             }
             owners(self).into_iter().next().map(|(p, o, _)| (p, o))
         });
+        let repositories = owner.iter().map(|(id, _)| id.clone()).collect();
         self.hub.batches.start = Some(Start {
+            repositories,
+            machine: None,
+            picker: None,
             owner,
+            advanced: false,
             title: TextEdit::default(),
             brief: TextEdit::default(),
             items: TextEdit::default(),
@@ -147,12 +169,18 @@ impl State {
 
     pub fn start_owner(&mut self, owner: (ProjectId, Owner)) {
         if let Some(start) = self.start_mut() {
-            start.owner = Some(owner);
+            if start.owner.as_ref() != Some(&owner) {
+                start.machine = None;
+                start.repositories = vec![owner.0.clone()];
+                start.owner = Some(owner);
+            }
+            start.picker = None;
         }
     }
 
     pub fn start_parallel(&mut self, n: u32) {
         if let Some(start) = self.start_mut() {
+            start.picker = None;
             start.parallel = n;
         }
     }
@@ -165,7 +193,19 @@ impl State {
 
     pub fn start_collect(&mut self, collect: Collect) {
         if let Some(start) = self.start_mut() {
+            start.picker = None;
             start.collect = collect;
+        }
+    }
+
+    fn toggle_batch_repo(&mut self, id: &ProjectId) {
+        if let Some(start) = self.start_mut() {
+            start.machine = None;
+            if start.repositories.contains(id) {
+                start.repositories.retain(|p| p != id);
+            } else {
+                start.repositories.push(id.clone());
+            }
         }
     }
 
@@ -173,6 +213,10 @@ impl State {
     pub fn start_submit(&mut self) {
         let language = self.keys.remembered.language;
         let now = self.sidebar.now();
+        let Some(draft) = self.hub.batches.start.as_ref() else {
+            return;
+        };
+        let tasks = tasks(self, draft);
         let Some(start) = self.hub.batches.start.as_mut() else {
             return;
         };
@@ -180,19 +224,47 @@ impl State {
             return;
         }
         let Some((project, owner)) = start.owner.clone() else {
-            start.error = Some(language.tr("Start a swarm first: a batch belongs to one.").into());
+            start.error = Some(localized!(
+                language,
+                "Start a swarm first.",
+                "Inicia un enjambre primero."
+            ));
             return;
         };
-        let title = start.title.text.trim().to_owned();
+        let items = match tasks {
+            Ok(items) => items,
+            Err(error) => {
+                start.error = Some(error);
+                return;
+            }
+        };
+        let title = if start.title.text.trim().is_empty() {
+            start
+                .brief
+                .text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(wire::MAX_TITLE)
+                .collect()
+        } else {
+            start.title.text.trim().to_owned()
+        };
         let launch = wire::Launch {
             batch: new_id(if title.is_empty() { "batch" } else { &title }, now),
             project,
             owner,
             title,
             brief: start.brief.text.trim().to_owned(),
-            items: parse_items(&start.items.text),
+            items,
             models: Vec::new(),
-            placement: Placement::Any,
+            placement: start
+                .machine
+                .clone()
+                .map_or(Placement::Any, |machine| Placement::Machines {
+                    machines: vec![machine],
+                }),
             max_parallel: start.parallel,
             retry: Retry {
                 attempts: start.tries,
@@ -201,15 +273,11 @@ impl State {
             },
             collect: start.collect,
             stages: Vec::new(),
-            worktree: false,
+            worktree: true,
         };
         // The commander checks it again; this catches what the sheet can say at once.
         if let Err(error) = launch.planned() {
-            let mut chars = error.chars();
-            start.error = Some(match chars.next() {
-                Some(first) => format!("{}{}.", first.to_uppercase(), chars.as_str()),
-                None => error,
-            });
+            start.error = Some(text::sentence(&error));
             return;
         }
         start.error = None;
@@ -246,200 +314,462 @@ impl State {
     }
 }
 
-fn label(th: &Theme, words: &str) -> El {
-    text::line(th, words, text::FIGURE).color(th.ink3)
+fn named<'a>(s: &'a State, start: &Start) -> Option<&'a Captain> {
+    let (_, Owner::Named { captain }) = start.owner.as_ref()? else {
+        return None;
+    };
+    s.captain(captain)
 }
 
-fn field(
-    th: &Theme,
-    edit: &TextEdit,
-    key: &str,
-    name: &str,
-    hint: &str,
-    pick: fn(&mut State) -> &mut TextEdit,
-) -> El {
-    text_input(edit, th.text(text::UI))
-        .key(key.to_owned())
-        .label(name.to_owned())
-        .placeholder(hint.to_owned(), th.ink3)
-        .color(th.ink)
+fn attached(s: &State, start: &Start) -> Vec<ProjectId> {
+    let mut repos: Vec<_> = start.owner.iter().map(|(p, _)| p.clone()).collect();
+    if let Some(swarm) = named(s, start) {
+        repos.extend(swarm.repositories.iter().cloned());
+    }
+    repos
+}
+
+fn repo_name(s: &State, project: &ProjectId) -> String {
+    s.store
+        .shell
+        .projects
+        .iter()
+        .find(|p| p.id == *project)
+        .map_or_else(|| project.to_string(), |p| p.name.clone())
+}
+
+/// With no task list, the shared instructions run once in each selected repository.
+fn tasks(s: &State, start: &Start) -> Result<Vec<ItemSpec>, String> {
+    let lang = s.keys.remembered.language;
+    let allowed = attached(s, start);
+    let repos = &start.repositories;
+    if repos.is_empty() || repos.iter().any(|p| !allowed.contains(p)) {
+        return Err(localized!(
+            lang,
+            "Choose a repo attached to this swarm.",
+            "Elige un repositorio de este enjambre."
+        ));
+    }
+    let input = parse_items(&start.items.text);
+    if repos.len().saturating_mul(input.len().max(1)) > wire::MAX_ITEMS {
+        return Err(localized!(
+            lang,
+            "A batch can have up to {} tasks.",
+            "Un lote admite hasta {} tareas.",
+            wire::MAX_ITEMS
+        ));
+    }
+    let mut tasks = Vec::new();
+    for project in repos {
+        let mut name = repo_name(s, project);
+        if repos.iter().any(|id| id != project && repo_name(s, id) == name) {
+            name = project.to_string();
+        }
+        if input.is_empty() {
+            tasks.push(ItemSpec {
+                key: name,
+                project: Some(project.clone()),
+                input: None,
+                brief: None,
+            });
+        } else {
+            for item in &input {
+                let mut task = item.clone();
+                task.project = Some(project.clone());
+                if repos.len() > 1 {
+                    task.key = format!("{name} · {}", item.key);
+                }
+                tasks.push(task);
+            }
+        }
+    }
+    Ok(tasks)
+}
+
+fn machines(s: &State, start: &Start) -> Vec<MachineId> {
+    let project = |id: &ProjectId| s.store.shell.projects.iter().find(|p| &p.id == id);
+    let Some(first) = start.repositories.first().and_then(project) else {
+        return Vec::new();
+    };
+    let runs_on = named(s, start).map(|c| &c.runs_on);
+    first
+        .checkouts
+        .iter()
+        .map(|c| &c.machine)
+        .filter(|m| !matches!(runs_on, Some(RunsOn::Machines { machines }) if !machines.contains(m)))
+        .filter(|m| {
+            start
+                .repositories
+                .iter()
+                .skip(1)
+                .all(|id| project(id).is_some_and(|p| p.checkouts.iter().any(|c| c.machine == **m)))
+        })
+        .cloned()
+        .collect()
+}
+
+fn picker(th: &Theme, start: &Start, kind: Picker, current: &str, choices: impl FnOnce() -> Vec<El>) -> El {
+    let key = match kind {
+        Picker::Swarm => "batch-start-owners",
+        Picker::Repos => "batch-repos",
+        Picker::Routing => "batch-routing",
+        Picker::Parallel => "batch-start-parallel",
+        Picker::Collect => "batch-collect",
+    };
+    select(
+        th,
+        key,
+        current,
+        start.picker == Some(kind),
+        move |s| {
+            if let Some(start) = s.start_mut() {
+                start.picker = (start.picker != Some(kind)).then_some(kind);
+            }
+        },
+        choices,
+    )
+}
+
+fn group(th: &Theme, title: &str, body: El) -> El {
+    col().gap(space::X2).child(label(th, title)).child(body)
+}
+
+fn owner_picker(s: &State, th: &Theme, start: &Start) -> El {
+    let options = owners(s);
+    let chosen = |p: &ProjectId, o: &Owner| {
+        start
+            .owner
+            .as_ref()
+            .is_some_and(|(id, owner)| id == p && owner == o)
+    };
+    let current = options
+        .iter()
+        .find(|(p, o, _)| chosen(p, o))
+        .map_or(th.tr("Swarm"), |(_, _, name)| name.as_str());
+    picker(th, start, Picker::Swarm, current, || {
+        options
+            .iter()
+            .enumerate()
+            .map(|(index, (p, o, name))| {
+                let owner = (p.clone(), o.clone());
+                let label = if matches!(o, Owner::Named { .. }) {
+                    format!("{name} · {}", repo_name(s, p))
+                } else {
+                    name.clone()
+                };
+                parts::menu_row(th, &label, chosen(p, o), false, None)
+                    .key(format!("batch-owner-{index}"))
+                    .on_press(move |s: &mut State| s.start_owner(owner.clone()))
+            })
+            .collect()
+    })
+}
+
+fn repo_picker(s: &State, th: &Theme, start: &Start) -> El {
+    let mut names = start
+        .repositories
+        .iter()
+        .take(4)
+        .map(|id| repo_name(s, id))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if start.repositories.len() > 4 {
+        names.push_str(&localized!(
+            th,
+            " and {} more",
+            " y {} más",
+            start.repositories.len() - 4
+        ));
+    } else if names.is_empty() {
+        names = localized!(th, "Choose repos", "Elegir repositorios");
+    }
+    picker(th, start, Picker::Repos, &names, || {
+        attached(s, start)
+            .into_iter()
+            .map(|id| {
+                parts::menu_row(
+                    th,
+                    &repo_name(s, &id),
+                    start.repositories.contains(&id),
+                    false,
+                    None,
+                )
+                .key(format!("batch-repo-{id}"))
+                .on_press(move |s: &mut State| s.toggle_batch_repo(&id))
+            })
+            .collect()
+    })
+}
+
+fn routing(s: &State, th: &Theme, start: &Start) -> El {
+    let auto = localized!(th, "Automatic across the fleet", "Automático en toda la flota");
+    let current = start.machine.as_ref().map_or(auto.as_str(), MachineId::as_str);
+    picker(th, start, Picker::Routing, current, || {
+        std::iter::once(None)
+            .chain(machines(s, start).into_iter().map(Some))
+            .map(|machine| {
+                let name = machine.as_ref().map_or(auto.as_str(), MachineId::as_str);
+                parts::menu_row(th, name, machine == start.machine, false, None)
+                    .key(format!(
+                        "batch-route-{}",
+                        machine.as_ref().map_or("auto", MachineId::as_str)
+                    ))
+                    .on_press(move |s: &mut State| {
+                        if let Some(start) = s.start_mut() {
+                            start.machine = machine.clone();
+                            start.picker = None;
+                        }
+                    })
+            })
+            .collect()
+    })
+}
+
+pub(super) fn threads(th: &Theme, n: u32) -> String {
+    if n == 1 {
+        localized!(th, "1 thread", "1 hilo")
+    } else {
+        localized!(th, "{n} threads", "{n} hilos")
+    }
+}
+
+fn options(s: &State, th: &Theme, start: &Start) -> El {
+    let parallel = picker(th, start, Picker::Parallel, &threads(th, start.parallel), || {
+        PARALLEL
+            .into_iter()
+            .map(|n| {
+                parts::menu_row(th, &threads(th, n), n == start.parallel, false, None)
+                    .key(format!("batch-start-parallel-{n}"))
+                    .on_press(move |s: &mut State| s.start_parallel(n))
+            })
+            .collect()
+    });
+    row()
         .w_full()
-        .px(space::X3)
-        .py(space::X2)
-        .radius(radius::CONTROL)
-        .fill(th.well)
-        .border(1.0, th.line_strong)
-        .on_edit(pick)
-        .on_submit(|s: &mut State, _| s.start_submit())
+        .gap(space::X3)
+        .child(
+            group(
+                th,
+                &localized!(th, "Routing", "Asignación"),
+                routing(s, th, start),
+            )
+            .grow(1.)
+            .min_w(0.),
+        )
+        .child(group(th, &localized!(th, "Run at once", "En paralelo"), parallel).w(182.))
+}
+
+fn collect(th: &Theme, start: &Start) -> El {
+    let per_repo = localized!(th, "One report per repo", "Un informe por repositorio");
+    let label = |kind| match kind {
+        Collect::None => th.tr("Counts"),
+        Collect::Report if start.items.text.trim().is_empty() => per_repo.as_str(),
+        Collect::Report => th.tr("Report"),
+        Collect::Review => th.tr("Review"),
+    };
+    picker(th, start, Picker::Collect, label(start.collect), || {
+        [Collect::None, Collect::Report, Collect::Review]
+            .into_iter()
+            .map(|kind| {
+                parts::menu_row(th, label(kind), kind == start.collect, false, None)
+                    .key(format!("batch-collect-{kind:?}"))
+                    .on_press(move |s: &mut State| s.start_collect(kind))
+            })
+            .collect()
+    })
 }
 
 fn body(s: &State, th: &Theme) -> Option<El> {
     let start = s.hub.batches.start.as_ref()?;
-    let owners = owners(s);
-    let items = parse_items(&start.items.text).len();
-    let mut form = col()
-        .key("batch-start-form")
-        .w(480.0)
-        .gap(space::X4)
-        .child(text::para(th, th.tr("Start a batch"), text::TITLE).color(th.ink))
-        .child(
-            text::para(
-                th,
-                th.tr("One ask, many agents. Each item gets its own thread, placed on a machine with room, and the \
-                 swarm hears once when they have all landed."),
-                text::READ,
-            )
-            .color(th.ink2),
-        );
-    // Which swarm: the app's segmented control, the picked one lit.
-    let picks = if owners.is_empty() {
-        text::para(
-            th,
-            th.tr("No swarm yet. Start one from a project's menu."),
-            text::UI,
-        )
-        .color(th.ink3)
-    } else {
-        let names: Vec<&str> = owners.iter().map(|(_, _, name)| name.as_str()).collect();
-        let on = owners
-            .iter()
-            .position(|(p, o, _)| start.owner.as_ref() == Some(&(p.clone(), o.clone())))
-            .unwrap_or(0);
-        let choices: Vec<(ProjectId, Owner)> =
-            owners.iter().map(|(p, o, _)| (p.clone(), o.clone())).collect();
-        parts::segmented_with(th, "batch-start-owners", &names, on, move |s: &mut State, i| {
-            if let Some(chosen) = choices.get(i) {
-                s.start_owner(chosen.clone());
-            }
-        })
-    };
-    form = form
-        .child(
-            col()
-                .w_full()
-                .gap(space::X2)
-                .child(label(th, th.tr("Swarm")))
-                .child(picks),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(space::X2)
-                .child(label(th, th.tr("Title")))
-                .child(field(
-                    th,
-                    &start.title,
-                    "batch-start-title",
-                    th.tr("Title"),
-                    th.tr("Move crates to edition 2024"),
-                    |s| &mut s.hub.batches.start.as_mut().expect("the sheet is open").title,
-                )),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(space::X2)
-                .child(label(th, th.tr("Ask each agent")))
-                .child(field(
-                    th,
-                    &start.brief,
-                    "batch-start-brief",
-                    th.tr("Ask each agent"),
-                    th.tr("Move {key} to edition 2024 and fix what breaks"),
-                    |s| &mut s.hub.batches.start.as_mut().expect("the sheet is open").brief,
-                ))
-                .child(label(
-                    th,
-                    th.tr("{key} becomes each item's name. Write an item as name: text to fill {input}."),
-                )),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(space::X2)
-                .child(label(
-                    th,
-                    &match items {
-                        0 => th.tr("Items").to_owned(),
-                        1 if start.collect == Collect::Review => {
-                            th.tr("Items · 1 agent and 1 reviewer").to_owned()
-                        }
-                        n if start.collect == Collect::Review => {
-                            localized!(
-                                th,
-                                "Items · {n} agents and up to {n} reviewers",
-                                "Elementos · {n} agentes y hasta {n} revisores"
-                            )
-                        }
-                        1 => th.tr("Items · 1 agent").to_owned(),
-                        n => localized!(th, "Items · {n} agents", "Elementos · {n} agentes"),
-                    },
-                ))
-                .child(field(
-                    th,
-                    &start.items,
-                    "batch-start-items",
-                    th.tr("Items"),
-                    th.tr("ftll-store, ftll-link, ftll-mcp: with its tests"),
-                    |s| &mut s.hub.batches.start.as_mut().expect("the sheet is open").items,
-                )),
-        );
-    let names: Vec<String> = PARALLEL.iter().map(u32::to_string).collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let on = PARALLEL.iter().position(|n| *n == start.parallel).unwrap_or(2);
-    let at_once = parts::segmented_with(th, "batch-start-parallel", &names, on, |s: &mut State, i| {
-        s.start_parallel(PARALLEL[i])
-    });
-    let tries: Vec<String> = TRIES.iter().map(u32::to_string).collect();
-    let tries: Vec<&str> = tries.iter().map(String::as_str).collect();
-    let on = TRIES.iter().position(|n| *n == start.tries).unwrap_or(1);
-    let tried = parts::segmented_with(th, "batch-start-tries", &tries, on, |s: &mut State, i| {
-        s.start_tries(TRIES[i])
-    });
-    form = form.child(
-        row()
-            .w_full()
-            .gap(space::X6)
-            .child(
-                col()
-                    .gap(space::X2)
-                    .child(label(th, th.tr("At once")))
-                    .child(at_once),
-            )
-            .child(
-                col()
-                    .gap(space::X2)
-                    .child(label(th, th.tr("Tries each")))
-                    .child(tried),
-            ),
+    let p = palette(th);
+    let n = start.repositories.len().saturating_mul(
+        start
+            .items
+            .text
+            .split(['\n', ','])
+            .filter(|task| !task.trim().is_empty())
+            .count()
+            .max(1),
     );
-    let (selected, help) = match start.collect {
-        Collect::None => (0, "Show progress and final counts only."),
-        Collect::Report => (1, "Collect every agent's final answer in one report."),
-        Collect::Review => (
-            2,
-            "Start one reviewer per successful result and include both answers in the report.",
+    let help = match start.collect {
+        Collect::None => localized!(th, "Show counts only.", "Mostrar solo los totales."),
+        Collect::Report => String::new(),
+        Collect::Review => localized!(
+            th,
+            "Up to {n} more threads will review successful results.",
+            "Hasta {n} hilos más revisarán los resultados correctos."
         ),
     };
-    form = form.child(
-        col()
-            .w_full()
-            .gap(space::X2)
-            .child(label(th, th.tr("Results")))
-            .child(parts::segmented_with(
-                th,
-                "batch-collect",
-                &[th.tr("Counts"), th.tr("Report"), th.tr("Review")],
-                selected,
-                |s: &mut State, i| s.start_collect([Collect::None, Collect::Report, Collect::Review][i]),
-            ))
-            .child(motion::screen(
-                text::para(th, th.tr(help), text::UI)
-                    .key(format!("batch-help-{selected}"))
-                    .color(th.ink2),
-            )),
+    let heading = row()
+        .w_full()
+        .center_y()
+        .child(text::line(th, th.tr("Start a batch"), brand::geist(25., 510., 37.)).color(p.foreground))
+        .child(el().grow(1.))
+        .child(
+            parts::icon_button(th, &icon::X, th.tr("Cancel"))
+                .key("batch-start-close")
+                .on_press(State::close_start_batch),
+        );
+    let title = field(
+        th,
+        &start.title,
+        "batch-start-title",
+        th.tr("Title"),
+        th.tr("Move crates to edition 2024"),
+        |s| &mut s.hub.batches.start.as_mut().expect("open sheet").title,
+        State::start_submit,
     );
-    let go = parts::Button::new(th.tr("Start batch"))
+    let items = field(
+        th,
+        &start.items,
+        "batch-start-items",
+        th.tr("Items"),
+        th.tr("ftll-store, ftll-link, ftll-mcp: with its tests"),
+        |s| &mut s.hub.batches.start.as_mut().expect("open sheet").items,
+        State::start_submit,
+    );
+    let brief = field(
+        th,
+        &start.brief,
+        "batch-start-brief",
+        th.tr("Ask each agent"),
+        th.tr("Move {key} to edition 2024 and fix what breaks"),
+        |s| &mut s.hub.batches.start.as_mut().expect("open sheet").brief,
+        State::start_submit,
+    );
+    let tries = parts::segmented_with(
+        th,
+        "batch-start-tries",
+        &["1", "2", "3"],
+        (start.tries - 1) as usize,
+        |s: &mut State, i| s.start_tries(TRIES[i]),
+    );
+    let more = if start.advanced {
+        localized!(th, "Fewer options", "Menos opciones")
+    } else {
+        localized!(th, "More options", "Más opciones")
+    };
+    let repos = attached(s, start);
+    let runs_on = named(s, start).map(|c| &c.runs_on);
+    let hosts = s
+        .store
+        .shell
+        .projects
+        .iter()
+        .filter(|p| repos.contains(&p.id))
+        .flat_map(|p| &p.checkouts)
+        .map(|checkout| &checkout.machine)
+        .filter(
+            |machine| !matches!(runs_on, Some(RunsOn::Machines { machines }) if !machines.contains(machine)),
+        )
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    let summary = match repos.len() {
+        1 => localized!(th, "1 repo", "1 repositorio"),
+        n => localized!(th, "{n} repos", "{n} repositorios"),
+    };
+    let machines = match hosts {
+        1 => localized!(th, "1 machine", "1 equipo"),
+        n => localized!(th, "{n} machines", "{n} equipos"),
+    };
+    let form = col()
+        .key("batch-start-form")
+        .w(602.)
+        .max_h(572.)
+        .gap(20.)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(heading)
+        .child(
+            row()
+                .w_full()
+                .gap(space::X3)
+                .center_y()
+                .child(owner_picker(s, th, start).w(0.).grow(1.).min_w(0.))
+                .child(
+                    text::line(th, format!("{summary} · {machines}"), text::CAPTION)
+                        .color(p.muted_foreground),
+                ),
+        )
+        .children(start.advanced.then(|| {
+            col()
+                .key("batch-advanced")
+                .w_full()
+                .gap(space::X3)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(space::X3)
+                        .child(group(th, th.tr("Title"), title).grow(1.).min_w(0.))
+                        .child(group(th, th.tr("Tries each"), tries).w(152.)),
+                )
+                .child(label(
+                    th,
+                    &localized!(
+                        th,
+                        "Tasks per repo (optional)",
+                        "Tareas por repositorio (opcional)"
+                    ),
+                ))
+                .child(items)
+                .child(
+                    text::para(
+                        th,
+                        th.tr("{key} becomes each item's name. Write an item as name: text to fill {input}."),
+                        text::UI,
+                    )
+                    .color(p.muted_foreground),
+                )
+        }))
+        .child(
+            col()
+                .w_full()
+                .gap(space::X2)
+                .child(label(th, &localized!(th, "Repos", "Repositorios")))
+                .child(repo_picker(s, th, start)),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(space::X2)
+                .child(label(
+                    th,
+                    &localized!(
+                        th,
+                        "Instructions for each repo",
+                        "Instrucciones para cada repositorio"
+                    ),
+                ))
+                .child(brief),
+        )
+        .child(options(s, th, start))
+        .child(
+            col()
+                .w_full()
+                .gap(space::X2)
+                .child(label(
+                    th,
+                    &localized!(th, "Collect results", "Recopilar resultados"),
+                ))
+                .child(collect(th, start))
+                .child(
+                    text::para(
+                        th,
+                        localized!(
+                            th,
+                            "Each thread gets its own worktree. {help}",
+                            "Cada hilo usa su propio árbol de trabajo. {help}"
+                        ),
+                        text::UI,
+                    )
+                    .color(p.muted_foreground),
+                ),
+        );
+    let caption = match n {
+        0 => th.tr("Start batch").to_owned(),
+        1 => localized!(th, "Start 1 thread", "Iniciar 1 hilo"),
+        _ => localized!(th, "Start {n} threads", "Iniciar {n} hilos"),
+    };
+    let go = parts::Button::new(&caption)
         .tone(Tone::Primary)
         .look(if start.sent.is_some() {
             Look::Busy
@@ -449,10 +779,20 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         .keys(Keys::Return)
         .build(th)
         .key("batch-start-go")
-        .on_press(|s: &mut State| s.start_submit());
+        .on_press(State::start_submit);
     Some(
-        form.child(
+        col().w(602.).gap(space::X4).child(form).child(
             parts::sheet_actions(th)
+                .child(
+                    theme::button(th, "batch-advanced-toggle", &more, Tone::Quiet)
+                        .expanded(start.advanced)
+                        .on_press(|s: &mut State| {
+                            if let Some(start) = s.start_mut() {
+                                start.advanced = !start.advanced;
+                                start.picker = None;
+                            }
+                        }),
+                )
                 .children(start.error.as_ref().map(|error| {
                     motion::screen(
                         text::para(th, error.clone(), text::UI)
@@ -463,14 +803,8 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                     )
                 }))
                 .child(
-                    theme::button_keys(
-                        th,
-                        "batch-start-cancel",
-                        th.tr("Cancel"),
-                        Tone::Quiet,
-                        Keys::Text("esc"),
-                    )
-                    .on_press(State::close_start_batch),
+                    theme::button(th, "batch-start-cancel", th.tr("Cancel"), Tone::Quiet)
+                        .on_press(State::close_start_batch),
                 )
                 .child(go),
         ),
@@ -491,8 +825,12 @@ pub fn overlay(s: &State, th: &Theme) -> El {
 
 /// Escape closes the sheet.
 pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
-    if s.hub.batches.start.is_some() && key.key == Key::Escape {
-        s.close_start_batch();
+    if let Some(start) = s.start_mut()
+        && key.key == Key::Escape
+    {
+        if start.picker.take().is_none() {
+            s.close_start_batch();
+        }
         return true;
     }
     false

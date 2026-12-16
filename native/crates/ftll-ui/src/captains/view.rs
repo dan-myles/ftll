@@ -51,6 +51,10 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
     };
     let (status, word) = super::display(captain);
     let word = th.tr(word);
+    let owner = ftll_protocol::swarm::Owner::Named {
+        captain: captain.id.clone(),
+    };
+    let target = (captain.project.clone(), owner.clone());
     row()
         .key("hub-title")
         .h_full()
@@ -70,6 +74,12 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
                 .child(parts::mark(th, status))
                 .child(text::line(th, word, text::UI).color(th.ink2)),
         )
+        .children(s.batch_shown(&captain.project, &owner).map(|_| {
+            row().grow(1.).justify_end().child(
+                theme::button(th, "swarm-batch-start", th.tr("Start a batch"), Tone::Primary)
+                    .on_press(move |s: &mut State| s.start_batch(Some(target.clone()))),
+            )
+        }))
 }
 
 /// The page: the overview, then the chat (or Board, or the Drive) filling the rest.
@@ -107,10 +117,17 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .w_full()
         .h(0.0)
         .child(
-            motion::screen(overview(s, th, captain))
-                .w(crate::hub::overview_width(window.0))
-                .h_full()
-                .border_sides(glass::RIGHT, th.line),
+            motion::screen(match shown {
+                Some(batch) => super::swarm::overview(s, th, captain, batch),
+                None => overview(s, th, captain),
+            })
+            .w(if shown.is_some() {
+                292.
+            } else {
+                crate::hub::overview_width(window.0)
+            })
+            .h_full()
+            .border_sides(glass::RIGHT, th.line),
         )
         .child(
             col()
@@ -267,6 +284,7 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
             ),
         );
     }
+    sections.push(super::repositories::view(s, th, captain));
     // Batches (H10): its batches as cards, and the way to start one.
     sections.extend(crate::captains::swarm::section(
         s,

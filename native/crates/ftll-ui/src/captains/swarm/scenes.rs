@@ -179,12 +179,20 @@ fn named() -> Owner {
 /// on you, the rest queued.
 pub fn view(s: &mut State) {
     crate::captains::scenes::page(s);
+    crate::machines::scenes::with_fleet(s, crate::machines::scenes::fleet());
     let mut batch = batch_at(named(), 2.2);
     if let Some(item) = batch.items.iter_mut().find(|i| i.state == ItemState::Running) {
         item.state = ItemState::Waiting;
     }
-    let update = hubs_with(s, batch);
-    s.apply(update);
+    let mut hubs = s.store.hubs.clone();
+    hubs.captains[0].name = "Rust upgrades".into();
+    hubs.captains[0].settings.goal = Some("Move the workspace to Rust edition 2024".into());
+    hubs.captains[0].runs_on = ftll_protocol::captain::RunsOn::Any;
+    hubs.batches = vec![batch];
+    s.apply(Update::Stream {
+        topic: Topic::Hub,
+        item: StreamItem::Hub(Box::new(hubs)),
+    });
     s.open_batch(BatchId(BATCH.into()));
 }
 
@@ -214,9 +222,44 @@ pub fn start(s: &mut State) {
     crate::captains::scenes::page(s);
     s.start_batch(None);
     if let Some(start) = s.hub.batches.start.as_mut() {
+        start.advanced = true;
         start.title = TextEdit::new(TITLE);
         start.brief = TextEdit::new("Move {key} to edition 2024 and fix what breaks");
         start.items = TextEdit::new("ftll-store, ftll-link, ftll-mcp, ftll-ui, ftll-client");
+    }
+}
+
+/// A named swarm spanning the home project and a second repository.
+pub fn repositories(s: &mut State) {
+    crate::swarms::scenes::list(s);
+    let Some(other) = s
+        .store
+        .shell
+        .projects
+        .iter()
+        .find(|p| p.name == "website")
+        .map(|p| p.id.clone())
+    else {
+        return;
+    };
+    let mut hubs = s.store.hubs.clone();
+    let lead = &mut hubs.captains[0];
+    lead.repositories = vec![other.clone()];
+    lead.repository_revision = 1;
+    lead.name = "Rust upgrades".into();
+    lead.runs_on = ftll_protocol::captain::RunsOn::Any;
+    s.apply(Update::Stream {
+        topic: Topic::Hub,
+        item: StreamItem::Hub(Box::new(hubs)),
+    });
+    s.start_batch(Some((PROJECT.into(), named())));
+    if let Some(start) = &mut s.hub.batches.start {
+        start.repositories.push(other);
+        start.title = TextEdit::new("Rust toolchain upgrade");
+        start.brief = TextEdit::new(
+            "Update the toolchain to the latest stable Rust release. Run the tests and open a pull request if they pass.",
+        );
+        start.parallel = 6;
     }
 }
 

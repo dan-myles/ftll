@@ -6,14 +6,16 @@
 
 use crate::i18n::Translate;
 use ftll_client::Update;
+use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::captain::{self as wire, CaptainId, RunsOn};
 use ftll_protocol::hub::Settings;
 use ftll_protocol::{Command, MachineId, ProjectId, Reply, RequestId, ThreadId};
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text_input};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row};
 
+use super::form::{field, label};
 use crate::app::State;
 use crate::theme::parts::{Keys, Look, Tone};
-use crate::theme::{self, Theme, glass, motion, parts, radius, space, text};
+use crate::theme::{self, Theme, glass, icon, motion, parts, space, text};
 use crate::widgets;
 
 /// The one word for "wherever FTLL places it", for its chat and its agents alike.
@@ -24,6 +26,12 @@ const ANY: &str = "Any machine";
 pub enum Making {
     New(ProjectId),
     Promote { project: ProjectId, thread: ThreadId },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Picker {
+    Repo,
+    Model,
 }
 
 #[derive(Debug)]
@@ -42,6 +50,8 @@ pub struct Create {
     // Swarms on the rail (B1)
     /// Opened from the Swarms screen, where no project is chosen yet: the sheet asks for the repo.
     pub choose: bool,
+    picker: Option<Picker>,
+    placement: bool,
 }
 
 impl Create {
@@ -85,19 +95,39 @@ impl State {
             error: None,
             sent: None,
             choose: false,
+            picker: None,
+            placement: true,
         });
     }
 
     // Swarms on the rail (B1)
     /// New swarm needs a repo. If none is available, open Add a repo first.
     pub fn new_swarm_anywhere(&mut self) {
-        let Some(project) = self.store.shell.projects.first().map(|p| p.id.clone()) else {
+        let Some(project) = self
+            .store
+            .shell
+            .projects
+            .iter()
+            .find(|p| !p.sidebar.scratch && !p.sidebar.archived)
+            .map(|p| p.id.clone())
+        else {
             self.open_clone();
             return;
         };
         self.new_named_swarm(project);
         if let Some(create) = &mut self.hub.captains.create {
             create.choose = true;
+            create.placement = false;
+        }
+    }
+
+    fn create_picker(&mut self, picker: Picker) {
+        if let Some(create) = &mut self.hub.captains.create {
+            create.picker = (create.picker != Some(picker)).then_some(picker);
+            if create.picker == Some(Picker::Model) {
+                let project = create.project().clone();
+                self.load_project_models(&project);
+            }
         }
     }
 
@@ -106,7 +136,12 @@ impl State {
         if let Some(create) = &mut self.hub.captains.create
             && matches!(create.making, Making::New(_))
         {
+            create.picker = None;
+            if create.project() == &project {
+                return;
+            }
             create.making = Making::New(project);
+            create.model = TextEdit::default();
             create.host = None;
             create.runs_on.clear();
         }
@@ -129,6 +164,8 @@ impl State {
             error: None,
             sent: None,
             choose: false,
+            picker: None,
+            placement: true,
         });
     }
 
@@ -170,7 +207,7 @@ impl State {
         let name = match wire::check_name(&create.name.text) {
             Ok(name) => name,
             Err(error) => {
-                create.error = Some(format!("{}{}.", error[..1].to_uppercase(), &error[1..]));
+                create.error = Some(text::sentence(&error));
                 return;
             }
         };
@@ -255,33 +292,6 @@ impl State {
     }
 }
 
-fn label(th: &Theme, words: &str) -> El {
-    text::line(th, words, text::FIGURE).color(th.ink3)
-}
-
-fn field(
-    th: &Theme,
-    edit: &TextEdit,
-    key: &str,
-    name: &str,
-    hint: &str,
-    pick: fn(&mut State) -> &mut TextEdit,
-) -> El {
-    text_input(edit, th.text(text::UI))
-        .key(key.to_owned())
-        .label(name.to_owned())
-        .placeholder(hint.to_owned(), th.ink3)
-        .color(th.ink)
-        .w_full()
-        .px(space::X3)
-        .py(space::X2)
-        .radius(radius::CONTROL)
-        .fill(th.well)
-        .border(1.0, th.line_strong)
-        .on_edit(pick)
-        .on_submit(|s: &mut State, _| s.create_submit())
-}
-
 /// A choice among machines, as chips: the picked ones lit.
 fn choice(th: &Theme, key: &str, label: &str, on: bool, press: impl Fn(&mut State) + 'static) -> El {
     let chip = parts::chip(th, label, false, Look::Rest)
@@ -299,6 +309,50 @@ fn choice(th: &Theme, key: &str, label: &str, on: bool, press: impl Fn(&mut Stat
     chip.on_press(press)
 }
 
+fn picker(th: &Theme, create: &Create, kind: Picker, current: &str, choices: impl FnOnce() -> Vec<El>) -> El {
+    let open = create.picker == Some(kind);
+    let key = match kind {
+        Picker::Repo => "named-swarm-repo",
+        Picker::Model => "named-swarm-lead",
+    };
+    super::form::select(th, key, current, open, move |s| s.create_picker(kind), choices)
+}
+
+fn lead(s: &State, th: &Theme, create: &Create, default: &str) -> El {
+    let models = s.composer.models.get(create.project());
+    let selected = create.model.text.as_str();
+    let current = models
+        .and_then(|m| m.models.iter().find(|model| model.id == selected))
+        .map_or(if selected.is_empty() { default } else { selected }, |m| {
+            m.name.as_str()
+        });
+    let choice = |id: &str, name: &str| {
+        let id = id.to_owned();
+        parts::menu_row(th, name, selected == id, false, None)
+            .key(format!("named-swarm-model-{id}"))
+            .on_press(move |s: &mut State| {
+                if let Some(create) = &mut s.hub.captains.create {
+                    create.model = TextEdit::new(id.clone());
+                    create.picker = None;
+                }
+            })
+    };
+    col()
+        .gap(space::X2)
+        .w_full()
+        .child(label(th, &localized!(th, "Lead agent", "Agente principal")))
+        .child(picker(th, create, Picker::Model, current, || {
+            std::iter::once(choice("", default))
+                .chain(
+                    models
+                        .into_iter()
+                        .flat_map(|m| m.models.iter())
+                        .map(|m| choice(&m.id, &m.name)),
+                )
+                .collect()
+        }))
+}
+
 fn body(s: &State, th: &Theme) -> Option<El> {
     let create = s.hub.captains.create.as_ref()?;
     let project = s.store.shell.projects.iter().find(|p| &p.id == create.project());
@@ -312,143 +366,153 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         Some(model) => format!("{} (default)", model.rsplit('/').next().unwrap_or(model)),
         None => th.tr("The machine's default").to_owned(),
     };
-    let (title, lead) = if promote {
-        (
-            th.tr("Make this thread a swarm"),
-            localized!(
-                th,
-                "It keeps its chat, its machine and its model. From its next turn it plans and delegates in {project_name}: \
-                 it launches agents, hears when they finish or need you, and can't edit files itself.",
-                "Conserva el chat, el equipo y el modelo. A partir del próximo turno, planificará y delegará en {project_name}. Iniciará agentes y recibirá avisos cuando terminen o te necesiten. No podrá editar archivos."
-            ),
-        )
+    let title = if promote {
+        th.tr("Make it a swarm")
     } else {
-        (
-            th.tr("New swarm"),
-            localized!(
-                th,
-                "A standing orchestrator in {project_name} with its own agents and Drive. It plans and delegates, and \
-                 can't edit files itself.",
-                "Un orquestador permanente en {project_name} con sus propios agentes y archivos. Planifica y delega. No puede editar archivos."
-            ),
-        )
+        th.tr("New swarm")
     };
+    let heading = row()
+        .w_full()
+        .center_y()
+        .child(text::line(th, title, brand::geist(25., 510., 37.)).color(palette(th).foreground))
+        .child(el().grow(1.))
+        .child(
+            parts::icon_button(th, &icon::X, th.tr("Cancel"))
+                .key("named-swarm-close")
+                .on_press(State::close_create),
+        );
     let mut form = col()
         .key("named-swarm-form")
-        .w(460.0)
-        .gap(space::X4)
-        .child(text::para(th, title, text::TITLE).color(th.ink))
-        .child(text::para(th, lead, text::READ).color(th.ink2))
-        // Swarms on the rail (B1): opened from the Swarms screen, it asks which repo.
-        .children(create.choose.then(|| {
-            let projects: Vec<ProjectId> = s.store.shell.projects.iter().map(|p| p.id.clone()).collect();
-            let names: Vec<&str> = s.store.shell.projects.iter().map(|p| p.name.as_str()).collect();
-            let on = projects.iter().position(|p| p == create.project()).unwrap_or(0);
-            col()
-                .w_full()
-                .gap(space::X2)
-                .child(label(th, th.tr("Repo")))
-                .child(parts::segmented_with(
-                    th,
-                    "named-swarm-repo",
-                    &names,
-                    on,
-                    move |s: &mut State, i| {
-                        if let Some(project) = projects.get(i) {
-                            s.create_project(project.clone());
-                        }
-                    },
-                ))
-        }))
-        .child(
-            col()
-                .w_full()
-                .gap(space::X2)
-                .child(label(th, th.tr("Name")))
-                .child(field(
-                    th,
-                    &create.name,
-                    "named-swarm-name",
-                    th.tr("Name"),
-                    th.tr("Parity"),
-                    |s| &mut s.hub.captains.create.as_mut().expect("the sheet is open").name,
-                )),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(space::X2)
-                .child(label(th, th.tr("What it's for")))
-                .child(field(
-                    th,
-                    &create.goal,
-                    "named-swarm-goal",
-                    th.tr("What it's for"),
-                    th.tr("Close the parity gaps with T3 Code"),
-                    |s| &mut s.hub.captains.create.as_mut().expect("the sheet is open").goal,
-                )),
+        .w(508.)
+        .max_h(572.)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .gap(if create.placement { space::X3 } else { 22. })
+        .child(heading);
+    if promote {
+        let help = localized!(
+            th,
+            "Keep this thread’s history, machine and model. The lead will plan and delegate work in {project_name}.",
+            "Conserva el historial, el equipo y el modelo del hilo. El agente principal planificará y delegará el trabajo en {project_name}."
         );
-    if !promote {
-        // One machine or Auto: the app's segmented control, as Settings picks one of a few.
-        let mut names: Vec<&str> = vec![th.tr(ANY)];
-        names.extend(machines.iter().map(MachineId::as_str));
-        let on = create
-            .host
-            .as_ref()
-            .and_then(|h| machines.iter().position(|m| m == h))
-            .map_or(0, |i| i + 1);
-        let picks = machines.clone();
-        let hosts = parts::segmented_with(th, "named-swarm-hosts", &names, on, move |s: &mut State, i| {
-            s.create_host(i.checked_sub(1).and_then(|i| picks.get(i).cloned()))
-        });
-        form = form
-            .child(
-                col()
-                    .w_full()
-                    .gap(space::X2)
-                    .child(label(th, th.tr("Its chat runs on")))
-                    .child(hosts),
-            )
-            .child(
-                col()
-                    .w_full()
-                    .gap(space::X2)
-                    .child(label(th, th.tr("Model")))
-                    .child(field(
-                        th,
-                        &create.model,
-                        "named-swarm-model",
-                        th.tr("Model"),
-                        &default_model,
-                        |s| &mut s.hub.captains.create.as_mut().expect("the sheet is open").model,
-                    )),
-            );
+        form = form.child(text::para(th, help, brand::BODY).color(th.ink2));
     }
-    let mut runs = row().key("named-swarm-runs-on").w_full().gap(space::X2).wrap();
-    runs = runs.child(choice(
+    let group = |title: &str| col().w_full().gap(space::X2).child(label(th, title));
+    form = form.child(group(th.tr("Name")).child(field(
         th,
-        "named-swarm-runs",
-        th.tr(ANY),
-        create.runs_on.is_empty(),
-        |s| s.create_runs_on(None),
-    ));
-    for machine in &machines {
-        let m = machine.clone();
+        &create.name,
+        "named-swarm-name",
+        th.tr("Name"),
+        th.tr("Name"),
+        |s| &mut s.hub.captains.create.as_mut().expect("open sheet").name,
+        State::create_submit,
+    )));
+    if create.choose {
+        let repo = picker(th, create, Picker::Repo, &project_name, || {
+            s.store
+                .shell
+                .projects
+                .iter()
+                .filter(|p| !p.sidebar.scratch && !p.sidebar.archived)
+                .map(|p| {
+                    let id = p.id.clone();
+                    parts::menu_row(th, &p.name, create.project() == &id, false, None)
+                        .key(format!("named-swarm-repo-{id}"))
+                        .on_press(move |s: &mut State| s.create_project(id.clone()))
+                })
+                .collect()
+        });
+        form = form.child(group(&localized!(th, "Home repo", "Repositorio principal")).child(repo));
+    }
+    form = form.child(group(th.tr("Goal")).child(field(
+        th,
+        &create.goal,
+        "named-swarm-goal",
+        th.tr("Goal"),
+        th.tr("What it's for"),
+        |s| &mut s.hub.captains.create.as_mut().expect("open sheet").goal,
+        State::create_submit,
+    )));
+    if !promote && create.choose {
+        form = form.child(lead(s, th, create, &default_model));
+    }
+    if create.choose {
+        form = form.child(
+            row().child(
+                theme::button(th, "named-swarm-placement", th.tr("Machines"), Tone::Quiet)
+                    .expanded(create.placement)
+                    .on_press(|s: &mut State| {
+                        if let Some(c) = &mut s.hub.captains.create {
+                            c.placement = !c.placement;
+                        }
+                    }),
+            ),
+        );
+    }
+    if create.placement {
+        if !promote {
+            // One machine or Auto: the app's segmented control, as Settings picks one of a few.
+            let mut names: Vec<&str> = vec![th.tr(ANY)];
+            names.extend(machines.iter().map(MachineId::as_str));
+            let on = create
+                .host
+                .as_ref()
+                .and_then(|h| machines.iter().position(|m| m == h))
+                .map_or(0, |i| i + 1);
+            let picks = machines.clone();
+            let hosts =
+                parts::segmented_with(th, "named-swarm-hosts", &names, on, move |s: &mut State, i| {
+                    s.create_host(i.checked_sub(1).and_then(|i| picks.get(i).cloned()))
+                });
+            form = form
+                .child(
+                    col()
+                        .w_full()
+                        .gap(space::X2)
+                        .child(label(th, th.tr("Its chat runs on")))
+                        .child(hosts),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .gap(space::X2)
+                        .child(label(th, th.tr("Model")))
+                        .child(field(
+                            th,
+                            &create.model,
+                            "named-swarm-model",
+                            th.tr("Model"),
+                            &default_model,
+                            |s| &mut s.hub.captains.create.as_mut().expect("the sheet is open").model,
+                            State::create_submit,
+                        )),
+                );
+        }
+        let mut runs = row().key("named-swarm-runs-on").w_full().gap(space::X2).wrap();
         runs = runs.child(choice(
             th,
             "named-swarm-runs",
-            machine.as_str(),
-            create.runs_on.contains(machine),
-            move |s| s.create_runs_on(Some(m.clone())),
+            th.tr(ANY),
+            create.runs_on.is_empty(),
+            |s| s.create_runs_on(None),
         ));
+        for machine in &machines {
+            let m = machine.clone();
+            runs = runs.child(choice(
+                th,
+                "named-swarm-runs",
+                machine.as_str(),
+                create.runs_on.contains(machine),
+                move |s| s.create_runs_on(Some(m.clone())),
+            ));
+        }
+        form = form.child(
+            col()
+                .w_full()
+                .gap(space::X2)
+                .child(label(th, th.tr("Its agents run on")))
+                .child(runs),
+        );
     }
-    form = form.child(
-        col()
-            .w_full()
-            .gap(space::X2)
-            .child(label(th, th.tr("Its agents run on")))
-            .child(runs),
-    );
     if let Some(error) = &create.error {
         form = form.child(
             text::para(th, error.clone(), text::UI)
@@ -469,7 +533,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
     .key("named-swarm-create")
     .on_press(|s: &mut State| s.create_submit());
     Some(
-        form.child(
+        col().w(508.).gap(space::X4).child(form).child(
             parts::sheet_actions(th)
                 .child(
                     theme::button_keys(
@@ -499,7 +563,12 @@ pub fn overlay(s: &State, th: &Theme) -> El {
 
 /// Escape closes the sheet.
 pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
-    if s.hub.captains.create.is_some() && key.key == Key::Escape {
+    if key.key == Key::Escape
+        && let Some(c) = &mut s.hub.captains.create
+    {
+        if c.picker.take().is_some() {
+            return true;
+        }
         s.close_create();
         return true;
     }
