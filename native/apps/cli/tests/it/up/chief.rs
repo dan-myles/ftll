@@ -660,7 +660,8 @@ async fn approve(root: &Path, up: &Up, app: &mut Client, thread: &ThreadId, targ
         "This is a disposable empty test thread. Call ftll_thread exactly once with \
         action delete, thread {target}, reason 'Remove the empty fixture'. Pass this exact \
         decision_card object: {card}. Stop when approval is requested. \
-        On approval, acknowledge with OK and use no tools."
+        For the return brief you can read ftll_queue list and ftll_chief today. \
+        Leave the decision for me. On approval, acknowledge with OK and use no tools."
     );
     let result = ask(app, thread, &prompt, "ftll_thread", "delete").await;
     assert!(result.contains("Asked the user"), "{result}");
@@ -671,7 +672,9 @@ async fn approve(root: &Path, up: &Up, app: &mut Client, thread: &ThreadId, targ
     check_card(&entry, thread);
     let key = entry.key;
     returned(&mut observer, thread, &key).await;
-    let brief = gateway_reply(app, thread, &[]).await.0;
+    // Construct may check the Inbox and Today before writing the brief.
+    // Its own decisions are human-only. Verify it left ours for the desktop.
+    let brief = gateway_reply(app, thread, &["ftll_queue", "ftll_chief"]).await.0;
     let log = transcript(app, thread).await;
     let mut delivered = false;
     let mut replied = false;
@@ -679,11 +682,20 @@ async fn approve(root: &Path, up: &Up, app: &mut Client, thread: &ThreadId, targ
         match &item.body {
             TurnItemBody::UserMessage { text, .. } => delivered = text.contains("The user returned"),
             TurnItemBody::AssistantMessage { text, .. } => replied |= !text.trim().is_empty(),
+            TurnItemBody::Tool { name, input, .. } => assert!(
+                matches!(
+                    (name.as_str(), input["action"].as_str()),
+                    ("ftll_queue", Some("list")) | ("ftll_chief", Some("today" | "activity"))
+                ),
+                "unexpected {name} action during the return brief"
+            ),
             _ => {}
         }
     }
     assert!(delivered && replied, "Construct posted a catch-up in chat");
     assert!(result.contains(&key));
+    let mut observer = client(up, root).await;
+    assert_eq!(decision(&mut observer).await.key, key);
     observer
         .request(Request::SubscribeShell { after: None })
         .await
