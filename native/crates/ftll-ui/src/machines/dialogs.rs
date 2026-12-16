@@ -32,10 +32,15 @@ impl State {
             || m.ssh.is_some()
             // Thread transfer (H9)
             || m.mover.is_some()
+            || self.boat.dialog()
     }
 
     /// Closes whichever dialog is open, as Escape or a press outside does.
     pub fn close_machines_dialog(&mut self) {
+        if self.boat.dialog() {
+            self.dismiss_boat_sheet();
+            return;
+        }
         // Roles (O2): stops looking on the LAN and any ask under way.
         self.close_connect();
         let m = &mut self.machines;
@@ -748,7 +753,8 @@ pub fn view(s: &State, th: &Theme) -> El {
     }
     let th = glass::admitted(th, s.appearance.machines);
     let th = &th;
-    let content = super::transfer::view(s, th)
+    let content = crate::boat::sheets::view(s, th)
+        .or_else(|| super::transfer::view(s, th))
         .or_else(|| pair(s, th))
         .or_else(|| approve(s, th))
         .or_else(|| revoke(s, th))
@@ -771,7 +777,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.machines_dialog() {
         return false;
     }
-    if super::picker::on_key(s, key, tx) {
+    if crate::boat::sheets::on_key(s, key) || super::picker::on_key(s, key, tx) {
         return true;
     }
     // Thread transfer (H9)

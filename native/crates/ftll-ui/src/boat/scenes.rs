@@ -169,7 +169,7 @@ pub fn setting_up(s: &mut State) {
     let mut rent = rent();
     rent.machines = vec![rented(
         "i4",
-        "boat-9d1e77",
+        "boat-3",
         "default",
         "running",
         "ready",
@@ -178,6 +178,16 @@ pub fn setting_up(s: &mut State) {
         2_000,
     )];
     with_rent(s, rent);
+}
+
+pub fn setup_sheet(s: &mut State) {
+    setting_up(s);
+    s.show_boat_setup("i4".into());
+}
+
+pub fn cancel_setup(s: &mut State) {
+    setup_sheet(s);
+    s.confirm_setup_cancel(true);
 }
 
 /// Settings › Machines, Boat connected.

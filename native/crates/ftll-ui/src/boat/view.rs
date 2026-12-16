@@ -7,10 +7,10 @@
 
 use crate::i18n::Translate;
 use ftll_design::theme::brand::MachineIcon;
-use ftll_protocol::provision::{Provider, Rented};
+use ftll_protocol::provision::Rented;
 use rune::{El, col, el, row, text_input};
 
-use super::{Act, AddForm, TTL_HOURS, rent};
+use super::{Act, rent, setting_up};
 use crate::app::State;
 use crate::theme::parts::{self, Look, Tone};
 use crate::theme::{self, Status, Theme, glass, radius, size, space, text};
@@ -22,7 +22,7 @@ pub fn dollars(micro: u64) -> String {
 }
 
 /// `4 vCPU, 8 GB` for a Boat size.
-fn shape(size: &str) -> Option<(u32, u32)> {
+pub(super) fn shape(size: &str) -> Option<(u32, u32)> {
     Some(match size {
         "small" => (2, 4),
         "default" => (4, 8),
@@ -32,7 +32,7 @@ fn shape(size: &str) -> Option<(u32, u32)> {
     })
 }
 
-fn hours_words(th: &Theme, secs: u64) -> String {
+pub(super) fn hours_words(th: &Theme, secs: u64) -> String {
     let h = secs / 3600;
     if secs.is_multiple_of(3600) {
         localized!(th, "{h} h", "{h} h")
@@ -41,7 +41,7 @@ fn hours_words(th: &Theme, secs: u64) -> String {
     }
 }
 
-fn provider_words(th: &Theme, state: &str) -> String {
+pub(super) fn provider_words(th: &Theme, state: &str) -> String {
     match state {
         "requested" => localized!(th, "Requested", "Solicitada"),
         "starting" => localized!(th, "Starting", "Arrancando"),
@@ -63,7 +63,7 @@ fn provider_mark(state: &str) -> Status {
     }
 }
 
-fn health_words(th: &Theme, health: &str) -> String {
+pub(super) fn health_words(th: &Theme, health: &str) -> String {
     match health {
         "pending" => localized!(th, "Not set up yet", "Sin configurar"),
         "pairing" => localized!(th, "Joining this construct", "Uniéndose al constructo"),
@@ -86,6 +86,7 @@ fn health_mark(health: &str) -> Status {
 
 fn op_words(th: &Theme, op: &str) -> String {
     match op {
+        "cancel" => localized!(th, "Cancelling setup", "Cancelando la configuración"),
         "create" => localized!(th, "Creating at Boat", "Creando en Boat"),
         "bootstrap" => localized!(th, "Installing FTLL and pairing", "Instalando FTLL y emparejando"),
         "stop" => localized!(th, "Stopping", "Deteniendo"),
@@ -256,6 +257,18 @@ pub enum Foot {
 
 pub fn actions(s: &State, th: &Theme, m: &Rented) -> Foot {
     let id = m.id.clone();
+    if setting_up(m) || m.op.as_deref() == Some("cancel") {
+        return Foot::Buttons {
+            lead: Vec::new(),
+            delete: theme::button(
+                th,
+                &format!("boat-setup-{id}"),
+                &localized!(th, "View setup", "Ver configuración"),
+                Tone::Secondary,
+            )
+            .on_press(move |s: &mut State| s.show_boat_setup(id.clone())),
+        };
+    }
     let confirm = s
         .boat
         .confirm
@@ -428,147 +441,6 @@ fn tile(s: &State, th: &Theme, m: &Rented, now: i64) -> El {
         .border_sides(glass::BOTTOM, th.line_strong)
 }
 
-fn add_form(th: &Theme, provider: &Provider, form: &AddForm) -> El {
-    let sizes: Vec<&str> = provider.guard.sizes.iter().map(String::as_str).collect();
-    let size_on = sizes.iter().position(|s| *s == form.size).unwrap_or(0);
-    let hours: Vec<u64> = TTL_HOURS
-        .iter()
-        .copied()
-        .filter(|h| h * 3600 <= provider.guard.ttl_max_secs)
-        .collect();
-    let hour_names: Vec<String> = hours.iter().map(|h| format!("{h} h")).collect();
-    let hour_refs: Vec<&str> = hour_names.iter().map(String::as_str).collect();
-    let ttl_on = hours.iter().position(|h| *h == form.ttl_hours).unwrap_or(0);
-    let sizes_owned: Vec<String> = provider.guard.sizes.clone();
-    let role = |key: &str, name: String, on: bool, about: String| {
-        let duty = key.to_owned();
-        row()
-            .w_full()
-            .gap(space::X3)
-            .center_y()
-            .child(
-                col()
-                    .grow(1.0)
-                    .shrink()
-                    .child(text::line(th, name, text::UI).color(th.ink))
-                    .child(text::caption(th, about).color(th.ink3)),
-            )
-            .child(
-                parts::switch(th, &format!("boat-role-{key}"), on)
-                    .on_press(move |s: &mut State| s.toggle_boat_role(&duty)),
-            )
-    };
-    col()
-        .key("boat-add")
-        .w_full()
-        .gap(space::X3)
-        .px(space::X4)
-        .py(space::X3)
-        .fill(th.well)
-        .radius(radius::CONTROL)
-        .child(
-            text::line(
-                th,
-                localized!(th, "Add a Boat machine", "Añadir una máquina Boat"),
-                text::UI_STRONG,
-            )
-            .color(th.ink),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(space::X3)
-                .center_y()
-                .child(
-                    text::caption(th, localized!(th, "Size", "Tamaño"))
-                        .color(th.ink3)
-                        .w(size::CONTROL * 3.0),
-                )
-                .child(parts::segmented_with(
-                    th,
-                    "boat-size",
-                    &sizes,
-                    size_on,
-                    move |s: &mut State, i| {
-                        if let Some(size) = sizes_owned.get(i) {
-                            s.pick_boat_size(size.clone());
-                        }
-                    },
-                )),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(space::X3)
-                .center_y()
-                .child(
-                    text::caption(th, localized!(th, "Auto-stop", "Parada"))
-                        .color(th.ink3)
-                        .w(size::CONTROL * 3.0),
-                )
-                .child(parts::segmented_with(
-                    th,
-                    "boat-ttl",
-                    &hour_refs,
-                    ttl_on,
-                    move |s: &mut State, i| {
-                        if let Some(h) = hours.get(i) {
-                            s.pick_boat_ttl(*h);
-                        }
-                    },
-                )),
-        )
-        .child(role(
-            "builds",
-            localized!(th, "Builds", "Compilaciones"),
-            form.builds,
-            localized!(
-                th,
-                "Runs ftll_build jobs for any thread",
-                "Ejecuta trabajos de ftll_build para cualquier hilo"
-            ),
-        ))
-        .child(role(
-            "threads",
-            localized!(th, "Threads", "Hilos"),
-            form.threads,
-            localized!(
-                th,
-                "New threads may run here",
-                "Los hilos nuevos pueden correr aquí"
-            ),
-        ))
-        .child(role(
-            "devices",
-            localized!(th, "Android devices", "Dispositivos Android"),
-            form.devices,
-            localized!(
-                th,
-                "Android emulators through Simlock. Boat is Linux: never iOS or macOS.",
-                "Emuladores Android con Simlock. Boat es Linux: nunca iOS ni macOS."
-            ),
-        ))
-        .child(
-            row()
-                .w_full()
-                .gap(space::X2)
-                .child(el().grow(1.0))
-                .child(
-                    theme::button(th, "boat-add-cancel", th.tr("Cancel"), Tone::Quiet)
-                        .on_press(State::close_boat_add),
-                )
-                .child(
-                    theme::button(
-                        th,
-                        "boat-add-go",
-                        &localized!(th, "Add machine", "Añadir máquina"),
-                        Tone::Primary,
-                    )
-                    .on_press(State::add_boat_machine),
-                ),
-        )
-}
-
 /// The Boat section of the Machines screen, for an admin whose commander knows Boat.
 pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
     let rent = rent(s)?;
@@ -613,7 +485,7 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
             )
         }))
         .child(el().grow(1.0));
-    if rent.provider.connected && s.boat.add.is_none() {
+    if rent.provider.connected && !s.boat.adding() {
         line = line.child(theme::motion::appear(
             theme::button(
                 th,
@@ -632,7 +504,9 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
                 .color(th.ink2),
         );
     }
-    if let Some(error) = &s.boat.error {
+    if let Some(error) = &s.boat.error
+        && !s.boat.dialog()
+    {
         body = body.child(theme::motion::unfold(
             row()
                 .key("boat-error")
@@ -646,9 +520,6 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
                         .shrink(),
                 ),
         ));
-    }
-    if let Some(form) = &s.boat.add {
-        body = body.child(theme::motion::unfold(add_form(th, &rent.provider, form)));
     }
     // Machines whose satellite joined live in Machines above; only those still on their way here.
     let unjoined: Vec<&Rented> = rent.machines.iter().filter(|m| !super::in_fleet(s, m)).collect();
@@ -782,7 +653,9 @@ pub fn settings_card(s: &State, th: &Theme) -> Option<El> {
         ));
     }
     // Motion (A1): what Boat refused, and what a disconnect left, unfold in and fold away.
-    if let Some(error) = &s.boat.error {
+    if let Some(error) = &s.boat.error
+        && !s.boat.dialog()
+    {
         rows.push(theme::motion::unfold(crate::settings::view::failure(
             th,
             "boat-settings-error",

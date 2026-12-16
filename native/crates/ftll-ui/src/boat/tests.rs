@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use ftll_client::{Outbox, Update};
 use ftll_protocol::provision::{After, Command};
 use ftll_protocol::{Command as Any, Delivery, Reply, RequestId, RpcError, ThreadId};
-use rune::{Env, Runtime};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use super::scenes;
 use crate::app::{self, State};
@@ -47,6 +47,14 @@ fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
     rt.on_key = Some(app::on_key);
     rt.frame(0.0);
     (rt, recorder)
+}
+
+fn key(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
+    rt.frame(1. / 60.);
 }
 
 fn press(rt: &mut Runtime<State>, key: &str) {
@@ -182,24 +190,20 @@ fn adding_sends_the_size_auto_stop_and_roles_chosen() {
     let (mut rt, recorder) = runtime(scenes::screen);
     press(&mut rt, "boat-add-open");
     assert!(shown(&rt, "boat-add"));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
     press(&mut rt, "boat-role-threads");
     press(&mut rt, "boat-add-go");
-    match sent(&recorder).last() {
-        Some(Command::Add {
-            name: None,
-            provider,
-            size,
-            ttl_secs,
-            duties,
-        }) => {
-            assert_eq!(
-                (provider.as_str(), size.as_str(), *ttl_secs),
-                ("boat", "default", Some(3600))
-            );
-            assert_eq!(duties, &vec!["threads".to_owned(), "builds".to_owned()]);
-        }
-        other => panic!("{other:?}"),
-    }
+    assert_eq!(
+        sent(&recorder),
+        [Command::Add {
+            name: Some("boat-4".into()),
+            provider: "boat".into(),
+            size: "default".into(),
+            ttl_secs: Some(3600),
+            duties: vec!["threads".into(), "builds".into()],
+        }]
+    );
     // A refusal (over the running limit) keeps the form and says why.
     fail(
         &mut rt,
@@ -217,6 +221,32 @@ fn adding_sends_the_size_auto_stop_and_roles_chosen() {
     });
     rt.frame(1.0 / 60.0);
     assert!(shown(&rt, "boat-add"));
+
+    press(&mut rt, "boat-size");
+    press(&mut rt, "boat-size-small");
+    press(&mut rt, "boat-ttl");
+    press(&mut rt, "boat-ttl-7200");
+    press(&mut rt, "boat-name");
+    rt.paste("-");
+    rt.frame(0.);
+    key(&mut rt, Key::Enter);
+    assert!(text(&rt, "boat-error").unwrap().contains("lowercase"));
+    assert_eq!(sent(&recorder).len(), 1);
+    press(&mut rt, "boat-name");
+    rt.paste("extra");
+    rt.frame(0.);
+    key(&mut rt, Key::Enter);
+    press(&mut rt, "boat-add-go");
+    assert_eq!(
+        &sent(&recorder)[1..],
+        &[Command::Add {
+            name: Some("boat-4-extra".into()),
+            provider: "boat".into(),
+            size: "small".into(),
+            ttl_secs: Some(7200),
+            duties: vec!["threads".into(), "builds".into()],
+        }]
+    );
 }
 
 #[test]
@@ -247,7 +277,7 @@ fn disconnect_asks_first_and_says_what_stays() {
 
 #[test]
 fn a_machine_still_joining_shows_in_the_boat_section_with_both_states() {
-    let (rt, _) = runtime(scenes::setting_up);
+    let (mut rt, recorder) = runtime(scenes::setting_up);
     // No satellite yet, so no fleet tile: its full tile stays in the Boat section.
     assert!(shown(&rt, "boat-machine-i4"));
     assert_eq!(text(&rt, "boat-provider-i4").as_deref(), Some("Running"));
@@ -256,4 +286,31 @@ fn a_machine_still_joining_shows_in_the_boat_section_with_both_states() {
         Some("Joining this construct")
     );
     assert!(text(&rt, "boat-op-i4").unwrap().contains("Installing FTLL"));
+
+    press(&mut rt, "boat-setup-i4");
+    assert!(shown(&rt, "boat-progress"));
+    press(&mut rt, "boat-hide");
+    assert!(!shown(&rt, "boat-setup"));
+    press(&mut rt, "boat-setup-i4");
+    press(&mut rt, "boat-setup-cancel");
+    key(&mut rt, Key::Escape);
+    assert!(shown(&rt, "boat-hide"));
+    press(&mut rt, "boat-setup-cancel");
+    assert!(sent(&recorder).is_empty());
+    press(&mut rt, "boat-cancel-go");
+    assert_eq!(sent(&recorder), [Command::Cancel { id: "i4".into() }]);
+}
+
+#[test]
+fn a_machine_that_finishes_while_asking_cannot_be_cancelled() {
+    let (mut rt, recorder) = runtime(scenes::cancel_setup);
+    rt.update(|s, _| {
+        let mut fleet = s.store.fleet.clone().unwrap();
+        crate::scenes::motion::machines::boat_join(&mut fleet);
+        crate::machines::scenes::with_fleet(s, fleet);
+    });
+    rt.frame(0.);
+    assert!(shown(&rt, "boat-hide") && !shown(&rt, "boat-cancel-go"));
+    key(&mut rt, Key::Enter);
+    assert!(sent(&recorder).is_empty());
 }

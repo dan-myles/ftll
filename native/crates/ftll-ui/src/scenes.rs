@@ -440,6 +440,8 @@ pub const SCENES: &[Scene] = &[
     ("boat-add", crate::boat::scenes::add),
     ("boat-confirm", crate::boat::scenes::confirm),
     ("boat-setting-up", crate::boat::scenes::setting_up),
+    ("boat-setup", crate::boat::scenes::setup_sheet),
+    ("boat-cancel-setup", crate::boat::scenes::cancel_setup),
     ("boat-settings", crate::boat::scenes::settings),
     ("motion-boat-settings", crate::boat::scenes::card_motion),
     (
