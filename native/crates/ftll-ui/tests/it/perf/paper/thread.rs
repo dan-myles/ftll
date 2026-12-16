@@ -235,3 +235,62 @@ fn scrolling_a_long_fork_history_leaves_the_conversation_in_place() {
     runs.sort();
     assert!(runs[1] < Duration::from_millis(2), "split scroll p99 {runs:?}");
 }
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::thread::sent_images -- --nocapture --test-threads=1"
+)]
+fn sent_images_and_the_viewer_rest_between_actions() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("sent-images", "thumb-u1-0"),
+        ("sent-image-loading", "thumb-status-u1-1"),
+        ("sent-image-missing", "thumb-retry-u1-1"),
+        ("image-zoom", "image-scale"),
+        ("image-pixels", "zoomed-image"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+
+    // The second zoom covers enough of this window to require a solid sheet.
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let mut rt = window(ftll_ui::thread::scenes::sent_images);
+        rt.set_viewport((900., 700.), 2.);
+        rt.frame(0.);
+        rests(&mut rt, "image thumbnails");
+        for (key, width) in [
+            ("thumb-u1-0", 128.),
+            ("image-scale", 256.),
+            ("image-scale", 512.),
+            ("image-next", 128.),
+            ("image-previous", 128.),
+            ("image-close", 0.),
+        ] {
+            let start = Instant::now();
+            rt.click(key);
+            rt.frame(FRAME);
+            let elapsed = start.elapsed();
+            emit(key, width as usize, elapsed);
+            *run = (*run).max(elapsed);
+            rt.state.transcript.images.wait();
+            rests(&mut rt, key);
+            if width == 0. {
+                assert!(rt.find("image-sheet").is_none());
+                continue;
+            }
+            assert_eq!(rt.presented("zoomed-image").unwrap().0[2], width);
+            if width == 512. {
+                let sheet = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some("image-sheet"))
+                    .unwrap();
+                assert_eq!(sheet.backdrop_blur, 0.);
+            }
+        }
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(8), "image viewer {runs:?}");
+}

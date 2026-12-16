@@ -267,7 +267,12 @@ fn account_usage_in_settings_and_setup_paints_and_rests() {
         "account-usage-acc_work",
         Activity::Still,
     );
-    page_budget("ob-account-usage", "ob-manage-personal", Activity::Still);
+    page_budget_at(
+        "ob-account-usage",
+        "ob-usage-work",
+        Activity::Still,
+        (1350., 900.),
+    );
 }
 
 /// A joined machine can sit beside a fresh invitation. The new invitation
