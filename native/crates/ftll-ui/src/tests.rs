@@ -13,6 +13,7 @@ struct Recorder {
     sent: Mutex<Vec<Command>>,
     watched: Mutex<Vec<ThreadId>>,
     retries: Mutex<usize>,
+    pauses: Mutex<usize>,
 }
 
 impl Outbox for Recorder {
@@ -27,6 +28,15 @@ impl Outbox for Recorder {
     }
 
     fn unwatch(&self, _: ThreadId) {}
+
+    fn retry_in(&self) -> Option<std::time::Duration> {
+        Some(std::time::Duration::from_millis(3150))
+    }
+
+    fn pause_connecting(&self) -> bool {
+        *self.pauses.lock().unwrap() += 1;
+        true
+    }
 
     fn reconnect(&self) -> bool {
         *self.retries.lock().unwrap() += 1;
@@ -62,6 +72,28 @@ fn an_empty_app_says_how_to_start() {
         rt.find("add-project").is_some(),
         "the + beside Threads adds a project"
     );
+}
+
+#[test]
+fn cancelling_first_contact_keeps_the_target_until_retry() {
+    let (mut rt, recorder) = runtime(scenes::states::connecting);
+    rt.poll = Some(crate::app::poll);
+    rt.frame(0.);
+    press(&mut rt, "cancel-connection");
+    assert_eq!(*recorder.pauses.lock().unwrap(), 1);
+    rt.update(|s, _| s.apply(Update::Connecting));
+    rt.frame(10.);
+    assert!(rt.find("contact-paused").is_some());
+    assert_eq!(
+        crate::machines::remote_commander(&rt.state).as_deref(),
+        Some("stapler")
+    );
+    press(&mut rt, "retry-commander");
+    assert_eq!(*recorder.retries.lock().unwrap(), 1);
+    assert!(rt.find("cancel-connection").is_some());
+    rt.update(|s, _| scenes::connected(s));
+    rt.frame(0.);
+    assert!(rt.find("cancel-connection").is_none());
 }
 
 #[test]
@@ -127,6 +159,11 @@ fn a_lost_connection_keeps_the_thread_open_while_retrying() {
     assert!(rt.find("connection-error").is_none());
     press(&mut rt, "connection-details");
     assert!(rt.find("connection-error").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("Retrying in 4 seconds…"))
+    );
     rt.update(|s, _| s.apply(Update::Connecting));
     rt.frame(0.);
     assert!(rt.find("connection-error").is_some());

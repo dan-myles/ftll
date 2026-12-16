@@ -45,5 +45,10 @@
   {"t": 20.0, "type": "mark", "name": "done"},
   {"t": 20.2, "type": "click", "key": "open-ftll", "wait_s": 30},
   {"t": 20.5, "type": "move", "key": "composer-input", "wait_s": 60},
-  {"t": 21.0, "type": "mark", "name": "first-thread"}
+  {"t": 20.7, "type": "click", "key": "connection-lamp", "wait_s": 60},
+  {"t": 21.0, "type": "move", "key": "connection-card", "wait_s": 60},
+  {"t": 21.2, "type": "mark", "name": "connection"},
+  {"t": 21.4, "type": "key", "name": "Escape"},
+  {"t": 21.8, "type": "move", "key": "connection-lamp", "wait_s": 60},
+  {"t": 22.0, "type": "mark", "name": "first-thread"}
 ]

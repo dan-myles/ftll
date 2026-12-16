@@ -7,6 +7,10 @@
 //! [`OFFLINE_AFTER`] ago is reconnecting, longer is offline, and one that came back says so for
 //! [`BACK_FOR`].
 
+mod recovery;
+pub(crate) use recovery::banner;
+
+use ftll_design::theme::brand;
 use ftll_protocol::machine::Route;
 use rune::{El, col, row};
 
@@ -29,6 +33,8 @@ pub enum Phase {
     Connected,
     /// Connecting for the first time (a launch, or a switch).
     Connecting,
+    /// A cancelled first dial retains its saved pairing.
+    Paused,
     /// Redialing cannot restore this link until the app updates.
     UpdateRequired { installing: bool },
     /// The link dropped a moment ago and is being tried again.
@@ -56,6 +62,12 @@ pub fn phase(s: &State) -> Phase {
         return Phase::UpdateRequired {
             installing: s.app_update.installing,
         };
+    }
+    if s.first_contact == crate::home::FirstContact::Paused {
+        return Phase::Paused;
+    }
+    if s.first_contact == crate::home::FirstContact::Unreachable && s.store.shell.seq.is_none() {
+        return Phase::Offline;
     }
     let now = s.sidebar.now();
     let off = &s.offline;
@@ -87,7 +99,7 @@ pub fn phase(s: &State) -> Phase {
 /// Whether the strip steps with time: a reconnect counts its seconds beside the thinking strip.
 /// ("Back" folds away on one wake, not the pacer.)
 pub fn live(s: &State) -> bool {
-    matches!(phase(s), Phase::Reconnecting { .. })
+    matches!(phase(s), Phase::Reconnecting { .. }) || (s.offline.details && s.offline.lost_at.is_some())
 }
 
 /// How a route is said in the lamp: short. The fleet map's link chip uses the same words.
@@ -137,6 +149,10 @@ pub fn lamp_line(s: &State, th: &Theme) -> (Status, String) {
                 "Tu constructo requiere una app más reciente"
             ),
         ),
+        Phase::Paused => (
+            Status::Offline,
+            localized!(th, "Connection paused", "Conexión en pausa"),
+        ),
         Phase::Connecting => (
             Status::Running,
             localized!(th, "Connecting to {name}…", "Conectando con {name}…"),
@@ -149,18 +165,133 @@ pub fn lamp_line(s: &State, th: &Theme) -> (Status, String) {
     }
 }
 
-/// The lamp in the sidebar's header: the mark and the line, pressed for the card.
-pub fn lamp(s: &State, th: &Theme) -> El {
-    let (status, line) = lamp_line(s, th);
-    let description = if matches!(phase(s), Phase::Connected | Phase::Back) {
+/// A link's route in the connection lamp's words (O2): "LAN · 4 ms", "Relay · 38 ms", "This Mac";
+/// the route alone when its round trip isn't known.
+pub(crate) fn route_chip(th: &Theme, route: Option<Route>, rtt: Option<u32>) -> String {
+    let word = th.tr(match route {
+        Some(Route::Local) => "This Mac",
+        Some(Route::Lan) => "LAN",
+        Some(Route::Direct) => "Direct",
+        Some(Route::Relayed | Route::RelayedCommander | Route::RelayedN0) => "Relay",
+        Some(Route::Ssh) => "SSH",
+        None => "Linked",
+    });
+    match rtt {
+        Some(ms) => format!("{word} · {ms} ms"),
+        None => word.to_owned(),
+    }
+}
+
+fn lamp_description(s: &State, th: &Theme, line: &str) -> String {
+    if matches!(phase(s), Phase::Connected | Phase::Back) {
         localized!(
             th,
             "Connected to your construct on {line}",
             "Conectado a tu constructo en {line}"
         )
     } else {
-        line.clone()
+        line.to_owned()
+    }
+}
+
+/// Keep the full description on the button even when the commander's name
+/// truncates. The optional round trip always comes from the current link.
+pub fn header(s: &State, th: &Theme) -> El {
+    use ftll_design::theme::connection;
+    use parts::Lamp;
+
+    let p = brand::palette(th);
+    let name = commander(s);
+    let phase = phase(s);
+    let link = s.store.link.as_ref();
+    let (light, route) = match phase {
+        Phase::Here | Phase::Back if crate::machines::remote_commander(s).is_none() => (
+            Lamp::Live,
+            route_chip(th, Some(Route::Local), link.and_then(|l| l.rtt_ms)),
+        ),
+        Phase::Here | Phase::Connected | Phase::Back => {
+            let word = match link {
+                Some(link) => route_chip(th, link.route, link.rtt_ms),
+                None => localized!(th, "Connected", "Conectado"),
+            };
+            (Lamp::Live, word)
+        }
+        Phase::Paused => (Lamp::Off, localized!(th, "Paused", "En pausa")),
+        Phase::UpdateRequired { installing: true } => {
+            (Lamp::Signal, localized!(th, "Updating", "Actualizando"))
+        }
+        Phase::UpdateRequired { installing: false } => {
+            (Lamp::Signal, localized!(th, "Update needed", "Actualiza la app"))
+        }
+        Phase::Connecting => (Lamp::Off, localized!(th, "Connecting", "Conectando")),
+        Phase::Reconnecting { .. } => (Lamp::Offline, localized!(th, "Reconnecting", "Reconectando")),
+        Phase::Offline => (Lamp::Offline, localized!(th, "Offline", "Sin conexión")),
     };
+    let up = light == Lamp::Live;
+    let (status, line) = lamp_line(s, th);
+    let description = lamp_description(s, th, &line);
+    let help = if matches!(phase, Phase::Here | Phase::Offline) {
+        format!("{name} · {line}")
+    } else {
+        description.clone()
+    };
+    let control = row()
+        .key("connection-lamp")
+        .role("button")
+        .label(description)
+        .help(help)
+        .focusable(true)
+        .hit()
+        .shrink()
+        .min_w(0.)
+        .center_y()
+        .gap(6.)
+        .px(7.)
+        .py(6.)
+        .radius(brand::RADIUS_CARD)
+        .border(1., p.border)
+        .fill(p.background.alpha(connection::CHIP_ALPHA))
+        .child(parts::lamp(th, light, 7.))
+        .child(
+            text::clipped(th, name, brand::mono(12., 500., 17.))
+                .key("connection-name")
+                .color(if up { p.foreground } else { p.muted_foreground })
+                .shrink()
+                .min_w(0.),
+        )
+        .child(motion::words(
+            th,
+            row().key(format!("lamp-line.{status:?}")).child(
+                text::line(th, route, brand::mono(11., 400., 17.))
+                    .key("connection-route")
+                    .color(p.muted_foreground),
+            ),
+        ));
+    row()
+        .key("sidebar-brand")
+        .w_full()
+        .min_h(crate::sidebar::BRAND_ROW)
+        .center_y()
+        .px(14.)
+        .pt(19.)
+        .pb(17.)
+        .children(connection::field(th, up))
+        .child(
+            row()
+                .window_drag()
+                .center_y()
+                .grow(1.)
+                .min_w(69.)
+                .h(31.)
+                .child(parts::connected_brand(th, s.motion.horizon)),
+        )
+        .child(theme::motion::hover(control, p.accent).on_press(State::toggle_connection_card))
+}
+
+/// The lamp in the sidebar's header: the mark and the line, pressed for the card.
+pub fn lamp(s: &State, th: &Theme) -> El {
+    let (status, line) = lamp_line(s, th);
+    let description = lamp_description(s, th, &line);
     theme::motion::hover(
         row()
             .key("connection-lamp")
@@ -185,7 +316,7 @@ pub fn lamp(s: &State, th: &Theme) -> El {
             )),
         th.hover,
     )
-    .on_press(|s: &mut State| s.offline.card = !s.offline.card)
+    .on_press(State::toggle_connection_card)
 }
 
 /// The app's version, and the commander's when it says one: `ftll 0.1.1 (build …)`.
@@ -247,113 +378,272 @@ pub fn facts(s: &State, th: &Theme) -> Vec<(String, String)> {
     out
 }
 
-/// The card the lamp opens.
-pub fn card(s: &State, th: &Theme) -> Option<El> {
-    if !s.offline.card {
+/// Paper's detail sheet stays anchored to the lamp, leaving the sidebar list in place.
+pub fn card(s: &State, th: &Theme, (w, h): (f32, f32)) -> Option<El> {
+    if !s.offline.card || s.sidebar.closed {
         return None;
     }
+    let name = commander(s);
     let client = crate::machines::remote_commander(s).is_some();
-    let rows = facts(s, th).into_iter().map(|(name, value)| {
+    let phase = phase(s);
+    let up = matches!(phase, Phase::Connected | Phase::Back | Phase::Here);
+    let link = s.store.link.as_ref().filter(|_| up);
+    let title = match phase {
+        Phase::Here | Phase::Back if !client => localized!(
+            th,
+            "This Mac runs your construct",
+            "Este Mac ejecuta tu constructo"
+        ),
+        Phase::Connected | Phase::Back => localized!(
+            th,
+            "Connected to your construct on {name}",
+            "Conectado a tu constructo en {name}"
+        ),
+        _ => lamp_line(s, th).1,
+    };
+    let detail = if !up {
+        s.offline.reason.clone()
+    } else if !client {
+        Some(localized!(
+            th,
+            "Keep this Mac awake so your other devices can reach it.",
+            "Mantén este Mac activo para que los demás dispositivos puedan conectarse."
+        ))
+    } else if matches!(
+        link.and_then(|l| l.route),
+        Some(Route::Relayed | Route::RelayedCommander | Route::RelayedN0)
+    ) {
+        Some(localized!(
+            th,
+            "This Mac reaches {name} through a relay. FTLL switches to a direct connection when it can.",
+            "Este Mac se conecta a {name} mediante un relé. FTLL usará una conexión directa cuando sea posible."
+        ))
+    } else {
+        None
+    };
+    let mut rows = Vec::new();
+    if up {
+        let route = if client {
+            route_chip(th, link.and_then(|l| l.route), None)
+        } else {
+            th.tr("Local").to_owned()
+        };
+        rows.push((localized!(th, "Route", "Ruta"), route));
+        if let Some(ms) = link.and_then(|l| l.rtt_ms) {
+            rows.push((localized!(th, "Round trip", "Ida y vuelta"), format!("{ms} ms")));
+        }
+        if let Some(at) = s.offline.connected_at {
+            rows.push((
+                localized!(th, "Connected since", "Conectado desde"),
+                crate::sidebar::threads::clock(at),
+            ));
+        }
+    }
+    let fingerprint = if client {
+        s.machines.connector.as_ref().and_then(|c| c.remote_key())
+    } else if up {
+        s.machines
+            .reach
+            .network
+            .as_ref()
+            .and_then(|n| n.endpoint.as_ref())
+            .filter(|key| !key.is_empty())
+            .map(|key| key.chars().take(10).collect())
+    } else {
+        None
+    };
+    if let Some(key) = fingerprint {
+        rows.push((localized!(th, "Fingerprint", "Huella digital"), key));
+    }
+    let p = brand::palette(th);
+    let label = brand::geist(13., 400., 20.);
+    let items = rows.into_iter().map(|(name, value)| {
         row()
             .w_full()
-            .gap(space::X3)
-            .child(text::caption(th, name).color(th.ink3).w(96.0))
+            .gap(10.)
             .child(
-                text::para(th, value, text::CODE)
-                    .color(th.ink)
-                    .grow(1.0)
+                text::para(th, name, label)
+                    .color(p.muted_foreground)
+                    .grow(1.)
+                    .min_w(0.),
+            )
+            .child(
+                text::para(th, value, brand::CODE)
+                    .color(p.foreground)
                     .shrink()
+                    .min_w(0.)
                     .wrap_anywhere(),
             )
     });
-    Some(
-        motion::unfold_late(col())
-            .key("connection-card")
-            .w_full()
-            .px(space::X4)
-            .py(space::X3)
-            .gap(space::X2)
-            .border_sides(glass::BOTTOM, th.line)
-            .children(rows)
-            .children(version_line(s, th).map(|line| {
-                row()
-                    .key("connection-version")
-                    .w_full()
-                    .gap(space::X2)
-                    .center_y()
-                    .child(text::para(th, line, text::UI).color(th.ink).grow(1.0).shrink())
-                    .child(
-                        theme::button(
-                            th,
-                            "connection-update",
-                            &localized!(th, "Updates", "Actualizaciones"),
-                            Tone::Secondary,
-                        )
-                        .on_press(|s: &mut State| {
-                            s.open_settings_page(ftll_protocol::settings::Page::Updates)
-                        }),
-                    )
+    let open = theme::button(
+        th,
+        "connection-machines",
+        &localized!(th, "Open Machines", "Abrir Equipos"),
+        Tone::Primary,
+    )
+    .on_press(|s: &mut State| {
+        s.offline.card = false;
+        s.open_machines();
+    });
+    let actions = row().w_full().gap(8.).flex_wrap();
+    let actions = if client {
+        actions.child(open).child(
+            theme::button(
+                th,
+                "connection-disconnect",
+                &localized!(th, "Disconnect", "Desconectar"),
+                Tone::Quiet,
+            )
+            .on_press(State::disconnect_commander),
+        )
+    } else {
+        actions
+            .children(up.then(|| {
+                theme::button(
+                    th,
+                    "connection-pair",
+                    &localized!(th, "Pair a device", "Emparejar un dispositivo"),
+                    Tone::Primary,
+                )
+                .on_press(|s: &mut State| {
+                    s.offline.card = false;
+                    s.open_machines();
+                    s.pair(ftll_protocol::link::Role::Client);
+                })
             }))
             .child(
-                row()
-                    .gap(space::X2)
-                    .pt(space::X1)
-                    .flex_wrap()
-                    .children((!s.machines.fixed_commander).then(|| {
-                        theme::button(
-                            th,
-                            "connection-change",
-                            &localized!(th, "Change construct…", "Cambiar de constructo…"),
-                            Tone::Secondary,
-                        )
-                        .on_press(|s: &mut State| {
-                            s.offline.card = false;
-                            s.open_connect();
-                        })
-                    }))
-                    .children(client.then(|| {
-                        theme::button(
-                            th,
-                            "connection-disconnect",
-                            &localized!(th, "Disconnect", "Desconectar"),
-                            Tone::Quiet,
-                        )
-                        .on_press(|s: &mut State| s.disconnect_commander())
-                    })),
-            ),
+                theme::button(th, "connection-settings", th.tr("Settings"), Tone::Quiet).on_press(
+                    |s: &mut State| {
+                        s.offline.card = false;
+                        s.open_settings_page(ftll_protocol::settings::Page::ThisMac);
+                    },
+                ),
+            )
+    };
+    let width = 354_f32.min((w - 24.).max(1.));
+    let top = (theme::size::BAR + crate::sidebar::BRAND_ROW - 9.).min(h * 0.4);
+    let left = (theme::size::RAIL + 71.).min((w - width - 12.).max(0.));
+    let content = col()
+        .w_full()
+        .gap(18.)
+        .px(20.)
+        .py(20.)
+        .child(
+            row()
+                .w_full()
+                .gap(10.)
+                .center_y()
+                .child(parts::lamp(
+                    th,
+                    if up {
+                        parts::Lamp::Live
+                    } else {
+                        parts::Lamp::Offline
+                    },
+                    7.,
+                ))
+                .child(
+                    text::para(th, title, ftll_design::theme::connection::CARD_TITLE)
+                        .color(p.foreground)
+                        .grow(1.)
+                        .min_w(0.)
+                        .wrap_anywhere(),
+                ),
+        )
+        .children(detail.map(|v| {
+            text::para(th, v, brand::geist(14., 400., 21.))
+                .color(p.muted_foreground)
+                .wrap_anywhere()
+        }))
+        .children(items)
+        .children(version_line(s, th).map(|line| {
+            row()
+                .key("connection-version")
+                .w_full()
+                .gap(8.)
+                .center_y()
+                .child(text::para(th, line, label).color(p.foreground).grow(1.).min_w(0.))
+                .child(
+                    theme::button(
+                        th,
+                        "connection-update",
+                        &localized!(th, "Updates", "Actualizaciones"),
+                        Tone::Secondary,
+                    )
+                    .on_press(|s: &mut State| {
+                        s.offline.card = false;
+                        s.open_settings_page(ftll_protocol::settings::Page::Updates);
+                    }),
+                )
+        }))
+        .child(actions)
+        .children((!s.machines.fixed_commander).then(|| {
+            row().child(
+                theme::button(
+                    th,
+                    "connection-change",
+                    &localized!(th, "Change construct…", "Cambiar de constructo…"),
+                    Tone::Quiet,
+                )
+                .on_press(|s: &mut State| {
+                    s.offline.card = false;
+                    s.open_connect();
+                }),
+            )
+        }));
+    Some(
+        col()
+            .absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .child(
+                rune::el()
+                    .key("connection-dismiss")
+                    .absolute(0., 0.)
+                    .w_full()
+                    .h_full()
+                    .hit()
+                    .on_press(|s: &mut State| s.offline.card = false),
+            )
+            .child(glass::sheet(
+                th,
+                motion::unfold_late(col())
+                    .key("connection-card")
+                    .role("dialog")
+                    .label(th.tr("Connection"))
+                    .absolute(left, top)
+                    .w(width)
+                    .max_h((h - top - 12.).max(1.))
+                    .hit()
+                    .child(
+                        col()
+                            .w_full()
+                            .min_h(0.)
+                            .shrink()
+                            .scroll(rune::ScrollSpec { stick_bottom: false })
+                            .child(content),
+                    ),
+            )),
     )
 }
 
-/// The strip across the content while the link is down, and briefly when it is back: what is
-/// happening, and what still works.
-pub fn strip_words(s: &State, th: &Theme) -> Option<(Status, String)> {
+/// A brief confirmation when the same construct comes back.
+pub(crate) fn back_message(s: &State, th: &Theme) -> String {
     let name = commander(s);
-    match phase(s) {
-        Phase::Reconnecting { secs, attempt } => Some((
-            Status::Running,
-            localized!(
-                th,
-                "Reconnecting to {name}… (since {secs} s, attempt {attempt})",
-                "Reconectando con {name}… (hace {secs} s, intento {attempt})"
-            ),
-        )),
-        Phase::Offline => Some((
-            Status::Offline,
-            localized!(
-                th,
-                "Offline: {name} can't be reached. Threads you've opened stay readable; sending waits until it's back, and approvals can't be answered.",
-                "Sin conexión: no se puede llegar a {name}. Los hilos que abriste siguen legibles; los envíos esperan a que vuelva y las aprobaciones no se pueden responder."
-            ),
-        )),
-        Phase::Back => Some((
-            Status::Online,
-            localized!(th, "Back: connected to {name}.", "De vuelta: conectado a {name}."),
-        )),
-        _ => None,
-    }
+    localized!(th, "Back: connected to {name}.", "De vuelta: conectado a {name}.")
 }
 
 impl State {
+    fn toggle_connection_card(&mut self) {
+        self.offline.card = !self.offline.card;
+        if self.offline.card
+            && crate::machines::remote_commander(self).is_none()
+            && matches!(phase(self), Phase::Here | Phase::Back)
+        {
+            self.read_reach();
+        }
+    }
+
     /// Disconnect (a client): forgets this commander and opens setup's Connect step to pick one.
     pub fn disconnect_commander(&mut self) {
         self.offline.card = false;
@@ -441,11 +731,43 @@ pub fn scene_client(s: &mut State) {
     scene_base(s, Some("stapler"));
 }
 
+pub fn scene_relay(s: &mut State) {
+    scene_client(s);
+    let link = s.store.link.as_mut().expect("linked");
+    link.route = Some(Route::RelayedCommander);
+    link.rtt_ms = Some(38);
+}
+
+pub fn scene_connecting(s: &mut State) {
+    s.machines.connector = Some(std::sync::Arc::new(crate::machines::scenes::ClientOf(
+        "stapler".into(),
+    )));
+    s.store.connection = ftll_client::Connection::Connecting;
+    s.store.link = None;
+    s.offline.connected_at = None;
+    s.machines.commander_route = Some("TLS · stapler.local:7420".into());
+}
+
 pub fn scene_card(s: &mut State) {
     scene_base(s, Some("stapler"));
     // The commander on a newer build than this app.
     s.store.link.as_mut().expect("linked").software = Some("ftll 0.2.0 (build 9c3e1a7b2d04)".into());
     s.sidebar.clock = Some(1_000_000 + 47 * 60_000);
+    s.offline.card = true;
+}
+
+pub fn scene_relay_card(s: &mut State) {
+    scene_relay(s);
+    s.offline.card = true;
+}
+
+pub fn scene_here_card(s: &mut State) {
+    scene_here(s);
+    s.machines.reach.network = Some(ftll_protocol::machine::Network {
+        endpoint: Some("68af42c108a9".into()),
+        ..Default::default()
+    });
+    s.store.link.as_mut().expect("linked").rtt_ms = Some(1);
     s.offline.card = true;
 }
 
@@ -591,10 +913,7 @@ mod tests {
             says(&rt, "connection-lamp").as_deref(),
             Some("Connected to your construct on stapler · LAN · 4 ms")
         );
-        assert_eq!(
-            says(&rt, "lamp-line.Online").as_deref(),
-            Some("stapler · LAN · 4 ms")
-        );
+        assert_eq!(says(&rt, "connection-route").as_deref(), Some("LAN · 4 ms"));
         assert!(says(&rt, "connection-strip").is_none());
 
         // The link drops; three tries over 12 s.
@@ -613,13 +932,22 @@ mod tests {
         }
         assert_eq!(
             says(&rt, "connection-strip").as_deref(),
-            Some("Reconnecting to stapler… (since 12 s, attempt 3)")
+            Some("Reconnecting to stapler…")
         );
         assert!(live(&rt.state), "the seconds count");
+        rt.click("connection-details");
+        rt.frame(1. / 60.);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("Retrying for 12 s · Attempt 3"))
+        );
+        rt.click("connection-details");
+        rt.frame(1. / 60.);
 
         at(&mut rt, 1_031_000);
         assert!(
-            says(&rt, "connection-strip").is_some_and(|s| s.starts_with("Offline: stapler can't be reached")),
+            says(&rt, "connection-strip").as_deref() == Some("Offline"),
             "{:?}",
             says(&rt, "connection-strip")
         );
@@ -686,6 +1014,72 @@ mod tests {
     }
 
     #[test]
+    fn a_disconnected_draft_keeps_its_text_and_the_same_thread() {
+        let mut rt = runtime(Some("stapler"));
+        connected(&mut rt, "stapler");
+        let before = rt.state.selected.clone();
+        rt.update(|s: &mut State, _| s.composer.draft = rune::TextEdit::new("Keep the scroll anchor."));
+        apply(
+            &mut rt,
+            Update::Disconnected {
+                reason: "Link lost".into(),
+            },
+        );
+        assert_eq!(
+            says(&rt, "connection-strip").as_deref(),
+            Some("Disconnected from stapler")
+        );
+        rt.click("connection-details");
+        rt.frame(1. / 60.);
+        assert!(rt.find("connection-error").is_some());
+        connected(&mut rt, "stapler");
+        assert_eq!(rt.state.composer.draft.text, "Keep the scroll anchor.");
+        assert_eq!(rt.state.selected, before);
+    }
+
+    #[test]
+    fn header_keeps_the_route_visible_and_drops_an_old_round_trip() {
+        let name = "stapler-on-the-other-side-of-the-world";
+        let mut rt = runtime(Some(name));
+        assert_eq!(says(&rt, "connection-route").as_deref(), Some("Connecting"));
+        assert!(rt.find("connection-flow").is_none());
+        connected(&mut rt, name);
+        assert_eq!(says(&rt, "connection-route").as_deref(), Some("LAN · 4 ms"));
+        assert!(rt.find("connection-flow").is_some());
+        let (button, _) = rt.presented("connection-lamp").unwrap();
+        let (route, _) = rt.presented("connection-route").unwrap();
+        assert!(route[0] + route[2] <= button[0] + button[2]);
+        assert!(says(&rt, "connection-lamp").is_some_and(|s| s.contains(name)));
+        apply(
+            &mut rt,
+            Update::Link(LinkInfo {
+                name: name.into(),
+                software: None,
+                route: Some(Route::RelayedN0),
+                rtt_ms: None,
+            }),
+        );
+        assert_eq!(says(&rt, "connection-route").as_deref(), Some("Relay"));
+        apply(
+            &mut rt,
+            Update::Disconnected {
+                reason: "reset".into(),
+            },
+        );
+        assert_eq!(says(&rt, "connection-route").as_deref(), Some("Reconnecting"));
+        assert!(rt.find("connection-flow").is_none());
+        at(&mut rt, 1_031_000);
+        assert_eq!(says(&rt, "connection-route").as_deref(), Some("Offline"));
+        rt.click("connection-lamp");
+        rt.frame(1. / 60.);
+        assert!(rt.find("connection-card").is_some());
+        rt.click("connection-machines");
+        rt.frame(1. / 60.);
+        assert!(!rt.state.offline.card);
+        assert!(rt.state.machines.open);
+    }
+
+    #[test]
     fn on_the_commander_itself_the_lamp_says_so() {
         let mut rt = runtime(None);
         connected(&mut rt, "this-mac");
@@ -693,5 +1087,23 @@ mod tests {
             says(&rt, "connection-lamp").as_deref(),
             Some("This Mac runs your construct")
         );
+        rt.click("connection-lamp");
+        rt.frame(1. / 60.);
+        rt.update(|s: &mut State, _| {
+            s.machines.reach.network = Some(ftll_protocol::machine::Network {
+                endpoint: Some("68af42c108a9".into()),
+                ..Default::default()
+            });
+        });
+        rt.frame(1. / 60.);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("68af42c108"))
+        );
+        rt.click("connection-pair");
+        rt.frame(1. / 60.);
+        assert!(!rt.state.offline.card);
+        assert!(rt.state.machines.pair.is_some());
     }
 }

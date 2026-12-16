@@ -15,6 +15,9 @@ pub const GROUP: TextStyle = super::brand::geist(13., 500., 17.);
 pub const BAR_TITLE: TextStyle = super::brand::geist(13., 500., 20.);
 /// Tabular counts in the search result detail.
 pub const RESULT_VALUE: TextStyle = super::brand::mono(28., 400., 42.).tracking(-0.98);
+/// First contact and connection recovery in Paper 03 and 23.
+pub const CONTACT: TextStyle = super::brand::geist(30., 480., 45.).tracking(-0.84);
+pub const DIAL: TextStyle = super::brand::geist(26., 450., 39.).tracking(-0.65);
 /// Modal sheet heading in Paper 06.
 pub const SHEET_TITLE: TextStyle = super::brand::geist(25., 510., 37.).tracking(-0.7);
 /// Rows, meta, controls.
@@ -56,7 +59,9 @@ pub const FIGURE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).features(TNUM
 pub const READING: TextStyle = TextStyle::new(11.0, 500.0).mono().lh(16.0);
 
 /// Every size the type scale allows, before the system text scale.
-pub const SIZES: [f32; 24] = [
+pub const SIZES: [f32; 26] = [
+    CONTACT.size,
+    DIAL.size,
     SHEET_TITLE.size,
     super::brand::SECTION.size,
     super::brand::PANEL_TITLE.size,

@@ -498,8 +498,7 @@ fn version(s: &State, th: &Theme) -> u64 {
     // Connection lamp (O2): its line and card follow the link and its phase.
     (
         format!("{:?} {:?}", s.store.link, crate::connection::phase(s)),
-        s.offline.card,
-        s.offline.connected_at.map(|at| (s.sidebar.now() - at) / 60_000),
+        crate::connection::commander(s),
     )
         .hash(&mut h);
     // A TextEdit hashes everything it draws, IME composition included.
@@ -625,34 +624,21 @@ pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
     let th = &glass_th;
     let version = version(s, th);
     Some(rune::memo("sidebar-panel", (version, s.motion.horizon), || {
-        let title = if picture == Some(ftll_design::theme::backdrop::Backdrop::Lookout) {
+        let lookout = picture == Some(ftll_design::theme::backdrop::Backdrop::Lookout);
+        let title = if lookout {
             ftll_design::theme::station::masthead(th, true)
         } else {
-            row()
-                .key("sidebar-brand")
-                .window_drag()
-                .w_full()
-                .h(BRAND_ROW)
-                .pl(space::X2 + threads::INDENT)
-                .center_y()
-                .pr(space::X4)
-                .gap(space::X3)
-                .border_sides(theme::glass::BOTTOM, th.line)
-                .child(parts::connected_brand(th, s.motion.horizon))
-                .child(el().grow(1.0))
+            crate::connection::header(s, th)
         };
         col()
             .w_full()
             .h_full()
-            .children(theme::sheet_fade(th, BRAND_ROW))
+            .children(theme::sheet_fade(th, if lookout { size::BAR } else { BRAND_ROW }))
             .child(title)
-            // Connection lamp (O2): which commander, and how, always, on its own row.
-            .child(crate::connection::lamp(s, th))
-            .children(crate::connection::card(s, th))
+            .children(lookout.then(|| crate::connection::lamp(s, th)))
             .child(crate::chief::view::nav(s, th).key("sidebar-commander"))
             // One sheet under every row and header, the picture above it and in its margins.
             .child(
-                // Inserting the connection card above must not remount the list or reset its scroll.
                 // A step of the wordmark never rebuilds the rows beneath it.
                 rune::memo("sidebar-sheet", version, || {
                     theme::sheet(th, build(s, th))
@@ -666,7 +652,7 @@ pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
 }
 
 /// The wordmark's row at the top of the L frame's sidebar panel.
-pub const BRAND_ROW: f32 = 44.0;
+pub const BRAND_ROW: f32 = 67.0;
 
 /// The rail as the L frame's left leg.
 pub fn rail_chrome(s: &State, th: &Theme) -> El {

@@ -111,4 +111,61 @@ grep -q '"role":"client"' "$root/viewer/data/client/role.json"
 [[ ! -d $root/viewer/data/satellite && ! -e $root/viewer/home/Library/LaunchAgents ]]
 [[ $up = "$(cat "$root/up.pid")" ]]
 kill -0 "$up"
+# Exercise a lost live connection only after both roles have proved they
+# shared the original process. Its normal cleanup now happens mid-draft.
+if [[ ${FTLL_CHECK_DROP:-} == 1 ]]; then
+  HOME="$root/viewer/home" FTLL_DATA_DIR="$root/viewer/data" FTLL_CONFIG_DIR="$root/viewer/config" \
+    FTLL_PORT=$(free_port) python3 - "$root" "$up" <<'PY'
+import json
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import subprocess
+import sys
+import threading
+
+root = Path(sys.argv[1])
+with sqlite3.connect(root / "data/satellite/ftlld.sqlite") as database:
+    thread, = database.execute("SELECT id FROM threads").fetchone()
+draft = "Hold this draft while the connection is down."
+events = [
+    {"t": 0.1, "type": "click", "key": f"thread-{thread}", "wait_s": 60},
+    {"t": 0.3, "type": "click", "key": "composer-input", "wait_s": 60},
+    {"t": 0.5, "type": "paste", "text": draft},
+    {"t": 0.7, "type": "mark", "name": "draft"},
+    {"t": 1.0, "type": "click", "key": "connection-details", "wait_s": 60},
+    {"t": 1.2, "type": "move", "key": "connection-error", "wait_s": 60},
+    {"t": 1.5, "type": "mark", "name": "disconnected"},
+    {"t": 1.8, "type": "click", "key": "retry-connection", "wait_s": 60},
+    {"t": 2.2, "type": "mark", "name": "retried"},
+]
+(root / "drop.json").write_text(json.dumps(events))
+with subprocess.Popen([root / "bin/ftll-desktop", "--realtime", "--script", "drop.json",
+                       "--tree", "drop-tree.json", "--tree-at", "mark:disconnected",
+                       "--size", "1440x900", "--theme", "dark", "--snap", "disconnected.png",
+                       "--at", "mark:retried"], cwd=root, text=True,
+                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as app:
+    ready = threading.Event()
+    def watch_marks():
+        for line in app.stdout:
+            if line.startswith("rune-mark draft "):
+                ready.set()
+            print(line, end="")
+    threading.Thread(target=watch_marks, daemon=True).start()
+    try:
+        assert ready.wait(60), "the viewer never entered its draft"
+        os.kill(int(sys.argv[2]), signal.SIGTERM)
+        (root / "up.pid").unlink()
+        assert app.wait(timeout=90) == 0
+    finally:
+        if app.poll() is None:
+            app.kill()
+for file in ["drop-tree.0.json", "drop-tree.json"]:
+    elements = {e.get("key"): e for e in json.loads((root / file).read_text())["elements"] if not e.get("exiting")}
+    assert elements["composer-input"]["text"] == draft
+    assert {"connection-error", "connection-strip", "retry-connection"} <= elements.keys()
+print("The paired desktop kept its draft through disconnect, Details and Retry.")
+PY
+fi
 echo "e2e-onboarding: ok"

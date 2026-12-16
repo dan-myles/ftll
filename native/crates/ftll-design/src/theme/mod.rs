@@ -4,6 +4,7 @@
 
 pub mod backdrop;
 pub mod brand;
+pub mod connection;
 pub mod dither;
 pub mod elevation;
 mod frost;
