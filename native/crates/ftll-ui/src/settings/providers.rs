@@ -189,7 +189,7 @@ impl State {
         let request = match command.validate() {
             Ok(()) => self.ask_flow(Command::Account(command.clone())),
             Err(error) => {
-                self.notice = Some(super::accounts::sentence(&error));
+                self.notice = Some(ftll_design::theme::text::sentence(&error));
                 None
             }
         };
@@ -390,7 +390,7 @@ impl State {
                         false
                     }
                     Err(error) => {
-                        flow.step = Step::Failed(super::accounts::sentence(&error.message));
+                        flow.step = Step::Failed(ftll_design::theme::text::sentence(&error.message));
                         false
                     }
                 };

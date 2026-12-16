@@ -25,6 +25,7 @@ use ftll_protocol::{Command, MachineId, Reply, RequestId};
 use rune::TextEdit;
 
 use crate::app::State;
+use ftll_design::theme::text::sentence;
 
 /// Seconds between list requests while something is on its way.
 pub const POLL: f64 = 2.0;
@@ -900,20 +901,6 @@ pub fn kind_noun(kind: Kind) -> &'static str {
 /// A reason that follows a colon: its own case, and a full stop.
 pub fn clause(reason: &str) -> String {
     let mut out = reason.trim().to_owned();
-    if !out.ends_with(['.', '!', '?']) {
-        out.push('.');
-    }
-    out
-}
-
-/// An error message as a sentence: a capital and a full stop.
-pub fn sentence(message: &str) -> String {
-    let message = message.trim();
-    let mut chars = message.chars();
-    let mut out = match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
-        None => return "Something went wrong.".into(),
-    };
     if !out.ends_with(['.', '!', '?']) {
         out.push('.');
     }
