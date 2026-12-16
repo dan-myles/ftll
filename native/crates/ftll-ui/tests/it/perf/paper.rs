@@ -382,7 +382,24 @@ fn issues_and_cleanup_results_paint_within_a_frame_and_rest() {
         ("fleet-issues-fixing", "issue-worker"),
         ("fleet-issues-fixed", "issue-fix"),
         ("fleet-issues-off", "issue-cleanup-off"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::construct_ -- --nocapture --test-threads=1"
+)]
+fn construct_conversation_and_inspector_paint_and_rest() {
+    let _alone = budget_alone();
+    for (name, key) in [
         ("commander", "chief-cleanup"),
+        ("commander-memory", "chief-add-memory"),
+        ("commander-activity", "chief-activity-query"),
+        ("commander-pause", "chief-pause-options"),
+        ("commander-catch-up", "chief-brief-signature"),
     ] {
         page_budget(name, key, Activity::Still);
     }
