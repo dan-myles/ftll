@@ -40,7 +40,7 @@ Unit **O1: Onboarding**. Depends on C4b (`ftll up`), P1 (app bundle) and D1 (des
 
 ## deslop-ui (user, 2026-12-09: "also use deslop ui skill while developing please")
 - Installed at `~/.claude/skills/deslop-ui` (from github.com/kmaida/deslop-skills @ b39c7cc). Every UI unit invokes it while building, and runs its review mode on its snapshots before reporting. Verifiers run review mode too and finish with "The AI Slop Test".
-- Reconciling it with the glass direction: the user asked for glass, so glass stays. Per deslop's own rule, though, blur and translucency are reserved for surfaces that genuinely float over content: the palette, menus, popovers, dialogs, the composer and toasts over the scrolling transcript, and panels over the canvas. They are not on every surface. Glass must not become "default-dark with glassmorphism everywhere", and it must not be a copy of Apple's design language; it is derived from FTLL's commander/fleet idea.
+- Reconciling it with the glass direction: the user asked for glass, so glass stays. Per deslop's own rule, though, blur and translucency are reserved for surfaces that genuinely float over content: the palette, menus, popovers, dialogs, the composer and toasts over the scrolling transcript, and panels over the canvas. They are not on every surface. Glass must not become "default-dark with glassmorphism everywhere", and it must not be a copy of Apple's design language; it reflects how the construct coordinates the fleet.
 - Concrete bans from deslop on top of the taste rules:
   - single-side accent bars
   - decorative pulsing dots (a pulse only for genuinely live running state, used sparingly)
