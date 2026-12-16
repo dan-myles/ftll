@@ -51,7 +51,8 @@ clones a repository on a machine as a new project, in the background: `clones` s
 `clone_cancel` (`job`) stops it, `repos` lists the machine's GitHub repositories. `init` makes the project's \
 folder a git repository with an optional `remote`. `github_budget` reads the construct's last GitHub API limits. `scripts` (`thread`) lists the repository's own scripts (ftll.json or t3.json) and \
 the ports a running one listens on; `run_script` and `stop_script` (`thread`, `script`) run and stop one, once \
-the user trusted the project.",
+the user trusted the project. `setup` reads the project checkout's setup and run commands. \
+`save_setup` takes `project`, `expect` (the revision from `setup`), `setup` and `run`. Empty commands clear entries.",
     project_schema,
 );
 
@@ -61,6 +62,9 @@ fn project_schema() -> Value {
         PROJECT_TYPED,
         json!({
             "name": {"type":"string", "description":"Project name."},
+            "expect": {"type":"string", "description":"Revision from setup."},
+            "setup": {"type":"string", "description":"Command to run when a worktree opens."},
+            "run": {"type":"string", "description":"The project's Run command."},
             "icon": {"type":"string", "enum":["branch", "web", "terminal", "server", "docs", "bot", "tools"]},
             "messages": {"type":"array", "minItems":1, "maxItems":512, "items":{
                 "type":"object", "required":["role","text"], "properties":{

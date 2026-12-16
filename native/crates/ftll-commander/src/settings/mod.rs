@@ -302,7 +302,22 @@ pub async fn thread_create(
     let members = layout(&values, project)?;
     use ftll_protocol::WorkspaceChoice;
     match &mut command {
-        Command::ThreadCreate { workspace, .. } => {
+        Command::ThreadCreate {
+            project, workspace, ..
+        } => {
+            if let WorkspaceChoice::ProjectDefault { worktree } = workspace {
+                *workspace = if members.is_empty() {
+                    values
+                        .project_workspace(project)
+                        .unwrap_or(settings::ProjectWorkspace {
+                            worktree: *worktree,
+                            base: None,
+                        })
+                        .choice()
+                } else {
+                    WorkspaceChoice::Local
+                };
+            }
             if matches!(workspace, WorkspaceChoice::Repositories { .. }) {
                 return Err(bad("Choose repositories in project settings"));
             }

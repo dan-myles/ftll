@@ -343,8 +343,70 @@ async fn a_clone_shows_progress_becomes_a_project_and_a_cancel_or_a_restart_leav
     restarted.stop();
 }
 
-const SETUP: &str =
-    r#"{"scripts":[{"name":"Setup","command":"echo ready > .setup-done","runOnWorktreeCreate":true}]}"#;
+const SETUP: &str = r#"{
+  "other": {"preserve": true},
+  "scripts": [
+    {"name":"Setup","command":"echo old","runOnWorktreeCreate":true,"async":false},
+    {"name":"Test","command":"cargo test","icon":"test"}
+  ]
+}"#;
+
+async fn project_scripts(client: &mut Client, project: &Project) -> repo::ProjectScripts {
+    let read = repo::Command::ScriptsSetup {
+        project: project.id.clone(),
+    };
+    let repo::Reply::ProjectScripts { scripts } = repo_command(client, read).await.unwrap() else {
+        panic!("expected the project's commands");
+    };
+    scripts
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn setup_creates_one_config_and_refuses_stale_or_redirected_edits() {
+    let root = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let (work, _) = repo(root.path(), &[]);
+    let daemon = daemon(data.path()).await;
+    let mut first = Client::connect(daemon.addr).await;
+    let mut second = Client::connect(daemon.addr).await;
+    let project = project(&mut first, &work).await;
+    let empty = project_scripts(&mut first, &project).await;
+    assert!(!work.join("ftll.json").exists());
+    let save = |expect: &str, run: &str| repo::Command::ScriptsSaveSetup {
+        project: project.id.clone(),
+        expect: expect.into(),
+        setup: String::new(),
+        run: run.into(),
+    };
+    let (a, b) = tokio::join!(
+        repo_command(&mut first, save(&empty.revision, "cargo run")),
+        repo_command(&mut second, save(&empty.revision, "cargo desktop"))
+    );
+    let (winner, loser) = if a.is_ok() { (a, b) } else { (b, a) };
+    assert_eq!(loser.unwrap_err().code, ErrorCode::Conflict);
+    let saved = project_scripts(&mut first, &project).await;
+    assert_eq!(
+        winner.unwrap(),
+        repo::Reply::ProjectScripts {
+            scripts: saved.clone()
+        }
+    );
+    assert_eq!(saved.file, "ftll.json");
+    let path = work.join("ftll.json");
+    write(&work, "ftll.json", r#"{"external":true}"#);
+    let stale = repo_command(&mut first, save(&saved.revision, "")).await;
+    assert_eq!(stale.unwrap_err().code, ErrorCode::Conflict);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"external":true}"#);
+    std::fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink("README.md", &path).unwrap();
+    assert!(
+        repo_command(&mut first, save(&saved.revision, "changed"))
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# app\n");
+    daemon.stop();
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_setup_script_waits_for_trust_then_runs_in_each_new_worktree() {
@@ -354,6 +416,28 @@ async fn a_setup_script_waits_for_trust_then_runs_in_each_new_worktree() {
     let daemon = daemon(data.path()).await;
     let mut client = Client::connect(daemon.addr).await;
     let project = project(&mut client, &work).await;
+
+    // The setup sheet edits t3.json in place. The project has no threads yet
+    // and the edit is deliberately uncommitted.
+    let before = project_scripts(&mut client, &project).await;
+    assert_eq!(
+        (before.file.as_str(), before.setup.as_str()),
+        ("t3.json", "echo old")
+    );
+    let save = repo::Command::ScriptsSaveSetup {
+        project: project.id.clone(),
+        expect: before.revision,
+        setup: "echo ready > .setup-done".into(),
+        run: "cargo desktop".into(),
+    };
+    repo_command(&mut client, save).await.unwrap();
+    assert!(!work.join("ftll.json").exists());
+    let updated: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(work.join("t3.json")).unwrap()).unwrap();
+    assert_eq!(updated["other"]["preserve"], true);
+    assert_eq!(updated["scripts"][0]["async"], false);
+    assert_eq!(updated["scripts"][1]["command"], "cargo test");
+    assert_eq!(updated["scripts"][2]["command"], "cargo desktop");
 
     // Not trusted yet: no worktree is made, and the user is asked.
     let held = thread_in(&mut client, &project, WorkspaceChoice::NewWorktree { base: None }).await;

@@ -94,7 +94,7 @@ impl Files {
         index
     }
 
-    fn save_lock(&self, file: PathBuf) -> Arc<tokio::sync::Mutex<()>> {
+    pub(crate) fn save_lock(&self, file: PathBuf) -> Arc<tokio::sync::Mutex<()>> {
         let mut saves = lock(&self.saves);
         saves.retain(|_, l| Arc::strong_count(l) > 1);
         saves.entry(file).or_default().clone()
