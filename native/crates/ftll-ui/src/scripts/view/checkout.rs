@@ -178,16 +178,26 @@ fn meter(s: &State, th: &Theme, percent: Option<u8>) -> El {
         return parts::progress(th, 9101, 0., true, s.appearance.pacer.tick());
     };
     let count = (usize::from(percent) * SEGMENTS + 50) / 100;
+    // Only the leading segment moves. The shared pacer rests with reduced motion.
+    let edge = if s.motion.reduced() {
+        th.live
+    } else {
+        let phase = (s.appearance.pacer.tick() % 12) as f32 * std::f32::consts::TAU / 12.;
+        th.live.alpha(0.8 + 0.2 * phase.cos())
+    };
     row()
         .w_full()
         .role("progressbar")
         .label(format!("{percent}%"))
         .gap(3.)
         .children((0..SEGMENTS).map(|index| {
-            el().grow(1.)
-                .w(0.)
-                .h(space::X3)
-                .fill(if index < count { th.live } else { palette(th).input })
+            el().grow(1.).w(0.).h(space::X3).fill(if index + 1 == count {
+                edge
+            } else if index < count {
+                th.live
+            } else {
+                palette(th).input
+            })
         }))
 }
 
@@ -204,7 +214,7 @@ pub(super) fn progress(s: &State, th: &Theme, id: &str, window: (f32, f32)) -> E
         }
         _ => localized!(th, "Cloning {name}", "Clonando {name}"),
     };
-    let mut body = sheet(th, window, title).key(format!("clone-job-{id}"));
+    let mut body = sheet(th, window, title).key("clone-progress");
     let mut actions = parts::sheet_actions(th).pt(18.).gap(9.);
     if let Some(job) = job {
         let machine = machine_name(s, job.machine.as_ref());
@@ -218,7 +228,7 @@ pub(super) fn progress(s: &State, th: &Theme, id: &str, window: (f32, f32)) -> E
     if let Some(job) = job.filter(|j| j.state == CloneState::Running) {
         let stage = th.tr(job.stage.label());
         body = body
-            .child(meter(s, th, job.percent).key("clone-progress"))
+            .child(meter(s, th, job.percent).key(format!("clone-meter-{id}")))
             .child(
                 row()
                     .w_full()
@@ -240,7 +250,18 @@ pub(super) fn progress(s: &State, th: &Theme, id: &str, window: (f32, f32)) -> E
             );
         actions = actions
             .child(
-                theme::button(th, "clone-stop", th.tr("Cancel"), Tone::Quiet).on_press(State::cancel_clone),
+                parts::Button::new(th.tr("Cancel"))
+                    .tone(Tone::Quiet)
+                    .look(
+                        if s.scripts.clone.as_ref().is_some_and(|d| d.stopping.is_some()) {
+                            Look::Busy
+                        } else {
+                            Look::Rest
+                        },
+                    )
+                    .build(th)
+                    .key("clone-stop")
+                    .on_press(State::cancel_clone),
             )
             .child(
                 theme::button_keys(th, "clone-hide", th.tr("Hide"), Tone::Primary, Keys::Return)

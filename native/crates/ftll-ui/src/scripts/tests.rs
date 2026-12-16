@@ -413,8 +413,16 @@ fn clone_into_keeps_the_picker_choice_and_cancels_on_the_selected_machine() {
             machine: job.machine.clone()
         })
     );
+    let (stale, _) = sent.last(|c| is_repo(c, |c| matches!(c, repo::Command::CloneList { .. })));
+    let running = job.clone();
     job.state = CloneState::Cancelled;
     answer(&mut rt, &cancel, Ok(Reply::Repo(repo::Reply::Clone { job })));
+    answer(
+        &mut rt,
+        &stale,
+        Ok(Reply::Repo(repo::Reply::Clones { jobs: vec![running] })),
+    );
+    assert_eq!(rt.state.scripts.followed().unwrap().state, CloneState::Cancelled);
     assert!(rt.find("clone-stop").is_none());
     assert!(rt.find("clone-dismiss").is_some());
 }

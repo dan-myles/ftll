@@ -159,7 +159,10 @@ impl ScriptsUi {
             || self.acting.contains_key(request)
             || is(&self.undoing)
             || self.init.as_ref().is_some_and(|i| is(&i.request))
-            || self.clone.as_ref().is_some_and(|c| is(&c.starting))
+            || self
+                .clone
+                .as_ref()
+                .is_some_and(|c| is(&c.starting) || is(&c.stopping))
             || self.restore.as_ref().is_some_and(|r| is(&r.restoring))
     }
 
