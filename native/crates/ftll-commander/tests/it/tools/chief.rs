@@ -560,6 +560,22 @@ async fn errands_use_separate_folders_and_report_once_even_at_the_limit() {
     let commander = &world.commander;
     let app = &mut world.app;
     let db = || rusqlite::Connection::open(world_db(&world.root)).unwrap();
+    let model = "fixture/selected";
+    app.command(Command::ThreadConfigure {
+        thread: chief.id.clone(),
+        model: Some(model.into()),
+        variant: None,
+    })
+    .await
+    .unwrap();
+    until("Construct mirrored the model choice", async || {
+        let id = chief.id.clone();
+        commander
+            .read(move |core| ftll_commander::hub::mirrored(core, &id))
+            .await
+            .filter(|t| t.model.as_deref() == Some(model))
+    })
+    .await;
     let (text, error) = agent(
         app,
         commander,
@@ -585,6 +601,7 @@ async fn errands_use_separate_folders_and_report_once_even_at_the_limit() {
         .find(|t| Some(&t.id) == finished.thread.as_ref())
         .unwrap();
     let project = shell.projects.iter().find(|p| p.id == thread.project).unwrap();
+    assert_eq!(thread.model.as_deref(), Some(model));
     assert!(project.sidebar.scratch && project.id != chief.project);
     let folder = Path::new(&project.path);
     assert!(folder.starts_with(world.root.path().join("one/scratch").canonicalize().unwrap()));

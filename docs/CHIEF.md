@@ -173,6 +173,8 @@ lookup, drafting, summarising or comparing.
   The satellite checks the deadline as it accepts the first message. If the link drops during
   that send, Construct keeps the slot until it recovers the receipt or confirms expiry.
 - The command `chief.errand` and Construct's `ftll_chief errand` action take the same brief.
+  An errand keeps the model selected in Construct when the job was accepted, even if the
+  host reconnects or Construct restarts before the worker starts.
   The optional `output` is a text file name in the scratch folder. Omit it to collect the final
   reply. Use `minutes` and `turns` to lower the limits. Today lists up to 20 errands, active first.
   The returned id names the result in the Drive. An identical request while the job is active
@@ -532,19 +534,35 @@ What is reuse (the captain machinery, §4) and what is new:
   with the window visible to check the animated transition.
 - **5. The real gateway e2e** (§15), with a first run after 1b.
 
-## 15. The real e2e
+## 15. The real gateway test
 
-A throwaway construct and satellite (`ftll up` in a throwaway home and port), the user's gateway
-model through BYOK:
-1. Ask your construct "what's running?": it answers from `today`.
-2. Ask it for a one-off errand. Give it two clear ideas and an ambiguous one across three projects. Check the leads and the single routing question.
-3. Ask for something past a cap (a batch of 50 items, or 10 threads at once): the construct refuses
-   it and the chief says why.
-4. Ask it to merge a PR. Check the consequences, links, recommendation, human reason and
-   inline diagram in the queue, then decline and check that nothing ran.
-5. Pause: the next message is held, no delegation happens; Resume.
-6. Trigger the nightly dream by hand. Check that the worker wrote to the cross-project
-   index or a fact or topic. Only a person can promote a proposal into `memory/USER.md`.
+Run [`scripts/e2e/chief.sh`](../scripts/e2e/chief.sh) with OpenCode and the e2e gateway configured.
+The test starts `ftll up` on a free port with a temporary home, file keychain and three local
+repositories without remotes. OpenCode saves a disposable loopback token. Only the test process
+uses the gateway key.
+
+- Construct answers "What's running?" with `ftll_chief today`. That turn spends part of its
+  daily budget. A 21-item batch exceeds the item limit. Reserving 100,000 tokens for each of
+  20 items would exceed the remaining budget. Neither request starts work.
+- A fixture message carries hop 8 of 8. The next real `ftll_thread send` fails and the target
+  thread stays empty.
+- Two workers in the colors swarm return their item names. An errand in a separate scratch
+  project writes the answer to the harbor question in its Drive report.
+- The desktop composer sends a website idea. A different project's lead submits a ledger idea
+  over MCP. The test checks both deliveries by receipt. A third idea names both projects and
+  reaches neither. The Inbox asks which swarm should take it.
+- While paused, Construct holds the answer to a proposed merge and refuses a new errand.
+  Resume delivers the decline. After Do Not Disturb, the catch-up brief appears alongside
+  a pending decision with evidence, consequences and a diagram. The desktop clicks Approve.
+  The test checks that the empty fixture thread disappears and that Construct receives the
+  approval. Activity records each outcome once.
+- The test sets the nightly slot to the next UTC minute. It checks the finished dream against
+  the memory history, including the revision, the worker thread and the author.
+
+On 16 December 2026 the test passed in 78.99 seconds. The desktop approved the deletion of
+the empty thread. Construct received the approval and Activity recorded the deletion once.
+The scheduled dream read 24 inputs and revised four memory files. Its inputs included a
+fixture note about a date conversion shared by the website and ledger projects.
 
 ## 16. Review
 
