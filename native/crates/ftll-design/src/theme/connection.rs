@@ -1,4 +1,4 @@
-//! The sidebar's connection field. The dots keep their phase across all five
+//! Connection artwork. The sidebar dots keep their phase across all five
 //! density bands, as in Paper's shared Sidebar component.
 use super::{Texture, Theme, brand, mark};
 use rune::{El, ImageFilter, Pixels, el};
@@ -61,4 +61,52 @@ pub fn field(th: &Theme, connected: bool) -> Option<El> {
                     .opacity(0.42 * strength)
             })),
     )
+}
+
+/// One liquid-metal loop per diagram, shared by all of its links. Rune paints
+/// the WebP at its own 50 ms deadlines only while a link is on screen.
+#[derive(Default)]
+pub struct Mercury {
+    image: OnceLock<rune::Image>,
+    playing: bool,
+}
+
+impl Mercury {
+    /// The first visible link starts the decode. Reduce Motion always uses
+    /// the poster, including when the preference changes during playback.
+    pub fn strand(&self, th: &Theme, waker: Option<&rune::Waker>) -> El {
+        if !th.reduced_motion {
+            let image = self.image.get_or_init(|| {
+                let wake = waker.cloned().unwrap_or_else(|| std::sync::Arc::new(|| {}));
+                rune::ImageCache::new(wake).load(&include_bytes!("../../assets/onboarding/mercury.webp")[..])
+            });
+            if self.playing {
+                return el().role("presentation").key("mercury").pixels(image.pixels());
+            }
+        }
+        static POSTER: OnceLock<Pixels> = OnceLock::new();
+        let pixels =
+            POSTER.get_or_init(|| brand::decode(include_bytes!("../../assets/onboarding/flow-00.png")));
+        el().role("presentation").key("mercury-still").pixels(pixels)
+    }
+
+    /// Commit once when the decoder finishes. Release the frames when the
+    /// diagram closes, but keep them through a temporary window occlusion.
+    pub fn poll(&mut self, mounted: bool, tx: &rune::Tx) -> bool {
+        let Some(image) = self.image.get() else {
+            return false;
+        };
+        if !mounted {
+            self.image.take();
+            self.playing = false;
+        } else if !self.playing && tx.window_visible() && image.is_animated() {
+            self.playing = true;
+            return true;
+        }
+        false
+    }
+
+    pub fn image(&self) -> Option<&rune::Image> {
+        self.image.get()
+    }
 }

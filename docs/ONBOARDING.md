@@ -280,7 +280,11 @@ the role choice immediately. Neither path starts a daemon.
 
 The Onboarding page in Paper pairs a diagram on the left with a form on the right.
 The artwork pairs the Lorenz field and network paths with the shared blue Construct and green Maya illustrations.
-Rune lays out the labels and controls. On a narrow window the diagram gives way to the form.
+Five blue particle icons show the same machines throughout setup and the tour. The laptop
+and monitor carry a small Construct. On the remote role choice a liquid-metal strand links
+the laptop to the Construct. Rune plays 72 frames in 3.6 seconds while the diagram is visible.
+Reduce Motion shows the first frame. On a narrow window the diagram gives way to the form.
+Rune lays out the labels and controls.
 Short windows scroll. Arrow keys change roles, Return takes the primary action, Escape goes
 back and ⌘. skips an optional step. The final page lists what the construct confirmed.
 

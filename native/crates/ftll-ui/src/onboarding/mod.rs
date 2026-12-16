@@ -87,6 +87,7 @@ pub struct Onboarding {
     pub step: Step,
     /// Only the first launch plays the sandstorm. Returning to Welcome skips it.
     launch: Option<f64>,
+    mercury: ftll_design::theme::connection::Mercury,
     tour: Option<Tour>,
     /// A new client reached the commander and can open it or take the tour.
     paired: bool,
@@ -1353,7 +1354,13 @@ impl State {
             tx.animated();
             return true;
         }
-        false
+        let ob = &mut self.onboarding;
+        let choosing = ob.open
+            && ob.step == Step::Welcome
+            && self.machines.connect.is_none()
+            && !ob.paired
+            && ob.linking.is_none();
+        ob.mercury.poll(choosing, tx)
     }
 }
 

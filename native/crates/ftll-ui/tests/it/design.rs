@@ -257,6 +257,15 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
                 rt.frame(0.1);
             }
         }
+        // The remote role choice paints an animated image at 20 Hz. Its
+        // cadence has a Runtime test. Check rest with the window hidden,
+        // then show it for the same Reduce Motion audit as every other page.
+        let strand = rt.find("topology-Welcome").is_some();
+        if strand {
+            rt.set_live_visible(false);
+            rt.frame(0.);
+            rt.settle_all();
+        }
         let loops = rt.elements().iter().filter(|e| e.loop_phase.is_some()).count();
         if loops > 0 {
             wrong.push(format!("{scene}: {loops} elements loop"));
@@ -309,6 +318,9 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
         // Even a timer that changes no pixels keeps the window awake. Let the
         // preference change settle, then sample half a second of every scene.
         rt.set_system_reduced_motion(true);
+        if strand {
+            rt.set_live_visible(true);
+        }
         rt.frame(0.);
         rt.settle_all();
         for _ in 0..10 {

@@ -132,8 +132,8 @@ fn setup(th: &Theme, scale: f32) -> El {
         (Device::Vm, 658., "boat-1"),
     ] {
         art = art
-            .child(dev.at(752., y, 64.))
-            .child(note(th, 752., y + 38., title, th.ink));
+            .child(dev.at(752., y, 66.))
+            .child(note(th, 752., y + 39., title, th.ink));
     }
     art
 }
@@ -154,9 +154,9 @@ fn direct(th: &Theme, mac: &str) -> El {
             blue.alpha(0.65),
         );
     el().child(paths(lines))
-        .child(Device::Mac.at(157., 414., 96.))
+        .child(Device::Mac.at(157., 413., 88.))
         .child(brand::construct(th, 200.).absolute(350., 312.))
-        .child(Device::Server.at(744., 413., 78.))
+        .child(Device::Server.at(744., 413., 76.))
         .child(label(th, 157., 472., mac, "Viewer"))
         .child(label(th, 450., 512., "stapler", "Construct"))
         .child(label(th, 744., 472., "forge", "Build host"))
@@ -192,13 +192,13 @@ fn orchestration(th: &Theme, decision: bool) -> El {
     let mut art = el()
         .child(paths(lines))
         .child(motion::screen(overlay))
-        .child(Device::Mac.at(147., 191., 76.))
+        .child(Device::Mac.at(147., 191., 68.))
         .child(label(th, 147., 234., "You", ""))
         .child(brand::construct(th, 148.).absolute(381., 100.))
         .child(label(th, 454., 250., "Construct", "All projects"));
     for (x, title) in [(244., "Desktop swarm"), (666., "iOS swarm")] {
         art = art
-            .child(Device::Terminal.at(x, 445., 64.))
+            .child(Device::Terminal.at(x, 444., 64.))
             .child(label(th, x, 486., title, "Orchestrator"));
     }
     for (x, id, task) in [
@@ -315,7 +315,7 @@ fn builds(th: &Theme) -> El {
     ] {
         log = log.child(data(th, line).color(color));
     }
-    el().child(Device::Server.at(171., 274., 64.)).child(
+    el().child(Device::Server.at(170.5, 274., 61.)).child(
         sheet(140., 242.)
             .child(
                 row()
@@ -632,7 +632,7 @@ fn sharing(th: &Theme) -> El {
 }
 
 fn draft_diagram(th: &Theme, sync: bool) -> El {
-    let mut strip = el().size(276., 64.).child(Device::Mac.at(28., 32., 60.));
+    let mut strip = el().size(276., 64.).child(Device::Mac.at(28., 32., 56.));
     let arrow = |path: &str| {
         canvas(
             Shape::new()
@@ -651,8 +651,8 @@ fn draft_diagram(th: &Theme, sync: bool) -> El {
             strip = strip.child(arrow("M0 12H52M47 7L52 12L47 17").absolute(x, 20.));
         }
         strip
-            .child(Device::Server.at(138., 32., 60.))
-            .child(Device::Studio.at(248., 32., 60.))
+            .child(Device::Server.at(138., 32., 56.))
+            .child(Device::Studio.at(248., 32., 56.))
     } else {
         strip.child(arrow("M0 12H39A14 14 0 0 1 39 40H2M7 35L2 40L7 45").absolute(56., 4.))
     }

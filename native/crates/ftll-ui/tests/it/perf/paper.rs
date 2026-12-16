@@ -47,6 +47,31 @@ fn rests(rt: &mut Runtime<State>, page: &str) {
     ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper:: -- --nocapture --test-threads=1"
 )]
 fn onboarding_launch_reaches_the_role_choice_and_rests() {
+    fn viewer(rt: &mut Runtime<State>) -> Duration {
+        let limit = Instant::now() + Duration::from_secs(60);
+        while rt.find("mercury").is_none() {
+            assert!(Instant::now() < limit, "Welcome did not load");
+            std::thread::yield_now();
+            rt.frame(0.);
+        }
+        rt.settle_all();
+        rt.frame(1.);
+        let commits = rt.stats.commits;
+        let mut samples = Vec::new();
+        for _ in 0..72 {
+            let wake = rt.next_wake().expect("visible strand plays");
+            let start = Instant::now();
+            rt.frame(wake.as_secs_f64() + 0.001);
+            samples.push(start.elapsed());
+        }
+        assert_eq!(rt.stats.commits, commits, "strand rebuilt the role choice");
+        let p99 = emit_spread("onboarding.strand", 1, &mut samples).1;
+        rt.set_live_visible(false);
+        rests(rt, "Hidden Welcome");
+        rt.set_live_visible(true);
+        rt.frame(0.);
+        p99
+    }
     let _alone = budget_alone();
     let mut runs = [Duration::ZERO; 3];
     for run in &mut runs {
@@ -80,8 +105,7 @@ fn onboarding_launch_reaches_the_role_choice_and_rests() {
         assert!(rt.find("role-client").is_some());
         emit("onboarding.welcome", 1, welcome);
         let p99 = emit_spread("onboarding.sand", 1, &mut frames).1;
-        *run = p99.max(welcome);
-        rests(&mut rt, "Welcome");
+        *run = p99.max(welcome).max(viewer(&mut rt));
         for (key, target, metric) in [
             (rune::Key::Down, "topology-Local", "onboarding.local"),
             (rune::Key::Up, "topology-Welcome", "onboarding.viewer"),
@@ -102,7 +126,11 @@ fn onboarding_launch_reaches_the_role_choice_and_rests() {
             }
             emit(&format!("{metric}.first"), 1, first);
             *run = (*run).max(first).max(emit_spread(metric, 1, &mut frames).1);
-            rests(&mut rt, target);
+            if target == "topology-Welcome" {
+                *run = (*run).max(viewer(&mut rt));
+            } else {
+                rests(&mut rt, target);
+            }
         }
     }
     runs.sort();
