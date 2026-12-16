@@ -1242,10 +1242,13 @@ fn the_role_comes_first_and_only_the_commander_starts_anything() {
 /// joined, and the app opens on it.
 #[test]
 fn a_fresh_client_opens_on_the_commander_it_joined() {
-    let (mut rt, rec) = runtime(|s| {
-        super::scenes::welcome(s);
-        s.store.connection = Connection::default();
-    });
+    let (mut rt, rec) = runtime_sized(
+        |s| {
+            super::scenes::welcome(s);
+            s.store.connection = Connection::default();
+        },
+        (1440., 900.),
+    );
     enter(&mut rt);
     assert!(rt.state.machines.connect.is_some());
     let connector = Arc::new(Starts::default());
@@ -1283,6 +1286,18 @@ fn a_fresh_client_opens_on_the_commander_it_joined() {
             .as_deref()
             .is_some_and(|text| text.starts_with("Connected to your construct on tower."))
     }));
+    rt.settle_all();
+    let nodes = rt.elements();
+    let caption = |word: &str| {
+        nodes
+            .iter()
+            .find(|e| !e.exiting && e.text.as_deref() == Some(word))
+            .unwrap_or_else(|| panic!("missing {word}"))
+    };
+    let host = caption("tower");
+    let role = caption("Construct");
+    assert_eq!(role.rect[1] - host.rect[1] - host.rect[3], 1.);
+    assert!(!host.text_cut && !role.text_cut);
     enter(&mut rt);
     assert!(rt.find("tour-Commander").is_some());
     enter(&mut rt);

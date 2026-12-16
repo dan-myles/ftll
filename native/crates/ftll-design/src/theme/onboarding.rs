@@ -186,7 +186,7 @@ pub enum Diagram {
     Example(Tour),
 }
 
-use super::connection::Link;
+use super::connection::{DIAGRAM_DETAIL, Link, diagram_caption};
 
 impl Diagram {
     pub fn links(self) -> &'static [Link] {
@@ -219,24 +219,15 @@ fn mark(th: &Theme, x: f32, y: f32, size: f32) -> El {
     brand::construct(th, size).absolute(x - size * 0.48, y - size * 0.555)
 }
 
-fn caption(th: &Theme, x: f32, y: f32, name: &str, role: &str) -> El {
-    col()
-        .absolute(x - 88., y)
-        .w(176.)
-        .items_center()
-        .gap(3.)
-        .child(
-            text::clipped(th, name, brand::geist(15., 450., 20.))
-                .color(th.ink)
-                .max_w(176.),
-        )
-        .children((!role.is_empty()).then(|| {
-            text::line(th, role, brand::mono(12., 400., 17.)).color(if role == th.word("Construct") {
-                th.live
-            } else {
-                th.ink2
-            })
-        }))
+fn caption(th: &Theme, x: f32, y: f32, name: &str, detail: &str, ink: rune::Color) -> El {
+    diagram_caption(th, name, 240., th.ink)
+        .absolute(x - 120., y)
+        .children((!detail.is_empty()).then(|| text::line(th, detail, DIAGRAM_DETAIL).color(ink)))
+}
+
+fn construct_caption(th: &Theme, x: f32, y: f32, name: &str) -> El {
+    let role = th.word("Construct");
+    caption(th, x, y, name, if name == role { "" } else { role }, th.live)
 }
 
 fn trail(layer: El, opacity: f32) -> El {
@@ -262,21 +253,10 @@ fn cascade(th: &Theme, diagram: Diagram, mac: &str, name: &str) -> El {
         )
         .child(anchor(mark(th, 362., 293., 254.)).key(key))
         .child(Mac.at(752., 293., 64.))
-        .child(caption(th, 752., 333., mac, th.word("Viewer")))
+        .child(caption(th, 752., 333., mac, th.word("Viewer"), th.ink2))
         .child(motion::words(
             th,
-            caption(
-                th,
-                362.,
-                406.,
-                name,
-                if name == th.word("Construct") {
-                    ""
-                } else {
-                    th.word("Construct")
-                },
-            )
-            .key(format!("pairing-caption-{name}")),
+            construct_caption(th, 362., 406., name).key(format!("pairing-caption-{name}")),
         ));
     // Before pairing we only know the kinds of devices in the illustration.
     // The tour uses the same example names throughout.
@@ -287,13 +267,10 @@ fn cascade(th: &Theme, diagram: Diagram, mac: &str, name: &str) -> El {
         (444., Vm, "VM", "boat-1"),
         (608., Terminal, "Satellite", "atlas"),
     ] {
-        picture = picture.child(device.at(x, 650., 46.)).child(caption(
-            th,
-            x,
-            686.,
-            if example { example_name } else { th.word(label) },
-            "",
-        ));
+        let name = if example { example_name } else { th.word(label) };
+        picture = picture
+            .child(device.at(x, 650., 46.))
+            .child(diagram_caption(th, name, 160., th.ink2).absolute(x - 80., 686.));
     }
     picture
 }
@@ -312,15 +289,11 @@ fn radial(th: &Theme, name: &str) -> El {
     for &(device, x, y, label) in nodes {
         picture = picture
             .child(device.at(x, y, 54.))
-            .child(caption(th, x, y + 36., label, ""));
+            .child(diagram_caption(th, label, 160., th.ink).absolute(x - 80., y + 38.));
     }
-    picture.child(anchor(mark(th, 455., 450., 215.))).child(caption(
-        th,
-        455.,
-        578.,
-        name,
-        th.word("Construct"),
-    ))
+    picture
+        .child(anchor(mark(th, 455., 450., 215.)))
+        .child(construct_caption(th, 455., 575., name))
 }
 
 // The same machine changes position when the user picks where to run.
@@ -355,32 +328,19 @@ pub fn topology(
                     .opacity(0.98),
             )
             .child(anchor(mark(th, 396., 450., 340.).opacity(0.86)))
-            .child(
-                col()
-                    .absolute(276., 592.)
-                    .w(240.)
-                    .items_center()
-                    .gap(4.)
-                    .child(text::line(th, EXAMPLE_CONSTRUCT, brand::geist(16., 510., 24.)).color(th.ink))
-                    .child(
-                        text::line(th, th.word("Construct · Another machine"), brand::CODE).color(th.ink2),
-                    ),
-            )
+            .child(caption(
+                th,
+                396.,
+                592.,
+                EXAMPLE_CONSTRUCT,
+                th.word("Construct · Another machine"),
+                th.live,
+            ))
             .child(Device::Mac.at(750., 447., 84.))
-            .child(
-                row()
-                    .absolute(685., 484.)
-                    .w(130.)
-                    .justify_center()
-                    .child(text::line(th, mac, brand::geist(15., 400., 18.)).color(th.ink)),
-            ),
-        Local => el().child(anchor(mark(th, 466., 450., 340.))).child(caption(
-            th,
-            466.,
-            598.,
-            mac,
-            th.word("Construct"),
-        )),
+            .child(diagram_caption(th, mac, 130., th.ink).absolute(685., 484.)),
+        Local => el()
+            .child(anchor(mark(th, 466., 450., 340.)))
+            .child(construct_caption(th, 466., 598., mac)),
         Pair | Connecting | Joined => cascade(th, diagram, mac, commander),
         Fleet => radial(th, mac),
         Example(tour) => examples::picture(th, tour, mac, scale, &strand),

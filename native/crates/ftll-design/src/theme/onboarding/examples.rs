@@ -1,6 +1,7 @@
 //! The left half of each tour page is an example, independent of the user's fleet.
 //! The diagrams share Paper's 910 × 900 coordinate system with the particle layers.
 use super::*;
+use crate::parts::{self, Lamp};
 use crate::theme::{icon, provider};
 use rune::Color;
 
@@ -19,12 +20,13 @@ pub(super) fn picture(th: &Theme, tour: Tour, mac: &str, scale: f32, strand: &im
         Tour::Autopilot => autopilot(th, scale),
         Tour::Dreams => el()
             .child(brand::construct(th, 674.).absolute(118., 38.))
-            .child(label(
+            .child(caption(
                 th,
                 455.,
-                700.,
+                698.,
                 "Nightly dream",
                 "14 inputs · 3 revisions · 2 proposals",
+                th.ink2,
             )),
         Tour::Sharing => sharing(th),
         Tour::Brief => brief(th, strand),
@@ -39,22 +41,12 @@ fn data(th: &Theme, s: &str) -> El {
     text::line(th, s, brand::CODE).color(th.ink2)
 }
 
-fn label(th: &Theme, x: f32, y: f32, title: &str, sub: &str) -> El {
-    col()
-        .absolute(x - 170., y)
-        .w(340.)
-        .gap(4.)
-        .items_center()
-        .child(name(th, title))
-        .children((!sub.is_empty()).then(|| data(th, sub)))
-}
-
 fn note(th: &Theme, x: f32, y: f32, s: &str, color: Color) -> El {
     row()
         .absolute(x - 120., y)
         .w(240.)
         .justify_center()
-        .child(data(th, s).color(color))
+        .child(text::line(th, s, DIAGRAM_DETAIL).color(color))
 }
 
 fn rule(th: &Theme) -> El {
@@ -72,14 +64,7 @@ fn symbol(icon: El, scale: f32) -> El {
 }
 
 fn setup(th: &Theme, scale: f32) -> El {
-    let mut card = col().absolute(94., 214.).w(340.).child(
-        row().h(106.).pl(80.).center_y().child(
-            col()
-                .gap(6.)
-                .child(text::line(th, EXAMPLE_CONSTRUCT, brand::TITLE).color(th.ink))
-                .child(data(th, "Construct")),
-        ),
-    );
+    let mut card = col().absolute(94., 320.).w(340.);
     for (title, detail, icon) in [
         (
             "Skills",
@@ -120,7 +105,18 @@ fn setup(th: &Theme, scale: f32) -> El {
             .child(rule(th));
     }
     let mut art = el()
-        .child(brand::construct(th, 82.).absolute(82., 217.))
+        .child(
+            row()
+                .absolute(82., 217.)
+                .center_y()
+                .gap(10.)
+                .child(brand::construct(th, 82.))
+                .child(
+                    diagram_caption(th, EXAMPLE_CONSTRUCT, 240., th.ink)
+                        .items_start()
+                        .child(text::line(th, th.word("Construct"), DIAGRAM_DETAIL).color(th.live)),
+                ),
+        )
         .child(card);
     for (dev, y, title) in [
         (Device::Server, 240., "forge"),
@@ -129,7 +125,7 @@ fn setup(th: &Theme, scale: f32) -> El {
     ] {
         art = art
             .child(dev.at(752., y, 66.))
-            .child(note(th, 752., y + 39., title, th.ink));
+            .child(diagram_caption(th, title, 120., th.ink).absolute(692., y + 39.));
     }
     art
 }
@@ -139,12 +135,28 @@ fn direct(th: &Theme, mac: &str) -> El {
     el().child(Device::Mac.at(157., 413., 88.))
         .child(brand::construct(th, 200.).absolute(350., 312.))
         .child(Device::Server.at(744., 413., 76.))
-        .child(label(th, 157., 472., mac, "Viewer"))
-        .child(label(th, 450., 512., EXAMPLE_CONSTRUCT, "Construct"))
-        .child(label(th, 744., 472., "forge", "Build host"))
-        .child(note(th, 294., 357., "Direct · 32 ms", th.live))
-        .child(note(th, 626., 357., "Direct · 8 ms", th.live))
-        .child(note(th, 280., 632., "Relay fallback", blue))
+        .child(caption(th, 158., 460., mac, th.word("Viewer"), th.ink2))
+        .child(construct_caption(th, 450., 512., EXAMPLE_CONSTRUCT))
+        .child(caption(th, 744., 460., "forge", th.word("Build host"), th.ink2))
+        .child(
+            text::line(th, "Direct · 32 ms", DIAGRAM_DETAIL)
+                .color(th.live)
+                .absolute(239., 374.),
+        )
+        .child(
+            text::line(th, "Direct · 8 ms", DIAGRAM_DETAIL)
+                .color(th.live)
+                .absolute(575., 374.),
+        )
+        .child(
+            text::line(th, "Relay fallback", DIAGRAM_DETAIL)
+                .color(blue)
+                .absolute(226., 634.),
+        )
+}
+
+fn ios() -> El {
+    layer!("ios")
 }
 
 fn orchestration(th: &Theme, decision: bool) -> El {
@@ -155,47 +167,47 @@ fn orchestration(th: &Theme, decision: bool) -> El {
     let overlay = if decision {
         overlay
             .key("tour-decision")
-            .child(note(th, 283., 130., "Inbox · 1 decision", p.signal))
-            .child(note(th, 282., 202., "Sign in", th.live))
-            .child(note(th, 151., 322., "GitHub sign-in", p.signal))
+            .child(note(th, 284., 130., "Inbox · 1 decision", p.signal))
+            .child(note(th, 281., 203., "Sign in", th.live))
+            .child(note(th, 134., 322., "GitHub sign-in", p.signal))
     } else {
         overlay
             .key("tour-task")
-            .child(note(th, 282., 154., "Prepare a release", th.live))
+            .child(note(th, 282., 155., "Prepare a release", th.live))
     };
     let mut art = el()
         .child(motion::screen(overlay))
         .child(Device::Mac.at(147., 191., 68.))
-        .child(label(th, 147., 234., "You", ""))
+        .child(diagram_caption(th, "You", 190., th.ink).absolute(52., 232.))
         .child(brand::construct(th, 148.).absolute(381., 100.))
-        .child(label(th, 454., 250., EXAMPLE_CONSTRUCT, "All projects"));
-    for (x, title) in [(244., "Desktop swarm"), (666., "iOS swarm")] {
-        art = art
-            .child(Device::Terminal.at(x, 444., 64.))
-            .child(label(th, x, 486., title, "Orchestrator"));
-    }
+        .child(construct_caption(th, 455., 252., EXAMPLE_CONSTRUCT))
+        .child(Device::Terminal.at(244., 444., 64.))
+        .child(ios().absolute(640., 420.).size(52., 52.))
+        .child(caption(th, 244., 482., "Desktop swarm", "Orchestrator", th.ink2))
+        .child(caption(th, 666., 482., "iOS swarm", "Orchestrator", th.ink2));
     for (x, id, task) in [
         (156., "anthropic", "Open PR"),
         (332., "openai", "Run tests"),
         (578., "google-antigravity", "Build iOS"),
         (754., "opencode", "Check UI"),
     ] {
-        let (color, status) = if decision && id == "anthropic" {
-            (p.signal, "GitHub login")
+        let (lamp, color, status) = if decision && id == "anthropic" {
+            (Lamp::Signal, p.signal, "GitHub login")
         } else {
-            (th.live, "Running")
+            (Lamp::Live, th.live, "Running")
         };
         art = art
             .children(provider::mark(th, id, 38.).map(|icon| icon.absolute(x - 19., 664.)))
-            .child(label(th, x, 720., task, ""))
             .child(
-                row()
-                    .absolute(x - 86., 748.)
-                    .w(172.)
-                    .center()
-                    .gap(8.)
-                    .child(el().size(7., 7.).fill(color))
-                    .child(data(th, status).color(color)),
+                diagram_caption(th, task, 156., th.ink)
+                    .absolute(x - 78., 711.)
+                    .child(
+                        row()
+                            .center_y()
+                            .gap(6.)
+                            .child(parts::lamp(th, lamp, 7.))
+                            .child(text::line(th, status, DIAGRAM_DETAIL).color(color)),
+                    ),
             );
     }
     art
@@ -205,46 +217,33 @@ fn routing(th: &Theme) -> El {
     let p = brand::palette(th);
     let mut art = el()
         .child(brand::construct(th, 172.).absolute(369., 297.))
-        .child(label(th, 455., 460., EXAMPLE_CONSTRUCT, ""));
-    for (x, y, title, task, color, image) in [
-        (260., 113., "Chat", "", p.chart_3, layer!("chat")),
-        (650., 113., "FTLL MCP", "", th.live, layer!("mcp")),
+        .child(construct_caption(th, 455., 457., EXAMPLE_CONSTRUCT));
+    for (x, y, size, title, task, color, image) in [
+        (260., 121., 56., "Chat", "", th.ink2, layer!("chat")),
+        (650., 121., 56., "FTLL MCP", "", th.ink2, layer!("mcp")),
         (
             190.,
-            639.,
+            648.,
+            56.,
             "Website swarm",
             "Update pricing",
             p.chart_3,
             layer!("website"),
         ),
-        (
-            455.,
-            645.,
-            "iOS swarm",
-            "Add offline mode",
-            p.signal,
-            layer!("ios"),
-        ),
+        (455., 654., 50., "iOS swarm", "Add offline mode", p.signal, ios()),
         (
             720.,
-            639.,
+            648.,
+            56.,
             "API swarm",
             "Retry failed webhooks",
             th.live,
             layer!("api"),
         ),
     ] {
-        let size = if x == 455. { 50. } else { 56. };
-        art = art.child(
-            col()
-                .absolute(x - 120., y)
-                .w(240.)
-                .items_center()
-                .gap(5.)
-                .child(image.size(size, size))
-                .child(name(th, title))
-                .children((!task.is_empty()).then(|| data(th, task).color(color))),
-        );
+        art = art
+            .child(image.absolute(x - size / 2., y).size(size, size))
+            .child(caption(th, x, y + size + 6., title, task, color));
     }
     art
 }
@@ -297,11 +296,10 @@ fn builds(th: &Theme) -> El {
                     .pl(72.)
                     .center_y()
                     .child(
-                        col()
+                        diagram_caption(th, "forge", 240., th.ink)
                             .grow(1.)
-                            .gap(4.)
-                            .child(text::line(th, "forge", brand::TITLE).color(th.ink))
-                            .child(data(th, "Build host · 2 slots")),
+                            .items_start()
+                            .child(text::line(th, "Build host · 2 slots", DIAGRAM_DETAIL).color(th.ink2)),
                     )
                     .child(data(th, "Online").color(th.live)),
             )
@@ -396,12 +394,17 @@ fn scenes(th: &Theme) -> El {
     }
     el().child(last.absolute(246., 172.).size(418., 418.))
         .child(frames)
-        .child(note(th, 455., 710., "Lighthouse / Take 6 of 6", th.ink2))
+        .child(
+            row()
+                .absolute(335., 710.)
+                .w(240.)
+                .justify_center()
+                .child(data(th, "Lighthouse / Take 6 of 6")),
+        )
 }
 
 /// A sample pull request. Even the switch is part of the illustration.
 fn autopilot(th: &Theme, scale: f32) -> El {
-    use crate::parts::{self, Lamp};
     let small = brand::mono(12., 400., 18.);
     let body = brand::geist(14., 400., 21.);
     let key = |label| {
@@ -580,8 +583,15 @@ fn review(th: &Theme, scale: f32) -> El {
 fn sharing(th: &Theme) -> El {
     el().child(brand::construct(th, 205.).absolute(109., 191.))
         .child(brand::maya(th, 205.).absolute(596., 191.))
-        .child(label(th, 210., 392., EXAMPLE_CONSTRUCT, ""))
-        .child(label(th, 699., 392., "Maya’s construct", ""))
+        .child(construct_caption(th, 211., 390., EXAMPLE_CONSTRUCT))
+        .child(caption(
+            th,
+            699.,
+            390.,
+            "Maya’s construct",
+            "Shared with you",
+            th.ink2,
+        ))
         .child(
             sheet(164., 500.)
                 .child(rule(th))

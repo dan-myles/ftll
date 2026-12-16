@@ -1,11 +1,25 @@
 //! Connection artwork. The sidebar dots keep their phase across all five
 //! density bands, as in Paper's shared Sidebar component.
-use super::{Texture, Theme, brand, mark};
+use super::{Texture, Theme, brand, mark, text};
 use rune::{El, ImageFilter, Pixels, el};
 use std::sync::OnceLock;
 
 pub const CHIP_ALPHA: f32 = 0.55;
 pub const CARD_TITLE: rune::TextStyle = brand::geist(18., 520., 27.).tracking(-0.36);
+
+pub const DIAGRAM_NAME: rune::TextStyle = brand::geist(13., 500., 18.);
+pub const DIAGRAM_DETAIL: rune::TextStyle = brand::geist(12., 400., 16.);
+pub const CAPTION_GAP: f32 = 1.;
+pub(crate) const DIAGRAM_CAPTION: &str = "diagram.caption";
+
+pub fn diagram_caption(th: &Theme, name: &str, width: f32, ink: rune::Color) -> El {
+    rune::col()
+        .trace_name(DIAGRAM_CAPTION)
+        .w(width)
+        .items_center()
+        .gap(CAPTION_GAP)
+        .child(text::clipped(th, name, DIAGRAM_NAME).max_w(width).color(ink))
+}
 
 fn dots(th: &Theme) -> &'static Pixels {
     static FIELD: [OnceLock<Pixels>; 2] = [const { OnceLock::new() }; 2];

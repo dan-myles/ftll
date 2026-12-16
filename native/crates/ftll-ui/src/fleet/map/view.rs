@@ -14,7 +14,7 @@ use crate::theme::parts::Tone;
 use crate::theme::{self, Theme, dither, glass, parts, space, text, tint};
 use ftll_design::theme::{
     brand,
-    connection::{FittedArm, MapArm},
+    connection::{CAPTION_GAP, DIAGRAM_DETAIL, DIAGRAM_NAME, FittedArm, MapArm, diagram_caption},
 };
 
 /// The side card's width.
@@ -291,9 +291,19 @@ pub fn view(s: &State, th: &Theme) -> El {
                             .on_press(State::pair_machine),
                     ),
             );
-        } else if let Some(card) = card(s, th, p, place(p), hub, solo) {
-            order.push(p.node.clone());
-            cards.push(card);
+        } else {
+            let at = place(p);
+            let max = if solo {
+                360.0_f32.min(room)
+            } else if p.kind == Kind::Commander || at[1] < centre[1] {
+                hub.max(94.)
+            } else {
+                (room * 0.36).clamp(94., 250.)
+            };
+            if let Some(card) = card(s, th, p, at, hub, max) {
+                order.push(p.node.clone());
+                cards.push(card);
+            }
         }
     }
     let drift = |v: f32| (v * 0.25).clamp(-FIELD_MARGIN, FIELD_MARGIN);
@@ -551,10 +561,9 @@ fn node_art(s: &State, p: &Placed) -> El {
     )
 }
 
-fn detail(s: &State, th: &Theme, p: &Placed) -> String {
-    let link = link_of(s.store.flows.as_ref(), &p.node);
+fn role(th: &Theme, p: &Placed) -> String {
     let system = || p.machine.as_ref().map(crate::machines::view::hardware);
-    let mut label = match p.kind {
+    match p.kind {
         Kind::Commander if p.you => localized!(th, "Construct · You are here", "Constructo · Estás aquí"),
         Kind::Commander => system().map_or_else(
             || th.tr("Construct").to_owned(),
@@ -572,54 +581,44 @@ fn detail(s: &State, th: &Theme, p: &Placed) -> String {
             th.tr("Build machine").to_owned()
         }
         Kind::Machine => th.tr("Satellite").to_owned(),
-        Kind::Ghost => return p.detail.clone(),
-    };
-    if !p.online {
-        label.push_str(" · ");
-        label.push_str(th.tr("Offline"));
-    } else if let Some(ms) = link.and_then(|l| l.rtt_ms) {
-        label.push_str(&format!(" · {ms} ms"));
+        Kind::Ghost => p.detail.clone(),
     }
-    label
 }
 
-fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], hub_size: f32, solo: bool) -> Option<El> {
+fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], hub_size: f32, max: f32) -> Option<El> {
     let hub = p.kind == Kind::Commander;
     let map = &s.fleet.map;
     let [_, _, w, h] = map.rect;
     let room = stage_width(w, map.fit.fraction);
     let size = if hub { hub_size } else { 64. };
-    let sub = detail(s, th, p);
-    let title = if hub {
-        brand::geist(21., 520., 27.)
+    let role = role(th, p);
+    let sub = if !p.online {
+        format!("{role} · {}", th.tr("Offline"))
+    } else if let Some(ms) = link_of(s.store.flows.as_ref(), &p.node).and_then(|l| l.rtt_ms) {
+        format!("{role} · {ms} ms")
     } else {
-        brand::geist(16., 520., 22.)
+        role.clone()
     };
-    let mono = brand::mono(12., 400., 18.);
     let measure = |label: &str, style| rune::text::measure(label, &[], th.text(style), None).0;
-    let max = if solo {
-        360.0_f32.min(room)
-    } else {
-        (room * 0.36).clamp(94., 250.)
-    };
     let help = format!("{} · {sub}", p.name);
-    let sub = if measure(&sub, mono) + 18. > max {
+    let sub = if measure(&sub, DIAGRAM_DETAIL) > max {
         match p.kind {
             Kind::Commander if p.you => th.tr("You are here").to_owned(),
             Kind::Commander => th.tr("Construct").to_owned(),
             Kind::You => th.tr("You are here").to_owned(),
             _ if !p.online => th.tr("Offline").to_owned(),
-            _ => sub,
+            _ => role,
         }
     } else {
         sub
     };
-    let label_w = (18. + measure(&p.name, title).max(measure(&sub, mono)))
+    let label_w = measure(&p.name, DIAGRAM_NAME)
+        .max(measure(&sub, DIAGRAM_DETAIL))
         .min(max)
         .ceil();
     let bounds = [
         label_w.max(size),
-        size + 13. + th.text(title).line_height + th.text(mono).line_height,
+        size + 5. + th.text(DIAGRAM_NAME).line_height + CAPTION_GAP + th.text(DIAGRAM_DETAIL).line_height,
     ];
     let left = centre[0] - bounds[0] / 2.;
     let top = centre[1] - size / 2.;
@@ -628,40 +627,30 @@ fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], hub_size: f32, solo
     }
     let palette = brand::palette(th);
     let selected = map.selected.as_ref() == Some(&p.node);
-    let mut label = col()
-        .items_center()
-        .w(label_w)
-        .px(9.)
-        .py(3.)
-        .gap(2.)
-        .radius(brand::RADIUS_FIELD)
-        .fill(palette.background)
-        .child(
-            text::clipped(th, p.name.clone(), title)
-                .max_w(label_w - 18.)
-                .color(if p.online {
-                    palette.foreground
-                } else {
-                    palette.muted_foreground
-                }),
-        )
-        .child(
-            text::clipped(th, sub, mono)
-                .max_w(label_w - 18.)
-                .key(if hub && p.you {
-                    "map-you-commander".into()
-                } else {
-                    format!("map-detail-{}", p.node.key())
-                })
-                .color(if p.kind == Kind::You {
-                    palette.live
-                } else {
-                    palette.muted_foreground
-                }),
-        );
-    if selected {
-        label = label.border(1., palette.ring);
-    }
+    let ink = if p.online {
+        palette.foreground
+    } else {
+        palette.muted_foreground
+    };
+    let label = diagram_caption(th, &p.name, label_w, ink).child(
+        text::clipped(th, sub, DIAGRAM_DETAIL)
+            .max_w(label_w)
+            .key(if hub && p.you {
+                "map-you-commander".into()
+            } else {
+                format!("map-detail-{}", p.node.key())
+            })
+            .color(if hub || p.kind == Kind::You {
+                palette.live
+            } else {
+                palette.muted_foreground
+            }),
+    );
+    let label = if selected {
+        label.border_sides(glass::BOTTOM, palette.ring)
+    } else {
+        label
+    };
     let art = if hub {
         brand::construct(th, size).key("map-construct")
     } else {

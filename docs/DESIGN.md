@@ -428,7 +428,10 @@ Viewers and MacBooks use the laptop. Other Macs use the Studio, Boat rentals use
 and other machines use the server for build or device hosts and the terminal for workers.
 The route changes the link while the device keeps its image. In Settings, selecting a machine
 opens its inspector on the map.
-One static dither field fills the map below the tabs. Opaque cards and readouts shield the text.
+One static dither field fills the map below the tabs. Node captions sit directly on the field.
+Pairing, the tour and the fleet map share a medium Geist 13/18 name, a 1 pt gap and
+an optional regular Geist 12/16 detail. The construct role uses mint. Rate readouts
+and inspector cards keep their own backgrounds.
 Routes stop at the edge of the Construct. A quiet link shows a dot in place of its rate.
 Hover either for the route and round trip, or press it for lane rates. Arrow keys move
 between nodes and Return opens a card. Drag to pan, pinch or use the wheel to zoom, and double-click

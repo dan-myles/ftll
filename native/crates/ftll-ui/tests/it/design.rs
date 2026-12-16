@@ -182,15 +182,23 @@ fn every_scene_renders_with_tokens_only_and_holds_its_layout() {
 }
 
 #[test]
-fn the_map_field_must_stay_inside_its_stage() {
+fn the_map_field_stays_inside_its_stage_and_faint_under_captions() {
     let rt = open("machines-map", true);
     let mut elements = rt.elements();
     let field = elements
-        .iter_mut()
-        .find(|e| e.trace_name == Some(ftll_design::theme::dither::TRACE_MAP))
+        .iter()
+        .position(|e| e.trace_name == Some(ftll_design::theme::dither::TRACE_MAP))
         .unwrap();
+    let opacity = elements[field].opacity;
+    elements[field].opacity = 1.;
+    assert!(
+        render::lint(&Theme::new(true), &elements, WINDOW, false)
+            .iter()
+            .any(|p| p.what.contains("sits over the dither slot"))
+    );
+    elements[field].opacity = opacity;
     // A field escaping above its viewport would spill into the tab strip.
-    field.visible[1] -= 8.0;
+    elements[field].visible[1] -= 8.0;
     assert!(
         render::lint(&Theme::new(true), &elements, WINDOW, false)
             .iter()

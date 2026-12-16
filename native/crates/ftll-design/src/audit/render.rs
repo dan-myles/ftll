@@ -7,7 +7,7 @@ use rune::{Color, ElementInfo, ResolvedTextStyle, TextStyle};
 use crate::theme::dither::{MAP_STAGE, TRACE, TRACE_HOLE, TRACE_MAP, TRACE_ONBOARDING};
 use crate::theme::glass::{self, Surface};
 use crate::theme::text::{LABEL_TRACE, UI};
-use crate::theme::{Theme, blur, icon, over, radius, size, text};
+use crate::theme::{Theme, blur, connection, icon, over, radius, size, text, tint};
 
 /// Nothing persistent blurs: bars, panes, cards and the dock are flat or opaque.
 pub const MAX_PERSISTENT_BLURS: usize = 0;
@@ -272,7 +272,20 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
                 let shielded = ancestors(e).iter().any(|(i, a)| {
                     *i > *si && (a.fill.a >= 0.999 || a.backdrop_blur > 0.0) && inside(over_slot, a.visible)
                 });
-                if !in_hole && !shielded {
+                let map_caption = s.trace_name == Some(TRACE_MAP)
+                    && s.opacity <= tint::MAP_FIELD
+                    && e.parent
+                        .and_then(|i| elements.get(i))
+                        .is_some_and(|a| a.trace_name == Some(connection::DIAGRAM_CAPTION))
+                    && [connection::DIAGRAM_NAME, connection::DIAGRAM_DETAIL]
+                        .into_iter()
+                        .map(|token| th.text(token))
+                        .any(|token| {
+                            near(style.size, token.size)
+                                && near(style.weight, token.weight)
+                                && near(style.line_height, token.line_height)
+                        });
+                if !in_hole && !shielded && !map_caption {
                     problem(
                         e,
                         format!(
@@ -323,7 +336,7 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
     if loops > MAX_LOOPS {
         tally(format!("{loops} elements loop, more than {MAX_LOOPS}"));
     }
-    // A single static field can fill the map. It still has to shield every label above it.
+    // A single static field can fill the map.
     let mut fields = slots.iter().filter(|(_, s)| s.trace_name == Some(TRACE_MAP));
     if let Some((_, field)) = fields.next() {
         let stage = field.parent.and_then(|i| elements.get(i));
