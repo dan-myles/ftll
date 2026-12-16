@@ -1043,6 +1043,79 @@ async fn desktop_finds_a_folded_command_and_retains_the_follow_up_in_details() {
     fleet.stop().unwrap();
 }
 
+/// Exercise a real failing turn without signing in or spending a model allowance.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/recovery.sh"]
+async fn desktop_opens_the_failed_turn_and_filters_models_without_sending_another_turn() {
+    use super::e2e_composer::{run_desktop_at_size, snapshot};
+    use serde_json::json;
+
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (_, thread) = thread_on(&mut client, folder.path(), "sat-0").await;
+    let id = thread.id;
+    snapshot(&mut client, &id).await;
+    client.command(send(&id, "refused login")).await.unwrap();
+    let error = tokio::time::timeout(WAIT, async {
+        let mut error = None;
+        loop {
+            let StreamItem::Event(record) = client.next_item_within(WAIT).await else {
+                continue;
+            };
+            match record.event {
+                Event::ItemUpserted { item }
+                    if item.thread == id && matches!(item.body, TurnItemBody::Error { .. }) =>
+                {
+                    error = Some(item.id)
+                }
+                Event::RunFinished { thread, .. } if thread == id => {
+                    break error.expect("failed turn reported an error");
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("scripted refusal arrived");
+
+    let script = json!([
+        {"t":0.1,"key":format!("thread-{id}"),"wait_s":60},
+        {"t":0.2,"key":format!("error-details-{error}"),"wait_s":60},
+        {"t":0.3,"type":"move","key":format!("error-message-{error}"),"wait_s":60},
+        {"t":0.9,"type":"mark","name":"before"},
+        {"t":1.0,"key":format!("error-details-{error}"),"wait_s":60},
+        {"t":1.2,"key":"model-chip","wait_s":60},
+        {"t":1.4,"focus_key":"model-search","wait_s":60},
+        {"t":1.6,"type":"paste","text":"unknown-provider-fixture"},
+        {"t":1.8,"type":"move","key":"model-search-empty","wait_s":60},
+        {"t":2.4,"type":"mark","name":"after"}
+    ]);
+    let (details, filtered) =
+        run_desktop_at_size(root.path(), fleet.commander().addr, script, "1440x900").await;
+    for key in [
+        format!("recover-{error}"),
+        format!("copy-error-{error}"),
+        format!("diagnose-error-{error}"),
+    ] {
+        assert!(
+            details.iter().any(|el| el["key"] == key && el["exiting"] != true),
+            "missing {key}"
+        );
+    }
+    assert!(
+        filtered
+            .iter()
+            .any(|el| el["key"] == "model-search-empty" && el["exiting"] != true)
+    );
+    let mut observer = fleet.commander().client().await;
+    assert_eq!(snapshot(&mut observer, &id).await.runs.len(), 1);
+    println!("Desktop opened the refused login, inspected the error and filtered models. One turn ran.");
+    fleet.stop().unwrap();
+}
+
 /// Use the satellite's actual fork history. A snapshot of an ordinary thread with a different
 /// label wouldn't exercise the boundary between copied items and new runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

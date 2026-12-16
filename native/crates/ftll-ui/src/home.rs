@@ -426,27 +426,17 @@ fn new_thread(th: &Theme) -> El {
 }
 
 fn first_thread(th: &Theme, project: &str) -> El {
-    col()
-        .key("first-thread")
-        .w_full()
-        .max_w(size::MEASURE)
-        .gap(space::X3)
-        .child(text::display(th, th.tr("Start your first thread")).color(th.ink))
-        .child(
-            text::para(
-                th,
-                localized!(
-                    th,
-                    "Ask the agent a question or give it a task in {project}.",
-                    "Hazle una pregunta al agente o dale una tarea en {project}."
-                ),
-                text::READ,
-            )
-            .key("detail")
-            .color(th.ink2)
-            .wrap_anywhere(),
-        )
-        .child(row().pt(space::X2).child(new_thread(th)))
+    crate::thread::thread_placeholder(
+        th,
+        localized!(th, "Start a thread in {project}", "Inicia un hilo en {project}"),
+        localized!(
+            th,
+            "Ask an agent a question or describe a change.",
+            "Haz una pregunta a un agente o describe un cambio."
+        ),
+        new_thread(th),
+    )
+    .key("first-thread")
 }
 
 /// Where things stand, the one action, and the three lists.

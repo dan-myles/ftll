@@ -218,7 +218,7 @@ pub(super) fn view(
         }
         TurnItemBody::UserInputRequest { title, .. } => notice(key, th, Status::Idle, title),
         TurnItemBody::Error { message } => current
-            .and_then(|current| super::recovery::view(s, th, item, message, current))
+            .map(|current| super::recovery::view(s, th, item, message, current))
             .unwrap_or_else(|| notice(key, th, Status::Failed, message)),
         TurnItemBody::SystemNotice { message } => notice(key, th, Status::Idle, message)
             // Projects and scripts: a restore's notice undoes it.

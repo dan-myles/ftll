@@ -169,6 +169,7 @@ pub const SCENES: &[Scene] = &[
     ("state-pulls-filtered", states::pulls_filtered),
     ("state-issues-filtered", states::issues_filtered),
     ("state-model-empty", states::model_empty),
+    ("state-model-none", states::model_none),
     ("state-provider-empty", states::provider_empty),
     ("state-searching", states::searching),
     ("state-no-matches", states::no_matches),
@@ -184,6 +185,8 @@ pub const SCENES: &[Scene] = &[
     ("state-limited", states::limited),
     ("state-limited-unknown", states::limited_unknown),
     ("state-resuming", states::resuming),
+    ("state-resume-started", states::continuing),
+    ("state-sign-in-required", states::signing_in),
     ("state-error-details", states::details),
     // Pull requests (N3)
     ("pulls", crate::pulls::scenes::list),

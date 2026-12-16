@@ -617,12 +617,47 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                         .color(th.ink3)
                         .padding(space::X2),
                 );
-            } else if models.is_empty() && !search.text.trim().is_empty() {
+            } else if models.is_empty() {
+                let (key, hint) = if !search.text.trim().is_empty() {
+                    (
+                        "model-search-empty",
+                        localized!(
+                            th,
+                            "Try a shorter name or clear the filter.",
+                            "Prueba con un nombre más corto o borra el filtro."
+                        ),
+                    )
+                } else if s
+                    .current_project()
+                    .and_then(|id| s.composer.models.get(&id))
+                    .is_some_and(|list| !list.models.is_empty())
+                {
+                    (
+                        "model-providers-disabled",
+                        localized!(
+                            th,
+                            "Enable a provider in Settings to see its models.",
+                            "Activa un proveedor en Ajustes para ver sus modelos."
+                        ),
+                    )
+                } else {
+                    (
+                        "model-providers-empty",
+                        localized!(
+                            th,
+                            "Connect an account in Settings to see providers.",
+                            "Conecta una cuenta en Ajustes para ver los proveedores."
+                        ),
+                    )
+                };
                 list = list.child(
-                    text::line(th, th.tr("No matches"), text::UI)
-                        .key("model-search-empty")
+                    text::para(th, hint, ftll_design::theme::brand::geist(12., 540., 18.))
+                        .key(key)
+                        .role("status")
                         .color(th.ink2)
-                        .padding(space::X2),
+                        .px(10.)
+                        .pt(12.)
+                        .pb(6.),
                 );
             }
             if !models.is_empty() {

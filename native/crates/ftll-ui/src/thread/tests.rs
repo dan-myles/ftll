@@ -2067,6 +2067,17 @@ fn idle_compaction_leaves_a_quiet_notice_and_a_folded_summary() {
 #[test]
 fn a_failed_turn_offers_one_safe_next_step_and_keeps_the_original_error() {
     use crate::scenes::states;
+    let mut rt = runtime(states::signing_in);
+    press(&mut rt, "recover-e1");
+    assert!(rt.state.settings.accounts_page());
+
+    let mut rt = runtime(states::details);
+    assert!(rt.find("copy-error-e1").is_some());
+    press(&mut rt, "diagnose-error-e1");
+    assert!(
+        rt.state.sidebar.settings && rt.state.settings.page == ftll_protocol::settings::Page::Diagnostics
+    );
+
     let mut rt = runtime(states::unauthorized);
     assert!(rt.find("error-message-e1").is_none());
     press(&mut rt, "error-details-e1");
@@ -2126,6 +2137,12 @@ fn a_failed_turn_offers_one_safe_next_step_and_keeps_the_original_error() {
     });
     step(&mut rt);
     assert!(scheduled(&rt));
+    assert!(
+        rt.find("live-resuming").is_none(),
+        "a schedule is not a running turn"
+    );
+    let active = runtime(states::continuing);
+    assert!(active.find("live-resuming").is_some() && active.find("resume-at-reset").is_none());
     rt.update(|s, _| {
         let thread = s
             .store
