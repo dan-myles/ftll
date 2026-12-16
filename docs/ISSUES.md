@@ -119,6 +119,26 @@ issues span every project and machine.
   a crash between the task and the link, lands on the same task. The issue shows `Board task #N`,
   and once that task is done, the page offers to close the issue.
 
+### Automatic cleanup
+
+The Chief groups reports by repository. A checkout without a known remote uses its project id.
+A matching title or a matching cause joins the open issue. Each new reporting thread raises its
+priority one step. P0 and P1 qualify for cleanup, as do three independent reports. Lower priorities
+stay in the digest. Reports about spending or architectural changes go straight to a decision.
+The card links the evidence and explains what each choice changes. Only a person can answer.
+
+Automatic cleanup defaults to on. The Chief must be running. Pause holds new work, and switching
+a project's swarm off keeps it off. The Chief creates the project swarm on first need with the goal
+"fix the friction agents report". An existing swarm keeps its goal. Each accepted issue gets one
+low-priority Board task and one project-owned batch. Its single worker gets a fresh worktree and
+the usual PR review. Cleanup admits at most two starts per repo per UTC day, within the Chief's
+own limits. A budget decision can defer work or leave it for manual triage. It cannot raise a cap.
+
+The commander records the assignment before dispatch. Replay uses the same task and batch.
+A worker's message or a completed task alone cannot close the issue. The commander waits for
+the worker's linked PR to merge, then records the link. Agents see that fix when they search or
+report the same problem again. The original report stays on the commander.
+
 ## 7. Not built (on purpose)
 
 - **Exporting an issue to GitHub.** It's outward-facing, so it would happen only when a person
