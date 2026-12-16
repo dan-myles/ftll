@@ -431,6 +431,25 @@ pub fn switch(th: &Theme, key: &str, on: bool) -> El {
 /// once, as a hardware slide's would, and the knob slides on `SNAP`. Where one setting flips many
 /// switches (a default every machine follows), each takes its turn in order, not all at once.
 pub fn switch_after(th: &Theme, key: &str, on: bool, delay: f32) -> El {
+    slide(th, key, on, delay).role("switch").focusable(true).hit()
+}
+
+/// A switch whose action changes key. Keep the slide mounted and replace
+/// only the focusable target above it when the change is confirmed.
+pub fn action_switch(th: &Theme, key: &str, on: bool, action: El) -> El {
+    slide(th, key, on, 0.).child(
+        action
+            .role("switch")
+            .checked(on)
+            .focusable(true)
+            .hit()
+            .absolute(0., 0.)
+            .w_full()
+            .h_full(),
+    )
+}
+
+fn slide(th: &Theme, key: &str, on: bool, delay: f32) -> El {
     use rune::AnimExt;
     let (w, h, k) = (34.0, 20.0, 14.0);
     let inset = (h - k) / 2.0;
@@ -439,9 +458,6 @@ pub fn switch_after(th: &Theme, key: &str, on: bool, delay: f32) -> El {
             .opacity_motion(rune::Anim::INSTANT.delay(delay))
     };
     el().key(key.to_string())
-        .role("switch")
-        .focusable(true)
-        .hit()
         .size(w, h)
         .radius(radius::CHIP)
         .fill(th.well)

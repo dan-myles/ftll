@@ -931,6 +931,32 @@ pub fn onboarding_usage(s: &mut State) {
     show_limits(s, "personal", "work");
 }
 
+/// The same allowance report arrives in Settings and during setup. No
+/// network connection or refresh timer is needed for the recording.
+pub fn limits(s: &mut State) {
+    account_usage(s);
+    play_limits(s);
+}
+
+pub fn setup_limits(s: &mut State) {
+    onboarding_usage(s);
+    play_limits(s);
+}
+
+fn play_limits(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    let a = &mut s.settings.accounts;
+    let reports = std::mem::take(&mut a.usage).into_values().collect();
+    a.usage_request = Some("usage".into());
+    s.motion.play(Feed::new(vec![(
+        0.6,
+        Step::update(ftll_client::Update::Replied {
+            request: "usage".into(),
+            reply: ftll_protocol::Reply::Account(credential::Reply::Usage { reports }),
+        }),
+    )]));
+}
+
 fn show_limits(s: &mut State, near: &str, limited: &str) {
     use credential::{Meter, Usage, Window};
     let at = s.sidebar.now() + 86 * 60_000;

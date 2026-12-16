@@ -247,6 +247,7 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
         )
         .child(title.grow(1.0).shrink().min_w(0.0))
         .child(actions);
+    let usage = acc::usage_line(s, a);
     let details = col()
         .w_full()
         .pl(size::MARK + space::X3)
@@ -257,16 +258,24 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
                 .color(th.ink3)
                 .w_full(),
         )
-        .child(
-            text::para(th, acc::usage_line(s, a), text::UI)
-                .key(if s.settings.accounts.usage_request.is_some() {
-                    format!("account-usage-pending-{}", a.id)
-                } else {
-                    format!("account-usage-{}", a.id)
-                })
-                .color(th.ink2)
-                .wrap_anywhere(),
-        )
+        // Keep the reporting key for automation. An unchanged reading
+        // stays put when the next background request finishes.
+        .child(motion::words(
+            th,
+            col()
+                .w_full()
+                .key(format!("reading-{}", rune::memo::digest(&usage).0))
+                .child(motion::cut(
+                    text::para(th, usage, text::UI)
+                        .key(if s.settings.accounts.usage_request.is_some() {
+                            format!("account-usage-pending-{}", a.id)
+                        } else {
+                            format!("account-usage-{}", a.id)
+                        })
+                        .color(th.ink2)
+                        .wrap_anywhere(),
+                )),
+        ))
         .children(said.map(|w| {
             text::para(th, w, text::UI)
                 .key(format!("account-state-{}", a.id))

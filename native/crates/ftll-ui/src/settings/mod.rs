@@ -639,6 +639,7 @@ impl State {
 
 /// Refresh visible timestamps once a minute and apply theme changes.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    const MINUTE: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"settings"));
     // Only live clients need a timer. Static previews have no outbox and scenes
     // can pin the sidebar clock to a fixed time.
     let visible = s.sidebar.settings
@@ -656,9 +657,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             *due = now + 60.0;
             s.settings.clock = Some(s.sidebar.now());
         }
-        tx.wake_at(*due);
-    } else {
-        s.settings.next_minute = None;
+        tx.wake_at_key(MINUTE, *due);
+    } else if s.settings.next_minute.take().is_some() {
+        tx.cancel_wake(MINUTE);
         s.settings.clock = None;
     }
     // Rail navigation and search can hide the page without calling close_settings.

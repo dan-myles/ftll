@@ -242,7 +242,8 @@ fn found_row(s: &State, th: &Theme, found: &Found) -> El {
         .center()
         .border(1.0, if kept { th.ink } else { th.line_strong })
         .fill(if kept { th.ink } else { rune::Color::TRANSPARENT })
-        .children(kept.then(|| parts::glyph(parts::Glyph::Check, th.base)));
+        .motion(motion::HAND)
+        .children(kept.then(|| motion::appear(parts::glyph(parts::Glyph::Check, th.base).key("tick"))));
     let secrets = (!found.secrets.is_empty()).then(|| {
         let names: Vec<&str> = found.secrets.iter().map(|x| x.name.as_str()).collect();
         let missing = found.secrets.iter().any(|x| !x.has_value);
@@ -271,6 +272,7 @@ fn found_row(s: &State, th: &Theme, found: &Found) -> El {
     let r = row()
         .key(format!("found-{}", found.item))
         .role("checkbox")
+        .checked(kept)
         .label(format!("{} · {label}", found.source.name()))
         .focusable(true)
         .w_full()
@@ -305,7 +307,9 @@ fn found_row(s: &State, th: &Theme, found: &Found) -> El {
                 .child(text::para(th, found.detail.clone(), text::UI).color(th.ink2))
                 .children(secrets),
         );
-    motion::hover(r.hit(), th.hover).on_press(move |s: &mut State| s.toggle_kept(&item))
+    motion::hover(r.hit(), th.hover)
+        .press_fill(th.select)
+        .on_press(move |s: &mut State| s.toggle_kept(&item))
 }
 
 fn selection(s: &State, th: &Theme, scan: &Scan) -> El {
@@ -327,7 +331,8 @@ fn selection(s: &State, th: &Theme, scan: &Scan) -> El {
             .px(space::X2)
             .gap(space::X2)
             .center_y()
-            .child(
+            .child(motion::words(
+                th,
                 text::line(
                     th,
                     localized!(
@@ -339,8 +344,9 @@ fn selection(s: &State, th: &Theme, scan: &Scan) -> El {
                     ),
                     text::UI,
                 )
-                .color(th.ink3),
-            )
+                .color(th.ink3)
+                .key(format!("chosen-{}", ob.kept.len())),
+            ))
             .child(el().grow(1.0))
             .child(
                 theme::button(th, "found-select-all", th.tr("Select all"), Tone::Quiet)
@@ -374,20 +380,23 @@ fn selection(s: &State, th: &Theme, scan: &Scan) -> El {
         };
         list = list.child(
             row()
+                .key(format!("source-{}", slug(source)))
                 .px(space::X2)
                 .pt(space::X3)
                 .pb(space::X1)
                 .gap(space::X2)
                 .center_y()
                 .child(text::line(th, *source, text::UI_STRONG).color(th.ink))
-                .child(
+                .child(motion::words(
+                    th,
                     text::line(
                         th,
                         localized!(th, "{kept} of {}", "{kept} de {}", group.len()),
                         text::FIGURE,
                     )
+                    .key(format!("kept-{kept}"))
                     .color(th.ink3),
-                )
+                ))
                 .child(el().grow(1.0))
                 .child(toggle),
         );
