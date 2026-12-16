@@ -63,9 +63,9 @@ pub(crate) fn list(folder: &Path, cancelled: impl Fn() -> bool) -> Result<Batch,
             continue;
         };
         let modified = meta.modified().ok().map(|t| t.into_std());
-        files.push((std::cmp::Reverse(modified), name));
+        files.push((std::cmp::Reverse(modified), name, meta));
     }
-    files.sort_unstable();
+    files.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -74,7 +74,7 @@ pub(crate) fn list(folder: &Path, cancelled: impl Fn() -> bool) -> Result<Batch,
         options.custom_flags(nix::libc::O_NONBLOCK | nix::libc::O_NOFOLLOW);
     }
     let mut left = TOTAL_BYTES;
-    for (_, name) in files {
+    for (_, name, listed) in files {
         if cancelled() {
             return Err("Import cancelled.".into());
         }
@@ -91,8 +91,18 @@ pub(crate) fn list(folder: &Path, cancelled: impl Fn() -> bool) -> Result<Batch,
             batch.partial = true;
             continue;
         };
+        // A later rename or a link substituted under the same name is not the listed export.
+        #[cfg(unix)]
+        {
+            use cap_std::fs::MetadataExt as _;
+            use std::os::unix::fs::MetadataExt as _;
+            if (listed.dev(), listed.ino()) != (meta.dev(), meta.ino()) {
+                batch.partial = true;
+                continue;
+            }
+        }
         let limit = MAX_ATTACHMENT_BYTES.min(left);
-        if !meta.is_file() || meta.len() > limit as u64 {
+        if !meta.is_file() || meta.len() != listed.len() || meta.len() > limit as u64 {
             batch.partial = true;
             continue;
         }
