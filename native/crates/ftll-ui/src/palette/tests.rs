@@ -100,6 +100,8 @@ fn the_palette_opens_in_a_frame_filters_runs_and_remembers() {
 
     key(&mut rt, Key::Text(">zzzzzz".into()), Mods::default());
     assert!(rt.state.palette.shown.is_empty());
+    assert!(rt.find("palette-no-command").is_some());
+    assert!(rt.find("palette-new-draft").is_none());
     rt.click("palette-query-clear");
     rt.frame(1.0 / 60.0);
     assert!(rt.find("palette-thread-t-approve").is_some());
@@ -248,6 +250,9 @@ fn a_search_finds_unlisted_threads_and_tracks_a_replaced_shell() {
     use ftll_protocol::{Seq, ShellSnapshot, StreamItem};
 
     let mut s = crate::sidebar::tests::big_shell(400);
+    for thread in &mut s.store.shell.threads[..100] {
+        thread.title = "Hide sidebar".into();
+    }
     s.store.shell.threads[395].title = "Zürich schedule".into();
     s.store.shell.threads[394].sidebar.shelf = ftll_protocol::Shelf::Archived;
     s.palette.recents = vec!["thread:t394".into(), "thread:t399".into()];
@@ -265,6 +270,11 @@ fn a_search_finds_unlisted_threads_and_tracks_a_replaced_shell() {
             .iter()
             .any(|item| item.pick.is("thread:t395"))
     );
+    // A full page of exact thread names must not crowd the command out of > results.
+    key(&mut rt, Key::Text(">hide sidebar".into()), Mods::default());
+    assert!(rt.find("palette-action-sidebar.toggle").is_some());
+    rt.click("palette-query-clear");
+    rt.frame(1. / 60.);
     key(&mut rt, Key::Text("zürich".into()), Mods::default());
     assert!(rt.find("palette-thread-t395").is_some());
 
@@ -356,13 +366,15 @@ fn live_status_search_matches_a_fresh_index_after_each_batch() {
         // Mentions need the shell's order, independent of palette ranking and the result cap.
         let project = &s.store.shell.projects[2].id;
         let word = ["thread", "number 3", "project-2", "/"][batch % 4];
-        let titles = super::matching_titles(&s, project, word).unwrap();
+        let titles = super::matching_titles(&s, Some(project), word).unwrap();
         let expected = s
             .store
             .shell
             .threads_in(project)
             .filter(|t| t.sidebar.shelf != Shelf::Archived && t.title.to_lowercase().contains(word));
         assert!(titles.eq(expected), "mention order at batch {batch}");
+        // The palette omits an archived project. Sidebar search still needs its active threads.
+        assert!(super::matching_titles(&s, None, word).is_none());
         if closed {
             assert_eq!(s.palette.indexed, Some(super::thread_source(&s)));
             s.palette.open = true;

@@ -274,6 +274,7 @@ pub const SCENES: &[Scene] = &[
     ("palette-query", crate::palette::scenes::query),
     ("palette-thread", crate::palette::scenes::thread),
     ("palette-action", crate::palette::scenes::action),
+    ("palette-no-command", crate::palette::scenes::no_command),
     ("keybindings", crate::palette::scenes::keybindings),
     (
         "keybindings-conflict",
@@ -312,6 +313,8 @@ pub const SCENES: &[Scene] = &[
     ("sent-image-missing", crate::composer::scenes::image_missing),
     // Thread extras (U4)
     ("search-hits", crate::search::scenes::sidebar),
+    ("search-pull", crate::search::scenes::pull),
+    ("search-message", crate::search::scenes::message),
     ("search-palette", crate::search::scenes::palette),
     ("thread-details", crate::details::scenes::details),
     ("project-setup", crate::details::scenes::setup),

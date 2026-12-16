@@ -13,6 +13,8 @@ pub const LIST_STRONG: TextStyle = super::brand::geist(14., 500., 19.);
 pub const LIST_META: TextStyle = super::brand::mono(12., 400., 17.);
 pub const GROUP: TextStyle = super::brand::geist(13., 500., 17.);
 pub const BAR_TITLE: TextStyle = super::brand::geist(13., 500., 20.);
+/// Tabular counts in the search result detail.
+pub const RESULT_VALUE: TextStyle = super::brand::mono(28., 400., 42.).tracking(-0.98);
 /// Rows, meta, controls.
 pub const UI: TextStyle = TextStyle::new(13.0, 470.0).lh(20.0).features(TNUM);
 /// Names, the selected row, buttons.
@@ -42,12 +44,13 @@ pub const FIGURE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).features(TNUM
 pub const READING: TextStyle = TextStyle::new(11.0, 500.0).mono().lh(16.0);
 
 /// Every size the type scale allows, before the system text scale.
-pub const SIZES: [f32; 18] = [
+pub const SIZES: [f32; 19] = [
     super::brand::SECTION.size,
     super::brand::PANEL_TITLE.size,
     // Paper heading, onboarding, body and Pixel specimens.
     14.,
     18.,
+    RESULT_VALUE.size,
     40.,
     44.,
     48.,

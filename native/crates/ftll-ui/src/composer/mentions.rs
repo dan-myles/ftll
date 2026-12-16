@@ -140,7 +140,7 @@ fn matches(s: &State, query: &str) -> Vec<Mention> {
         .thread_miss
         .as_ref()
         .is_some_and(|miss| miss.covers(current, query));
-    let mut indexed = crate::palette::matching_titles(s, &current.project, query);
+    let mut indexed = crate::palette::matching_titles(s, Some(&current.project), query);
     let mut scan = shell
         .threads_in(&current.project)
         .filter(|t| contains_folded(&t.title, query));

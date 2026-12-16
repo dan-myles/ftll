@@ -623,6 +623,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Checking link…" => "Verificando enlace…",
         "Checking this machine's GitHub sign-in…" => "Comprobando la sesión de GitHub del equipo…",
         "Checking" => "Comprobando",
+        "Changed files" => "Archivos modificados",
         "Checks" => "Comprobaciones",
         "Choose a Claude Code, Codex, Pi or ACP session file" => {
             "Elige un archivo de sesión de Claude Code, Codex, Pi o ACP"
@@ -1344,6 +1345,19 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "No pull requests linked to this swarm in the first 100 matches. Try a narrower search." => {
             "Las primeras 100 coincidencias no incluyen solicitudes de cambio de este enjambre. Acota la búsqueda."
         }
+        "Threads and branches" => "Hilos y ramas",
+        "No matching command" => "No hay comandos que coincidan",
+        "Clear the search to see recent threads and commands." => {
+            "Borra la búsqueda para ver hilos y comandos recientes."
+        }
+        "Search threads or run a command" => "Busca hilos o ejecuta un comando",
+        "↑ ↓ Navigate" => "↑ ↓ Navegar",
+        "↵ Run" => "↵ Ejecutar",
+        "↵ Open" => "↵ Abrir",
+        "Across all machines" => "En todos los equipos",
+        "Waiting for results" => "Esperando resultados",
+        "Check your connection and try again." => "Comprueba la conexión y vuelve a intentarlo.",
+        "Try a shorter search." => "Prueba con una búsqueda más corta.",
         "No results" => "Sin resultados",
         "No rules yet. The rules are yours: agents read them and never change them. A habit you promote lands here." => {
             "Aún no hay reglas. Solo tú puedes cambiarlas. Los agentes las leen. Aquí aparecerán los hábitos que conviertas en reglas."
@@ -1772,6 +1786,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         }
         "Review" => "Revisión",
         "Reviewers updated" => "Revisores actualizados",
+        "Reviews" => "Revisiones",
         "Reviewing" => "Revisando",
         "Revoke link" => "Revocar enlace",
         "Revoke" => "Revocar",

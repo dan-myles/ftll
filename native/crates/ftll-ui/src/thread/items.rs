@@ -116,14 +116,29 @@ pub(super) fn view(
         TurnItemBody::AssistantMessage {
             text: body,
             streaming,
-        } => col().key(key).w_full().child(markdown::message(
-            s,
-            th,
-            item.id.as_str(),
-            body,
-            *streaming,
-            marks(s, item),
-        )),
+        } => {
+            let mut message = col().key(key).w_full();
+            if s.transcript
+                .find
+                .as_ref()
+                .is_some_and(|f| f.from_search && f.current_item() == Some(&item.id))
+            {
+                let signal = ftll_design::theme::brand::palette(th).signal;
+                message = message
+                    .px(18.)
+                    .py(14.)
+                    .fill(signal.alpha(crate::theme::tint::MATCH))
+                    .border_sides([0., 0., 0., 2.], signal);
+            }
+            message.child(markdown::message(
+                s,
+                th,
+                item.id.as_str(),
+                body,
+                *streaming,
+                marks(s, item),
+            ))
+        }
         TurnItemBody::Reasoning {
             text: body,
             streaming,

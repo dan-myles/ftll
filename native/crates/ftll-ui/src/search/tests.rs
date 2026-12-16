@@ -108,7 +108,7 @@ fn clearing_a_pending_query_drops_its_reply_and_keeps_the_field_focused() {
         s.apply(Update::Replied {
             request: "search-1".into(),
             reply: Reply::SearchResults {
-                query: "migration policy".into(),
+                query: "worktree".into(),
                 hits: crate::search::scenes::hits(),
             },
         });
@@ -178,6 +178,8 @@ fn a_message_hit_opens_its_thread_at_the_message_with_the_word_marked() {
     frame(&mut rt);
     assert_eq!(rt.state.selected, Some("t-run".into()));
     assert!(rt.state.search_ui.reveal.is_some(), "waits for the transcript");
+    assert_eq!(rt.state.sidebar.search.cursor, 3);
+    assert!(rt.find("hit-t-approve").is_some(), "other matches stay in reach");
     rt.update(|s: &mut State, _| transcript(s));
     frame(&mut rt);
     frame(&mut rt);
@@ -185,6 +187,54 @@ fn a_message_hit_opens_its_thread_at_the_message_with_the_word_marked() {
     let find = rt.state.transcript.find.as_ref().expect("the find bar opened");
     assert_eq!(find.query.text, "event");
     assert_eq!(find.current_item().map(|i| i.as_str()), Some("a1"));
+    rt.click("hit-t-approve");
+    frame(&mut rt);
+    assert!(rt.find("pulls-page-loading").is_some());
+    rt.click("hit-t-run");
+    frame(&mut rt);
+    assert!(rt.state.pulls.open.is_none());
+    assert!(
+        rt.find("find-count").is_some(),
+        "the same conversation is visible again"
+    );
+    rt.click("find-close");
+    frame(&mut rt);
+    assert!(rt.state.transcript.find.is_none());
+    assert!(rt.find("hit-t-run").is_some());
+}
+
+#[test]
+fn a_pull_hit_opens_the_linked_page_and_the_search_can_be_repeated() {
+    let (mut rt, outbox) = runtime(crate::search::scenes::sidebar);
+    rt.click("hit-t-approve");
+    frame(&mut rt);
+    assert!(matches!(
+        &outbox.take()[..], [Command::Pulls(ftll_protocol::pulls::Command::View { project, number: 42 })]
+            if project.as_str() == "p-ftll"
+    ));
+    assert!(rt.find("pulls-page-loading").is_some());
+    rt.update(|s, _| {
+        let mut page = crate::pulls::scenes::page();
+        page.row.number = 42;
+        s.apply(Update::Replied {
+            request: s.pulls.viewing.clone().unwrap(),
+            reply: Reply::Pulls(ftll_protocol::pulls::Reply::View { view: Box::new(page) }),
+        });
+    });
+    frame(&mut rt);
+    assert!(rt.find("pulls-open-github").is_some());
+    assert!(rt.find("pulls-list-scroll").is_none());
+    assert!(rt.find("hit-t-run").is_some());
+    rt.click("sidebar-search-clear");
+    frame(&mut rt);
+    assert!(rt.find("search-recent-0").is_some());
+    rt.click("search-recent-0");
+    frame(&mut rt);
+    assert!(matches!(&outbox.take()[..], [Command::ThreadSearch { query, .. }] if query == "event"));
+    assert!(
+        rt.find("hit-t-unread").is_some(),
+        "local titles are available immediately"
+    );
 }
 
 #[test]
@@ -228,6 +278,7 @@ fn the_palette_asks_once_per_query_keeps_the_latest_answer_and_opens_a_message()
     });
     frame(&mut rt);
     assert!(rt.find("palette-message-0").is_none());
+    assert!(rt.state.search_ui.palette_times.is_empty());
     rt.update(move |s: &mut State, _| {
         s.apply(Update::Replied {
             request: "r2".into(),
@@ -238,6 +289,14 @@ fn the_palette_asks_once_per_query_keeps_the_latest_answer_and_opens_a_message()
         })
     });
     frame(&mut rt);
+    assert!(
+        rt.find("palette-message-0").is_none(),
+        "the local title appears once"
+    );
+    assert_eq!(
+        rt.state.search_ui.palette_times[3],
+        rt.state.store.shell.thread(&"t-run".into()).map(|t| t.updated_at)
+    );
     assert!(rt.find("palette-message-3").is_some(), "the Messages rows");
     rt.click("palette-message-3");
     frame(&mut rt);

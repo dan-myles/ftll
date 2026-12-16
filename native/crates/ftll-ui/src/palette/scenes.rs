@@ -7,15 +7,19 @@ use crate::app::State;
 use crate::keys::find;
 
 fn open(s: &mut State, query: &str) {
-    crate::scenes::sidebar_statuses(s);
-    s.deselect();
+    if query.starts_with('>') {
+        crate::search::scenes::background(s);
+    } else {
+        crate::scenes::sidebar_statuses(s);
+        s.deselect();
+    }
     s.palette.recents = vec!["thread:t-idle".into(), "action:view.search".into()];
     s.palette.open = true;
     s.palette.query = TextEdit::new(query);
     s.palette_refresh();
 }
 
-/// Nothing typed: recents, what waits on you, the newest threads, then commands.
+/// Nothing typed: recents, what waits on you, commands and the newest threads.
 pub fn empty(s: &mut State) {
     open(s, "");
 }
@@ -34,6 +38,10 @@ pub fn thread(s: &mut State) {
 pub fn action(s: &mut State) {
     open(s, ">hide");
     s.palette_move(1);
+}
+
+pub fn no_command(s: &mut State) {
+    open(s, ">hide all panes");
 }
 
 /// Settings on its keybindings page.

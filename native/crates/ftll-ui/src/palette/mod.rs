@@ -90,8 +90,8 @@ impl Section {
     pub fn title(self) -> &'static str {
         match self {
             Section::Recent => "Recent",
-            Section::Waiting => "Waiting on you",
-            Section::Threads => "Threads",
+            Section::Waiting => "Needs you",
+            Section::Threads => "Threads and branches",
             Section::Projects => "Projects",
             Section::Commands => "Commands",
             Section::Machines => "Machines",
@@ -204,11 +204,11 @@ fn thread_source(s: &State) -> ThreadSource {
     }
 }
 
-/// Reuse warm titles for mentions only when the palette covers the whole project.
+/// Reuse warm titles when the palette covers the requested project or the whole shell.
 /// Non-ASCII queries need contextual lowercasing, unlike the palette's per-character fold.
 pub(crate) fn matching_titles<'a>(
     s: &'a State,
-    project: &'a ProjectId,
+    project: Option<&'a ProjectId>,
     query: &'a str,
 ) -> Option<impl Iterator<Item = &'a ftll_protocol::Thread> + 'a> {
     let p = &s.palette;
@@ -220,7 +220,7 @@ pub(crate) fn matching_titles<'a>(
         || shell
             .projects
             .iter()
-            .any(|item| &item.id == project && item.sidebar.archived)
+            .any(|item| item.sidebar.archived && project.is_none_or(|id| &item.id == id))
     {
         return None;
     }
@@ -228,7 +228,7 @@ pub(crate) fn matching_titles<'a>(
         p.index
             .matching_names(p.threads.len(), query)
             .map(|i| &shell.threads[p.threads[i].at])
-            .filter(move |t| &t.project == project),
+            .filter(move |t| project.is_none_or(|id| &t.project == id)),
     )
 }
 
@@ -492,16 +492,25 @@ impl Palette {
             if !same_query {
                 self.folded.clear();
                 index::fold_into(&mut self.folded, query);
-                self.index.search(&self.folded, &mut self.hits);
+                if commands_only {
+                    let commands = self
+                        .items
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, item)| item.section == Section::Commands)
+                        .map(|(i, _)| self.threads.len() + i);
+                    self.index.search_in(&self.folded, commands, &mut self.hits);
+                    // Thread promotions cannot change a command-only result.
+                    self.folded.clear();
+                } else {
+                    self.index.search(&self.folded, &mut self.hits);
+                }
             }
             // Each section where its best match ranks, its items by score within it.
             let mut rank = [u8::MAX; 8];
             let mut next = 0;
             for &(_, i) in self.hits.iter().take(index::LIMIT) {
                 let section = self.section(i as usize);
-                if commands_only && section != Section::Commands {
-                    continue;
-                }
                 if rank[section as usize] == u8::MAX {
                     rank[section as usize] = next;
                     next += 1;
@@ -521,8 +530,7 @@ impl Palette {
         }
     }
 
-    /// Before anything is typed: recent picks, what waits on you, the newest threads, then
-    /// commands.
+    /// Keep commands within reach after recent picks and requests for attention.
     fn opening(&mut self, commands_only: bool) {
         let recent = |i| self.recent_rows.contains(&Some(i));
         for &i in self.recent_rows.iter().flatten() {
@@ -538,28 +546,36 @@ impl Palette {
                     .filter(|&i| !recent(i))
                     .map(|i| (Section::Waiting, i as u32)),
             );
-            self.shown.extend(
-                self.threads
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, row)| row.section == Section::Threads && !recent(*i))
-                    .take(OPENING_THREADS)
-                    .map(|(i, _)| (Section::Threads, i as u32)),
-            );
         }
-        let limit = if commands_only {
-            usize::MAX
-        } else {
-            OPENING_COMMANDS
-        };
         let offset = self.threads.len();
+        let commands = self.items.iter().enumerate().filter_map(|(i, item)| {
+            let Pick::Action(action) = item.pick else {
+                return None;
+            };
+            (!recent(offset + i)).then_some((registry()[action].id, (offset + i) as u32))
+        });
+        if commands_only {
+            self.shown.extend(commands.map(|(_, i)| (Section::Commands, i)));
+            return;
+        }
+        // These two start the short list even when a new action moves up the registry.
+        let first = ["thread.new", "sidebar.toggle"];
+        let pinned = first
+            .iter()
+            .filter_map(|id| commands.clone().find(|(name, _)| name == id));
         self.shown.extend(
-            self.items
+            pinned
+                .chain(commands.clone().filter(|(id, _)| !first.contains(id)))
+                .take(OPENING_COMMANDS)
+                .map(|(_, i)| (Section::Commands, i)),
+        );
+        self.shown.extend(
+            self.threads
                 .iter()
                 .enumerate()
-                .filter(|(i, item)| item.section == Section::Commands && !recent(offset + i))
-                .take(limit)
-                .map(|(i, _)| (Section::Commands, (offset + i) as u32)),
+                .filter(|(i, row)| row.section == Section::Threads && !recent(*i))
+                .take(OPENING_THREADS)
+                .map(|(i, _)| (Section::Threads, i as u32)),
         );
     }
 }
@@ -641,15 +657,39 @@ impl State {
             return false;
         }
         let own = self.palette.own;
+        // A late fleet answer can insert a branch ahead of a highlighted command.
+        // Keep Return on the same local item, regardless of how the sections grew.
+        let selected = (!filtered)
+            .then(|| self.palette.shown.get(self.palette.cursor).copied())
+            .flatten();
         self.palette.items.truncate(own);
-        self.palette
-            .shown
-            .retain(|(section, _)| *section != Section::Messages);
+        self.palette.shown.retain(|&(_, i)| (i as usize) < own);
         let hits = crate::search::palette_items(self);
-        for n in 0..hits.len() {
-            self.palette.shown.push((Section::Messages, (own + n) as u32));
+        for (n, hit) in hits.iter().enumerate() {
+            let shown = &mut self.palette.shown;
+            let at = if hit.section == Section::Threads {
+                shown
+                    .iter()
+                    .rposition(|&(section, _)| section == Section::Threads)
+                    .map(|last| last + 1)
+                    .or_else(|| {
+                        shown
+                            .iter()
+                            .position(|&(section, _)| section == Section::Messages)
+                    })
+                    .unwrap_or(shown.len())
+            } else {
+                shown.len()
+            };
+            shown.insert(at, (hit.section, (own + n) as u32));
         }
         self.palette.items.extend(hits);
+        if let Some(row) = selected
+            && (row.1 as usize) < own
+            && let Some(at) = self.palette.shown.iter().position(|r| *r == row)
+        {
+            self.palette.cursor = at;
+        }
         self.palette.messages = Some(revision);
         self.palette.rows_version = self.palette.rows_version.wrapping_add(1);
         self.palette.cursor = self
@@ -708,7 +748,7 @@ impl State {
         self.close_palette();
 
         match pick {
-            Pick::Thread(id) => self.open_thread(id),
+            Pick::Thread(id) => self.open_search_thread(id),
             Pick::Project(id) => self.new_thread(id),
             Pick::Action(index) => {
                 self.run_action(index, tx);
