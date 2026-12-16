@@ -28,3 +28,9 @@ The user picked them from a contact sheet of six.
 |---|---|---|---|---|
 | `backdrop/pillars.png` | The Pillars of Creation, NIRCam (2022) | NASA, ESA, CSA, STScI; image processing Joseph DePasquale, Anton M. Koekemoer, Alyssa Pagan (STScI) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Pillars_of_Creation_(NIRCam_Image).jpg) | Public domain (NASA) |
 | `backdrop/sounion-sunset.png` | The Temple of Poseidon, Sounion, at sunset (2008) | rumer279 (Flickr) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Sunion_Sunset.jpg) | CC BY 2.0 |
+
+## Provider marks
+
+The Claude and Antigravity PNGs and the GitHub Copilot, OpenAI, OpenCode and Poe paths come from
+[LobeHub’s icons](https://github.com/lobehub/lobe-icons/tree/master/packages/static-svg/icons).
+See the [MIT licence](providers/LICENSE). Trademarks belong to their respective owners.

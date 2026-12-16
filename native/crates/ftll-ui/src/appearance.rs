@@ -125,7 +125,8 @@ impl State {
             return true;
         }
         if self.onboarding.open {
-            return self.onboarding.live();
+            return self.onboarding.live()
+                || self.machines.connect.as_ref().is_some_and(|c| c.busy.is_some());
         }
         if self.scripts.clone_live() {
             return true;

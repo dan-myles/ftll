@@ -1,0 +1,363 @@
+//! The illustrations and controls on Paper's Onboarding page. Only the artwork is
+//! raster. Labels, including the name of the commander, stay live Rune text.
+
+use super::{Theme, brand, motion, text};
+use rune::{El, Pixels, col, el, row};
+use std::sync::OnceLock;
+
+/// Resolve Paper's surface and type colours for the existing setup forms too.
+pub fn theme(th: &Theme) -> Theme {
+    let p = brand::palette(th);
+    Theme {
+        base: p.background,
+        ink: p.foreground,
+        ink2: p.muted_foreground,
+        ink3: p.muted_foreground,
+        live: p.live,
+        well: p.well,
+        line: p.border,
+        line_strong: p.input,
+        action: p.primary,
+        on_action: p.primary_foreground,
+        hover: p.foreground.alpha(0.05),
+        select: p.foreground.alpha(0.08),
+        ..*th
+    }
+}
+
+pub fn heading(th: &Theme, title: impl Into<String>) -> El {
+    text::para(th, title, brand::geist(44., 300., 48.).tracking(-1.54)).color(th.ink)
+}
+
+pub fn greeting(th: &Theme, title: String) -> El {
+    text::para(th, title, brand::geist(56., 300., 60.).tracking(-2.52)).color(th.ink)
+}
+
+pub fn lead(th: &Theme, copy: impl Into<String>) -> El {
+    text::para(th, copy, brand::BODY).color(th.ink2)
+}
+
+pub fn choice(th: &Theme, title: String, detail: String, tag: Option<String>, selected: bool) -> El {
+    let radio = el()
+        .size(18., 18.)
+        .mt(3.)
+        .radius(9.)
+        .border(1.5, if selected { th.ink } else { th.ink2 })
+        .center()
+        .children(selected.then(|| el().size(8., 8.).radius(4.).fill(th.ink)));
+    let label = text::para(th, &title, brand::geist(18., 500., 24.).tracking(-0.18)).color(th.ink);
+    let title_line = row()
+        .w_full()
+        .gap(12.)
+        .center_y()
+        .child(label.shrink().min_w(0.))
+        .children(tag.map(|tag| text::line(th, tag, brand::geist(13., 400., 18.)).color(th.live)));
+    let card = row()
+        .role("radio")
+        .focusable(true)
+        .checked(selected)
+        .label(format!("{title}. {detail}"))
+        .w_full()
+        .px(22.)
+        .py(20.)
+        .gap(18.)
+        .radius(brand::RADIUS_CARD)
+        .border(1., th.ink.alpha(if selected { 0.55 } else { 0.1 }))
+        .child(radio)
+        .child(
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .w(0.)
+                .gap(6.)
+                .child(title_line)
+                .child(text::para(th, detail, brand::geist(14., 400., 21.)).color(th.ink2)),
+        );
+    if selected {
+        card.fill(th.hover).motion(motion::HAND)
+    } else {
+        motion::hover(card.hit(), th.hover)
+    }
+}
+
+pub fn primary(th: &Theme, label: String, enabled: bool, hint: bool) -> El {
+    let button = row()
+        .role("button")
+        .label(label.clone())
+        .focusable(enabled)
+        .disabled(!enabled)
+        .h(40.)
+        .px(18.)
+        .gap(10.)
+        .center_y()
+        .radius(brand::RADIUS_CARD)
+        .fill(th.action)
+        .child(text::line(th, label, brand::geist(14., 500., 20.)).color(th.on_action))
+        .children(hint.then(|| crate::parts::glyph(crate::parts::Glyph::Return, th.on_action.alpha(0.65))));
+    if enabled {
+        motion::press(motion::brighten(th, button))
+    } else {
+        button.opacity(0.48)
+    }
+}
+
+/// One decode per embedded layer, even as the window resizes or an ask updates.
+macro_rules! layer {
+    ($name:literal) => {{
+        static IMAGE: OnceLock<Pixels> = OnceLock::new();
+        let pixels = IMAGE.get_or_init(|| {
+            let bytes = include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/assets/onboarding/",
+                $name,
+                ".png"
+            ));
+            brand::decode(bytes)
+        });
+        el().role("presentation").pixels(pixels)
+    }};
+}
+
+pub fn world(th: &Theme) -> El {
+    layer!("faint-lorenz")
+        .absolute(0., 0.)
+        .w_full()
+        .h_full()
+        .opacity(if th.dark { 1. } else { 0.18 })
+}
+
+mod examples;
+
+pub fn tour_title(th: &Theme, title: String) -> El {
+    text::para(th, title, brand::geist(40., 300., 44.).tracking(-1.2)).color(th.ink)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tour {
+    Commander,
+    Setup,
+    Direct,
+    Swarm,
+    Chief,
+    Routing,
+    Builds,
+    Issues,
+    Devices,
+    Scenes,
+    Review,
+    Dreams,
+    Sharing,
+    Brief,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Diagram {
+    Welcome,
+    Local,
+    Pair,
+    Connecting,
+    Joined,
+    Fleet,
+    Example(Tour),
+}
+
+use rune::{ImageFilter, LineCap, Shape, canvas};
+
+#[derive(Clone, Copy)]
+enum Device {
+    Server,
+    Studio,
+    Terminal,
+    Mac,
+    Vm,
+}
+
+impl Device {
+    fn at(self, x: f32, y: f32, size: f32) -> El {
+        match self {
+            Self::Mac => layer!("retro-mac"),
+            Self::Server => layer!("retro-server"),
+            Self::Studio => layer!("retro-studio"),
+            Self::Terminal => layer!("retro-terminal"),
+            Self::Vm => layer!("retro-vm"),
+        }
+        .image_filter(ImageFilter::Nearest)
+        .absolute(x - size / 2., y - size / 2.)
+        .size(size, size)
+    }
+}
+
+fn mark(x: f32, y: f32, size: f32) -> El {
+    layer!("flutter-1")
+        .absolute(x - size * 0.48, y - size * 0.555)
+        .size(size, size)
+}
+
+fn caption(th: &Theme, x: f32, y: f32, name: &str, role: &str) -> El {
+    col()
+        .absolute(x - 88., y)
+        .w(176.)
+        .items_center()
+        .gap(3.)
+        .child(
+            text::clipped(th, name, brand::geist(15., 450., 20.))
+                .color(th.ink)
+                .max_w(176.),
+        )
+        .children((!role.is_empty()).then(|| {
+            text::line(th, role, brand::mono(12., 400., 17.)).color(if role == th.word("Commander") {
+                th.live
+            } else {
+                th.ink2
+            })
+        }))
+}
+
+fn paths(shape: Shape) -> El {
+    canvas(shape).absolute(0., 0.).size(910., 900.)
+}
+
+fn trail(layer: El, opacity: f32) -> El {
+    layer.absolute(0., 0.).size(910., 900.).opacity(opacity)
+}
+
+/// Paper's worker tree, including the short bright segment that moves toward
+/// the commander as the link goes from offered to connecting to joined.
+fn cascade(th: &Theme, diagram: Diagram, mac: &str, name: &str) -> El {
+    use Device::*;
+    let (layer, dot) = match diagram {
+        Diagram::Pair => (layer!("cascade-0"), 656.),
+        Diagram::Connecting => (layer!("cascade-1"), 592.),
+        _ => (layer!("cascade-2"), 530.),
+    };
+    let routes = Shape::new()
+        .stroke_svg("M476 293H706", 1.6, LineCap::Round, th.live.alpha(0.7))
+        .rect([dot,291.5,11.,3.], th.live)
+        .stroke_svg(
+            "M362 473V510Q362 530 342 530H138Q116 530 116 552V614 M362 473V510Q362 530 382 530H586Q608 530 608 552V614 M304 530Q280 530 280 554V614 M420 530Q444 530 444 554V614",
+            1.4, LineCap::Round, th.ink2.alpha(0.85));
+    let mut picture = el()
+        .child(trail(layer, 0.38))
+        .child(paths(routes))
+        .child(mark(362., 293., 254.))
+        .child(Mac.at(752., 293., 64.))
+        .child(caption(th, 752., 333., mac, th.word("Viewer")))
+        .child(caption(
+            th,
+            362.,
+            406.,
+            name,
+            if name == th.word("Commander") {
+                ""
+            } else {
+                th.word("Commander")
+            },
+        ));
+    // Before pairing we only know the kinds of devices in the illustration.
+    // The tour uses the same example names throughout.
+    let example = matches!(diagram, Diagram::Example(_));
+    for (x, device, label, example_name) in [
+        (116., Server, "Build host", "forge"),
+        (280., Studio, "Mac Studio", "studio"),
+        (444., Vm, "VM", "boat-1"),
+        (608., Terminal, "Satellite", "atlas"),
+    ] {
+        picture = picture.child(device.at(x, 650., 46.)).child(caption(
+            th,
+            x,
+            686.,
+            if example { example_name } else { th.word(label) },
+            "",
+        ));
+    }
+    picture
+}
+
+fn radial(th: &Theme, name: &str) -> El {
+    use Device::*;
+    let nodes: &[(Device, f32, f32, &str)] = &[
+        (Server, 180., 197., "Build host"),
+        (Studio, 707., 195., "Mac Studio"),
+        (Terminal, 798., 468., "Satellite"),
+        (Vm, 678., 720., "VM"),
+        (Studio, 188., 680., "Mac"),
+        (Server, 101., 413., "Server"),
+    ];
+    let mut picture = el().child(trail(layer!("stream-fleet"), 0.27));
+    let mut lines = Shape::new();
+    let p = brand::palette(th);
+    for &(device, x, y, label) in nodes {
+        let (dx, dy) = (x - 455., y - 450.);
+        let len = dx.hypot(dy);
+        let point = |d: f32| [455. + dx * d / len, 450. + dy * d / len];
+        let color = match device {
+            Vm => p.signal,
+            Terminal => p.pink,
+            _ => p.chart_3,
+        };
+        lines = lines.line(
+            point(76.),
+            point(len - 35.),
+            1.5,
+            LineCap::Round,
+            color.alpha(0.7),
+        );
+        picture = picture
+            .child(device.at(x, y, 54.))
+            .child(caption(th, x, y + 36., th.word(label), ""));
+    }
+    picture
+        .child(paths(lines))
+        .child(mark(455., 450., 215.))
+        .child(caption(th, 455., 578., name, th.word("Commander")))
+}
+
+/// The 910 × 900 artboard scales as a single illustration, preserving the
+/// alignment of the native paths, type, and embedded artwork at every size.
+pub fn topology(th: &Theme, diagram: Diagram, (w, h): (f32, f32), mac: &str, commander: &str) -> El {
+    use Diagram::*;
+    let th = &Theme {
+        text_scale: 1.,
+        ..*th
+    };
+    let scale = (w / 910.).min(h / 900.);
+    let picture = match diagram {
+        Welcome => el()
+            .child(trail(layer!("stream-idle"), 0.21))
+            .child(paths(
+                Shape::new()
+                    .line(
+                        [530., 450.],
+                        [708., 450.],
+                        1.9,
+                        LineCap::Round,
+                        th.live.alpha(0.9),
+                    )
+                    .rect([560., 448.5, 11., 3.], th.ink),
+            ))
+            .child(mark(396., 450., 340.).opacity(0.86))
+            .child(caption(
+                th,
+                396.,
+                594.,
+                th.word("Commander"),
+                th.word("Another machine"),
+            ))
+            .child(Device::Mac.at(750., 450., 68.))
+            .child(caption(th, 750., 484., mac, "")),
+        Local => el()
+            .child(mark(466., 450., 340.))
+            .child(caption(th, 466., 598., mac, th.word("Commander"))),
+        Pair | Connecting | Joined => cascade(th, diagram, mac, commander),
+        Fleet => radial(th, mac),
+        Example(tour) => examples::picture(th, tour, mac, scale),
+    };
+    motion::screen(
+        picture
+            .key(format!("topology-{diagram:?}"))
+            .role("presentation")
+            .absolute((w - 910.) / 2., (h - 900.) / 2.)
+            .size(910., 900.)
+            .scale(scale),
+    )
+}
