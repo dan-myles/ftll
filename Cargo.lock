@@ -2334,6 +2334,7 @@ dependencies = [
  "ftll-keychain",
  "ftll-link",
  "ftll-protocol",
+ "ftll-release",
  "jiff",
  "serde_json",
  "sha2 0.10.9",

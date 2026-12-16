@@ -7,10 +7,10 @@
 use crate::i18n::Translate;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::theme::{self, Theme, parts::Tone, space, text};
 use ftll_client::{DeviceEvent, Update};
 use ftll_protocol::{Command, Reply, RequestId};
 use rune::{El, Tx, col, row};
-use crate::theme::{self, Theme, parts::Tone, space, text};
 
 use crate::app::State;
 
@@ -60,7 +60,10 @@ impl State {
         }
         if let Some(version) = &self.store.app_upgrade {
             self.app_update.release_error = None;
-            let result = self.device.as_ref().ok_or_else(|| self.tr("This app can't update itself.").to_owned())
+            let result = self
+                .device
+                .as_ref()
+                .ok_or_else(|| self.tr("This app can't update itself.").to_owned())
                 .and_then(|device| device.install_release(version.clone()));
             match result {
                 Ok(()) => self.app_update.installing = true,
@@ -160,26 +163,65 @@ impl State {
 pub(crate) fn offer(s: &State, th: &Theme) -> Option<El> {
     let version = s.store.app_upgrade.as_ref()?;
     s.app_update.bundled.as_ref()?;
-    let label = localized!(th, "Your construct runs a newer FTLL.", "Tu constructo usa una versión más reciente de FTLL.");
+    let label = localized!(
+        th,
+        "Your construct runs a newer FTLL.",
+        "Tu constructo usa una versión más reciente de FTLL."
+    );
     let detail = if s.app_update.installing {
-        localized!(th, "Updating to FTLL {version}…", "Actualizando a FTLL {version}…")
+        localized!(
+            th,
+            "Updating to FTLL {version}…",
+            "Actualizando a FTLL {version}…"
+        )
     } else if let Some(error) = &s.app_update.release_error {
-        localized!(th, "Couldn't update the app: {error}", "No se pudo actualizar la aplicación: {error}")
+        localized!(
+            th,
+            "Couldn't update the app: {error}",
+            "No se pudo actualizar la aplicación: {error}"
+        )
     } else {
-        localized!(th, "Install FTLL {version} from GitHub and restart to reconnect.", "Instala FTLL {version} desde GitHub y reinicia para volver a conectarte.")
+        localized!(
+            th,
+            "Install FTLL {version} from GitHub and restart to reconnect.",
+            "Instala FTLL {version} desde GitHub y reinicia para volver a conectarte."
+        )
     };
-    Some(theme::motion::screen(row()).key("app-upgrade").w_full().center_y().gap(space::X4)
-        .child(col().grow(1.0).shrink().gap(space::X1)
-            .child(text::para(th, label, text::UI_STRONG).color(th.ink).wrap_anywhere())
-            .child(text::para(th, detail, text::UI).color(th.ink2).wrap_anywhere()))
-        .children((!s.app_update.installing).then(|| theme::button(th, "update-this-app",
-            &localized!(th, "Update this app", "Actualizar esta aplicación"), Tone::Primary)
-            .on_press(State::update_app))))
+    Some(
+        theme::motion::screen(row())
+            .key("app-upgrade")
+            .w_full()
+            .center_y()
+            .gap(space::X4)
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .gap(space::X1)
+                    .child(
+                        text::para(th, label, text::UI_STRONG)
+                            .color(th.ink)
+                            .wrap_anywhere(),
+                    )
+                    .child(text::para(th, detail, text::UI).color(th.ink2).wrap_anywhere()),
+            )
+            .children((!s.app_update.installing).then(|| {
+                theme::button(
+                    th,
+                    "update-this-app",
+                    &localized!(th, "Update this app", "Actualizar esta aplicación"),
+                    Tone::Primary,
+                )
+                .on_press(State::update_app)
+            })),
+    )
 }
 
 pub(crate) fn scene(s: &mut State) {
     s.app_update.bundled = Some("91d0e6a2c5f8".into());
-    s.apply(Update::Disconnected { reason: "Version mismatch".into() });
+    s.apply(Update::Disconnected {
+        reason: "Version mismatch".into(),
+    });
     s.apply(Update::AppUpgrade(Some("0.2.0".into())));
 }
 
@@ -190,7 +232,9 @@ pub(crate) fn scene_installing(s: &mut State) {
 
 pub(crate) fn scene_failed(s: &mut State) {
     scene(s);
-    s.app_update_device(DeviceEvent::AppInstalled(Err("The signature didn’t verify.".into())));
+    s.app_update_device(DeviceEvent::AppInstalled(Err(
+        "The signature didn’t verify.".into()
+    )));
 }
 
 /// From the app's poll: a fetch that failed says so; an installed app quits this one.
@@ -274,13 +318,21 @@ mod tests {
         let mut s = State::default();
         scene(&mut s);
         s.device = Some(device.clone());
-        let mut rt = Runtime::new(s, crate::view, (1180.0, 760.0), Env {system_dark: true, scale: 2.0});
+        let mut rt = Runtime::new(
+            s,
+            crate::view,
+            (1180.0, 760.0),
+            Env {
+                system_dark: true,
+                scale: 2.0,
+            },
+        );
         rt.frame(0.0);
         assert!(rt.find("update-this-app").is_some());
         assert!(rt.find("contact-connecting").is_none());
         assert!(device.0.lock().unwrap().is_empty());
         rt.click("update-this-app");
-        rt.frame(1.0/60.0);
+        rt.frame(1.0 / 60.0);
         assert!(rt.find("update-this-app").is_none());
         rt.update(|s, _| {
             s.apply(Update::Connecting);
@@ -288,18 +340,25 @@ mod tests {
             s.update_app();
             s.app_update_device(DeviceEvent::AppInstalled(Err("Invalid signature".into())));
         });
-        rt.frame(1.0/60.0);
+        rt.frame(1.0 / 60.0);
         assert_eq!(*device.0.lock().unwrap(), ["0.2.0"]);
         assert!(!rt.state.app_update.quit);
-        assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains("Invalid signature"))));
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|t| t.contains("Invalid signature")))
+        );
         rt.click("update-this-app");
-        rt.frame(1.0/60.0);
+        rt.frame(1.0 / 60.0);
         assert_eq!(device.0.lock().unwrap().len(), 2);
         rt.update(|s, _| {
             s.app_update_device(DeviceEvent::AppInstalled(Ok(())));
-            s.apply(Update::Connected { machine: "studio".into(), log: "live".into() });
+            s.apply(Update::Connected {
+                machine: "studio".into(),
+                log: "live".into(),
+            });
         });
-        rt.frame(1.0/60.0);
+        rt.frame(1.0 / 60.0);
         assert!(rt.state.app_update.quit);
         assert!(rt.find("app-upgrade").is_none());
     }

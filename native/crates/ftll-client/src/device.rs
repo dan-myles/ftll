@@ -277,10 +277,14 @@ impl Device for LocalDevice {
     fn install_release(&self, version: String) -> Result<(), String> {
         // A slow download must not hold up preference saves or attachment reads.
         let ops = self.ops.clone();
-        std::thread::Builder::new().name("ftll-app-release".into()).spawn(move || {
-            let result = crate::app_update::install_release(&version);
-            let _ = ops.send(Op::ReleaseInstalled(result));
-        }).map(|_| ()).map_err(|e| e.to_string())
+        std::thread::Builder::new()
+            .name("ftll-app-release".into())
+            .spawn(move || {
+                let result = crate::app_update::install_release(&version);
+                let _ = ops.send(Op::ReleaseInstalled(result));
+            })
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     fn install_cli(&self) {

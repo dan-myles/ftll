@@ -111,12 +111,24 @@ pub(crate) fn install_release(version: &str) -> Result<(), String> {
         return Err("Only the macOS app updates itself.".into());
     }
     static UPDATING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = UPDATING.try_lock().map_err(|_| "Another window is updating FTLL.")?;
+    let _guard = UPDATING
+        .try_lock()
+        .map_err(|_| "Another window is updating FTLL.")?;
     let at = bundle().ok_or("This app isn't running from a bundle.")?;
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
     runtime.block_on(replace(&ftll_release::Source::github(), version, &at, |app| {
-        let status = std::process::Command::new("open").arg("-n").arg(app).status().map_err(|e| e.to_string())?;
-        status.success().then_some(()).ok_or_else(|| "macOS couldn't open the new app.".into())
+        let status = std::process::Command::new("open")
+            .arg("-n")
+            .arg(app)
+            .status()
+            .map_err(|e| e.to_string())?;
+        status
+            .success()
+            .then_some(())
+            .ok_or_else(|| "macOS couldn't open the new app.".into())
     }))
 }
 
@@ -137,19 +149,30 @@ async fn replace(
         return Err(format!("GitHub didn't return {tag}."));
     }
     let parent = at.parent().ok_or("The app has no parent folder.")?.to_owned();
-    let stage = tokio::task::spawn_blocking(move || tempfile::Builder::new().prefix(".ftll-update-").tempdir_in(parent))
-        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    let stage = tokio::task::spawn_blocking(move || {
+        tempfile::Builder::new()
+            .prefix(".ftll-update-")
+            .tempdir_in(parent)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
     let target = Target::Bundle(at.to_owned());
-    let new = install::stage(source, &release, &target, stage.path()).await.map_err(|e| e.to_string())?;
+    let new = install::stage(source, &release, &target, stage.path())
+        .await
+        .map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(move || {
-    let _stage = stage;
-    let swap = Swap::put(&target, &new).map_err(|e| e.to_string())?;
-    if let Err(error) = open(swap.at()) {
-        swap.undo().map_err(|e| format!("{error} Couldn't restore the previous app. {e}"))?;
-        return Err(error);
-    }
-    Ok(())
-    }).await.map_err(|e| e.to_string())?
+        let _stage = stage;
+        let swap = Swap::put(&target, &new).map_err(|e| e.to_string())?;
+        if let Err(error) = open(swap.at()) {
+            swap.undo()
+                .map_err(|e| format!("{error} Couldn't restore the previous app. {e}"))?;
+            return Err(error);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -175,7 +198,11 @@ mod tests {
         use crate::{Client, ClientConfig, Update};
         use ftll_link::{Authenticator, Link, LinkConfig, transport::tcp::TcpListener};
         use ftll_protocol::link::{Hello, Role};
-        use ftll_release::{APP_ASSET, Source, fake::{FakeGithub, newer_versions}, sign::Keys};
+        use ftll_release::{
+            APP_ASSET, Source,
+            fake::{FakeGithub, newer_versions},
+            sign::Keys,
+        };
         use std::{fs, os::unix::fs::PermissionsExt, process::Command, time::Duration};
 
         struct Newer(String);
@@ -190,20 +217,37 @@ mod tests {
         let (wanted, latest) = newer_versions();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let (send, mut events) = tokio::sync::mpsc::unbounded_channel();
-        let client = Client::start(ClientConfig {
-            addr: listener.local_addr().unwrap(), name: "old app".into(), launch: None,
-            auth: None, remote: None, handshake_timeout: Duration::from_secs(60),
-        }, move |event| { let _ = send.send(event); }).unwrap();
+        let client = Client::start(
+            ClientConfig {
+                addr: listener.local_addr().unwrap(),
+                name: "old app".into(),
+                launch: None,
+                auth: None,
+                remote: None,
+                handshake_timeout: Duration::from_secs(60),
+            },
+            move |event| {
+                let _ = send.send(event);
+            },
+        )
+        .unwrap();
         let version = tokio::time::timeout(Duration::from_secs(60), async {
             let stream = listener.accept().await.unwrap();
-            let result = Link::accept(stream, LinkConfig::new(Role::Commander, "studio"), &Newer(wanted.clone())).await;
+            let result = Link::accept(
+                stream,
+                LinkConfig::new(Role::Commander, "studio"),
+                &Newer(wanted.clone()),
+            )
+            .await;
             assert!(matches!(result, Err(ftll_link::LinkError::Refused(_))));
             loop {
                 if let Update::AppUpgrade(version) = events.recv().await.unwrap() {
                     break version.unwrap();
                 }
             }
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert_eq!(version, wanted);
         drop(client);
         drop(listener);
@@ -218,8 +262,11 @@ mod tests {
         let cli = bundle.join("ftll");
         fs::write(&cli, format!("#!/bin/sh\necho 'ftll {wanted}'\n")).unwrap();
         fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
-        let status = Command::new("ditto").current_dir(dir)
-            .args(["-c", "-k", "--keepParent", "FTLL.app", "app.zip"]).status().unwrap();
+        let status = Command::new("ditto")
+            .current_dir(dir)
+            .args(["-c", "-k", "--keepParent", "FTLL.app", "app.zip"])
+            .status()
+            .unwrap();
         assert!(status.success());
         let archive = fs::read(dir.join("app.zip")).unwrap();
         let github = FakeGithub::start().await;
@@ -230,20 +277,34 @@ mod tests {
         publish();
         github.publish(&keys, &format!("v{latest}"), "", vec![]);
         github.tamper(&tag, ftll_release::SIGNATURE, b"invalid".to_vec());
-        assert!(replace(&source, &version, &app, |_| panic!("unsigned app opened")).await.is_err());
+        assert!(
+            replace(&source, &version, &app, |_| panic!("unsigned app opened"))
+                .await
+                .is_err()
+        );
         publish();
         github.tamper(&tag, APP_ASSET, b"changed".to_vec());
-        assert!(replace(&source, &version, &app, |_| panic!("tampered app opened")).await.is_err());
+        assert!(
+            replace(&source, &version, &app, |_| panic!("tampered app opened"))
+                .await
+                .is_err()
+        );
         assert!(app.join("old").exists());
         publish();
-        assert!(replace(&source, &version, &app, |_| Err("launch failed".into())).await.is_err());
+        assert!(
+            replace(&source, &version, &app, |_| Err("launch failed".into()))
+                .await
+                .is_err()
+        );
         assert!(app.join("old").exists());
         let expected = app.clone();
         replace(&source, &version, &app, move |new| {
             assert_eq!(new, expected);
             assert!(new.join("Contents/MacOS/ftll").is_file());
             Ok(())
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert!(dir.join("Viewer.app.prev/old").exists());
         assert_eq!(github.listed(), 0, "only the exact tag is fetched");
     }
