@@ -556,6 +556,8 @@ pub const SCENES: &[Scene] = &[
     ("settings-providers", crate::settings::scenes::providers),
     // BYOK (K1)
     ("settings-accounts", crate::settings::scenes::accounts),
+    ("settings-account-usage", crate::settings::scenes::account_usage),
+    ("ob-account-usage", crate::settings::scenes::onboarding_usage),
     ("settings-accounts-key", crate::settings::scenes::accounts_add_key),
     (
         "settings-accounts-sign-in",

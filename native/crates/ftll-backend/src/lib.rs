@@ -328,6 +328,13 @@ pub enum CredentialOp {
     Problems { integrations: Vec<String> },
     /// Whether the harness knows a provider `integration`.
     Known { integration: String },
+    /// Read an installed login's allowance without activating it.
+    Usage {
+        local: String,
+        integration: String,
+        value: ftll_protocol::credential::Value,
+        endpoint: Option<ftll_protocol::credential::Endpoint>,
+    },
     /// Ask the provider whether a value works.
     Check {
         integration: String,
@@ -344,6 +351,7 @@ pub enum CredentialAnswer {
     Problems(std::collections::BTreeMap<String, String>),
     Known(bool),
     Check(ftll_protocol::credential::Check),
+    Usage(Vec<ftll_protocol::credential::Meter>),
 }
 
 /// Where a fork cuts a session, by the backend's ids for its user messages.

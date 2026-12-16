@@ -78,6 +78,10 @@ enum Asked {
 pub struct Accounts {
     /// Every account, as the commander last listed them; `None` until it answered.
     pub list: Option<Vec<Account>>,
+    /// The latest allowance per login. A replaced login cannot inherit its old meter.
+    pub usage: BTreeMap<AccountId, credential::Usage>,
+    pub(super) usage_request: Option<RequestId>,
+    usage_due: f64,
     /// The list request out now.
     pub loading: Option<RequestId>,
     /// The app clock now, and when the last list was asked.
@@ -122,6 +126,9 @@ impl Default for Accounts {
     fn default() -> Self {
         Self {
             list: None,
+            usage: BTreeMap::new(),
+            usage_request: None,
+            usage_due: 0.0,
             loading: None,
             now: 0.0,
             asked_at: f64::NEG_INFINITY,
@@ -342,6 +349,26 @@ impl State {
             self.settings.accounts.asked.insert(id.clone(), Asked::List);
         }
         self.settings.accounts.loading = id;
+    }
+
+    fn accounts_visible(&self) -> bool {
+        (self.sidebar.settings && self.settings.accounts_page() && self.settings.query.text.trim().is_empty())
+            || (self.onboarding.open && self.onboarding.connect())
+    }
+
+    fn read_account_usage(&mut self) {
+        if !self.accounts_visible() {
+            return;
+        }
+        let a = &mut self.settings.accounts;
+        if a.list.as_ref().is_none_or(Vec::is_empty) || a.now < a.usage_due {
+            return;
+        }
+        a.usage_due = a.now + 60.0;
+        a.usage_request = self
+            .outbox
+            .as_ref()
+            .map(|o| o.send(Command::Account(credential::Command::Usage)));
     }
 
     /// Opens the Accounts page: its list, and the providers that name and sign in its accounts.
@@ -725,6 +752,21 @@ impl State {
             Update::Failed { request, error, .. } => (request, Err(error)),
             _ => return,
         };
+        if self.settings.accounts.usage_request.as_ref() == Some(request) {
+            let a = &mut self.settings.accounts;
+            a.usage_request = None;
+            a.usage.clear();
+            if let Ok(Reply::Account(credential::Reply::Usage { reports })) = outcome {
+                for report in reports {
+                    if a.account(&report.id)
+                        .is_some_and(|account| account.version == report.version)
+                    {
+                        a.usage.insert(report.id.clone(), report.clone());
+                    }
+                }
+            }
+            return;
+        }
         let Some(asked) = self.settings.accounts.asked.remove(request) else {
             return;
         };
@@ -738,8 +780,32 @@ impl State {
                 match outcome {
                     Ok(Reply::Account(credential::Reply::Accounts { accounts })) => {
                         let before_empty = a.list.as_ref().is_some_and(Vec::is_empty);
+                        // Repeated lists while signing in should not repeatedly probe providers.
+                        let identity = |account: &Account| {
+                            (
+                                account.id.clone(),
+                                account.version,
+                                account.machines.iter().any(|m| m.applied == Applied::Applied),
+                            )
+                        };
+                        if a.list
+                            .as_deref()
+                            .unwrap_or_default()
+                            .iter()
+                            .map(identity)
+                            .ne(accounts.iter().map(identity))
+                        {
+                            a.usage_due = 0.0;
+                            a.usage_request = None;
+                            a.usage.retain(|id, report| {
+                                accounts
+                                    .iter()
+                                    .any(|c| c.id == *id && c.version == report.version)
+                            });
+                        }
                         a.list = Some(accounts.clone());
                         a.error = None;
+                        self.read_account_usage();
                         // Dogfood follow-ups (F3): the first account may set the default model.
                         self.first_model_listed(before_empty);
                     }
@@ -810,10 +876,21 @@ impl State {
     /// than drawing frames. Nothing is asked without a connection, so scenes stay still.
     pub(crate) fn accounts_poll(&mut self, now: f64, tx: &mut rune::Tx) {
         self.settings.accounts.now = now;
-        let showing = (self.sidebar.settings && self.settings.accounts_page())
-            || (self.onboarding.open && self.onboarding.connect());
         let signing_in = self.settings.providers.sign_in.is_some();
-        if self.outbox.is_none() || !showing || !self.settings.accounts.settling(now, signing_in) {
+        if self.outbox.is_none() || !self.accounts_visible() {
+            return;
+        }
+        if self
+            .settings
+            .accounts
+            .list
+            .as_ref()
+            .is_some_and(|list| !list.is_empty())
+        {
+            self.read_account_usage();
+            tx.wake_at(self.settings.accounts.usage_due);
+        }
+        if !self.settings.accounts.settling(now, signing_in) {
             return;
         }
         let due = self.settings.accounts.asked_at + POLL;
@@ -907,4 +984,60 @@ pub fn clause(reason: &str) -> String {
         out.push('.');
     }
     out
+}
+
+/// The closest reported limit, shared by Settings and onboarding. A project total
+/// cannot stand in for a login's allowance. Ignore a window after its reset.
+pub fn usage_line(s: &State, account: &Account) -> String {
+    use credential::{Reading, Window};
+    let now = s.sidebar.now();
+    let meter = s
+        .settings
+        .accounts
+        .usage
+        .get(&account.id)
+        .filter(|report| report.version == account.version)
+        .into_iter()
+        .flat_map(|report| &report.meters)
+        .filter(|meter| meter.resets_at.is_none_or(|at| at > now))
+        .max_by_key(|meter| match meter.reading {
+            Reading::Allowance { percent, limited } => Some((limited, percent)),
+            Reading::Spend { .. } => None,
+        });
+    let Some(meter) = meter else {
+        if s.settings.accounts.usage_request.is_some() {
+            return localized!(s, "Checking usage…", "Consultando uso…");
+        }
+        return localized!(s, "Usage not reported", "Uso no informado");
+    };
+    let (percent, limited) = match meter.reading {
+        Reading::Allowance { percent, limited } => (percent, limited),
+        Reading::Spend { usd_micros } => {
+            let amount = usd_micros as f64 / 1_000_000.0;
+            return localized!(s, "${amount:.2} spent", "${amount:.2} gastados");
+        }
+    };
+    let label = match meter.window {
+        Window::Rolling => localized!(s, "Rolling", "Período móvil"),
+        Window::Weekly => localized!(s, "Weekly", "Semanal"),
+        Window::Monthly => localized!(s, "Monthly", "Mensual"),
+        Window::Budget => localized!(s, "Budget", "Presupuesto"),
+        Window::Requests => localized!(s, "Request rate", "Frecuencia de solicitudes"),
+        Window::Tokens => localized!(s, "Token rate", "Frecuencia de tokens"),
+    };
+    let mut words = localized!(s, "{label} · {percent}% used", "{label} · {percent}% usado");
+    if limited {
+        words.push_str(&localized!(s, " · Limit reached", " · Límite alcanzado"));
+    } else if f32::from(percent) >= crate::composer::limits::SHOWN_FROM {
+        words.push_str(&localized!(s, " · Near limit", " · Cerca del límite"));
+    }
+    if let Some(at) = meter.resets_at {
+        let delay = crate::machines::ago(s.language(), at, now);
+        words.push_str(&localized!(
+            s,
+            " · Resets in {delay}",
+            " · Se restablece en {delay}"
+        ));
+    }
+    words
 }

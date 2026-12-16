@@ -11,6 +11,8 @@
 //! Values pass through here and nowhere else: errors name the operation and the HTTP status only,
 //! never OpenCode's body, which could echo a request.
 
+mod usage;
+
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -154,6 +156,15 @@ pub async fn run(client: &Client, op: CredentialOp) -> Result<CredentialAnswer> 
                 )
                 .await?;
             Ok(CredentialAnswer::Known(found.is_some()))
+        }
+        CredentialOp::Usage {
+            local,
+            integration,
+            value,
+            endpoint,
+        } => {
+            let meters = usage::read(client, &local, &integration, &value, endpoint.as_ref()).await;
+            Ok(CredentialAnswer::Usage(meters))
         }
         CredentialOp::Check {
             integration,

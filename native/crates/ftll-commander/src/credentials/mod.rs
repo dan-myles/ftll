@@ -16,6 +16,7 @@
 
 pub mod push;
 pub mod store;
+mod usage;
 pub mod vault;
 
 use std::collections::{BTreeMap, HashMap};
@@ -152,6 +153,7 @@ pub async fn command(
                 accounts: commander.read(move |core| list(core, &online, now)).await?,
             }))
         }
+        Command::Usage => usage::read(commander).await,
         Command::Local { machine } => ask(commander, &machine, Push::Local, ASK_WAIT).await,
         Command::AddKey {
             integration,

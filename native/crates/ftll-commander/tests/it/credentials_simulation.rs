@@ -132,6 +132,7 @@ impl Store for Opencode {
             CredentialOp::Problems { .. } => {
                 Ok(CredentialAnswer::Problems(self.broken.lock().unwrap().clone()))
             }
+            CredentialOp::Usage { .. } => Ok(CredentialAnswer::Usage(Vec::new())),
             CredentialOp::Known { .. } => Ok(CredentialAnswer::Known(false)),
             CredentialOp::Check { .. } => Ok(CredentialAnswer::Check(credential::Check::Accepted {
                 models: vec![],

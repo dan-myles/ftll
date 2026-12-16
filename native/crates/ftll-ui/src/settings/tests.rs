@@ -1942,3 +1942,78 @@ fn worker_tools_set_defaults_and_overrides_and_rule_out_what_cant_run() {
         .and_then(|e| e.label);
     assert_eq!(label.as_deref(), Some("Builds, 1 of 2 slots busy"));
 }
+
+#[test]
+fn each_login_only_shows_its_own_current_usage_and_never_switches_at_a_limit() {
+    use credential::{Kind, Meter, Usage, Window};
+    let (mut rt, recorder, _) = runtime(fleet);
+    let mut work = account("acc_work", "Work", Kind::Oauth);
+    work.active = true;
+    let other = account("acc_other", "Personal", Kind::Oauth);
+    accounts_page(&mut rt, &recorder, vec![work.clone(), other.clone()]);
+    let usage = |c: &Command| matches!(c, Command::Account(credential::Command::Usage));
+    let (request, _) = recorder.find(usage);
+    let report = |account: &credential::Account, version, percent| Usage {
+        id: account.id.clone(),
+        version,
+        meters: vec![Meter {
+            window: Window::Weekly,
+            reading: credential::Reading::Allowance {
+                percent,
+                limited: percent == 100,
+            },
+            resets_at: None,
+        }],
+    };
+    let reply = |reports| Ok(Reply::Account(credential::Reply::Usage { reports }));
+    answer(
+        &mut rt,
+        request,
+        reply(vec![
+            report(&work, work.version, 100),
+            report(&other, other.version - 1, 92),
+        ]),
+    );
+    let row = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .text
+            .unwrap()
+    };
+    assert!(row(&rt, "account-usage-acc_work").contains("Limit reached"));
+    assert_eq!(row(&rt, "account-usage-acc_other"), "Usage not reported");
+    assert!(rt.find("account-active-acc_work").is_some());
+    assert!(rt.find("account-active-acc_other").is_none());
+    assert_eq!(
+        recorder.count_of(|c| matches!(c, Command::Account(credential::Command::Activate { .. }))),
+        0
+    );
+    rt.update(|s, _| s.list_accounts());
+    let (list, _) = recorder.find(|c| matches!(c, Command::Account(credential::Command::List)));
+    work.version += 1;
+    answer(
+        &mut rt,
+        list,
+        Ok(Reply::Account(credential::Reply::Accounts {
+            accounts: vec![work.clone(), other.clone()],
+        })),
+    );
+    let (request, _) = recorder.find(usage);
+    answer(&mut rt, request, reply(vec![report(&other, other.version, 92)]));
+    assert_eq!(row(&rt, "account-usage-acc_work"), "Usage not reported");
+    assert!(row(&rt, "account-usage-acc_other").contains("Near limit"));
+    rt.update(move |s, _| {
+        s.sidebar.settings = false;
+        crate::onboarding::scenes::accounts(s);
+        s.settings.accounts.list = Some(vec![work, other]);
+    });
+    step(&mut rt);
+    assert!(rt.find("ob-manage-acc_other").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.contains("92% used")))
+    );
+}

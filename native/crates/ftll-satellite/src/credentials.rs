@@ -116,6 +116,12 @@ struct Copy {
     integration: String,
 }
 
+struct Sample {
+    version: u64,
+    at: tokio::time::Instant,
+    meters: Arc<tokio::sync::OnceCell<Vec<ftll_protocol::credential::Meter>>>,
+}
+
 /// A sign-in started for capture.
 #[derive(Debug, Clone)]
 struct Attempt {
@@ -127,6 +133,10 @@ struct Attempt {
 #[derive(Default)]
 struct Known {
     copies: BTreeMap<AccountId, Copy>,
+    /// Only applied copies can answer. An endpoint is bound to its own account.
+    usage_targets: BTreeMap<AccountId, Option<Endpoint>>,
+    /// Coalesce simultaneous readers. Installing a new set of copies drops old readings.
+    readings: BTreeMap<AccountId, Sample>,
     /// Broken logins already reported, by account and version.
     reported: BTreeSet<(AccountId, u64)>,
 }
@@ -355,6 +365,9 @@ impl Credentials {
                     released,
                 }
             }
+            Push::Usage { accounts } => CReply::Usage {
+                reports: self.usage(accounts).await,
+            },
             Push::ForgetAll => {
                 self.forget_all()
                     .await
@@ -385,6 +398,59 @@ impl Credentials {
         Ok(Reply::Account(reply))
     }
 
+    /// A read never changes which login OpenCode uses. Release the lock before
+    /// asking a provider and discard replies for copies that have since changed.
+    async fn usage(&self, accounts: Vec<(AccountId, u64)>) -> Vec<ftll_protocol::credential::Usage> {
+        use ftll_protocol::credential::{MAX_ACCOUNTS, MAX_METERS, Usage};
+        use futures_util::{StreamExt, stream};
+        let mut jobs = stream::iter(accounts.into_iter().take(MAX_ACCOUNTS))
+            .map(|(id, version)| async move {
+                let (op, sample) = {
+                    let mut known = self.known.lock().await;
+                    let copy = known.copies.get(&id).filter(|copy| copy.version == version)?;
+                    let op = CredentialOp::Usage {
+                        local: copy.local.clone(),
+                        integration: copy.integration.clone(),
+                        value: copy.value.clone(),
+                        endpoint: known.usage_targets.get(&id)?.clone(),
+                    };
+                    let new = || Sample {
+                        version,
+                        at: tokio::time::Instant::now(),
+                        meters: Arc::default(),
+                    };
+                    let sample = known.readings.entry(id.clone()).or_insert_with(new);
+                    if sample.version != version || sample.at.elapsed() >= Duration::from_secs(30) {
+                        *sample = new();
+                    }
+                    (op, sample.meters.clone())
+                };
+                let meters = sample
+                    .get_or_init(|| async {
+                        let Ok(CredentialAnswer::Usage(mut meters)) = self.store.op(op).await else {
+                            return Vec::new();
+                        };
+                        meters.truncate(MAX_METERS);
+                        meters
+                    })
+                    .await;
+                let known = self.known.lock().await;
+                known.copies.get(&id).filter(|copy| copy.version == version)?;
+                (!meters.is_empty()).then(|| Usage {
+                    id,
+                    version,
+                    meters: meters.clone(),
+                })
+            })
+            .buffer_unordered(4);
+        let mut reports = Vec::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while let Ok(Some(result)) = tokio::time::timeout_at(deadline, jobs.next()).await {
+            reports.extend(result);
+        }
+        reports
+    }
+
     /// Makes this machine's FTLL credentials those in `accounts`. See the module docs.
     async fn apply(
         &self,
@@ -400,6 +466,7 @@ impl Credentials {
         }
         let mut known = self.known.lock().await;
         // Endpoints first: a credential for a provider OpenCode doesn't know yet sits unused.
+        let by_provider: BTreeMap<_, _> = endpoints.iter().map(|e| (e.id.clone(), e.clone())).collect();
         if let Some(applier) = &self.applier {
             applier.set_endpoints(endpoints).await?;
         }
@@ -517,6 +584,19 @@ impl Credentials {
                     }
                 }
             };
+            if outcome == Applied::Applied {
+                match wanted.kind {
+                    Kind::Endpoint => {
+                        if let Some(endpoint) = by_provider.get(&wanted.integration) {
+                            next.usage_targets
+                                .insert(wanted.id.clone(), Some(endpoint.clone()));
+                        }
+                    }
+                    Kind::Key | Kind::Oauth => {
+                        next.usage_targets.insert(wanted.id.clone(), None);
+                    }
+                }
+            }
             results.push(Outcome {
                 id: wanted.id.clone(),
                 version: wanted.version,
