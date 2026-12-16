@@ -1421,6 +1421,15 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    if matches!(&key.key, Key::Text(text) if text == "+")
+        && !key.mods.cmd
+        && !key.mods.ctrl
+        && !key.mods.alt
+        && view::can_add_account(s)
+    {
+        s.onboarding.more_accounts = true;
+        return true;
+    }
     // Roles (O2): the welcome's keys pick what this Mac is for.
     if s.onboarding.step == Step::Welcome && !key.mods.cmd {
         let other = match s.role_pick() {

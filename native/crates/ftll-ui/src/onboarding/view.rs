@@ -1281,6 +1281,18 @@ fn tools(s: &State, th: &Theme) -> Page {
     )
 }
 
+pub(super) fn can_add_account(s: &State) -> bool {
+    s.onboarding.connect()
+        && !s.onboarding.more_accounts
+        && accounts::choosing(s)
+        && !accounts::managing(s)
+        && s.settings
+            .accounts
+            .list
+            .as_ref()
+            .is_some_and(|list| !list.is_empty())
+}
+
 fn connect(s: &State, th: &Theme) -> Page {
     use crate::settings::accounts as acc;
     let list = s.settings.accounts.list.as_deref().unwrap_or_default();
