@@ -70,6 +70,30 @@ impl Job {
         }
     }
 
+    /// A late job for a previous placement must not send a brief to a retired thread.
+    pub(super) fn ready(&self, core: &Core) -> crate::Result<bool> {
+        let (batch, idx, attempt) = match self {
+            Job::Create {
+                batch, idx, attempt, ..
+            }
+            | Job::Brief {
+                batch, idx, attempt, ..
+            } => (batch, *idx, *attempt),
+            Job::Stop { .. } => return Ok(true),
+        };
+        let Some((_, item)) = current(core, batch, idx, attempt)? else {
+            return Ok(false);
+        };
+        let same = match self {
+            Job::Create { machine, project, .. } => {
+                item.thread.is_none() && item.machine.as_ref() == Some(machine) && item.project == *project
+            }
+            Job::Brief { thread, .. } => !item.briefed && item.thread.as_ref() == Some(thread),
+            Job::Stop { .. } => unreachable!(),
+        };
+        Ok(same && crate::feedback::cleanup::may_start(core.conn(), batch)?)
+    }
+
     /// Its command, under the request id made from its item's try, and how it is delivered.
     pub fn command(&self) -> (RequestId, Command, Delivery) {
         let request = RequestId(self.key());
@@ -745,12 +769,7 @@ fn retryable(code: ErrorCode) -> bool {
 }
 
 /// The item a step was for, as it stands, if that step still applies to it.
-pub(super) fn current(
-    core: &Core,
-    batch: &BatchId,
-    idx: u32,
-    attempt: u32,
-) -> crate::Result<Option<(Row, ItemRow)>> {
+fn current(core: &Core, batch: &BatchId, idx: u32, attempt: u32) -> crate::Result<Option<(Row, ItemRow)>> {
     let Some(row) = load(core.conn(), batch)? else {
         return Ok(None);
     };
@@ -794,12 +813,20 @@ pub fn record(
                 return Ok(true);
             }
             match outcome {
-                Ok(Reply::Thread { thread }) if thread.project != item.project => {
+                Ok(Reply::Thread { thread })
+                    if thread.project != item.project
+                        || thread.machine.as_ref().is_some_and(|m| m != machine)
+                        || thread
+                            .workspace
+                            .as_ref()
+                            .is_some_and(|w| !w.repositories.is_empty())
+                        || (row.worktree && !thread.workspace.as_ref().is_some_and(|w| w.worktree)) =>
+                {
                     give_up(
                         core,
                         &row,
                         &item,
-                        "the worker was created in a different repository",
+                        "the worker did not get the requested repository and workspace",
                         false,
                         now,
                     )?;

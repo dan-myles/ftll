@@ -389,7 +389,12 @@ impl World {
     fn act(&mut self, job: Job, lose: bool) {
         let (request, ..) = job.command();
         let (outcome, online) = match &job {
-            Job::Create { machine, project, .. } => {
+            Job::Create {
+                machine,
+                project,
+                worktree,
+                ..
+            } => {
                 let at = self.sat_of(machine);
                 if !self.sats[at].online {
                     (Err(RpcError::new(ErrorCode::Unreachable, "offline")), false)
@@ -400,6 +405,14 @@ impl World {
                             let id = ThreadId(self.id("w"));
                             let mut made = thread(&id, "item");
                             made.project = project.clone();
+                            if *worktree {
+                                made.workspace = Some(Box::new(ftll_protocol::git::Workspace {
+                                    path: format!("/worktrees/{id}"),
+                                    worktree: true,
+                                    parked: None,
+                                    repositories: Vec::new(),
+                                }));
+                            }
                             self.append(at, vec![Event::ThreadCreated { thread: made.clone() }]);
                             self.made.insert(id.clone(), at);
                             self.machines_used.insert(machine.clone());
@@ -567,6 +580,12 @@ fn a_two_repo_batch_keeps_its_targets_through_a_restart_and_review() {
     assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
     let attach = config(vec![docs.id.clone()], 0);
     captain::apply(world.core(), &"attach".into(), attach.clone(), now).unwrap();
+    assert!(captain::apply(world.core(), &"stale".into(), config(vec![], 0), now).is_err());
+    let mut misplaced = launch.clone();
+    misplaced.placement = Placement::Machines {
+        machines: vec!["sat-1".into()],
+    };
+    assert!(swarm::launch(world.core(), misplaced, "user", now).is_err());
     swarm::launch(world.core(), launch.clone(), "user", now).unwrap();
     swarm::launch(world.core(), launch, "user", now).unwrap();
     assert!(captain::apply(world.core(), &"busy".into(), config(vec![], 1), now).is_err());

@@ -960,8 +960,9 @@ target repository. Placement uses that repository’s checkouts, the swarm’s m
 and the machine’s thread role. The target project supplies its own model, trust and setup
 checks. A retry, later stage or review inherits the item’s project. The results return to
 the owning swarm. A worker in another repository does not join the home project’s crew
-or inherit its Drive access. Home-only launches keep their workspace choice unless a saved layout would include
-another repository. In that case the worker gets one worktree in its home repository.
+or inherit its Drive access. Home-only launches keep their workspace choice unless a saved
+layout would include another repository. In that case the worker gets one worktree in its
+home repository.
 
 ### 3.6 Automations
 
