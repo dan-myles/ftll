@@ -425,11 +425,17 @@ fn the_swarm_page_groups_its_threads_folds_background_turns_and_drags_its_split(
     assert!(rt.find("turn-rb").is_some() && rt.find("row-hb3").is_none());
     assert!(rt.find("row-h2").is_some(), "the answer to the user stays");
     // At this width the folded turn can start above the chat viewport.
-    rt.wheel(600., 350., 480.);
-    rt.frame(1. / 60.);
-    press(&mut rt, "turn-rb");
+    let toggle = |rt: &mut Runtime<State>| {
+        rt.update(|_, tx| {
+            tx.instant();
+            tx.scroll_into_view("turn-rb");
+        });
+        rt.frame(1. / 60.);
+        press(rt, "turn-rb");
+    };
+    toggle(&mut rt);
     assert!(rt.find("row-hb3").is_some(), "the folded turn opens in place");
-    press(&mut rt, "turn-rb");
+    toggle(&mut rt);
     assert!(rt.find("row-hb3").is_none());
     // All activity: every turn, its wake a quiet line again.
     press(&mut rt, "hub-filter-All activity");

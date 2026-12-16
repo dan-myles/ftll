@@ -417,7 +417,8 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                 .grow(1.0)
                 .shrink()
                 .h(0.0)
-                .px(24.)
+                // The batch index is narrower than the expanded chat overview.
+                .px(if showing_batch { space::X2 } else { 24. })
                 .py(24.)
                 .scroll(ScrollSpec { stick_bottom: false })
                 .children(sections),
