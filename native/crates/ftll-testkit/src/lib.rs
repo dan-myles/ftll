@@ -8,6 +8,7 @@
 //! - [`scripted`]: a satellite on the scripted backend as a process of its own.
 
 pub mod fleet;
+pub mod gateway;
 pub mod scripted;
 // Build hosts and device mirrors (F1)
 pub mod simlock;
