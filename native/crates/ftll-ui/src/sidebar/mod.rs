@@ -634,7 +634,7 @@ pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
             // Connection lamp (O2): which commander, and how, always, on its own row.
             .child(crate::connection::lamp(s, th))
             .children(crate::connection::card(s, th))
-            .child(crate::chief::view::nav(s, th))
+            .child(crate::chief::view::nav(s, th).key("sidebar-commander"))
             // One sheet under every row and header, the picture above it and in its margins.
             .child(
                 // Inserting the connection card above must not remount the list or reset its scroll.
