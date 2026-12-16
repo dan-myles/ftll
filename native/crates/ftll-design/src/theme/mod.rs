@@ -7,6 +7,7 @@ pub mod brand;
 pub mod connection;
 pub mod dither;
 pub mod elevation;
+pub mod files;
 mod frost;
 pub mod glass;
 pub mod icon;

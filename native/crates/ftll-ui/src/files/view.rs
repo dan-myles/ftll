@@ -6,6 +6,8 @@
 use crate::i18n::Translate;
 use std::borrow::Cow;
 
+use ftll_design::theme::brand;
+use ftll_design::theme::files::{GAP, INDENT, META, RESULT, TREE_NAME, TREE_ROW};
 use ftll_protocol::files::{EntryKind, GrepStop};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, memo, row, text_input};
 
@@ -19,42 +21,91 @@ use crate::widgets::{Entry, MenuAt, menu};
 /// The search field's key, for focus.
 pub const SEARCH_FIELD: &str = "files-search-input";
 /// The Open in button's key, which its menu opens below.
-pub const OPEN_IN: &str = "files-open-in";
+pub const OPEN_IN: &str = "files-open-in-more";
 pub const OPEN_IN_GLASS: &str = "files-open-in-glass";
-/// A tree row's indent per level.
-const INDENT: f32 = 14.0;
 /// Bytes of a matched line shown before its match at most; past that it starts nearer.
 const LEAD: usize = 36;
 
 /// The tab's body, `width` wide.
 pub fn tab(s: &State, th: &Theme, width: f32) -> El {
+    let inset = if width < size::PANEL { space::X3 } else { space::X6 };
+    let body = col()
+        .w_full()
+        .grow(1.)
+        .shrink()
+        .min_h(0.)
+        .fill(brand::palette(th).background)
+        .padding(inset)
+        .gap(GAP);
     if s.files.viewer.is_some() {
-        return col()
+        return body
             .key(viewer::VIEWER)
-            .w_full()
-            .grow(1.0)
-            .shrink()
-            .min_h(0.0)
-            .child(viewer_bar(s, th))
+            .child(viewer_bar(s, th, width))
             .children(notice(s, th))
-            .child(viewer::body(s, th, width));
+            .child(viewer::body(s, th, width - inset * 2.));
     }
     if matches!(s.files.dirs.get(""), Some(Dir::MissingRoot)) {
-        return motion::screen(tree(s, th));
+        return body.child(motion::screen(tree(s, th)));
     }
     let searching = !s.files.search.query.text.trim().is_empty();
-    col()
-        .key("files-tab")
+    let mut body = body.key("files-tab").child(search_bar(s, th));
+    if searching || s.files.search.contents {
+        body = body.child(search_mode(s, th));
+    }
+    if searching {
+        return body.child(results(s, th));
+    }
+    if matches!(s.files.dirs.get(""), Some(Dir::Loaded { entries, .. }) if !entries.is_empty()) {
+        body = body.child(root(s, th));
+        if s.files.collapsed {
+            return body;
+        }
+    }
+    body.child(motion::screen(tree(s, th)))
+}
+
+fn root(s: &State, th: &Theme) -> El {
+    let p = brand::palette(th);
+    let Some(path) = s.selected.as_ref().and_then(|id| s.thread_folder(id)) else {
+        return el();
+    };
+    let glyph = if s.files.collapsed {
+        &icon::CHEVRON_RIGHT
+    } else {
+        &icon::CHEVRON_DOWN
+    };
+    let label = motion::hover(
+        row()
+            .key("files-root")
+            .role("button")
+            .label(path.clone())
+            .focusable(true)
+            .hit()
+            .center_y()
+            .shrink()
+            .min_w(0.)
+            .gap(space::X2)
+            .radius(brand::RADIUS_KEY),
+        p.accent,
+    )
+    .child(
+        text::clipped(th, path.clone(), META)
+            .shrink()
+            .color(p.muted_foreground),
+    )
+    .child(icon::small(glyph, p.muted_foreground))
+    .on_press(|s: &mut State| s.files.collapsed = !s.files.collapsed);
+    row()
         .w_full()
-        .grow(1.0)
-        .shrink()
-        .min_h(0.0)
-        .child(search_bar(s, th))
-        .child(if searching {
-            results(s, th)
-        } else {
-            motion::screen(tree(s, th))
-        })
+        .center_y()
+        .gap(space::X2)
+        .child(label)
+        .child(el().grow(1.))
+        .child(
+            parts::icon_button(th, &icon::COPY, th.tr("Copy path"))
+                .key("files-copy-root")
+                .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(path.clone())),
+        )
 }
 
 fn notice(s: &State, th: &Theme) -> Option<El> {
@@ -102,44 +153,100 @@ fn toggle(th: &Theme, key: &str, label: &str, name: &str, on: bool, press: fn(&m
 
 fn search_bar(s: &State, th: &Theme) -> El {
     let search = &s.files.search;
-    let field = text_input(&search.query, th.text(text::UI))
+    let p = brand::palette(th);
+    let label = if search.contents {
+        th.tr("Search in files")
+    } else {
+        th.tr("Search files and folders")
+    };
+    let field = text_input(&search.query, th.text(brand::BODY))
         .key(SEARCH_FIELD)
-        .label(th.tr("Search in files"))
-        .placeholder(th.tr("Search in files"), th.ink3)
-        .color(th.ink)
+        .label(label)
+        .placeholder(label, p.muted_foreground)
+        .color(p.foreground)
+        .caret(p.foreground, th.select)
         .shrink()
-        .min_w(0.0)
+        .min_w(0.)
         .h(size::CONTROL)
-        .px(space::X2)
         .on_edit(|s: &mut State| &mut s.files.search.query)
         .single_line()
-        .grow(1.0);
-    row()
+        .grow(1.);
+    let mut bar = row()
         .key("files-search")
         .w_full()
-        .px(space::X3)
-        .py(space::X2)
-        .gap(space::X1)
+        .h(46.)
+        .px(14.)
+        .gap(space::X3)
         .center_y()
-        .border_sides(glass::BOTTOM, th.line)
-        .child(
-            glass::well(th, row(), radius::CONTROL)
-                .grow(1.0)
-                .shrink()
-                .center_y()
-                .pl(space::X2)
-                .child(icon::small(&icon::SEARCH, th.ink3))
-                .child(field)
-                .children(crate::search::clear_button(
-                    th,
-                    SEARCH_FIELD,
-                    &search.query,
-                    |s| {
-                        s.files.search.query = Default::default();
-                        s.files_search();
-                    },
-                )),
-        )
+        .fill(p.well)
+        .border(1., p.input)
+        .radius(brand::RADIUS_CARD)
+        .child(icon::icon(&icon::SEARCH, p.muted_foreground))
+        .child(field);
+    if search.query.text.is_empty() {
+        let hint = s
+            .keys
+            .label(super::keys::GOTO)
+            .unwrap_or_else(|| th.tr("Go to file").into());
+        bar = bar.child(
+            motion::hover(
+                row()
+                    .key("files-goto")
+                    .role("button")
+                    .label(th.tr("Go to file"))
+                    .focusable(true)
+                    .hit()
+                    .h(size::CONTROL)
+                    .center_y()
+                    .px(space::X1)
+                    .radius(brand::RADIUS_KEY),
+                p.accent,
+            )
+            .child(text::line(th, hint, META).color(p.muted_foreground))
+            .on_press_tx(State::open_goto),
+        );
+    } else if search.error.is_none() && search.active.is_none() {
+        let count = if search.contents {
+            search.hits.len() - search.files.len()
+        } else {
+            search.names.len()
+        };
+        let summary = match count {
+            0 => th.tr("No matches").to_owned(),
+            1 => localized!(th, "1 match", "1 coincidencia"),
+            n => localized!(th, "{n} matches", "{n} coincidencias"),
+        };
+        bar = bar.child(
+            text::line(th, summary, META)
+                .key("files-search-summary")
+                .color(p.muted_foreground),
+        );
+    }
+    bar.children(crate::search::clear_button(
+        th,
+        SEARCH_FIELD,
+        &search.query,
+        |s| {
+            s.files.search.query = Default::default();
+            s.files_search();
+        },
+    ))
+}
+
+fn search_mode(s: &State, th: &Theme) -> El {
+    let search = &s.files.search;
+    let mode = parts::segmented_on(
+        th,
+        "files-mode",
+        &[th.tr("Files"), th.tr("Contents")],
+        usize::from(search.contents),
+        |s: &mut State, n| s.files_search_mode(n == 1),
+    );
+    let bar = row().w_full().gap(space::X1).center_y().child(mode);
+    if !search.contents {
+        return bar;
+    }
+    bar.child(el().grow(1.))
         .child(toggle(
             th,
             "files-search-case",
@@ -238,7 +345,7 @@ fn tree(s: &State, th: &Theme) -> El {
         _ => {}
     }
     let theme = *th;
-    let version = s.files.rows_version;
+    let version = (s.files.rows_version, s.files.last_path.as_deref(), theme::key(th));
     col()
         .key("files-tree-scroll")
         .w_full()
@@ -255,7 +362,7 @@ fn tree(s: &State, th: &Theme) -> El {
                 .growth(GrowthSpec::default())
                 .virtual_rows(
                     s.files.rows.len(),
-                    size::ROW,
+                    TREE_ROW,
                     |s: &State, i| {
                         s.files.rows.get(i).map_or(Cow::Borrowed("tree-gone"), |r| {
                             Cow::Owned(format!("tree-{}", r.path))
@@ -263,49 +370,55 @@ fn tree(s: &State, th: &Theme) -> El {
                     },
                     move |s: &State, i| {
                         let Some(r) = s.files.rows.get(i) else { return el() };
-                        memo(format!("tree-{}", r.path), (r, theme::key(&theme)), || {
-                            tree_row(&theme, r)
-                        })
+                        let selected = s.files.last_path.as_ref() == Some(&r.path);
+                        memo(
+                            format!("tree-{}", r.path),
+                            (r, selected, theme::key(&theme)),
+                            || tree_row(&theme, r, selected),
+                        )
                     },
                 )
                 .virtual_rows_version(version),
         )
 }
 
-fn tree_row(th: &Theme, r: &Row) -> El {
-    let indent = space::X3 + f32::from(r.depth) * INDENT;
-    if r.cut {
+fn tree_row(th: &Theme, r: &Row, selected: bool) -> El {
+    let p = brand::palette(th);
+    let indent = space::X3 + f32::from(r.depth.min(9)) * INDENT;
+    if let Some(note) = &r.note {
+        let label = match note {
+            RowNote::Loading => th.tr("Loading").to_owned(),
+            RowNote::Failed(error) => error.clone(),
+            RowNote::Truncated => localized!(
+                th,
+                "Only the first {} entries are listed",
+                "Solo se muestran las primeras {} entradas",
+                ftll_protocol::files::MAX_ENTRIES
+            ),
+        };
         return row()
             .key(format!("tree-{}", r.path))
+            .role("status")
             .w_full()
-            .h(size::ROW)
-            .pl(indent + space::X4 + space::X2)
+            .h(TREE_ROW)
+            .pl(indent + space::X4 + space::X3)
             .center_y()
             .child(
-                text::clipped(
-                    th,
-                    localized!(
-                        th,
-                        "Only the first {} entries are listed",
-                        "Solo se muestran las primeras {} entradas",
-                        ftll_protocol::files::MAX_ENTRIES
-                    ),
-                    text::FIGURE,
-                )
-                .color(th.ink3),
+                text::clipped(th, label, text::FIGURE)
+                    .key("tree-status")
+                    .color(p.muted_foreground)
+                    .shrink(),
             );
     }
-    // A folder's chevron says it opens; a file gets the same room and no icon, which would say
-    // only "file" on every row.
     let glyph = match (r.kind, r.open) {
-        (EntryKind::Dir, true) => Some(&icon::CHEVRON_DOWN),
-        (EntryKind::Dir, false) => Some(&icon::CHEVRON_RIGHT),
-        _ => None,
+        (EntryKind::Dir, true) => &icon::CHEVRON_DOWN,
+        (EntryKind::Dir, false) => &icon::FOLDER,
+        _ => &icon::FILE_TEXT,
     };
     let ink = if r.ignored || r.kind == EntryKind::Link {
-        th.ink3
+        p.muted_foreground
     } else {
-        th.ink
+        p.foreground
     };
     let path = r.path.clone();
     let kind = r.kind;
@@ -314,35 +427,25 @@ fn tree_row(th: &Theme, r: &Row) -> El {
             .key(format!("tree-{}", r.path))
             .role("treeitem")
             .label(r.path.clone())
-            .a11y_selected(false)
+            .a11y_selected(selected)
             .focusable(kind != EntryKind::Link)
             .hit()
             .w_full()
-            .h(size::ROW)
+            .h(TREE_ROW)
             .pl(indent)
             .pr(space::X3)
-            .gap(space::X2)
+            .gap(space::X3)
             .center_y()
-            .radius(radius::CONTROL),
-        th.hover,
-    )
-    .child(match glyph {
-        Some(glyph) => icon::small(glyph, th.ink3),
-        None => el().size(icon::SMALL, icon::SMALL),
-    })
-    .child(text::clipped(th, r.name.clone(), text::UI).color(ink).shrink())
-    .children(r.note.clone().map(|note| {
-        text::clipped(
-            th,
-            match note {
-                RowNote::Loading => th.tr("Loading").to_owned(),
-                RowNote::Failed(error) => error,
-            },
-            text::FIGURE,
-        )
-        .color(th.ink3)
-        .shrink()
-    }));
+            .radius(brand::RADIUS_CARD),
+        p.accent,
+    );
+    let line = if selected { line.fill(p.input) } else { line };
+    let line = line.child(icon::icon(glyph, p.muted_foreground)).child(
+        text::clipped(th, r.name.clone(), TREE_NAME)
+            .key(format!("tree-name-{}", r.path))
+            .color(ink)
+            .shrink(),
+    );
     match kind {
         EntryKind::Dir => line.on_press(move |s: &mut State| s.files_toggle_dir(&path)),
         EntryKind::File => line.on_press(move |s: &mut State| s.files_open(&path, None)),
@@ -352,54 +455,58 @@ fn tree_row(th: &Theme, r: &Row) -> El {
 
 fn results(s: &State, th: &Theme) -> El {
     let search = &s.files.search;
-    let found: usize = search.files.iter().map(|f| f.matches.len()).sum();
-    let summary = match (&search.error, &search.done, search.active.is_some()) {
-        (Some(error), ..) => error.clone(),
-        (None, Some(done), _) => {
-            let mut line = match found {
-                0 => th.tr("No matches").to_owned(),
-                1 => "1 match".to_owned(),
-                n => localized!(
-                    th,
-                    "{n} matches in {} files",
-                    "{n} coincidencias en {} archivos",
-                    search.files.len()
-                ),
-            };
-            match done.stopped {
-                Some(GrepStop::Matches) => line.push_str(th.tr(", the first ones only")),
-                Some(GrepStop::Budget) => line.push_str(th.tr(", searched for 10 s and stopped")),
-                Some(GrepStop::Lost) => line.push_str(th.tr(", cut off: the machine's link dropped")),
-                None => {}
-            }
-            if done.partial {
-                line.push_str(". The folder has more files than are indexed.");
-            }
-            line
-        }
-        (None, None, true) => localized!(th, "Searching, {found} so far", "Buscando, {found} hasta ahora"),
-        (None, None, false) => String::new(),
-    };
-    let head = row()
-        .key("files-search-summary")
+    let p = brand::palette(th);
+    let mut body = col()
+        .key("files-results-scroll")
         .w_full()
-        .px(space::X4)
-        .py(space::X2)
-        .child(
-            text::para(th, summary, text::FIGURE)
-                .color(th.ink3)
-                .grow(1.0)
-                .shrink(),
+        .grow(1.)
+        .shrink()
+        .min_h(0.)
+        .scroll(ScrollSpec { stick_bottom: false });
+    let mut summary = search.error.clone().unwrap_or_default();
+    if let Some(done) = &search.done {
+        let stopped = match done.stopped {
+            Some(GrepStop::Matches) => th.tr("Showing the first matches only."),
+            Some(GrepStop::Budget) => th.tr("Search stopped after 10 seconds."),
+            Some(GrepStop::Lost) => th.tr("The machine disconnected during the search."),
+            None => "",
+        };
+        summary.push_str(stopped);
+        if done.partial {
+            if !summary.is_empty() {
+                summary.push(' ');
+            }
+            summary.push_str(th.tr("The folder has more files than are indexed."));
+        }
+    } else if search.active.is_some() {
+        summary = th.tr("Searching…").into();
+    }
+    if !summary.is_empty() {
+        body = body.child(
+            text::para(th, summary, text::UI)
+                .key("files-search-status")
+                .color(p.muted_foreground)
+                .pb(space::X3),
         );
+    }
+    if !search.contents {
+        return body.children(search.names.iter().map(|found| {
+            let path = found.path.clone();
+            let directory = found.directory;
+            super::goto::match_row(th, found, false)
+                .key(format!("files-name-{path}"))
+                .on_press(move |s: &mut State| s.files_pick(&path, directory))
+        }));
+    }
     let theme = *th;
-    let version = search.version;
+    let version = (search.version, theme::key(th));
     let list = col()
         .key("files-results")
         .w_full()
         .growth(GrowthSpec::default())
         .virtual_rows(
             search.hits.len(),
-            size::ROW,
+            TREE_ROW,
             |s: &State, i| Cow::Owned(s.files.search.key(i)),
             move |s: &State, i| {
                 let Some(hit) = s.files.search.hits.get(i).copied() else {
@@ -409,18 +516,11 @@ fn results(s: &State, th: &Theme) -> El {
             },
         )
         .virtual_rows_version(version);
-    col()
-        .key("files-results-scroll")
-        .w_full()
-        .grow(1.0)
-        .shrink()
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(head)
-        .child(list)
+    body.child(list)
 }
 
 fn hit_row(s: &State, th: &Theme, hit: Hit) -> El {
+    let p = brand::palette(th);
     let search = &s.files.search;
     match hit {
         Hit::File(f) => {
@@ -433,15 +533,16 @@ fn hit_row(s: &State, th: &Theme, hit: Hit) -> El {
                     .label(file.path.clone())
                     .hit()
                     .w_full()
-                    .h(size::ROW)
+                    .h(TREE_ROW)
                     .px(space::X3)
                     .gap(space::X2)
                     .center_y()
                     .radius(radius::CONTROL),
                 th.hover,
             )
+            .child(icon::icon(&icon::FILE_TEXT, p.muted_foreground))
             .child(
-                text::clipped(th, file.path.clone(), text::UI_STRONG)
+                text::clipped(th, file.path.clone(), RESULT)
                     .color(th.ink)
                     .shrink(),
             )
@@ -474,7 +575,7 @@ fn hit_row(s: &State, th: &Theme, hit: Hit) -> El {
                 .filter(|(a, b)| a < b && *a >= cut && (*b as usize) <= found.text.len())
                 .map(|&(a, b)| {
                     rune::Span::new((a - shift) as usize, (b - shift) as usize)
-                        .color(th.ink)
+                        .color(p.chart_3)
                         .weight(text::UI_STRONG.weight)
                 })
                 .collect();
@@ -486,7 +587,7 @@ fn hit_row(s: &State, th: &Theme, hit: Hit) -> El {
                     .label(format!("{}:{}", file.path, found.line))
                     .hit()
                     .w_full()
-                    .h(size::ROW)
+                    .h(TREE_ROW)
                     .pl(space::X3 + space::X2)
                     .pr(space::X3)
                     .gap(space::X2)
@@ -500,8 +601,8 @@ fn hit_row(s: &State, th: &Theme, hit: Hit) -> El {
                     .min_w(space::X6),
             )
             .child(
-                text::clipped(th, shown.trim_end().to_owned(), text::CODE)
-                    .color(th.ink2)
+                text::clipped(th, shown.trim_end().to_owned(), brand::CODE)
+                    .color(p.foreground)
                     .spans(spans)
                     .shrink(),
             )
@@ -510,36 +611,42 @@ fn hit_row(s: &State, th: &Theme, hit: Hit) -> El {
     }
 }
 
-/// The viewer's bar: back to the files, the path, then Edit (or Save and Cancel) and Open in.
-fn viewer_bar(s: &State, th: &Theme) -> El {
+/// Keep the file name when the parent path has to truncate.
+fn viewer_bar(s: &State, th: &Theme, width: f32) -> El {
     let Some(v) = &s.files.viewer else { return el() };
-    let back = parts::icon_button(th, &icon::CHEVRON_LEFT, th.tr("Back to the files"))
-        .key("files-back")
-        .on_press(|s: &mut State| s.files_close_viewer());
+    let p = brand::palette(th);
+    let (dir, name) = v.path.rsplit_once('/').unwrap_or(("", v.path.as_str()));
+    let compact = width < size::PANEL;
     let mut bar = row()
         .key("files-viewer-bar")
         .w_full()
-        .h(size::BAR)
-        .px(space::X2)
-        .gap(space::X2)
-        .center_y()
-        .border_sides(glass::BOTTOM, th.line)
-        .child(back)
-        .child({
-            // The name first, so narrow it still says which file; its folder quiet after it.
-            let (dir, name) = v.path.rsplit_once('/').unwrap_or(("", v.path.as_str()));
-            row()
-                .key("files-path")
-                .role("heading")
-                .label(v.path.clone())
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .gap(space::X2)
-                .center_y()
-                .child(text::line(th, name, text::UI_STRONG).color(th.ink))
-                .child(text::clipped(th, dir, text::FIGURE).color(th.ink3).shrink())
-        });
+        .min_h(size::CONTROL)
+        .gap(if compact { space::X1 } else { 10. })
+        .center_y();
+    if v.edit.is_none() {
+        bar = bar.child(
+            parts::icon_button(th, &icon::CHEVRON_LEFT, th.tr("Back to the files"))
+                .key("files-back")
+                .on_press(State::files_close_viewer),
+        );
+    }
+    bar = bar.child(
+        row()
+            .key("files-path")
+            .role("heading")
+            .label(v.path.clone())
+            .grow(1.)
+            .shrink()
+            .min_w(0.)
+            .center_y()
+            .children((!compact && !dir.is_empty()).then(|| {
+                let path = format!("{} / ", dir.replace('/', " / "));
+                text::clipped(th, path, brand::CODE)
+                    .color(p.muted_foreground)
+                    .shrink()
+            }))
+            .child(text::clipped(th, name, brand::CODE).color(p.foreground).shrink()),
+    );
     if v.shown == Shown::Markdown && v.edit.is_none() {
         bar = bar.child(
             theme::button(
@@ -559,91 +666,27 @@ fn viewer_bar(s: &State, th: &Theme) -> El {
             }),
         );
     }
-    if v.edit.is_some() {
-        let saving = v.saving.is_some();
-        bar = bar
-            .child(
-                theme::button(th, "files-cancel", th.tr("Cancel"), Tone::Quiet)
-                    .on_press(|s: &mut State| s.files_cancel_edit()),
+    if v.editable() && v.edit.is_none() {
+        let edit = if compact {
+            parts::icon_button(th, &icon::PENCIL, th.tr("Edit this file"))
+        } else {
+            theme::button(th, "files-edit", th.tr("Edit"), Tone::Secondary)
+        };
+        bar = bar.child(edit.key("files-edit").on_press_tx(State::files_edit));
+    }
+    if v.edit.is_none() && s.files_favorite().is_some() {
+        bar = bar.child(
+            theme::button_keys(
+                th,
+                OPEN_IN,
+                th.tr("Open in"),
+                Tone::Secondary,
+                parts::Keys::Text("⌄"),
             )
-            .child(
-                theme::button_keys(
-                    th,
-                    "files-save",
-                    if saving { th.tr("Saving") } else { th.tr("Save") },
-                    Tone::Primary,
-                    parts::Keys::Text("⌘S"),
-                )
-                .on_press(|s: &mut State| s.files_save()),
-            );
-    } else {
-        if v.editable() {
-            bar = bar.child(
-                parts::icon_button(th, &icon::PENCIL, th.tr("Edit this file"))
-                    .key("files-edit")
-                    .on_press_tx(|s: &mut State, tx: &mut Tx| s.files_edit(tx)),
-            );
-        }
-        bar = bar.children(open_in(s, th));
+            .on_press(|s: &mut State| s.files.open_in = !s.files.open_in),
+        );
     }
     bar
-}
-
-/// Open in: the favourite editor's name, and a chevron for the others. On another machine it
-/// says which, since that is where the editor opens.
-fn open_in(s: &State, th: &Theme) -> Option<El> {
-    let favorite = s.files_favorite()?;
-    let label = match remote_machine(s) {
-        Some(machine) => localized!(
-            th,
-            "Open in {} on {machine}",
-            "Abrir en {} en {machine}",
-            favorite.name
-        ),
-        None => localized!(th, "Open in {}", "Abrir en {}", favorite.name),
-    };
-    let id = favorite.id.clone();
-    let main = motion::hover(
-        row()
-            .key("files-open-in-main")
-            .role("button")
-            .label(label.clone())
-            .focusable(true)
-            .hit()
-            .h_full()
-            .pl(space::X3)
-            .pr(space::X2)
-            .center_y(),
-        th.hover,
-    )
-    .child(text::clipped(th, label, text::UI).color(th.ink).shrink())
-    .on_press(move |s: &mut State| s.files_open_in(id.clone()));
-    let chevron = motion::hover(
-        row()
-            .key("files-open-in-more")
-            .role("button")
-            .label(th.tr("More editors"))
-            .focusable(true)
-            .hit()
-            .h_full()
-            .px(space::X1 + 2.0)
-            .center()
-            .border_sides(glass::LEFT, th.line),
-        th.hover,
-    )
-    .child(icon::small(&icon::CHEVRON_DOWN, th.ink2))
-    .on_press(|s: &mut State| s.files.open_in = !s.files.open_in);
-    Some(
-        row()
-            .key(OPEN_IN)
-            .h(size::CHIP + 4.0)
-            .shrink()
-            .radius(radius::pill(size::CHIP + 4.0))
-            .clip_rounded(radius::pill(size::CHIP + 4.0))
-            .border(1.0, th.line_strong)
-            .child(main)
-            .child(chevron),
-    )
 }
 
 /// The name of the open thread's machine, when it isn't the home machine.
@@ -673,17 +716,34 @@ pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
         && let Some(editors) = &s.files.editors
     {
         let th = glass::admitted(th, s.files.goto.admission);
-        let mut entries = vec![Entry::Heading(match remote_machine(s) {
-            Some(machine) => localized!(th, "Open on {machine} in", "Abrir en {machine} con"),
-            None => th.tr("Open in").to_owned(),
-        })];
+        let mut entries = Vec::new();
+        if let Some(machine) = remote_machine(s) {
+            entries.push(Entry::Heading(localized!(
+                th,
+                "Open on {machine} in",
+                "Abrir en {machine} con"
+            )));
+        }
+        let favorite = s.files_favorite();
         for editor in editors {
             let id = editor.id.clone();
-            entries.push(Entry::item(
-                format!("open-in-{}", editor.id),
-                editor.name.clone(),
-                move |s: &mut State, _| s.files_open_in(id.clone()),
-            ));
+            let label = if id == "files" {
+                if editors.len() > 1 {
+                    entries.push(Entry::Separator);
+                }
+                localized!(th, "Show in {}", "Mostrar en {}", editor.name)
+            } else {
+                editor.name.clone()
+            };
+            let mut entry = Entry::item(format!("open-in-{id}"), label, move |s: &mut State, _| {
+                s.files_open_in(id.clone())
+            });
+            if favorite == Some(editor)
+                && let Some(keys) = s.keys.label(super::keys::OPEN_FAVORITE)
+            {
+                entry = entry.hint(&keys);
+            }
+            entries.push(entry);
         }
         out.push(menu(
             &th,

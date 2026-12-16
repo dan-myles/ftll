@@ -242,6 +242,54 @@ fn cmd_p_finds_a_file_and_opens_it_in_the_panel() {
 }
 
 #[test]
+fn the_panel_switches_between_name_and_content_search_without_reusing_stale_hits() {
+    let (mut rt, recorder, _) = runtime();
+    chord(&mut rt, 'f', false, true);
+    press(&mut rt, "files-goto");
+    assert!(rt.state.files.goto.open);
+    key(&mut rt, Key::Escape, Mods::default());
+    press(&mut rt, "files-search-input");
+    typed(&mut rt, "src");
+    let find = || {
+        recorder
+            .files()
+            .into_iter()
+            .find_map(|(id, cmd)| match cmd {
+                files::Command::Find { query, .. } if query == "src" => Some(id),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let old = find();
+    press(&mut rt, "files-mode-Contents");
+    assert_eq!(recorder.greps.lock().unwrap().last().unwrap().1.pattern, "src");
+    press(&mut rt, "files-mode-Files");
+    let current = find();
+    assert_eq!(recorder.stopped.lock().unwrap().len(), 1);
+    let found = |path: &str| files::Reply::Found {
+        matches: vec![FileMatch {
+            path: path.into(),
+            directory: true,
+            positions: vec![],
+        }],
+        indexed: 2,
+        complete: true,
+    };
+    reply(&mut rt, &old, found("src-old"));
+    assert!(rt.find("files-name-src-old").is_none());
+    reply(&mut rt, &current, found("src"));
+    press(&mut rt, "files-name-src");
+    assert!(rt.state.files.search.query.text.is_empty());
+    assert!(rt.state.files.expanded.contains("src"));
+    assert!(
+        recorder
+            .files()
+            .iter()
+            .any(|(_, cmd)| matches!(cmd, files::Command::List { dir, .. } if dir == "src"))
+    );
+}
+
+#[test]
 fn a_content_search_streams_results_and_a_new_query_stops_the_old_one() {
     let (mut rt, recorder, _) = runtime();
     chord(&mut rt, 'f', true, false);
@@ -310,8 +358,21 @@ fn a_content_search_streams_results_and_a_new_query_stops_the_old_one() {
         .files()
         .into_iter()
         .find(|(_, c)| matches!(c, files::Command::Read { .. }));
-    assert!(read.is_some());
-    assert_eq!(rt.state.files.viewer.as_ref().and_then(|v| v.line), Some(3));
+    let viewer = rt.state.files.viewer.as_ref().unwrap();
+    assert_eq!(viewer.line, Some(3));
+    let old_file = viewer.file;
+    let (old_read, _) = read.unwrap();
+    rt.update(|s, _| s.open_thread("t-sqlite".into()));
+    frame(&mut rt);
+    rt.update(|s, _| s.files_open("src/b.rs", None));
+    frame(&mut rt);
+    reply(&mut rt, &old_read, content("src/b.rs", "old checkout"));
+    let viewer = rt.state.files.viewer.as_ref().unwrap();
+    assert_ne!(
+        viewer.file, old_file,
+        "late highlights cannot match the new checkout"
+    );
+    assert!(viewer.text.is_none(), "the old read was dropped");
 }
 
 #[test]
@@ -383,8 +444,27 @@ fn the_tree_loads_each_folder_when_it_opens() {
         },
     );
     assert!(rt.find("tree-src").is_some() && rt.find("tree-README.md").is_some());
+    press(&mut rt, "files-root");
+    assert!(rt.find("tree-src").is_none());
+    press(&mut rt, "files-root");
+    press(&mut rt, "files-copy-root");
+    assert_eq!(
+        rt.take_copy_request().unwrap().content().text(),
+        rt.state
+            .thread_folder(rt.state.selected.as_ref().unwrap())
+            .unwrap()
+    );
     assert!(recorder.files().is_empty(), "nothing loads until a folder opens");
     press(&mut rt, "tree-src");
+    // A pending child must never make the next sibling look like part of src.
+    rt.settle_all();
+    frame(&mut rt);
+    let bounds = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0;
+    let folder = bounds(&rt, "tree-name-src");
+    let loading = bounds(&rt, "tree-status");
+    let sibling = bounds(&rt, "tree-name-README.md");
+    assert_eq!(folder[0], sibling[0]);
+    assert!(loading[0] > folder[0] && folder[1] < loading[1] && loading[1] < sibling[1]);
     let listed = recorder.files();
     let [(src, files::Command::List { dir, .. })] = listed.as_slice() else {
         panic!("one listing of src: {listed:?}")
@@ -400,6 +480,11 @@ fn the_tree_loads_each_folder_when_it_opens() {
         },
     );
     assert!(rt.find("tree-src/main.rs").is_some());
+    rt.settle_all();
+    frame(&mut rt);
+    assert!(rt.find("tree-status").is_none());
+    assert_eq!(bounds(&rt, "tree-name-README.md")[0], folder[0]);
+    assert!(bounds(&rt, "tree-name-src/main.rs")[0] > folder[0]);
     // Closing and opening again uses what loaded.
     press(&mut rt, "tree-src");
     assert!(rt.find("tree-src/main.rs").is_none());
@@ -456,6 +541,77 @@ fn a_save_with_a_stale_hash_is_refused_with_a_clear_message() {
         .and_then(|v| v.edit.as_ref())
         .map(|e| e.text.clone());
     assert!(edit.is_some_and(|t| t.contains("// mine")), "the edit is kept");
+}
+
+#[test]
+fn save_acknowledges_only_the_submitted_text_and_keeps_a_later_edit() {
+    let (mut rt, recorder, _) = runtime();
+    rt.update(|s, _| s.files_open("src/main.rs", None));
+    frame(&mut rt);
+    let (read, _) = recorder
+        .files()
+        .into_iter()
+        .find(|(_, c)| matches!(c, files::Command::Read { .. }))
+        .unwrap();
+    reply(&mut rt, &read, content("src/main.rs", "fn main() {}"));
+    press(&mut rt, "files-edit");
+    typed(&mut rt, "// first");
+    chord(&mut rt, 's', false, false);
+    let (save, files::Command::Write { text, .. }) = recorder.files().remove(0) else {
+        panic!("the first draft was sent")
+    };
+    typed(&mut rt, " draft");
+    chord(&mut rt, 's', false, false);
+    assert!(recorder.files().is_empty(), "one write at a time");
+    reply(
+        &mut rt,
+        &save,
+        files::Reply::Written {
+            hash: "saved".into(),
+            size: text.len() as u64,
+        },
+    );
+    let viewer = rt.state.files.viewer.as_ref().unwrap();
+    assert_eq!(viewer.text.as_deref(), Some(text.as_str()));
+    assert!(viewer.edit.as_ref().unwrap().text.contains(" draft"));
+    chord(&mut rt, 'p', false, false);
+    assert!(!rt.state.files.goto.open);
+    assert!(rt.find("files-notice").is_some());
+    press(&mut rt, "files-save");
+    let (_, files::Command::Write { text, base, .. }) = recorder.files().remove(0) else {
+        panic!("the later draft was sent")
+    };
+    assert!(text.contains(" draft"));
+    assert_eq!(base, "saved");
+}
+
+#[test]
+fn previews_switch_between_markdown_and_source_and_fit_and_actual_size() {
+    let (mut rt, recorder, _) = runtime();
+    rt.update(|s, _| {
+        super::scenes::markdown(s);
+    });
+    frame(&mut rt);
+    assert!(rt.find("files-markdown").is_some());
+    press(&mut rt, "files-markdown-source");
+    assert!(rt.find("chunk-0").is_some());
+    press(&mut rt, "files-open-in-more");
+    press(&mut rt, "open-in-zed");
+    assert!(recorder.files().iter().any(|(_, cmd)| matches!(cmd,
+        files::Command::Open { path, editor, .. } if path == "README.md" && editor == "zed"
+    )));
+    rt.update(|s, _| {
+        s.files.set_waker(Arc::new(|| {}));
+        super::scenes::image(s);
+    });
+    let image = rt.state.files.viewer.as_ref().unwrap().image.as_ref().unwrap();
+    let [w, h] = image.wait().unwrap();
+    frame(&mut rt);
+    press(&mut rt, "files-zoom-100%");
+    let rect = rt.presented("files-image").unwrap().0;
+    assert_eq!([rect[2], rect[3]], [w as f32, h as f32]);
+    press(&mut rt, "files-zoom-Fit");
+    assert!(rt.find("files-image-fit").is_some());
 }
 
 #[test]

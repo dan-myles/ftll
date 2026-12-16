@@ -1871,6 +1871,13 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         }
         "Scratch" => "Temporal",
         "Scripts" => "Scripts",
+        "Search files and folders" => "Buscar archivos y carpetas",
+        "Contents" => "Contenido",
+        "Showing the first matches only." => "Solo se muestran las primeras coincidencias.",
+        "Search stopped after 10 seconds." => "La búsqueda se detuvo a los 10 segundos.",
+        "The machine disconnected during the search." => "La máquina se desconectó durante la búsqueda.",
+        "The folder has more files than are indexed." => "Hay archivos sin indexar en la carpeta.",
+        "Save changes" => "Guardar cambios",
         "Search in files" => "Buscar en archivos",
         "Search isn't available on this connection." => "La búsqueda no está disponible en esta conexión.",
         "Search issues" => "Buscar incidencias",

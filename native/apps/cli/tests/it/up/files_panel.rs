@@ -3,6 +3,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+use ftll_protocol::settings::{Level, Values};
 use ftll_protocol::{Command, Event, Shelf, StreamItem};
 use serde_json::{Value, json};
 
@@ -47,6 +48,16 @@ async fn edit_files_and_restore_the_panel() {
     gateway_tool_turn(&mut app, &id,
         "Use todowrite to record one pending task, 'Check main'. Leave it pending for my next message. Use no other tools and reply with just Ready.",
         &["todo", "todowrite"]).await;
+    // A keyed wait sees a row as soon as Rune builds it, even while it is still
+    // outside the window. Fade the panel in place for pointer input on every launch.
+    let mut device = Values::default();
+    device.put("appearance.motion", Level::Global, Some(json!("reduced")));
+    fs::create_dir_all(data.join("client")).unwrap();
+    fs::write(
+        data.join("client/settings.json"),
+        serde_json::to_vec(&device).unwrap(),
+    )
+    .unwrap();
     // Leave room to dock the panel beside the sidebar and transcript.
     let desktop = async |script| run_desktop_at_size(&data, up.addr, script, "1540x900").await;
     let (closed, reopened) = desktop(json!([
@@ -74,7 +85,7 @@ async fn edit_files_and_restore_the_panel() {
     assert!(find(&closed, "git-panel").is_none());
     let width = |tree: &[Value]| find(tree, "git-panel").unwrap()["rect"][2].as_f64().unwrap();
     let dragged = width(&reopened);
-    assert!((dragged - 380.).abs() <= 1., "dragged to {dragged}");
+    assert!((dragged - 590.).abs() <= 1., "dragged to {dragged}");
     println!("Diff, Terminal, Plan, PR, Details and Files opened. Reopened Files at {dragged} pt.");
 
     let (restored, saved) = desktop(json!([
@@ -89,17 +100,21 @@ async fn edit_files_and_restore_the_panel() {
         {"t":1.1,"key":"files-back","wait_s":60},
         {"t":1.2,"key":"tree-pixel.png","wait_s":60},
         {"t":1.3,"type":"move","key":"files-image","wait_s":60},
-        {"t":1.4,"key":"files-back","wait_s":60},
-        {"t":1.5,"key":"tree-src","wait_s":60},
-        {"t":1.6,"key":"tree-src/main.rs","wait_s":60},
-        {"t":1.7,"type":"move","key":"files-code","wait_s":60},
-        {"t":1.8,"key":"files-edit","wait_s":60},
-        {"t":1.9,"type":"move","key":"files-editor","wait_s":60},
-        {"t":2.0,"type":"key","name":"a","cmd":true},
-        {"t":2.1,"type":"type","text":"fn saved() {}","every":0.003},
-        {"t":2.3,"key":"files-save","wait_s":60},
-        {"t":2.4,"type":"move","key":"files-code","wait_s":60},
-        {"t":2.5,"type":"mark","name":"after"}
+        {"t":1.4,"key":"files-zoom-100%","wait_s":60},
+        {"t":1.5,"type":"move","key":"files-image-actual","wait_s":60},
+        {"t":1.6,"key":"files-zoom-Fit","wait_s":60},
+        {"t":1.7,"type":"move","key":"files-image-fit","wait_s":60},
+        {"t":1.8,"key":"files-back","wait_s":60},
+        {"t":1.9,"key":"tree-src","wait_s":60},
+        {"t":2.0,"key":"tree-src/main.rs","wait_s":60},
+        {"t":2.1,"type":"move","key":"files-code","wait_s":60},
+        {"t":2.2,"key":"files-edit","wait_s":60},
+        {"t":2.3,"type":"move","key":"files-editor","wait_s":60},
+        {"t":2.4,"type":"key","name":"a","cmd":true},
+        {"t":2.5,"type":"type","text":"fn saved() {}","every":0.003},
+        {"t":2.7,"key":"files-save","wait_s":60},
+        {"t":2.8,"type":"move","key":"files-code","wait_s":60},
+        {"t":2.9,"type":"mark","name":"after"}
     ]))
     .await;
     assert_eq!(width(&restored), dragged);
@@ -108,6 +123,33 @@ async fn edit_files_and_restore_the_panel() {
     println!(
         "Files and width survived relaunch. Previewed Markdown, source and PNG. Verified saved Rust bytes."
     );
+
+    let (hits, editors) = desktop(json!([
+        {"t":0.1,"key":format!("thread-{id}"),"wait_s":60},
+        {"t":0.2,"key":"panel-toggle","wait_s":60},
+        {"t":0.3,"key":"files-search-input","wait_s":60},
+        {"t":0.4,"type":"type","text":"main","every":0.01},
+        {"t":0.5,"type":"move","key":"files-name-src/main.rs","wait_s":60},
+        {"t":0.6,"key":"files-mode-Contents","wait_s":60},
+        {"t":0.7,"key":"files-search-input-clear","wait_s":60},
+        {"t":0.8,"type":"type","text":"saved","every":0.01},
+        {"t":0.9,"type":"move","key":"hit-src/main.rs-1","wait_s":60},
+        {"t":1.0,"type":"mark","name":"before"},
+        {"t":1.1,"key":"hit-src/main.rs-1","wait_s":60},
+        {"t":1.2,"type":"move","key":"chunk-0","wait_s":60},
+        {"t":1.3,"key":"files-back","wait_s":60},
+        {"t":1.4,"key":"files-search-input-clear","wait_s":60},
+        {"t":1.5,"key":"files-goto","wait_s":60},
+        {"t":1.6,"type":"type","text":"main.rs","every":0.01},
+        {"t":1.8,"key":"goto-src/main.rs","wait_s":60},
+        {"t":1.9,"key":"files-open-in-more","wait_s":60},
+        {"t":2.0,"type":"move","key":"open-in-files","wait_s":60},
+        {"t":2.1,"type":"mark","name":"after"}
+    ]))
+    .await;
+    assert!(find(&hits, "hit-file-src/main.rs").is_some());
+    assert!(find(&editors, "open-in-files").is_some());
+    println!("Found the saved line by name and content. Go to file opened main.rs and listed its editors.");
 
     // Pin only after the editor has a draft. The new group acknowledges the external writer,
     // so the stale save cannot race either the initial read or the replacement.

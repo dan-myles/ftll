@@ -62,7 +62,10 @@ const MAX_WIDTH: f32 = 960.0;
 impl State {
     /// The width the panel docks at, given room: the dragged one, or the design's.
     pub fn panel_wanted(&self) -> f32 {
-        self.panel.width.unwrap_or(size::PANEL)
+        self.panel.width.unwrap_or(match self.git.tab {
+            Tab::Files => ftll_design::theme::files::PANEL,
+            _ => size::PANEL,
+        })
     }
 
     /// Opens the panel on the tab it last showed, or closes it.
