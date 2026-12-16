@@ -157,6 +157,137 @@ fn onboarding_tour_changes_pages_within_a_frame_and_rests() {
     assert!(runs[1] < Duration::from_millis(8), "tour {runs:?}");
 }
 
+/// Split the post-launch mark and pairing frames out of the general motion
+/// sweep. At 120 Hz a single slow handoff can disappear from the whole tour's p99.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::onboarding_first_run -- --nocapture --test-threads=1"
+)]
+fn onboarding_first_run_hands_off_the_wordmark_and_pairs() {
+    let _alone = budget_alone();
+    for reduced in [false, true] {
+        let mut worst = [Duration::ZERO; 3];
+        for run in &mut worst {
+            let mut rt = window(scenes::first_run);
+            rt.set_system_reduced_motion(reduced);
+            let stages = [
+                ("welcome", "wordmark"),
+                ("pairing-signal", "pair"),
+                ("topology-Connecting", "connecting"),
+                ("step-Done", "paired"),
+            ];
+            let mut samples = stages.map(|_| Vec::new());
+            let mut next = 0;
+            for frame in 0..1200 {
+                let start = Instant::now();
+                rt.frame(if frame == 0 { 0. } else { FRAME });
+                let elapsed = start.elapsed();
+                if next < stages.len() && rt.find(stages[next].0).is_some() {
+                    next += 1;
+                }
+                if next > 0 {
+                    samples[next - 1].push(elapsed);
+                }
+            }
+            assert!(!rt.state.motion.scripted());
+            assert!(rt.find("step-Done").is_some());
+            for ((key, label), mut frames) in stages.into_iter().zip(samples) {
+                assert!(!frames.is_empty(), "missing {key}");
+                let metric = format!("onboarding.{label}.{}", if reduced { "reduced" } else { "full" });
+                let first = frames[0];
+                emit(&format!("{metric}.first"), 1, first);
+                *run = (*run).max(first).max(emit_spread(&metric, 1, &mut frames).1);
+            }
+            rests(&mut rt, "Paired");
+        }
+        worst.sort();
+        assert!(worst[1] < Duration::from_millis(8), "first run {worst:?}");
+    }
+}
+
+/// Only a pending approval or a live connection attempt should keep waking
+/// the window. A refusal must stop the clock even though the form stays open.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::onboarding_pairing -- --nocapture --test-threads=1"
+)]
+fn onboarding_pairing_pages_only_tick_while_waiting() {
+    let _alone = budget_alone();
+    for (name, key, waiting) in [
+        ("ob-connect", "connect-nearby", false),
+        ("ob-connect-link", "connect-link", false),
+        ("ob-connect-asking", "connect-phrase", true),
+        ("ob-connect-refused", "connect-ask-again", false),
+        ("ob-connecting", "connecting", true),
+        ("ob-paired", "step-Done", false),
+    ] {
+        page_budget(name, key, waiting);
+    }
+}
+
+/// Time first paint separately so one slow frame cannot disappear among the
+/// settling frames. Only pages with visible activity may run the 12 Hz clock.
+fn page_budget(name: &str, key: &str, waiting: bool) {
+    let setup = scenes::SCENES
+        .iter()
+        .chain(ftll_ui::scenes::SCENES)
+        .find(|(scene, _)| *scene == name)
+        .unwrap()
+        .1;
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let mut rt = window(setup);
+        let start = Instant::now();
+        rt.frame(0.);
+        let first = start.elapsed();
+        let mut frames = Vec::with_capacity(180);
+        for _ in 0..180 {
+            let start = Instant::now();
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+        }
+        assert!(rt.find(key).is_some(), "{name} never drew {key}");
+        emit(&format!("{name}.first"), 1, first);
+        *run = first.max(emit_spread(name, 1, &mut frames).1);
+        if waiting {
+            let tick = rt.state.appearance.pacer.tick();
+            for _ in 0..120 {
+                rt.frame(FRAME);
+            }
+            assert_eq!(rt.state.appearance.pacer.tick() - tick, 12, "{name}");
+            rt.set_system_reduced_motion(true);
+        }
+        rests(&mut rt, name);
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(8), "{name} {runs:?}");
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::issues_ -- --nocapture --test-threads=1"
+)]
+fn issues_and_cleanup_results_paint_within_a_frame_and_rest() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("fleet-issues", "issue-42"),
+        ("fleet-issues-page", "issue-page-42"),
+        ("fleet-issues-activation", "issue-decision"),
+        ("fleet-issues-decision", "queue-page"),
+        ("fleet-issues-queued", "issue-cleanup-on"),
+        ("fleet-issues-waiting", "issue-decision"),
+        ("fleet-issues-fixing", "issue-worker"),
+        ("fleet-issues-fixed", "issue-fix"),
+        ("fleet-issues-off", "issue-cleanup-off"),
+        ("commander", "chief-cleanup"),
+    ] {
+        page_budget(name, key, false);
+    }
+}
+
 /// Measure the whole window. A mixed list changes how many titles and machine
 /// labels have to enter on each scroll. A finished conversation stays in view.
 fn sidebar(threads: usize) -> Runtime<State> {

@@ -134,6 +134,7 @@ impl State {
         // The selected thread keeps running behind these pages.
         if self.sidebar.settings
             || self.machines.open
+            || self.feedback.open
             || self.pulls.open.is_some()
             || self.hub.automations.open
             // Swarms on the rail (B1)
