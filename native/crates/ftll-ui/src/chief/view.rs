@@ -1,5 +1,6 @@
 //! The conversation and its trailing inspector, after Paper's Commander page.
 
+use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{ThreadStatus, chief as wire};
 use rune::{El, ScrollSpec, col, row, text_input};
 
@@ -48,15 +49,15 @@ pub fn nav(s: &State, th: &Theme) -> El {
         .center_y()
         .children(mark.map(|status| parts::mark(th, status)))
         .children(
-            (state == wire::State::Paused).then(|| text::line(th, th.tr("Paused"), text::UI).color(th.ink2)),
+            (state == wire::State::Paused)
+                .then(|| text::line(th, th.tr("Paused"), text::UI).color(palette(th).muted_foreground)),
         )
-        .children(
-            s.keys
-                .label("chief.open")
-                .map(|keys| text::figure(th, keys).color(th.ink3)),
-        );
-    col().w_full().px(space::X3).py(space::X2).child(
+        .children(s.keys.label("chief.open").map(|keys| {
+            text::line(th, keys, brand::mono(12., 400., 16.)).color(palette(th).muted_foreground)
+        }));
+    col().w_full().px(10.).py(space::X2).child(
         parts::nav_row(th, "Commander", selected, Some(tail))
+            .px(space::X3)
             .key("chief-open")
             .on_press(State::open_chief),
     )
@@ -75,10 +76,10 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .px(space::X5)
         .center_y()
         .gap(space::X3)
-        .child(text::line(th, "Commander", text::READ_STRONG).color(th.ink))
+        .child(text::line(th, "Commander", text::READ_STRONG).color(palette(th).foreground))
         .child(
             text::clipped(th, crate::connection::commander(s), text::UI)
-                .color(th.ink3)
+                .color(palette(th).muted_foreground)
                 .grow(1.)
                 .shrink(),
         )
@@ -114,8 +115,8 @@ pub fn pause(s: &State, th: &Theme) -> El {
             (s.chief.pause && s.chief_visible()).then(|| {
             col().key("chief-pause-options").role("dialog").label(th.tr("Pause Commander"))
                 .w(size::DIALOG).gap(space::X4)
-                .child(text::line(th, th.tr("Pause Commander"), text::TITLE).color(th.ink))
-                .child(text::para(th, th.tr("Commander won’t start new work until you resume. What should happen to its running threads?"), text::READ).color(th.ink2))
+                .child(text::line(th, th.tr("Pause Commander"), text::TITLE).color(palette(th).foreground))
+                .child(text::para(th, th.tr("Commander won’t start new work until you resume. What should happen to its running threads?"), text::READ).color(palette(th).muted_foreground))
                 .child(theme::button(th, "chief-keep", th.tr("Keep them running"), Tone::Primary)
                     .on_press(|s: &mut State| s.control_chief(wire::Command::Pause { stop_work: false })))
                 .child(theme::button(th, "chief-stop", th.tr("Stop running work"), Tone::Secondary)
@@ -167,7 +168,7 @@ pub fn conversation(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .w_full()
                 .center()
                 .gap(space::X4)
-                .child(text::line(th, msg, text::READ).color(th.ink2))
+                .child(text::line(th, msg, text::READ).color(palette(th).muted_foreground))
                 .children(s.chief.control.is_none().then(|| {
                     theme::button(th, "chief-retry", th.tr("Try again"), Tone::Secondary)
                         .on_press(State::open_chief)
@@ -206,16 +207,19 @@ fn catch_up(s: &State, th: &Theme) -> Option<El> {
                 th.tr(crate::queue::view::brief_title(brief)),
                 text::READ_STRONG,
             )
-            .color(th.ink),
+            .color(palette(th).foreground),
         )
-        .child(text::para(th, crate::queue::view::counts(th, brief), text::UI).color(th.ink2));
+        .child(
+            text::para(th, crate::queue::view::counts(th, brief), text::UI)
+                .color(palette(th).muted_foreground),
+        );
     Some(
         row()
             .w_full()
             .padding(space::X4)
             .gap(space::X2)
             .center_y()
-            .border_sides(glass::BOTTOM, th.line)
+            .border_sides(glass::BOTTOM, palette(th).border)
             .child(summary)
             .child(
                 theme::button(th, "chief-brief-read", th.tr("Read"), Tone::Secondary)
@@ -252,14 +256,14 @@ fn inspector(s: &State, th: &Theme, narrow: bool) -> El {
     let pane = col()
         .key("chief-inspector")
         .h_full()
-        .fill(th.panel)
-        .border_sides(glass::LEFT, th.line)
+        .fill(palette(th).sidebar)
+        .border_sides(glass::LEFT, palette(th).border)
         .child(
             row()
                 .w_full()
                 .px(space::X6)
                 .child(strip)
-                .border_sides(glass::BOTTOM, th.line),
+                .border_sides(glass::BOTTOM, palette(th).border),
         )
         .child(
             col()
@@ -283,8 +287,12 @@ fn title(th: &Theme, label: &str, tail: impl Into<String>) -> El {
         .w_full()
         .center_y()
         .gap(space::X2)
-        .child(text::line(th, label, text::SECTION).color(th.ink).grow(1.))
-        .child(text::figure(th, tail).color(th.ink3))
+        .child(
+            text::line(th, label, text::SECTION)
+                .color(palette(th).foreground)
+                .grow(1.),
+        )
+        .child(text::figure(th, tail).color(palette(th).muted_foreground))
 }
 
 fn link(th: &Theme, key: String, label: &str, tail: &str, mark: Option<Status>) -> El {
@@ -299,16 +307,16 @@ fn link(th: &Theme, key: String, label: &str, tail: &str, mark: Option<Status>) 
             .min_h(size::ROW)
             .gap(space::X2)
             .center_y(),
-        th.hover,
+        palette(th).accent,
     )
     .children(mark.map(|m| parts::mark(th, m)))
     .child(
         text::clipped(th, label, text::UI)
-            .color(th.ink2)
+            .color(palette(th).muted_foreground)
             .grow(1.)
             .shrink(),
     )
-    .child(text::figure(th, tail).color(th.ink3))
+    .child(text::figure(th, tail).color(palette(th).muted_foreground))
 }
 
 fn section() -> El {
@@ -333,7 +341,8 @@ fn today(s: &State, th: &Theme) -> El {
     let t = &snapshot.today;
     if let Some(why) = &t.paused {
         body = body.child(
-            text::para(th, localized!(th, "Paused · {why}", "En pausa · {why}"), text::UI).color(th.ink2),
+            text::para(th, localized!(th, "Paused · {why}", "En pausa · {why}"), text::UI)
+                .color(palette(th).muted_foreground),
         );
     }
     let q = s.store.queue.as_ref();
@@ -446,7 +455,7 @@ fn today(s: &State, th: &Theme) -> El {
                 ),
                 text::UI,
             )
-            .color(th.ink2),
+            .color(palette(th).muted_foreground),
         );
     body.child(needs)
         .child(jobs)
@@ -465,7 +474,11 @@ fn memory(s: &State, th: &Theme) -> El {
             row()
                 .w_full()
                 .center_y()
-                .child(text::line(th, label, text::SECTION).color(th.ink).grow(1.))
+                .child(
+                    text::line(th, label, text::SECTION)
+                        .color(palette(th).foreground)
+                        .grow(1.),
+                )
                 .children((s.chief.edit.is_none() && s.chief.files[i].is_some()).then(|| {
                     theme::button(th, &format!("chief-edit-{i}"), th.tr("Edit"), Tone::Quiet)
                         .on_press(move |s: &mut State| s.edit_memory(i))
@@ -473,7 +486,8 @@ fn memory(s: &State, th: &Theme) -> El {
         );
         if let Some(edit) = s.chief.edit.as_ref().filter(|e| e.file == i) {
             if edit.saving.is_some() {
-                group = group.child(text::para(th, th.tr("Saving…"), text::UI).color(th.ink2));
+                group = group
+                    .child(text::para(th, th.tr("Saving…"), text::UI).color(palette(th).muted_foreground));
             } else {
                 group = group
                     .child(
@@ -483,11 +497,11 @@ fn memory(s: &State, th: &Theme) -> El {
                             .return_inserts_newline(true)
                             .w_full()
                             .min_h(size::BAR * 4.)
-                            .color(th.ink)
+                            .color(palette(th).foreground)
                             .padding(space::X3)
                             .radius(radius::CONTROL)
-                            .fill(th.well)
-                            .border(1., th.line_strong)
+                            .fill(palette(th).well)
+                            .border(1., palette(th).input)
                             .on_edit(|s: &mut State| &mut s.chief.edit.as_mut().expect("editor open").draft),
                     )
                     .child(
@@ -514,7 +528,7 @@ fn memory(s: &State, th: &Theme) -> El {
             } else {
                 file
             };
-            group = group.child(text::para(th, words, text::UI).color(th.ink2));
+            group = group.child(text::para(th, words, text::UI).color(palette(th).muted_foreground));
         }
         if let Some((revision, _)) = &s.chief.files[i]
             && let Some(snapshot) = &s.chief.snapshot
@@ -528,14 +542,14 @@ fn memory(s: &State, th: &Theme) -> El {
                         .child({
                             let source = text::line(th, localized!(th, "Dream {} · revision {revision}", "Sueño {} · revisión {revision}", proposal.run), text::UI);
                             if let Some(thread) = proposal.thread.clone() {
-                                source.key(format!("chief-source-{id}")).color(th.action).role("link").hit()
+                                source.key(format!("chief-source-{id}")).color(palette(th).primary).role("link").hit()
                                     .on_press(move |s: &mut State| s.open_thread(thread.clone()))
                             } else {
-                                source.color(th.ink3)
+                                source.color(palette(th).muted_foreground)
                             }
                         })
-                        .child(text::para(th, &proposal.text, text::UI).color(th.ink))
-                        .child(text::para(th, th.tr("Only you can change these instructions. Promote adds this text. Dismiss leaves them as they are."), text::UI).color(th.ink2))
+                        .child(text::para(th, &proposal.text, text::UI).color(palette(th).foreground))
+                        .child(text::para(th, th.tr("Only you can change these instructions. Promote adds this text. Dismiss leaves them as they are."), text::UI).color(palette(th).muted_foreground))
                         .children((s.chief.edit.is_none() && s.chief.control.is_none()).then(|| {
                             row()
                                 .gap(space::X2)
@@ -579,20 +593,20 @@ fn memory(s: &State, th: &Theme) -> El {
 fn activity(s: &State, th: &Theme) -> El {
     let mut body = stack().child(title(th, th.tr("Activity"), ""));
     if s.chief.activity.is_empty() && s.chief.audit.is_none() {
-        body = body.child(text::para(th, th.tr("No activity yet."), text::UI).color(th.ink2));
+        body = body
+            .child(text::para(th, th.tr("No activity yet."), text::UI).color(palette(th).muted_foreground));
     }
     for entry in &s.chief.activity {
-        let mut detail = col()
-            .w(0.)
-            .grow(1.)
-            .shrink()
-            .gap(space::X1)
-            .child(text::para(th, activity_title(th, entry), text::UI_STRONG).color(th.ink));
+        let mut detail =
+            col().w(0.).grow(1.).shrink().gap(space::X1).child(
+                text::para(th, activity_title(th, entry), text::UI_STRONG).color(palette(th).foreground),
+            );
         if let Some(target) = &entry.target {
-            detail = detail.child(text::para(th, target, text::UI).color(th.ink2));
+            detail = detail.child(text::para(th, target, text::UI).color(palette(th).muted_foreground));
         }
         if entry.reason != "(no reason given)" {
-            detail = detail.child(text::para(th, &entry.reason, text::UI).color(th.ink2));
+            detail =
+                detail.child(text::para(th, &entry.reason, text::UI).color(palette(th).muted_foreground));
         }
         body = body.child(
             row()
@@ -610,9 +624,12 @@ fn activity(s: &State, th: &Theme) -> El {
                             },
                         ),
                     )
-                    .color(th.ink3),
+                    .color(palette(th).muted_foreground),
                 )
-                .child(detail.child(text::para(th, &entry.outcome, text::UI).color(th.ink3))),
+                .child(
+                    detail
+                        .child(text::para(th, &entry.outcome, text::UI).color(palette(th).muted_foreground)),
+                ),
         );
     }
     body

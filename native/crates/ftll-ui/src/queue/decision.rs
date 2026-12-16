@@ -1,6 +1,7 @@
 //! A single reading order for the morning brief and the open decision.
 //! The original request below it still owns the answer and its keyboard focus.
 
+use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::queue::{Diagram, Entry, Evidence};
 use rune::{El, col, row};
 
@@ -16,8 +17,8 @@ fn evidence(th: &Theme, entry: &Entry, index: usize, link: &Evidence) -> El {
         .label(label.clone())
         .hit()
         .py(space::X1)
-        .child(text::para(th, label, text::UI_STRONG).color(th.action));
-    let row = motion::hover(line, th.hover);
+        .child(text::para(th, label, text::UI_STRONG).color(palette(th).primary));
+    let row = motion::hover(line, palette(th).accent);
     match link {
         Evidence::Web { url, .. } => {
             let url = url.clone();
@@ -52,7 +53,7 @@ fn diagram(th: &Theme, index: usize, diagram: &Diagram) -> El {
             let mut chart = col()
                 .w_full()
                 .gap(space::X1)
-                .child(text::para(th, title, text::UI).color(th.ink2));
+                .child(text::para(th, title, text::UI).color(palette(th).muted_foreground));
             if let Ok(spec) = ftll_chart::Spec::checked(spec) {
                 chart = chart.child(crate::visual::chart::view(
                     th,
@@ -77,10 +78,10 @@ pub(super) fn summary(th: &Theme, entry: &Entry) -> Option<El> {
                 .center_y()
                 .gap(space::X2)
                 .child(parts::mark(th, Status::Waiting))
-                .child(text::line(th, th.tr("Needs your call"), text::FIGURE).color(th.action)),
+                .child(text::line(th, th.tr("Needs your call"), brand::CODE).color(palette(th).signal)),
         )
-        .child(text::para(th, &card.question, text::TITLE).color(th.ink))
-        .child(text::para(th, &card.context, text::READ).color(th.ink2))
+        .child(text::para(th, &card.question, brand::TITLE).color(palette(th).foreground))
+        .child(text::para(th, &card.context, brand::BODY).color(palette(th).muted_foreground))
         .child(
             row().w_full().wrap().gap(space::X3).children(
                 card.links
@@ -95,7 +96,7 @@ pub(super) fn summary(th: &Theme, entry: &Entry) -> Option<El> {
             .gap(space::X5)
             .center_y()
             .wrap()
-            .border_sides(glass::TOP, th.line)
+            .border_sides(glass::TOP, palette(th).border)
             .pt(space::X3);
         if let Some(source) = &option.diagram {
             choice = choice.child(col().w(264.0).child(diagram(th, i, source)));
@@ -107,8 +108,13 @@ pub(super) fn summary(th: &Theme, entry: &Entry) -> Option<El> {
                     .shrink()
                     .min_w(220.)
                     .gap(space::X1)
-                    .child(text::para(th, &option.label, text::READ_STRONG).color(th.ink))
-                    .child(text::para(th, &option.consequence, text::READ).color(th.ink2)),
+                    .child(
+                        text::para(th, &option.label, brand::geist(18., 500., 26.))
+                            .color(palette(th).foreground),
+                    )
+                    .child(
+                        text::para(th, &option.consequence, brand::BODY).color(palette(th).muted_foreground),
+                    ),
             ),
         );
     }
@@ -121,10 +127,12 @@ pub(super) fn summary(th: &Theme, entry: &Entry) -> Option<El> {
             col()
                 .w_full()
                 .gap(space::X2)
-                .border_sides(glass::TOP, th.line)
+                .border_sides(glass::TOP, palette(th).border)
                 .pt(space::X3)
-                .children(recommendation.map(|line| text::para(th, line, text::READ_STRONG).color(th.ink)))
-                .child(text::para(th, &card.why_human, text::READ).color(th.ink2)),
+                .children(recommendation.map(|line| {
+                    text::para(th, line, brand::geist(18., 500., 26.)).color(palette(th).foreground)
+                }))
+                .child(text::para(th, &card.why_human, brand::BODY).color(palette(th).muted_foreground)),
         ),
     )
 }
