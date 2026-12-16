@@ -431,13 +431,7 @@ fn picker(th: &Theme, start: &Start, kind: Picker, current: &str, choices: impl 
 }
 
 fn group(th: &Theme, title: &str, body: El) -> El {
-    col()
-        .w(0.)
-        .grow(1.)
-        .min_w(0.)
-        .gap(space::X2)
-        .child(label(th, title))
-        .child(body)
+    col().gap(space::X2).child(label(th, title)).child(body)
 }
 
 fn owner_picker(s: &State, th: &Theme, start: &Start) -> El {
@@ -531,7 +525,7 @@ fn routing(s: &State, th: &Theme, start: &Start) -> El {
     })
 }
 
-fn threads(th: &Theme, n: u32) -> String {
+pub(super) fn threads(th: &Theme, n: u32) -> String {
     if n == 1 {
         localized!(th, "1 thread", "1 hilo")
     } else {
@@ -553,16 +547,16 @@ fn options(s: &State, th: &Theme, start: &Start) -> El {
     row()
         .w_full()
         .gap(space::X3)
-        .child(group(
-            th,
-            &localized!(th, "Routing", "Asignación"),
-            routing(s, th, start),
-        ))
         .child(
-            group(th, &localized!(th, "Run at once", "En paralelo"), parallel)
-                .grow(0.)
-                .w(182.),
+            group(
+                th,
+                &localized!(th, "Routing", "Asignación"),
+                routing(s, th, start),
+            )
+            .grow(1.)
+            .min_w(0.),
         )
+        .child(group(th, &localized!(th, "Run at once", "En paralelo"), parallel).w(182.))
 }
 
 fn collect(th: &Theme, start: &Start) -> El {
@@ -705,8 +699,8 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                     row()
                         .w_full()
                         .gap(space::X3)
-                        .child(group(th, th.tr("Title"), title))
-                        .child(group(th, th.tr("Tries each"), tries).grow(0.).w(152.)),
+                        .child(group(th, th.tr("Title"), title).grow(1.).min_w(0.))
+                        .child(group(th, th.tr("Tries each"), tries).w(152.)),
                 )
                 .child(label(
                     th,

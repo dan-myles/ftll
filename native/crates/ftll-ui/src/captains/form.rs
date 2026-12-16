@@ -77,8 +77,22 @@ pub(super) fn select(
             .w(300.)
             .max_h(220.)
             .scroll(ScrollSpec { stick_bottom: false });
-        crate::widgets::below_picker(th, menu)
-            .anchored_fit(key, Side::Bottom, Align::Start, space::X1)
-            .raise()
+        // The scroll viewport clips even a raised picker. Open the bottom fields
+        // inward so their last choice stays inside the form.
+        let above = matches!(
+            key,
+            "batch-collect" | "batch-routing" | "batch-start-parallel" | "named-swarm-lead"
+        );
+        let align = if key == "batch-start-parallel" {
+            Align::End
+        } else {
+            Align::Start
+        };
+        if above {
+            crate::widgets::above_composer(th, menu).anchored_fit(key, Side::Top, align, space::X1)
+        } else {
+            crate::widgets::below_picker(th, menu).anchored_fit(key, Side::Bottom, align, space::X1)
+        }
+        .raise()
     }))
 }

@@ -54,6 +54,8 @@ async fn desktop_attaches_a_second_repo_and_runs_the_batch_on_both_machines() {
         {"t":2.8,"key":"batch-repos","wait_s":60},
         {"t":3.0,"key":format!("batch-repo-{}",docs.id),"wait_s":60},
         {"t":3.1,"key":"batch-repos","wait_s":60},
+        {"t":3.2,"key":"batch-start-parallel","wait_s":60},
+        {"t":3.4,"key":"batch-start-parallel-2","wait_s":60},
         {"t":3.6,"key":"batch-start-brief","wait_s":60},
         {"t":3.7,"paste":"say Checked {key}"},
         {"t":4.0,"type":"mark","name":"before"},
@@ -86,6 +88,7 @@ async fn desktop_attaches_a_second_repo_and_runs_the_batch_on_both_machines() {
     })
     .await
     .expect("batch settled");
+    assert_eq!(batch.max_parallel, 2);
     assert_eq!(batch.rollup().done, 2);
     let mut worktrees = std::collections::HashSet::new();
     for (target, machine) in [(&home, "sat-0"), (&docs, "sat-1")] {

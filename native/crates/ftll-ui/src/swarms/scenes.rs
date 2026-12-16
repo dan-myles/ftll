@@ -11,6 +11,17 @@ use crate::app::State;
 /// Running, waiting for a decision, paused, and finished.
 pub fn list(s: &mut State) {
     crate::captains::scenes::sidebar(s);
+    for project in &mut s.store.shell.projects {
+        let machine = match project.name.as_str() {
+            "ftll" => "this-mac",
+            "website" => "studio",
+            _ => continue,
+        };
+        project.checkouts.push(ftll_protocol::Checkout {
+            machine: machine.into(),
+            path: format!("/Users/you/{}", project.name),
+        });
+    }
     let mut hubs: Hubs = s.store.hubs.clone();
     let repo = &mut hubs.hubs[0];
     repo.board.waiting = 0;

@@ -227,6 +227,14 @@ fn a_batchs_card_opens_its_view_which_cancels_reads_its_report_and_opens_an_item
     );
 
     let (mut rt, _) = runtime(scenes::view);
+    assert!(rt.find("batch-host-studio").is_some());
+    assert!(rt.find("batch-host-this-mac").is_some());
+    press(&mut rt, "batch-show-all");
+    assert!(rt.find("batch-item-ftll-protocol").is_some());
+    press(&mut rt, "batch-show-all");
+    press(&mut rt, "swarm-batch-start");
+    assert!(rt.state.hub.batches.start.is_some());
+    press(&mut rt, "batch-start-close");
     let waiting = rt.state.store.hubs.batches[0]
         .items
         .iter()

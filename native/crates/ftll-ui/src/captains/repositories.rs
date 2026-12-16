@@ -82,7 +82,11 @@ impl State {
 }
 
 pub(super) fn view(s: &State, th: &Theme, captain: &Captain) -> El {
-    let pane = col().w_full().px(space::X2).gap(space::X2);
+    let pane = col()
+        .key("swarm-repository-editor")
+        .w_full()
+        .px(space::X2)
+        .gap(space::X2);
     let Some(edit) = s
         .hub
         .captains

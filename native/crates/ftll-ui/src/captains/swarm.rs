@@ -12,6 +12,8 @@
 //! `swarm.launch`, a cancel `swarm.cancel`, and the report `swarm.report`.
 
 use crate::i18n::Translate;
+mod rollup;
+pub(super) use rollup::overview;
 pub mod scenes;
 pub mod start;
 
@@ -418,7 +420,7 @@ fn results(s: &State, th: &Theme, batch: &Batch, now: i64) -> Vec<El> {
         items.sort_by_key(|(_, item)| std::cmp::Reverse(item.ended_at.or(item.started_at)));
         items.truncate(6);
     }
-    for (index, item) in items {
+    for (rank, (index, item)) in items.into_iter().enumerate() {
         let (mark, word) = status_of(item.state);
         let word = th.tr(word);
         let mut meta = match (&item.answer, &item.note, item.state) {
@@ -471,7 +473,7 @@ fn results(s: &State, th: &Theme, batch: &Batch, now: i64) -> Vec<El> {
                     .w(62.)
                     .color(p.muted_foreground),
             );
-        rows.push(match item.thread.clone() {
+        let result = match item.thread.clone() {
             Some(thread) => motion::hover(
                 line.role("button")
                     .label(format!("{title}, {word}"))
@@ -481,7 +483,12 @@ fn results(s: &State, th: &Theme, batch: &Batch, now: i64) -> Vec<El> {
             )
             .on_press(move |s: &mut State| s.select(thread.clone())),
             None => line,
-        });
+        };
+        // A completion can change all six ranks at once. Replace the contents
+        // of each slot in place so live rows never slide through each other.
+        rows.push(motion::replace(
+            row().key(format!("batch-rank-{rank}")).w_full().child(result),
+        ));
     }
     rows
 }
@@ -587,7 +594,7 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
                     "batch-view-landed",
                     rollup.landed(),
                     rollup.total(),
-                    brand::geist(34., 450., 51.),
+                    brand::geist(34., 450., 51.).features("'tnum' 1"),
                     p.foreground,
                 ))
                 .child(

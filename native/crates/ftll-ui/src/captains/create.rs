@@ -384,9 +384,9 @@ fn body(s: &State, th: &Theme) -> Option<El> {
     let mut form = col()
         .key("named-swarm-form")
         .w(508.)
-        .max_h(650.)
+        .max_h(572.)
         .scroll(ScrollSpec { stick_bottom: false })
-        .gap(22.)
+        .gap(if create.placement { space::X3 } else { 22. })
         .child(heading);
     if promote {
         let help = localized!(
@@ -432,7 +432,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         |s| &mut s.hub.captains.create.as_mut().expect("open sheet").goal,
         State::create_submit,
     )));
-    if !promote {
+    if !promote && create.choose {
         form = form.child(lead(s, th, create, &default_model));
     }
     if create.choose {
@@ -533,7 +533,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
     .key("named-swarm-create")
     .on_press(|s: &mut State| s.create_submit());
     Some(
-        form.child(
+        col().w(508.).gap(space::X4).child(form).child(
             parts::sheet_actions(th)
                 .child(
                     theme::button_keys(

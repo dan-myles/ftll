@@ -179,12 +179,20 @@ fn named() -> Owner {
 /// on you, the rest queued.
 pub fn view(s: &mut State) {
     crate::captains::scenes::page(s);
+    crate::machines::scenes::with_fleet(s, crate::machines::scenes::fleet());
     let mut batch = batch_at(named(), 2.2);
     if let Some(item) = batch.items.iter_mut().find(|i| i.state == ItemState::Running) {
         item.state = ItemState::Waiting;
     }
-    let update = hubs_with(s, batch);
-    s.apply(update);
+    let mut hubs = s.store.hubs.clone();
+    hubs.captains[0].name = "Rust upgrades".into();
+    hubs.captains[0].settings.goal = Some("Move the workspace to Rust edition 2024".into());
+    hubs.captains[0].runs_on = ftll_protocol::captain::RunsOn::Any;
+    hubs.batches = vec![batch];
+    s.apply(Update::Stream {
+        topic: Topic::Hub,
+        item: StreamItem::Hub(Box::new(hubs)),
+    });
     s.open_batch(BatchId(BATCH.into()));
 }
 
@@ -239,6 +247,7 @@ pub fn repositories(s: &mut State) {
     lead.repositories = vec![other.clone()];
     lead.repository_revision = 1;
     lead.name = "Rust upgrades".into();
+    lead.runs_on = ftll_protocol::captain::RunsOn::Any;
     s.apply(Update::Stream {
         topic: Topic::Hub,
         item: StreamItem::Hub(Box::new(hubs)),

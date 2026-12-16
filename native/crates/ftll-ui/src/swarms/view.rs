@@ -63,17 +63,30 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
                         .child(head(s, th))
                         .child(body)
                         .children(has_repo(s).then(|| {
-                            row().child(
-                                theme::button(
-                                    th,
-                                    "swarms-ask-commander",
-                                    th.tr("Ask Construct to start one"),
-                                    Tone::Quiet,
+                            row()
+                                .center_y()
+                                .gap(space::X3)
+                                .flex_wrap()
+                                .children((!s.orchestrators.is_empty()).then(|| {
+                                    theme::button(
+                                        th,
+                                        "swarms-start-batch",
+                                        th.tr("Start a batch"),
+                                        Tone::Secondary,
+                                    )
+                                    .on_press(|s: &mut State| s.start_batch(None))
+                                }))
+                                .child(
+                                    theme::button(
+                                        th,
+                                        "swarms-ask-commander",
+                                        th.tr("Ask Construct to start one"),
+                                        Tone::Quiet,
+                                    )
+                                    .on_press(|s: &mut State| {
+                                        s.ask_commander_for_swarm();
+                                    }),
                                 )
-                                .on_press(|s: &mut State| {
-                                    s.ask_commander_for_swarm();
-                                }),
-                            )
                         })),
                 ),
         )
@@ -261,7 +274,7 @@ fn list(s: &State, th: &Theme, wide: bool) -> El {
                     th,
                     format!("swarms-count-{filter:?}"),
                     n,
-                    LABEL,
+                    LABEL.features("'tnum' 1"),
                     color,
                 ))
                 .on_press(move |s: &mut State| s.swarms.filter = filter)
@@ -299,12 +312,6 @@ fn list(s: &State, th: &Theme, wide: bool) -> El {
         .gap(26.)
         .child(tabs)
         .child(table.children(visible(s.swarms.filter).map(|a| motion::unfold_late(entry(s, th, a, wide)))))
-        .child(
-            row().child(
-                theme::button(th, "swarms-start-batch", th.tr("Start a batch"), Tone::Secondary)
-                    .on_press(|s: &mut State| s.start_batch(None)),
-            ),
-        )
 }
 
 fn entry(s: &State, th: &Theme, a: &Activity<'_>, wide: bool) -> El {
@@ -345,7 +352,7 @@ fn entry(s: &State, th: &Theme, a: &Activity<'_>, wide: bool) -> El {
         th,
         format!("swarms-agents-{}", swarm.id),
         swarm.agents,
-        LABEL,
+        LABEL.features("'tnum' 1"),
         p.foreground,
     );
     let last = text::line(th, when, LABEL).color(p.muted_foreground);
@@ -421,7 +428,24 @@ fn entry(s: &State, th: &Theme, a: &Activity<'_>, wide: bool) -> El {
                 r.done,
                 batch.items.len()
             );
-            theme::button(th, &format!("batch-card-{id}"), &summary, Tone::Quiet)
-                .on_press(move |s: &mut State| s.open_batch(id.clone()))
+            row().w_full().px(space::X2).pb(space::X2).child(
+                motion::hover(
+                    row()
+                        .key(format!("batch-card-{id}"))
+                        .role("button")
+                        .label(summary.clone())
+                        .focusable(true)
+                        .hit()
+                        .center_y()
+                        .min_h(32.)
+                        .gap(space::X2)
+                        .shrink()
+                        .min_w(0.)
+                        .child(icon::small(&icon::LIST_TREE, p.muted_foreground))
+                        .child(text::clipped(th, summary, text::UI).shrink().color(p.foreground)),
+                    p.accent,
+                )
+                .on_press(move |s: &mut State| s.open_batch(id.clone())),
+            )
         }))
 }
