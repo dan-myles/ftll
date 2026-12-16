@@ -7,8 +7,8 @@
 //! over the rows. Nothing blinks, so an idle terminal draws no frames.
 
 use crate::i18n::Translate;
-use ftll_design::theme::{brand, files::GAP};
 use ftll_design::theme::terminal::{self as tokens, Palette};
+use ftll_design::theme::{brand, files::GAP};
 use ftll_protocol::terminal::Size;
 use rune::{Chord, ChordKey, ChordMod, Drag, El, Key, KeyEvent, Phase, Tx, WheelEvent, col, el, row};
 
