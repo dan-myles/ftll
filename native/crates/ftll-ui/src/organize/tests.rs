@@ -664,6 +664,13 @@ fn folder_import_is_local_until_review_and_cancels_when_the_target_changes() {
     key(&mut rt, Key::Text("DIFF".into()));
     assert!(rt.find("session-1").is_none());
     assert!(rt.find("session-2").is_some());
+    press(&mut rt, "sessions-source");
+    press(&mut rt, "sessions-file");
+    assert_eq!(rt.file_dialog().unwrap().0, rune::FileDialogKind::Open);
+    rt.resolve_file_dialog(None).unwrap();
+    rt.frame(1. / 60.);
+    assert!(rt.find("session-1").is_none());
+    assert!(rt.find("session-2").is_some());
     key(&mut rt, Key::Enter);
     assert!(rt.find("session-preview").is_some());
     assert!(

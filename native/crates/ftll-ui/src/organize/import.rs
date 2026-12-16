@@ -10,10 +10,10 @@ use crate::theme::{
 };
 use ftll_client::{Update, session_file::Conversation};
 use ftll_protocol::{Command, LogId, ProjectId, Reply, RequestId, ThreadId, transcript::Role};
-use rune::{El, FileDialogOptions, Tx, col, row};
+use rune::{El, col, row};
 
 mod picker;
-pub(crate) use picker::{on_key, poll, scene as picker_scene};
+pub(crate) use picker::{choose_scene, empty_scene, on_key, poll, scene as picker_scene};
 
 #[derive(Debug, Default)]
 pub struct Import {
@@ -178,55 +178,6 @@ impl State {
         self.organize_zone();
         self.organize.import.cancel();
         self.organize.import.picker = Some(picker::Picker::new(Target::new(self, project)));
-    }
-
-    fn pick_one_file(&mut self, tx: &mut Tx) {
-        let language = self.language();
-        let Some(picker) = self.organize.import.picker.take() else {
-            return;
-        };
-        let target = picker.target;
-        if !target.current(self) {
-            return;
-        }
-        let id = ftll_client::new_request_id();
-        self.organize.import.reading = Some((id.clone(), target));
-        tx.open_file(
-            FileDialogOptions {
-                title: self
-                    .tr("Choose a Claude Code, Codex, Pi or ACP session file")
-                    .into(),
-                ..Default::default()
-            },
-            move |s: &mut State, picked, _| {
-                if !s
-                    .organize
-                    .import
-                    .reading
-                    .as_ref()
-                    .is_some_and(|(r, t)| r == &id && t.current(s))
-                {
-                    return;
-                }
-                let result = match (picked, &s.device) {
-                    (Ok(Some(path)), Some(device)) => device.session_file(id.clone(), path),
-                    (Ok(None), _) => {
-                        s.organize.import.reading = None;
-                        return;
-                    }
-                    (Err(error), _) => Err(localized!(
-                        language,
-                        "Could not choose a session file. {error}",
-                        "No se pudo elegir un archivo de sesión. {error}"
-                    )),
-                    (_, None) => Err(language.tr("The file reader isn't available.").into()),
-                };
-                if let Err(error) = result {
-                    s.organize.import.reading = None;
-                    s.notice = Some(error);
-                }
-            },
-        );
     }
 
     pub(crate) fn session_file_read(&mut self, request: &RequestId, result: Result<Conversation, String>) {

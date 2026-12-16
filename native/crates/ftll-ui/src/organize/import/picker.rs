@@ -118,14 +118,64 @@ impl Picker {
 }
 
 impl State {
-    fn choose_exports(&mut self, tx: &mut Tx) {
-        let language = self.language();
-        let Some(picker) = &mut self.organize.import.picker else {
-            return;
-        };
+    fn start_export_dialog(&mut self) -> Option<RequestId> {
+        let picker = self.organize.import.picker.as_mut()?;
         picker.menu = None;
         let request = ftll_client::new_request_id();
         picker.request = request.clone();
+        Some(request)
+    }
+
+    fn pick_one_file(&mut self, tx: &mut Tx) {
+        let language = self.language();
+        let Some(id) = self.start_export_dialog() else {
+            return;
+        };
+        tx.open_file(
+            FileDialogOptions {
+                title: self
+                    .tr("Choose a Claude Code, Codex, Pi or ACP session file")
+                    .into(),
+                ..Default::default()
+            },
+            move |s: &mut State, picked, _| {
+                let Some(picker) = &s.organize.import.picker else {
+                    return;
+                };
+                if picker.request != id || !picker.target.current(s) {
+                    return;
+                }
+                let result = match (picked, &s.device) {
+                    (Ok(Some(path)), Some(device)) => device.session_file(id.clone(), path),
+                    (Ok(None), _) => return,
+                    (Err(error), _) => Err(localized!(
+                        language,
+                        "Could not choose a session file. {error}",
+                        "No se pudo elegir un archivo de sesión. {error}"
+                    )),
+                    (_, None) => Err(language.tr("The file reader isn't available.").into()),
+                };
+                match result {
+                    Ok(()) => {
+                        if let Some(picker) = s.organize.import.picker.take() {
+                            s.organize.import.reading = Some((id.clone(), picker.target));
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(picker) = &mut s.organize.import.picker {
+                            picker.note = Some(error);
+                        }
+                    }
+                }
+            },
+        );
+    }
+
+    fn choose_exports(&mut self, tx: &mut Tx) {
+        let language = self.language();
+        let Some(request) = self.start_export_dialog() else {
+            return;
+        };
         tx.open_folder(
             FileDialogOptions {
                 title: localized!(
@@ -592,7 +642,7 @@ pub(super) fn dialog(s: &State, th: &Theme, picker: &Picker) -> El {
     )
 }
 
-pub(crate) fn scene(s: &mut State) {
+pub(crate) fn choose_scene(s: &mut State) {
     crate::composer::scenes::idle(s);
     crate::organize::scenes::pin_clock(s);
     let project = ftll_protocol::ProjectId::from("p-ftll");
@@ -603,6 +653,18 @@ pub(crate) fn scene(s: &mut State) {
         }];
     }
     s.pick_conversation(project);
+}
+
+pub(crate) fn empty_scene(s: &mut State) {
+    choose_scene(s);
+    let language = s.language();
+    if let Some(picker) = &mut s.organize.import.picker {
+        picker.loaded(language, Batch::default());
+    }
+}
+
+pub(crate) fn scene(s: &mut State) {
+    choose_scene(s);
     let session = |title: &str, days| {
         let mut conversation = super::example();
         conversation.messages[0].text = title.into();
