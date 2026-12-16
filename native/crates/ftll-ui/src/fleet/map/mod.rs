@@ -333,11 +333,11 @@ fn nodes(s: &State) -> Vec<Placed> {
     }
     let order = |k: Kind| match k {
         Kind::Machine => 0,
-        Kind::Ghost => 5,
-        Kind::Boat => 2,
-        Kind::App => 3,
-        Kind::You => 4,
-        Kind::Commander => 6,
+        Kind::Boat => 1,
+        Kind::App => 2,
+        Kind::You => 3,
+        Kind::Ghost => 4,
+        Kind::Commander => 5,
     };
     ring.sort_by(|a, b| (order(a.kind), &a.name).cmp(&(order(b.kind), &b.name)));
     ring.insert(0, commander);

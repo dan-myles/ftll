@@ -231,26 +231,23 @@ pub fn view(s: &State, th: &Theme) -> El {
     let mut cards = Vec::new();
     for p in &nodes {
         if p.kind == Kind::Ghost {
-            if s.store.fleet.as_ref().is_some_and(|f| f.admin) {
-                let label = localized!(th, "No other machines yet", "Aún no hay otros equipos");
-                cards.push(
-                    row()
-                        .absolute(0., h - 132.)
-                        .w(room)
-                        .center()
-                        .gap(15.)
-                        .children((room > 420.).then(|| {
-                            text::line(th, label, brand::geist(15., 400., 23.))
-                                .color(th.ink2)
-                                .fill(th.base)
-                        }))
-                        .child(
-                            theme::button(th, "map-node-ghost", th.tr("Pair a machine"), Tone::Secondary)
-                                .on_press(State::pair_machine),
-                        ),
-                );
-                order.push(p.node.clone());
-            }
+            let label = localized!(th, "No other machines yet", "Aún no hay otros equipos");
+            cards.push(
+                row()
+                    .absolute(0., h - 132.)
+                    .w(room)
+                    .center()
+                    .gap(15.)
+                    .children((room > 420.).then(|| {
+                        row()
+                            .fill(th.base)
+                            .child(text::line(th, label, brand::geist(15., 400., 23.)).color(th.ink2))
+                    }))
+                    .child(
+                        theme::button(th, "map-node-ghost", th.tr("Pair a machine"), Tone::Secondary)
+                            .on_press(State::pair_machine),
+                    ),
+            );
         } else if let Some(card) = card(s, th, p, place(p), width, solo) {
             order.push(p.node.clone());
             cards.push(card);
