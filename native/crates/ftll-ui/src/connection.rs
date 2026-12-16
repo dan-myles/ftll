@@ -389,9 +389,9 @@ pub fn facts(s: &State, th: &Theme) -> Vec<(String, String)> {
 }
 
 /// Paper's detail sheet stays anchored to the lamp, leaving the sidebar list in place.
-pub fn card(s: &State, th: &Theme, (w, h): (f32, f32)) -> Option<El> {
+pub fn card(s: &State, th: &Theme, (w, h): (f32, f32)) -> Vec<El> {
     if !s.offline.card || s.sidebar.closed {
-        return None;
+        return Vec::new();
     }
     let name = commander(s);
     let client = crate::machines::remote_commander(s).is_some();
@@ -601,41 +601,36 @@ pub fn card(s: &State, th: &Theme, (w, h): (f32, f32)) -> Option<El> {
                 }),
             )
         }));
-    Some(
-        col()
+    // A fading parent would let the transcript show through the card.
+    // Keep the dismiss target and the rising sheet on separate layers.
+    vec![
+        motion::cut(rune::el())
+            .key("connection-dismiss")
             .absolute(0., 0.)
             .w_full()
             .h_full()
-            .child(
-                rune::el()
-                    .key("connection-dismiss")
-                    .absolute(0., 0.)
-                    .w_full()
-                    .h_full()
-                    .hit()
-                    .on_press(|s: &mut State| s.offline.card = false),
-            )
-            .child(glass::sheet(
-                th,
-                // Keep the sheet opaque as it rises over the thread.
-                motion::page(th, col())
-                    .key("connection-card")
-                    .role("dialog")
-                    .label(th.tr("Connection"))
-                    .absolute(left, top)
-                    .w(width)
-                    .max_h((h - top - 12.).max(1.))
-                    .hit()
-                    .child(
-                        col()
-                            .w_full()
-                            .min_h(0.)
-                            .shrink()
-                            .scroll(rune::ScrollSpec { stick_bottom: false })
-                            .child(content),
-                    ),
-            )),
-    )
+            .hit()
+            .on_press(|s: &mut State| s.offline.card = false),
+        glass::sheet(
+            &th.solid(true),
+            motion::page(th, col())
+                .key("connection-card")
+                .role("dialog")
+                .label(th.tr("Connection"))
+                .absolute(left, top)
+                .w(width)
+                .max_h((h - top - 12.).max(1.))
+                .hit()
+                .child(
+                    col()
+                        .w_full()
+                        .min_h(0.)
+                        .shrink()
+                        .scroll(rune::ScrollSpec { stick_bottom: false })
+                        .child(content),
+                ),
+        ),
+    ]
 }
 
 /// A brief confirmation when the same construct comes back.
