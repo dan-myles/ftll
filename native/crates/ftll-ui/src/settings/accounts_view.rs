@@ -257,6 +257,10 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
                 .color(th.ink3)
                 .w_full(),
         )
+        .child(text::para(th, acc::usage_line(s,a), text::UI)
+            .key(if s.settings.accounts.usage_request.is_some() {
+                format!("account-usage-pending-{}",a.id)
+            } else { format!("account-usage-{}",a.id) }).color(th.ink2).wrap_anywhere())
         .children(said.map(|w| {
             text::para(th, w, text::UI)
                 .key(format!("account-state-{}", a.id))

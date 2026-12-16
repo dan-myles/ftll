@@ -156,7 +156,7 @@ results }`. All of these ride the existing construct-satellite link only.
 ## 6. Not in this unit
 - Exporting the vault's seal key or a passphrase backup (P3, export and import): built there; the key
   travels sealed under the export's passphrase (`docs/COMMANDER.md` §7.2, P3).
-- Automatic account rotation on rate limits (opt-in, later).
+- Account choice stays manual. At a limit, choose another account or wait for the reset.
 - The construct stores agent secrets and provider keys in [FTLL Vault](SECRETS.md).
 - Per-thread account choice (NICE; projects and machines cover the need now).
 
@@ -231,3 +231,22 @@ refreshes, broken logins, revokes; invariants above plus token lineage). `auth/t
 device lists but can't add or remove). `native/apps/cli/tests/it/e2e_two_satellites/accounts.rs` (a real
 fleet: an endpoint added once with `ftll accounts add-endpoint`, a thread on the second satellite
 answering through it).
+
+## Per-login usage
+
+Settings and onboarding read `account.usage` independently of `account.list`. The construct
+asks one online machine that has each account version. A machine checks its installed copy
+without activating it. Only the account ID, version, window, usage or spend, limit status and
+reset time come back. Replacing a login discards its old readings.
+
+- OpenCode Go reports workspace limits. FTLL checks the active credential and workspace ID
+  before showing those meters or spending budgets.
+- ChatGPT and Claude subscriptions can report rolling and weekly limits. OpenRouter keys
+  can report spending, with or without a cap.
+- API keys and custom endpoints can report request and token rate limits in the headers
+  of their model list response. These windows describe request rates, separate from a
+  subscription allowance. Checking usage never starts a generation.
+
+The app shows the fullest window, with exhausted windows first. As in the composer, a window
+is near its limit from 75 percent. If a provider gives no usable numbers, the row says
+**Usage not reported**. A project’s token count cannot identify which login paid for a run.

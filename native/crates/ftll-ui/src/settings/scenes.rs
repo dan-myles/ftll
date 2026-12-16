@@ -919,6 +919,33 @@ pub fn accounts(s: &mut State) {
     s.settings.accounts.list = Some(accounts_list());
 }
 
+/// A request window near its limit, a subscription at its limit and other
+/// accounts whose providers did not report usage.
+pub fn account_usage(s: &mut State) {
+    accounts(s);
+    show_limits(s);
+}
+
+pub fn onboarding_usage(s: &mut State) {
+    crate::onboarding::scenes::accounts(s);
+    let mut list=accounts_list();
+    list.retain(|a| matches!(a.id.as_str(),"acc_work" | "acc_chatgpt"));
+    s.settings.accounts.list=Some(list);
+    show_limits(s);
+}
+
+fn show_limits(s: &mut State) {
+    use credential::{Usage, Meter, Window};
+    let at = s.sidebar.now() + 86 * 60_000;
+    for (id,window,percent) in [("acc_work", Window::Requests, 86), ("acc_chatgpt", Window::Weekly, 100)] {
+        let id=AccountId(id.into());
+        s.settings.accounts.usage.insert(id.clone(), Usage {
+            id, version:3,
+            meters:vec![Meter {window,reading: credential::Reading::Allowance {percent,limited:percent==100},resets_at:Some(at)}]
+        });
+    }
+}
+
 /// Paste a key, for Anthropic, half filled.
 pub fn accounts_add_key(s: &mut State) {
     accounts(s);
