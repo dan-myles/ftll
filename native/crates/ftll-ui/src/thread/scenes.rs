@@ -860,13 +860,13 @@ pub fn reading(s: &mut State) {
         .item(
             "u1",
             ItemStatus::Completed,
-            user("Check how the decoder resumes."),
+            user("Check how the decoder resumes after a reconnect."),
         )
         .item(
             "r",
             ItemStatus::Completed,
             TurnItemBody::Reasoning {
-                text: "The reconnect test should cover the last received event.".into(),
+                text: "The test should cover the last received event.".into(),
                 streaming: false,
             },
         )

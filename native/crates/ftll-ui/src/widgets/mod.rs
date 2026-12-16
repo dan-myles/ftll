@@ -2,6 +2,7 @@
 //! window from state, so headless snapshots show them and tests drive them like any button.
 
 mod confirm;
+pub(crate) use confirm::modal_layer;
 mod menu;
 mod toast;
 

@@ -485,6 +485,14 @@ pub fn sent_strip(s: &State, th: &Theme, item: &TurnItemId, attachments: &[Attac
         .gap(7.)
         .flex_wrap()
         .mb(space::X6);
+    // The virtual row animates its own height. Reserve the thumbnail's
+    // footprint so the message inside the row stays put through a retry.
+    if attachments
+        .iter()
+        .any(|a| a.kind == AttachmentKind::Image && a.size.is_some())
+    {
+        strip = strip.min_h(THUMB).animate_layout();
+    }
     for (at, attachment) in attachments.iter().enumerate() {
         if attachment.kind != AttachmentKind::Image || attachment.size.is_none() {
             strip = strip.child(file_chip(th, attachment));
@@ -543,21 +551,29 @@ pub fn sent_strip(s: &State, th: &Theme, item: &TurnItemId, attachments: &[Attac
                 } else {
                     attachment.name.clone()
                 };
-                let mut line = row()
-                    .key(format!("thumb-placeholder-{item}-{position}"))
+                let mut line = motion::screen(row().key(format!("thumb-placeholder-{item}-{position}")))
+                    .motion(motion::GLIDE)
                     .w_full()
                     .center_y()
                     .label(format!("{name}, {status}"));
                 line = if failed {
                     line.gap(14.)
-                        .py(18.)
+                        .py(14.)
                         .border_sides([1., 0., 1., 0.], th.line)
-                        .child(parts::lamp(th, parts::Lamp::Signal, 7.))
+                        .child(motion::swap(
+                            "thumb-icon",
+                            failed,
+                            parts::lamp(th, parts::Lamp::Signal, 7.),
+                        ))
                 } else {
                     line.gap(13.)
                         .min_h(70.)
                         .border_sides(glass::TOP, th.line)
-                        .child(icon::icon(&icon::CLOCK, th.ink3))
+                        .child(motion::swap(
+                            "thumb-icon",
+                            failed,
+                            icon::icon(&icon::CLOCK, th.ink3),
+                        ))
                 };
                 line = line.child(motion::words(
                     th,
@@ -585,16 +601,20 @@ pub fn sent_strip(s: &State, th: &Theme, item: &TurnItemId, attachments: &[Attac
                 ));
                 if failed {
                     let owner = item.clone();
-                    line.child(
+                    line.child(motion::screen(
                         parts::Button::new(th.tr("Retry"))
                             .tone(parts::Tone::Secondary)
                             .build(th)
                             .key(format!("thumb-retry-{item}-{position}"))
                             .on_press(move |s: &mut State| s.transcript.images.retry(&owner, position)),
-                    )
+                    ))
                 } else {
                     line.children(attachment.size.map(|n| {
-                        text::line(th, crate::files::viewer::bytes(n), text::TURN_META).color(th.ink3)
+                        motion::screen(
+                            text::line(th, crate::files::viewer::bytes(n), text::TURN_META)
+                                .key(format!("thumb-bytes-{item}-{position}"))
+                                .color(th.ink3),
+                        )
                     }))
                 }
             }
@@ -759,10 +779,9 @@ pub(crate) fn magnify(s: &mut State, scale: f32) {
 
 /// Leave the scrim and sheet on separate layers as the viewer closes.
 pub fn zoomed(s: &State, th: &Theme, window: (f32, f32)) -> El {
-    glass::float_layer(th, "image-viewer", viewer(s, th, window), |place| {
-        place.absolute(0., 0.).w_full().h_full().center()
-    })
-    .raise()
+    let sheet =
+        viewer(s, th, window).map(|panel| crate::widgets::below_picker(th, panel.motion(motion::GLIDE)));
+    crate::widgets::modal_layer(th, "image-viewer", sheet)
 }
 
 /// Keep the whole image visible until the reader asks to inspect its pixels.
@@ -824,15 +843,16 @@ fn viewer(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
         }
         None => text::line(th, th.tr("This image could not be shown."), text::UI).color(th.ink2),
     };
-    let content = if w > max_width || h > max_height {
-        col()
-            .key("image-viewport")
-            .size(w.min(max_width), h.min(max_height))
-            .scroll_xy()
-            .child(content)
+    let viewport = col()
+        .key("image-viewport")
+        .motion(motion::GLIDE)
+        .size(w.min(max_width), h.min(max_height));
+    let viewport = if w > max_width || h > max_height {
+        viewport.scroll_xy()
     } else {
-        content
+        viewport
     };
+    let content = viewport.child(content);
     let percent = format!("{:.0}%", scale * 100.);
     let hint = if scale >= 4. {
         localized!(th, "Fit image", "Ajustar imagen")
@@ -893,6 +913,8 @@ fn viewer(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
             .w_full()
             .center_y()
             .gap(space::X3)
+            // Crossing the blur budget adds or removes the glass highlight.
+            .key("image-heading")
             .child(
                 text::clipped(th, title, text::IMAGE_TITLE)
                     .key("image-title")

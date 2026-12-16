@@ -149,7 +149,13 @@ pub(super) fn view(
                                 .selectable(true),
                         )
                 }))
-                .child(row().w_full().child(el().grow(1.0)).child(bubble))
+                .child(
+                    row()
+                        .motion(motion::GLIDE)
+                        .w_full()
+                        .child(el().grow(1.0))
+                        .child(bubble),
+                )
                 .children(item.started_at.filter(|_| chief).map(|at| {
                     let time = crate::chief::view::date(at, "%-I:%M %p");
                     text::line(
@@ -161,7 +167,7 @@ pub(super) fn view(
                     .color(th.ink3)
                 }))
                 // Composer: delivery status and "Edit from here".
-                .child(crate::composer::sent_footer(item, view, th))
+                .child(crate::composer::sent_footer(item, view, th).motion(motion::GLIDE))
         }
         TurnItemBody::AssistantMessage {
             text: body,

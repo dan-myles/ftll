@@ -87,8 +87,6 @@ fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
         col()
             .key("runtime-mode-menu")
             .motion(motion::GLIDE)
-            .transition(motion::float_in(th))
-            .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
             .role("menu")
             .w(MENU_WIDTH)
             .py(space::X1)
@@ -164,7 +162,7 @@ fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
                 ))
                 .on_press(move |s: &mut State| s.set_default_runtime_mode(current))
         }));
-    menu.child(footer)
+    crate::widgets::above_composer(th, menu.child(footer))
 }
 
 /// What "Always allow" added to this thread, each with a way to take it back.

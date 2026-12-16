@@ -220,10 +220,13 @@ pub fn body(s: &State, th: &Theme) -> El {
             ftll_protocol::git::PrState::Merged => "merged",
             ftll_protocol::git::PrState::Draft => "draft",
         });
-        summary = summary.child(value(
-            "details-pr",
-            th.tr("Pull request"),
-            format!("#{} {} · {state}", pr.number, pr.title),
+        summary = summary.child(motion::above_controls(
+            th,
+            value(
+                "details-pr",
+                th.tr("Pull request"),
+                format!("#{} {} · {state}", pr.number, pr.title),
+            ),
         ));
     }
     summary = summary.child(value(

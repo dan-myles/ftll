@@ -63,7 +63,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let slide = if th.reduced_motion {
         rune::Transition::opacity()
     } else {
-        rune::Transition::move_edge(rune::Edge::Trailing)
+        // Keep the transcript behind the panel until its last edge clears.
+        rune::Transition::move_edge(rune::Edge::Trailing).fade_last(0.01)
     };
     Some(
         parts::side_pane(th, width, inner(s, th, width))
