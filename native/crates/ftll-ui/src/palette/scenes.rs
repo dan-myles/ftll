@@ -15,7 +15,7 @@ fn open(s: &mut State, query: &str) {
     s.palette_refresh();
 }
 
-/// Nothing typed: recents, what waits on you, the newest threads, then commands.
+/// Nothing typed: recents, what waits on you, commands and the newest threads.
 pub fn empty(s: &mut State) {
     open(s, "");
 }

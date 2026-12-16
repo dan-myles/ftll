@@ -18,6 +18,7 @@ pub mod issues;
 pub mod issues_view;
 pub mod keys;
 mod lines;
+mod preview;
 pub mod saved;
 pub mod scenes;
 mod stack;
@@ -143,6 +144,8 @@ pub struct Pulls {
     pub list_error: Option<String>,
     /// The pull request open at the right.
     pub number: Option<u64>,
+    /// The result caption while Search shows just this pull, without the repository list.
+    preview: Option<String>,
     pub page: Option<Box<pulls::View>>,
     pub viewing: Option<RequestId>,
     pub page_error: Option<String>,
@@ -205,6 +208,23 @@ pub fn files_of(patches: &[Patch]) -> (Vec<FileDiff>, usize) {
 impl State {
     /// Opens `project`'s pull requests in the main column and reads its list.
     pub fn open_pulls(&mut self, project: ProjectId) {
+        self.show_pulls(project);
+        self.pulls.preview = None;
+        match self.pulls.kind {
+            Kind::Pulls => self.pulls_list(),
+            Kind::Issues => self.issues_list(),
+        }
+    }
+
+    pub(crate) fn preview_pull(&mut self, project: ProjectId, number: u64, caption: String) {
+        self.pulls.kind = Kind::Pulls;
+        self.show_pulls(project);
+        self.pulls.preview = Some(caption);
+        self.pulls.tab = Tab::Conversation;
+        self.pulls_select(number);
+    }
+
+    fn show_pulls(&mut self, project: ProjectId) {
         // Swarms on the rail (B1): one screen in the main column at a time.
         self.swarms.open = false;
         // One screen in the main column at a time.
@@ -222,10 +242,6 @@ impl State {
             };
         }
         self.pulls.open = Some(project);
-        match self.pulls.kind {
-            Kind::Pulls => self.pulls_list(),
-            Kind::Issues => self.issues_list(),
-        }
     }
 
     /// Shows the project's pull requests or its issues, reading the list the first time.
@@ -261,6 +277,7 @@ impl State {
     }
 
     pub fn close_pulls(&mut self) {
+        self.pulls.preview = None;
         self.pulls.open = None;
         self.pulls.listing = None;
         self.pulls.viewing = None;

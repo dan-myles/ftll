@@ -15,21 +15,25 @@ pub fn unavailable(s: &mut State) {
     s.first_contact = crate::home::FirstContact::Unreachable;
 }
 
-pub fn searching(s: &mut State) {
-    projects(s);
+fn pending_search(s: &mut State, query: &str) {
+    crate::search::scenes::background(s);
     s.sidebar.view = crate::sidebar::View::Search;
-    s.sidebar.search.query = rune::TextEdit::new("migration policy");
-    s.sidebar.search.sent = "migration policy".into();
+    s.sidebar.search.query = rune::TextEdit::new(query);
+    s.sidebar.search.sent = query.into();
     s.sidebar.search.pending = Some("search-1".into());
 }
 
+pub fn searching(s: &mut State) {
+    pending_search(s, "worktree");
+}
+
 pub fn no_matches(s: &mut State) {
-    searching(s);
+    pending_search(s, "evnt");
     s.sidebar.search.recent = vec!["worktree".into(), "event".into()];
     s.apply(Update::Replied {
         request: "search-1".into(),
         reply: ftll_protocol::Reply::SearchResults {
-            query: "migration policy".into(),
+            query: "evnt".into(),
             hits: Vec::new(),
         },
     });

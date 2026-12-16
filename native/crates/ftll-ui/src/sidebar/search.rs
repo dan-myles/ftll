@@ -203,7 +203,7 @@ fn recent(s: &State, th: &Theme, list: El) -> El {
                     .py(10.)
                     .gap(9.)
                     .radius(brand::RADIUS_CARD)
-                    .child(rune::icon(&icon::CLOCK, 16.).color(th.ink3))
+                    .child(rune::icon(&icon::CLOCK, icon::SIZE).color(th.ink3))
                     .child(text::clipped(th, &query, view::TITLE).color(th.ink).shrink()),
                 th.hover,
             )

@@ -65,27 +65,7 @@ fn thread(s: &State, i: usize) -> Option<&ftll_protocol::Thread> {
     matches!(&p.items[i].pick, Pick::Thread(id) if id == &thread.id).then_some(thread)
 }
 
-fn option(s: &State, th: &Theme, at: usize, i: u32) -> El {
-    let p = &s.palette;
-    let version = p.rows_version;
-    let item = &p.items[i as usize];
-    let local = thread(s, i as usize);
-    let hint = match item.pick {
-        Pick::Action(index) => s.keys.keymap.chords(index).next().map(rune::Chord::label),
-        Pick::Thread(_) if !p.query.text.is_empty() => {
-            local.map(|thread| crate::sidebar::threads::ago(th.language, s.sidebar.now(), thread.updated_at))
-        }
-        _ => None,
-    };
-    let key = match &item.pick {
-        Pick::Thread(id) => format!("palette-thread-{id}"),
-        Pick::Project(id) => format!("palette-project-{id}"),
-        Pick::Action(index) => format!("palette-action-{}", crate::keys::registry()[*index].id),
-        Pick::Machine(id) => format!("palette-machine-{id}"),
-        Pick::Swarm(id) => format!("palette-swarm-{id}"),
-        // Thread extras (U4)
-        Pick::Message(n) => format!("palette-message-{n}"),
-    };
+fn words(s: &State, th: &Theme, item: &Item, local: Option<&ftll_protocol::Thread>) -> El {
     let query = s.palette.query.text.trim_start();
     let query = query.strip_prefix('>').unwrap_or(query);
     let matched = match item.pick {
@@ -93,7 +73,6 @@ fn option(s: &State, th: &Theme, at: usize, i: u32) -> El {
         Pick::Message(n) => crate::search::palette_marks(s, n),
         _ => super::index::highlights(&item.label, query),
     };
-    let selected = at == p.cursor;
     let palette = brand::palette(th);
     let marks = matched
         .into_iter()
@@ -139,6 +118,32 @@ fn option(s: &State, th: &Theme, at: usize, i: u32) -> El {
                 .spans(spans),
         );
     }
+    words
+}
+
+fn option(s: &State, th: &Theme, at: usize, i: u32) -> El {
+    let p = &s.palette;
+    let version = p.rows_version;
+    let item = &p.items[i as usize];
+    let local = thread(s, i as usize);
+    let hint = match item.pick {
+        Pick::Action(index) => s.keys.keymap.chords(index).next().map(rune::Chord::label),
+        Pick::Thread(_) if !p.query.text.is_empty() => {
+            local.map(|thread| crate::sidebar::threads::ago(th.language, s.sidebar.now(), thread.updated_at))
+        }
+        _ => None,
+    };
+    let key = match &item.pick {
+        Pick::Thread(id) => format!("palette-thread-{id}"),
+        Pick::Project(id) => format!("palette-project-{id}"),
+        Pick::Action(index) => format!("palette-action-{}", crate::keys::registry()[*index].id),
+        Pick::Machine(id) => format!("palette-machine-{id}"),
+        Pick::Swarm(id) => format!("palette-swarm-{id}"),
+        // Thread extras (U4)
+        Pick::Message(n) => format!("palette-message-{n}"),
+    };
+    let selected = at == p.cursor;
+    let palette = brand::palette(th);
     let item_row = row()
         .role("option")
         .label(item.label.clone())
@@ -151,7 +156,7 @@ fn option(s: &State, th: &Theme, at: usize, i: u32) -> El {
         .center_y()
         .radius(brand::RADIUS_CARD)
         .child(rune::icon(glyph(s, &item.pick), icon::QUERY).color(th.ink))
-        .child(words)
+        .child(words(s, th, item, local))
         .children(item.status.map(|status| parts::mark(th, status)))
         .children(hint.map(|keys| text::line(th, keys, search::KEY).color(palette.muted_foreground)));
     let item_row = if selected {

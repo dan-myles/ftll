@@ -108,7 +108,7 @@ fn clearing_a_pending_query_drops_its_reply_and_keeps_the_field_focused() {
         s.apply(Update::Replied {
             request: "search-1".into(),
             reply: Reply::SearchResults {
-                query: "migration policy".into(),
+                query: "worktree".into(),
                 hits: crate::search::scenes::hits(),
             },
         });
@@ -194,11 +194,23 @@ fn a_pull_hit_opens_the_linked_page_and_the_search_can_be_repeated() {
     let (mut rt, outbox) = runtime(crate::search::scenes::sidebar);
     rt.click("hit-t-approve");
     frame(&mut rt);
-    assert!(outbox.take().iter().any(|command| matches!(
-        command, Command::Pulls(ftll_protocol::pulls::Command::View { project, number: 42 })
+    assert!(matches!(
+        &outbox.take()[..], [Command::Pulls(ftll_protocol::pulls::Command::View { project, number: 42 })]
             if project.as_str() == "p-ftll"
-    )));
-    assert_eq!(rt.state.pulls.number, Some(42));
+    ));
+    assert!(rt.find("pulls-page-loading").is_some());
+    rt.update(|s, _| {
+        let mut page = crate::pulls::scenes::page();
+        page.row.number = 42;
+        s.apply(Update::Replied {
+            request: s.pulls.viewing.clone().unwrap(),
+            reply: Reply::Pulls(ftll_protocol::pulls::Reply::View { view: Box::new(page) }),
+        });
+    });
+    frame(&mut rt);
+    assert!(rt.find("pulls-open-github").is_some());
+    assert!(rt.find("pulls-list-scroll").is_none());
+    assert!(rt.find("hit-t-run").is_some());
     rt.click("sidebar-search-clear");
     frame(&mut rt);
     assert!(rt.find("search-recent-0").is_some());

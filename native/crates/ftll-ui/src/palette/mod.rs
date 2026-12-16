@@ -530,8 +530,7 @@ impl Palette {
         }
     }
 
-    /// Before anything is typed: recent picks, what waits on you, the newest threads, then
-    /// commands.
+    /// Keep commands within reach after recent picks and requests for attention.
     fn opening(&mut self, commands_only: bool) {
         let recent = |i| self.recent_rows.contains(&Some(i));
         for &i in self.recent_rows.iter().flatten() {
@@ -547,28 +546,36 @@ impl Palette {
                     .filter(|&i| !recent(i))
                     .map(|i| (Section::Waiting, i as u32)),
             );
-            self.shown.extend(
-                self.threads
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, row)| row.section == Section::Threads && !recent(*i))
-                    .take(OPENING_THREADS)
-                    .map(|(i, _)| (Section::Threads, i as u32)),
-            );
         }
-        let limit = if commands_only {
-            usize::MAX
-        } else {
-            OPENING_COMMANDS
-        };
         let offset = self.threads.len();
+        let commands = self.items.iter().enumerate().filter_map(|(i, item)| {
+            let Pick::Action(action) = item.pick else {
+                return None;
+            };
+            (!recent(offset + i)).then_some((registry()[action].id, (offset + i) as u32))
+        });
+        if commands_only {
+            self.shown.extend(commands.map(|(_, i)| (Section::Commands, i)));
+            return;
+        }
+        // These two start the short list even when a new action moves up the registry.
+        let first = ["thread.new", "sidebar.toggle"];
+        let pinned = first
+            .iter()
+            .filter_map(|id| commands.clone().find(|(name, _)| name == id));
         self.shown.extend(
-            self.items
+            pinned
+                .chain(commands.clone().filter(|(id, _)| !first.contains(id)))
+                .take(OPENING_COMMANDS)
+                .map(|(_, i)| (Section::Commands, i)),
+        );
+        self.shown.extend(
+            self.threads
                 .iter()
                 .enumerate()
-                .filter(|(i, item)| item.section == Section::Commands && !recent(offset + i))
-                .take(limit)
-                .map(|(i, _)| (Section::Commands, (offset + i) as u32)),
+                .filter(|(i, row)| row.section == Section::Threads && !recent(*i))
+                .take(OPENING_THREADS)
+                .map(|(i, _)| (Section::Threads, i as u32)),
         );
     }
 }

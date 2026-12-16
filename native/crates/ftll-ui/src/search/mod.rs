@@ -160,10 +160,7 @@ impl State {
     pub fn open_hit(&mut self, hit: &SearchHit) {
         if let Some((number, _)) = pull(hit) {
             self.search_ui.reveal = None;
-            self.pulls.kind = crate::pulls::Kind::Pulls;
-            self.open_pulls(hit.project.clone());
-            self.pulls_select(number);
-            self.pulls_tab(crate::pulls::Tab::Conversation);
+            self.preview_pull(hit.project.clone(), number, view::detail(self, hit));
             return;
         }
         if hit.item.is_none() {
@@ -303,8 +300,9 @@ pub fn palette_items(s: &State) -> Vec<crate::palette::Item> {
         .iter()
         .enumerate()
         .filter(|(_, hit)| {
-            hit.field != SearchField::Title || !s.palette.shown.iter().any(|&(_, i)|
-            matches!(&s.palette.items[i as usize].pick, Pick::Thread(id) if id == &hit.thread))
+            hit.field != SearchField::Title || !s.palette.shown.iter().any(|&(_, i)| {
+                matches!(&s.palette.items[i as usize].pick, Pick::Thread(id) if id == &hit.thread)
+            })
         })
         .map(|(n, hit)| {
             let message = hit.field == SearchField::Message;

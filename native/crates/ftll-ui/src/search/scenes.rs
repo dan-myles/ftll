@@ -2,9 +2,10 @@
 //! request), and the palette's Messages under its own rows.
 
 use ftll_client::Update;
-use ftll_protocol::{Reply, SearchField, SearchHit};
+use ftll_protocol::{ItemStatus, Reply, RunStatus, SearchField, SearchHit};
 
 use crate::app::State;
+use crate::thread::scenes::{Script, reply, user};
 
 /// Where `word` occurs in `text`, ignoring case, as marks.
 fn marks(text: &str, word: &str) -> Vec<[u32; 2]> {
@@ -69,7 +70,41 @@ pub fn hits() -> Vec<SearchHit> {
 
 fn fleet(s: &mut State) {
     crate::scenes::sidebar_statuses(s);
-    crate::machines::scenes::with_fleet(s, crate::machines::scenes::fleet());
+    let mut fleet = crate::machines::scenes::fleet();
+    for machine in &mut fleet.machines {
+        match machine.machine.id.as_str() {
+            "this-mac" => machine.machine.label = Some("This Mac".into()),
+            "pi" => machine.machine.label = Some("forge".into()),
+            _ => {}
+        }
+    }
+    crate::machines::scenes::with_fleet(s, fleet);
+}
+
+pub(crate) fn background(s: &mut State) {
+    use crate::thread::scenes::tool;
+    Script::default()
+        .run("r1", RunStatus::Completed)
+        .item(
+            "u1",
+            ItemStatus::Completed,
+            user("Keep the cursor in view when the diff changes."),
+        )
+        .item(
+            "read",
+            ItemStatus::Completed,
+            tool(
+                "Read",
+                serde_json::json!({"path": "native/crates/ftll-ui/src/git/panel.rs"}),
+                "128 lines",
+            ),
+        )
+        .item(
+            "a1",
+            ItemStatus::Completed,
+            reply("Both panes now follow the same line. I’ll check the behavior at narrow widths."),
+        )
+        .apply(s, "Port the diff view");
 }
 
 /// The sidebar's Search with hits from three machines, the second highlighted.
@@ -92,11 +127,11 @@ pub fn sidebar(s: &mut State) {
 /// ⌘K with "event": the palette's own matches, then Messages from the commander's index.
 pub fn palette(s: &mut State) {
     fleet(s);
-    s.deselect();
+    background(s);
     s.palette.open = true;
     s.palette.query = rune::TextEdit::new("event");
     s.search_ui.palette_sent = "event".into();
-    s.search_ui.palette_hits = hits().into_iter().filter(|h| h.snippet.is_some()).collect();
+    s.search_ui.palette_hits = hits();
     s.search_ui.palette_revision += 1;
     s.palette_refresh();
 }
@@ -110,21 +145,43 @@ pub fn pull(s: &mut State) {
     page.row.title = "Compact the event log nightly".into();
     page.row.head = "ftll/compact-log".into();
     page.url = "https://github.com/o/ftll/pull/42".into();
-    page.body =
-        "Compact the event log after the nightly backup. Keep the latest checkpoint and all events after it."
-            .into();
-    page.remarks.clear();
-    s.pulls.rows = vec![page.row.clone()];
-    s.pulls.page = Some(page);
-    s.pulls.listed = true;
+    page.body = "Roll up completed sessions once a day and keep the latest event for each thread. Active sessions stay in the log.".into();
+    page.checks = [
+        "lint",
+        "format",
+        "store",
+        "mirror",
+        "migration",
+        "replay",
+        "release",
+        "desktop",
+    ]
+    .into_iter()
+    .map(|name| ftll_protocol::pulls::Check {
+        name: name.into(),
+        outcome: ftll_protocol::pulls::CheckOutcome::Passed,
+        url: None,
+    })
+    .collect();
+    page.files = [
+        ("store/src/events.rs", 48, 12),
+        ("store/src/compact.rs", 20, 3),
+        ("store/tests/it/events.rs", 38, 0),
+    ]
+    .into_iter()
+    .map(|(path, additions, deletions)| ftll_protocol::pulls::File {
+        path: path.into(),
+        change: ftll_protocol::git::FileChange::Modified,
+        additions,
+        deletions,
+    })
+    .collect();
+    s.pulls.page = Some(Box::new(page));
     s.notice = None;
 }
 
 /// The message reached from fleet search, with the other hits still visible.
 pub fn message(s: &mut State) {
-    use crate::thread::scenes::{Script, reply, user};
-    use ftll_protocol::{ItemStatus, RunStatus};
-
     sidebar(s);
     let hit = &mut s.sidebar.search.hits[3];
     hit.thread = "t-stream".into();
@@ -137,6 +194,9 @@ apply_event(tx, delta)?;
 update_index(tx, thread)?;
 ```"))
         .item("a3", ItemStatus::Completed, reply("That also makes replay safe. A failed write rolls back both operations."))
+        .run("r2", RunStatus::Completed)
+        .item("u2", ItemStatus::Completed, user("What happens if the same event arrives twice?"))
+        .item("a4", ItemStatus::Completed, reply("The mirror checks the event sequence and skips duplicates."))
         .apply(s, "Stream replies into the transcript");
     s.sidebar.search.cursor = 3;
     s.open_search_result();

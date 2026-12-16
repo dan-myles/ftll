@@ -20,6 +20,19 @@ const DIFF: &str = "pulls-diff";
 
 /// The screen's title row in the L frame's top bar.
 pub fn bar_title(s: &State, th: &Theme) -> El {
+    if s.pulls.preview.is_some() {
+        return row()
+            .h_full()
+            .center_y()
+            .px(space::X5)
+            .child(text::line(th, th.tr("Search"), text::BAR_TITLE).color(th.ink))
+            .child(el().grow(1.))
+            .child(
+                parts::icon_button(th, &icon::X, th.tr("Close pull requests"))
+                    .key("pulls-close")
+                    .on_press(State::close_pulls),
+            );
+    }
     row()
         .key("pulls-title")
         .h_full()
@@ -68,7 +81,7 @@ pub fn view(s: &State, th: &Theme) -> El {
         .shrink()
         .w_full()
         .h(0.0)
-        .child(list(s, th))
+        .children(s.pulls.preview.is_none().then(|| list(s, th)))
         .child(page(s, th))
 }
 
@@ -398,6 +411,7 @@ fn page(s: &State, th: &Theme) -> El {
             th.tr("No pull request open"),
             th.tr("Pick one from the list."),
         ),
+        (Some(page), _) if p.preview.is_some() => return super::preview::view(th, page),
         (Some(_), _) if p.tab == Tab::Files => return files_page(s, th),
         (Some(_), _) => col()
             .key("pulls-page-body")

@@ -623,6 +623,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Checking link…" => "Verificando enlace…",
         "Checking this machine's GitHub sign-in…" => "Comprobando la sesión de GitHub del equipo…",
         "Checking" => "Comprobando",
+        "Changed files" => "Archivos modificados",
         "Checks" => "Comprobaciones",
         "Choose a Claude Code, Codex, Pi or ACP session file" => {
             "Elige un archivo de sesión de Claude Code, Codex, Pi o ACP"
@@ -1785,6 +1786,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         }
         "Review" => "Revisión",
         "Reviewers updated" => "Revisores actualizados",
+        "Reviews" => "Revisiones",
         "Reviewing" => "Revisando",
         "Revoke link" => "Revocar enlace",
         "Revoke" => "Revocar",
