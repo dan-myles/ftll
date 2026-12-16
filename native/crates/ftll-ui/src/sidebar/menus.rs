@@ -276,10 +276,14 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
         entries.clear();
     }
     entries.extend([
-        Entry::item("menu-project-identity", s.tr("Edit name and icon…"), {
-            let project = id.clone();
-            move |s: &mut State, _: &mut Tx| s.edit_identity(project.clone())
-        }),
+        Entry::item(
+            "menu-project-identity",
+            localized!(s, "Project identity…", "Identidad del proyecto…"),
+            {
+                let project = id.clone();
+                move |s: &mut State, _: &mut Tx| s.show_identity(project.clone())
+            },
+        ),
         Entry::item(
             "menu-project-pin",
             if pinned {

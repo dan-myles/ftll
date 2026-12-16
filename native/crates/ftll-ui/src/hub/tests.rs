@@ -180,6 +180,7 @@ fn the_swarm_title_edits_its_project_without_renaming_the_folder() {
         mods: Default::default(),
     });
     rt.frame(1.0 / 60.0);
+    press(&mut rt, "identity-color-blue");
     press(&mut rt, "identity-save");
     assert_eq!(
         last(&recorder),
@@ -187,7 +188,7 @@ fn the_swarm_title_edits_its_project_without_renaming_the_folder() {
             project: "p-ftll".into(),
             name: "Handbook".into(),
             icon: Some(ftll_protocol::sidebar::ProjectIcon::Web),
-            color: Some(ProjectColor::Mint),
+            color: Some(ProjectColor::Blue),
         }
     );
     assert!(rt.find("project-identity").is_none());
@@ -195,6 +196,18 @@ fn the_swarm_title_edits_its_project_without_renaming_the_folder() {
         rt.state.store.shell.projects[0].name, "ftll",
         "wait for the satellite's event"
     );
+    rt.update(|s: &mut State, _| s.show_identity("p-ftll".into()));
+    rt.frame(1. / 60.);
+    assert!(rt.find("project-identity-details").is_some());
+    assert!(rt.find("identity-name").is_none());
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: Default::default(),
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("identity-name").is_some());
+    press(&mut rt, "identity-cancel");
+    assert!(rt.find("project-identity").is_none());
 }
 
 #[test]

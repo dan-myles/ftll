@@ -383,7 +383,13 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .projects
         .iter()
         .find(|p| &p.id == project)
-        .and_then(|p| p.sidebar.icon);
+        .and_then(|p| {
+            let color = p.sidebar.color;
+            p.sidebar
+                .icon
+                .or(color.map(|_| ftll_protocol::sidebar::ProjectIcon::Branch))
+                .map(|icon| crate::organize::identity::mark(icon, color, th))
+        });
     let (status, word) = s.hub_of(project).map_or((Status::Idle, "Starting"), display);
     let word = th.tr(word);
     row()
@@ -405,7 +411,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
                     .shrink()
                     .h(size::CONTROL)
                     .radius(crate::theme::radius::CONTROL)
-                    .children(mark.map(|icon| crate::organize::identity::mark(icon, th)))
+                    .children(mark)
                     .child(
                         text::clipped(
                             th,

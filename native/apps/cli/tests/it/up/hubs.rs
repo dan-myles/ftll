@@ -393,7 +393,7 @@ async fn delegate_exchange_and_read_the_swarm_page() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs ftll-desktop, Git, OpenCode and the e2e gateway"]
 async fn rename_one_of_two_worktrees_from_its_swarm_title() {
-    use ftll_protocol::sidebar::ProjectIcon;
+    use ftll_protocol::sidebar::{ProjectColor, ProjectIcon};
 
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
@@ -446,14 +446,17 @@ async fn rename_one_of_two_worktrees_from_its_swarm_title() {
         {"t":0.8,"type":"key","cmd":true,"name":"a"},
         {"t":0.9,"type":"type","text":"Handbook","every":0.003},
         {"t":1.1,"key":"identity-web","wait_s":60},
+        {"t":1.2,"key":"identity-color-mint","wait_s":60},
         {"t":1.3,"key":"identity-save","wait_s":60},
         {"t":1.6,"type":"move","key":"hub-edit-identity","wait_s":60},
         {"t":1.8,"key":format!("project-menu-{}",other.id),"wait_s":60},
         {"t":2.0,"key":"menu-project-identity","wait_s":60},
+        {"t":2.1,"key":"identity-edit","wait_s":60},
         {"t":2.2,"focus_key":"identity-name","wait_s":60},
         {"t":2.3,"type":"key","cmd":true,"name":"a"},
         {"t":2.4,"type":"type","text":"Release","every":0.003},
         {"t":2.6,"key":"identity-document","wait_s":60},
+        {"t":2.7,"key":"identity-color-coral","wait_s":60},
         {"t":2.8,"key":"identity-save","wait_s":60},
         {"t":3.0,"type":"move","key":second,"wait_s":60},
         {"t":3.3,"type":"mark","name":"after"}
@@ -476,17 +479,30 @@ async fn rename_one_of_two_worktrees_from_its_swarm_title() {
     let Reply::Projects { projects } = app.command(Command::ProjectList).await.unwrap() else {
         panic!("projects")
     };
-    for (id, folder, name, icon) in [
-        (&base.project, &repo, "Handbook", ProjectIcon::Web),
-        (&other.id, &beta, "Release", ProjectIcon::Docs),
+    for (id, folder, name, icon, color) in [
+        (
+            &base.project,
+            &repo,
+            "Handbook",
+            ProjectIcon::Web,
+            ProjectColor::Mint,
+        ),
+        (
+            &other.id,
+            &beta,
+            "Release",
+            ProjectIcon::Docs,
+            ProjectColor::Coral,
+        ),
     ] {
         let p = projects.iter().find(|p| &p.id == id).unwrap();
         assert_eq!(p.name, name);
         assert_eq!(p.sidebar.icon, Some(icon));
+        assert_eq!(p.sidebar.color, Some(color));
         assert_eq!(Path::new(&p.path), folder);
     }
     println!(
-        "The desktop kept both linked worktrees. The swarm title and project menu saved separate names and icons without moving either folder."
+        "The desktop kept both linked worktrees. The swarm title and project menu saved separate names, icons and colors without moving either folder."
     );
     up.stop();
 }

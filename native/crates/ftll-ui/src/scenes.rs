@@ -707,6 +707,10 @@ pub const SCENES: &[Scene] = &[
     ("move-project", crate::organize::relocate::scene),
     ("group-dialog", crate::organize::scenes::group_dialog),
     ("project-identity", crate::organize::identity::scene),
+    (
+        "project-identity-details",
+        crate::organize::identity::details_scene,
+    ),
     ("project-identity-edit", crate::organize::identity::edit_scene),
     // New and publish (N1)
     ("new-project", crate::create::scenes::new_project),

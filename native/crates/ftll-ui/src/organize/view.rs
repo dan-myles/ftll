@@ -13,7 +13,7 @@ use ftll_design::theme::brand;
 /// Examples the field suggests, each a press that fills it in.
 const EXAMPLES: [&str; 4] = ["2h", "tomorrow 9am", "friday 17:00", "dec 24"];
 
-fn cancel(th: &Theme, key: &'static str) -> El {
+pub(super) fn cancel(th: &Theme, key: &'static str) -> El {
     theme::button(th, key, th.tr("Cancel"), Tone::Quiet).on_press(State::close_organize)
 }
 
@@ -257,6 +257,9 @@ pub fn overlay(s: &State, th: &Theme) -> El {
 
 /// Escape closes the open dialog.
 pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
+    if key.key == Key::Enter && s.start_identity_edit() {
+        return true;
+    }
     if key.key == Key::Escape && s.organize.dialog() {
         s.close_organize();
         return true;

@@ -13,7 +13,20 @@ use super::{Theme, dither};
 pub const RADIUS_KEY: f32 = 2.;
 pub const RADIUS_CARD: f32 = 6.;
 pub const RADIUS_INPUT: f32 = 7.;
+pub const RADIUS_PROJECT: f32 = 9.;
 pub const RADIUS_SHEET: f32 = 12.;
+
+/// Project identity swatches in Paper order, shared by the picker and project marks.
+pub static PROJECT_COLORS: std::sync::LazyLock<[rune::Color; 6]> = std::sync::LazyLock::new(|| {
+    ["#6AC3A3", "#8BAAE7", "#DA917F", "#E9C877", "#C29EBD", "#949AA1"].map(super::swatch)
+});
+
+/// Dark ink stays legible on the six fixed project tiles in either appearance.
+pub fn project_ink() -> rune::Color {
+    NIGHT.background
+}
+
+pub const PROJECT_NAME: TextStyle = geist(19., 480., 29.).tracking(-0.53);
 
 pub const SHEET_TITLE: TextStyle = geist(24., 480., 36.).tracking(-0.67);
 pub const TITLE: TextStyle = geist(20., 500., 28.);

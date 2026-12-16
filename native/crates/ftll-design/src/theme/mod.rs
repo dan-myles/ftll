@@ -142,11 +142,12 @@ pub mod radius {
     pub const CARD: f32 = PIXEL;
     pub const FLOAT: f32 = CONTROL;
     pub const STAGE: f32 = PIXEL;
-    pub const SCALE: [f32; 5] = [
+    pub const SCALE: [f32; 6] = [
         PIXEL,
         CONTROL,
         super::brand::RADIUS_CARD,
         super::brand::RADIUS_INPUT,
+        super::brand::RADIUS_PROJECT,
         super::brand::RADIUS_SHEET,
     ];
     /// Round ends on switches, counters and other compact indicators.
@@ -629,6 +630,18 @@ impl Theme {
             ("dither_hi", self.dither_hi),
         ];
         roles.extend(brand::palette(self).roles());
+        roles.extend(
+            [
+                "project-mint",
+                "project-blue",
+                "project-coral",
+                "project-gold",
+                "project-mauve",
+                "project-gray",
+            ]
+            .into_iter()
+            .zip(*brand::PROJECT_COLORS),
+        );
         roles.extend(syntax::roles(self));
         // The fleet map (V2): each traffic kind.
         for (i, c) in self.flow.into_iter().enumerate() {

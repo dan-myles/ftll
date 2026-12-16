@@ -143,7 +143,13 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
             );
     };
     let mark = match &group.of {
-        Head::Project { icon: Some(mark), .. } => crate::organize::identity::mark(*mark, th),
+        Head::Project { icon, color, .. } if icon.is_some() || color.is_some() => {
+            crate::organize::identity::mark(
+                icon.unwrap_or(ftll_protocol::sidebar::ProjectIcon::Branch),
+                *color,
+                th,
+            )
+        }
         _ => icon::small(&icon::GIT_BRANCH, th.ink3),
     };
     let collapsed = s.sidebar.collapsed.contains(&id);
