@@ -248,7 +248,7 @@ fn contact(s: &State, th: &Theme) -> El {
 pub fn view(s: &State, th: &Theme) -> El {
     // The name and the deadline can change without a shell event.
     if s.store.shell.seq.is_none() {
-        return build(s, th);
+        return build(s, th).key("empty-place");
     }
     // Rebuilt when what it lists can change, never per frame: the shell, the swarms, the minute.
     use std::hash::{Hash, Hasher};
@@ -349,7 +349,6 @@ fn build(s: &State, th: &Theme) -> El {
     // In the L frame its top bar holds the window; other frames need a bar of the home's own.
     let own_bar = s.appearance.look.frame != ftll_design::window::Frame::L;
     col()
-        .key("empty-place")
         .grow(1.0)
         .w_full()
         .children(own_bar.then(|| glass::bar(th, row().key("empty-bar").window_drag().w_full().h(size::BAR))))
