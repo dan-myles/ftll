@@ -221,7 +221,11 @@ impl State {
             self.deselect();
         }
         self.hub.open = Some(project.clone());
-        // Board: its tab follows this project now.
+        // Opening an unstarted swarm normally shows Start. An issue can still
+        // open its board explicitly without starting any agents.
+        if self.hub_of(&project).is_some_and(|hub| !hub.enabled) {
+            self.hub.board.shown = false;
+        }
         self.board_opened(&project);
     }
 
@@ -499,6 +503,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let Some(project) = &s.hub.open else {
         return crate::thread::view(s, th, window);
     };
+    let show_start = !s.hub.board.shown && s.hub_of(project).is_some_and(|h| !h.enabled);
     row()
         .key("hub")
         .role("main")
@@ -543,7 +548,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                         .then(|| memory::tabs(s, th, chat_width(s, project, window.0))),
                 )
                 // Motion (A1): a tab's page replacing another is a screen too.
-                .child(motion::screen(if s.hub_of(project).is_some_and(|h| !h.enabled) {
+                .child(motion::screen(if show_start {
                     start(th, project)
                 } else if let Some(batch) = s.batch_shown(project, &ftll_protocol::swarm::Owner::Project) {
                     // Batches (H10)

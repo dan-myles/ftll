@@ -549,7 +549,7 @@ fn list(s: &State, th: &Theme) -> El {
             .gap(16.)
             .px(20.)
             .pb(40.)
-            .child(rune::icon(&icon::CHECK, icon::RAIL).color(th.live))
+            .child(rune::icon(&icon::CHECK, icon::EMPTY).color(th.live))
             .child(
                 text::para(
                     th,

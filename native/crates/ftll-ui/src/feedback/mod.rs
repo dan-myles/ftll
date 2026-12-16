@@ -291,9 +291,8 @@ impl State {
         }
         self.close_feedback();
         self.open_hub(project.clone());
-        self.close_artifacts();
         self.board_tab(ftll_protocol::hub::board::Tab::Tasks);
-        self.show_board(true);
+        self.open_swarm_board();
         self.board_open(detail.then_some(seq));
     }
 
