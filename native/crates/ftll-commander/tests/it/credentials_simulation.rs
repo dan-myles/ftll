@@ -1000,7 +1000,7 @@ fn every_machine_converges_on_the_vault_and_no_value_is_ever_stored() {
         }
         return;
     }
-    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(300);
+    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(ftll_testkit::tier::seeds(300));
     let first = env("FTLL_SIM_FIRST").unwrap_or(0);
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
     let threads = env("FTLL_SIM_THREADS").unwrap_or((cores / 3).max(1)).max(1);

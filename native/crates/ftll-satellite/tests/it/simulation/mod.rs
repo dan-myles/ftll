@@ -120,7 +120,7 @@ fn random_histories_keep_every_invariant() {
         Some(seed) => (seed, 1),
         None => (
             env("FTLL_SIM_FIRST").unwrap_or(0),
-            env("FTLL_SIM_SEEDS").unwrap_or(2000),
+            env("FTLL_SIM_SEEDS").unwrap_or(ftll_testkit::tier::seeds(2000)),
         ),
     };
     run_seeds(first, count, &[], random);
@@ -138,7 +138,7 @@ fn random_histories_with_moves_keep_every_invariant() {
         Some(seed) => (seed, 1),
         None => (
             env("FTLL_SIM_FIRST").unwrap_or(0),
-            env("FTLL_SIM_SEEDS").unwrap_or(500),
+            env("FTLL_SIM_SEEDS").unwrap_or(ftll_testkit::tier::seeds(500)),
         ),
     };
     run_seeds(first, count, &[], random_moves);

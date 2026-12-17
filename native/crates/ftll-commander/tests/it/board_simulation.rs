@@ -516,7 +516,7 @@ fn the_board_holds_its_invariants_under_races_expiry_restarts_and_resends() {
         run_seed(seed).unwrap();
         return;
     }
-    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(60);
+    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(ftll_testkit::tier::seeds(60));
     let first = env("FTLL_SIM_FIRST").unwrap_or(0);
     let cores = std::thread::available_parallelism().map_or(1, usize::from) as u64;
     let threads = env("FTLL_SIM_THREADS").unwrap_or((cores / 3).max(1)).max(1);

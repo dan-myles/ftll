@@ -690,7 +690,7 @@ fn the_wake_loop_holds_its_invariants_under_restarts_gaps_and_lost_replies() {
         run_seed(seed).unwrap();
         return;
     }
-    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(500);
+    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(ftll_testkit::tier::seeds(500));
     let first = env("FTLL_SIM_FIRST").unwrap_or(0);
     let cores = std::thread::available_parallelism().map_or(1, usize::from) as u64;
     let threads = env("FTLL_SIM_THREADS").unwrap_or((cores / 3).max(1)).max(1);
@@ -1169,7 +1169,7 @@ fn the_queue_acts_once_per_answer_under_restarts_reconnects_and_lost_replies() {
         run_queue_seed(seed).unwrap();
         return;
     }
-    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(200);
+    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(ftll_testkit::tier::seeds(200));
     let first = env("FTLL_SIM_FIRST").unwrap_or(0);
     let (mut approvals, mut others, mut failures) = (0, 0, Vec::new());
     for seed in first..first + seeds {
@@ -1617,7 +1617,7 @@ fn dreams_hold_their_invariants_under_restarts_lost_replies_and_caps() {
         run_dream_seed(seed).unwrap();
         return;
     }
-    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(500) / 10;
+    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(ftll_testkit::tier::seeds(500)) / 10;
     let first = env("FTLL_SIM_FIRST").unwrap_or(0);
     let cores = std::thread::available_parallelism().map_or(1, usize::from) as u64;
     let threads = env("FTLL_SIM_THREADS").unwrap_or((cores / 3).max(1)).max(1);

@@ -13,6 +13,7 @@ pub mod scripted;
 // Build hosts and device mirrors (F1)
 pub mod simlock;
 pub mod slack;
+pub mod tier;
 
 pub use fleet::Fleet;
 

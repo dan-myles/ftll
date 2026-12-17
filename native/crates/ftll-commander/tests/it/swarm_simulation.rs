@@ -1008,7 +1008,7 @@ fn a_batch_over_two_satellites_holds_its_bound_and_settles_once_under_kills_rest
         }
         return;
     }
-    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(150);
+    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(ftll_testkit::tier::seeds(150));
     let first = env("FTLL_SIM_FIRST").unwrap_or(0);
     let cores = std::thread::available_parallelism().map_or(1, usize::from) as u64;
     let threads = env("FTLL_SIM_THREADS").unwrap_or((cores / 3).max(1)).max(1);

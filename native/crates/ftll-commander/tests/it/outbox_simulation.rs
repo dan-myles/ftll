@@ -638,7 +638,7 @@ fn every_queued_command_runs_exactly_once_or_expires_unrun() {
         }
         return;
     }
-    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(2_000);
+    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(ftll_testkit::tier::seeds(2_000));
     let first = env("FTLL_SIM_FIRST").unwrap_or(0);
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
     let threads = env("FTLL_SIM_THREADS").unwrap_or((cores / 3).max(1)).max(1);

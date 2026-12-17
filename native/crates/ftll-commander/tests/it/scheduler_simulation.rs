@@ -484,7 +484,7 @@ fn seeds() -> Vec<u64> {
     let count = std::env::var("FTLL_SIM_SEEDS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(100u64);
+        .unwrap_or_else(|| ftll_testkit::tier::seeds(100));
     let first = std::env::var("FTLL_SIM_FIRST")
         .ok()
         .and_then(|s| s.parse().ok())

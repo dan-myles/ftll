@@ -537,7 +537,7 @@ fn a_named_swarms_wake_loop_holds_its_invariants_under_restarts_gaps_lost_replie
         run_seed(seed).unwrap();
         return;
     }
-    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(300);
+    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(ftll_testkit::tier::seeds(300));
     let first = env("FTLL_SIM_FIRST").unwrap_or(0);
     let cores = std::thread::available_parallelism().map_or(1, usize::from) as u64;
     let threads = env("FTLL_SIM_THREADS").unwrap_or((cores / 3).max(1)).max(1);
