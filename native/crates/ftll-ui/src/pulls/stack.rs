@@ -71,10 +71,7 @@ pub(super) fn layers(p: &Pulls, th: &Theme) -> Option<El> {
 }
 
 pub(super) fn view(th: &Theme, page: &ftll_protocol::pulls::View) -> El {
-    use crate::theme::{
-        glass,
-        parts::{self, Lamp},
-    };
+    use crate::theme::parts::Lamp;
     use ftll_design::theme::brand::{self, palette};
     let p = palette(th);
     let Some(stack) = page.stack.as_ref() else {
@@ -127,31 +124,9 @@ pub(super) fn view(th: &Theme, page: &ftll_protocol::pulls::View) -> El {
                 th.tr(super::view::state_word(layer.state)),
             )
         };
-        let item = row()
-            .w_full()
+        let item = summary(th, &name, branch, lamp, state, p.muted_foreground)
             .key(format!("pulls-layer-{number}"))
-            .min_h(77.)
-            .gap(13.)
-            .center_y()
-            .border_sides(glass::TOP, p.border)
-            .child(parts::lamp(th, lamp, 7.))
-            .child(
-                col()
-                    .grow(1.)
-                    .shrink()
-                    .min_w(0.)
-                    .gap(3.)
-                    .child(text::clipped(th, &name, text::HOME_ROW).color(p.foreground))
-                    .child(text::clipped(th, branch, text::TURN_DETAIL).color(p.muted_foreground)),
-            )
-            .child(
-                row()
-                    .px(8.)
-                    .py(3.)
-                    .radius(radius::EXCERPT)
-                    .border(1., p.border)
-                    .child(text::line(th, state, text::TURN_META).color(p.muted_foreground)),
-            );
+            .min_h(77.);
         if active {
             item
         } else {
@@ -170,4 +145,39 @@ pub(super) fn view(th: &Theme, page: &ftll_protocol::pulls::View) -> El {
         .gap(13.)
         .child(heading)
         .child(col().w_full().children(layers))
+}
+
+pub(super) fn summary(
+    th: &Theme,
+    name: &str,
+    branch: String,
+    lamp: crate::theme::parts::Lamp,
+    state: &str,
+    ink: rune::Color,
+) -> El {
+    use crate::theme::{glass, parts};
+    let p = ftll_design::theme::brand::palette(th);
+    row()
+        .w_full()
+        .gap(13.)
+        .center_y()
+        .border_sides(glass::TOP, p.border)
+        .child(parts::lamp(th, lamp, 7.))
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .min_w(0.)
+                .gap(3.)
+                .child(text::clipped(th, name, text::HOME_ROW).color(p.foreground))
+                .child(text::clipped(th, branch, text::TURN_DETAIL).color(p.muted_foreground)),
+        )
+        .child(
+            row()
+                .px(8.)
+                .py(3.)
+                .radius(radius::EXCERPT)
+                .border(1., p.border)
+                .child(text::line(th, state, text::TURN_META).color(ink)),
+        )
 }

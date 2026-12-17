@@ -763,9 +763,242 @@ fn github_detail_keeps_the_project_and_draft_while_moving_between_tabs() {
     assert_eq!(rt.state.pulls.reply.text, "Please split the migration.");
     press(&mut rt, "pulls-review");
     press(&mut rt, "pulls-request-changes");
+    press(&mut rt, "pulls-submit-review");
+    assert!(matches!(recorder.last().1, Pr::View { number: 96, .. }));
+    answer(&mut rt, &recorder.last().0, Ok(page_of(96)));
     assert!(
         matches!(recorder.last().1,Pr::Act{number:96,act:Act::Review{verdict:Verdict::RequestChanges,body},..} if body=="Please split the migration.")
     );
+    let review = recorder.last().0;
+    press(&mut rt, "pulls-submit-review");
+    assert_eq!(recorder.last().0, review);
+    answer(&mut rt, &review, Ok(Reply::Accepted));
     press(&mut rt, "pulls-back");
     assert!(rt.find("pull-96").is_some());
+}
+
+#[test]
+fn a_review_belongs_to_one_revision_and_cancel_never_sends_it() {
+    use rune_kit::diff::DiffMode;
+    let (mut rt, recorder) = runtime(scenes::github_files);
+    press(&mut rt, "pulls-mode-Split");
+    assert_eq!(rt.state.pulls.diff.mode(), DiffMode::Split);
+    press(&mut rt, "pulls-mode-Unified");
+    assert_eq!(rt.state.pulls.diff.mode(), DiffMode::Unified);
+    press(&mut rt, "pulls-files-pick");
+    press(&mut rt, "pulls-file-1");
+    assert!(!rt.state.pulls.diff.collapsed(1));
+    press(&mut rt, "pulls-mark-viewed");
+    assert!(rt.state.pulls.guide.seen.contains(&1));
+    press(&mut rt, "pulls-tab-Guide");
+    press(&mut rt, "pulls-guide-next");
+    press(&mut rt, "pulls-guide-mark");
+    assert!(rt.state.pulls.guide.seen.is_empty());
+    press(&mut rt, "pulls-guide-open");
+    press(&mut rt, "pulls-review");
+    press(&mut rt, "pulls-submit-review");
+    assert!(rt.find("pulls-review-error").is_some());
+    press(&mut rt, "pulls-request-changes");
+    type_into(&mut rt, "pulls-review-body", "  ");
+    press(&mut rt, "pulls-submit-review");
+    assert!(rt.find("pulls-review-error").is_some());
+    type_into(&mut rt, "pulls-review-body", "Review this");
+    press(&mut rt, "pulls-review-cancel");
+    assert!(rt.state.pulls.review.is_none());
+    assert!(recorder.pulls().is_empty());
+    press(&mut rt, "pulls-review");
+    press(&mut rt, "pulls-approve");
+    press(&mut rt, "pulls-submit-review");
+    assert!(matches!(recorder.last().1, Pr::View { number: 96, .. }));
+    answer(&mut rt, &recorder.last().0, Ok(page_of(96)));
+    let (id, command) = recorder.last();
+    assert!(matches!(command,Pr::Act{act:Act::Review{verdict:Verdict::Approve,body},..} if body.is_empty()));
+    answer(
+        &mut rt,
+        &id,
+        Err(RpcError::new(ErrorCode::Unreachable, "Offline")),
+    );
+    assert_eq!(rt.state.pulls.review.as_ref().unwrap().verdict, Verdict::Approve);
+    press(&mut rt, "pulls-review-close");
+    press(&mut rt, "pulls-mark-viewed");
+    press(&mut rt, "pulls-review");
+    press(&mut rt, "pulls-approve");
+    press(&mut rt, "pulls-submit-review");
+    assert!(matches!(recorder.last().1, Pr::View { number: 96, .. }));
+    let mut page = scenes::page();
+    page.head_oid = "b".repeat(40);
+    page.me = page.row.author.clone();
+    answer(
+        &mut rt,
+        &recorder.last().0,
+        Ok(Reply::Pulls(pulls::Reply::View { view: Box::new(page) })),
+    );
+    assert_eq!(
+        recorder
+            .pulls()
+            .iter()
+            .filter(|(_, cmd)| matches!(cmd, Pr::Act { .. }))
+            .count(),
+        1
+    );
+    assert!(rt.state.pulls.guide.seen.is_empty());
+    assert!(rt.state.pulls.review.is_none());
+    press(&mut rt, "pulls-tab-Conversation");
+    press(&mut rt, "pulls-review");
+    assert!(rt.find("pulls-approve").is_none());
+    assert!(rt.find("pulls-request-changes").is_none());
+}
+
+#[test]
+fn an_existing_checkout_must_match_the_pr_and_link_before_the_first_message() {
+    use ftll_protocol::git::{WorkspaceChoice, WorktreeInfo};
+    for linked in [false, true] {
+        let (mut rt, recorder) = runtime(scenes::github_changes);
+        press(&mut rt, "pulls-work");
+        let pending = recorder.sent.lock().unwrap().clone();
+        let page = scenes::page();
+        let mut replies = 0;
+        for (id, cmd) in pending {
+            let reply = match cmd {
+                Command::GitPrResolve { .. } => Reply::PullRequest {
+                    pr: ftll_protocol::git::PrInfo {
+                        number: 96,
+                        state: page.row.state,
+                        head: page.row.head.clone(),
+                        title: page.row.title.clone(),
+                        ..Default::default()
+                    },
+                },
+                Command::GitWorktrees { .. } => Reply::Worktrees {
+                    worktrees: ["old", "current"]
+                        .map(|path| WorktreeInfo {
+                            path: path.into(),
+                            branch: Some(page.row.head.clone()),
+                            head: Some(if path == "old" {
+                                "a".repeat(40)
+                            } else {
+                                page.head_oid.clone()
+                            }),
+                            main: false,
+                            ours: true,
+                        })
+                        .to_vec(),
+                },
+                _ => continue,
+            };
+            answer(&mut rt, &id, Ok(reply));
+            replies += 1;
+        }
+        assert_eq!(replies, 2);
+        press(&mut rt, "work-choose-tree");
+        assert!(rt.find("work-tree-1").is_none());
+        press(&mut rt, "work-tree-0");
+        press(&mut rt, "work-on-pr-make");
+        assert!(rt.find("work-error").is_some());
+        type_into(&mut rt, "work-on-pr-field", "Check rollbacks.");
+        press(&mut rt, "work-on-pr-make");
+        press(&mut rt, "work-on-pr-make");
+        let makes: Vec<_> = recorder
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(id, c)| match c {
+                Command::ThreadCreate { workspace, .. } => Some((id.clone(), workspace.clone())),
+                _ => None,
+            })
+            .collect();
+        let [(make, WorkspaceChoice::Worktree { path })] = makes.as_slice() else {
+            panic!("{makes:?}")
+        };
+        assert_eq!(path, "current");
+        let mut thread = rt.state.store.shell.threads[0].clone();
+        thread.id = "pr-work".into();
+        thread.pr = None;
+        answer(&mut rt, make, Ok(Reply::Thread { thread }));
+        let sent = || {
+            recorder
+                .sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|(_, c)| match c {
+                    Command::MessageSend { thread, text, .. } => Some((thread.clone(), text.clone())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(sent().is_empty());
+        let link = recorder
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|(id, c)| match c {
+                Command::GitPrLink { thread, pr } if thread.as_str() == "pr-work" && pr == "96" => {
+                    Some(id.clone())
+                }
+                _ => None,
+            })
+            .unwrap();
+        if linked {
+            answer(&mut rt, &link, Ok(Reply::Accepted));
+            assert_eq!(sent(), vec![("pr-work".into(), "Check rollbacks.".into())]);
+        } else {
+            answer(
+                &mut rt,
+                &link,
+                Err(RpcError::new(ErrorCode::Unreachable, "Offline")),
+            );
+            assert!(sent().is_empty());
+            assert_eq!(rt.state.composer.draft.text, "Check rollbacks.");
+        }
+    }
+}
+
+#[test]
+fn the_browser_fetches_details_on_demand_and_keeps_the_management_view() {
+    let (mut rt, recorder) = runtime(scenes::github_browser);
+    press(&mut rt, "pulls-filter-Saved");
+    assert!(rt.find("pulls-view-name").is_some());
+    press(&mut rt, "pulls-filter-Closed");
+    let (id, command) = recorder.last();
+    assert!(matches!(
+        command,
+        Pr::List {
+            filter: Filter::Closed,
+            ..
+        }
+    ));
+    let mut merged = scenes::rows().remove(0);
+    merged.number = 91;
+    merged.state = ftll_protocol::git::PrState::Merged;
+    answer(
+        &mut rt,
+        &id,
+        Ok(Reply::Pulls(pulls::Reply::List {
+            rows: vec![merged],
+            me: None,
+        })),
+    );
+    assert_eq!(recorder.last().0, id);
+    press(&mut rt, "pull-91");
+    let (id, command) = recorder.last();
+    assert!(matches!(command, Pr::View { number: 91, .. }));
+    answer(&mut rt, &id, Ok(page_of(91)));
+    press(&mut rt, "pulls-back");
+    press(&mut rt, "pulls-layout");
+    assert!(rt.find("pulls-list-scroll").is_some());
+    press(&mut rt, "pulls-layout");
+    assert!(rt.find("pulls-browser").is_some());
+    press(&mut rt, "pulls-views");
+    press(&mut rt, "pulls-views");
+    press(&mut rt, "pulls-filter-Needs my review");
+    assert!(matches!(
+        recorder.last().1,
+        Pr::List {
+            filter: Filter::ReviewRequested,
+            ..
+        }
+    ));
 }

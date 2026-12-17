@@ -19,6 +19,8 @@ pub struct Draft {
 
 impl Pulls {
     pub(super) fn reset_diff(&mut self) {
+        self.files = Default::default();
+        self.review = None;
         self.diffing = None;
         self.diff_of = None;
         self.diff_error = None;

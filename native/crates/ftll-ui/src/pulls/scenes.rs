@@ -587,3 +587,79 @@ pub fn github_guide(s: &mut State) {
     guide(s);
     github(s);
 }
+
+pub fn github_files(s: &mut State) {
+    github_tour(s);
+    s.pulls.tab = Tab::Files;
+    let page = s.pulls.page.as_mut().unwrap();
+    page.files[0].additions = 3;
+    page.files[0].deletions = 2;
+    page.row.additions = 6;
+    page.row.deletions = 2;
+    s.pulls.diff.set_collapsed(1, true);
+}
+
+pub fn github_review(s: &mut State) {
+    github_files(s);
+    s.pulls.review = Some(super::review::Draft {
+        verdict: Verdict::Approve,
+        body: rune::TextEdit::new("The migration is separate now."),
+        checking: None,
+    });
+}
+
+pub fn github_work(s: &mut State) {
+    github_changes(s);
+    s.work_from_review();
+    let work = s.git.actions.work.as_mut().unwrap();
+    work.setup.as_mut().unwrap().message = rune::TextEdit::new("Check how the totals handle rollbacks.");
+    let page = s.pulls.page.as_ref().unwrap();
+    work.found = Some(ftll_protocol::git::PrInfo {
+        number: page.row.number,
+        title: page.row.title.clone(),
+        url: page.url.clone(),
+        head: page.row.head.clone(),
+        base: page.row.base.clone(),
+        state: page.row.state,
+        ..Default::default()
+    });
+}
+
+pub fn github_browser(s: &mut State) {
+    github_changes(s);
+    s.pulls_back();
+    s.store.hubs.captains = vec![crate::captains::scenes::captain()];
+    s.pulls.rows.truncate(1);
+    s.pulls.rows.extend([
+        Row {
+            review: PrReview::Approved,
+            ..row(
+                95,
+                "Speed up Inbox counts",
+                "bo",
+                PrState::Open,
+                PrChecks::Passing,
+                2,
+            )
+        },
+        row(
+            93,
+            "Add the totals table",
+            "cy",
+            PrState::Open,
+            PrChecks::Passing,
+            4,
+        ),
+        Row {
+            head: "ftll/diff-view".into(),
+            ..row(
+                92,
+                "Preserve the diff cursor",
+                "dan",
+                PrState::Open,
+                PrChecks::Pending,
+                5,
+            )
+        },
+    ]);
+}

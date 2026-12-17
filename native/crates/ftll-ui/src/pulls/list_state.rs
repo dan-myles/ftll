@@ -206,7 +206,7 @@ fn query(s: &mut State) -> &mut TextEdit {
     }
 }
 
-fn search(s: &State, th: &Theme) -> El {
+pub(super) fn search(s: &State, th: &Theme) -> El {
     let p = palette(th);
     let kind = s.pulls.kind;
     let (edit, label) = match kind {

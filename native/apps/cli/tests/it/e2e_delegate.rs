@@ -415,6 +415,14 @@ async fn stand_in_model() {
 }
 
 pub(super) async fn read_request(stream: &mut tokio::net::TcpStream) -> Option<(String, Vec<u8>)> {
+    read_http_request(stream)
+        .await
+        .map(|(_, path, body)| (path, body))
+}
+
+pub(super) async fn read_http_request(
+    stream: &mut tokio::net::TcpStream,
+) -> Option<(String, String, Vec<u8>)> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 8192];
     let end = loop {
@@ -444,7 +452,11 @@ pub(super) async fn read_request(stream: &mut tokio::net::TcpStream) -> Option<(
         }
         buffer.extend_from_slice(&chunk[..n]);
     }
-    Some((path, buffer[end..].to_vec()))
+    Some((
+        head.split_whitespace().next()?.to_owned(),
+        path,
+        buffer[end..].to_vec(),
+    ))
 }
 
 fn text_of(content: &Value) -> String {

@@ -849,6 +849,13 @@ fn work(s: &State, th: &Theme) -> El {
     let th = glass::admitted(th, s.git.actions.admission.work);
     let th = &th;
     let panel = s.git.actions.work.as_ref().map(|work| {
+        if let Some(setup) = &work.setup {
+            return glass::dialog(
+                th,
+                el().key(WORK_GLASS).on_mount(|s: &mut State, _| admit_work(s)),
+            )
+            .child(crate::pulls::work::body(th, work, setup));
+        }
         let mut body = col()
             .key("work-on-pr")
             .role("dialog")

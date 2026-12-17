@@ -98,6 +98,8 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.extend(crate::connection::card(s, under, window));
     overlays.extend(sidebar::overlays(s, under, window));
     overlays.extend(crate::pulls::view::swarm_menu(s, under));
+    overlays.extend(crate::pulls::files::picker(s, under));
+    overlays.extend(crate::pulls::review::sheet(s, under));
     overlays.extend(crate::feedback::view::sort_menu(s, under));
     overlays.extend(crate::fleet::inspector::menu(s, under));
     overlays.extend(crate::settings::view::overlay(s, under, window));

@@ -27,11 +27,20 @@ struct GitHub {
     revoked: bool,
     rechecked: bool,
     mutations: usize,
+    head: String,
+    reviews: Vec<Value>,
 }
 
 impl GitHub {
-    fn answer(&mut self, path: &str, body: &[u8]) -> String {
+    fn answer(&mut self, method: &str, path: &str, body: &[u8]) -> String {
+        if path == "/repos/garden/weather-station/pulls/96/reviews" {
+            assert_eq!(method, "POST");
+            self.mutations += 1;
+            self.reviews.push(serde_json::from_slice(body).unwrap());
+            return r#"{"id":14}"#.into();
+        }
         if let Some(path) = path.strip_prefix("/repos/garden/weather-station/") {
+            assert_eq!(method, "GET");
             return match path {
                 "pulls/96" => PATCH.into(),
                 "stacks/8" => json!({"number":8,"base":{"ref":"main"},"pull_requests":[
@@ -48,6 +57,9 @@ impl GitHub {
         let query = request["query"].as_str().unwrap();
         if query.starts_with("mutation") {
             self.mutations += 1;
+        }
+        if query.starts_with("query Head(") {
+            return json!({"data":{"repository":{"pullRequests":{"nodes":[]}}}}).to_string();
         }
         let list = query.starts_with("query ReviewList");
         let number = if list {
@@ -66,11 +78,17 @@ impl GitHub {
             ("Read totals", "totals", "writes")
         };
         let review = if approved { "APPROVED" } else { "CHANGES_REQUESTED" };
+        let oid = if number == 96 {
+            self.head.clone()
+        } else {
+            format!("{number:040x}")
+        };
         let pr = json!({
+            "isCrossRepository":false,"additions":2,"deletions":2,"changedFiles":2,
             "number":number,"title":title,"id":format!("PR{number}"),"author":{"login":"ana"},
             "repository":{"nameWithOwner":"garden/weather-station"},"state":"OPEN","isDraft":false,
             "url":format!("https://github.com/garden/weather-station/pull/{number}"),
-            "headRefName":head,"baseRefName":base,"headRefOid":format!("{number:040x}"),
+            "headRefName":head,"baseRefName":base,"headRefOid":oid,
             "labels":{"nodes":[]},"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":review,
             "reviews":{"nodes":[{"id":"r1","author":{"login":"cy"},"body":"Check the rollback path.","state":review}]},
             "reviewRequests":{"nodes":[]},"comments":{"nodes":[]},
@@ -122,10 +140,11 @@ async fn review_detail() {
         async move {
             loop {
                 let (mut stream, _) = listener.accept().await.unwrap();
-                let Some((path, body)) = crate::e2e_delegate::read_request(&mut stream).await else {
+                let Some((method, path, body)) = crate::e2e_delegate::read_http_request(&mut stream).await
+                else {
                     continue;
                 };
-                let response = github.lock().unwrap().answer(&path, &body);
+                let response = github.lock().unwrap().answer(&method, &path, &body);
                 let message = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
                     response.len()
@@ -145,6 +164,12 @@ async fn review_detail() {
             "https://github.com/garden/weather-station.git",
         ],
     );
+    sat.orchestrator.git.configure(ftll_satellite::git::Config {
+        worktrees: Some(root.join("satellite/worktrees")),
+        ..sat.orchestrator.git.config()
+    });
+    let head = prepare_mirror(&root, &repo);
+    seen.lock().unwrap().head = head.clone();
     let project = project(&mut app, &repo).await;
     let Reply::Thread { thread } = app
         .command(Command::ThreadCreate {
@@ -179,6 +204,7 @@ async fn review_detail() {
         )
         .await;
     desktop.click("main", "palette-action-pulls.show").await;
+    capture(&mut desktop, "pulls-browser", "browser").await;
     desktop.click("main", "pull-96").await;
     capture(&mut desktop, "pulls-review", "changes").await;
     check(&mut desktop, "Changes requested", false).await;
@@ -206,10 +232,213 @@ async fn review_detail() {
     desktop.click("main", "pulls-merge-go").await;
     capture(&mut desktop, "pulls-said", "revoked").await;
     check(&mut desktop, "Changes requested", false).await;
-    desktop.quit().await;
-    server.abort();
-    let github = seen.lock().unwrap();
-    assert!(github.rechecked);
-    assert_eq!(github.mutations, 0);
+    {
+        let github = seen.lock().unwrap();
+        assert!(github.rechecked);
+        assert_eq!(github.mutations, 0);
+    }
     println!("The Construct read the revoked approval again. No GitHub mutation was sent.");
+    desktop.click("main", "pulls-back").await;
+    desktop.click("main", "pull-96").await;
+    capture(&mut desktop, "pulls-review", "reopened").await;
+    desktop.click("main", "pulls-tab-Files").await;
+    capture(&mut desktop, "pulls-files", "loading-files").await;
+    desktop.click("main", "pulls-files-pick").await;
+    capture(&mut desktop, "pulls-files-menu", "file-picker").await;
+    desktop.click("main", "pulls-file-1").await;
+    dismissed(&mut desktop, "pulls-files-menu").await;
+    desktop.click("main", "pulls-mode-Split").await;
+    desktop.click("main", "pulls-mark-viewed").await;
+    capture(&mut desktop, "pulls-mark-unviewed", "files").await;
+    check(&mut desktop, "Mark unviewed", false).await;
+    check(&mut desktop, "1 of 2 viewed · write.rs", false).await;
+    desktop.click("main", "pulls-review").await;
+    desktop.click("main", "pulls-request-changes").await;
+    desktop.click("main", "pulls-submit-review").await;
+    desktop.wait("main", "pulls-review-error").await;
+    write(&mut desktop, "pulls-review-body", "Do not send.").await;
+    desktop.click("main", "pulls-review-cancel").await;
+    dismissed(&mut desktop, "pulls-review-sheet").await;
+    desktop.click("main", "pulls-tab-Conversation").await;
+    capture(&mut desktop, "pulls-decision", "before-work").await;
+    desktop.click("main", "pulls-work").await;
+    capture(&mut desktop, "work-on-pr", "resolving").await;
+    desktop.wait("main", "work-linked-pr").await;
+    desktop.click("main", "work-on-pr-cancel").await;
+    dismissed(&mut desktop, "work-on-pr").await;
+    assert_eq!(seen.lock().unwrap().mutations, 0);
+    assert_eq!(sat.orchestrator.read(|s| s.threads()).await.unwrap().len(), 1);
+    assert!(sat.backend.sent.lock().unwrap().is_empty());
+    desktop.click("main", "pulls-tab-Files").await;
+    let mut expected = Vec::new();
+    for (key, event, body) in [
+        ("pulls-review-comment", "COMMENT", "Is the total cached?"),
+        (
+            "pulls-request-changes",
+            "REQUEST_CHANGES",
+            "Please cover rollbacks.",
+        ),
+        ("pulls-approve", "APPROVE", ""),
+    ] {
+        desktop.click("main", "pulls-review").await;
+        desktop.click("main", key).await;
+        let mut payload = json!({"event":event,"commit_id":head});
+        if !body.is_empty() {
+            write(&mut desktop, "pulls-review-body", body).await;
+            payload["body"] = json!(body);
+        }
+        expected.push(payload);
+        capture(&mut desktop, "pulls-submit-review", event).await;
+        desktop.click("main", "pulls-submit-review").await;
+        dismissed(&mut desktop, "pulls-review-sheet").await;
+        // The footer comes back only when both the write and the page refresh have returned.
+        desktop.wait("main", "pulls-review").await;
+        let github = seen.lock().unwrap();
+        assert_eq!(github.reviews, expected);
+        assert_eq!(github.mutations, expected.len());
+        println!(
+            "POST /repos/garden/weather-station/pulls/96/reviews {}",
+            github.reviews.last().unwrap()
+        );
+    }
+    desktop.click("main", "pulls-tab-Conversation").await;
+    capture(&mut desktop, "pulls-decision", "before-work").await;
+    desktop.click("main", "pulls-work").await;
+    capture(&mut desktop, "work-on-pr", "resolving").await;
+    desktop.wait("main", "work-linked-pr").await;
+    desktop.click("main", "work-choose-tree").await;
+    desktop.click("main", "work-new-tree").await;
+    dismissed(&mut desktop, "work-trees").await;
+    const FIRST: &str = "Check how the totals handle rollbacks.";
+    write(&mut desktop, "work-on-pr-field", FIRST).await;
+    capture(&mut desktop, "work-on-pr-make", "work").await;
+    desktop.click("main", "work-on-pr-make").await;
+    tokio::time::timeout(super::WAIT, async {
+        while sat.backend.sent.lock().unwrap().is_empty() {
+            desktop
+                .call("input", json!({"window":"main","type":"key","name":"F15"}))
+                .await;
+            let tree = desktop.call("tree", json!({"window":"main"})).await;
+            if let Some(error) = tree["tree"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["key"] == "work-error" && e["exiting"] != true)
+            {
+                panic!("Starting work: {}", error["text"]);
+            }
+        }
+    })
+    .await
+    .expect("first message");
+    let threads = sat.orchestrator.read(|s| s.threads()).await.unwrap();
+    assert_eq!(threads.len(), 2);
+    let created = threads.iter().find(|t| t.id != thread.id).unwrap();
+    let pr = created.pr.as_ref().unwrap();
+    assert_eq!(pr.number, 96);
+    assert_eq!(pr.url, "https://github.com/garden/weather-station/pull/96");
+    let workspace = created.workspace.as_ref().unwrap();
+    assert!(workspace.worktree);
+    assert_eq!(
+        git(std::path::Path::new(&workspace.path), &["rev-parse", "HEAD"]),
+        head
+    );
+    capture(&mut desktop, &format!("thread-{}", created.id), "linked").await;
+    desktop.quit().await;
+    assert_eq!(*sat.backend.sent.lock().unwrap(), [FIRST]);
+    assert_eq!(seen.lock().unwrap().mutations, 3);
+    assert!(!server.is_finished());
+    server.abort();
+    println!("Cancel sent nothing. The new worktree is at {head}, linked to #96, with one first message.");
+}
+
+// Controls under a modal are still in the inspector tree. Wait for dismissal
+// before clicking one, even on a covered window that has not presented yet.
+async fn dismissed(desktop: &mut Desktop, key: &str) {
+    tokio::time::timeout(super::WAIT, async {
+        loop {
+            desktop
+                .call("input", json!({"window":"main","type":"key","name":"F15"}))
+                .await;
+            let tree = desktop.call("tree", json!({"window":"main"})).await;
+            let elements = tree["tree"]["elements"].as_array().unwrap();
+            if let Some(error) = elements.iter().find(|e| {
+                e["key"] == "pulls-review-error"
+                    && e["exiting"] != true
+                    && key == "pulls-review-sheet"
+                    && e["text"] != "Write a review before submitting."
+            }) {
+                panic!("Review rejected: {}", error["text"]);
+            }
+            if !elements.iter().any(|e| e["key"] == key && e["exiting"] != true) {
+                return;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{key} still open"));
+}
+
+async fn write(desktop: &mut Desktop, key: &str, body: &str) {
+    desktop.click("main", key).await;
+    desktop
+        .call("input", json!({"window":"main","type":"type","text":body}))
+        .await;
+}
+
+/// Git allows only file transport in this scenario. Only the Construct has a rewrite to the fixture.
+fn prepare_mirror(root: &std::path::Path, repo: &std::path::Path) -> String {
+    assert_eq!(std::env::var("GIT_ALLOW_PROTOCOL").as_deref(), Ok("file"));
+    let origin = root.join("origin.git");
+    let mirror = root.join("commander/repos/github.com/garden/weather-station.git");
+    for path in [&origin, &mirror] {
+        std::fs::create_dir_all(path).unwrap();
+        git(path, &["init", "-q", "--bare", "-b", "main"]);
+    }
+    git(
+        &mirror,
+        &["config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"],
+    );
+    git(
+        &mirror,
+        &[
+            "config",
+            &format!("url.file://{}.insteadOf", origin.display()),
+            "https://github.com/garden/weather-station.git",
+        ],
+    );
+    git(
+        repo,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "base",
+        ],
+    );
+    git(
+        repo,
+        &["push", "-q", origin.to_str().unwrap(), "main", "main:writes"],
+    );
+    git(root, &["clone", "-q", "origin.git", "author"]);
+    let author = root.join("author");
+    git(
+        &author,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "Read totals",
+        ],
+    );
+    git(&author, &["push", "-q", "origin", "HEAD:totals"]);
+    git(&origin, &["rev-parse", "totals"])
 }

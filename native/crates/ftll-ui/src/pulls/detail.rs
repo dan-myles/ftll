@@ -5,7 +5,7 @@ use crate::theme::{Theme, glass, motion, parts, text};
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::git::{PrChecks, PrReview, PrState};
 use ftll_protocol::pulls::{Mergeable, Verdict, View};
-use rune::{El, TextEdit, Tx, col, el, row};
+use rune::{El, Tx, col, el, row};
 
 fn header(th: &Theme, page: &View) -> El {
     let p = palette(th);
@@ -56,6 +56,33 @@ fn header(th: &Theme, page: &View) -> El {
         }))
 }
 
+pub(super) fn tab_control(th: &Theme, key: String, label: String, selected: bool, rule: &'static str) -> El {
+    let p = palette(th);
+    let item = row()
+        .key(key)
+        .role("tab")
+        .label(label.clone())
+        .checked(selected)
+        .hit()
+        .focusable(true)
+        .h(54.)
+        .center_y()
+        .child(
+            text::line(
+                th,
+                label,
+                brand::geist(14., if selected { 550. } else { 400. }, 21.),
+            )
+            .color(if selected {
+                p.foreground
+            } else {
+                p.muted_foreground
+            }),
+        )
+        .children(selected.then(|| parts::selected_rule(rule, p.foreground)));
+    motion::hover(item.press_fill(th.select), p.accent)
+}
+
 fn tabs(th: &Theme, active: Tab) -> El {
     let p = palette(th);
     row()
@@ -71,30 +98,14 @@ fn tabs(th: &Theme, active: Tab) -> El {
                     Tab::Stack => localized!(th, "Stack", "Serie"),
                     _ => th.tr(tab.name()).to_owned(),
                 };
-                let item = row()
-                    .key(format!("pulls-tab-{}", tab.name()))
-                    .role("tab")
-                    .label(label.clone())
-                    .checked(selected)
-                    .hit()
-                    .focusable(true)
-                    .h(54.)
-                    .center_y()
-                    .child(
-                        text::line(
-                            th,
-                            label,
-                            brand::geist(14., if selected { 550. } else { 400. }, 21.),
-                        )
-                        .color(if selected {
-                            p.foreground
-                        } else {
-                            p.muted_foreground
-                        }),
-                    )
-                    .children(selected.then(|| parts::selected_rule("pulls-detail-rule", p.foreground)))
-                    .on_press(move |s: &mut State| s.pulls_tab(tab));
-                motion::hover(item.press_fill(th.select), p.accent)
+                tab_control(
+                    th,
+                    format!("pulls-tab-{}", tab.name()),
+                    label,
+                    selected,
+                    "pulls-detail-rule",
+                )
+                .on_press(move |s: &mut State| s.pulls_tab(tab))
             }),
         )
 }
@@ -108,7 +119,7 @@ pub(super) fn page(s: &State, th: &Theme, page: &View) -> El {
         .gap(20.)
         .child(header(th, page))
         .child(tabs(th, tab))
-        .children(view::said(s, th))
+        .children(view::said(s, th).filter(|_| s.pulls.review.is_none()))
         .children(
             page.notes
                 .iter()
@@ -251,15 +262,6 @@ fn compose(s: &mut State, tx: &mut Tx) {
     tx.focus("pulls-reply", false);
 }
 
-fn work(s: &mut State) {
-    if let (Some(project), Some(number)) = (s.pulls.open.clone(), s.pulls.number) {
-        let mut work = crate::git::actions::Work::new(project);
-        work.field = TextEdit::new(number.to_string());
-        s.git.actions.work = Some(work);
-        s.find_pr();
-    }
-}
-
 fn decision(s: &State, th: &Theme, page: &View) -> El {
     use parts::Lamp;
     let p = palette(th);
@@ -304,7 +306,7 @@ fn decision(s: &State, th: &Theme, page: &View) -> El {
                     "pulls-review".into(),
                     localized!(th, "Review changes", "Revisar cambios"),
                 )
-                .on_press_tx(compose)
+                .on_press_tx(super::review::toggle)
             })
         })
 }
@@ -400,7 +402,7 @@ fn overview(s: &State, th: &Theme, page: &View) -> El {
                         localized!(th, "Work on this PR", "Trabajar en esta solicitud"),
                         Button::Default,
                     )
-                    .on_press(work)
+                    .on_press(State::work_from_review)
                 }))
         }))
 }

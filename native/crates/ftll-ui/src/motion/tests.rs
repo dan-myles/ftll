@@ -1563,6 +1563,19 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
             let accounts = &mut s.settings.accounts;
             accounts.loading = accounts.loading.is_none().then(|| "account-list".into());
         }),
+        ("github-browser", "show split view", |s, _| {
+            s.toggle_pulls_layout()
+        }),
+        ("github-files", "review changes", |s, tx| {
+            crate::pulls::review::toggle(s, tx);
+        }),
+        ("github-changes", "work on a pull request", |s, _| {
+            if s.git.actions.work.is_some() {
+                s.close_work_on_pr()
+            } else {
+                s.work_from_review()
+            }
+        }),
         ("github-stack", "review tabs", |s, _| {
             use crate::pulls::Tab;
             s.pulls_tab(if s.pulls.tab == Tab::Stack {

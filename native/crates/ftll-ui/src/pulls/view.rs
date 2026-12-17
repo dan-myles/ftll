@@ -56,6 +56,18 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
                 .shrink()
         }))
         .child(el().grow(1.0))
+        .children(
+            (!s.pulls.detail && s.pulls.kind == super::Kind::Pulls && s.github_pulls()).then(|| {
+                let (glyph, label) = if s.pulls.split {
+                    (&icon::ROWS_2, localized!(th, "List view", "Vista de lista"))
+                } else {
+                    (&icon::COLUMNS_2, localized!(th, "Split view", "Vista dividida"))
+                };
+                parts::icon_button(th, glyph, &label)
+                    .key("pulls-layout")
+                    .on_press(State::toggle_pulls_layout)
+            }),
+        )
         // Issues (N3): the project's pull requests or its issues.
         .child(parts::segmented_on(
             th,
@@ -85,6 +97,13 @@ pub fn view(s: &State, th: &Theme) -> El {
     // Issues (N3)
     if s.pulls.kind == super::Kind::Issues {
         return super::issues_view::view(s, th);
+    }
+    if !s.pulls.detail
+        && !s.pulls.split
+        && s.pulls.preview.is_none()
+        && let Some(repo) = s.pulls_project().and_then(super::list_state::github_repo)
+    {
+        return super::browser::view(s, th, repo);
     }
     row()
         .key("pulls")
@@ -172,7 +191,7 @@ fn row_mark(p: &Pulls, checks: PrChecks) -> Option<Status> {
     }
 }
 
-fn filter_swarms(s: &State) -> Option<impl Iterator<Item = &ftll_protocol::captain::Captain>> {
+pub(super) fn filter_swarms(s: &State) -> Option<impl Iterator<Item = &ftll_protocol::captain::Captain>> {
     let p = &s.pulls;
     let project = p.open.as_ref()?;
     let swarms = s
@@ -289,8 +308,28 @@ fn list(s: &State, th: &Theme) -> El {
         )
         .child(super::saved::controls(s, th))
         .children(swarm_filter(s, th));
+    let body = list_body(s, th, false);
+    col()
+        .key("pulls-list")
+        .w(LIST)
+        .h_full()
+        .border_sides(glass::RIGHT, th.line)
+        .child(head)
+        .child(
+            col()
+                .key("pulls-list-scroll")
+                .w_full()
+                .grow(1.0)
+                .h(0.0)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(motion::screen(body)),
+        )
+}
+
+pub(super) fn list_body(s: &State, th: &Theme, browser: bool) -> El {
+    let p = &s.pulls;
     let now = s.sidebar.now();
-    let body = if p.views.open || p.views.sorting {
+    if p.views.open || p.views.sorting {
         super::saved::views(s, th)
     } else if let Some(error) = &p.list_error {
         crate::widgets::retry(
@@ -330,6 +369,8 @@ fn list(s: &State, th: &Theme) -> El {
             .key("pulls-list-empty")
             .color(th.ink2)
             .padding(space::X5)
+    } else if browser {
+        super::browser::rows(th, p)
     } else {
         col()
             .key("pulls-rows")
@@ -366,22 +407,7 @@ fn list(s: &State, th: &Theme) -> El {
                 // A merged row must clear before the next title slides into its place.
                 motion::screen(line).on_press(move |s: &mut State| s.open_pull(number))
             }))
-    };
-    col()
-        .key("pulls-list")
-        .w(LIST)
-        .h_full()
-        .border_sides(glass::RIGHT, th.line)
-        .child(head)
-        .child(
-            col()
-                .key("pulls-list-scroll")
-                .w_full()
-                .grow(1.0)
-                .h(0.0)
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(motion::screen(body)),
-        )
+    }
 }
 
 pub(super) fn state_word(state: PrState) -> &'static str {
@@ -481,16 +507,27 @@ fn files_page(s: &State, th: &Theme) -> El {
             DIFF,
             |s: &State| &s.pulls.diff,
             |s: &mut State| &mut s.pulls.diff,
-        )
-        .on_comment(|s: &mut State, range, tx: &mut Tx| {
-            if s.pulls.start_line(s.language(), range) {
-                tx.focus("pulls-inline-body", false);
-            }
-        })
-        .annotation(move |s: &State, note| super::lines::annotation(s, &colors, note))
-        .focusable(true)
-        .scroll_bar(true)
-        .build(s, &kit::kit(th));
+        );
+        let view = if p.detail {
+            view.header_height(52.)
+                .code_font(th.text(text::PATCH))
+                .file_header(move |s: &State, i, collapsed| {
+                    super::files::header(&colors, &s.pulls, i, collapsed)
+                })
+                .on_visible_file(|s: &mut State, i| s.pulls.files.current = i)
+        } else {
+            view
+        };
+        let view = view
+            .on_comment(|s: &mut State, range, tx: &mut Tx| {
+                if s.pulls.start_line(s.language(), range) {
+                    tx.focus("pulls-inline-body", false);
+                }
+            })
+            .annotation(move |s: &State, note| super::lines::annotation(s, &colors, note))
+            .focusable(true)
+            .scroll_bar(true)
+            .build(s, &kit::kit(th));
         let missing = (p.diff_missing > 0 || p.diff_cut).then(|| {
             let n = p.diff_missing.max(1);
             text::para(
@@ -518,6 +555,31 @@ fn files_page(s: &State, th: &Theme) -> El {
             .h(0.0)
             .children(missing)
             .child(view.w_full().grow(1.0).h(0.0))
+    };
+    let body = if p.detail {
+        motion::screen(
+            col()
+                .key("pulls-detail-files")
+                .w_full()
+                .max_w(900.)
+                .grow(1.)
+                .h(0.)
+                .gap(16.)
+                .children(super::files::tools(th, p))
+                .child(
+                    col()
+                        .w_full()
+                        .grow(1.)
+                        .h(0.)
+                        .radius(radius::PATCH)
+                        .border(1., th.line)
+                        .clip_rounded(radius::PATCH)
+                        .child(body),
+                )
+                .child(super::files::footer(s, th)),
+        )
+    } else {
+        body
     };
     col()
         .key("pulls-page")
@@ -548,6 +610,7 @@ fn files_page(s: &State, th: &Theme) -> El {
         .child(
             col()
                 .key("pulls-files")
+                .items_center()
                 .w_full()
                 .grow(1.0)
                 .h(0.0)
@@ -1239,16 +1302,27 @@ pub(super) fn composer(s: &State, th: &Theme) -> El {
         .center_y()
         .child(el().grow(1.0));
     let held = p.busy();
-    buttons = buttons
-        .child(action(
-            th,
-            "pulls-comment",
-            th.tr("Comment"),
-            Tone::Secondary,
-            held,
-            |s: &mut State| s.pulls_say(None),
-        ))
-        .child(action(
+    buttons = buttons.child(action(
+        th,
+        "pulls-comment",
+        th.tr("Comment"),
+        Tone::Secondary,
+        held,
+        |s: &mut State| s.pulls_say(None),
+    ));
+    let github = s.github_pulls();
+    if github && !p.detail && p.page.as_ref().is_some_and(|page| page.row.state.is_open()) {
+        buttons = buttons.child(
+            super::list_state::button(
+                th,
+                "pulls-review".into(),
+                localized!(th, "Review changes", "Revisar cambios"),
+            )
+            .disabled(held)
+            .on_press_tx(super::review::toggle),
+        );
+    } else if !github {
+        buttons = buttons.child(action(
             th,
             "pulls-request-changes",
             th.tr("Request changes"),
@@ -1256,8 +1330,9 @@ pub(super) fn composer(s: &State, th: &Theme) -> El {
             held,
             |s: &mut State| s.pulls_say(Some(Verdict::RequestChanges)),
         ));
+    }
     // GitHub won't let anyone approve their own pull request.
-    if !mine {
+    if !mine && !github {
         buttons = buttons.child(action(
             th,
             "pulls-approve",

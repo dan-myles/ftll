@@ -19,13 +19,19 @@ use std::collections::{HashMap, HashSet};
 pub struct Guide {
     order: Vec<usize>,
     notes: HashMap<usize, pulls::Stop>,
-    seen: HashSet<usize>,
+    pub(super) seen: HashSet<usize>,
     index: usize,
     pub writing: Option<RequestId>,
     error: Option<String>,
 }
 
 impl Guide {
+    pub(super) fn toggle(&mut self, file: usize) {
+        if !self.seen.remove(&file) {
+            self.seen.insert(file);
+        }
+    }
+
     pub(super) fn from_files(files: &[FileDiff]) -> Self {
         Self {
             order: (0..files.len()).collect(),
@@ -279,6 +285,8 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
     )
     .on_press_tx(move |s: &mut State, tx: &mut Tx| {
         s.pulls_tab(Tab::Files);
+        s.pulls.files.current = file;
+        s.pulls.diff.set_collapsed(file, false);
         if let Some(at) = anchor {
             s.pulls.diff.scroll_to_line(file, at, tx);
             s.pulls
@@ -294,12 +302,7 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
         mark[usize::from(seen)],
         Tone::Quiet,
         false,
-        move |s| {
-            let seen = &mut s.pulls.guide.seen;
-            if !seen.remove(&file) {
-                seen.insert(file);
-            }
-        },
+        move |s| s.pulls.guide.toggle(file),
     )
     .min_w(width(&mark));
     let back = action(

@@ -318,6 +318,18 @@ pub struct Work {
     pub found: Option<PrInfo>,
     pub error: Option<String>,
     pub making: bool,
+    pub setup: Option<WorkSetup>,
+}
+
+/// Opened from a known review. Only offer checkouts on that branch at that commit.
+#[derive(Debug, Default)]
+pub struct WorkSetup {
+    pub head: String,
+    pub oid: String,
+    pub message: TextEdit,
+    pub paths: Option<Result<Vec<String>, String>>,
+    pub path: Option<String>,
+    pub choosing: bool,
 }
 
 impl Work {
@@ -329,6 +341,7 @@ impl Work {
             found: None,
             error: None,
             making: false,
+            setup: None,
         }
     }
 }
@@ -375,8 +388,14 @@ enum Pending {
     Resolve {
         query: String,
     },
+    Worktrees,
     Make {
         brief: String,
+        start: Option<u64>,
+    },
+    LinkWork {
+        thread: ThreadId,
+        message: String,
     },
 }
 
@@ -855,6 +874,33 @@ impl State {
             return;
         }
         self.git.actions.work = None;
+        self.git
+            .actions
+            .pending
+            .retain(|_, op| !matches!(op, Pending::Resolve { .. } | Pending::Worktrees));
+    }
+
+    pub(crate) fn work_from_review(&mut self) {
+        let (Some(project), Some(page)) = (self.pulls.open.clone(), self.pulls.page.as_ref()) else {
+            return;
+        };
+        let mut work = Work::new(project.clone());
+        work.field = TextEdit::new(page.row.number.to_string());
+        work.setup = Some(WorkSetup {
+            head: page.row.head.clone(),
+            oid: page.head_oid.clone(),
+            ..Default::default()
+        });
+        self.git.actions.work = Some(work);
+        self.find_pr();
+        self.actions_send(
+            Command::GitWorktrees {
+                project,
+                thread: None,
+                machine: None,
+            },
+            Pending::Worktrees,
+        );
     }
 
     /// Looks the typed pull request up.
@@ -885,28 +931,63 @@ impl State {
         }
     }
 
-    /// Makes a thread in a new worktree on the found pull request's head.
+    /// A PR worktree is linked on creation. An existing checkout needs a separate link
+    /// before the first message can reach the agent.
     pub fn work_on_pr(&mut self) {
+        let language = self.language();
         let Some(work) = &mut self.git.actions.work else {
             return;
         };
-        let Some(found) = work.found.clone() else { return };
+        let Some(found) = &work.found else { return };
         if work.making {
             return;
         }
+        let mut workspace = WorkspaceChoice::PullRequest { number: found.number };
+        let (brief, start) = if let Some(setup) = &work.setup {
+            let message = setup.message.text.trim();
+            if message.is_empty() || message.chars().count() > ftll_protocol::composer::MAX_PROMPT_CHARS {
+                work.error = Some(if message.is_empty() {
+                    localized!(language, "Write a first message.", "Escribe un primer mensaje.")
+                } else {
+                    localized!(
+                        language,
+                        "Shorten the first message.",
+                        "Acorta el primer mensaje."
+                    )
+                });
+                return;
+            }
+            if let Some(path) = &setup.path {
+                workspace = WorkspaceChoice::Worktree { path: path.clone() };
+            }
+            (message.to_owned(), Some(found.number))
+        } else {
+            (brief(found), None)
+        };
         work.making = true;
+        work.error = None;
         let command = Command::ThreadCreate {
             project: work.project.clone(),
             title: Some(format!("#{} {}", found.number, found.title)),
             model: None,
-            workspace: WorkspaceChoice::PullRequest { number: found.number },
+            workspace,
         };
         if self
-            .actions_send(command, Pending::Make { brief: brief(&found) })
+            .actions_send(command, Pending::Make { brief, start })
             .is_none()
             && let Some(work) = &mut self.git.actions.work
         {
             work.making = false;
+            work.error = Some(language.tr("Not connected to this machine yet.").to_owned());
+        }
+    }
+
+    fn open_pr_thread(&mut self, thread: ThreadId, message: String, start: bool) {
+        self.git.actions.work = None;
+        self.select(thread);
+        self.composer.set_draft(message);
+        if start {
+            self.send_message();
         }
     }
 
@@ -1124,23 +1205,82 @@ impl State {
                     });
                 }
             }
+            Pending::Worktrees => {
+                if let Some(setup) = a.work.as_mut().and_then(|w| w.setup.as_mut()) {
+                    setup.paths = Some(match reply {
+                        Ok(Reply::Worktrees { worktrees }) => Ok(worktrees
+                            .iter()
+                            .filter(|t| {
+                                !setup.oid.is_empty()
+                                    && t.head.as_deref() == Some(&setup.oid)
+                                    && t.branch.as_deref() == Some(&setup.head)
+                            })
+                            .map(|t| t.path.clone())
+                            .collect()),
+                        Err(message) => Err(message),
+                        Ok(_) => return,
+                    });
+                }
+            }
             Pending::Resolve { query } => {
                 let Some(work) = a.work.as_mut().filter(|w| w.field.text.trim() == query) else {
                     return;
                 };
                 work.finding = false;
                 match reply {
+                    Ok(Reply::PullRequest { pr })
+                        if work.setup.as_ref().is_some_and(|setup| {
+                            !pr.state.is_open() || setup.head != pr.head || pr.number.to_string() != query
+                        }) =>
+                    {
+                        work.error = Some(localized!(
+                            language,
+                            "The pull request changed. Open it again.",
+                            "La solicitud cambió. Vuelve a abrirla."
+                        ))
+                    }
                     Ok(Reply::PullRequest { pr }) => work.found = Some(pr.clone()),
                     Ok(_) => {}
                     Err(message) => work.error = Some(message),
                 }
             }
-            Pending::Make { brief } => match reply {
+            Pending::LinkWork { thread, message } => {
+                let linked = matches!(reply, Ok(Reply::Accepted));
+                self.open_pr_thread(thread, message, linked);
+                if !linked {
+                    self.notice = Some(localized!(
+                        language,
+                        "The thread opened without a PR link. Your message is still a draft.",
+                        "El hilo se abrió sin enlace. Tu mensaje sigue en borrador."
+                    ));
+                }
+            }
+            Pending::Make { brief, start } => match reply {
                 Ok(Reply::Thread { thread }) => {
-                    a.work = None;
                     let id = thread.id.clone();
-                    self.select(id);
-                    self.composer.set_draft(brief.clone());
+                    if let Some(number) = start
+                        && thread.pr.as_ref().map(|p| p.number) != Some(number)
+                    {
+                        let command = Command::GitPrLink {
+                            thread: id.clone(),
+                            pr: number.to_string(),
+                        };
+                        if self
+                            .actions_send(
+                                command,
+                                Pending::LinkWork {
+                                    thread: id.clone(),
+                                    message: brief.clone(),
+                                },
+                            )
+                            .is_none()
+                        {
+                            self.open_pr_thread(id, brief, false);
+                            self.notice = Some(language.tr("Not connected to this machine yet.").to_owned());
+                        }
+                    } else {
+                        self.open_pr_thread(id, brief, start.is_some());
+                    }
                 }
                 Ok(_) => {}
                 Err(message) => {

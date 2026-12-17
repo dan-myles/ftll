@@ -11,8 +11,11 @@
 //! - [`scenes`]: snapshots of each state, for `--snap`.
 
 // Issues (N3)
+mod browser;
 mod detail;
+pub(crate) mod files;
 mod guide;
+pub(crate) mod review;
 use crate::i18n::Translate;
 pub mod issues;
 pub mod issues_view;
@@ -27,6 +30,7 @@ mod stack;
 #[cfg(test)]
 mod tests;
 pub mod view;
+pub(crate) mod work;
 
 use ftll_client::Update;
 use ftll_protocol::pulls::{self, Act, Command as Pr, Filter, Method, Patch, Verdict};
@@ -155,9 +159,13 @@ pub struct Pulls {
     pub page_error: Option<String>,
     pub tab: Tab,
     detail: bool,
+    split: bool,
     composing: bool,
     checking_merge: Option<MergeAsk>,
     // Files
+    files: files::Files,
+    review: Option<review::Draft>,
+    review_glass: crate::theme::glass::Admission,
     pub diff: DiffState,
     pub line: lines::Draft,
     pub guide: guide::Guide,
@@ -356,7 +364,19 @@ impl State {
         self.pulls_project().and_then(list_state::github_repo).is_some()
     }
 
+    pub(crate) fn toggle_pulls_layout(&mut self) {
+        self.pulls.split = !self.pulls.split;
+        if self.pulls.split
+            && self.pulls.number.is_none()
+            && let Some(first) = self.pulls.rows.first()
+        {
+            self.pulls_select(first.number);
+        }
+    }
+
     fn pulls_back(&mut self) {
+        self.pulls.files.picking = false;
+        self.pulls.review = None;
         self.pulls.checking_merge = None;
         self.pulls.merge = None;
         if self.pulls.detail {
@@ -404,6 +424,7 @@ impl State {
 
     pub fn pulls_tab(&mut self, tab: Tab) {
         if self.pulls.tab != tab {
+            self.pulls.files.picking = false;
             self.pulls.checking_merge = None;
             self.pulls.merge = None;
         }
@@ -557,8 +578,9 @@ impl State {
                     p.views.sort.order(&mut p.rows);
                     p.me = me.clone();
                     p.listed = true;
-                    // The first in the list opens, so the page is never blank beside it.
-                    if p.number.is_none()
+                    // Only the split layout needs a page before the user picks a row.
+                    if (!github || p.split)
+                        && p.number.is_none()
                         && let Some(first) = p.rows.first().map(|r| r.number)
                     {
                         self.pulls_select(first);
@@ -573,6 +595,11 @@ impl State {
         } else if p.viewing.as_ref() == Some(request) {
             p.viewing = None;
             let confirmation = p.checking_merge.take();
+            let reviewing = p
+                .review
+                .as_mut()
+                .and_then(|r| r.checking.take())
+                .filter(|(id, _)| id == request);
             match outcome {
                 Ok(Reply::Pulls(pulls::Reply::View { view })) if Some(view.row.number) == p.number => {
                     // The list's row follows the page, which is newer.
@@ -589,6 +616,16 @@ impl State {
                     if github && (!same_branch || !ready(view)) {
                         p.merge = None;
                     }
+                    if !same_branch || !view.row.state.is_open() {
+                        if reviewing.is_some() {
+                            p.act_error = Some(localized!(
+                                language,
+                                "The pull request changed. Review the new version before submitting.",
+                                "La solicitud cambió. Revisa la nueva versión antes de enviarla."
+                            ));
+                        }
+                        p.review = None;
+                    }
                     if !view.row.state.is_open() {
                         p.merge = None;
                         p.confirm_close = false;
@@ -602,7 +639,11 @@ impl State {
                         p.anchors();
                     }
                     p.page_error = None;
-                    if let Some(ask) = confirmation {
+                    if let Some((_, act)) = reviewing
+                        && p.review.is_some()
+                    {
+                        review::checked(self, act);
+                    } else if let Some(ask) = confirmation {
                         p.merge = None;
                         if github && same_branch && ready(view) {
                             self.send_merge(ask, view.head_oid.clone());
@@ -620,7 +661,11 @@ impl State {
                 Ok(_) => {}
                 Err(message) => {
                     p.merge = None;
-                    p.page_error = Some(message)
+                    if reviewing.is_some() {
+                        p.act_error = Some(message);
+                    } else {
+                        p.page_error = Some(message);
+                    }
                 }
             }
         } else if p.diffing.as_ref() == Some(request) {
@@ -666,6 +711,7 @@ impl State {
                     match acting {
                         Acting::LineComment => p.clear_line(),
                         Acting::Comment | Acting::Review(_) => {
+                            p.review = None;
                             p.reply = TextEdit::default();
                             p.composing = false;
                         }
