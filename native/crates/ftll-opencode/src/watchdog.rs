@@ -62,6 +62,41 @@ impl Default for Launch {
     }
 }
 
+// OpenCode can use any provider's environment login before it serves integration.list.
+// Pass only the shell, locale, temporary directory and network settings tools need.
+// FTLL supplies the isolated XDG paths, config and tool secrets separately.
+const RUNTIME: &[&str] = &[
+    "HOME",
+    "PATH",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "TZ",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_COLLATE",
+    "LC_MESSAGES",
+    "LC_MONETARY",
+    "LC_NUMERIC",
+    "LC_TIME",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NODE_EXTRA_CA_CERTS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+];
+
 impl Launch {
     /// The watchdog command for `spec`. It reports the server's pid (also its process group) on a
     /// [`PID_LINE`]; closing its stdin stops the server.
@@ -74,6 +109,12 @@ impl Launch {
         let mut command = tokio::process::Command::new(program);
         command
             .args(prefix)
+            .env_clear()
+            .envs(
+                RUNTIME
+                    .iter()
+                    .filter_map(|name| std::env::var_os(name).map(|value| (name, value))),
+            )
             .env(
                 SPEC_ENV,
                 serde_json::to_string(spec).map_err(std::io::Error::other)?,

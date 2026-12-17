@@ -178,6 +178,48 @@ pub fn reap(pidfile: &Path) {
     watchdog::stop_group(record.pid, watchdog::GRACE);
 }
 
+/// A custom provider can name even a proxy or locale variable as its login.
+/// Exclude these names from the inherited environment on every launch.
+async fn server_command(
+    config: &ServerConfig,
+    spec: &Spec,
+    password: &str,
+) -> Result<tokio::process::Command> {
+    let mut command = config.watchdog.command(spec)?;
+    for (name, value) in &config.env {
+        let document: serde_json::Value = if name == crate::config::CONFIG_FILE {
+            serde_json::from_slice(&tokio::fs::read(value).await?)
+        } else if name == crate::mcp::CONFIG_CONTENT {
+            serde_json::from_slice(value.as_encoded_bytes())
+        } else {
+            continue;
+        }
+        .map_err(|_| BackendError::Other("can't read the managed OpenCode config".into()))?;
+        let Some(providers) = document["providers"].as_object() else {
+            continue;
+        };
+        let names = providers
+            .values()
+            .filter_map(|provider| provider["env"].as_array())
+            .flatten()
+            .filter_map(serde_json::Value::as_str);
+        for key in names {
+            if matches!(key, watchdog::SPEC_ENV | "OPENCODE_PASSWORD")
+                || config.env.iter().any(|(name, _)| name == key)
+            {
+                return Err(BackendError::Other(
+                    "a provider login conflicts with OpenCode's managed environment".into(),
+                ));
+            }
+            command.env_remove(key);
+        }
+    }
+    command
+        .envs(config.env.iter().map(|(key, value)| (key, value)))
+        .env("OPENCODE_PASSWORD", password);
+    Ok(command)
+}
+
 impl Server {
     /// Starts the process and waits, at most [`ServerConfig::ready_timeout`] in all, until it
     /// answers as an OpenCode 2 server.
@@ -205,13 +247,8 @@ impl Server {
             args,
             grace_ms: u64::try_from(watchdog::GRACE.as_millis()).unwrap_or(u64::MAX),
         };
-        let mut child = config
-            .watchdog
-            .command(&spec)?
-            // OPENCODE_PASSWORD wins over the 1.x variable; drop an inherited one anyway.
-            .env_remove("OPENCODE_SERVER_PASSWORD")
-            .env("OPENCODE_PASSWORD", &password)
-            .envs(config.env.iter().map(|(key, value)| (key, value)))
+        let mut child = server_command(config, &spec, &password)
+            .await?
             .spawn()
             .map_err(|error| {
                 BackendError::Other(format!("could not start the opencode watchdog: {error}"))
