@@ -13,7 +13,63 @@ use rune::{Env, Runtime};
 
 const WINDOW: (f32, f32) = (1180.0, 760.0);
 
-fn open(scene: &str, dark: bool) -> Runtime<State> {
+/// Rune measures text with one font set for the whole process, and a terminal scene swaps it for
+/// Geist Mono, which re-measures every other runtime's text. A scene holds `FONT_SET` shared while
+/// it is open and a terminal scene holds it alone, then puts the default set back, so no scene is
+/// measured across a swap however many run at once.
+static FONT_SET: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+enum FontSet {
+    Shared(
+        #[expect(dead_code, reason = "held for the scene's life")] std::sync::RwLockReadGuard<'static, ()>,
+    ),
+    Alone(
+        #[expect(dead_code, reason = "held for the scene's life")] std::sync::RwLockWriteGuard<'static, ()>,
+    ),
+}
+
+fn shared_fonts() -> FontSet {
+    FontSet::Shared(FONT_SET.read().unwrap_or_else(std::sync::PoisonError::into_inner))
+}
+
+/// An open scene's runtime, with its hold on the process's font set.
+struct Scene {
+    rt: Runtime<State>,
+    fonts: FontSet,
+}
+
+impl std::ops::Deref for Scene {
+    type Target = Runtime<State>;
+    fn deref(&self) -> &Runtime<State> {
+        &self.rt
+    }
+}
+
+impl std::ops::DerefMut for Scene {
+    fn deref_mut(&mut self) -> &mut Runtime<State> {
+        &mut self.rt
+    }
+}
+
+impl Drop for Scene {
+    fn drop(&mut self) {
+        if matches!(self.fonts, FontSet::Alone(_)) {
+            // A default text system notes the default font set for the process again.
+            drop(rune::text::TextSystem::default());
+        }
+    }
+}
+
+fn open(scene: &str, dark: bool) -> Scene {
+    let fonts = if scene.starts_with("terminal-") {
+        FontSet::Alone(
+            FONT_SET
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    } else {
+        shared_fonts()
+    };
     let setter = SCENES
         .iter()
         .find(|(name, _)| *name == scene)
@@ -81,7 +137,7 @@ fn open(scene: &str, dark: bool) -> Runtime<State> {
             rt.frame(0.1);
         }
     }
-    rt
+    Scene { rt, fonts }
 }
 
 /// `scripts/check.sh` sets `FTLL_CHECK_TIER=fast` for a change: the gates that walk every scene
@@ -419,6 +475,7 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
 fn no_text_runs_under_the_docked_panel() {
     let found = par_map(SCENES, |(scene, setter)| {
         let (mut problems, mut docked) = (Vec::new(), 0);
+        let _fonts = shared_fonts();
         for width in [1180.0, 1440.0] {
             let mut state = State::default();
             setter(&mut state);
