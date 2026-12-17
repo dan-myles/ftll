@@ -69,15 +69,27 @@ async fn a_machine_lives_and_dies() {
         }]
     );
 
+    let spend = || {
+        let ledger = rig.ledger.lock().unwrap();
+        let now = rig.clock.load(std::sync::atomic::Ordering::SeqCst);
+        let charges = ledger.machine_spent(&intent, now).unwrap();
+        (charges.session, charges.total, ledger.spent(now).unwrap())
+    };
+    rig.advance_ms(3_600_000);
     // Stop keeps the disk; the satellite goes offline with it.
     let stopped = rig.driver.stop(&intent.id).await.unwrap();
     assert_eq!(stopped.provider_state, ProviderState::Stopped);
     assert_eq!(stopped.health, Health::Offline);
     assert!(!stopped.is_ready());
+    rig.advance_ms(600_000);
+    assert_eq!(spend(), (Some(36_000), 36_000, 36_000));
 
     // Resume brings the same satellite back: no new pairing, no new setup.
     let resumed = rig.driver.resume(&intent.id).await.unwrap();
     assert!(resumed.is_ready(), "{resumed:?}");
+    assert_eq!(spend(), (Some(0), 36_000, 36_000));
+    rig.advance_ms(1_800_000);
+    assert_eq!(spend(), (Some(18_000), 54_000, 54_000));
     assert_eq!(rig.fleet.paired.lock().unwrap().len(), 1);
 
     // Drain: cordoned at once, nothing stops while work runs, then it stops.
@@ -94,6 +106,7 @@ async fn a_machine_lives_and_dies() {
     rig.fleet.set_busy(&intent.id, 0);
     let drained = draining.await.unwrap().unwrap();
     assert_eq!(drained.provider_state, ProviderState::Stopped);
+    assert_eq!(spend(), (Some(18_000), 54_000, 54_000));
 
     // A resume lifts the cordon.
     rig.driver.resume(&intent.id).await.unwrap();

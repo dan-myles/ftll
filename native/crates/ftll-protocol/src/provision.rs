@@ -88,7 +88,11 @@ pub struct Rented {
     /// When the provider stops it by itself, Unix ms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stops_at: Option<i64>,
+    /// All billed sessions, including the current one.
     pub cost_micro_dollars: u64,
+    /// Current billed session, or the last one while stopped. Older ledgers only have monthly totals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_micro_dollars: Option<u64>,
     pub created_at: i64,
     /// Running at the provider and healthy in FTLL.
     pub ready: bool,

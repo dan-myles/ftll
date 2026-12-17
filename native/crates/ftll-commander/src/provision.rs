@@ -547,8 +547,9 @@ fn wire_guard(guard: &Guard) -> wire::Guard {
     }
 }
 
-fn rented(ledger: &Ledger, intent: &Intent, at: i64) -> wire::Rented {
-    wire::Rented {
+fn rented(ledger: &Ledger, intent: &Intent, at: i64) -> Result<wire::Rented, RpcError> {
+    let spend = ledger.machine_spent(intent, at).map_err(internal)?;
+    Ok(wire::Rented {
         id: intent.id.clone(),
         provider: intent.provider.clone(),
         name: intent.spec.name.clone(),
@@ -562,10 +563,11 @@ fn rented(ledger: &Ledger, intent: &Intent, at: i64) -> wire::Rented {
         machine: intent.machine.clone().map(MachineId),
         error: intent.error.clone(),
         stops_at: intent.stops_at,
-        cost_micro_dollars: ledger.machine_spent(&intent.id, at).unwrap_or_default(),
+        cost_micro_dollars: spend.total,
+        session_micro_dollars: spend.session,
         created_at: intent.created_at,
         ready: intent.is_ready(),
-    }
+    })
 }
 
 /// Boat's connection and every rented machine, for the fleet snapshot.
@@ -610,7 +612,7 @@ async fn status(commander: &Arc<Commander>, orphans: Vec<String>) -> Result<Repl
         .iter()
         .take(wire::MAX_LISTED)
         .map(|intent| rented(&ledger, intent, at))
-        .collect();
+        .collect::<Result<_, _>>()?;
     Ok(Reply::Status {
         providers: vec![provider],
         machines,
@@ -624,7 +626,7 @@ fn one(provision: &Provision, id: &str) -> Result<wire::Rented, RpcError> {
         .get(id)
         .map_err(internal)?
         .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("no rented machine {id}")))?;
-    Ok(rented(&ledger, &intent, now()))
+    rented(&ledger, &intent, now())
 }
 
 fn check_provider(provider: &str) -> Result<(), RpcError> {

@@ -61,6 +61,8 @@ pub const SUBJECT: ftll_store::Subject = ftll_store::Subject {
         // 2: keep the client request with the intent, including after the VM is deleted.
         "ALTER TABLE provision_intents ADD COLUMN request_id TEXT;
          CREATE UNIQUE INDEX provision_request ON provision_intents(request_id);",
+        // 3: monthly totals cannot tell where the last session began.
+        "ALTER TABLE provision_intents ADD COLUMN last_session_ms INTEGER;",
     ],
     legacy: &[],
 };
@@ -280,6 +282,13 @@ pub enum LedgerError {
 }
 
 pub type Result<T> = std::result::Result<T, LedgerError>;
+
+/// Estimated charges in millionths of a dollar.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MachineSpend {
+    pub total: u64,
+    pub session: Option<u64>,
+}
 
 pub struct Ledger {
     conn: Connection,
@@ -738,16 +747,20 @@ impl Ledger {
         spend(&self.conn, now)
     }
 
-    /// One machine's spend, all months, running time included up to now.
-    pub fn machine_spent(&self, id: &str, now: i64) -> Result<u64> {
-        let intent = self.get(id)?.ok_or(LedgerError::NotFound)?;
-        let counted: i64 = self.conn.query_row(
-            "SELECT COALESCE(SUM(run_ms), 0) FROM provision_usage WHERE intent = ?1",
-            [id],
-            |r| r.get(0),
+    pub fn machine_spent(&self, intent: &Intent, now: i64) -> Result<MachineSpend> {
+        // Read both sides of a stop in one snapshot. The same time must never be open and counted.
+        let (counted, since, last): (i64, Option<i64>, Option<i64>) = self.conn.query_row(
+            "SELECT (SELECT COALESCE(SUM(run_ms), 0) FROM provision_usage WHERE intent = ?1),
+                    running_since, last_session_ms FROM provision_intents WHERE id = ?1",
+            [&intent.id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        let ongoing = intent.running_since.map_or(0, |since| (now - since).max(0));
-        Ok(cost(intent.spec.size, counted + ongoing))
+        let ongoing = since.map(|start| now.saturating_sub(start).max(0));
+        let size = intent.spec.size;
+        Ok(MachineSpend {
+            total: cost(size, counted + ongoing.unwrap_or_default()),
+            session: ongoing.or(last).map(|ms| cost(size, ms)),
+        })
     }
 }
 
@@ -840,6 +853,10 @@ fn active_count(conn: &Connection, provider: &str) -> Result<u32> {
 
 /// Adds the run time from `since` to `until` to `usage`, split at month boundaries.
 fn count(conn: &Connection, intent: &Intent, since: i64, until: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE provision_intents SET last_session_ms = ?2 WHERE id = ?1",
+        params![intent.id, until.saturating_sub(since).max(0)],
+    )?;
     let mut from = since;
     while from < until {
         let end = next_month_start(from).min(until);

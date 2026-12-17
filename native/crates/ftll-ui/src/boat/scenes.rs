@@ -64,6 +64,7 @@ fn rented(
         error: None,
         stops_at: (state == "running").then_some(NOW + 42 * 60_000),
         cost_micro_dollars: cost,
+        session_micro_dollars: Some(cost),
         created_at: NOW - 3 * 3_600_000,
         ready: state == "running" && health == "healthy",
     }
