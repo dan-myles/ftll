@@ -1,88 +1,96 @@
 # Per-thread login (b54R)
 
-Proposal for review. Two threads on one machine need different logins for the same provider
-at the same time. Only the user picks a login or switches at a limit.
+Proposed behavior. A thread follows the machine default until the user pins a login.
+Threads can use different logins for one provider at once. At a limit, the user switches
+or waits. A missing or expired login blocks that pin.
 
-## Why separate servers
+## Why a local proxy
 
-OpenCode 2.4.6 selects one credential per integration per server. In the
-[pinned API](../native/crates/ftll-opencode/openapi/opencode-2.4.6.json), `credential.activate`
-takes a credential ID and `credential.switched` names the integration. Neither `session.create`,
-`Model.Ref` nor `session.prompt` accepts a credential. In five disposable server pairs, changing
-the active fake key on A left B unchanged. A retained its selection after restart.
+In [OpenCode 2.4.6](../native/crates/ftll-opencode/openapi/opencode-2.4.6.json),
+`credential.activate` changes the active credential of an entire integration. Neither
+`Model.Ref` nor `session.prompt` takes a credential ID. Serial switches race background
+requests. An extra OpenCode per login cost 293 MiB median idle RSS on Apple silicon before
+MCP or language servers, and would split recovery across databases.
 
-| Option | Cost and risk |
-| --- | --- |
-| **Isolate each non-default login (recommended)** | Concurrent turns today. Each live profile needs a server, watchdog and DB. Recovery must route to the right profile. |
-| Sequence logins on one server | Saves memory. Approvals block other logins. A background wake after a switch could bill the wrong account. |
-| Add upstream session auth | One process, but FTLL must wait for a supported release covering children, refresh and recovery. |
+Keep the existing OpenCode server, its DB and its restricted companion for projects that
+disallow plugins. Both use one supervised [CLIProxyAPI v8.1.31](https://github.com/router-for-me/CLIProxyAPI/tree/v8.1.31)
+per machine.
 
-## Routing and lifetime
+## What worked
 
-A thread follows the machine default or pins a provider and stable `AccountId`. Record the
-effective account on each accepted message and run. Under the thread gate, recheck provider,
-scope and credential version before dispatch. Steers, retries, children and replay keep that
-account. Drain affected turns before changing defaults. Move pins that cease to match the
-default before their next turn.
+A disposable Apple silicon run used two OpenCode providers on one 2.4.6 server. Each mapped
+`chat` to a different `modelID` (`ftll-a/chat` and `ftll-b/chat`). Each CLIProxy group had
+one prefix, one upstream and one disposable key. A loopback relay checked the key and model
+before forwarding to the test gateway. Two concurrent generations answered “pong” in 688 and
+862 ms. The relay saw each prompt once on its intended route. Both used the same hosted
+gateway login. Billing across real subscriptions remains untested.
 
-Share one lazy start per login and project trust policy. Allow **one extra live server**
-beyond the primary and optional restricted server per machine. The ten servers on Apple silicon
-used 293 MiB median RSS each (289–299 MiB, `ps` after two idle seconds, no generation).
-RSS counts shared pages and does not predict peak use.
+With a fake upstream, `session.generate` (the title API) used the parent's route for both
+parent and child. We checked the upstream request because the child's creation reply alone
+did not establish the route. A forced 401 reached one route once. Unprefixed and unknown
+models reached neither.
 
-Stop after five idle minutes or reclaim an idle server sooner. Queue competing profiles durably
-in arrival order before claiming thread slots. Drain the current profile when another waits.
-Runs, children, approvals, pending sends and recovery prevent eviction. Allow answers and steers.
+In three fresh local runs both routes appeared after 77, 155 and 185 ms. CLIProxy peaked at
+76.2 to 78.9 MiB RSS (`wait4`, macOS arm64). These short runs exclude the cost of the FTLL
+relay, real OAuth clients and a full loadout.
 
-## Credentials and recovery
+## Request path and recovery
 
-Each extra profile owns `opencode/profiles/<account-id>/<policy>/` under satellite data,
-including `opencode.db` (sessions and auth), XDG trees, config and PID file. Use 0700 directories,
-0600 files, separate loopback passwords and scoped tool tokens. Allowlist environment and config.
-Separate paths cannot defend against hostile code running as the same OS user.
+1. The Construct sends only in-scope [Vault](BYOK.md) accounts. The satellite builds a
+   private provider alias from the stable account ID. Map each alias to a unique model
+   prefix with one credential. Reject duplicate routes, provider or model mismatches
+   and collisions with user providers. Hide internal aliases from catalogs, defaults,
+   imports and user input. A client names an account, never a proxy route.
+2. Start the proxy on first use under a watchdog with a clean environment and private
+   working directory. Bind loopback only. Disable management, discovery, plugins, remote
+   catalogs, request logging (including error files), failover and retries. Authenticate
+   each launch, check its exact model list and reject unauthenticated access before use.
+   Share concurrent starts. Reap verified survivors, back off on crashes and stop with
+   the satellite. A failed proxy blocks pins only. Ship a checksummed binary with its
+   MIT license. Never discover a proxy on PATH or load user config.
+3. Keep upstream secrets out of arguments, environment, generated configs, events and logs.
+   CLIProxy client keys open the whole proxy. Only the satellite and proxy hold that key.
+   Give OpenCode one short-lived loopback credential per alias through its credential API.
+   Check the token, alias and model together on ingress. On egress check a separate route
+   token, version and scope, then attach the Vault credential to a fixed upstream with
+   redirects off. Rotate tokens on restart. Use 0700 directories and 0600 files. Same-user
+   hostile code remains outside this boundary.
+4. Pin under the thread lock, only while idle with no queued sends, children or approvals.
+   Check the account, version, provider, scope and model at admission and again before
+   dispatch. Save the effective account ID and version with each accepted message and run.
+   Use them for usage, errors, retries and steers. Switch the session model to the alias and read it
+   back before sending. Titles, compaction, drafts, agents and forks inherit the route.
+   Reject overrides that escape it, including a different Settings text model. A machine
+   move must reauthorize the same account before import.
+5. Revoke routes before acknowledging removal. Reject stale requests, cancel affected
+   work, wipe local copies and finish interrupted cleanup at boot. One refresh owner per
+   OAuth login writes back through Vault's version check. Reject unsupported flows until
+   their adapter proves refresh, revoke and account isolation. External servers and
+   machine-local logins cannot be pinned.
+6. On restart or reconnect, reconcile Vault versions, proxy health and OpenCode aliases
+   before resuming. Use the existing session spine and checkpoints. Compare the durable
+   pin to the server's model before replaying the original message ID. If uncertain,
+   keep the transcript readable and ask the user to sign in again or change the pin.
 
-Provision each server directly through [Vault](BYOK.md). Give an extra server only its login.
-Replace the primary's all-account install with active accounts only. Keep restricted profiles
-limited to managed API keys. Reject pins for external servers and external logins. Never
-copy secrets between instances or put them in events, receipts, logs or outboxes.
+## Delivery order
 
-One server per machine owns each OAuth refresh. Flush rotations to Vault before handing off
-ownership. Reject writes against stale versions.
-On expiry, refresh or pause for sign-in. On removal or scope loss, durably block dispatch and
-refresh, stop affected work and wipe even stopped copies before acknowledging. Finish cleanup
-on boot. Offline machines learn revocations on reconnect. Reauthorize before replay. Keep a
-missing pin blocked and the transcript readable until the user chooses another login.
+Keep pinning unavailable until the backend can enforce it. Six backend commits, then two
+for the controls and rehearsal.
 
-Give each profile its own [pump](../native/crates/ftll-opencode/src/pump.rs). Match events by
-profile, session and server generation. On restart, reap verified survivors and give each
-instance its sessions and checkpoints via `OpenCode::know`. Recover unfinished work first.
-After gaps the [spine](../native/crates/ftll-opencode/src/session.rs) reads back messages,
-prompts, approvals and children before replay. Discard stale events. Reuse original message IDs.
-
-## Delivery order and tests
-
-Keep the capability off until all four backend changes land.
-
-1. **Binding.** Bump the protocol for revision-checked selection, thread pin, effective run
-   account and wait reason. Append a satellite migration for session ownership, queued and run
-   accounts and pending moves. Old rows follow the default. Race pin, default and send. Crash
-   across admission. Simulate duplicate commands and assert one account per accepted message.
-2. **Supervision.** Race first use and idle stop. Kill around spawn, registration, send and
-   checkpoint. Simulate stream gaps, identical session IDs and restarts. Assert the cap,
-   one owner and no duplicate turn.
-3. **Vault.** Race refresh and revoke. Crash around rotation, wipe and acknowledgement.
-   Simulate lost pushes. Assert revoked versions stay blocked. Scan other profiles and logs
-   for canary keys.
-4. **Switching.** Freeze an idle thread with no pending work. Keep its FTLL history. Start a
-   fresh destination session with a stable move ID and user-approved brief. Stop the idle
-   source server first if the cap requires it. Commit the route atomically, then retire the
-   old session. Recheck scope on machine moves. Race sends and crash at each step. Resume
-   committed moves or discard staged sessions and thaw the source.
-   Simulate switching back and assert one writable route.
-5. **UI.** Test the picker, default, waits, sign-in and active counts in Settings and the
-   composer with Runtime, Reduce Motion and both themes.
-6. **Desktop.** Verify concurrent keys at one fake provider using real servers. Restart
-   mid-turn, revoke one login and prove the other continues.
-
-**Decision for Dan.** Accept one extra server and watchdog plus a persistent session DB per
-used login and trust policy? The default and one other login can run together. A third waits.
+1. Compile one route per account and model. Test duplicate routes, crossed credentials,
+   unknown aliases, rejection and absence of upstream secrets with two concurrent routes.
+2. Supervise the pinned proxy binary. Test a first-use race, a port collision, a wrong
+   binary, death on either side of readiness and satellite death.
+3. Wire the authenticated relay, Vault apply and revocation. Race rotation with removal,
+   crash around publication and cleanup, and scan files and logs for canaries.
+4. Add and verify provider-specific adapters. Test OAuth expiry, refresh conflicts,
+   restricted projects and unsupported logins. Block any unverified adapter.
+5. Add the capability, revision-checked pin command, CLI, MCP, protocol bump and next
+   satellite migration. Old rows follow the default. Race selection, send and a move.
+6. Route all generation and recovery. Crash before and after the switch, send and
+   checkpoint. Simulate duplicate commands, gaps and reconnects. Assert one account per
+   accepted message, no duplicate turn and no use after revocation.
+7. Add the manual picker, Subscriptions and the effective account on running threads.
+   Test with Runtime, both themes and Reduce Motion.
+8. Rehearse two concurrent pins on a disposable fleet, including a real child, title,
+   default switch, rejection, restart, revocation and recovery. Check upstream receipts.

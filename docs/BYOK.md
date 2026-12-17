@@ -158,7 +158,7 @@ results }`. All of these ride the existing construct-satellite link only.
   travels sealed under the export's passphrase (`docs/COMMANDER.md` §7.2, P3).
 - Account choice stays manual. At a limit, choose another account or wait for the reset.
 - The construct stores agent secrets and provider keys in [FTLL Vault](SECRETS.md).
-- Per-thread account choice (NICE; projects and machines cover the need now).
+- [Per-thread login](PER-THREAD-LOGIN.md) describes the planned manual override and its tests.
 
 ## 7. As built (unit K1)
 
