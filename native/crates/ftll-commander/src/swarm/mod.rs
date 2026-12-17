@@ -26,8 +26,7 @@
 pub mod plan;
 pub mod tool;
 
-use std::sync::{Arc, Mutex, PoisonError, Weak};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Weak};
 
 use ftll_protocol::captain::{CaptainId, RunsOn};
 use ftll_protocol::hub::InboxKind;
@@ -41,6 +40,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::core::Core;
 use crate::server::Commander;
+use crate::wake::{Planned, Wake};
 
 pub use plan::{Job, Plan};
 
@@ -119,10 +119,6 @@ const SHOWN_FOR_MS: Millis = 7 * 24 * 60 * 60 * 1000;
 pub const MAX_ANSWER: usize = 16 * 1024;
 /// The most bytes of a collected report.
 pub const MAX_REPORT: usize = 256 * 1024;
-/// How long the driver leaves a step that failed before trying it again.
-const BACKOFF: Duration = Duration::from_secs(5);
-/// How long the driver sleeps with nothing due.
-const IDLE: Duration = Duration::from_secs(30);
 
 fn internal(error: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Internal, error.to_string())
@@ -645,79 +641,45 @@ pub async fn command(
 
 // The driver
 
-#[derive(Default)]
-struct Doing {
-    running: std::collections::HashSet<String>,
-    later: std::collections::HashMap<String, Instant>,
+/// The batches' wake loop.
+struct Batches;
+
+impl Wake for Batches {
+    type Host = Commander;
+    type Action = Job;
+    const NAME: &'static str = "the batches";
+
+    fn signal(commander: &Commander) -> &crate::hub::Signal {
+        commander.hub_signal()
+    }
+
+    async fn plan(commander: &Arc<Commander>) -> crate::Result<Planned<Job>> {
+        commander
+            .with(move |inner| {
+                let now = inner.core.now();
+                plan::plan(&mut inner.core, now).map(|plan| Planned {
+                    actions: plan.jobs,
+                    next: plan.next,
+                    now,
+                    changed: plan.changed,
+                })
+            })
+            .await
+    }
+
+    fn key(job: &Job) -> String {
+        job.key()
+    }
+
+    async fn execute(commander: &Arc<Commander>, job: Job) -> bool {
+        execute(commander, job).await
+    }
 }
 
 /// Runs the batches' plan for as long as the commander lives, on the hub's signal (a mirror
 /// batch, a machine coming or going, a change) and the plan's own next time.
 pub async fn run(commander: Weak<Commander>) {
-    let doing = Arc::new(Mutex::new(Doing::default()));
-    let mut changes = match commander.upgrade() {
-        Some(commander) => commander.hub_signal().subscribe(),
-        None => return,
-    };
-    loop {
-        let Some(strong) = commander.upgrade() else { return };
-        let planned = strong
-            .with(move |inner| {
-                let now = inner.core.now();
-                plan::plan(&mut inner.core, now).map(|plan| (plan, now))
-            })
-            .await;
-        let mut sleep = IDLE;
-        match planned {
-            Ok((plan, now)) => {
-                if plan.changed {
-                    strong.hub_signal().bump();
-                }
-                if let Some(next) = plan.next {
-                    let wait = u64::try_from((next - now).max(0)).unwrap_or_default();
-                    sleep = sleep.min(Duration::from_millis(wait));
-                }
-                for job in plan.jobs {
-                    let key = job.key();
-                    {
-                        let mut doing = doing.lock().unwrap_or_else(PoisonError::into_inner);
-                        if doing.running.contains(&key) {
-                            continue;
-                        }
-                        if let Some(at) = doing.later.get(&key) {
-                            if *at > Instant::now() {
-                                sleep = sleep.min(*at - Instant::now());
-                                continue;
-                            }
-                            doing.later.remove(&key);
-                        }
-                        doing.running.insert(key.clone());
-                    }
-                    let (commander, doing) = (strong.clone(), doing.clone());
-                    tokio::spawn(async move {
-                        let went = execute(&commander, job).await;
-                        {
-                            let mut held = doing.lock().unwrap_or_else(PoisonError::into_inner);
-                            held.running.remove(&key);
-                            if !went {
-                                held.later.insert(key, Instant::now() + BACKOFF);
-                            }
-                        }
-                        commander.hub_signal().bump();
-                    });
-                }
-            }
-            Err(error) => {
-                tracing::error!(%error, "the batches could not plan");
-                sleep = BACKOFF;
-            }
-        }
-        drop(strong);
-        tokio::select! {
-            changed = changes.changed() => if changed.is_err() { return },
-            () = tokio::time::sleep(sleep.max(Duration::from_millis(1))) => {}
-        }
-    }
+    crate::wake::run::<Batches>(commander).await;
 }
 
 /// Carries out one step and records how it went. Returns whether it went (false: back off).

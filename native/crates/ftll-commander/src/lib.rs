@@ -107,6 +107,8 @@ pub mod transfer;
 pub mod update;
 // Agents' visuals (V1)
 pub mod visual;
+// Threads across machines (A2): the hub, captain and batch loops' one driver
+mod wake;
 // Repos, not folders (G1)
 pub mod repos;
 

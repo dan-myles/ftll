@@ -47,9 +47,8 @@ pub mod federation;
 pub mod grooming;
 pub mod usage;
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use ftll_link::{IncomingRequest, Link, Payload};
 use ftll_protocol::hub::{self, Alert, Hub, HubState, Hubs, InboxEvent, Settings, Wake, WakeState, Worker};
@@ -67,6 +66,7 @@ use tokio::task::AbortHandle;
 use crate::core::Core;
 use crate::server::Commander;
 use crate::server::router;
+use crate::wake::Planned;
 
 pub use wake::{Action, Plan};
 
@@ -210,10 +210,6 @@ pub const HUB: Subject = Subject {
 const SHOWN_PENDING: usize = 50;
 const SHOWN_WAKES: usize = 20;
 const SHOWN_WORKERS: usize = 50;
-/// How long the driver leaves an action that failed before trying it again.
-const BACKOFF: Duration = Duration::from_secs(5);
-/// How long the driver sleeps with nothing due, as a heartbeat.
-const IDLE: Duration = Duration::from_secs(30);
 /// How often a subscriber's hubs are read again with no signal, for what moves silently.
 const RECHECK: Duration = Duration::from_secs(5);
 
@@ -1062,75 +1058,44 @@ pub async fn subscribe(
 
 // The driver
 
-/// What the driver is doing and when it may try a failed action again.
-#[derive(Default)]
-struct Doing {
-    running: HashSet<String>,
-    later: HashMap<String, Instant>,
+/// The hubs' wake loop.
+struct HubWakes;
+
+impl crate::wake::Wake for HubWakes {
+    type Host = Commander;
+    type Action = wake::Action;
+    const NAME: &'static str = "the hub's wake loop";
+
+    fn signal(commander: &Commander) -> &Signal {
+        commander.hub_signal()
+    }
+
+    async fn plan(commander: &Arc<Commander>) -> crate::Result<Planned<wake::Action>> {
+        let now = ftll_store::now();
+        commander
+            .with(move |inner| wake::plan(&mut inner.core, now))
+            .await
+            .map(|plan| Planned {
+                actions: plan.actions,
+                next: plan.next,
+                now,
+                changed: plan.changed,
+            })
+    }
+
+    fn key(action: &wake::Action) -> String {
+        action.key()
+    }
+
+    async fn execute(commander: &Arc<Commander>, action: wake::Action) -> bool {
+        execute(commander, action).await
+    }
 }
 
 /// Runs the wake loop for as long as the commander lives: plans under the lock, does what the
 /// plan says through the router, and records each outcome.
 pub async fn run(commander: Weak<Commander>) {
-    let doing = Arc::new(Mutex::new(Doing::default()));
-    let mut changes = match commander.upgrade() {
-        Some(commander) => commander.hub_signal().subscribe(),
-        None => return,
-    };
-    loop {
-        let Some(strong) = commander.upgrade() else { return };
-        let now = ftll_store::now();
-        let planned = strong.with(move |inner| wake::plan(&mut inner.core, now)).await;
-        let mut sleep = IDLE;
-        match planned {
-            Ok(plan) => {
-                if plan.changed {
-                    strong.hub_signal().bump();
-                }
-                if let Some(next) = plan.next {
-                    let wait = u64::try_from((next - now).max(0)).unwrap_or_default();
-                    sleep = sleep.min(Duration::from_millis(wait));
-                }
-                for action in plan.actions {
-                    let key = action.key();
-                    {
-                        let mut doing = doing.lock().unwrap_or_else(PoisonError::into_inner);
-                        if doing.running.contains(&key) {
-                            continue;
-                        }
-                        if let Some(at) = doing.later.get(&key) {
-                            if *at > Instant::now() {
-                                sleep = sleep.min(*at - Instant::now());
-                                continue;
-                            }
-                            doing.later.remove(&key);
-                        }
-                        doing.running.insert(key.clone());
-                    }
-                    let (commander, doing) = (strong.clone(), doing.clone());
-                    tokio::spawn(async move {
-                        let ok = execute(&commander, action).await;
-                        let mut held = doing.lock().unwrap_or_else(PoisonError::into_inner);
-                        held.running.remove(&key);
-                        if !ok {
-                            held.later.insert(key, Instant::now() + BACKOFF);
-                        }
-                        drop(held);
-                        commander.hub_signal().bump();
-                    });
-                }
-            }
-            Err(error) => {
-                tracing::error!(%error, "the hub's wake loop could not plan");
-                sleep = BACKOFF;
-            }
-        }
-        drop(strong);
-        tokio::select! {
-            changed = changes.changed() => if changed.is_err() { return },
-            () = tokio::time::sleep(sleep.max(Duration::from_millis(1))) => {}
-        }
-    }
+    crate::wake::run::<HubWakes>(commander).await;
 }
 
 /// Does one planned action and records how it went. Returns whether it went (false: back off).
