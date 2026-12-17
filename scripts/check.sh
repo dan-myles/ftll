@@ -97,21 +97,14 @@ test() {
   # selected crates only, and rebuilds dependencies for every new selection). Cargo runs each test
   # binary through this script as its runner, with the environment it always gives tests, and
   # the runner skips the crates the change can't reach.
-  local host libs=()
+  # Doctests run in --full only: the workspace has none that runs, and `cargo test --doc -p`
+  # would build the selected crates again with their own features.
+  local host
   host=$(rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_')
   (
     export FTLL_CHECK_CRATES=" $affected " "CARGO_TARGET_${host}_RUNNER=$PWD/scripts/check.sh --runner"
     step cargo test --workspace --locked --no-fail-fast --tests
   )
-  for crate in $affected; do
-    if cargo metadata --format-version 1 --no-deps --offline |
-      jq -e --arg c "$crate" '.packages[] | select(.name == $c) | any(.targets[]; .kind | index("lib"))' > /dev/null; then
-      libs+=(-p "$crate")
-    fi
-  done
-  if ((${#libs[@]})); then
-    step cargo test --locked --doc "${libs[@]}"
-  fi
 }
 
 # Incremental state is a cache that grows by about 2 GB per crate, target kind and feature set.
