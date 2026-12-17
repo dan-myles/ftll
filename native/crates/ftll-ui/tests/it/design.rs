@@ -84,13 +84,21 @@ fn open(scene: &str, dark: bool) -> Runtime<State> {
     rt
 }
 
-/// A fingerprint of what the frame draws: every instance Rune built, bit for bit, optionally without
-/// `uv`. Live dither steps by moving its texture's `uv`; but the glyph atlas is shared by the whole
-/// test process, and another test's text can move a glyph in it, changing that glyph's `uv` while
-/// the frame looks the same. A still scene is checked without `uv`.
+/// `scripts/check.sh` sets `FTLL_CHECK_TIER=fast` for a change: the gates that walk every scene
+/// then check every `FAST_STRIDE`-th one. `cargo test`, `--full`, the hourly check and the nightly
+/// check all of them.
+const FAST_STRIDE: usize = 8;
+
+fn fast_tier() -> bool {
+    std::env::var_os("FTLL_CHECK_TIER").is_some_and(|tier| tier == "fast")
+}
+
 /// Runs `check` on each item over `RUST_TEST_THREADS` threads (4 when unset) and returns the
-/// results in the items' order. Each item builds its own runtime; the threads share nothing else.
+/// results in the items' order; in the fast tier, on every `FAST_STRIDE`-th item. Each item builds
+/// its own runtime; the threads share nothing else.
 fn par_map<I: Sync, T: Send>(items: &[I], check: impl Fn(&I) -> T + Sync) -> Vec<T> {
+    let stride = if fast_tier() { FAST_STRIDE } else { 1 };
+    let items: Vec<&I> = items.iter().step_by(stride).collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let threads = std::env::var("RUST_TEST_THREADS")
         .ok()
@@ -107,7 +115,7 @@ fn par_map<I: Sync, T: Send>(items: &[I], check: impl Fn(&I) -> T + Sync) -> Vec
                         let Some(item) = items.get(i) else {
                             return found;
                         };
-                        found.push((i, check(item)));
+                        found.push((i, check(*item)));
                     }
                 })
             })
@@ -121,6 +129,10 @@ fn par_map<I: Sync, T: Send>(items: &[I], check: impl Fn(&I) -> T + Sync) -> Vec
     found.into_iter().map(|(_, t)| t).collect()
 }
 
+/// A fingerprint of what the frame draws: every instance Rune built, bit for bit, optionally without
+/// `uv`. Live dither steps by moving its texture's `uv`; but the glyph atlas is shared by the whole
+/// test process, and another test's text can move a glyph in it, changing that glyph's `uv` while
+/// the frame looks the same. A still scene is checked without `uv`.
 fn fingerprint(rt: &Runtime<State>, uv: bool) -> u64 {
     // A multiply-xor mix, not SipHash: it runs on every frame of every scene, and SipHash's
     // unoptimized build was most of what the frame checks cost.
@@ -393,8 +405,9 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
         live += l;
     }
     println!("{still} still scenes drew nothing; {live} live scenes stepped at 12 fps");
+    // The fast tier checks a sample, which can hold fewer of each.
     assert!(
-        still >= 10 && live >= 1,
+        fast_tier() || (still >= 10 && live >= 1),
         "covered {still} still and {live} live scenes"
     );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -434,6 +447,6 @@ fn no_text_runs_under_the_docked_panel() {
     });
     let docked: usize = found.iter().map(|(_, d)| d).sum();
     let problems = found.into_iter().flat_map(|(p, _)| p).collect::<Vec<_>>();
-    assert!(docked > 10, "the panel docked in {docked} scenes");
+    assert!(fast_tier() || docked > 10, "the panel docked in {docked} scenes");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

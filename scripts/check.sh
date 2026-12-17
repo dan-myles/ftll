@@ -103,6 +103,8 @@ test() {
   host=$(rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_')
   (
     export FTLL_CHECK_CRATES=" $affected " "CARGO_TARGET_${host}_RUNNER=$PWD/scripts/check.sh --runner"
+    # Gates that walk every scene check a sample here, and all of them in --full (docs/CHECKS.md).
+    export FTLL_CHECK_TIER=fast
     step cargo test --workspace --locked --no-fail-fast --tests
   )
 }
