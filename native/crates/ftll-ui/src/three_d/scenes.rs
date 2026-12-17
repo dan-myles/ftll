@@ -27,9 +27,14 @@ const SUMMARIES: [&str; 6] = [
     "added Sea",
 ];
 
+/// A take's frame, decoded before the scene goes on, so a scripted scene shows it on the same
+/// frame however busy the machine is. The live tab decodes off the UI thread and shows a take
+/// once its frame is ready.
 fn image(png: &[u8]) -> Option<rune::Image> {
     let (w, h, rgba) = rune::image::png_rgba_bytes(png)?;
-    Some(rune::ImageCache::new(std::sync::Arc::new(|| {})).rgba(w, h, rgba))
+    let image = rune::ImageCache::new(std::sync::Arc::new(|| {})).rgba(w, h, rgba);
+    image.wait().ok()?;
+    Some(image)
 }
 
 /// The thread's 3D tab with the first `seen` takes' frames, the agent `busy` or not.
