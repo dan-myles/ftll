@@ -39,7 +39,7 @@ use ftll_protocol::{
     Command, ErrorCode, ProjectId, Reply, RequestId, RunId, StreamItem, ThreadId, TurnItemBody,
 };
 use rune::{Key, KeyEvent, TextEdit, Tx};
-use rune_kit::diff::{DiffMode, DiffState, FileDiff, LineRef, Mark, Side};
+use rune_kit::diff::{DiffLine, DiffMode, DiffState, FileDiff, LineRef, Mark, Side};
 
 use crate::app::State;
 
@@ -368,6 +368,32 @@ pub fn files_of(diff: &Diff, blob: Option<&str>) -> (Vec<FileDiff>, Vec<usize>) 
     (files, too_large)
 }
 
+/// The needle is nonempty and already lowercase. Bound the scan so a long
+/// pasted query with a repeated prefix still gets the standard string search.
+fn line_matches(text: &str, needle: &str, mut hit: impl FnMut(Range<usize>)) {
+    if needle.len() <= 32 && text.is_ascii() {
+        let bytes = text.as_bytes();
+        let first = needle.as_bytes()[0];
+        let rest = &needle.as_bytes()[1..];
+        let mut from = 0;
+        while let Some(offset) = bytes[from..]
+            .windows(needle.len())
+            .position(|w| w[0].to_ascii_lowercase() == first && w[1..].eq_ignore_ascii_case(rest))
+        {
+            let start = from + offset;
+            from = start + needle.len();
+            hit(start..from);
+        }
+    } else {
+        let lower = text.to_lowercase();
+        // Keep byte offsets in the original line when lowercase changes its length.
+        let hay = if lower.len() == text.len() { &lower } else { text };
+        for (start, _) in hay.match_indices(needle) {
+            hit(start..start + needle.len());
+        }
+    }
+}
+
 /// Every match of `query` (case-insensitive) in the diff's lines, in order.
 pub fn search(diff: &DiffState, query: &str) -> Vec<(usize, LineRef, Range<usize>)> {
     let needle = query.to_lowercase();
@@ -378,21 +404,10 @@ pub fn search(diff: &DiffState, query: &str) -> Vec<(usize, LineRef, Range<usize
     for (f, file) in diff.files().iter().enumerate() {
         for hunk in &file.hunks {
             for line in &hunk.lines {
-                let hay = line.text.to_lowercase();
-                // Lowercasing can change lengths outside ASCII; match on the original then.
-                let text = if hay.len() == line.text.len() {
-                    &hay
-                } else {
-                    &line.text
-                };
                 let side = if line.new.is_some() { Side::New } else { Side::Old };
                 let Some(number) = line.number(side) else { continue };
-                let mut from = 0;
-                while let Some(at) = text[from..].find(&needle) {
-                    let start = from + at;
-                    hits.push((f, LineRef::new(side, number), start..start + needle.len()));
-                    from = start + needle.len().max(1);
-                }
+                let at = LineRef::new(side, number);
+                line_matches(&line.text, &needle, |range| hits.push((f, at, range)));
             }
         }
     }
@@ -960,10 +975,20 @@ impl State {
             };
         }
         if let Some(&(file, at)) = find.hits.get(find.current) {
-            if self.git.diff.collapsed(file) {
-                self.git.diff.set_collapsed(file, false);
+            let diff = &mut self.git.diff;
+            // Let Rune open the file and select its sticky header before layout.
+            // Its usual reveal mounts the last row first to align the target at
+            // the top. Anchor the match directly instead, keeping the line cursor.
+            diff.scroll_to_line(file, at, &mut Tx::default());
+            let saved = diff.cursor();
+            diff.set_cursor(Some(DiffLine { file, at }));
+            let key = diff.cursor_key();
+            diff.set_cursor(saved);
+            if let Some(key) = key {
+                tx.scroll_key_to(key, panel::FILE_HEADER_HEIGHT);
+            } else {
+                diff.scroll_to_line(file, at, tx);
             }
-            self.git.diff.scroll_to_line(file, at, tx);
         }
     }
 

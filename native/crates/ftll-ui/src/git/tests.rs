@@ -320,6 +320,30 @@ fn empty_diffs_keep_navigation_without_counts_or_line_controls() {
 }
 
 #[test]
+fn diff_find_reports_nonoverlapping_byte_ranges_on_both_sides() {
+    use rune_kit::diff::{DiffState, FileDiff, LineRef, Side};
+
+    let diff = DiffState::new(vec![FileDiff::between(
+        Some("a".into()),
+        Some("a".into()),
+        "AaAaA\n",
+        "🦀 aA ÉÉ\nlong repeated prefix long repeated prefix\n",
+    )]);
+    let old = LineRef::new(Side::Old, 1);
+    let new = LineRef::new(Side::New, 1);
+    assert_eq!(
+        super::search(&diff, "aA"),
+        [(0, old, 0..2), (0, old, 2..4), (0, new, 5..7)]
+    );
+    assert_eq!(super::search(&diff, "éé"), [(0, new, 8..12)]);
+    assert_eq!(
+        super::search(&diff, "LONG repeated prefix long repeated prefix"),
+        [(0, LineRef::new(Side::New, 2), 0..41)]
+    );
+    assert!(super::search(&diff, "").is_empty());
+}
+
+#[test]
 fn find_marks_matches_steps_through_them_and_escape_closes_it() {
     let (mut rt, _) = runtime(scenes::diff_turn);
     press(&mut rt, "diff-find-open");
@@ -365,6 +389,28 @@ fn keys_move_through_files_and_hunks_in_the_focused_diff() {
     key(&mut rt, Key::Text("[".into()), Mods::default());
     settle(&mut rt);
     assert_eq!(rt.state.git.diff.visible_file(), 1, "[ moves back");
+}
+
+#[test]
+fn find_wraps_back_to_a_collapsed_file_beyond_the_preview() {
+    let (mut rt, _) = runtime(scenes::diff_large);
+    rt.update(|s, _| {
+        s.set_split(true);
+        s.open_diff_find();
+        s.git.diff.set_collapsed(39, true);
+        s.git.find.as_mut().unwrap().query = TextEdit::new("context_line(499)");
+    });
+    frame(&mut rt);
+    press(&mut rt, "diff-find-next");
+    press(&mut rt, "diff-find-prev");
+    assert!(!rt.state.git.diff.collapsed(39));
+    assert_eq!(rt.state.git.find.as_ref().unwrap().current, 39);
+    let (x, y) = rt.find("df39.c500").expect("last match mounted");
+    assert!(rt.contains("git-diff", x, y), "last match outside the diff");
+    press(&mut rt, "diff-find-next");
+    assert_eq!(rt.state.git.find.as_ref().unwrap().current, 0);
+    let (x, y) = rt.find("df0.c500").expect("first match mounted");
+    assert!(rt.contains("git-diff", x, y), "first match outside the diff");
 }
 
 #[test]

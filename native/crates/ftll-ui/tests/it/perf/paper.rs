@@ -1163,7 +1163,8 @@ fn changes_rest_when_the_chat_is_covered_or_finished() {
 fn changes_scroll_a_large_split_and_find_the_last_file_beyond_the_preview() {
     let _alone = budget_alone();
     let mut runs = [Duration::ZERO; 3];
-    for run in &mut runs {
+    let mut searches = [Duration::ZERO; 3];
+    for (run, search) in runs.iter_mut().zip(&mut searches) {
         let mut rt = window(ftll_ui::git::scenes::diff_large);
         rt.frame(0.);
         finish_thread(&mut rt);
@@ -1192,12 +1193,26 @@ fn changes_scroll_a_large_split_and_find_the_last_file_beyond_the_preview() {
             s.diff_find_step(false, tx);
         });
         rt.frame(FRAME);
-        emit("changes.find", 40, start.elapsed());
+        *search = start.elapsed();
+        emit("changes.find", 40, *search);
+        assert_eq!(rt.state.git.find.as_ref().unwrap().hits.len(), 40);
         assert_eq!(rt.state.git.find.as_ref().unwrap().hits.last().unwrap().0, 39);
+        let (x, y) = rt
+            .find("df0.c500")
+            .expect("first match mounted in the Find frame");
+        assert!(
+            rt.contains("git-diff", x, y),
+            "first match outside the diff at {x}, {y}"
+        );
         rests(&mut rt, "expanded split");
     }
     runs.sort();
     assert!(runs[1] < Duration::from_millis(8), "split scroll p99 {runs:?}");
+    searches.sort();
+    assert!(
+        searches[1] < Duration::from_micros(8_333),
+        "split find {searches:?}"
+    );
 }
 
 #[test]

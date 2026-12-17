@@ -23,6 +23,7 @@ pub const PANEL: &str = "git-panel";
 pub const FIND_FIELD: &str = "diff-find-input";
 /// The diff view's key.
 pub const DIFF: &str = "git-diff";
+pub(super) const FILE_HEADER_HEIGHT: f32 = 45.;
 
 /// The glass key of the panel when it floats over the main column.
 pub const OVERLAY_GLASS: &str = "side-overlay";
@@ -663,7 +664,7 @@ fn content(s: &State, th: &Theme, choice: &Choice) -> El {
         } else {
             text::PATCH
         }))
-        .header_height(45.)
+        .header_height(FILE_HEADER_HEIGHT)
         .file_header(move |s: &State, i, collapsed| {
             let file = &s.git.diff.files()[i];
             let th = &theme_copy;
