@@ -46,6 +46,18 @@ pub enum Job {
     },
     /// Stop a run left behind: a canceled item's, or a try given up whose machine came back.
     Stop { thread: ThreadId, run: RunId },
+    /// Send an ended try's unanswered create to its machine again, now it is back, to learn the
+    /// thread it made and retire it.
+    Reclaim {
+        batch: BatchId,
+        idx: u32,
+        attempt: u32,
+        project: ProjectId,
+        title: String,
+        model: Option<String>,
+        machine: MachineId,
+        worktree: bool,
+    },
 }
 
 impl Job {
@@ -54,7 +66,10 @@ impl Job {
         match self {
             Job::Create {
                 batch, idx, attempt, ..
-            } => format!("swarm/{batch}/{idx}/{attempt}/create"),
+            }
+            | Job::Reclaim {
+                batch, idx, attempt, ..
+            } => create_request(batch, *idx, *attempt),
             Job::Brief {
                 batch, idx, attempt, ..
             } => format!("swarm/{batch}/{idx}/{attempt}/brief"),
@@ -65,7 +80,7 @@ impl Job {
     /// The machine it needs online, when it names one.
     pub fn machine(&self) -> Option<&MachineId> {
         match self {
-            Job::Create { machine, .. } => Some(machine),
+            Job::Create { machine, .. } | Job::Reclaim { machine, .. } => Some(machine),
             _ => None,
         }
     }
@@ -79,7 +94,7 @@ impl Job {
             | Job::Brief {
                 batch, idx, attempt, ..
             } => (batch, *idx, *attempt),
-            Job::Stop { .. } => return Ok(true),
+            Job::Stop { .. } | Job::Reclaim { .. } => return Ok(true),
         };
         let Some((row, item)) = current(core, batch, idx, attempt)? else {
             return Ok(false);
@@ -89,7 +104,7 @@ impl Job {
                 item.thread.is_none() && item.machine.as_ref() == Some(machine) && item.project == *project
             }
             Job::Brief { thread, .. } => !item.briefed && item.thread.as_ref() == Some(thread),
-            Job::Stop { .. } => unreachable!(),
+            Job::Stop { .. } | Job::Reclaim { .. } => unreachable!(),
         };
         let allowed = super::held_to(core, &row)?;
         Ok(same && permits(allowed.as_deref(), &item) && dispatching(core, &row)?)
@@ -100,6 +115,14 @@ impl Job {
         let request = RequestId(self.key());
         match self {
             Job::Create {
+                project,
+                title,
+                model,
+                machine,
+                worktree,
+                ..
+            }
+            | Job::Reclaim {
                 project,
                 title,
                 model,
@@ -219,7 +242,101 @@ pub fn plan(core: &mut Core, now: Millis) -> crate::Result<Plan> {
         }
     }
     stops(core, now, &mut plan)?;
+    reclaims(core, &mut plan)?;
     Ok(plan)
+}
+
+/// A create's request id: one per item's try, so a satellite answers a repeat from its receipt.
+fn create_request(batch: &BatchId, idx: u32, attempt: u32) -> String {
+    format!("swarm/{batch}/{idx}/{attempt}/create")
+}
+
+/// Notes `job`'s create as sent, before it goes: until its answer is recorded, its thread may
+/// exist on its machine with nobody knowing.
+pub fn sent(core: &mut Core, job: &Job, now: Millis) -> crate::Result<()> {
+    if let Job::Create {
+        batch,
+        idx,
+        attempt,
+        machine,
+        ..
+    } = job
+    {
+        core.conn().execute(
+            "INSERT OR IGNORE INTO swarm_sent (request, batch, idx, attempt, machine, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                create_request(batch, *idx, *attempt),
+                batch.as_str(),
+                idx,
+                attempt,
+                machine.as_str(),
+                now
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+fn was_sent(core: &Core, item: &ItemRow) -> crate::Result<bool> {
+    Ok(core
+        .conn()
+        .query_row(
+            "SELECT 1 FROM swarm_sent WHERE request = ?1",
+            [create_request(&item.batch, item.idx, item.attempt)],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+fn answered(core: &mut Core, request: &str) -> crate::Result<()> {
+    core.conn()
+        .execute("DELETE FROM swarm_sent WHERE request = ?1", [request])?;
+    Ok(())
+}
+
+/// Unanswered creates of tries that ended, whose machine is back: sent again to learn their thread.
+fn reclaims(core: &mut Core, plan: &mut Plan) -> crate::Result<()> {
+    let sent: Vec<(BatchId, u32, u32, MachineId)> = {
+        let mut statement = core
+            .conn()
+            .prepare_cached("SELECT batch, idx, attempt, machine FROM swarm_sent ORDER BY at, request")?;
+        let rows = statement.query_map([], |r| {
+            Ok((BatchId(r.get(0)?), r.get(1)?, r.get(2)?, MachineId(r.get(3)?)))
+        })?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    if sent.is_empty() {
+        return Ok(());
+    }
+    let fleet = Fleet::read(core)?;
+    for (batch, idx, attempt, machine) in sent {
+        let row = super::load(core.conn(), &batch)?;
+        let item = super::items(core.conn(), &batch)?
+            .into_iter()
+            .find(|i| i.idx == idx);
+        let (Some(row), Some(item)) = (row, item) else {
+            answered(core, &create_request(&batch, idx, attempt))?;
+            continue;
+        };
+        // The current try's create goes again as its own step.
+        let ended = item.attempt != attempt || item.state != ItemState::Starting;
+        if !ended || !fleet.is_online(&machine) {
+            continue;
+        }
+        plan.jobs.push(Job::Reclaim {
+            batch,
+            idx,
+            attempt,
+            project: item.project.clone(),
+            title: title(&row, &item),
+            model: item.model.clone(),
+            machine,
+            worktree: row.worktree,
+        });
+    }
+    Ok(())
 }
 
 fn dispatching(core: &Core, batch: &Row) -> crate::Result<bool> {
@@ -244,10 +361,14 @@ fn step(core: &mut Core, batch: &Row, fleet: &mut Fleet, now: Millis, plan: &mut
     {
         // A narrower machine list applies to every worker that has yet to start.
         if item.state == ItemState::Starting && !item.briefed && !permits(allowed.as_deref(), &item) {
-            if let Some(thread) = &item.thread {
-                retire(core, thread, now)?;
+            // Its create went, or its thread exists: a new try, since another machine would run
+            // this one's request again.
+            let why = "the swarm’s allowed machines changed";
+            if item.thread.is_some() || was_sent(core, &item)? {
+                give_up(core, batch, &item, why, true, now)?;
+            } else {
+                requeue(core, &item, why)?;
             }
-            requeue(core, &item, "the swarm’s allowed machines changed")?;
             plan.changed = true;
         } else {
             plan.changed |= observe(core, batch, &item, fleet, now, plan)?;
@@ -389,25 +510,32 @@ fn observe(
     let machine = item.machine.clone();
     let gone = machine.as_ref().is_some_and(|m| !fleet.is_online(m));
     let Some(thread) = item.thread.clone() else {
-        // Placed, its thread not made yet. Gone: nothing ran there, so it goes elsewhere now.
-        if gone {
-            let why = format!(
-                "placed again: {} went offline before it started",
-                machine.as_ref().map_or("its machine", MachineId::as_str)
-            );
-            requeue(core, item, &why)?;
+        // Placed, its thread not made yet. Gone with its create unsent: nothing ran there, so it
+        // goes elsewhere now. Sent: the create may have made a thread there, and under the same
+        // request id another machine would make a second, so the try waits for its machine for a
+        // while, then ends and a new try goes elsewhere.
+        if let Some(machine) = machine.filter(|_| gone) {
+            let why = format!("placed again: {machine} went offline before it started");
+            if !was_sent(core, item)? {
+                requeue(core, item, &why)?;
+                return Ok(true);
+            }
+            let since = fleet.gone_since.get(&machine).copied().unwrap_or(now);
+            let lost = Millis::from(batch.retry.lost_after_s) * 1000;
+            if now - since < lost {
+                plan.at(since + lost);
+                return Ok(false);
+            }
+            give_up(core, batch, item, &why, true, now)?;
             return Ok(true);
         }
         return Ok(false);
     };
     if !item.briefed {
-        if gone {
-            let why = format!(
-                "placed again: {} went offline before it started",
-                machine.as_ref().map_or("its machine", MachineId::as_str)
-            );
-            retire(core, &thread, now)?;
-            requeue(core, item, &why)?;
+        if let Some(machine) = machine.filter(|_| gone) {
+            // Its thread is known: retired, and a new try (a new request id) goes elsewhere.
+            let why = format!("placed again: {machine} went offline before it started");
+            give_up(core, batch, item, &why, true, now)?;
             return Ok(true);
         }
         return Ok(false);
@@ -836,6 +964,10 @@ pub fn record(
             if item.thread.is_some() || item.machine.as_ref() != Some(machine) {
                 return Ok(true);
             }
+            // An answer, not a lost one: whatever the create made is known from here on.
+            if !matches!(&outcome, Err(error) if retryable(error.code)) {
+                answered(core, &create_request(batch, *idx, *attempt))?;
+            }
             match outcome {
                 Ok(Reply::Thread { thread })
                     if thread.project != item.project
@@ -846,6 +978,11 @@ pub fn record(
                             .is_some_and(|w| !w.repositories.is_empty())
                         || (row.worktree && !thread.workspace.as_ref().is_some_and(|w| w.worktree)) =>
                 {
+                    core.conn().execute(
+                        "INSERT OR IGNORE INTO swarm_threads (thread, batch, idx, attempt, retired, at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                        params![thread.id.as_str(), batch.as_str(), idx, attempt, now],
+                    )?;
                     give_up(
                         core,
                         &row,
@@ -885,6 +1022,10 @@ pub fn record(
                     })?;
                     core.hub_signal().bump();
                     Ok(true)
+                }
+                // Its machine is gone and the create may have run: it waits there (`observe`).
+                Err(error) if error.code == ErrorCode::Unreachable && !online && was_sent(core, &item)? => {
+                    Ok(false)
                 }
                 Err(error) if error.code == ErrorCode::Unreachable && !online => {
                     // Its machine is gone: placed again by the next plan.
@@ -974,5 +1115,29 @@ pub fn record(
             }
         }
         Job::Stop { .. } => Ok(outcome.is_ok()),
+        Job::Reclaim {
+            batch, idx, attempt, ..
+        } => {
+            let request = create_request(batch, *idx, *attempt);
+            match outcome {
+                Ok(Reply::Thread { thread }) => {
+                    core.conn().execute(
+                        "INSERT INTO swarm_threads (thread, batch, idx, attempt, retired, at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+                         ON CONFLICT (thread) DO UPDATE SET retired = coalesce(retired, ?5)",
+                        params![thread.id.as_str(), batch.as_str(), idx, attempt, now],
+                    )?;
+                    answered(core, &request)?;
+                    tracing::info!(%request, thread = %thread.id, "an ended try's thread is retired");
+                    Ok(true)
+                }
+                Err(error) if retryable(error.code) => Ok(false),
+                // Refused: it never made a thread.
+                Ok(_) | Err(_) => {
+                    answered(core, &request)?;
+                    Ok(true)
+                }
+            }
+        }
     }
 }

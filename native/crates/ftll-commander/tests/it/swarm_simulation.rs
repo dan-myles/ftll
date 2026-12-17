@@ -6,11 +6,13 @@
 //!
 //! Faults: a satellite goes away (killed, its runs gone, or a dropped link, its runs going on) and
 //! comes back; the commander restarts and crashes between a mirror's commit and the feed; replies
-//! are lost on the way back; a person cancels.
+//! are lost on the way back; a link drops while a create is on it, after the satellite made the
+//! thread; a person cancels.
 //!
 //! Invariants: never more than 4 items at work, by the commander's rows or by the runs going on
 //! the satellites for items' current threads; both machines used; a try's thread is briefed at
-//! most once; tries stay within the policy; once quiet, every item settled, exactly one
+//! most once; tries stay within the policy; no create makes a thread on two satellites, and every
+//! thread a create made is the batch's (a try's, or retired once its machine was back); once quiet, every item settled, exactly one
 //! `swarm.settled` in the log and one `batch_settled` in the swarm's inbox (and nothing else from
 //! the batch's threads), and no run left behind still going.
 //!
@@ -388,6 +390,35 @@ impl World {
         Ok(count)
     }
 
+    /// Plans and acts, but the link to satellite `at` drops while a create for it is on the wire,
+    /// after the satellite made the thread: the driver hears it may have run.
+    fn step_cut(&mut self, at: usize) -> Result<usize, String> {
+        let now = self.now;
+        let plan = swarm::plan::plan(self.core(), now).unwrap();
+        self.check_bound()?;
+        let count = plan.jobs.len();
+        let mut cut = false;
+        for job in plan.jobs {
+            let target = job.machine().map(|machine| self.sat_of(machine));
+            if !cut && matches!(job, Job::Create { .. }) && target == Some(at) && self.sats[at].online {
+                cut = true;
+                self.act(job.clone(), true);
+                self.go_away(at, false);
+                let (request, ..) = job.command();
+                self.trace.push(format!("{request}'s link dropped mid-send"));
+                let outcome = Err(RpcError::new(
+                    ErrorCode::Unreachable,
+                    "the link went while sending this",
+                ));
+                swarm::plan::record(self.core(), &job, outcome, false, now).unwrap();
+            } else {
+                self.act(job, false);
+            }
+        }
+        self.check_bound()?;
+        Ok(count)
+    }
+
     fn act(&mut self, job: Job, lose: bool) {
         let (request, ..) = job.command();
         let (outcome, online) = match &job {
@@ -396,8 +427,19 @@ impl World {
                 project,
                 worktree,
                 ..
+            }
+            | Job::Reclaim {
+                machine,
+                project,
+                worktree,
+                ..
             } => {
                 let at = self.sat_of(machine);
+                if matches!(job, Job::Create { .. }) && self.sats[at].online {
+                    // As the driver does before it sends one.
+                    let now = self.now;
+                    swarm::plan::sent(self.core(), &job, now).unwrap();
+                }
                 if !self.sats[at].online {
                     (Err(RpcError::new(ErrorCode::Unreachable, "offline")), false)
                 } else {
@@ -793,7 +835,8 @@ fn run_seed(seed: u64) -> Result<Seen, String> {
                 world.crash_mid_mirror(at);
                 Ok(())
             }
-            92..93 if !canceled && rng.percent(30) => {
+            92..95 => world.step_cut(at).map(|_| ()),
+            95..96 if !canceled && rng.percent(30) => {
                 canceled = true;
                 world.trace.push("canceled".into());
                 let (batch, now) = (world.batch.clone(), world.now);
@@ -904,6 +947,28 @@ fn run_seed(seed: u64) -> Result<Seen, String> {
     }
     if world.machines_used.len() != 2 {
         problems.push(format!("only {:?} were used", world.machines_used));
+    }
+    let mut creates: HashMap<&RequestId, usize> = HashMap::new();
+    for sat in &world.sats {
+        for request in sat.receipts.keys().filter(|r| r.as_str().ends_with("/create")) {
+            *creates.entry(request).or_default() += 1;
+        }
+    }
+    if let Some((request, n)) = creates.iter().find(|(_, n)| **n > 1) {
+        problems.push(format!("{request} made a thread on {n} satellites"));
+    }
+    let known: HashSet<String> = audit.threads.iter().cloned().collect();
+    let mut orphans: Vec<_> = world
+        .made
+        .keys()
+        .filter(|t| !known.contains(t.as_str()))
+        .collect();
+    orphans.sort();
+    if !orphans.is_empty() {
+        problems.push(format!("threads the batch never learned of: {orphans:?}"));
+    }
+    if !audit.sent.is_empty() {
+        problems.push(format!("creates sent and never answered: {:?}", audit.sent));
     }
     if let Some((thread, n)) = world.briefs.iter().find(|(_, n)| **n > 1) {
         problems.push(format!("{thread} was briefed {n} times"));
@@ -1390,4 +1455,128 @@ fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
     world.restart();
     assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
     assert!(swarm::running(&db).unwrap().is_empty());
+}
+
+/// The threads satellite `at` made that the batch knows of, and those it doesn't.
+fn reclaimed(world: &mut World, at: usize) -> (usize, Vec<ThreadId>) {
+    let known: HashSet<String> = swarm::audit(world.core()).unwrap().threads.into_iter().collect();
+    let made: Vec<ThreadId> = world
+        .made
+        .iter()
+        .filter(|(_, sat)| **sat == at)
+        .map(|(thread, _)| thread.clone())
+        .collect();
+    let missing = made
+        .iter()
+        .filter(|t| !known.contains(t.as_str()))
+        .cloned()
+        .collect();
+    (made.len(), missing)
+}
+
+#[test]
+fn a_create_given_up_while_its_machine_was_away_is_reclaimed_after_a_restart() {
+    let mut world = World::new(Collect::Report, false);
+    // The first creates run, but every answer is lost: no item knows its thread.
+    world.step(true).unwrap();
+    world.go_away(0, false);
+    world.now += 31_000;
+    world.step(false).unwrap();
+    let abandoned = swarm::audit(world.core()).unwrap().sent;
+    assert!(
+        !abandoned.is_empty(),
+        "the items placed on sat-1 gave up their try"
+    );
+    world.restart();
+    assert_eq!(
+        swarm::audit(world.core()).unwrap().sent,
+        abandoned,
+        "a restart keeps them"
+    );
+    world.come_back(0);
+    world.step(false).unwrap();
+    assert!(
+        swarm::audit(world.core()).unwrap().sent.is_empty(),
+        "all reclaimed once sat-1 is back"
+    );
+    let (made, missing) = reclaimed(&mut world, 0);
+    assert!(
+        made > 0 && missing.is_empty(),
+        "every thread sat-1 made is the batch's: {missing:?}"
+    );
+    assert!(
+        world.briefs.keys().all(|thread| world.made[thread] != 0),
+        "no reclaimed thread was ever briefed"
+    );
+}
+
+#[test]
+fn a_create_sent_but_never_arrived_is_made_and_retired_when_its_machine_is_back() {
+    let mut world = World::new(Collect::Report, false);
+    let now = world.now;
+    let creates: Vec<Job> = swarm::plan::plan(world.core(), now)
+        .unwrap()
+        .jobs
+        .into_iter()
+        .filter(|job| matches!(job, Job::Create { machine, .. } if machine.as_str() == "sat-1"))
+        .collect();
+    assert!(!creates.is_empty());
+    // The driver notes each as sent, and the machine goes before any of them arrives.
+    for job in &creates {
+        swarm::plan::sent(world.core(), job, now).unwrap();
+    }
+    world.go_away(0, false);
+    for job in creates {
+        world.act(job, false);
+    }
+    world.now += 31_000;
+    world.step(false).unwrap();
+    assert!(
+        !swarm::audit(world.core()).unwrap().sent.is_empty(),
+        "the ended tries keep their creates"
+    );
+    assert_eq!(reclaimed(&mut world, 0).0, 0, "nothing ran on sat-1 yet");
+    world.come_back(0);
+    world.step(false).unwrap();
+    assert!(swarm::audit(world.core()).unwrap().sent.is_empty());
+    let (made, missing) = reclaimed(&mut world, 0);
+    assert!(
+        made > 0 && missing.is_empty(),
+        "the late creates' threads are the batch's: {missing:?}"
+    );
+    assert!(
+        world.briefs.keys().all(|thread| world.made[thread] != 0),
+        "no reclaimed thread was ever briefed"
+    );
+}
+
+#[test]
+fn a_create_never_sent_is_placed_again_at_once_and_leaves_nothing_to_reclaim() {
+    let mut world = World::new(Collect::Report, false);
+    let now = world.now;
+    swarm::plan::plan(world.core(), now).unwrap();
+    // Placed on both machines; sat-1 goes before any create is sent.
+    world.go_away(0, false);
+    world.step(false).unwrap();
+    world.deliver_all();
+    world.step(false).unwrap();
+    let now = world.now;
+    let batch = swarm::snapshot(world.core(), now)
+        .unwrap()
+        .into_iter()
+        .find(|b| b.id == world.batch)
+        .unwrap();
+    let starting: Vec<_> = batch.items.iter().filter(|i| i.machine.is_some()).collect();
+    assert!(!starting.is_empty());
+    assert!(
+        starting
+            .iter()
+            .all(|i| i.attempt == 1 && i.machine.as_ref().is_some_and(|m| m.as_str() == "sat-2")),
+        "placed again on sat-2 at once, on the same try: {starting:?}"
+    );
+    assert!(
+        swarm::audit(world.core()).unwrap().sent.is_empty(),
+        "nothing waits to be reclaimed"
+    );
+    assert_eq!(reclaimed(&mut world, 0).0, 0);
 }

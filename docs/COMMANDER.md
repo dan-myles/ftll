@@ -2005,9 +2005,14 @@ commands, the driver; `plan.rs` the plan and records; `tool.rs` `ftll_swarm`'s t
   satellites' receipts make each land once. A working item is read from its thread's mirror: its
   turn ended completed is done with its final answer; failed is tried again on a fresh thread
   while tries remain (`retry.failed`); stopped by a person ends it failed.
-- **A machine that goes away.** An item placed there and not yet briefed is placed again at once
-  on the same try (nothing ran). One working there is tried again once the machine has been gone
-  `retry.lost_after_s` (30 s): its old thread is kept as left behind, and if its run shows again
+- **A machine that goes away.** An item placed there whose create was never sent is placed again
+  at once on the same try. One whose create went with no answer recorded (`swarm_sent`) may have a
+  thread there, and another machine would make a second under the same request id, so it waits
+  for its machine for `retry.lost_after_s` (30 s), then ends that try and a new try goes elsewhere;
+  so does one whose thread is known but not yet briefed. A try that ends with its create
+  unanswered (also by a cancel) has the create sent to its machine again once it is back, and the
+  thread its receipt names is retired. One working there is tried again once the machine has been
+  gone `retry.lost_after_s`: its old thread is kept as left behind, and if its run shows again
   (the machine came back) it is stopped, as a canceled item's run is.
 - **Settling, once.** When every item has settled, one transaction moves the batch to done (or
   canceled), writes the collected report (`collect: report`: every item's final answer and the

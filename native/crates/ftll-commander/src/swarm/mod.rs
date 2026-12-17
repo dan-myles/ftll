@@ -105,6 +105,19 @@ pub const SWARM: Subject = Subject {
         // 2: the target of an item survives restarts, new attempts and later stages.
         "ALTER TABLE swarm_items ADD COLUMN project TEXT NOT NULL DEFAULT '';
      UPDATE swarm_items SET project = (SELECT project FROM swarm_batches WHERE id = swarm_items.batch);",
+        // 3: every create sent to a machine whose answer isn't recorded yet. A try that ends with
+        // one here (its machine away too long, a cancel) has its create sent there again once the
+        // machine is back, to learn the thread it made and retire it.
+        "
+    CREATE TABLE swarm_sent (
+        request TEXT PRIMARY KEY,
+        batch TEXT NOT NULL,
+        idx INTEGER NOT NULL,
+        attempt INTEGER NOT NULL,
+        machine TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );
+    ",
     ],
     legacy: &[],
 };
@@ -695,7 +708,22 @@ async fn execute(commander: &Arc<Commander>, job: Job) -> bool {
         job
     };
     let (request, command, delivery) = job.command();
-    let outcome = if matches!(job, Job::Create { .. }) {
+    if let Job::Create { machine, .. } = &job
+        && commander.is_online(machine)
+    {
+        let create = job.clone();
+        let noted = commander
+            .with(move |inner| {
+                let now = inner.core.now();
+                plan::sent(&mut inner.core, &create, now)
+            })
+            .await;
+        if let Err(error) = noted {
+            tracing::error!(%error, "a batch's create couldn't be noted as sent");
+            return false;
+        }
+    }
+    let outcome = if matches!(job, Job::Create { .. } | Job::Reclaim { .. }) {
         crate::server::router::batch_thread(commander, request, command, delivery).await
     } else {
         crate::server::router::command(commander, request, command, delivery).await
@@ -802,6 +830,10 @@ pub fn rollup(conn: &rusqlite::Connection, batch: &BatchId) -> crate::Result<Rol
 #[derive(Debug, Default)]
 pub struct Audit {
     pub batches: Vec<(String, String)>,
+    /// Every thread a try made that the batch knows of, retired or not.
+    pub threads: Vec<String>,
+    /// Creates sent with no answer recorded.
+    pub sent: Vec<String>,
     /// Inbox origins `batch:<id>`, hub's and captains' together.
     pub inbox: Vec<String>,
     pub settled_events: Vec<String>,
@@ -813,6 +845,14 @@ pub fn audit(core: &Core) -> crate::Result<Audit> {
     let mut statement = conn.prepare("SELECT id, state FROM swarm_batches ORDER BY created, id")?;
     let batches = statement
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut statement = conn.prepare("SELECT thread FROM swarm_threads ORDER BY thread")?;
+    let threads = statement
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut statement = conn.prepare("SELECT request FROM swarm_sent ORDER BY request")?;
+    let sent = statement
+        .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut inbox = Vec::new();
     for table in ["hub_inbox", "captain_inbox"] {
@@ -832,6 +872,8 @@ pub fn audit(core: &Core) -> crate::Result<Audit> {
         .collect();
     Ok(Audit {
         batches,
+        threads,
+        sent,
         inbox,
         settled_events,
     })
