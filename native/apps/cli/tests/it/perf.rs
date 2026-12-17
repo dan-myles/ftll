@@ -5,6 +5,10 @@
 //!
 //! `cargo test --release -p ftll-cli --test it perf:: -- --nocapture`
 
+#[cfg(target_os = "macos")]
+mod live;
+mod scale;
+
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -333,6 +337,10 @@ fn ftll_up_starts_quickly_and_rests_small() {
         // At rest: a moment after start, nothing asked of it.
         std::thread::sleep(Duration::from_millis(500));
         rest = rss_mib(child.id());
+        emit(
+            "up.sample",
+            json!({"ready_ms": ms(*ready.last().unwrap()), "rss_mib": rest}),
+        );
         let _ = std::process::Command::new("kill")
             .args(["-TERM", &child.id().to_string()])
             .status();

@@ -383,7 +383,7 @@ mod inbox;
 #[cfg(unix)]
 mod links;
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 #[cfg(unix)]
 mod navigation;
 #[cfg(unix)]

@@ -21,9 +21,9 @@ pub(super) struct Desktop {
     _dir: tempfile::TempDir,
 }
 
-pub(super) struct Inspector(pub(super) BufReader<UnixStream>);
+pub(crate) struct Inspector(pub(crate) BufReader<UnixStream>);
 impl Inspector {
-    pub(super) async fn call(&mut self, method: &str, mut params: Value) -> Value {
+    pub(crate) async fn call(&mut self, method: &str, mut params: Value) -> Value {
         params["timeout"] = json!(60);
         if method == "input" {
             params["awaitFrame"] = json!(false);
