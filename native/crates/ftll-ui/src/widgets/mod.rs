@@ -9,8 +9,8 @@ mod toast;
 pub use confirm::{
     Question, above_composer, below_picker, confirm, sheet, sheet_with, solid_sheet, text_sheet,
 };
-pub(crate) use menu::menu_panel;
 pub use menu::{Entry, MenuAt, menu};
+pub(crate) use menu::{menu_panel, thread_menu};
 pub use toast::{ToastAction, toast};
 
 /// A failed read stays where its result belongs. Keep the action at its label

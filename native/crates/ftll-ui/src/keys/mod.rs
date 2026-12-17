@@ -404,6 +404,20 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 /// The keys in effect, after the focused control and the open dialogs had theirs.
 pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     let context = when::Context::of(s);
+    // The archive also has a Find field when no transcript is open.
+    if s.sidebar.view == crate::sidebar::View::Threads
+        && s.sidebar.pane == crate::sidebar::Pane::Archived
+        && !s.sidebar.closed
+        && !s.palette.open
+        && !s.sidebar.settings
+        && s.keys
+            .keymap
+            .resolve(key, context.with(when::Flag::ThreadOpen, true))
+            .is_some_and(|i| registry()[i].id == "thread.find")
+    {
+        tx.focus("archive-search", true);
+        return true;
+    }
     let Some(index) = s.keys.keymap.resolve(key, context) else {
         return false;
     };

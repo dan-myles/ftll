@@ -30,6 +30,9 @@ pub fn too_long(s: &State) -> bool {
 /// The field's placeholder (DESIGN §11.1): what to do here, never key help (that is the send
 /// button's tooltip).
 fn placeholder(s: &State) -> String {
+    if s.selected_archived() {
+        return localized!(s, "Add a follow-up…", "Añade un mensaje…");
+    }
     if let Some(name) = s.disconnected_commander() {
         return localized!(
             s,
@@ -67,6 +70,13 @@ fn placeholder(s: &State) -> String {
 
 /// What Return does, and the other way, for the send button's tooltip.
 pub fn send_help(s: &State) -> String {
+    if s.selected_archived() {
+        return localized!(
+            s,
+            "Restore this thread before sending. Your draft will stay here.",
+            "Restaura este hilo antes de enviar. Se conservará el borrador."
+        );
+    }
     let enter = s.tr("Return");
     let shift_enter = s.tr("Shift+Return");
     let send = match s.composer.prefs.send_key {
@@ -383,6 +393,10 @@ impl State {
         if text.is_empty() && self.composer.attachments.is_empty() && !reviewed {
             return;
         }
+        if self.selected_archived() {
+            self.ask_restore(thread);
+            return;
+        }
         if too_long(self) {
             self.notice = Some(localized!(
                 self,
@@ -468,6 +482,10 @@ impl State {
         let Some(thread) = self.selected.clone() else {
             return;
         };
+        if self.selected_archived() {
+            self.ask_restore(thread);
+            return;
+        }
         let sent = match slash {
             Slash::Model => {
                 self.open_model_picker();

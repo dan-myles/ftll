@@ -86,7 +86,10 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .as_ref()
         .and_then(|id| s.store.unavailable.get(id))
         .is_some_and(|error| error.code == ftll_protocol::ErrorCode::NotFound);
-    if !missing && let Some((current, project)) = new_thread(s) {
+    if !missing
+        && !s.selected_archived()
+        && let Some((current, project)) = new_thread(s)
+    {
         thread = thread.child(start(s, th, window.1, current, project));
     } else {
         let chief = s.chief_selected();
@@ -207,7 +210,9 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
         _ => None,
     });
     let label = if resuming.is_some() { None } else { label };
+    let archived = shell_thread.is_some_and(|t| t.sidebar.shelf == ftll_protocol::Shelf::Archived);
     let bar_of = Bar {
+        archived,
         title: if s.sidebar.closed { String::new() } else { title },
         thread: id.clone(),
         side_parent: shell_thread
@@ -319,6 +324,7 @@ impl State {
 /// What the thread's bar shows.
 #[derive(Hash)]
 struct Bar {
+    archived: bool,
     title: String,
     /// The open thread, so a title of another thread cuts and a new title of this one fades.
     thread: ftll_protocol::ThreadId,
@@ -360,7 +366,7 @@ fn bar(th: &Theme, b: Bar) -> El {
         .pr(space::X3)
         .gap(space::X2)
         .center_y();
-    if b.bare { row_el } else { glass::bar(th, row_el) }
+    let header = if b.bare { row_el } else { glass::bar(th, row_el) }
         .children(b.project.map(|name| {
             row()
                 .key("thread-project")
@@ -432,7 +438,19 @@ fn bar(th: &Theme, b: Bar) -> El {
                     s.open_thread(parent.clone());
                 }
             })
-        }))
+        }));
+    if b.archived {
+        return header.child(el().grow(1.)).child(theme::motion::replace(
+            theme::button(
+                th,
+                "restore-thread-open",
+                &localized!(th, "Restore thread", "Restaurar hilo"),
+                Tone::Primary,
+            )
+            .on_press(move |s: &mut State| s.ask_restore(b.thread.clone())),
+        ));
+    }
+    header
         // git: where the thread works and its branch. The composer hosts these once it has a toolbar.
         .children(b.git.as_ref().map(|g| {
             // The branch belongs to this thread. Its position in the previous

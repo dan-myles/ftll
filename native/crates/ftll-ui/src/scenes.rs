@@ -282,6 +282,7 @@ pub const SCENES: &[Scene] = &[
     ("sidebar-menu-before-forks", sidebar::menu_before_forks),
     ("sidebar-search", sidebar::search),
     ("sidebar-archived", sidebar::archived),
+    ("restore-thread", sidebar::restore),
     ("sidebar-toast", sidebar::toast),
     ("sidebar-confirm", sidebar::confirm),
     ("sidebar-rename", sidebar::rename),

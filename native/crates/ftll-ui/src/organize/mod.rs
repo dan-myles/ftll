@@ -46,6 +46,7 @@ pub struct Organize {
 enum ThreadAction {
     Rename(ThreadId, Box<TextEdit>),
     Archive(ThreadId),
+    Restore(ThreadId, Box<threads::Restore>),
 }
 
 pub(crate) fn selected_title(title: &str) -> TextEdit {
@@ -82,7 +83,7 @@ pub struct GroupDialog {
 
 impl Organize {
     pub(crate) fn forget(&mut self, thread: &ThreadId) {
-        if matches!(&self.action, Some(ThreadAction::Rename(id, _) | ThreadAction::Archive(id)) if id == thread)
+        if matches!(&self.action, Some(ThreadAction::Rename(id, _) | ThreadAction::Archive(id) | ThreadAction::Restore(id, _)) if id == thread)
         {
             self.action = None;
         }
@@ -112,7 +113,7 @@ impl State {
         })
     }
 
-    fn organize_zone(&mut self) -> jiff::tz::TimeZone {
+    pub(crate) fn organize_zone(&mut self) -> jiff::tz::TimeZone {
         self.organize
             .zone
             .get_or_insert_with(ftll_client::device::local_zone)

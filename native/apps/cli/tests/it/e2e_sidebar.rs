@@ -172,6 +172,7 @@ async fn organize_threads_and_find_a_message_on_another_machine() {
         {"t":5.1,"type":"move","key":format!("unarchive-{id}"),"wait_s":60},
         {"t":5.4,"type":"mark","name":"before"},
         {"t":5.7,"key":format!("unarchive-{id}")},
+        {"t":5.85,"key":"restore-go","wait_s":60},
         {"t":6.0,"type":"move","key":"archived-empty","wait_s":60},
         {"t":6.3,"key":"archived-back"},
         {"t":6.6,"key":menu,"wait_s":60},

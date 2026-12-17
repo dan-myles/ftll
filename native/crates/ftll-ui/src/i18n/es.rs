@@ -2383,7 +2383,9 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         }
         "This thread has no restore to undo" => "No hay restauraciones que deshacer en este hilo",
         "This thread is no longer available." => "Este hilo ya no está disponible.",
-        "This thread started before forks were supported." => "Este hilo es anterior a las bifurcaciones.",
+        "This conversation predates saved agent sessions." => {
+            "Esta conversación es anterior al guardado de sesiones del agente."
+        }
         "This thread" => "Este hilo",
         "This thread's files open here." => "Aquí se abren los archivos de este hilo.",
         "This thread's folder is empty." => "La carpeta de este hilo está vacía.",

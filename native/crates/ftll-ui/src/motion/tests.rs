@@ -1673,6 +1673,13 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 s.ask_rename("t-stream".into());
             }
         }),
+        ("sidebar-archived", "restore", |s, _| {
+            if s.organize.dialog() {
+                s.close_organize();
+            } else {
+                s.ask_restore("t-stream".into());
+            }
+        }),
         ("archive-thread", "confirm-archive", |s, _| {
             if s.organize.dialog() {
                 s.close_organize();

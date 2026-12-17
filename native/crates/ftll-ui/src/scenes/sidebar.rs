@@ -225,9 +225,20 @@ pub fn statuses(s: &mut State) {
 
 pub fn menu(s: &mut State) {
     statuses(s);
+    let thread = s
+        .store
+        .shell
+        .threads
+        .iter_mut()
+        .find(|t| t.id.0 == "t-unread")
+        .unwrap();
+    thread.id = "t-stream".into();
+    thread.title = "Port the diff view".into();
+    let diff = thread.clone();
+    show_diff(s, diff);
     s.sidebar.menu = Some(MenuState::new(
-        Target::Thread("t-unread".into()),
-        MenuAt::Point(150.0, 300.0),
+        Target::Thread("t-stream".into()),
+        MenuAt::Point(257., 218.),
     ));
 }
 
@@ -296,8 +307,141 @@ pub fn search(s: &mut State) {
 }
 
 pub fn archived(s: &mut State) {
-    statuses(s);
-    s.sidebar.pane = crate::sidebar::Pane::Archived;
+    crate::organize::scenes::pin_clock(s);
+    let mut diff = thread(
+        "t-stream",
+        "p-ftll",
+        "Port the diff view",
+        ThreadStatus::Idle,
+        Shelf::Archived,
+        false,
+        0,
+    );
+    diff.machine = Some(super::EXAMPLE_HOST.into());
+    diff.workspace = Some(Box::new(ftll_protocol::git::Workspace {
+        worktree: true,
+        path: "/Users/you/.ftll/worktrees/ftll/diff-view".into(),
+        parked: Some("ftll/diff-view".into()),
+        repositories: Vec::new(),
+    }));
+    let day = 86_400_000;
+    diff.sidebar.placed_at = Some(crate::organize::scenes::NOW - day);
+    let mut map = thread(
+        "t-map",
+        "p-rune",
+        "Map the event loop",
+        ThreadStatus::Idle,
+        Shelf::Archived,
+        false,
+        0,
+    );
+    map.sidebar.placed_at = Some(crate::organize::scenes::NOW - 3 * day);
+    let mut boot = thread(
+        "t-boot",
+        "p-boat",
+        "First boot",
+        ThreadStatus::Idle,
+        Shelf::Archived,
+        false,
+        0,
+    );
+    boot.sidebar.placed_at = Some(crate::organize::scenes::NOW - 4 * day);
+    connected(s);
+    s.apply(Update::Stream {
+        topic: Topic::Shell,
+        item: StreamItem::Shell(ShellSnapshot {
+            seq: Seq(10),
+            default_runtime_mode: Default::default(),
+            agents: Vec::new(),
+            projects: ["ftll", "rune", "boat"]
+                .into_iter()
+                .map(|name| project(&format!("p-{name}"), name, Default::default()))
+                .collect(),
+            threads: vec![diff.clone(), map, boot],
+        }),
+    });
+    s.show_pane(crate::sidebar::Pane::Archived);
+    show_diff(s, diff);
+}
+
+fn show_diff(s: &mut State, diff: Thread) {
+    use super::item;
+    use ftll_protocol::{ItemStatus::Completed, Run, RunStatus, ThreadSnapshot, TurnItemBody};
+
+    s.selected = Some(diff.id.clone());
+    let reply = |text: &str| TurnItemBody::AssistantMessage {
+        text: text.into(),
+        streaming: false,
+    };
+    let path = "native/crates/ftll-ui/src/git/panel.rs";
+    let items = vec![
+        item(
+            "i1",
+            0,
+            Completed,
+            TurnItemBody::UserMessage {
+                text: "Keep the cursor in view when the diff changes.".into(),
+                attachments: vec![],
+            },
+        ),
+        item(
+            "i2",
+            1,
+            Completed,
+            reply(
+                "I found the jump in the split view. The two panes restore their positions separately after a resize.",
+            ),
+        ),
+        item(
+            "i3",
+            2,
+            Completed,
+            TurnItemBody::Tool {
+                name: "read".into(),
+                input: serde_json::json!({"path": path}),
+                output: Some("let cursor = split.cursor();".into()),
+                images: Vec::new(),
+                metadata: serde_json::Value::Null,
+            },
+        ),
+        item(
+            "i4",
+            3,
+            Completed,
+            super::hill::patch(path, &[("left.restore();", "split.restore(cursor);")], 38, 12),
+        ),
+        item(
+            "i5",
+            4,
+            Completed,
+            reply("Both panes now follow the same line. I’ll check the behavior at narrow widths."),
+        ),
+    ];
+    s.apply(Update::Stream {
+        topic: Topic::Thread(diff.id.clone()),
+        item: StreamItem::Thread(ThreadSnapshot {
+            seq: Seq(10),
+            thread: diff,
+            runs: vec![Run {
+                id: "r1".into(),
+                thread: "t-stream".into(),
+                status: RunStatus::Completed,
+                started_at: 0,
+                ended_at: Some(1),
+            }],
+            items,
+            log: None,
+            queue: vec![],
+            usage: None,
+            session_from: None,
+            undelivered: vec![],
+        }),
+    });
+}
+
+pub fn restore(s: &mut State) {
+    archived(s);
+    s.ask_restore("t-stream".into());
 }
 
 pub fn toast(s: &mut State) {

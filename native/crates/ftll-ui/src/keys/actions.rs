@@ -267,7 +267,7 @@ const THREADS: &[Action] = &[
         "thread.archive",
         "Archive thread",
         Group::Threads,
-        &[],
+        &["mod+e"],
         Some("threadOpen"),
         |s, _| on_selected(s, State::ask_archive),
     ),

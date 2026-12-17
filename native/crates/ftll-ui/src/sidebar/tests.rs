@@ -184,6 +184,11 @@ fn restore() -> Command {
 #[test]
 fn archiving_from_the_menu_shows_a_toast_whose_undo_restores_the_place_it_reported() {
     let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    let (shortcut, mods) = command('e');
+    key(&mut rt, shortcut, mods);
+    assert!(rt.find("archive-thread").is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(recorder.take().is_empty());
     let (x, y) = rt.find("thread-t-hero").unwrap();
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
@@ -1304,8 +1309,11 @@ fn field_text(rt: &Runtime<State>, key: &str) -> Option<String> {
 #[test]
 fn ime_composition_shows_in_every_sidebar_field() {
     let preedit = || rune::Ime::Preedit("かな".into(), Some((6, 6)), Vec::new());
-    for field in ["sidebar-search", "rename"] {
+    for field in ["sidebar-search", "rename", "archive-search"] {
         let (mut rt, _) = runtime(scenes::sidebar_statuses);
+        if field == "archive-search" {
+            press(&mut rt, "show-archived");
+        }
         if field == "rename" {
             press(&mut rt, "thread-t-idle");
             key(&mut rt, Key::Function(2), Mods::default());
@@ -1347,7 +1355,82 @@ fn a_thread_from_before_forks_says_why_it_has_no_fork() {
         .filter_map(|e| e.text)
         .any(|text| text == crate::sidebar::PREDATES_FORKS);
     assert!(menu, "the menu says why");
+    press(&mut rt, "fork-unavailable");
+    assert!(rt.find("context-menu").is_some());
+    press(&mut rt, "menu-copy-link");
+    assert_eq!(
+        rt.take_copy_request().unwrap().content().text(),
+        "ftll://thread/t-idle"
+    );
     assert!(!crate::sidebar::PREDATES_FORKS.contains('—'));
+}
+
+#[test]
+fn archive_find_select_and_restore_check_the_saved_checkout_again_at_confirmation() {
+    let (mut rt, recorder) = runtime(
+        scenes::SCENES
+            .iter()
+            .find(|(name, _)| *name == "sidebar-archived")
+            .unwrap()
+            .1,
+    );
+    let (k, mods) = command('f');
+    key(&mut rt, k, mods);
+    key(&mut rt, Key::Text("LOOP".into()), Mods::default());
+    assert!(rt.find("archive-open-t-stream").is_none());
+    press(&mut rt, "archive-open-t-map");
+    assert_eq!(rt.state.selected, Some("t-map".into()));
+    press(&mut rt, "composer-input");
+    key(&mut rt, Key::Text("Check the event loop".into()), Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.composer.draft.text, "Check the event loop");
+    assert!(!field_text(&rt, "restore-detail").unwrap().contains("recreate"));
+    press(&mut rt, "restore-cancel");
+    assert_eq!(
+        field_text(&rt, "composer-input").as_deref(),
+        Some("Check the event loop")
+    );
+    press(&mut rt, "archive-search-clear");
+    press(&mut rt, "unarchive-t-stream");
+    assert_eq!(
+        field_text(&rt, "restore-detail").as_deref(),
+        Some("Restore the thread and recreate its worktree from ftll/diff-view on Iris.")
+    );
+    rt.update(|s: &mut State, _| {
+        let thread = &mut s.store.shell.threads[0];
+        thread.machine = Some("cedar".into());
+        thread.sidebar.placement_revision = 7;
+    });
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(recorder.take().is_empty(), "a stale confirmation cannot restore");
+    press(&mut rt, "unarchive-t-stream");
+    assert!(field_text(&rt, "restore-detail").unwrap().contains("on cedar."));
+    press(&mut rt, "restore-go");
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadRestore {
+            thread: "t-stream".into(),
+            place: Placement::default(),
+            revision: 7
+        }]
+    );
+    assert!(rt.find("toast-undo").is_none());
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Replied {
+            request: "r1".into(),
+            reply: Reply::Accepted,
+        })
+    });
+    frame(&mut rt);
+    press(&mut rt, "toast-undo");
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadRestore {
+            thread: "t-stream".into(),
+            place: ARCHIVED,
+            revision: 8
+        }]
+    );
 }
 
 #[test]

@@ -76,6 +76,7 @@ impl State {
                 if self.sidebar.open_on_reply.as_ref() == Some(request) {
                     self.sidebar.open_on_reply = None;
                 }
+                self.sidebar.restoring.take_if(|(id, _)| id == request);
                 // The change failed, so there is nothing to undo.
                 self.sidebar.undos.remove(request);
                 if self.sidebar.toast.as_ref().and_then(|t| t.undo.as_ref()) == Some(request) {
@@ -112,6 +113,14 @@ impl State {
                 self.sidebar.open_on_reply = None;
                 self.open_thread(thread.id.clone());
             }
+            Reply::Accepted => {
+                if let Some((request, undo)) = self.sidebar.restoring.take_if(|(id, _)| id == request)
+                    && self.sidebar.toast.is_none()
+                {
+                    self.sidebar.undos.insert(request.clone(), undo);
+                    self.sidebar.toast = Some(Toast::new(self.tr("Unarchived"), Some(request)));
+                }
+            }
             Reply::Placed { before, revision, .. } => {
                 let Some(pending) = self.sidebar.undos.get_mut(request) else {
                     return;
@@ -139,6 +148,7 @@ impl State {
         }
         self.organize.forget(thread);
         let sidebar = &mut self.sidebar;
+        sidebar.restoring.take_if(|(_, undo)| &undo.thread == thread);
         sidebar.tabs.retain(|t| t != thread);
         if sidebar.renaming.as_ref() == Some(thread) {
             sidebar.renaming = None;
@@ -160,6 +170,11 @@ impl State {
 
     pub(crate) fn sidebar_thread(&self, id: &ThreadId) -> Option<&Thread> {
         self.store.shell.thread(id)
+    }
+
+    pub(crate) fn selected_archived(&self) -> bool {
+        self.current_thread()
+            .is_some_and(|t| t.sidebar.shelf == Shelf::Archived)
     }
 
     /// Opens `id` and marks it read. Opening a thread again also ends a "mark as unread" on it.
@@ -224,6 +239,38 @@ impl State {
         self.sidebar_send(Command::ThreadMarkRead { thread, through });
     }
 
+    /// Cleanup can fail, so wait for acceptance before offering Undo.
+    pub(crate) fn restore_archived(&mut self, thread: ThreadId, revision: u64) {
+        if self
+            .sidebar
+            .restoring
+            .as_ref()
+            .is_some_and(|(_, undo)| undo.thread == thread)
+        {
+            return;
+        }
+        let Some(before) = self.sidebar_thread(&thread).map(|t| t.sidebar.placement()) else {
+            return;
+        };
+        if let Some(request) = self.sidebar_send(Command::ThreadRestore {
+            thread: thread.clone(),
+            place: ftll_protocol::Placement::default(),
+            revision,
+        }) {
+            self.withdraw_toast();
+            let undo = PendingUndo {
+                restore: Some(Command::ThreadRestore {
+                    thread: thread.clone(),
+                    place: before,
+                    revision: revision + 1,
+                }),
+                thread,
+                asked: false,
+            };
+            self.sidebar.restoring = Some((request, undo));
+        }
+    }
+
     /// Moves `thread` to `shelf`, with a toast whose Undo waits for the daemon's answer, so it
     /// can't overtake the change it reverses.
     pub fn shelve(&mut self, thread: ThreadId, shelf: Shelf) {
@@ -232,6 +279,10 @@ impl State {
         };
         let from = target.sidebar.shelf;
         if from == shelf {
+            return;
+        }
+        if from == Shelf::Archived {
+            self.ask_restore(thread);
             return;
         }
         let archive_title = (shelf == Shelf::Archived).then(|| target.title.clone());
@@ -460,6 +511,10 @@ impl State {
     }
 
     pub fn show_pane(&mut self, pane: Pane) {
+        if pane == Pane::Archived {
+            self.organize_zone();
+            self.sidebar.archive_query = Default::default();
+        }
         self.sidebar.pane = pane;
         self.sidebar.menu = None;
     }

@@ -7,7 +7,7 @@ use rune::{El, Tx, col, row};
 use super::{MenuPage, Target};
 use crate::app::State;
 use crate::appearance::{CONFIRM_GLASS, MENU_GLASS};
-use crate::theme::{Theme, glass, motion, text};
+use crate::theme::{Theme, glass, icon, motion, text};
 use crate::widgets::{self, Entry, Question};
 
 fn close(s: &mut State) {
@@ -52,10 +52,119 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
         Some(label) => entry.hint(&label),
         None => entry,
     };
-    let mut entries = vec![keys(
-        "thread.rename",
-        Entry::item("menu-rename", s.tr("Rename"), with(State::ask_rename)),
-    )];
+    let older = thread.sidebar.can.predates_forks;
+    let marked = |entry: Entry<State>, glyph| if older { entry.glyph(glyph) } else { entry };
+    let mut entries = vec![
+        keys(
+            "thread.pin",
+            marked(
+                Entry::item(
+                    "menu-pin",
+                    if shelf == Shelf::Pinned {
+                        localized!(s, "Unpin thread", "Desfijar hilo")
+                    } else {
+                        localized!(s, "Pin thread", "Fijar hilo")
+                    },
+                    with(State::toggle_pin),
+                ),
+                &icon::CLOCK,
+            ),
+        ),
+        keys(
+            "thread.rename",
+            marked(
+                Entry::item(
+                    "menu-rename",
+                    if older {
+                        s.tr("Rename").to_owned()
+                    } else {
+                        localized!(s, "Rename…", "Cambiar nombre…")
+                    },
+                    with(State::ask_rename),
+                ),
+                &icon::FILE_TEXT,
+            ),
+        ),
+    ];
+    if older {
+        let link = crate::organize::thread_link(&id);
+        entries.push(
+            Entry::item(
+                "menu-copy-link",
+                s.tr("Copy link"),
+                move |_: &mut State, tx: &mut Tx| tx.copy(link.clone()),
+            )
+            .glyph(&icon::LINK),
+        );
+        entries.push(Entry::Separator);
+        entries.push(Entry::Disabled {
+            key: "fork-unavailable".into(),
+            label: localized!(s, "Fork unavailable", "Bifurcación no disponible"),
+            why: s.tr(crate::sidebar::PREDATES_FORKS).into(),
+        });
+    }
+    // Thread groups (N1): join one (or move to another), or leave it.
+    let group = Entry::item(
+        "menu-group",
+        if thread.group.is_some() {
+            s.tr("Move to group…")
+        } else {
+            s.tr("Add to group…")
+        },
+        with(State::ask_group),
+    )
+    .hint("›");
+    let snooze = match shelf {
+        Shelf::Snoozed { .. } => Entry::item("menu-wake", s.tr("Wake"), {
+            let id = id.clone();
+            move |s: &mut State, _: &mut Tx| s.shelve(id.clone(), Shelf::Active)
+        }),
+        _ => Entry::item("menu-snooze", s.tr("Snooze"), |s: &mut State, _: &mut Tx| {
+            if let Some(menu) = &mut s.sidebar.menu {
+                menu.page = MenuPage::Snooze;
+            }
+        })
+        .hint("›")
+        .keep_open(),
+    };
+    // Copy has its own page, including the latest response.
+    let copy = Entry::item("menu-copy", s.tr("Copy"), |s: &mut State, _: &mut Tx| {
+        if let Some(menu) = &mut s.sidebar.menu {
+            menu.page = MenuPage::Copy;
+        }
+    })
+    .hint("›")
+    .keep_open();
+    let mut organization = vec![group, snooze, copy];
+    let window = Entry::item("menu-popout", s.tr("Open in new window"), with(State::pop_out));
+    if !older {
+        entries.append(&mut organization);
+        entries.push(Entry::Separator);
+        entries.push(window);
+        if thread.sidebar.can.fork {
+            entries.push(Entry::item(
+                "menu-fork",
+                s.tr("Fork from here"),
+                with(|s, id| s.fork_thread(id, None)),
+            ));
+        }
+    } else {
+        organization.push(window);
+    }
+    entries.push(Entry::Separator);
+    entries.push(if shelf == Shelf::Archived {
+        Entry::item("menu-unarchive", s.tr("Unarchive"), with(State::ask_restore))
+    } else {
+        keys(
+            "thread.archive",
+            marked(
+                Entry::item("menu-archive", s.tr("Archive thread"), with(State::ask_archive)),
+                &icon::FOLDER,
+            ),
+        )
+    });
+    entries.push(Entry::Separator);
+    entries.append(&mut organization);
     if thread.sidebar.can.generate_title {
         entries.push(Entry::item(
             "menu-regenerate",
@@ -71,19 +180,6 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
     if matches!(thread.status, ThreadStatus::Interrupted | ThreadStatus::Failed) {
         entries.push(Entry::item("menu-resume", s.tr("Resume"), with(State::resume)));
     }
-    entries.push(Entry::Separator);
-    entries.push(keys(
-        "thread.pin",
-        Entry::item(
-            "menu-pin",
-            if shelf == Shelf::Pinned {
-                s.tr("Unpin")
-            } else {
-                s.tr("Pin")
-            },
-            with(State::toggle_pin),
-        ),
-    ));
     entries.push(keys(
         "thread.settle",
         Entry::item(
@@ -96,32 +192,13 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
             with(State::toggle_settle),
         ),
     ));
-    entries.push(match shelf {
-        Shelf::Snoozed { .. } => Entry::item("menu-wake", s.tr("Wake"), {
-            let id = id.clone();
-            move |s: &mut State, _: &mut Tx| s.shelve(id.clone(), Shelf::Active)
-        }),
-        _ => Entry::item("menu-snooze", s.tr("Snooze…"), |s: &mut State, _: &mut Tx| {
-            if let Some(menu) = &mut s.sidebar.menu {
-                menu.page = MenuPage::Snooze;
-            }
-        })
-        .keep_open(),
-    });
-    if thread.sidebar.can.predates_forks {
-        entries.push(Entry::Heading(s.tr(crate::sidebar::PREDATES_FORKS).into()));
-    } else if thread.sidebar.can.fork {
-        entries.push(Entry::item("menu-fork", s.tr("Fork thread"), {
-            let id = id.clone();
-            move |s: &mut State, _: &mut Tx| s.fork_thread(id.clone(), None)
-        }));
+    if thread.group.is_some() {
+        entries.push(Entry::item(
+            "menu-group-leave",
+            s.tr("Remove from group"),
+            with(State::leave_group),
+        ));
     }
-    // Thread windows (N1)
-    entries.push(Entry::item(
-        "menu-popout",
-        s.tr("Open in new window"),
-        with(State::pop_out),
-    ));
     entries.push(Entry::item(
         "menu-move-project",
         s.tr("Move to project…"),
@@ -134,44 +211,9 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
             Entry::item("menu-move", s.tr("Move to machine…"), with(State::ask_move)),
         ));
     }
-    // Thread groups (N1): join one (or move to another), or leave it.
-    entries.push(Entry::item(
-        "menu-group",
-        if thread.group.is_some() {
-            s.tr("Move to group…")
-        } else {
-            s.tr("Add to group…")
-        },
-        with(State::ask_group),
-    ));
-    if thread.group.is_some() {
-        entries.push(Entry::item(
-            "menu-group-leave",
-            s.tr("Remove from group"),
-            with(State::leave_group),
-        ));
-    }
     // Named swarms (H7): make it one, or add it to one of its project's, or release it.
     entries.extend(swarm_entries(s, &id, &thread.project));
     entries.push(Entry::Separator);
-    // Copy has its own page, including the latest response.
-    entries.push(
-        Entry::item("menu-copy", s.tr("Copy…"), |s: &mut State, _: &mut Tx| {
-            if let Some(menu) = &mut s.sidebar.menu {
-                menu.page = MenuPage::Copy;
-            }
-        })
-        .keep_open(),
-    );
-    entries.push(Entry::Separator);
-    entries.push(if shelf == Shelf::Archived {
-        Entry::item("menu-unarchive", s.tr("Unarchive"), {
-            let id = id.clone();
-            move |s: &mut State, _: &mut Tx| s.shelve(id.clone(), Shelf::Active)
-        })
-    } else {
-        Entry::item("menu-archive", s.tr("Archive thread"), with(State::ask_archive))
-    });
     entries.push(Entry::item("menu-delete", s.tr("Delete…"), with(State::ask_delete)).danger());
     entries
 }
@@ -479,11 +521,28 @@ fn tools_entries(s: &State) -> Vec<Entry<State>> {
     entries
 }
 
-pub fn view(s: &State, th: &Theme) -> Option<El> {
+/// Anchor a right-click like a button so a long menu can flip or scroll
+/// without putting its last actions below the window.
+pub(super) fn pointer_anchor(s: &State) -> Option<El> {
+    match s.sidebar.menu.as_ref()? {
+        super::MenuState {
+            target: Target::Thread(_),
+            at: widgets::MenuAt::Point(x, y),
+            ..
+        } => Some(rune::el().key("thread-menu-point").absolute(*x, *y).size(0., 0.)),
+        _ => None,
+    }
+}
+
+pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let menu = s.sidebar.menu.as_ref()?;
     let th = glass::admitted(th, s.appearance.menu);
+    let at = match (&menu.target, &menu.at) {
+        (Target::Thread(_), widgets::MenuAt::Point(..)) => &widgets::MenuAt::Beside("thread-menu-point"),
+        _ => &menu.at,
+    };
     let entries = match &menu.target {
-        Target::Thread(id) if menu.page == MenuPage::Copy => return Some(copy_menu(s, &th, id, &menu.at)),
+        Target::Thread(id) if menu.page == MenuPage::Copy => return Some(copy_menu(s, &th, id, at)),
         Target::Thread(id) => thread_entries(s, id, menu.page),
         Target::Project(id) => project_entries(s, id),
         Target::Tools => tools_entries(s),
@@ -492,6 +551,18 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
     };
     if entries.is_empty() {
         return None;
+    }
+    if let Target::Thread(id) = &menu.target {
+        let older = menu.page == MenuPage::Main && s.sidebar_thread(id)?.sidebar.can.predates_forks;
+        return Some(widgets::thread_menu(
+            &th,
+            at,
+            entries,
+            older,
+            window,
+            close,
+            State::admit_menu,
+        ));
     }
     Some(widgets::menu(
         &th,

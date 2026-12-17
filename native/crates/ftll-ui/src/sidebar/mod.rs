@@ -43,7 +43,7 @@ use crate::widgets::MenuAt;
 use parts::BrandPlace;
 
 /// Why a thread from before forks were supported has no Fork.
-pub const PREDATES_FORKS: &str = "This thread started before forks were supported.";
+pub const PREDATES_FORKS: &str = "This conversation predates saved agent sessions.";
 
 /// What the sidebar's list shows: the rail's destinations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -107,6 +107,7 @@ impl MenuState {
 #[derive(Debug, Default)]
 pub struct Sidebar {
     pub pane: Pane,
+    pub archive_query: TextEdit,
     pub collapsed: HashSet<ProjectId>,
     pub open_folds: HashSet<Fold>,
     pub search: Search,
@@ -124,6 +125,7 @@ pub struct Sidebar {
     /// Undos by the change they reverse: the toast's, and any the user asked for whose change
     /// hasn't replied yet.
     pub undos: std::collections::HashMap<RequestId, PendingUndo>,
+    restoring: Option<(RequestId, PendingUndo)>,
     pub drag: Option<Dragging>,
     /// A fork or scratch thread to open when the daemon replies with it.
     pub open_on_reply: Option<RequestId>,
@@ -229,7 +231,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 /// The sidebar's floating layers: its menu, the delete question and the undo toast.
 pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
     [
-        menus::view(s, th),
+        menus::pointer_anchor(s),
+        menus::view(s, th, window),
         menus::confirm(s, th),
         toasts::view(s, th, window.0),
     ]
@@ -515,7 +518,12 @@ fn version(s: &State, th: &Theme) -> u64 {
     )
         .hash(&mut h);
     // A TextEdit hashes everything it draws, IME composition included.
-    (&s.sidebar.rename, &s.sidebar.search.query).hash(&mut h);
+    (
+        &s.sidebar.rename,
+        &s.sidebar.search.query,
+        &s.sidebar.archive_query,
+    )
+        .hash(&mut h);
     let sidebar = &s.sidebar;
     let mut collapsed: Vec<&ProjectId> = sidebar.collapsed.iter().collect();
     collapsed.sort();
@@ -738,7 +746,9 @@ fn build(s: &State, th: &Theme) -> El {
     let (head, body) = match s.sidebar.view {
         View::Search => (Some(search::field(s, th)), search::view(s, th)),
         View::Inbox => (crate::queue::view::inbox_head(s, th), list::view(s, th, "inbox")),
-        View::Threads if s.sidebar.pane == Pane::Archived => (None, archived::view(s, th)),
+        View::Threads if s.sidebar.pane == Pane::Archived => {
+            (Some(archived::head(s, th)), archived::view(s, th))
+        }
         View::Threads => (None, list::view(s, th, "projects")),
     };
     let foot = match s.sidebar.view {

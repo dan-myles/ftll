@@ -448,6 +448,11 @@ fn send_buttons(s: &State, th: &Theme) -> El {
         (true, FollowUp::Queue) => (&icon::LIST_PLUS, th.tr("Queue")),
         (true, FollowUp::Steer) => (&icon::ARROW_UP, th.tr("Steer")),
     };
+    let (glyph, label) = if s.selected_archived() {
+        (&icon::UNDO_2, th.tr("Restore"))
+    } else {
+        (glyph, label)
+    };
     let send = parts::send_disc(th, glyph, label, blocked, false)
         .key("send")
         .help(help)

@@ -17,6 +17,7 @@ pub enum MenuAt {
     Point(f32, f32),
     /// Below the element with this key, as a menu button opens one.
     Below(String),
+    Beside(&'static str),
 }
 
 pub enum Entry<S> {
@@ -25,6 +26,7 @@ pub enum Entry<S> {
         label: String,
         /// A shortcut shown on the right, such as `⌘⇧P`.
         hint: Option<String>,
+        glyph: Option<&'static rune::Icon>,
         danger: bool,
         /// The menu stays open after it runs, as for an item that opens a submenu.
         keep_open: bool,
@@ -50,10 +52,18 @@ impl<S> Entry<S> {
             key: key.into(),
             label: label.into(),
             hint: None,
+            glyph: None,
             danger: false,
             keep_open: false,
             action: Box::new(action),
         }
+    }
+
+    pub fn glyph(mut self, icon: &'static rune::Icon) -> Self {
+        if let Entry::Item { glyph, .. } = &mut self {
+            *glyph = Some(icon);
+        }
+        self
     }
 
     pub fn hint(mut self, shortcut: &str) -> Self {
@@ -90,13 +100,69 @@ pub fn menu<S: 'static>(
     mounted: fn(&mut S),
 ) -> El {
     let panel = col().key(key).w(MENU_WIDTH).padding(space::X1 + 1.);
-    let mut list = menu_panel(th, panel, at, dismiss, mounted);
+    let list = menu_panel(th, panel, at, dismiss, mounted);
+    fill(th, list, entries, dismiss, Style::Standard)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Style {
+    Standard,
+    Thread,
+    Older,
+}
+
+pub(crate) fn thread_menu<S: 'static>(
+    th: &Theme,
+    at: &MenuAt,
+    entries: Vec<Entry<S>>,
+    older: bool,
+    window: (f32, f32),
+    dismiss: fn(&mut S),
+    mounted: fn(&mut S),
+) -> El {
+    let (width, pad, gap, style) = if older {
+        (276., 12., 5., Style::Older)
+    } else {
+        (256., 6., 1., Style::Thread)
+    };
+    let panel = col().key(crate::appearance::MENU_GLASS).w(width).padding(pad);
+    let list = col()
+        .key("thread-actions")
+        .shrink()
+        .min_h(0.)
+        .w_full()
+        .gap(gap)
+        .max_h((window.1 - 2. * pad - space::X4).max(size::ROW))
+        .scroll(rune::ScrollSpec { stick_bottom: false });
+    menu_panel(th, panel, at, dismiss, mounted).child(fill(th, list, entries, dismiss, style))
+}
+
+fn fill<S: 'static>(
+    th: &Theme,
+    mut list: El,
+    entries: Vec<Entry<S>>,
+    dismiss: fn(&mut S),
+    style: Style,
+) -> El {
+    use ftll_design::theme::brand::{self, geist, palette};
+    let (height, inset, rounding, label_style, hover) = match style {
+        Style::Standard => (size::ROW, space::X2, radius::CONTROL, text::UI, th.hover),
+        Style::Thread => (34., 11., radius::EXCERPT, text::SCRIPT_MENU, palette(th).input),
+        Style::Older => (
+            43.,
+            12.,
+            brand::RADIUS_CARD,
+            geist(15., 480., 23.),
+            palette(th).input,
+        ),
+    };
     for entry in entries {
         list = list.child(match entry {
             Entry::Item {
                 key,
                 label,
                 hint,
+                glyph,
                 danger,
                 keep_open,
                 action,
@@ -108,12 +174,12 @@ pub fn menu<S: 'static>(
                     .focusable(true)
                     .hit()
                     .w_full()
-                    .h(size::ROW)
-                    .px(space::X2)
-                    .gap(space::X2)
+                    .h(height)
+                    .px(inset)
+                    .gap(if style == Style::Standard { space::X2 } else { 12. })
                     .center_y()
-                    .radius(radius::CONTROL),
-                th.hover,
+                    .radius(rounding),
+                hover,
             )
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                 action(s, tx);
@@ -121,13 +187,36 @@ pub fn menu<S: 'static>(
                     dismiss(s);
                 }
             })
+            .children(glyph.map(|i| rune::icon(i, crate::theme::icon::QUERY).color(th.ink2)))
             .child(
-                text::clipped(th, label, text::UI)
+                text::clipped(th, label, label_style)
                     .color(if danger { th.fail } else { th.ink })
                     .grow(1.0)
                     .shrink(),
             )
-            .children(hint.map(|hint| text::line(th, hint, text::FIGURE).color(th.ink3))),
+            .children(hint.map(|hint| {
+                text::line(
+                    th,
+                    hint,
+                    if style == Style::Standard {
+                        text::FIGURE
+                    } else {
+                        geist(12., 400., 18.)
+                    },
+                )
+                .color(th.ink3)
+            })),
+            Entry::Separator if style != Style::Standard => hairline(th),
+            Entry::Disabled { key, label, why } if style == Style::Older => col()
+                .key(key)
+                .role("menuitem")
+                .label(format!("{label}. {why}"))
+                .disabled(true)
+                .w_full()
+                .padding(10.)
+                .gap(5.)
+                .child(text::line(th, label, geist(14., 400., 21.)).color(th.ink2))
+                .child(text::para(th, why, geist(12., 400., 18.)).color(th.ink2).w_full()),
             Entry::Separator => col().w_full().py(space::X1).child(hairline(th)),
             Entry::Disabled { key, label, why } => col()
                 .key(key)
@@ -168,6 +257,7 @@ pub(crate) fn menu_panel<S: 'static>(
         .on_mount(move |s: &mut S, _: &mut Tx| mounted(s));
     list = match at {
         MenuAt::Point(x, y) => list.absolute(*x, *y),
+        MenuAt::Beside(anchor) => list.anchored_fit(*anchor, Side::Right, Align::Start, 0.),
         MenuAt::Below(anchor) => list.anchored_fit(anchor.clone(), Side::Bottom, Align::End, space::X1),
     };
     list.raise().modal(true, dismiss)

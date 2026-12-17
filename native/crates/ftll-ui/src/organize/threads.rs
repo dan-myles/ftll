@@ -15,7 +15,72 @@ use crate::i18n::Translate;
 use crate::theme::{Theme, icon, motion, space, text};
 use crate::widgets::FormSheet;
 
+/// Remember what the user saw, including a parked checkout that can change
+/// without advancing the thread's placement revision.
+#[derive(Debug, PartialEq)]
+pub(super) struct Restore {
+    revision: u64,
+    machine: Option<ftll_protocol::MachineId>,
+    name: String,
+    workspace: Option<Box<ftll_protocol::git::Workspace>>,
+}
+
+impl Restore {
+    fn target(s: &State, id: &ThreadId) -> Option<Self> {
+        let thread = s.sidebar_thread(id)?;
+        let machine = thread.machine.clone();
+        (thread.sidebar.shelf == Shelf::Archived).then(|| Self {
+            revision: thread.sidebar.placement_revision,
+            name: machine.as_ref().map_or_else(
+                || s.tr("This machine").to_owned(),
+                |id| crate::machines::name_of(s, id),
+            ),
+            machine,
+            workspace: thread.workspace.clone(),
+        })
+    }
+
+    fn detail(&self, th: &Theme, title: &str) -> String {
+        let machine = &self.name;
+        if let Some(workspace) = &self.workspace
+            && let Some(branch) = &workspace.parked
+        {
+            if !workspace.repositories.is_empty() {
+                let intro = localized!(
+                    th,
+                    "Restore the thread and recreate its worktrees on {machine}.",
+                    "Restaura el hilo y vuelve a crear sus árboles de trabajo en {machine}."
+                );
+                let Ok(branches) = serde_json::from_str::<Vec<String>>(branch) else {
+                    return intro;
+                };
+                let mut lines = vec![intro];
+                for (repo, branch) in workspace.repositories.iter().zip(branches) {
+                    lines.push(format!("{} · {branch}", repo.folder));
+                }
+                return lines.join("\n");
+            }
+            return localized!(
+                th,
+                "Restore the thread and recreate its worktree from {branch} on {machine}.",
+                "Restaura el hilo y vuelve a crear su árbol de trabajo desde {branch} en {machine}."
+            );
+        }
+        localized!(
+            th,
+            "Restore “{title}” on {machine} and return it to the sidebar.",
+            "Restaura «{title}» en {machine} y devuélvelo a la barra lateral."
+        )
+    }
+}
+
 impl State {
+    pub(crate) fn ask_restore(&mut self, thread: ThreadId) {
+        if let Some(target) = Restore::target(self, &thread) {
+            self.organize.action = Some(ThreadAction::Restore(thread, Box::new(target)));
+        }
+    }
+
     pub(crate) fn ask_rename(&mut self, thread: ThreadId) {
         if let Some(t) = self.sidebar_thread(&thread) {
             self.organize.action = Some(ThreadAction::Rename(
@@ -40,6 +105,17 @@ impl State {
                 self.rename_thread(id, &field.text);
             }
             Some(ThreadAction::Archive(id)) => self.shelve(id, Shelf::Archived),
+            Some(ThreadAction::Restore(id, target)) => {
+                if Restore::target(self, &id).as_ref() == Some(&target) {
+                    self.restore_archived(id, target.revision);
+                } else {
+                    self.notice = Some(localized!(
+                        self,
+                        "The thread changed. Check its details before restoring.",
+                        "El hilo cambió. Revisa sus datos antes de restaurarlo."
+                    ));
+                }
+            }
             other => self.organize.action = other,
         }
     }
@@ -85,6 +161,18 @@ pub(super) fn dialog(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
                 cancel: "archive-cancel",
             }
         }
+        Some(ThreadAction::Restore(id, target)) => FormSheet {
+            key: "restore-thread",
+            title: localized!(th, "Restore archived thread?", "¿Restaurar el hilo archivado?"),
+            body: text::para(th, target.detail(th, &s.sidebar_thread(id)?.title), text::REPLY)
+                .key("restore-detail")
+                .wrap_anywhere()
+                .color(th.ink),
+            confirm: onboarding::primary(th, localized!(th, "Restore thread", "Restaurar hilo"), true, true)
+                .key("restore-go")
+                .on_press(State::submit_thread_action),
+            cancel: "restore-cancel",
+        },
         None => group(s, th, s.organize.group.as_ref()?),
     };
     Some(sheet.build(th, window, "organize-dismiss", State::close_organize))

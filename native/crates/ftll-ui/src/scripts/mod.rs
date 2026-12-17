@@ -998,7 +998,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             Some((asked, at)) if *asked == thread => live && now - at >= SCRIPTS_EVERY,
             _ => true,
         };
-        if due {
+        // An archived transcript can outlive its checkout. Listing scripts
+        // there would report a missing folder while reading the archive.
+        if due && !s.selected_archived() {
             s.list_scripts(thread);
         }
     }

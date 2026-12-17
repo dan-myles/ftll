@@ -191,7 +191,7 @@ fn tool(name: &str, input: serde_json::Value) -> TurnItemBody {
     }
 }
 
-fn patch(path: &str, lines: &[(&str, &str)], additions: u32, deletions: u32) -> TurnItemBody {
+pub(super) fn patch(path: &str, lines: &[(&str, &str)], additions: u32, deletions: u32) -> TurnItemBody {
     let mut text = format!("--- {path}\n+++ {path}\n@@ -12,6 +12,6 @@\n");
     for (sign, line) in lines {
         text.push_str(&format!("{sign}{line}\n"));

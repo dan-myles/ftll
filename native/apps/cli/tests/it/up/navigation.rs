@@ -227,6 +227,21 @@ async fn navigate_and_resume_after_restart() {
 }
 
 #[cfg(target_os = "macos")]
+async fn change(app: &mut Client, wanted: impl Fn(&Event) -> bool) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let StreamItem::Event(record) = app.next_item().await
+                && wanted(&record.event)
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the Construct should receive the thread change");
+}
+
+#[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs a macOS desktop. Run scripts/e2e/macos.sh up::navigation::thread_actions"]
 async fn thread_actions() {
@@ -234,25 +249,28 @@ async fn thread_actions() {
     use crate::e2e_captain::project;
     use ftll_protocol::Request;
 
-    async fn change(app: &mut Client, wanted: impl Fn(&Event) -> bool) {
-        tokio::time::timeout(WAIT, async {
-            loop {
-                if let StreamItem::Event(record) = app.next_item().await
-                    && wanted(&record.event)
-                {
-                    return;
-                }
-            }
-        })
-        .await
-        .expect("the Construct should receive the thread change");
-    }
-
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
-    let (_commander, _sat, mut app, addr) = fleet(&root).await;
+    let (_commander, sat, mut app, addr) = fleet(&root).await;
+    sat.orchestrator.git.configure(ftll_satellite::git::Config {
+        worktrees: Some(root.join("satellite/worktrees")),
+        ..sat.orchestrator.git.config()
+    });
     let repo = root.join("garden");
     super::git::git(&root, &["init", "-q", "-b", "main", "garden"]);
+    super::git::git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "Start garden",
+        ],
+    );
     let garden = project(&mut app, &repo).await;
     let Reply::Thread { thread: first } = app
         .command(Command::ThreadCreate {
@@ -282,6 +300,7 @@ async fn thread_actions() {
     let selected = format!("title-of-{}", first.id);
     desktop.wait("main", &selected).await;
     desktop.click("main", &menu).await;
+    capture(&mut desktop, "menu-pin", "thread-menu").await;
     desktop.click("main", "menu-copy").await;
     capture(&mut desktop, "menu-copy-response", "thread-copy").await;
     // No clipboard writes in a shared login session. This other thread has no messages.
@@ -445,7 +464,10 @@ async fn thread_actions() {
     desktop.wait("main", &selected).await;
 
     long_message(&mut desktop, &mut app, &first.id).await;
-    new_project(&mut desktop, &root).await;
+    restore_worktree(&mut desktop, &mut app, &sat, &first).await;
+    desktop.click("main", &format!("thread-{}", first.id)).await;
+    desktop.wait("main", &selected).await;
+    new_project(&mut desktop, &mut app, &root).await;
     println!(
         "Corrected an invalid time, snoozed for 30 minutes, woke, settled and reopened the group. Restored the same tab, read the full filename and created a local Git project on main."
     );
@@ -455,6 +477,165 @@ async fn thread_actions() {
     );
 }
 
+#[cfg(target_os = "macos")]
+async fn restore_worktree(
+    desktop: &mut super::macos::Desktop,
+    app: &mut Client,
+    sat: &ftll_testkit::Daemon,
+    first: &Thread,
+) {
+    use super::construct::capture;
+    use super::git::git;
+    use ftll_protocol::{git::WorkspaceChoice, machine, settings::MachineSettings};
+
+    let other = draft(app, first, "Winter log").await;
+    app.command(Command::ThreadShelve {
+        thread: other.clone(),
+        shelf: Shelf::Archived,
+    })
+    .await
+    .unwrap();
+    let Reply::Thread { thread } = app
+        .command(Command::ThreadCreate {
+            project: first.project.clone(),
+            title: Some("Garden layout".into()),
+            model: None,
+            workspace: WorkspaceChoice::NewWorktree { base: None },
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("new worktree")
+    };
+    let id = &thread.id;
+    let path = Path::new(&thread.workspace.as_ref().unwrap().path);
+    let branch = git(path, &["branch", "--show-current"]);
+    assert!(!branch.is_empty() && branch != "main");
+    let head = git(path, &["rev-parse", "HEAD"]);
+    let Reply::Machines { machines } = app
+        .command(Command::Machine(machine::Command::List))
+        .await
+        .unwrap()
+    else {
+        panic!("machines")
+    };
+    let host = machines.iter().find(|m| m.id.as_str() == "sat-1").unwrap();
+
+    desktop.click("main", &format!("thread-menu-{id}")).await;
+    desktop.click("main", "menu-archive").await;
+    desktop.click("main", "archive-go").await;
+    change(
+        app,
+        |e| matches!(e, Event::ThreadPlaced {thread,place} if thread == id && place.shelf == Shelf::Archived),
+    )
+    .await;
+    // Run the real cleanup pass in the future, only against this test's satellite.
+    let mut settings = MachineSettings::default();
+    settings
+        .values
+        .insert(ftll_satellite::git::cleanup::SETTING.into(), 1.into());
+    sat.orchestrator.settings.set(settings);
+    let parked = sat
+        .orchestrator
+        .cleanup_pass(ftll_store::now() + 2 * 86_400_000)
+        .await;
+    assert_eq!(parked, std::slice::from_ref(id));
+    change(app, |e| matches!(e, Event::ThreadWorktreeParked {thread, branch: Some(saved)} if thread == id && saved == &branch)).await;
+    assert!(!path.exists());
+
+    desktop.click("main", "show-archived").await;
+    desktop.wait("main", &format!("archive-open-{other}")).await;
+    desktop.click("main", "archive-search").await;
+    desktop
+        .call("input", json!({"window":"main","type":"type","text":"LAYOUT"}))
+        .await;
+    desktop.click("main", &format!("archive-open-{id}")).await;
+    capture(desktop, "restore-thread-open", "archive-filtered").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    let rows = tree["tree"]["elements"].as_array().unwrap();
+    assert!(
+        !rows
+            .iter()
+            .any(|e| e["exiting"] != true && e["key"] == format!("archive-open-{other}"))
+    );
+    assert!(rows.iter().any(|e| e["key"] == format!("archived-{id}")));
+    desktop.click("main", "composer-input").await;
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"type","text":"Check the new beds"}),
+        )
+        .await;
+    desktop.click("main", "restore-thread-open").await;
+    capture(desktop, "restore-detail", "restore-worktree").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    let detail = format!(
+        "Restore the thread and recreate its worktree from {branch} on {}.",
+        host.display_name()
+    );
+    assert!(
+        tree["tree"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["key"] == "restore-detail" && e["text"] == detail),
+        "{detail}"
+    );
+    desktop.click("main", "restore-cancel").await;
+    let button = format!("unarchive-{id}");
+    tokio::time::timeout(WAIT, async {
+        loop {
+            desktop.wait("main", &button).await;
+            let tree = desktop.call("tree", json!({"window":"main"})).await;
+            let rows = tree["tree"]["elements"].as_array().unwrap();
+            if rows.iter().any(|e| e["key"] == button && e["inert"] == false)
+                && !rows.iter().any(|e| e["key"] == "restore-go")
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("Cancel releases the archive row");
+    assert!(
+        !path.exists(),
+        "reading and cancelling must leave the worktree parked"
+    );
+    let archived = snapshot(app, id).await.thread;
+    assert_eq!(archived.sidebar.shelf, Shelf::Archived);
+    assert_eq!(archived.machine.as_ref(), Some(&host.id));
+
+    desktop.click("main", &button).await;
+    desktop.click("main", "restore-go").await;
+    change(
+        app,
+        |e| matches!(e, Event::ThreadPlaced {thread,place} if thread == id && place.shelf == Shelf::Active),
+    )
+    .await;
+    desktop.wait("main", "archived-empty").await;
+    desktop.click("main", "archived-back").await;
+    capture(desktop, &format!("thread-{id}"), "restored").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(
+        tree["tree"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["key"] == "composer-input" && e["text"] == "Check the new beds")
+    );
+    let restored = snapshot(app, id).await.thread;
+    assert_eq!(restored.sidebar.shelf, Shelf::Active);
+    assert_eq!(restored.machine, archived.machine);
+    assert_eq!(restored.workspace, thread.workspace);
+    assert_eq!(git(path, &["branch", "--show-current"]), branch);
+    assert_eq!(git(path, &["rev-parse", "HEAD"]), head);
+    println!(
+        "Archived, parked, filtered and cancelled before restoring {branch} on {} at the same path and commit.",
+        host.display_name()
+    );
+}
+
+#[cfg(target_os = "macos")]
 async fn long_message(desktop: &mut super::macos::Desktop, app: &mut Client, thread: &ThreadId) {
     use super::construct::capture;
 
@@ -482,7 +663,8 @@ async fn long_message(desktop: &mut super::macos::Desktop, app: &mut Client, thr
     );
 }
 
-async fn new_project(desktop: &mut super::macos::Desktop, root: &Path) {
+#[cfg(target_os = "macos")]
+async fn new_project(desktop: &mut super::macos::Desktop, app: &mut Client, root: &Path) {
     use super::construct::capture;
 
     desktop
@@ -521,6 +703,11 @@ async fn new_project(desktop: &mut super::macos::Desktop, root: &Path) {
     assert!(rows.iter().any(|e| e["text"] == "Creates a Git repository"));
     assert!(!created.exists());
     desktop.click("main", "new-project-go").await;
+    change(
+        app,
+        |e| matches!(e, Event::ProjectAdded { project } if Path::new(&project.path) == created),
+    )
+    .await;
     desktop.wait("main", "transcript-empty").await;
     assert_eq!(
         std::fs::read_to_string(created.join("README.md")).unwrap(),
