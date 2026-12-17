@@ -357,14 +357,119 @@ async fn click_ready(desktop: &mut Desktop, key: &str) {
     desktop.click("main", key).await;
 }
 
+async fn mock_boat(
+    commander: &ftll_commander::Commander,
+    app: &mut Client,
+) -> ftll_provision::mock::MockProvider {
+    use ftll_protocol::setup;
+    use ftll_provision::{mock::MockProvider, provider::MachineProvider};
+    use std::sync::Arc;
+
+    commander.set_secrets(Arc::new(ftll_secrets::memory::MemoryStore::new()));
+    let mock = MockProvider::new();
+    let provider = mock.clone();
+    commander.provision().set_provider(Arc::new(move |_| {
+        Arc::new(provider.clone()) as Arc<dyn MachineProvider>
+    }));
+    app.command(Command::Setup(setup::Command::Save {
+        progress: setup::Progress {
+            finished: true,
+            ..Default::default()
+        },
+    }))
+    .await
+    .unwrap();
+    mock
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a macOS desktop. Run scripts/e2e/settings-ui.sh boat"]
+async fn boat_account() {
+    async fn submit(desktop: &mut Desktop, candidate: &str) {
+        click_ready(desktop, "boat-key").await;
+        desktop
+            .call("input", json!({"window":"main","type":"type","text":candidate}))
+            .await;
+        let tree = desktop.call("tree", json!({"window":"main"})).await;
+        assert!(
+            tree["tree"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["key"] == "boat-key" && e["secure"] == true)
+        );
+        assert!(
+            !tree.to_string().contains(candidate),
+            "the inspector exposed the key"
+        );
+        click_ready(desktop, "boat-connect").await;
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let (commander, _sat, mut app, addr) = fleet(root.path()).await;
+    let mock = mock_boat(&commander, &mut app).await;
+    let driver = commander.provision().driver().unwrap();
+    let stored = || {
+        let reference = driver
+            .ledger
+            .lock()
+            .unwrap()
+            .connected("boat")
+            .unwrap()
+            .unwrap()
+            .secret;
+        commander.secrets().resolve(&reference).unwrap()
+    };
+    let mut desktop = open_desktop(root.path(), addr).await;
+    for key in [
+        "rail-settings",
+        "settings-all",
+        "settings-go-machines",
+        "settings-boat-manage",
+    ] {
+        click_ready(&mut desktop, key).await;
+    }
+    let first = "boat_fixture_first";
+    submit(&mut desktop, first).await;
+    click_ready(&mut desktop, "boat-replace").await;
+    assert!(stored().expose() == first);
+
+    mock.set_faults(ftll_provision::mock::Faults {
+        unauthorized: true,
+        ..Default::default()
+    });
+    submit(&mut desktop, "boat_fixture_refused").await;
+    desktop.wait("main", "boat-settings-error").await;
+    assert!(
+        stored().expose() == first,
+        "a refused replacement changed the vault"
+    );
+
+    mock.set_faults(Default::default());
+    let second = "boat_fixture_second";
+    submit(&mut desktop, second).await;
+    click_ready(&mut desktop, "boat-rentals").await;
+    desktop.wait("main", "boat-machines").await;
+    assert!(stored().expose() == second);
+    assert_eq!(
+        mock.calls()
+            .iter()
+            .filter(|call| matches!(call, ftll_provision::mock::Call::Validate))
+            .count(),
+        3,
+        "each submission checks its candidate once"
+    );
+    assert_eq!(mock.creates(), 0);
+    desktop.quit().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a macOS desktop. Run scripts/e2e/macos.sh up::construct::boat_setup"]
 async fn boat_setup() {
-    use ftll_protocol::{credential::Secret, provision, setup};
+    use ftll_protocol::{credential::Secret, provision};
     use ftll_provision::{
         bootstrap::Pins,
         drive::Pinner,
-        mock::MockProvider,
         provider::{BoxFuture, MachineProvider},
     };
     use std::sync::Arc;
@@ -394,22 +499,9 @@ async fn boat_setup() {
 
     let root = tempfile::tempdir().unwrap();
     let (commander, _sat, mut app, addr) = fleet(root.path()).await;
-    commander.set_secrets(Arc::new(ftll_secrets::memory::MemoryStore::new()));
-    let mock = MockProvider::new();
-    let provider = mock.clone();
-    commander.provision().set_provider(Arc::new(move |_| {
-        Arc::new(provider.clone()) as Arc<dyn MachineProvider>
-    }));
+    let mock = mock_boat(&commander, &mut app).await;
     let held = Arc::new(HeldRelease::default());
     commander.provision().set_pinner(held.clone());
-    app.command(Command::Setup(setup::Command::Save {
-        progress: setup::Progress {
-            finished: true,
-            ..Default::default()
-        },
-    }))
-    .await
-    .unwrap();
     app.command(Command::Provision(provision::Command::Connect {
         provider: "boat".into(),
         key: Secret::new("boat_CANARYdesktop0123456789"),

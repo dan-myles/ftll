@@ -311,6 +311,7 @@ impl State {
     }
 
     pub fn close_settings(&mut self) {
+        self.leave_boat_settings();
         self.close_sign_in();
         self.settings.directory = None;
         self.settings.secrets.dismiss();
@@ -376,6 +377,7 @@ impl State {
 
     /// Shows `page`, leaving any search.
     pub fn settings_page(&mut self, page: Page) {
+        self.leave_boat_settings();
         if self.settings.page == Page::Secrets {
             self.settings.secrets.dismiss();
             self.settings.secrets.recovery = false;
@@ -790,6 +792,10 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.open_sign_in_page(tx);
     }
     // Rail navigation and search can hide the page without calling close_settings.
+    if s.settings.preference == Some("boat") && (!s.sidebar.settings || !s.settings.shows_machines()) {
+        s.leave_boat_settings();
+        return true;
+    }
     if s.settings.usage.edit.is_some()
         && (!s.sidebar.settings || s.settings.page != Page::Usage || s.settings.searching())
     {
@@ -838,6 +844,10 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     // ↵ runs the open sheet's primary action.
     if s.sidebar.settings && key.key == rune::Key::Enter && !key.mods.cmd {
+        if s.boat_replace_visible() {
+            s.connect_boat();
+            return true;
+        }
         if s.settings.secrets.replacing.is_some() {
             s.save_secret();
             return true;
@@ -870,6 +880,18 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if s.settings.directory.take().is_some() || s.settings.query.take().is_some() {
+        return true;
+    }
+    if s.boat_replace_visible() {
+        s.dismiss_boat_key();
+        return true;
+    }
+    if s.settings.preference == Some("boat") {
+        if s.boat.disconnecting {
+            s.cancel_boat_disconnect();
+        } else {
+            s.leave_boat_settings();
+        }
         return true;
     }
     if let Some(open) = s.settings.preference.take() {

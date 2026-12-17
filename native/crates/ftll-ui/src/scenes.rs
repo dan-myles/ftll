@@ -472,6 +472,7 @@ pub const SCENES: &[Scene] = &[
     ("boat-setup", crate::boat::scenes::setup_sheet),
     ("boat-cancel-setup", crate::boat::scenes::cancel_setup),
     ("boat-settings", crate::boat::scenes::settings),
+    ("boat-settings-replace", crate::boat::scenes::settings_replace),
     ("motion-boat-settings", crate::boat::scenes::card_motion),
     (
         "boat-settings-unconnected",

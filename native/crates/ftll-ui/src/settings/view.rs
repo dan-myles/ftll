@@ -1,5 +1,6 @@
 //! Settings pages and sheets. Group navigation stays put as the page scrolls.
 
+mod boat;
 mod catalog;
 mod machines;
 mod notifications;
@@ -35,6 +36,7 @@ const SUGGESTIONS: usize = 5;
 impl State {
     pub(crate) fn settings_sheet_visible(&self) -> bool {
         (self.sidebar.settings && self.settings.directory.is_some())
+            || self.boat_replace_visible()
             || self.settings.providers.sign_in.is_some()
             || self.settings.secrets.replacing.is_some()
             || self.settings.usage.edit.is_some()
@@ -57,6 +59,10 @@ impl State {
 
     fn close_settings_sheet(&mut self) {
         if self.settings.directory.take().is_some() {
+            return;
+        }
+        if self.boat_replace_visible() {
+            self.dismiss_boat_key();
             return;
         }
         if self.settings.secrets.replacing.is_some() {
@@ -84,6 +90,8 @@ pub fn bar_title(_s: &State, th: &Theme) -> El {
 pub fn view(s: &State, th: &Theme) -> El {
     let shown = if s.settings.searching() {
         "search"
+    } else if s.settings.page == Page::Machines && s.settings.preference == Some("boat") {
+        "boat"
     } else {
         s.settings.page.slug()
     };
@@ -1681,9 +1689,15 @@ pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
         _ if let Some(name) = s.settings.secrets.replacing.as_deref() => {
             Some(super::secrets::replace_sheet(s, th, name))
         }
+        _ if s.boat_replace_visible() => Some(boat::replace_sheet(s, th)),
         _ => super::accounts_view::sheet(s, th),
     };
-    Some(widgets::sheet_with(
+    let sheet = if s.settings.preference == Some("boat") {
+        widgets::text_sheet_with
+    } else {
+        widgets::sheet_with
+    };
+    Some(sheet(
         th,
         "settings-layer",
         SETTINGS_GLASS,
@@ -1694,7 +1708,7 @@ pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
         }),
         State::close_settings_sheet,
         State::admit_settings,
-        if s.settings.secrets.replacing.is_some() {
+        if s.settings.secrets.replacing.is_some() || s.boat_replace_visible() {
             glass::dialog
         } else {
             glass::sheet

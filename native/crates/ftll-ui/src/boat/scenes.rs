@@ -212,14 +212,22 @@ pub fn cancel_setup(s: &mut State) {
 
 /// Settings › Machines, Boat connected.
 pub fn settings(s: &mut State) {
-    screen(s);
-    s.open_settings_page(ftll_protocol::settings::Page::Machines);
+    crate::settings::scenes::machines(s);
+    let mut list = rent();
+    list.provider.spent_micro_dollars = 14_280_000;
+    with_rent(s, list);
     s.settings.preference = Some("boat");
+}
+
+pub fn settings_replace(s: &mut State) {
+    settings(s);
+    s.toggle_boat_replace();
+    s.boat.key = rune::TextEdit::new("fixture-000000").secure();
 }
 
 /// Settings › Machines, Boat not connected yet.
 pub fn settings_unconnected(s: &mut State) {
-    crate::machines::scenes::screen(s);
+    crate::settings::scenes::machines(s);
     with_rent(
         s,
         Rent {
@@ -227,7 +235,6 @@ pub fn settings_unconnected(s: &mut State) {
             machines: Vec::new(),
         },
     );
-    s.open_settings_page(ftll_protocol::settings::Page::Machines);
     s.settings.preference = Some("boat");
 }
 

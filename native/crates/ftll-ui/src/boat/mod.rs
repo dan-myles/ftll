@@ -1,6 +1,6 @@
 //! Boat machines (V1, `docs/BOAT.md`): Linux VMs the commander rents from Boat, in two places.
 //!
-//! - Settings › Machines: a Boat card to connect, replace or disconnect the scoped key (typed into
+//! - Settings › Machines: a Boat page to connect, replace or disconnect the scoped key (typed into
 //!   a secure field and wiped as it is sent), the guardrails and this month's spend.
 //! - The Machines screen: a Boat section, one tile per rented machine with its **provider state
 //!   and FTLL health as two separate readouts**, its auto-stop and cost so far, and Stop, Resume,
@@ -83,6 +83,7 @@ pub struct Boat {
     pub disconnecting: bool,
     /// A connect is on its way.
     pub connecting: bool,
+    pub(crate) limits: bool,
     name: TextEdit,
     sheet: Option<Sheet>,
     /// The machine and the act a confirm is showing for.
@@ -154,10 +155,39 @@ impl State {
         }
     }
 
+    pub(crate) fn boat_replace_visible(&self) -> bool {
+        self.boat.replacing
+            && self.sidebar.settings
+            && self.settings.shows_machines()
+            && self.settings.preference == Some("boat")
+            && rent(self).is_some_and(|r| r.provider.connected)
+    }
+
+    pub(crate) fn dismiss_boat_key(&mut self) {
+        self.boat.key = TextEdit::default().secure();
+        self.boat.replacing = false;
+        self.boat.error = None;
+    }
+
+    pub(crate) fn leave_boat_settings(&mut self) {
+        if self.settings.preference == Some("boat") {
+            self.dismiss_boat_key();
+            self.boat.disconnecting = false;
+            self.boat.limits = false;
+            self.settings.preference = None;
+        }
+    }
+
     /// Sends the typed key, and wipes the field at once.
     pub fn connect_boat(&mut self) {
+        if self.boat.connecting
+            || self.boat.disconnecting
+            || !rent(self).is_some_and(|r| r.provider.connected == self.boat.replacing)
+        {
+            return;
+        }
         let typed = self.boat.key.text.trim().to_owned();
-        self.boat.key.clear();
+        self.boat.key = TextEdit::default().secure();
         if typed.is_empty() {
             self.boat.error = Some(localized!(self, "Paste the key first.", "Pega la clave primero."));
             return;
@@ -174,13 +204,19 @@ impl State {
     }
 
     pub fn toggle_boat_replace(&mut self) {
-        self.boat.replacing = !self.boat.replacing;
-        self.boat.key.clear();
-        self.boat.error = None;
+        if self.boat.replacing {
+            self.dismiss_boat_key();
+        } else if !self.boat.connecting && !self.boat.disconnecting {
+            self.boat.key = TextEdit::default().secure();
+            self.boat.error = None;
+            self.boat.replacing = true;
+        }
     }
 
     pub fn ask_boat_disconnect(&mut self) {
-        self.boat.disconnecting = true;
+        if !self.boat.connecting && !self.boat.replacing {
+            self.boat.disconnecting = true;
+        }
     }
 
     pub fn cancel_boat_disconnect(&mut self) {
@@ -410,6 +446,11 @@ impl State {
             ..
         } = update
         {
+            let connected = |r: &Rent| r.provider.connected;
+            if fleet.rent.as_ref().map(connected) != rent(self).map(connected) {
+                self.dismiss_boat_key();
+                self.boat.disconnecting = false;
+            }
             // A stop confirmed after a fleet change must still target the same running machine.
             if let Some((id, Act::Stop)) = &self.boat.confirm
                 && !fleet.rent.as_ref().is_some_and(|r| {

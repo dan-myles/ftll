@@ -135,6 +135,31 @@ fn the_key_goes_once_from_a_secure_field_and_a_refusal_says_why() {
 }
 
 #[test]
+fn the_account_counts_provider_states_and_cancelling_discards_the_draft() {
+    let (mut rt, recorder) = runtime(scenes::settings);
+    // One of the two running machines has an offline satellite.
+    assert_eq!(text(&rt, "boat-active").as_deref(), Some("2"));
+    assert_eq!(text(&rt, "boat-stopped").as_deref(), Some("1"));
+    assert_eq!(text(&rt, "boat-spent").as_deref(), Some("$14.28"));
+    press(&mut rt, "boat-limits-toggle");
+    assert!(shown(&rt, "boat-limits-how"));
+    press(&mut rt, "boat-replace");
+    press(&mut rt, "boat-key");
+    rt.paste("boat_fixture_draft");
+    rt.frame(0.);
+    rt.update(|s, _| assert!(!s.boat.key.text.is_empty()));
+    key(&mut rt, Key::Escape);
+    assert!(!shown(&rt, "boat-replace-sheet"));
+    assert!(shown(&rt, "boat-connection"));
+    press(&mut rt, "boat-replace");
+    key(&mut rt, Key::Enter);
+    assert!(shown(&rt, "boat-settings-error"));
+    assert!(sent(&recorder).is_empty());
+    press(&mut rt, "boat-replace-cancel");
+    assert!(!shown(&rt, "boat-settings-error"));
+}
+
+#[test]
 fn each_act_is_confirmed_with_what_happens_to_running_work() {
     let (mut rt, recorder) = runtime(scenes::screen);
     // Each rented machine shows once: in its fleet tile, the provider readout beside the

@@ -39,6 +39,12 @@ pub(super) fn manage(s: &State, th: &Theme, id: &MachineId, tile: El, admin: boo
 pub(super) fn page(s: &State, th: &Theme) -> Vec<El> {
     let fleet = crate::machines::fleet(s);
     let admin = fleet.is_some_and(|f| f.admin);
+    if admin
+        && s.settings.preference == Some("boat")
+        && let Some(rent) = crate::boat::rent(s)
+    {
+        return super::boat::page(s, th, rent);
+    }
     let title = row()
         .w_full()
         .center_y()
@@ -109,7 +115,6 @@ pub(super) fn page(s: &State, th: &Theme) -> Vec<El> {
                 "{n} equipos · {amount} este mes"
             )
         };
-        let active = s.settings.preference == Some("boat");
         let boat = row()
             .w_full()
             .gap(13.)
@@ -135,22 +140,14 @@ pub(super) fn page(s: &State, th: &Theme) -> Vec<El> {
                     .child(text::para(th, detail, brand::geist(13., 400., 20.)).color(th.ink2)),
             )
             .child(
-                theme::button(
-                    th,
-                    "settings-boat-manage",
-                    if active { th.tr("Done") } else { th.tr("Manage") },
-                    Tone::Secondary,
-                )
-                .on_press(|s: &mut State| s.settings.toggle_preference("boat")),
+                theme::button(th, "settings-boat-manage", th.tr("Manage"), Tone::Secondary)
+                    .on_press(|s: &mut State| s.settings.toggle_preference("boat")),
             );
         out.push(section(
             th,
             &localized!(th, "Cloud machines", "Equipos en la nube"),
             [boat],
         ));
-        if active {
-            out.extend(crate::boat::view::settings_card(s, th).map(theme::motion::unfold));
-        }
     }
     if admin {
         out.push(

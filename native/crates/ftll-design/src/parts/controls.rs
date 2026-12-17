@@ -99,6 +99,35 @@ impl Button {
     }
 
     pub fn build(self, th: &Theme) -> El {
+        let style = if self.large {
+            text::READ_STRONG
+        } else {
+            text::UI_STRONG
+        };
+        self.styled(th, style)
+    }
+
+    /// Paper's 30 and 40 pt actions use a medium label and a transparent hairline key.
+    pub fn build_paper(self, th: &Theme) -> El {
+        let large = self.large;
+        let tone = self.tone;
+        let style = theme::brand::geist(if large { 14. } else { 13. }, 500., 20.);
+        let button = self
+            .styled(th, style)
+            .min_h(if large { 40. } else { 30. })
+            .px(if large { 18. } else { 12. })
+            .gap(10.)
+            .radius(theme::brand::RADIUS_CARD);
+        if tone == Tone::Secondary {
+            button
+                .border(1., theme::brand::palette(th).input)
+                .fill(Color::TRANSPARENT)
+        } else {
+            button
+        }
+    }
+
+    fn styled(self, th: &Theme, style: rune::TextStyle) -> El {
         let h = if self.large {
             size::CONTROL_LG
         } else {
@@ -159,11 +188,6 @@ impl Button {
         if self.look == Look::Rest {
             b = motion::press(b);
         }
-        let style = if self.large {
-            text::READ_STRONG
-        } else {
-            text::UI_STRONG
-        };
         b = b.child(line(th, self.label, style).color(label_ink));
         if let Some(k) = self.keys {
             b = b.child(keys_row(

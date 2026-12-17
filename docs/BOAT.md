@@ -17,8 +17,9 @@ emulators. It is never an iOS or macOS host.
 
 1. At [boat.dev](https://boat.dev), create a scoped API key that can manage sandboxes and nothing
    else (see [The key](#the-key)).
-2. Run `ftll providers boat connect` and paste the key (typed unseen, or piped on stdin). FTLL
-   never reads a key from a command line. Settings › Machines › Providers › Boat will do the same.
+2. Open Settings › Machines, choose Manage beside Boat, paste the key and select Connect.
+   From the CLI, run `ftll providers boat connect` and paste the key at the hidden prompt or pipe
+   it on stdin. FTLL never reads a key from a command line.
 3. FTLL checks the key with one read-only call and stores it in the construct's vault.
 4. Set the guardrails: `ftll providers boat guard --sizes small,default --ttl 1h --ttl-max 8h
    --running 2 --cap 20`.
@@ -52,10 +53,10 @@ boat api-key create ftll-commander --ttl 90d \
 The key gets no `account.*`, `billing.write`, `network.write`, `ssh`, `file.*`, `agent.prompt`,
 `desktop`, `host` or snapshot actions. The `ci` preset would also work, but it carries prompt,
 file, SSH, desktop and host access that FTLL doesn't need. Give the key an expiry and rotate it
-with Replace.
+with Replace key.
 
-Without `account.read`, Boat doesn't tell a key its own scope or account, so Settings shows
-"not reported" for both. That's expected.
+Open Limits and key scope to see the monthly cap, auto-stop times and allowed sizes.
+Without `account.read`, Boat doesn't report the key's scope. FTLL doesn't request this permission.
 
 ## Where the key lives
 

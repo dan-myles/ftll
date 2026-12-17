@@ -1,4 +1,4 @@
-//! Boat's card in Settings › Machines, and its section on the Machines screen.
+//! Boat's section on the Machines screen.
 //!
 //! A tile reads top to bottom: its mark and name with its size, then two readouts on the well,
 //! **Provider** (what Boat says the VM is doing) and **FTLL** (whether its satellite is
@@ -8,12 +8,12 @@
 use crate::i18n::Translate;
 use ftll_design::theme::brand::MachineIcon;
 use ftll_protocol::provision::Rented;
-use rune::{El, col, el, row, text_input};
+use rune::{El, col, el, row};
 
 use super::{Act, rent, setting_up};
 use crate::app::State;
 use crate::theme::parts::{self, Look, Tone};
-use crate::theme::{self, Status, Theme, glass, radius, size, space, text};
+use crate::theme::{self, Status, Theme, glass, size, space, text};
 
 /// `$1.23` from millionths of a dollar, rounded up to the cent.
 pub fn dollars(micro: u64) -> String {
@@ -32,7 +32,7 @@ pub(super) fn shape(size: &str) -> Option<(u32, u32)> {
     })
 }
 
-pub(super) fn hours_words(th: &Theme, secs: u64) -> String {
+pub(crate) fn hours_words(th: &Theme, secs: u64) -> String {
     let h = secs / 3600;
     if secs.is_multiple_of(3600) {
         localized!(th, "{h} h", "{h} h")
@@ -558,243 +558,4 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
             })),
     );
     Some(body)
-}
-
-/// Boat's card in Settings › Machines: the key, the limits and the spend.
-pub fn settings_card(s: &State, th: &Theme) -> Option<El> {
-    let rent = rent(s)?;
-    let p = &rent.provider;
-    let mut rows: Vec<El> = Vec::new();
-    let state_line = if p.connected {
-        localized!(
-            th,
-            "Connected with a scoped key in this construct's vault",
-            "Conectado con una clave limitada en el almacén del constructo"
-        )
-    } else {
-        localized!(th, "Not connected", "Sin conectar")
-    };
-    let connection = col()
-        .key("boat-connection")
-        .grow(1.).shrink().w(0.)
-        .px(space::X1)
-        .py(space::X3)
-        .gap(space::X1)
-        // Motion (A1): connecting or disconnecting changes the line as words.
-        .child(row().key("boat-connection-line").w_full().child(theme::motion::words(
-            th,
-            row()
-                .key(format!("boat-connection-line.{}", p.connected))
-                .w_full()
-                .gap(space::X2)
-                .center_y()
-                .child(parts::mark(th, if p.connected { Status::Online } else { Status::Offline }))
-                .child(text::para(th, state_line, text::UI_STRONG).color(th.ink).shrink()),
-        )))
-        .children(p.reference.clone().map(|r| text::caption(th, r).key("boat-reference").color(th.ink3)))
-        .children(p.vault.clone().map(|v| text::para(th, v, text::UI).key("boat-vault").color(th.ink)))
-        .child(
-            text::caption(
-                th,
-                p.scope.clone().unwrap_or_else(|| localized!(th, "Scope not reported: Boat shows it only to keys with account.read, which FTLL doesn't ask for", "Alcance no informado: Boat solo lo muestra a claves con account.read, que FTLL no pide")),
-            )
-            .color(th.ink3),
-        );
-    rows.push(
-        row()
-            .w_full()
-            .center_y()
-            .gap(space::X3)
-            .child(MachineIcon::Vm.node(92.).key("boat-account-art"))
-            .child(connection),
-    );
-    // Motion (A1): the key's form unfolds (Replace key) and folds away once a key is in. Late: it
-    // is tall, so its words show once the rows it pushes are past, never under them.
-    if !p.connected || s.boat.replacing {
-        rows.push(theme::motion::unfold_late(
-            col()
-                .key("boat-key-form")
-                .w_full()
-                .px(space::X1)
-                .py(space::X2)
-                .gap(space::X2)
-                .child(text::para(th, localized!(th, "Paste a Boat API key made with only these actions: sandbox.create, sandbox.read, sandbox.update, sandbox.stop, sandbox.resume, sandbox.delete-own and exec. It stays in this construct's vault; machines never see it.", "Pega una clave de API de Boat con solo estas acciones: sandbox.create, sandbox.read, sandbox.update, sandbox.stop, sandbox.resume, sandbox.delete-own y exec. Queda en el almacén del constructo; las máquinas nunca la ven."), text::UI).color(th.ink2))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(space::X2)
-                        .center_y()
-                        .child(
-                            text_input(&s.boat.key, th.text(text::CODE))
-                                .key("boat-key")
-                                .label(localized!(th, "Boat API key", "Clave de API de Boat"))
-                                .placeholder("boat_…", th.ink3)
-                                .color(th.ink)
-                                .single_line()
-                                .secure()
-                                .grow(1.0)
-                                .shrink()
-                                .px(space::X3)
-                                .py(space::X2)
-                                .radius(radius::CONTROL)
-                                .fill(th.well)
-                                .border(1.0, th.line_strong)
-                                .on_edit(|s: &mut State| &mut s.boat.key)
-                                .on_submit(|s: &mut State, _| s.connect_boat()),
-                        )
-                        .child({
-                            let label = if s.boat.connecting {
-                                localized!(th, "Checking", "Comprobando")
-                            } else if p.connected {
-                                localized!(th, "Replace key", "Cambiar clave")
-                            } else {
-                                localized!(th, "Connect", "Conectar")
-                            };
-                            // Motion (A1): Connect becoming Checking changes as words.
-                            row().key("boat-connect-holder").child(theme::motion::words(
-                                th,
-                                row().key(format!("boat-connect-label.{label}")).child(
-                                    theme::button(th, "boat-connect", &label, Tone::Primary)
-                                        .on_press(State::connect_boat),
-                                ),
-                            ))
-                        }),
-                ),
-        ));
-    }
-    // Motion (A1): what Boat refused, and what a disconnect left, unfold in and fold away.
-    if let Some(error) = &s.boat.error
-        && !s.boat.dialog()
-    {
-        rows.push(theme::motion::unfold(crate::settings::view::failure(
-            th,
-            "boat-settings-error",
-            error,
-        )));
-    }
-    if let Some(note) = &s.boat.note {
-        rows.push(theme::motion::unfold(
-            text::para(th, note.clone(), text::UI)
-                .key("boat-note")
-                .color(th.ink)
-                .px(space::X1)
-                .py(space::X2),
-        ));
-    }
-    let g = &p.guard;
-    let limits = [
-        (localized!(th, "Sizes", "Tamaños"), g.sizes.join(", ")),
-        (
-            localized!(th, "Auto-stop", "Parada automática"),
-            localized!(
-                th,
-                "{} by default, {} at most{}",
-                "{} por defecto, {} como máximo{}",
-                hours_words(th, g.ttl_default_secs),
-                hours_words(th, g.ttl_max_secs),
-                if g.auto_extend {
-                    localized!(th, ", kept alive while busy", ", se mantiene si está ocupada")
-                } else {
-                    String::new()
-                }
-            ),
-        ),
-        (
-            localized!(th, "Running at once", "En marcha a la vez"),
-            g.max_running.to_string(),
-        ),
-        (
-            localized!(th, "Monthly cap", "Tope mensual"),
-            localized!(
-                th,
-                "{}, {} spent",
-                "{}, {} gastado",
-                dollars(g.monthly_cap_micro_dollars),
-                dollars(p.spent_micro_dollars)
-            ),
-        ),
-    ];
-    for (i, (name, value)) in limits.into_iter().enumerate() {
-        rows.push(
-            row()
-                .key(format!("boat-limit-{i}"))
-                .w_full()
-                .px(space::X1)
-                .py(space::X2)
-                .gap(space::X3)
-                .child(text::line(th, name, text::UI).color(th.ink2).grow(1.0))
-                // Motion (A1): a limit's value (the month's spend) changes as words.
-                .child(
-                    row()
-                        .key(format!("boat-limit-{i}-value"))
-                        .child(theme::motion::words(
-                            th,
-                            text::line(th, value.clone(), text::UI)
-                                .key(format!("boat-limit-{i}-value.{value}"))
-                                .color(th.ink),
-                        )),
-                ),
-        );
-    }
-    rows.push(
-        text::caption(
-            th,
-            localized!(
-                th,
-                "Change limits with ftll providers boat guard",
-                "Cambia los límites con ftll providers boat guard"
-            ),
-        )
-        // Keyed, so it moves with the rows around it rather than landing through them.
-        .key("boat-limits-how")
-        .color(th.ink3)
-        .px(space::X1)
-        .py(space::X2),
-    );
-    // Motion (A1): Disconnect's confirm unfolds over the card's foot and folds back into it, its
-    // words gone before the buttons show again.
-    if p.connected {
-        let foot = if s.boat.disconnecting {
-            theme::motion::unfold_over(row()
-                .key("boat-disconnect-confirm")
-                .w_full()
-                .gap(space::X2)
-                .center_y()
-                .child(text::para(th, localized!(th, "Disconnect? The key leaves the vault and automation stops. Machines stay at Boat, running or stopped as they are.", "¿Desconectar? La clave sale del almacén y la automatización se detiene. Las máquinas siguen en Boat como están."), text::UI).color(th.ink).grow(1.0).shrink())
-                .child(theme::button(th, "boat-disconnect-cancel", th.tr("Cancel"), Tone::Quiet).on_press(State::cancel_boat_disconnect))
-                .child(theme::button(th, "boat-disconnect-go", &localized!(th, "Disconnect", "Desconectar"), Tone::Primary).on_press(State::disconnect_boat)))
-        } else {
-            theme::motion::folded(
-                row()
-                    .key("boat-card-foot")
-                    .w_full()
-                    .gap(space::X2)
-                    .child(el().grow(1.0))
-                    .child(
-                        theme::button(
-                            th,
-                            "boat-replace",
-                            &if s.boat.replacing {
-                                th.tr("Cancel").to_owned()
-                            } else {
-                                localized!(th, "Replace key", "Cambiar clave")
-                            },
-                            Tone::Secondary,
-                        )
-                        .on_press(State::toggle_boat_replace),
-                    )
-                    .child(
-                        theme::button(
-                            th,
-                            "boat-disconnect",
-                            &localized!(th, "Disconnect", "Desconectar"),
-                            Tone::Quiet,
-                        )
-                        .on_press(State::ask_boat_disconnect),
-                    ),
-            )
-        };
-        rows.push(foot.px(space::X1).py(space::X2));
-    }
-    Some(crate::settings::view::card(th, "Boat", rows).key("settings-boat"))
 }
