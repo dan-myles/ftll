@@ -982,3 +982,121 @@ async fn device_mirrors() {
     desktop.wait("main", "role-sat-1-devices-figure.0").await;
     desktop.quit().await;
 }
+
+/// Only ba is a stand-in. The scripted agent calls ftll_3d over MCP and the
+/// desktop watches its thread over the satellite's stage lane.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a macOS desktop. Run scripts/e2e/macos.sh up::construct::scene_viewer"]
+async fn scene_viewer() {
+    use ftll_protocol::{fleet, setup};
+    use ftll_satellite::baku;
+    use std::{fs, os::unix::fs::PermissionsExt};
+    use tokio::io::AsyncWriteExt;
+
+    let temp = tempfile::tempdir_in("/tmp").unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let data = root.join("satellite");
+    let home = baku::Home::new(&data);
+    fs::create_dir_all(home.bin()).unwrap();
+    fs::write(home.ba(), include_str!("../../fixtures/ba.py")).unwrap();
+    fs::set_permissions(home.ba(), fs::Permissions::from_mode(0o700)).unwrap();
+    let frames = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/ftll-ui/assets/three_d");
+    for n in 1..=3 {
+        let name = format!("take-{n}.png");
+        fs::copy(frames.join(&name), home.bin().join(name)).unwrap();
+    }
+    let editing = tokio::net::UnixListener::bind(home.bin().join("editing")).unwrap();
+    baku::init(&data);
+    assert_eq!(baku::program(), Some(home.ba()));
+
+    let (commander, _sat, mut app, addr) = fleet(&root).await;
+    commander.fleet().labels(
+        &"sat-1".into(),
+        fleet::parse_labels("os=macos arch=arm64 baku=0.6.1").unwrap(),
+    );
+    app.command(Command::Setup(setup::Command::Save {
+        progress: setup::Progress {
+            finished: true,
+            ..Default::default()
+        },
+    }))
+    .await
+    .unwrap();
+    let project = project(&mut app, &root.join("app")).await;
+    fs::create_dir_all(root.join("app/models")).unwrap();
+    fs::write(root.join("app/models/tower.blend"), b"tower").unwrap();
+    let Reply::Thread { thread } = app
+        .command(Command::ThreadCreate {
+            project: project.id,
+            title: Some("Build the lighthouse".into()),
+            model: None,
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("3D thread")
+    };
+    let tool = |arguments: Value| Command::MessageSend {
+        thread: thread.id.clone(),
+        text: format!("tool 3d {arguments}"),
+        attachments: vec![],
+        delivery: Default::default(),
+    };
+
+    let mut desktop = open_desktop(&root, addr).await;
+    desktop.click("main", &format!("thread-{}", thread.id)).await;
+    desktop.click("main", "panel-toggle").await;
+    desktop.click("main", "panel-tab-3d").await;
+    capture(&mut desktop, "scene-empty", "scene-empty").await;
+    desktop.click("main", "scene-ask").await;
+    timeout(WAIT, async {
+        loop {
+            desktop.wait("main", "composer-input").await;
+            let tree = desktop.call("tree", json!({"window":"main"})).await;
+            if let Some(input) = tree["tree"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["key"] == "composer-input" && e["focused"] == true && e["exiting"] != true)
+            {
+                assert_eq!(input["text"], "Build a 3D scene with Baku.");
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the request is ready to edit");
+    desktop.click("main", "panel-toggle").await;
+    desktop.wait("main", "scene-empty").await;
+    app.command(tool(json!({"action":"open", "path":"models/tower.blend"})))
+        .await
+        .unwrap();
+    desktop.wait("main", "scene-caption-1-1").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(
+        tree["tree"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["key"] == "scene-name" && e["text"] == "tower.blend")
+    );
+
+    app.command(tool(json!({"action":"run", "code":"Tower"})))
+        .await
+        .unwrap();
+    let (mut edit, _) = timeout(WAIT, editing.accept()).await.expect("Baku edit").unwrap();
+    capture(&mut desktop, "scene-doing.Building next take…", "scene-building").await;
+    edit.write_all(b"+").await.unwrap();
+    desktop.wait("main", "scene-caption-2-2").await;
+    desktop.click("main", "scene-thumb-1").await;
+    desktop.wait("main", "scene-caption-1-2").await;
+    app.command(tool(json!({"action":"run", "code":"Bands"})))
+        .await
+        .unwrap();
+    desktop.wait("main", "scene-thumb-3").await;
+    capture(&mut desktop, "scene-caption-1-3", "scene-earlier").await;
+    desktop.click("main", "scene-live").await;
+    capture(&mut desktop, "scene-caption-3-3", "scene-live").await;
+    desktop.quit().await;
+}

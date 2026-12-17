@@ -191,8 +191,8 @@ pub fn tabs(s: &State) -> Vec<Tab> {
     if s.thread_has_builds() {
         tabs.push(Tab::Builds);
     }
-    // Baku (B1): once its agent built a scene with ftll_3d.
-    if s.thread_has_scene() {
+    // A capable host can start a scene from the empty tab.
+    if s.scene_available() {
         tabs.push(Tab::Scene);
     }
     // Thread extras (U4)

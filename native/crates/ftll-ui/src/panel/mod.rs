@@ -71,7 +71,9 @@ impl State {
         self.panel
             .width
             .unwrap_or(match self.panel.opened_on.get().unwrap_or(self.git.tab) {
-                Tab::Files | Tab::Diff | Tab::Terminal | Tab::Device => ftll_design::theme::files::PANEL,
+                Tab::Files | Tab::Diff | Tab::Terminal | Tab::Device | Tab::Scene => {
+                    ftll_design::theme::files::PANEL
+                }
                 _ => size::PANEL,
             })
     }

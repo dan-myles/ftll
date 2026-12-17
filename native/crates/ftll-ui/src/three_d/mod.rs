@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ftll_client::{StageEvent, StageHandle};
 use ftll_protocol::scene::{Quality, Stage, Up};
-use ftll_protocol::{ThreadId, TurnItemBody};
+use ftll_protocol::{ItemStatus, ThreadId, TurnItem, TurnItemBody};
 
 use crate::app::State;
 
@@ -40,6 +40,12 @@ pub struct Frame {
     /// The camera framed anew for it (the model outgrew the frames before it): a cut, not a
     /// cross-fade between two framings (`ftll_protocol::scene::FrameHead::reframed`).
     pub reframed: bool,
+}
+
+impl Frame {
+    fn ready(&self) -> bool {
+        self.image.is_ready() && self.image.error().is_none()
+    }
 }
 
 impl std::fmt::Debug for Frame {
@@ -66,6 +72,9 @@ pub struct Watch {
     pub interrupted: bool,
     pub yaw: f32,
     pub pitch: f32,
+    /// Magnification of the decoded image, including a picked historical frame.
+    pub zoom: f32,
+    pub closed: bool,
     /// The camera where a drag began.
     grab: (f32, f32),
     /// The frame size last sent up.
@@ -73,6 +82,7 @@ pub struct Watch {
     /// The camera has turned once: the drag hint has done its job.
     pub orbited: bool,
     serial: u64,
+    decoded: Option<u64>,
     /// Motion (A1): the take drawn now, and the one drawn before it, which stays under the new
     /// one while it fades in, so a change of take never shows the empty well between.
     pub drawn: Option<u32>,
@@ -88,9 +98,42 @@ pub struct ThreeD {
     pub waker: Option<rune::Waker>,
     pub images: Option<Arc<rune::ImageCache>>,
     pub watch: Option<Watch>,
-    /// Whether the open thread has used `ftll_3d`, for the tab strip: worked out in the poll
-    /// when the transcript grows, never while drawing.
-    pub(crate) has_scene: Option<(ThreadId, usize, bool)>,
+    history: Option<History>,
+}
+
+/// Only new calls and calls still in flight can change the tab. A tool's
+/// completion can update its item in place without growing the transcript.
+struct History {
+    thread: ThreadId,
+    seen: usize,
+    pending: Vec<usize>,
+    has_scene: bool,
+}
+
+impl History {
+    fn update(&mut self, items: &[TurnItem]) -> bool {
+        self.pending.extend(
+            (self.seen..items.len())
+                .filter(|&i| matches!(&items[i].body, TurnItemBody::Tool { name, .. } if name == TOOL)),
+        );
+        self.seen = items.len();
+        let mut opened = false;
+        self.pending.retain(|&i| {
+            let item = &items[i];
+            let TurnItemBody::Tool { name, input, .. } = &item.body else {
+                return false;
+            };
+            if name != TOOL || input["action"] == "describe" {
+                return false;
+            }
+            if item.status == ItemStatus::Completed {
+                self.has_scene = true;
+                opened |= input["action"] == "open";
+            }
+            item.status == ItemStatus::Running
+        });
+        opened
+    }
 }
 
 impl ThreeD {
@@ -114,10 +157,13 @@ impl Watch {
             interrupted: false,
             yaw: START.0,
             pitch: START.1,
+            zoom: 1.,
+            closed: false,
             grab: START,
             sent: (0, 0),
             orbited: false,
             serial: 0,
+            decoded: None,
             drawn: None,
             behind: None,
             stepped: false,
@@ -127,7 +173,7 @@ impl Watch {
     /// The frame to draw: the picked take's, else the newest, whichever has decoded. While a new
     /// one decodes, the one drawn stays.
     pub fn display(&self) -> Option<&Frame> {
-        let ready = |f: &&Frame| f.image.is_ready() && f.image.error().is_none();
+        let ready = |f: &&Frame| f.ready();
         let wanted = match self.picked {
             Some(take) => self.frames.iter().rev().filter(|f| f.take == take).find(ready),
             None => self.frames.iter().rev().find(ready),
@@ -141,7 +187,7 @@ impl Watch {
             .iter()
             .rev()
             .filter(|f| f.take == take)
-            .find(|f| f.image.is_ready() && f.image.error().is_none())
+            .find(|f| f.ready())
     }
 
     /// Whether takes `a` and `b` share a framing: no take after the earlier, up to and including
@@ -154,11 +200,15 @@ impl Watch {
             .any(|f| f.reframed && f.take > lo && f.take <= hi)
     }
 
-    /// Notes the take drawn now; true when it changed, keeping the last one behind it.
+    /// Keep the last take behind the new one and redraw when either the picture or strip changes.
     pub fn settle(&mut self) -> bool {
+        // A new thumbnail can finish decoding while the viewer stays on a picked take.
+        let decoded = self.frames.last().filter(|f| f.ready()).map(|f| f.serial);
+        let arrived = decoded != self.decoded;
+        self.decoded = decoded;
         let now = self.display().map(|f| f.take);
         if now == self.drawn {
-            return false;
+            return arrived;
         }
         self.behind = self.drawn;
         self.drawn = now;
@@ -193,7 +243,9 @@ impl Watch {
                 self.frames.remove(i);
             }
             None if self.frames.len() >= MAX_FRAMES => {
-                self.frames.remove(0);
+                // A long run must not evict the take someone is comparing.
+                let oldest = usize::from(self.picked == Some(self.frames[0].take));
+                self.frames.remove(oldest);
             }
             None => {}
         }
@@ -212,7 +264,44 @@ impl Watch {
 impl State {
     /// Whether the open thread has a 3D scene: its agent called `ftll_3d`.
     pub fn thread_has_scene(&self) -> bool {
-        matches!(&self.three_d.has_scene, Some((thread, _, true)) if Some(thread) == self.thread().map(|t| &t.thread.id))
+        self.three_d
+            .history
+            .as_ref()
+            .is_some_and(|h| h.has_scene && Some(&h.thread) == self.selected.as_ref())
+    }
+
+    pub(crate) fn scene_available(&self) -> bool {
+        self.thread_has_scene()
+            || crate::machines::thread::of_selected(self)
+                .and_then(|id| crate::fleet::host(self, &id))
+                .is_some_and(|host| {
+                    host.capabilities
+                        .iter()
+                        .any(|c| c.key == "3d" && c.state == ftll_protocol::fleet::CapState::Available)
+                })
+    }
+
+    pub fn scene_reset(&mut self) {
+        if let Some(w) = self.three_d.watch.as_mut() {
+            w.zoom = 1.;
+            w.orbited = false;
+            if (w.yaw, w.pitch) != START && !w.closed {
+                (w.yaw, w.pitch) = START;
+                w.send(Up::Orbit {
+                    yaw: w.yaw,
+                    pitch: w.pitch,
+                    done: true,
+                });
+            }
+        }
+    }
+
+    pub fn scene_live(&mut self) {
+        if let Some(watch) = self.three_d.watch.as_mut() {
+            watch.picked = None;
+            watch.stepped = true;
+            watch.settle();
+        }
     }
 
     /// Steps the filmstrip by `by` takes; past the newest follows the newest again.
@@ -220,24 +309,27 @@ impl State {
         let Some(watch) = self.three_d.watch.as_mut() else {
             return;
         };
-        let takes: Vec<u32> = watch.frames.iter().map(|f| f.take).collect();
-        let Some(&newest) = takes.last() else {
+        let takes: Vec<u32> = watch
+            .frames
+            .iter()
+            .filter(|f| f.ready())
+            .map(|f| f.take)
+            .collect();
+        if takes.is_empty() {
             return;
-        };
+        }
         let at = watch
             .picked
             .and_then(|t| takes.iter().position(|x| *x == t))
             .unwrap_or(takes.len() - 1) as i32;
         let to = (at + by).clamp(0, takes.len() as i32 - 1) as usize;
-        watch.picked = (takes[to] != newest).then_some(takes[to]);
-        watch.stepped = true;
-        watch.settle();
+        self.scene_pick(takes[to]);
     }
 
     /// Looks at take `take` in the filmstrip.
     pub fn scene_pick(&mut self, take: u32) {
         if let Some(watch) = self.three_d.watch.as_mut() {
-            let newest = watch.frames.last().map(|f| f.take);
+            let newest = watch.frames.iter().rev().find(|f| f.ready()).map(|f| f.take);
             watch.picked = (Some(take) != newest).then_some(take);
             watch.stepped = true;
             watch.settle();
@@ -249,6 +341,9 @@ impl State {
         let Some(watch) = self.three_d.watch.as_mut() else {
             return;
         };
+        if watch.closed {
+            return;
+        }
         if phase == 0 {
             watch.grab = (watch.yaw, watch.pitch);
         }
@@ -285,26 +380,41 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     // The tab strip's question, answered once per transcript change (a scene's stand-in answers
     // it itself).
     let stand_in = s.three_d.watch.as_ref().is_some_and(|w| w.handle.is_none());
-    if !stand_in && let Some(thread) = s.thread() {
-        let len = thread.items.len();
-        let stale = !matches!(&s.three_d.has_scene, Some((id, n, _)) if *id == thread.thread.id && *n == len);
-        if stale {
-            let has = thread
-                .items
-                .iter()
-                .any(|i| matches!(&i.body, TurnItemBody::Tool { name, .. } if name == TOOL));
-            let was = s.three_d.has_scene.as_ref().is_some_and(|(_, _, h)| *h);
-            s.three_d.has_scene = Some((thread.thread.id.clone(), len, has));
-            changed |= was != has;
+    if !stand_in && let Some(thread) = s.selected.as_ref().and_then(|id| s.store.threads.get(id)) {
+        let history = &mut s.three_d.history;
+        let had = history.as_ref().is_some_and(|h| h.has_scene);
+        if history
+            .as_ref()
+            .is_some_and(|h| h.thread != thread.thread.id || h.seen > thread.items.len())
+        {
+            *history = None;
+        }
+        let history = history.get_or_insert_with(|| History {
+            thread: thread.thread.id.clone(),
+            seen: 0,
+            pending: Vec::new(),
+            has_scene: false,
+        });
+        let opened = history.update(&thread.items);
+        changed |= had != history.has_scene;
+        if opened
+            && s.three_d
+                .watch
+                .as_ref()
+                .is_some_and(|w| w.closed || w.failed.is_some())
+        {
+            s.three_d.watch = None;
         }
     }
-    let shown = (s.git.open && s.git.tab == crate::git::Tab::Scene)
-        .then(|| s.thread().map(|t| t.thread.id.clone()))
-        .flatten();
+    let shown = (s.git.open
+        && s.git.tab == crate::git::Tab::Scene
+        && s.thread_has_scene()
+        && crate::home::conversation_visible(s)
+        && s.git.overview.is_none())
+    .then(|| s.thread().map(|t| t.thread.id.clone()))
+    .flatten();
     let keep = shown.is_some() && s.three_d.watch.as_ref().map(|w| &w.thread) == shown.as_ref();
     if !keep {
-        // A scene's stand-in watch (no handle) stays for its scene.
-        let stand_in = s.three_d.watch.as_ref().is_some_and(|w| w.handle.is_none());
         if !stand_in || shown.is_none() {
             changed |= s.three_d.watch.take().is_some();
         }
@@ -365,6 +475,11 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                 }
             }
             StageEvent::Interrupted => watch.interrupted = true,
+            StageEvent::Failed(error) if error.code == ftll_protocol::ErrorCode::NotFound => {
+                watch.interrupted = false;
+                watch.stage.busy = None;
+                watch.closed = true;
+            }
             StageEvent::Failed(error) => watch.failed = Some(error.message),
         }
     }
@@ -384,7 +499,12 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
 pub fn stand_in(s: &mut State, watch: Watch) {
     if let Some(thread) = s.thread() {
         let len = thread.items.len();
-        s.three_d.has_scene = Some((thread.thread.id.clone(), len, true));
+        s.three_d.history = Some(History {
+            thread: thread.thread.id.clone(),
+            seen: len,
+            pending: Vec::new(),
+            has_scene: true,
+        });
     }
     s.three_d.watch = Some(watch);
 }

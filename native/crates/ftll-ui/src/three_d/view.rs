@@ -2,96 +2,287 @@
 //! (drag to turn it), what that take changed, and the filmstrip of takes.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use rune::{Drag, El, Phase, SurfaceFit, col, el, row};
 
 use super::{Frame, Watch};
 use crate::app::State;
-use crate::theme::{Status, Theme, icon, motion, parts, radius, space, text};
+use crate::theme::parts::{Lamp, Tone};
+use crate::theme::{self, Theme, icon, motion, parts, text};
 
 /// The camera's shape: square, which suits the tall docked panel and a wide one alike.
 pub const ASPECT: f32 = 1.0;
-/// A filmstrip thumbnail's height, in points.
-const THUMB: f32 = 44.0;
-/// Thumbnails the strip shows, newest last; they share its width.
 const STRIP: usize = 6;
+const INSET: f32 = 24.;
 
-/// The tab's body.
 pub fn tab(s: &State, th: &Theme) -> El {
-    let Some(watch) = s.three_d.watch.as_ref() else {
+    let Some(watch) = s
+        .three_d
+        .watch
+        .as_ref()
+        .filter(|w| s.selected.as_ref() == Some(&w.thread))
+    else {
         return empty(th);
     };
+    if watch.closed && watch.frames.is_empty() {
+        return empty(th);
+    }
     col()
         .key("scene-tab")
         .w_full()
-        .grow(1.0)
-        .h(0.0)
-        .padding(space::X5)
-        .gap(space::X4)
+        .grow(1.)
+        .h(0.)
+        .padding(INSET)
+        .gap(18.)
         .child(status(th, watch))
         .child(frame(th, watch))
-        .children(take_line(th, watch))
+        .child(controls(th, watch))
+        .children(watch.display().and_then(|shown| {
+            let take = watch.stage.takes.iter().find(|t| t.n == shown.take)?;
+            Some(
+                row().key("scene-take").w_full().child(motion::words(
+                    th,
+                    text::clipped(th, &take.summary, brand::geist(13., 400., 20.))
+                        .key(format!("scene-summary-{}", take.n))
+                        .color(brand::palette(th).muted_foreground)
+                        .shrink()
+                        .help(take.summary.clone()),
+                )),
+            )
+        }))
         .children(strip(th, watch))
 }
 
+/// The source and number of takes the satellite reported. A new scene has no filename yet.
+pub(crate) fn scene_row(s: &State, th: &Theme) -> Option<El> {
+    let watch = s.three_d.watch.as_ref()?;
+    if !s.git.open || s.git.tab != crate::git::Tab::Scene || Some(&watch.thread) != s.selected.as_ref() {
+        return None;
+    }
+    let n = watch.stage.takes.last()?.n;
+    let p = brand::palette(th);
+    let name = watch
+        .stage
+        .name
+        .clone()
+        .unwrap_or_else(|| localized!(th, "Untitled scene", "Escena sin título"));
+    let host = crate::machines::thread::of_selected(s).map(|id| crate::machines::name_of(s, &id));
+    let byline = host.map_or_else(|| "Baku".into(), |host| format!("{host} · Baku"));
+    let count = if n == 1 {
+        localized!(th, "1 take", "1 toma")
+    } else {
+        localized!(th, "{n} takes", "{n} tomas")
+    };
+    Some(
+        row()
+            .key("thread-scene")
+            .w_full()
+            .max_w(theme::size::MEASURE)
+            .min_h(70.)
+            .gap(13.)
+            .center_y()
+            .border_sides(theme::glass::TOP, p.border)
+            .child(icon::icon(&icon::FILE_TEXT, p.muted_foreground))
+            .child(
+                col()
+                    .w(0.)
+                    .grow(1.)
+                    .gap(3.)
+                    .child(
+                        text::clipped(th, &name, brand::geist(15., 500., 23.))
+                            .key("scene-name")
+                            .help(name.clone())
+                            .color(p.foreground),
+                    )
+                    .child(
+                        text::clipped(th, &byline, brand::geist(13., 400., 20.)).color(p.muted_foreground),
+                    ),
+            )
+            .child(motion::words(
+                th,
+                text::line(th, count, brand::mono(12., 400., 18.))
+                    .key(format!("scene-total-{n}"))
+                    .color(p.muted_foreground),
+            )),
+    )
+}
+
 fn empty(th: &Theme) -> El {
+    let p = brand::palette(th);
+    let request = localized!(th, "Build a 3D scene with Baku.", "Crea una escena 3D con Baku.");
     col()
         .key("scene-empty")
         .w_full()
-        .padding(space::X5)
-        .gap(space::X2)
-        .child(text::line(th, th.tr("No 3D scene"), text::UI_STRONG).color(th.ink))
+        .grow(1.)
+        .h(0.)
+        .center()
+        .gap(16.)
+        .padding(INSET)
+        .pb(64.)
+        .child(rune::icon(&icon::MAXIMIZE, icon::EMPTY).color(p.muted_foreground))
+        .child(
+            text::line(
+                th,
+                localized!(th, "No scene yet", "Aún no hay escena"),
+                brand::FLEET_TITLE,
+            )
+            .color(p.foreground),
+        )
         .child(
             text::para(
                 th,
-                th.tr("The agent builds a scene with ftll_3d when it models something. You watch it here as it goes."),
-                text::UI,
+                localized!(
+                    th,
+                    "Ask the agent to build a 3D scene with Baku.",
+                    "Pídele al agente que cree una escena 3D con Baku."
+                ),
+                brand::geist(15., 400., 23.),
             )
-            .color(th.ink2),
+            .max_w(505.)
+            .color(p.muted_foreground),
+        )
+        .child(
+            row().pt(10.).child(
+                theme::button(
+                    th,
+                    "scene-ask",
+                    &localized!(th, "Ask the agent", "Pedir al agente"),
+                    Tone::Secondary,
+                )
+                .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
+                    let draft = &s.composer.draft.text;
+                    if !draft.trim_end().ends_with(&request) {
+                        let value = if draft.is_empty() {
+                            request.clone()
+                        } else {
+                            format!("{draft}\n\n{request}")
+                        };
+                        s.composer.set_draft(value);
+                        s.draft_changed();
+                    }
+                    s.git.open = false;
+                    tx.focus("composer-input", false);
+                }),
+            ),
         )
 }
 
-/// What Baku is doing, on one line: the scene's take count and the call running now.
-fn status(th: &Theme, watch: &Watch) -> El {
-    let takes = watch.stage.takes.len();
-    let (mark, doing) = match (
-        watch.failed.as_ref(),
-        watch.interrupted,
-        watch.stage.busy.as_deref(),
-    ) {
-        (Some(why), _, _) => (Status::Failed, why.clone()),
-        (None, true, _) => (Status::Offline, th.tr("Reconnecting…").to_owned()),
-        (None, false, Some("run")) => (Status::Running, th.tr("The agent is editing").to_owned()),
-        (None, false, Some("render")) => (Status::Running, th.tr("The agent is rendering").to_owned()),
-        (None, false, _) => (Status::Online, th.tr("Up to date").to_owned()),
+fn status(th: &Theme, w: &Watch) -> El {
+    let p = brand::palette(th);
+    let picked = w.picked.is_some();
+    let (lamp, doing) = if let Some(why) = &w.failed {
+        (Lamp::Fault, why.clone())
+    } else if w.interrupted {
+        (Lamp::Offline, th.tr("Reconnecting…").into())
+    } else if picked {
+        (
+            Lamp::Live,
+            localized!(th, "Viewing earlier take", "Viendo una toma anterior"),
+        )
+    } else if let Some(busy) = w.stage.busy.as_deref() {
+        let label = if busy == "run" {
+            localized!(th, "Building next take…", "Creando la siguiente toma…")
+        } else {
+            localized!(th, "Rendering…", "Renderizando…")
+        };
+        (Lamp::Signal, label)
+    } else if w
+        .display()
+        .zip(w.stage.takes.last())
+        .is_some_and(|(f, t)| f.take < t.n)
+    {
+        (Lamp::Signal, localized!(th, "Rendering…", "Renderizando…"))
+    } else if w.display().is_none() {
+        (Lamp::On, localized!(th, "Preparing scene…", "Preparando escena…"))
+    } else {
+        (Lamp::Live, localized!(th, "Complete", "Completada"))
     };
-    let what = match (&watch.stage.baku, takes) {
-        (Some(baku), 1) => localized!(th, "Baku {baku}, 1 edit", "Baku {baku}, 1 cambio"),
-        (Some(baku), n) => localized!(th, "Baku {baku}, {n} edits", "Baku {baku}, {n} cambios"),
-        (None, 1) => th.tr("1 edit").to_owned(),
-        (None, n) => localized!(th, "{n} edits", "{n} cambios"),
+    let button = if picked {
+        theme::button(
+            th,
+            "scene-live",
+            &localized!(th, "Back to live", "Volver al directo"),
+            Tone::Secondary,
+        )
+        .on_press(State::scene_live)
+    } else {
+        theme::button(
+            th,
+            "scene-reset",
+            &localized!(th, "Reset view", "Restablecer vista"),
+            Tone::Secondary,
+        )
+        .on_press(State::scene_reset)
     };
     row()
         .key("scene-status")
         .w_full()
-        .gap(space::X2)
+        .gap(10.)
         .center_y()
-        .child(parts::mark(th, mark))
-        // Motion (A1): the count changes as words.
-        .child(
-            row().key("scene-caption").shrink().child(motion::words(
-                th,
-                text::clipped(th, what.clone(), text::UI_STRONG)
-                    .key(format!("scene-caption.{what}"))
-                    .color(th.ink),
-            )),
-        )
-        .child(el().grow(1.0))
-        .child(
+        .child(row().size(11., 11.).child(motion::swap(
+            "scene-lamp",
+            format!("{lamp:?}"),
+            parts::lamp(th, lamp, 7.),
+        )))
+        .child(motion::words(
+            th,
+            text::para(th, &doing, brand::geist(13., 400., 20.))
+                .key(format!("scene-doing.{doing}"))
+                .grow(1.)
+                .shrink()
+                .color(p.muted_foreground),
+        ))
+        .children(w.display().map(|shown| {
+            let n = shown.take;
+            let total = w.stage.takes.last().map_or(n, |t| t.n.max(n));
             motion::words(
                 th,
-                text::caption(th, doing).key(format!("scene-doing-{}", mark as u8)),
+                text::line(
+                    th,
+                    localized!(th, "Take {n} of {total}", "Toma {n} de {total}"),
+                    brand::mono(12., 400., 18.),
+                )
+                .key(format!("scene-caption-{n}-{total}"))
+                .color(p.muted_foreground),
             )
-            .color(if mark == Status::Running { th.live } else { th.ink2 }),
+        }))
+        .child(button)
+}
+
+fn controls(th: &Theme, w: &Watch) -> El {
+    let p = brand::palette(th);
+    let hint = if w.closed {
+        localized!(th, "Scroll to zoom", "Desplázate para ampliar")
+    } else {
+        localized!(
+            th,
+            "Drag to orbit · Scroll to zoom",
+            "Arrastra para girar · Desplázate para ampliar"
+        )
+    };
+    row()
+        .w_full()
+        .gap(10.)
+        .center_y()
+        .child(col().grow(1.).w(0.).children((!w.orbited).then(|| {
+            motion::appear(
+                text::para(th, hint, brand::geist(14., 400., 21.))
+                    .key("scene-hint")
+                    .color(p.muted_foreground),
+            )
+        })))
+        .child(
+            parts::icon_button(
+                th,
+                &icon::MAXIMIZE,
+                &localized!(th, "Fit to view", "Ajustar a la vista"),
+            )
+            .key("scene-fit")
+            .on_press(|s: &mut State| {
+                if let Some(w) = s.three_d.watch.as_mut() {
+                    w.zoom = 1.;
+                }
+            }),
         )
 }
 
@@ -110,12 +301,22 @@ fn frame(th: &Theme, watch: &Watch) -> El {
         .grow(1.0)
         .h(0.0)
         .min_h(160.0)
-        .radius(radius::CONTROL)
+        .max_h(481.)
+        .radius(brand::RADIUS_FIELD)
         .fill(th.well)
-        .border(1.0, th.line)
-        .clip_rounded(radius::CONTROL)
+        .clip_rounded(brand::RADIUS_FIELD)
         .hit()
         .cursor(rune::Cursor::Grab)
+        .on_wheel(|s: &mut State, wheel: rune::WheelEvent, _| {
+            let Some(w) = s.three_d.watch.as_mut() else {
+                return false;
+            };
+            if w.display().is_none() {
+                return false;
+            }
+            w.zoom = (w.zoom * (-wheel.dy * 0.0025).exp()).clamp(0.5, 4.);
+            true
+        })
         .on_drag(|s: &mut State, d: &mut Drag, _: &mut rune::Tx| {
             let phase = match d.phase {
                 Phase::Down => 0,
@@ -143,25 +344,18 @@ fn frame(th: &Theme, watch: &Watch) -> El {
                         .absolute(0.0, 0.0)
                         .w_full()
                         .h_full()
+                        .scale(watch.zoom)
+                        .scale_motion(rune::Anim::INSTANT)
                         .pixels_fit(under.image.pixels(), SurfaceFit::Fit), // design: the scene's own render, not texture
                 ));
             }
-            well = well.child(picture(shown));
+            well = well.child(picture(shown, watch.zoom));
             // Across framings the whole well lands at once: the old take leaves as the new one
             // arrives, with nothing between. A deliberate cut, for the motion checks too.
             if cut {
                 well = well
                     .instant_changes()
                     .motion_intent(rune::MotionIntent::CUT | rune::MotionIntent::STEP);
-            }
-            // A quiet hint, once: it fades the first time the camera turns.
-            if !watch.orbited {
-                well = well.child(motion::appear(
-                    text::caption(th, th.tr("Drag to orbit"))
-                        .key("scene-hint")
-                        .absolute(space::X3, space::X3)
-                        .color(th.ink3),
-                ));
             }
         }
         _ => {
@@ -183,7 +377,7 @@ fn frame(th: &Theme, watch: &Watch) -> El {
     well
 }
 
-fn picture(shown: &Frame) -> El {
+fn picture(shown: &Frame, zoom: f32) -> El {
     // A picture may leave by a cut (the next take reframed): the motion checks read that as one.
     motion::swap(
         "scene-picture",
@@ -191,70 +385,70 @@ fn picture(shown: &Frame) -> El {
         el().absolute(0.0, 0.0)
             .w_full()
             .h_full()
+            .scale(zoom)
+            .scale_motion(rune::Anim::INSTANT)
             .pixels_fit(shown.image.pixels(), SurfaceFit::Fit), // design: the scene's own render, not texture
     )
     .motion_intent(rune::MotionIntent::CUT)
-}
-
-/// What the shown take changed: "Take 7: added Tower, Lamp".
-fn take_line(th: &Theme, watch: &Watch) -> Option<El> {
-    let shown = watch.display()?;
-    let take = watch.stage.takes.iter().find(|t| t.n == shown.take)?;
-    let n = take.n;
-    let summary = take.summary.clone();
-    let mut words = localized!(th, "Take {n}: {summary}", "Toma {n}: {summary}");
-    if watch.picked.is_some() {
-        words.push_str(th.tr(" (an earlier take)"));
-    }
-    // Motion (A1): it changes as words with the take.
-    Some(
-        col().key("scene-take").w_full().child(motion::words(
-            th,
-            text::para(th, words, text::UI)
-                .key(format!("scene-take.{n}.{}", watch.picked.is_some()))
-                .color(th.ink2),
-        )),
-    )
 }
 
 /// The takes seen while watching, newest last, with step back and forward.
 fn strip(th: &Theme, watch: &Watch) -> Option<El> {
     // Motion (A1): a take joins the strip once its picture has decoded, so it never shows as an
     // empty box first.
-    let decoded: Vec<&Frame> = watch
-        .frames
-        .iter()
-        .filter(|f| f.image.is_ready() && f.image.error().is_none())
-        .collect();
-    if decoded.len() < 2 {
+    let decoded: Vec<&Frame> = watch.frames.iter().filter(|f| f.ready()).collect();
+    if decoded.is_empty() {
         return None;
     }
     let shown = watch.display().map(|f| f.take);
     let stepped = watch.stepped;
-    let start = decoded.len().saturating_sub(STRIP);
-    let mut thumbs = row().key("scene-strip").w(0.0).gap(space::X1).grow(1.0);
-    for frame in &decoded[start..] {
+    let start = decoded.len().saturating_sub(STRIP).min(
+        decoded
+            .iter()
+            .position(|f| Some(f.take) == shown)
+            .unwrap_or(decoded.len()),
+    );
+    let p = brand::palette(th);
+    let mut thumbs = row().key("scene-strip").w(0.0).gap(10.).grow(1.0);
+    for frame in decoded.iter().skip(start).take(STRIP) {
         let take = frame.take;
         let chosen = Some(take) == shown;
-        let mut thumb = el()
+        let summary = watch
+            .stage
+            .takes
+            .iter()
+            .find(|t| t.n == take)
+            .map(|t| t.summary.as_str())
+            .unwrap_or_default();
+        let mut thumb = col()
             .key(format!("scene-thumb-{take}"))
             .role("button")
             .label(localized!(th, "Take {take}", "Toma {take}"))
-            .h(THUMB)
+            .help(summary.to_owned())
+            .items_center()
+            .padding(4.)
             .w(0.0)
             .grow(1.0)
-            .max_w(THUMB * ASPECT)
-            .radius(radius::CONTROL)
-            .border(1.0, th.line)
-            .clip_rounded(radius::CONTROL)
+            .max_w(88.)
+            .radius(brand::RADIUS_CARD)
+            .border(1., p.border)
+            .clip_rounded(brand::RADIUS_CARD)
             .hit()
             .cursor(rune::Cursor::Pointer)
             .on_press(move |s: &mut State| s.scene_pick(take));
         thumb = thumb.child(
             el().key(format!("scene-thumb-picture-{take}"))
                 .w_full()
-                .h_full()
+                .max_w(70.)
+                .h(70.)
                 .pixels_fit(frame.image.pixels(), SurfaceFit::Fit), // design: a take's own render, not texture
+        );
+        thumb = thumb.child(
+            text::line(th, take.to_string(), brand::mono(12., 400., 18.)).color(if chosen {
+                p.foreground
+            } else {
+                p.muted_foreground
+            }),
         );
         // Motion (A1): one outline. When you step or pick, it moves to the take shown; when a new
         // take arrives while you follow the newest, it lands with that take's thumb.
@@ -264,8 +458,8 @@ fn strip(th: &Theme, watch: &Watch) -> Option<El> {
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
-                .radius(radius::CONTROL)
-                .border(2.0, th.ink);
+                .radius(brand::RADIUS_CARD)
+                .border(1., p.foreground);
             thumb = thumb.child(if stepped {
                 outline.matched("scene-thumb-outline").matched_in_place()
             } else {
@@ -280,7 +474,7 @@ fn strip(th: &Theme, watch: &Watch) -> Option<El> {
         row()
             .key("scene-filmstrip")
             .w_full()
-            .gap(space::X2)
+            .gap(4.)
             .center_y()
             .child(
                 parts::icon_button(th, &icon::CHEVRON_LEFT, th.tr("Earlier take"))
@@ -298,7 +492,7 @@ fn strip(th: &Theme, watch: &Watch) -> Option<El> {
 
 /// The frame size to ask the machine for, for a panel `width` points wide on a `scale` display.
 pub fn view_size(width: f32, scale: f32) -> (u32, u32) {
-    let w = ((width - 2.0 * space::X5).max(160.0) * scale.max(1.0)).round();
+    let w = ((width - 2.0 * INSET).max(160.0) * scale.max(1.0)).round();
     let w = (w as u32)
         .min(ftll_protocol::scene::MAX_VIEW.0)
         .min(ftll_protocol::scene::MAX_VIEW.1);

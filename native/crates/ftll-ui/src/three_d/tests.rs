@@ -110,6 +110,22 @@ fn the_filmstrip_steps_through_takes_and_back_to_the_newest() {
     );
     press(&mut rt, "scene-thumb-4");
     assert_eq!(rt.state.three_d.watch.as_ref().unwrap().picked, Some(4));
+    rt.update(|s, _| scenes::next_take(s));
+    rt.frame(1. / 60.);
+    assert!(
+        rt.find("scene-caption-4-7").is_some(),
+        "the pick stays as a new frame arrives"
+    );
+    press(&mut rt, "scene-live");
+    assert!(rt.find("scene-caption-7-7").is_some());
+    press(&mut rt, "scene-thumb-4");
+    press(&mut rt, "scene-thumb-7");
+    rt.frame(1.);
+    assert!(
+        rt.find("scene-live").is_none(),
+        "the newest thumbnail resumes live"
+    );
+    press(&mut rt, "scene-thumb-4");
     press(&mut rt, "scene-back");
     assert_eq!(rt.state.three_d.watch.as_ref().unwrap().picked, Some(3));
     for _ in 0..8 {
@@ -237,8 +253,47 @@ fn a_watched_scene_shows_frames_turns_on_a_drag_and_stops_when_hidden() {
         "the hint goes after the first drag"
     );
 
+    rt.wheel_event(rune::WheelEvent::new(0., -120.).at(x, y));
+    rt.frame(1. / 60.);
+    assert!(rt.state.three_d.watch.as_ref().unwrap().zoom > 1.);
+    press(&mut rt, "scene-fit");
+    let watch = rt.state.three_d.watch.as_ref().unwrap();
+    assert_eq!(watch.zoom, 1.);
+    assert!(watch.yaw < super::START.0, "fit keeps the orbit");
+    assert!(stages.sent().is_empty(), "zoom stays in the viewer");
+    press(&mut rt, "scene-reset");
+    assert_eq!(
+        stages.sent(),
+        [Up::Orbit {
+            yaw: super::START.0,
+            pitch: super::START.1,
+            done: true
+        }]
+    );
+
     // Closing the panel drops the watch, which drops the lane.
     rt.update(|s: &mut State, _| s.git.open = false);
     rt.frame(1.0 / 60.0);
     assert!(rt.state.three_d.watch.is_none(), "hidden costs nothing");
+}
+
+#[test]
+fn a_capable_thread_offers_a_draft_without_starting_a_watch() {
+    let mut state = State::default();
+    scenes::empty(&mut state);
+    state.git.tab = crate::git::Tab::Diff;
+    let stages = Arc::new(Stages::default());
+    state.outbox = Some(stages.clone());
+    state.composer.set_draft("A brass telescope.");
+    let mut rt = runtime(state);
+    rt.set_system_reduced_motion(true);
+    press(&mut rt, "panel-tab-3d");
+    assert!(rt.find("scene-empty").is_some());
+    press(&mut rt, "scene-ask");
+    assert_eq!(
+        rt.state.composer.draft.text,
+        "A brass telescope.\n\nBuild a 3D scene with Baku."
+    );
+    assert!(!rt.state.git.open);
+    assert!(stages.watched.lock().unwrap().is_empty());
 }

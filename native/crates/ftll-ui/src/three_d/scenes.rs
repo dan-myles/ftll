@@ -2,7 +2,9 @@
 //! rock in Baku, one edit a take. The frames are Baku's own, rendered by FTLL's viewport camera
 //! (`ftll_satellite::baku::scene` tests, `a_lighthouse_takes_shape_one_frame_a_take`).
 
+use crate::thread::scenes::{Script, reply, user};
 use ftll_protocol::scene::{Quality, Stage, Take};
+use ftll_protocol::{ItemStatus, RunStatus};
 
 use super::Watch;
 use crate::app::State;
@@ -16,8 +18,7 @@ const TAKES: [&[u8]; 6] = [
     include_bytes!("../../assets/three_d/take-6.png"),
 ];
 
-const SUMMARIES: [&str; 7] = [
-    "opened the scene",
+const SUMMARIES: [&str; 6] = [
     "added Rock",
     "added Tower",
     "added Band0, Band1",
@@ -33,16 +34,38 @@ fn image(png: &[u8]) -> Option<rune::Image> {
 
 /// The thread's 3D tab with the first `seen` takes' frames, the agent `busy` or not.
 fn lighthouse(s: &mut State, seen: usize, busy: Option<&str>) {
-    crate::scenes::streaming(s);
+    let (status, response) = if busy.is_some() {
+        (
+            RunStatus::Running,
+            "The tower is in place. I’ll add the lantern and adjust the light.",
+        )
+    } else {
+        (
+            RunStatus::Completed,
+            "I saved six takes. Drag the view to inspect the island from the water.",
+        )
+    };
+    Script::default()
+        .run("r1", status)
+        .item(
+            "u",
+            ItemStatus::Completed,
+            user("Build a lighthouse on a rocky island."),
+        )
+        .item("a", ItemStatus::Completed, reply(response))
+        .apply(s, "Model a lighthouse");
     let Some(thread) = s.thread().map(|t| t.thread.id.clone()) else {
         return;
     };
+    if let Some(view) = s.store.threads.get_mut(&thread) {
+        view.thread.machine = Some("studio".into());
+    }
     let mut watch = Watch::new(thread, None);
     watch.stage = Stage {
-        name: None,
+        name: Some("lighthouse.blend".into()),
         takes: SUMMARIES
             .iter()
-            .take(seen + 1)
+            .take(seen)
             .enumerate()
             .map(|(i, summary)| Take {
                 n: i as u32 + 1,
@@ -56,7 +79,7 @@ fn lighthouse(s: &mut State, seen: usize, busy: Option<&str>) {
     };
     for (i, png) in TAKES.iter().take(seen).enumerate() {
         if let Some(image) = image(png) {
-            watch.add(i as u32 + 2, image, Quality::Final);
+            watch.add(i as u32 + 1, image, Quality::Final);
         }
     }
     super::stand_in(s, watch);
@@ -76,15 +99,19 @@ pub fn building(s: &mut State) {
 /// Looking back at an earlier take in the filmstrip.
 pub fn earlier(s: &mut State) {
     lighthouse(s, 6, None);
-    s.scene_pick(3);
+    s.scene_pick(4);
 }
 
 /// A thread whose agent hasn't built a scene: the tab says how one starts.
 pub fn empty(s: &mut State) {
-    crate::scenes::streaming(s);
-    if let Some(thread) = s.thread().map(|t| t.thread.id.clone()) {
-        super::stand_in(s, Watch::new(thread, None));
-        s.three_d.watch = None;
+    Script::default()
+        .run("r1", RunStatus::Completed)
+        .item("u", ItemStatus::Completed, user("Keep the cursor in view when the diff changes."))
+        .item("a", ItemStatus::Completed, reply("I found the jump in the split view. The two panes restore their positions separately after a resize."))
+        .apply(s, "Port the diff view");
+    crate::machines::scenes::with_fleet(s, crate::machines::scenes::fleet());
+    if let Some(view) = s.store.threads.get_mut(&"t-stream".into()) {
+        view.thread.machine = Some("this-mac".into());
     }
     s.toggle_panel(crate::git::Tab::Scene);
 }
@@ -117,8 +144,8 @@ pub fn motion(s: &mut State) {
 /// Whether the open thread has a scene, as the transcript says, with the panel on Diff.
 pub fn scene_tab(s: &mut State, has: bool) {
     s.git.tab = crate::git::Tab::Diff;
-    if let Some((_, _, now)) = s.three_d.has_scene.as_mut() {
-        *now = has;
+    if let Some(history) = s.three_d.history.as_mut() {
+        history.has_scene = has;
     }
 }
 
@@ -148,7 +175,7 @@ fn take_next(s: &mut State, reframed: bool) {
         at: crate::scenes::SCENE_EPOCH,
     });
     // The lighthouse has six renders; later takes reuse the finished one.
-    let png = TAKES[(n as usize - 2).min(TAKES.len() - 1)];
+    let png = TAKES[(n as usize - 1).min(TAKES.len() - 1)];
     if let Some(image) = image(png) {
         watch.add_framed(n, image, Quality::Final, reframed);
     }

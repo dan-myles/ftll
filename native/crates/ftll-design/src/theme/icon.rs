@@ -292,6 +292,12 @@ lucide!(
     r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 12h18"/>"#
 );
 
+lucide!(
+    MAXIMIZE,
+    "maximize",
+    r#"<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>"#
+);
+
 // Agents' visuals (V1): a visual card's actions.
 lucide!(
     MAXIMIZE_2,
@@ -355,7 +361,7 @@ lucide!(
 );
 
 /// Every general-purpose icon, for the audit and the gallery.
-pub fn all() -> [&'static Icon; 61] {
+pub fn all() -> [&'static Icon; 62] {
     [
         // Swarms on the rail (B1)
         &NETWORK,
@@ -363,6 +369,7 @@ pub fn all() -> [&'static Icon; 61] {
         &FLAG,
         // Baku (B1)
         &BOX,
+        &MAXIMIZE,
         // Build hosts and device mirrors (F1)
         &SMARTPHONE,
         // Agents' visuals (V1)

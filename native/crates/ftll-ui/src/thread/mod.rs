@@ -1266,7 +1266,13 @@ fn footer(s: &State, th: &Theme, start: bool) -> El {
     let device = s
         .thread_lease()
         .map(|lease| crate::fleet::mirror::lease_row(s, th, lease));
-    let over_text = frost && transfer.is_none() && offline.is_none() && script.is_none() && device.is_none();
+    let scene = crate::three_d::view::scene_row(s, th);
+    let over_text = frost
+        && transfer.is_none()
+        && offline.is_none()
+        && script.is_none()
+        && device.is_none()
+        && scene.is_none();
     let measure = if start {
         size::NEW_THREAD_WIDTH
     } else {
@@ -1277,6 +1283,7 @@ fn footer(s: &State, th: &Theme, start: bool) -> El {
         .children(offline)
         .children(script)
         .children(device)
+        .children(scene)
         .children(crate::speech::transport(s, th))
         .child(composer::view(s, th, over_text, measure))
 }

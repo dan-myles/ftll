@@ -133,6 +133,7 @@ pub const SCENES: &[Scene] = &[
     ("swarms-no-repo", crate::swarms::scenes::no_repo),
     ("swarms-new", crate::swarms::scenes::new_swarm),
     ("thread-3d", crate::three_d::scenes::built),
+    ("thread-3d-empty", crate::three_d::scenes::empty),
     ("thread-3d-building", crate::three_d::scenes::building),
     ("thread-3d-earlier", crate::three_d::scenes::earlier),
     ("fleet-baku-installing", crate::fleet::scenes::baku_installing),

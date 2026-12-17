@@ -587,7 +587,11 @@ satellite's `ftll` server answers it locally, with the caller from the link as f
 
 ### 9.4 The 3D tab
 
-A thread whose agent opened a scene gets a **3D** tab in its side panel, beside Device and Builds.
+The side panel offers **3D** when the thread's machine reports the 3D capability or the
+agent has used a scene. Before the first scene, **Ask the agent** adds a Baku request to the
+composer and leaves it for you to edit or send. The viewer waits for a completed tool call
+before opening a stage lane. The stage reports the opened file's name without its directory.
+New scenes and older machines can omit the name.
 
 ```text
  app                       construct        the thread's satellite
@@ -622,11 +626,17 @@ A thread whose agent opened a scene gets a **3D** tab in its side panel, beside 
 - **Square frames**, at the panel's width up to 720 × 720, newest only, at most 8 MB. The frame
   fills the panel's height with the camera's aspect kept; the take's caption and the filmstrip
   sit at the bottom.
-- **Filmstrip.** A new frame fades in over the last (A1's `swap`, no travel); the last six takes'
-  frames sit under it with step back and forward. Stepping only looks; it never restores the
-  agent's scene. A one-time "Drag to orbit" caption fades after the first drag. One line says
-  what Baku is doing: the agent's edit or render running, reconnecting, or up to date.
-- Hidden costs nothing: unmounting closes the lane and the satellite stops rendering.
+- **Zoom.** Scroll to magnify a frame locally, including an earlier take. Fit to view clears
+  magnification. Reset view also returns the viewport camera to its starting angle.
+- **Filmstrip.** Up to six numbered frames appear at a time. Pick one to keep looking at it
+  while new takes arrive. Back to live or picking the newest frame resumes following the scene.
+  The count uses the satellite's take numbers even when the viewer missed an edit. The status
+  line shows when the agent is building the next take or rendering.
+- Closing the panel stops rendering on the satellite.
+
+Run `scripts/e2e/macos.sh up::construct::scene_viewer` to exercise the desktop against a
+disposable satellite. The scripted agent uses MCP. A stand-in for `ba` supplies three existing
+lighthouse renders and holds an edit open until the window shows its busy state.
 
 ### 9.5 Settings › Worker tools
 
