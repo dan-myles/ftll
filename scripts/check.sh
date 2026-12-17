@@ -40,7 +40,11 @@ for arg in "$@"; do
     *) sed -n '2,10s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
   esac
 done
-((${#steps[@]})) || steps=(fmt lint build test)
+# In changed mode lint runs while the test binaries do.
+if ((${#steps[@]} == 0)); then
+  steps=(fmt lint build test)
+  [[ $mode == changed ]] && steps=(fmt build test lint)
+fi
 
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
 export RUST_TEST_THREADS=${RUST_TEST_THREADS:-4}
@@ -92,7 +96,12 @@ build() {
   step cargo build --workspace --all-targets --locked
 }
 
-test() {
+runs=""
+test_began=0
+
+# Starts the tests. In changed mode the binaries run in the background and test_wait collects
+# them, so lint can run meanwhile.
+test_start() {
   if [[ $mode == full ]]; then
     step cargo test --workspace --locked --no-fail-fast
     return
@@ -108,7 +117,8 @@ test() {
   # Doctests run in --full only: the workspace has none that runs, and `cargo test --doc -p`
   # would build the selected crates again with their own features.
   # The runner starts the selected binaries side by side; this waits for every one of them.
-  local host runs start=$SECONDS failed=0 log
+  local host
+  test_began=$SECONDS
   host=$(rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_')
   runs=$(mktemp -d -t ftll-check)
   (
@@ -119,10 +129,16 @@ test() {
     echo "== cargo test --workspace --locked --tests (affected crates, side by side)"
     cargo test --workspace --locked --no-fail-fast --tests
   )
+}
+
+test_wait() {
+  [[ -n $runs ]] || return 0
+  local failed=0 log
+  echo "== test results"
   for log in "$runs"/*.log; do
     [[ -e $log ]] || continue
     while [[ ! -e ${log%.log}.exit ]]; do
-      if ((SECONDS - start > 3600)); then
+      if ((SECONDS - test_began > 3600)); then
         echo "check: $(basename "$log" .log) still running after an hour" >&2
         return 1
       fi
@@ -136,9 +152,15 @@ test() {
       failed=1
     fi
   done
-  echo "   $((SECONDS - start)) s"
+  echo "   $((SECONDS - test_began)) s"
   rm -rf -- "$runs"
+  runs=""
   return $failed
+}
+
+test() {
+  test_start
+  test_wait
 }
 
 # Incremental state is a cache that grows by about 2 GB per crate, target kind and feature set.
@@ -164,5 +186,8 @@ prune() {
   fi
 }
 
-for s in "${steps[@]}"; do "$s"; done
+for s in "${steps[@]}"; do
+  if [[ $s == test ]]; then test_start; else "$s"; fi
+done
+test_wait
 prune
