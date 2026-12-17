@@ -1,18 +1,54 @@
-//! The two endpoints the headless scripted fleet can't measure. Run with
+//! The endpoints the headless scripted fleet can't measure. Run with
 //! scripts/e2e/perf.sh in a logged-in macOS session. No model is asked to generate text.
 
-use super::{Bench, FTLL, WAIT, Watcher, emit, ms, online};
+use super::{Bench, FTLL, WAIT, Watcher, emit, ms, online, thread_on};
 use crate::up::macos::Inspector;
 use ftll_client::Update;
 use ftll_protocol::placement::{self, Place};
 use ftll_protocol::{Command, Event, Reply, StreamItem, TurnItemBody};
-use ftll_testkit::Fleet;
+use ftll_testkit::fleet::{UP_LISTENING, spawn};
+use ftll_testkit::{Client, Fleet};
 use serde_json::json;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tokio::io::BufReader;
 use tokio::net::UnixStream;
 use tokio::time::timeout;
+
+/// The regular startup budget deliberately disables OpenCode. Time a default
+/// launch separately, through registration and then its first usable session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "real OpenCode process, release only: scripts/e2e/perf.sh"]
+async fn cold_start_with_opencode() {
+    let home = tempfile::tempdir().unwrap();
+    let data = home.path().join("data");
+    let folder = tempfile::tempdir().unwrap();
+    let mut command = std::process::Command::new(FTLL);
+    command
+        .args(["up", "--port", "0", "--name", "home", "--data-dir"])
+        .arg(&data)
+        .env("HOME", home.path())
+        .env("FTLL_DATA_DIR", &data)
+        .env("FTLL_CONFIG_DIR", home.path().join("config"));
+    let start = Instant::now();
+    let (child, addr) = spawn(command, UP_LISTENING, "ftll up").unwrap();
+    let listening = start.elapsed();
+    let up = crate::e2e_delegate::Stopping(child);
+    let auth = crate::e2e_delegate::local_auth(&data.join("commander"));
+    let mut client = Client::connect_as(addr, Some(auth)).await;
+    online(&mut client, "home").await;
+    let ready = start.elapsed();
+    let thread = thread_on(&mut client, folder.path()).await;
+    let session = start.elapsed();
+    assert_eq!(thread.backend, "opencode");
+    let db = ftll_satellite::store::Store::open(&data.join("satellite/ftlld.sqlite")).unwrap();
+    assert!(db.session(&thread.id).unwrap().is_some());
+    drop(up);
+    emit(
+        "up.opencode",
+        json!({"listening_ms":ms(listening),"ready_ms":ms(ready),"session_ms":ms(session)}),
+    );
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "real OpenCode session, release only: scripts/e2e/perf.sh"]

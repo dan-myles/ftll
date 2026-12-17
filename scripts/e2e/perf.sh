@@ -15,7 +15,7 @@ for i in {1..5}; do
     home=$root/$i
     mkdir "$home"
     uptime
-    # The desktop uses a private inspector socket. Run both endpoints in the
+    # The desktop uses a private inspector socket. Run the live tests in the
     # login session, with a new home even for OpenCode's first session.
     touch "$home/out" "$home/err"
     open -n -g -W -a "$bin" --env "PATH=$PATH" --env "HOME=$home" \
@@ -25,7 +25,7 @@ for i in {1..5}; do
         --args perf::live:: --ignored --nocapture --test-threads=1
     cat "$home/out" "$home/err"
     # Launch Services reports success even when a test fails.
-    grep -q '^test result: ok. 2 passed; 0 failed' "$home/out"
+    grep -q '^test result: ok. 3 passed; 0 failed' "$home/out"
     HOME=$home FTLL_KEYCHAIN=file FTLL_CONFIG_DIR=$home/config FTLL_DATA_DIR=$home/data \
         "$bin" perf:: --nocapture --test-threads=1 | tee "$home/daemon"
 done
@@ -54,4 +54,7 @@ for path in pathlib.Path(sys.argv[1]).glob("[1-5]/*"):
             samples[f"{name}.{key}"].append(number)
 for name, values in sorted(samples.items()):
     print(f"{name} n={len(values)} median={statistics.median(values):.3f} range={min(values):.3f}..{max(values):.3f}")
+ready = samples["up.opencode.ready_ms"]
+if len(ready) != 5 or statistics.median(ready) >= 500:
+    sys.exit(f"Expected five default launches with median ready time under 500 ms, got {ready}")
 PY
