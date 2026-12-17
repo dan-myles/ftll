@@ -147,12 +147,16 @@ the link, never from arguments (AGENTS.md). Actions:
 | Action | Arguments | Answer |
 | --- | --- | --- |
 | `hosts` | | Each build host: name, labels, slots, builds running and queued, online. Empty with a sentence when there is none. |
-| `run` | `command` (a shell line, run by `sh -c` or `cmd /C`), `labels` or `host`, optional `dir` (inside the checkout), `env` (up to 32 pairs), `artifacts` (globs, up to 16), `timeout` (default 30 min, at most 4 h), `key` (an idempotency key), `wait` (seconds to block, default 0, at most 600) | The build id and its state; with `wait`, its exit code and the last 32 KB of its log if it finished. |
-| `status` | `build` | State, host, exit code, times, artifact list. |
+| `run` | `command` (a shell line, run by `sh -c` or `cmd /C`), `labels` or `host`, optional `target` (display name), `dir` (inside the checkout), `env` (up to 32 pairs), `artifacts` (globs, up to 16), `timeout` (default 30 min, at most 4 h), `key` (an idempotency key), `wait` (seconds to block, default 0, at most 600) | The build id and its state; with `wait`, its exit code and the last 32 KB of its log if it finished. |
+| `status` | `build` | State, host, target, progress, exit code, times, artifact list. |
 | `logs` | `build`, `after` (a byte offset) | Up to 32 KB from `after` and the next offset. |
 | `cancel` | `build` | The final state. |
 | `artifacts` | `build`, `into` (a folder in the caller's checkout) | The files written, with sizes. |
 | `list` | | The caller thread's builds, newest first, up to 50. |
+
+The Construct reads Ninja’s `[completed/total]` line prefix and Cargo’s `Building [bar] completed/total`
+from the log. A wrapper can print the same prefix. Builds without a count show their state and
+elapsed time. The last reported count stays with the build, even when it fails or stops.
 
 The description says what it is for in one line ("Run a command on one of the user's build hosts,
 such as a Mac with Xcode or a Linux box, with this thread's code") and tells the agent to call

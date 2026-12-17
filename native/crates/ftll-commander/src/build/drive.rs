@@ -360,6 +360,7 @@ async fn run(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Result<
     )));
     let logs = commander.builds().logs.clone();
     let lose_after = Duration::from_secs(row.spec.timeout_secs) + GRACE;
+    let mut counts = super::progress::Counts::default();
     let mut away_since: Option<Instant> = None;
     loop {
         let current = {
@@ -425,19 +426,35 @@ async fn run(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Result<
             Err(error) if error.is_link_lost() => continue,
             Err(error) => return Err(link_error(error)),
         };
-        let mut recorded = Instant::now();
+        let mut len = have;
+        let mut recorded = current.build.log_len;
+        // Flush a quiet build too. A link step can run for minutes without another line.
+        let mut report = tokio::time::interval(RECORD_EVERY);
+        report.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let finished = loop {
-            match lane.recv().await {
-                Ok(Some(bytes)) => {
-                    let len = logs.append(&id, &bytes).await.map_err(RpcError::internal)?;
-                    commander.builds().logged();
-                    if recorded.elapsed() >= RECORD_EVERY {
-                        recorded = Instant::now();
-                        change(commander, &id, move |row| row.build.log_len = len).await;
+            let received = tokio::select! {
+                _ = report.tick(), if recorded != len => None,
+                received = lane.recv() => Some(received),
+            };
+            if let Some(Ok(Some(bytes))) = received {
+                len = logs.append(&id, &bytes).await.map_err(RpcError::internal)?;
+                counts.feed(&bytes);
+                commander.builds().logged();
+                continue;
+            }
+            if recorded != len {
+                let progress = counts.latest;
+                change(commander, &id, move |row| {
+                    row.build.log_len = len;
+                    if progress.is_some() {
+                        row.build.progress = progress;
                     }
-                }
-                Ok(None) => break true,
-                Err(_) => break false,
+                })
+                .await;
+                recorded = len;
+            }
+            if let Some(result) = received {
+                break result.is_ok();
             }
         };
         if !finished {

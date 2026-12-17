@@ -32,6 +32,7 @@ fn schema() -> Value {
                 "enum": ["hosts", "run", "status", "logs", "cancel", "artifacts", "list"],
             },
             "command": {"type": "string", "description": "run: the shell line."},
+            "target": {"type": "string", "maxLength": 128, "description": "run: optional display name for the build. To report progress, print [completed/total] at the start of a line, as Ninja does."},
             "labels": {
                 "type": "array", "items": {"type": "string"},
                 "description": "run: labels the host must have: key, key=value or key>=version."
@@ -70,6 +71,8 @@ pub enum Action {
     Hosts {},
     Run {
         command: String,
+        #[serde(default)]
+        target: Option<String>,
         #[serde(default)]
         labels: Vec<String>,
         #[serde(default)]

@@ -363,6 +363,13 @@ pub struct Artifact {
     pub dir: bool,
 }
 
+/// The last target count the build tool printed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildProgress {
+    pub completed: u32,
+    pub total: u32,
+}
+
 /// One build, as the commander keeps it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Build {
@@ -372,6 +379,10 @@ pub struct Build {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<MachineId>,
     pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<BuildProgress>,
     /// The labels it asked for, as typed: `os=macos`, `xcode>=16` ([`crate::build::Want`]).
     #[serde(default)]
     pub labels: Vec<String>,

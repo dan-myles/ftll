@@ -48,6 +48,8 @@ fn build(
         thread: thread.into(),
         host: (state != BuildState::Queued).then(|| host.into()),
         command: command.into(),
+        target: None,
+        progress: None,
         labels: Vec::new(),
         commit: "4f2a9c1e8b7d".into(),
         dirty: true,

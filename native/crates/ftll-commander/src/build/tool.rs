@@ -43,6 +43,7 @@ impl Handler for BuildTool {
                 Ok(Action::Hosts {}) => hosts(&ctx.commander).await,
                 Ok(Action::Run {
                     command,
+                    target,
                     labels,
                     host,
                     dir,
@@ -54,6 +55,7 @@ impl Handler for BuildTool {
                 }) => {
                     let spec = Spec {
                         command,
+                        target,
                         labels,
                         host: host.map(MachineId),
                         dir,
@@ -85,6 +87,8 @@ fn shown(build: &Build) -> Value {
         "state": build.state,
         "host": build.host,
         "command": build.command,
+        "target": build.target,
+        "progress": build.progress,
         "labels": build.labels,
         "commit": build.commit,
         "dirty": build.dirty,

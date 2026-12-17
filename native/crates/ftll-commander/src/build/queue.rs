@@ -234,6 +234,8 @@ pub fn submit(core: &mut Core, submit: Submit) -> crate::Result<Result<Build, Rp
         thread: submit.thread.clone(),
         host: None,
         command: submit.spec.command.clone(),
+        target: submit.spec.target.clone(),
+        progress: None,
         labels: submit.spec.labels.clone(),
         commit: String::new(),
         dirty: false,

@@ -185,7 +185,7 @@ pub enum Reply {
     Watching { ticket: LaneTicket },
     /// One build, after a change (`build.cancel`).
     #[serde(rename = "build.one")]
-    One { build: Build },
+    One { build: Box<Build> },
     /// A page of a log: `text` from byte `from`, up to `next`, of `len` so far.
     #[serde(rename = "build.log")]
     Log {
@@ -202,6 +202,9 @@ pub enum Reply {
 pub struct Spec {
     /// A shell line, run by `sh -c` (`cmd /C` on Windows) in the build's work tree.
     pub command: String,
+    /// A display name. Only the command decides what runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     /// The labels a host must have, as typed: `os=macos`, `xcode>=16`, `gpu`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
@@ -231,6 +234,11 @@ impl Spec {
         }
         if self.command.len() > MAX_COMMAND {
             return Err(format!("The command is longer than {MAX_COMMAND} bytes."));
+        }
+        if let Some(name) = &self.target
+            && (name.trim().is_empty() || name.len() > 128 || name.contains(char::is_control))
+        {
+            return Err("A build target needs a single line of up to 128 bytes.".into());
         }
         if self.timeout_secs == 0 || self.timeout_secs > MAX_TIMEOUT_SECS {
             return Err(format!(
@@ -330,6 +338,16 @@ mod tests {
     }
 
     #[test]
+    fn older_builds_have_no_target_or_counts() {
+        let spec: Spec = serde_json::from_str(r#"{"command":"make","timeout_secs":60}"#).unwrap();
+        let build: Build = serde_json::from_str(
+            r#"{"id":"b","command":"make","thread":"t","project":"p","state":"running","queued_at":1}"#,
+        )
+        .unwrap();
+        assert_eq!((spec.target, build.target, build.progress), (None, None, None));
+    }
+
+    #[test]
     fn specs_are_bounded_and_paths_stay_inside() {
         let ok = Spec {
             command: "cargo test".into(),
@@ -340,6 +358,10 @@ mod tests {
         };
         assert_eq!(ok.check(), Ok(()));
         for bad in [
+            Spec {
+                target: Some("one\ntwo".into()),
+                ..ok.clone()
+            },
             Spec {
                 command: " ".into(),
                 ..ok.clone()

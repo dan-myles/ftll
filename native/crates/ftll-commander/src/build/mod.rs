@@ -55,6 +55,7 @@ pub const BUILD: Subject = Subject {
 
 pub mod drive;
 pub mod logs;
+mod progress;
 pub mod tool;
 
 use std::collections::HashSet;
@@ -333,7 +334,9 @@ pub async fn command(
                     build
                 }
             };
-            Ok(ftll_protocol::Reply::Build(Reply::One { build }))
+            Ok(ftll_protocol::Reply::Build(Reply::One {
+                build: Box::new(build),
+            }))
         }
         Command::Logs { build, after } => {
             let id = build.clone();
