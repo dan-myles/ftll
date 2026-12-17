@@ -58,6 +58,10 @@ are the full tier and check everything.
 | the three scene gates in `tests/it/design.rs`, the four motion gates in `src/motion/tests.rs` | every 16th scene or moment | every one |
 | `git::tests::scrolling_a_20k_line_diff_stays_within_the_frame_budget` (debug) | 60 frames per speed | 600 |
 | `thread::timeline::tests::partial_rebuilds_match_full_ones_over_random_live_runs` | seeds 0..8 | 0..40 |
+| the default-on simulations in `ftll-satellite` and `ftll-commander` (`ftll_testkit::tier`) | a tenth of each default seed count | every seed |
+
+An explicit `FTLL_SIM_SEEDS` always wins, and the 50k sweep is unchanged. A one-line satellite
+change checks in 215 s instead of 1,039 s (one run each, load 17 to 19).
 
 Every assertion runs in both tiers, except two counts that only hold over every scene: at least
 10 still and 1 live scene at rest, and the panel docking in more than 10 scenes.
@@ -173,6 +177,6 @@ to 37 GB in an hour.
 - A protocol change reaches 16 of 24 crates, including the commander's and the satellite's
   simulations (860 s and 300 s of the hourly run), so it can't reach 15 s without making those
   faster.
-- Two gates flake when the machine is loaded (load 30): `the_beats_spring_without_snapping` sees
-  a flash in `motion-3d`, whose takes decode off the UI thread, and the rest gate once saw one
-  frame in `machines-threads`. Both look like off-thread work landing after the scene settles.
+- The design gates hold the process's font set while a scene is open, and the 3D fixtures wait
+  for their decodes, which removed two causes of load flakes. Still open: the rest gate saw one
+  frame in `ob-connect-asking` once in 6 runs with 6 test threads, so the fast tier stays at 4.
