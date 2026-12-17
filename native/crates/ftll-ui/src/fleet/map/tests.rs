@@ -363,6 +363,10 @@ fn devices_keep_their_art_across_routes_and_open_the_matching_inspector() {
             .iter_mut()
             .find(|m| m.machine.id.as_str() == "studio")
             .unwrap();
+        // Two runs on the same thread still occupy just one slot.
+        let load = studio.machine.load.as_mut().unwrap();
+        load.running_runs = 2;
+        load.running_threads = 1;
         studio.machine.label = Some("boat-7".into());
         studio.machine.route = Some(Route::Relayed);
         let flow = s
@@ -381,9 +385,41 @@ fn devices_keep_their_art_across_routes_and_open_the_matching_inspector() {
     check(&rt, "map-art-m-studio-Studio", 72.6);
     press(&mut rt, "map-node-m-studio");
     check(&rt, "machine-art-studio", 59.95);
+    assert_eq!(
+        text(&rt, "fleet-summary").as_deref(),
+        Some("4 machines · 4 threads")
+    );
+    assert_eq!(text(&rt, "machine-load-studio").as_deref(), Some("1 of 6 busy"));
+    assert!(rt.find("role-studio-threads-figure.1/6").is_some());
+    assert!(rt.find("role-studio-threads-lamp.Live").is_some());
     press(&mut rt, "map-side-close");
     press(&mut rt, "map-node-you");
     check(&rt, "map-viewer-art", 63.22);
+    press(&mut rt, "fleet-tabs-Machines");
+    press(&mut rt, "fleet-overview");
+    rt.update(|s, _| {
+        let mut fleet = s.store.fleet.clone().unwrap();
+        fleet.admin = false;
+        crate::machines::scenes::with_fleet(s, fleet);
+    });
+    rt.frame(0.);
+    press(&mut rt, "fleet-controls");
+    assert!(rt.find("role-boat-3f9a2c-threads-figure.0/2").is_some());
+    assert!(rt.find("role-boat-3f9a2c-threads-lamp.On").is_some());
+    assert!(rt.elements().iter().any(|e| {
+        e.key.as_deref() == Some("role-this-mac-threads")
+            && !e.exiting
+            && e.role == "group"
+            && e.label.as_deref() == Some("Threads: 1 of 4 busy")
+    }));
+    rt.update(|s, _| {
+        let mut fleet = s.store.fleet.clone().unwrap();
+        fleet.machines[0].host.as_mut().unwrap().roles.thread_slots = None;
+        crate::machines::scenes::with_fleet(s, fleet);
+    });
+    rt.frame(0.);
+    assert_eq!(text(&rt, "machine-load-this-mac").as_deref(), Some("1 running"));
+    assert!(rt.find("role-this-mac-threads-figure.on").is_some());
 }
 
 #[test]

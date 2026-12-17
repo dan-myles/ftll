@@ -218,17 +218,26 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .children(crate::fleet::view::switch(s, th).map(|strip| strip.grow(1.).shrink().w(0.)))
         .children(
             (fleet_tab == crate::fleet::Tab::Machines
-                && !overview
                 && fleet(s).is_some_and(|f| !f.machines.is_empty() || detail))
             .then(|| {
-                theme::button(
-                    th,
-                    "fleet-overview",
-                    &localized!(th, "Overview", "Resumen"),
-                    Tone::Quiet,
-                )
+                if overview {
+                    theme::button(
+                        th,
+                        "fleet-controls",
+                        &localized!(th, "Controls", "Controles"),
+                        Tone::Quiet,
+                    )
+                    .on_press(State::show_fleet_controls)
+                } else {
+                    theme::button(
+                        th,
+                        "fleet-overview",
+                        &localized!(th, "Overview", "Resumen"),
+                        Tone::Quiet,
+                    )
+                    .on_press(State::show_fleet_overview)
+                }
                 .mr(space::X3)
-                .on_press(State::show_fleet_overview)
             }),
         )
         .children(
@@ -241,7 +250,13 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .key("machines-body")
         .w_full()
         .max_w(max_width)
-        .gap(if overview { 21. } else { space::X6 })
+        .gap(if overview {
+            21.
+        } else if !compact && !map {
+            26.
+        } else {
+            space::X6
+        })
         // The page's fact leads, as on every screen; this Mac's tile follows it.
         .children(if let Some(f) = updates {
             Some(super::update::page(s, th, f))
@@ -252,10 +267,10 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         })
         .children((!detail).then(|| no_runner(s, th)).flatten())
         // The fleet map (V2) shows this Mac itself.
-        .children(
-            home.filter(|_| fleet_tab != crate::fleet::Tab::Map)
-                .map(|one| tile(s, th, 0, one).w(width.min(TILE + size::BAND))),
-        )
+        .children(home.filter(|_| fleet_tab != crate::fleet::Tab::Map).map(|one| {
+            let width = width.min(TILE + size::BAND);
+            tile(s, th, 0, one, width).w(width)
+        }))
         .children(s.machines.error.as_ref().map(|error| {
             row()
                 .key("machines-error")
@@ -468,6 +483,9 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
             };
             let count = if n == 0 {
                 running
+            } else if n > 1 && runners.len() == n {
+                // The tab strip already shows the fleet size and the live thread count.
+                String::new()
             } else if online == n {
                 format!("{machines} · {running}")
             } else {
@@ -558,7 +576,7 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
                 .grow(1.0)
                 .shrink()
                 .min_w(TILE)
-                .gap(space::X2)
+                .gap(5.)
                 .child(title)
                 .children(detail),
         )
@@ -700,11 +718,11 @@ fn machines(s: &State, th: &Theme, width: f32) -> Option<El> {
             .w_full()
             .gap(22.)
             .children(f.machines.chunks(columns).enumerate().map(|(r, machines)| {
-                row().w_full().gap(GUTTER).items_start().children(
+                row().w_full().min_h(200.).gap(GUTTER).items_start().children(
                     machines
                         .iter()
                         .enumerate()
-                        .map(|(i, m)| tile(s, th, columns * r + i, m).w(tile_width)),
+                        .map(|(i, m)| tile(s, th, columns * r + i, m, tile_width).w(tile_width)),
                 )
             }));
     Some(tiles)
@@ -829,15 +847,19 @@ pub(crate) fn route_reading(
     (reading, route)
 }
 
+pub(crate) fn busy_threads(th: &Theme, n: u32, limit: u32) -> String {
+    localized!(th, "{n} of {limit} busy", "{n} de {limit} ocupados")
+}
+
 pub(crate) fn thread_load(th: &Theme, m: &FleetMachine) -> Option<String> {
     let n = m.machine.load?.running_threads;
     Some(match m.host.as_ref().and_then(|host| host.roles.thread_slots) {
-        Some(limit) => localized!(th, "{n} of {limit} busy", "{n} de {limit} ocupados"),
+        Some(limit) => busy_threads(th, n, limit),
         None => localized!(th, "{n} running", "{n} en curso"),
     })
 }
 
-pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
+pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine, width: f32) -> El {
     let machine = &m.machine;
     let id = machine.id.clone();
     let online = machine.status == MachineStatus::Online;
@@ -859,10 +881,14 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
         format!("{system} · {}", th.tr("Satellite"))
     };
     let inspector = crate::fleet::map::shown(s);
-    let system_line = text::clipped(th, kind.clone(), brand::geist(13., 400., 20.))
-        .help(kind)
-        .color(th.ink2)
-        .shrink();
+    // Keep the hardware alongside the name when there is room beside Details and the menu.
+    let inline = !inspector && width >= 480.;
+    let system_line = || {
+        text::clipped(th, kind.clone(), brand::geist(13., 400., 20.))
+            .help(kind.clone())
+            .color(th.ink2)
+            .shrink()
+    };
     let head = row()
         .w_full()
         .h(size::CONTROL)
@@ -884,6 +910,7 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
             crate::boat::rented_as(s, &machine.id)
                 .map(|_| parts::chip(th, "Boat", false, Look::Rest).key(format!("machine-boat-{id}"))),
         )
+        .children(inline.then(system_line))
         .child(el().grow(1.0));
     let open = s.machines.details.contains(&id);
     let load_words = if !online {
@@ -1058,7 +1085,7 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
     }
     // Build hosts and device mirrors (F1): what it offers the fleet.
     let roles = online
-        .then(|| crate::fleet::view::roles(s, th, m, fleet(s).is_some_and(|f| f.admin)))
+        .then(|| crate::fleet::view::roles(s, th, m, width))
         .flatten();
     let mut strip = None;
     let setup = roles.as_ref().is_some_and(|r| r.setting_up);
@@ -1078,6 +1105,12 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
             th.ink,
         ));
     }
+    let figures = figures.child(el().grow(1.)).child(
+        text::line(th, load_words, brand::geist(13., 400., 20.))
+            .key(format!("machine-load-{id}"))
+            .color(th.ink2),
+    );
+    facts = facts.child(figures);
     let mut repos: Vec<_> = s
         .store
         .shell
@@ -1112,11 +1145,6 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
             }
         }
     }
-    let figures = figures.child(el().grow(1.)).child(
-        text::line(th, load_words, brand::geist(13., 400., 20.))
-            .key(format!("machine-load-{id}"))
-            .color(th.ink2),
-    );
     let head = if index < METERS || !details.is_empty() || repos.len() > 1 {
         let toggle = {
             let id = machine.id.clone();
@@ -1230,11 +1258,19 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
                 .w_full()
                 .center_y()
                 .gap(space::X3)
+                .min_h(52.)
                 .child(el().w(slot).center().child(art.key(format!("machine-art-{id}"))))
-                .child(col().grow(1.).shrink().w(0.).child(head).child(system_line)),
+                .child(
+                    col()
+                        .grow(1.)
+                        .shrink()
+                        .w(0.)
+                        .child(head)
+                        .children((!inline).then(system_line)),
+                ),
         )
         .children(strip)
-        .child(facts.gap(space::X2).child(figures))
+        .child(facts.gap(space::X2))
         // Boat machines (V1): a rented machine's provider side, beside its FTLL health above.
         .children(
             crate::boat::rented_as(s, &machine.id)

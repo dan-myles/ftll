@@ -22,9 +22,13 @@ pub(super) enum Page {
 
 impl State {
     pub(crate) fn manage_host(&mut self, id: &ftll_protocol::MachineId, tx: &mut Tx) {
+        self.show_fleet_controls();
+        tx.scroll_into_view(format!("machine-{id}"));
+    }
+
+    pub(crate) fn show_fleet_controls(&mut self) {
         self.fleet_tab(crate::fleet::Tab::Machines);
         self.machines.page = Page::Controls;
-        tx.scroll_into_view(format!("machine-{id}"));
     }
 
     pub(crate) fn show_boat_machines(&mut self) {

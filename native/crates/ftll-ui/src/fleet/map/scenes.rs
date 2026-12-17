@@ -136,6 +136,15 @@ pub fn four(s: &mut State) {
     studio.config = None;
     studio.backend = crate::machines::scenes::opencode();
     boat.machine.label = Some("boat-1".into());
+    forge.host.as_mut().unwrap().roles.build_slots = 2;
+    for (m, limit) in [(home, 4), (forge, 8), (studio, 6), (boat, 2)] {
+        let host = m.host.as_mut().unwrap();
+        host.roles.threads = true;
+        host.roles.thread_slots = Some(limit);
+        if let Some(cap) = host.capabilities.iter_mut().find(|c| c.key == "threads") {
+            cap.state = ftll_protocol::fleet::CapState::Available;
+        }
+    }
     fleet.rent.as_mut().unwrap().machines.truncate(1);
     with_fleet(s, fleet);
     macbook(s);
@@ -168,7 +177,7 @@ pub fn four(s: &mut State) {
 
 pub fn list(s: &mut State) {
     four(s);
-    s.show_fleet_overview();
+    s.show_fleet_controls();
 }
 
 /// The Map with studio open in the side card.

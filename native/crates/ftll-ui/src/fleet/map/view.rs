@@ -815,7 +815,9 @@ fn side_card(s: &State, th: &Theme, w: f32, h: f32) -> El {
             .fleet
             .as_ref()
             .and_then(|f| f.machines.iter().find(|m| &m.machine.id == id))
-            .map_or_else(col, |m| crate::machines::view::tile(s, th, 0, m))
+            .map_or_else(col, |m| {
+                crate::machines::view::tile(s, th, 0, m, SIDE - 2. * space::X3)
+            })
     };
     let body: El = if let Some(node) = &map.link {
         link_card(s, th, node)

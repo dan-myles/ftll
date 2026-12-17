@@ -256,7 +256,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                         ),
                 ),
             );
-        let channels = crate::fleet::view::channels(s, th, id, &host, admin);
+        let channels = crate::fleet::view::channels(s, th, m, &host, admin);
         let turn = (row_n as f32 * ROW_TURN).min(MOST_WAIT);
         for tool in &TOOLS {
             line = line.child(cell(th, values, m, &host, &channels, tool, turn));
@@ -373,7 +373,7 @@ fn cell(
             .key(format!("{key}-figure.{on}.{figure}"))
             .color(if on { th.ink } else { th.ink2 }),
     );
-    let description = if threads {
+    let description = if threads && channel.words != figure {
         format!("{}, {figure}", channel.words)
     } else {
         channel.words.clone()

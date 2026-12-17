@@ -28,7 +28,7 @@ pub(crate) fn running_threads(fleet: &ftll_protocol::machine::Fleet) -> Option<u
         .machines
         .iter()
         .filter(|m| m.machine.status == ftll_protocol::machine::MachineStatus::Online)
-        .map(|m| m.machine.load.map(|load| u64::from(load.running_runs)))
+        .map(|m| m.machine.load.map(|load| u64::from(load.running_threads)))
         .sum::<Option<u64>>()
 }
 
@@ -169,9 +169,16 @@ fn leased(th: &Theme, host: &Host) -> String {
 /// muted words and no switch, and says why in its tooltip and in Details.
 /// The five channels for `machine`, from its host's roles and capabilities: on, off, busy,
 /// installing, failed, or unavailable with why. `admin` decides whether a person may switch them.
-pub fn channels(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool) -> Vec<Channel> {
+pub fn channels(s: &State, th: &Theme, member: &FleetMachine, host: &Host, admin: bool) -> Vec<Channel> {
     use fleet::CapState;
+    let machine = &member.machine.id;
     let r = &host.roles;
+    let running = member
+        .machine
+        .load
+        .filter(|_| r.threads)
+        .map(|l| l.running_threads);
+    let slots = running.zip(r.thread_slots);
     let cap = |key: &str| host.capabilities.iter().find(|c| c.key == key);
     let why = |key: &str| {
         cap(key)
@@ -200,10 +207,12 @@ pub fn channels(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: 
             setting: fleet::THREADS,
             name: th.tr("Threads").to_owned(),
             on: r.threads,
-            busy: false,
+            busy: running.is_some_and(|n| n > 0),
             mark: None,
-            figure: on_off(r.threads),
-            words: if !r.threads && r.dedicated() {
+            figure: slots.map_or_else(|| on_off(r.threads), |(n, limit)| format!("{n}/{limit}")),
+            words: if let Some((running, limit)) = slots {
+                crate::machines::view::busy_threads(th, running, limit)
+            } else if !r.threads && r.dedicated() {
                 th.tr("Off: a build machine").to_owned()
             } else if r.threads {
                 th.tr("Runs threads").to_owned()
@@ -350,11 +359,12 @@ fn channel_lamp_moving(th: &Theme, c: &Channel, key: &str) -> El {
         ))
 }
 
-pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<Roles> {
+pub fn roles(s: &State, th: &Theme, m: &FleetMachine, width: f32) -> Option<Roles> {
     use fleet::CapState;
     let host = m.host.as_ref()?;
     let machine = &m.machine.id;
-    let channels = channels(s, th, machine, host, admin);
+    let admin = crate::machines::fleet(s).is_some_and(|f| f.admin);
+    let channels = channels(s, th, m, host, admin);
     // What a person must act on: a failed 3D install, and whether Retry can help.
     let baku = host.capabilities.iter().find(|c| c.key == "baku");
     let retrying = s.fleet.setup.running(machine, Tool::Baku);
@@ -374,7 +384,7 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<Rol
             channels
                 .iter()
                 .enumerate()
-                .map(|(i, c)| channel(th, machine, c, i + 1 < n)),
+                .map(|(i, c)| channel(th, machine, c, i + 1 < n, width >= 360.)),
         );
 
     let mut exceptions = Vec::new();
@@ -472,7 +482,7 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<Rol
 }
 
 /// One channel: `role-<machine>-<kind>`, holding `…-name`, `…-lamp` and `…-figure`.
-fn channel(th: &Theme, machine: &MachineId, c: &Channel, rule: bool) -> El {
+fn channel(th: &Theme, machine: &MachineId, c: &Channel, rule: bool, wide: bool) -> El {
     let key = format!("role-{machine}-{}", c.kind);
     let unavailable = c.mark == Some(Status::Offline);
     let ink = if unavailable {
@@ -494,7 +504,7 @@ fn channel(th: &Theme, machine: &MachineId, c: &Channel, rule: bool) -> El {
         .help(c.words.clone())
         .grow(1.0)
         .w(0.0)
-        .px(6.)
+        .px(if wide { 10. } else { 6. })
         .pt(9.)
         .pb(10.)
         .gap(8.)
@@ -506,7 +516,7 @@ fn channel(th: &Theme, machine: &MachineId, c: &Channel, rule: bool) -> El {
         .child(
             row()
                 .key(format!("{key}-figure"))
-                .gap(4.)
+                .gap(if wide { 6. } else { 4. })
                 .center_y()
                 .child(lamp)
                 .child(theme::motion::words(

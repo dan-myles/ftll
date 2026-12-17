@@ -1463,6 +1463,29 @@ async fn thread_slots() {
         "slots-busy",
     )
     .await;
+    let check_slots = async |desktop: &mut Desktop, view: &str| {
+        capture(desktop, "role-sat-1-threads-figure.1/1", view).await;
+        let tree = desktop.call("tree", json!({"window":"main"})).await;
+        let elements = tree["tree"]["elements"].as_array().unwrap();
+        for (key, expected) in [
+            ("machine-load-sat-1", "1 of 1 busy"),
+            ("fleet-summary", "1 machine · 1 thread"),
+        ] {
+            assert!(
+                elements
+                    .iter()
+                    .any(|e| { e["exiting"] != true && e["key"] == key && e["text"] == expected }),
+                "{view}: expected {key} to show {expected}"
+            );
+        }
+    };
+    click_ready(&mut desktop, "rail-machines").await;
+    click_ready(&mut desktop, "map-node-commander").await;
+    check_slots(&mut desktop, "slots-map").await;
+    click_ready(&mut desktop, "fleet-tabs-Machines").await;
+    click_ready(&mut desktop, "fleet-controls").await;
+    desktop.wait("main", "fleet-overview").await;
+    check_slots(&mut desktop, "slots-controls").await;
     let second = submit(&mut desktop, "Second", "hang second").await;
     let row = format!("waiting-slot-{second}");
     capture(&mut desktop, "queue-status", "slots-queued").await;

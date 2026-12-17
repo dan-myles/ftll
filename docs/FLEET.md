@@ -126,6 +126,10 @@ capacity (`simlock config get capacity`) as reported by its daemon.
 
 ### Thread admission
 
+In Machines, choose Controls or select a machine on the map. With a limit of four,
+Threads shows `1/4` when one slot is busy. Without a limit, the tile shows how many
+threads are running. Several runs on one thread occupy one slot.
+
 In Settings, open Machines and choose Manage beside the machine. Set Threads at once,
 or click its thread count in Worker tools to reach the same control. From a shell, use
 `ftll machines role studio --thread-slots 4` to set four slots and `--thread-slots off` to
