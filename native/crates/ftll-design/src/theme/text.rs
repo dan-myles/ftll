@@ -47,6 +47,7 @@ pub const SCRIPT_TITLE: TextStyle = super::brand::geist(15., 510., 23.);
 pub const ACTIVITY: TextStyle = super::brand::geist(14., 400., 21.);
 pub const TURN_TITLE: TextStyle = super::brand::geist(15., 500., 23.);
 pub const IMAGE_TITLE: TextStyle = super::brand::geist(24., 480., 36.).tracking(-0.672);
+pub const GUIDE_TITLE: TextStyle = super::brand::geist(22., 480., 33.).tracking(-0.616);
 pub const PATCH: TextStyle = super::brand::mono(13., 400., 23.);
 pub const AUTHOR: TextStyle = super::brand::geist(14., 550., 21.);
 pub const TIME: TextStyle = super::brand::geist(12., 400., 18.);
@@ -75,7 +76,7 @@ pub const FIGURE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).features(TNUM
 pub const READING: TextStyle = TextStyle::new(11.0, 500.0).mono().lh(16.0);
 
 /// Every size the type scale allows, before the system text scale.
-pub const SIZES: [f32; 30] = [
+pub const SIZES: [f32; 31] = [
     29.,
     CONTACT.size,
     DIAL.size,
@@ -84,6 +85,7 @@ pub const SIZES: [f32; 30] = [
     super::brand::PANEL_TITLE.size,
     super::brand::PROJECT_NAME.size,
     ARTIFACT_TITLE.size,
+    GUIDE_TITLE.size,
     // Construct inspector, inline decision, Pause and the return brief.
     17.,
     24.,

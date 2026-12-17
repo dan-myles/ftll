@@ -166,10 +166,12 @@ pub mod radius {
     pub const MESSAGE: f32 = 14.;
     pub const COMPOSER: f32 = MESSAGE;
     pub const BUBBLE: f32 = 11.;
+    pub const PATCH: f32 = 8.;
     pub const EXCERPT: f32 = 5.;
     pub const ATTACHMENT: f32 = EXCERPT;
     pub const CHECKBOX: f32 = 4.;
-    pub const SCALE: [f32; 13] = [
+    pub const SCALE: [f32; 14] = [
+        PATCH,
         DEVICE,
         CHART,
         CHECKBOX,

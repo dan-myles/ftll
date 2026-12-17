@@ -1563,6 +1563,17 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
             let accounts = &mut s.settings.accounts;
             accounts.loading = accounts.loading.is_none().then(|| "account-list".into());
         }),
+        ("github-stack", "review tabs", |s, _| {
+            use crate::pulls::Tab;
+            s.pulls_tab(if s.pulls.tab == Tab::Stack {
+                Tab::Conversation
+            } else {
+                Tab::Stack
+            });
+        }),
+        ("github-guide", "walk files", |s, _| {
+            s.pulls_step_guide();
+        }),
         ("state-pulls-loading", "empty", |s, _| {
             s.pulls.listed = !s.pulls.listed;
             s.pulls.listing = (!s.pulls.listed).then(|| "pull-list".into());

@@ -39,6 +39,11 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .px(space::X5)
         .gap(space::X3)
         .center_y()
+        .children(s.pulls.detail.then(|| {
+            parts::icon_button(th, &icon::CHEVRON_LEFT, th.tr("Pull requests"))
+                .key("pulls-back")
+                .on_press(State::pulls_back)
+        }))
         .children(s.pulls_project().map(|project| {
             let label = if super::list_state::github_repo(project).is_some() {
                 format!("{} / GitHub", project.name)
@@ -89,7 +94,7 @@ pub fn view(s: &State, th: &Theme) -> El {
         .shrink()
         .w_full()
         .h(0.0)
-        .children(s.pulls.preview.is_none().then(|| list(s, th)))
+        .children((s.pulls.preview.is_none() && !s.pulls.detail).then(|| list(s, th)))
         .child(page(s, th))
 }
 
@@ -359,7 +364,7 @@ fn list(s: &State, th: &Theme) -> El {
                     motion::hover(line, th.hover)
                 };
                 // A merged row must clear before the next title slides into its place.
-                motion::screen(line).on_press(move |s: &mut State| s.pulls_select(number))
+                motion::screen(line).on_press(move |s: &mut State| s.open_pull(number))
             }))
     };
     col()
@@ -421,6 +426,7 @@ fn page(s: &State, th: &Theme) -> El {
         ),
         (Some(page), _) if p.preview.is_some() => return super::preview::view(th, page),
         (Some(_), _) if p.tab == Tab::Files => return files_page(s, th),
+        (Some(page), _) if p.detail => super::detail::page(s, th, page),
         (Some(_), _) => col()
             .key("pulls-page-body")
             .w_full()
@@ -432,7 +438,7 @@ fn page(s: &State, th: &Theme) -> El {
                 Tab::Conversation => conversation(s, th),
                 Tab::Checks => checks(s, th),
                 Tab::Guide => super::guide::view(s, th),
-                Tab::Files => el(),
+                Tab::Files | Tab::Stack => el(),
             }),
     };
     // Motion (A1): the page and the Files page share the path to the header and the tabs, so
@@ -449,7 +455,7 @@ fn page(s: &State, th: &Theme) -> El {
                 .key("pulls-page-pad")
                 .w_full()
                 .px(space::X6)
-                .pt(space::X6)
+                .pt(if p.detail { 38. } else { space::X6 })
                 .pb(space::X12)
                 .items_center()
                 .child(inner),
@@ -524,18 +530,20 @@ fn files_page(s: &State, th: &Theme) -> El {
                 .key("pulls-page-pad")
                 .w_full()
                 .px(space::X6)
-                .pt(space::X6)
+                .pt(if p.detail { 38. } else { space::X6 })
                 .pb(space::X3)
                 .items_center()
-                .child(
+                .child(if let Some(page) = p.page.as_deref().filter(|_| p.detail) {
+                    super::detail::page(s, th, page)
+                } else {
                     col()
                         .key("pulls-page-body")
                         .w_full()
                         .max_w(PAGE)
                         .gap(space::X5)
                         .child(header(s, th))
-                        .child(tabs(s, th)),
-                ),
+                        .child(tabs(s, th))
+                }),
         )
         .child(
             col()
@@ -650,7 +658,7 @@ fn header(s: &State, th: &Theme) -> El {
 }
 
 /// What the last act did, what's on its way, or why it failed.
-fn said(s: &State, th: &Theme) -> Option<El> {
+pub(super) fn said(s: &State, th: &Theme) -> Option<El> {
     let p = &s.pulls;
     let (status, words) = if let Some((_, _, acting)) = p.acting {
         (Status::Running, th.tr(acting.doing()).to_owned())
@@ -802,7 +810,7 @@ fn actions(s: &State, th: &Theme) -> El {
                     } else {
                         Tone::Primary
                     },
-                    held || p.merge.is_some(),
+                    held || p.merge.is_some() || (s.github_pulls() && !super::ready(view)),
                     |s: &mut State| s.pulls_ask_merge(true),
                 );
                 if p.merge.is_some() {
@@ -824,7 +832,7 @@ fn actions(s: &State, th: &Theme) -> El {
     out
 }
 
-fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
+pub(super) fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
     let p = &s.pulls;
     let Some(view) = &p.page else { return el() };
     const METHODS: [Method; 3] = [Method::Squash, Method::Merge, Method::Rebase];
@@ -889,7 +897,9 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
         &names,
         on,
         |s: &mut State, i| {
-            if let Some(ask) = &mut s.pulls.merge {
+            if !s.pulls.busy()
+                && let Some(ask) = &mut s.pulls.merge
+            {
                 ask.method = METHODS[i];
             }
         },
@@ -917,7 +927,9 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
                 .color(th.ink2),
             )
             .on_press(|s: &mut State| {
-                if let Some(ask) = &mut s.pulls.merge {
+                if !s.pulls.busy()
+                    && let Some(ask) = &mut s.pulls.merge
+                {
                     ask.delete_branch = !ask.delete_branch;
                 }
             }),
@@ -1033,7 +1045,7 @@ fn tabs(s: &State, th: &Theme) -> El {
         ))
 }
 
-fn verdict_word(verdict: Verdict) -> &'static str {
+pub(super) fn verdict_word(verdict: Verdict) -> &'static str {
     match verdict {
         Verdict::Approve => "approved",
         Verdict::RequestChanges => "requested changes",
@@ -1201,7 +1213,7 @@ pub(super) fn fact(th: &Theme, key: &str, name: &str, value: El) -> El {
 }
 
 /// A comment or review: the text, then Comment, Request changes and Approve.
-fn composer(s: &State, th: &Theme) -> El {
+pub(super) fn composer(s: &State, th: &Theme) -> El {
     let p = &s.pulls;
     let mine = matches!((&p.me, p.page.as_ref().and_then(|v| v.row.author.as_ref())), (Some(me), Some(author)) if me == author);
     let input = text_input(&p.reply, th.text(text::READ))
@@ -1267,7 +1279,7 @@ fn composer(s: &State, th: &Theme) -> El {
         .child(buttons)
 }
 
-fn checks(s: &State, th: &Theme) -> El {
+pub(super) fn checks(s: &State, th: &Theme) -> El {
     let language = th.language;
     let Some(view) = &s.pulls.page else { return el() };
     if view.checks.is_empty() {

@@ -19,7 +19,8 @@ fn result(p: &Pulls) -> Option<ResultState> {
     let i = &p.issues;
     let (pending, listed, selected, open, searched, draft) = match p.kind {
         Kind::Pulls => {
-            if p.preview.is_some()
+            if p.detail
+                || p.preview.is_some()
                 || p.views.open
                 || p.views.sorting
                 || p.choose_swarm
@@ -87,7 +88,8 @@ impl Kind {
 
 pub(crate) fn find_target(s: &State) -> Option<&'static str> {
     let p = &s.pulls;
-    if p.open.is_none()
+    if (p.detail && p.kind == Kind::Pulls)
+        || p.open.is_none()
         || p.preview.is_some()
         || s.machines.open
         || s.feedback.open
@@ -116,7 +118,7 @@ fn clear_filters(s: &mut State) {
     }
 }
 
-fn button(th: &Theme, key: String, label: String) -> El {
+pub(super) fn button(th: &Theme, key: String, label: String) -> El {
     let p = palette(th);
     let control = row()
         .key(key)

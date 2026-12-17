@@ -690,3 +690,82 @@ fn empty_github_lists_switch_to_closed_and_clear_a_search_without_losing_the_oth
     assert!(rt.find("pull-96").is_some());
     assert!(rt.find("pulls-no-matches").is_none());
 }
+
+#[test]
+fn a_github_merge_rechecks_the_reviewed_branch_and_sends_the_confirmed_method_once() {
+    use ftll_protocol::git::{PrChecks, PrReview};
+    for change in ["approval", "checks", "base", "head", "cancel", "unchanged"] {
+        let (mut rt, recorder) = runtime(scenes::github_approved);
+        let mut view = rt.state.pulls.page.clone().unwrap();
+        let reviewed = view.head_oid.clone();
+        press(&mut rt, "pulls-merge");
+        press(&mut rt, "pulls-method-Rebase and merge");
+        press(&mut rt, "pulls-merge-go");
+        let (read, command) = recorder.last();
+        assert!(matches!(command, Pr::View { number: 96, .. }));
+        match change {
+            "approval" => view.row.review = PrReview::ChangesRequested,
+            "checks" => view.row.checks = PrChecks::Pending,
+            "base" => view.row.base = "release".into(),
+            "head" => view.head_oid = "d".repeat(40),
+            "cancel" => press(&mut rt, "pulls-back"),
+            _ => {}
+        }
+        answer(&mut rt, &read, Ok(Reply::Pulls(pulls::Reply::View { view })));
+        let actions: Vec<_> = recorder
+            .pulls()
+            .into_iter()
+            .filter_map(|(_, c)| match c {
+                Pr::Act { act, .. } => Some(act),
+                _ => None,
+            })
+            .collect();
+        if change == "unchanged" {
+            assert_eq!(
+                actions,
+                vec![Act::Merge {
+                    method: Method::Rebase,
+                    head: reviewed,
+                    delete_branch: true
+                }]
+            );
+        } else {
+            assert!(actions.is_empty(), "{change} changed during confirmation");
+            assert!(rt.state.pulls.merge.is_none());
+        }
+    }
+}
+
+#[test]
+fn github_detail_keeps_the_project_and_draft_while_moving_between_tabs() {
+    let (mut rt, recorder) = runtime(scenes::github_tour);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: Default::default(),
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("pulls-guide-forward").is_none());
+    press(&mut rt, "pulls-guide-back");
+    press(&mut rt, "pulls-guide-forward");
+    press(&mut rt, "pulls-guide-open");
+    assert_eq!(rt.state.pulls.tab, super::Tab::Files);
+    press(&mut rt, "pulls-tab-Guide");
+    press(&mut rt, "pulls-guide-exit");
+    assert!(rt.find("pulls-merge").is_none());
+    press(&mut rt, "pulls-work");
+    assert!(rt.find("work-on-pr-field").is_some());
+    assert!(recorder.sent.lock().unwrap().iter().any(|(_,c)|matches!(c,Command::GitPrResolve{project,pr} if project.as_str()==scenes::PROJECT && pr=="96")));
+    press(&mut rt, "work-on-pr-cancel");
+    press(&mut rt, "pulls-add-comment");
+    type_into(&mut rt, "pulls-reply", "Please split the migration.");
+    press(&mut rt, "pulls-tab-Checks");
+    press(&mut rt, "pulls-tab-Conversation");
+    assert_eq!(rt.state.pulls.reply.text, "Please split the migration.");
+    press(&mut rt, "pulls-review");
+    press(&mut rt, "pulls-request-changes");
+    assert!(
+        matches!(recorder.last().1,Pr::Act{number:96,act:Act::Review{verdict:Verdict::RequestChanges,body},..} if body=="Please split the migration.")
+    );
+    press(&mut rt, "pulls-back");
+    assert!(rt.find("pull-96").is_some());
+}

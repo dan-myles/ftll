@@ -1,14 +1,15 @@
 //! Walk the current patch one file at a time. Generated stops can reorder and
 //! explain the first changes. The rest of the patch stays in the tour.
 use super::{
-    Pulls, Tab,
+    Pulls, Tab, detail,
     view::{action, note},
 };
 use crate::i18n::Translate;
 use crate::{
     app::State,
-    theme::{self, Theme, glass, motion, parts::Tone, space, text},
+    theme::{self, Theme, glass, icon, motion, parts::Tone, radius, space, text, tint},
 };
+use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{Command, Reply, RequestId, pulls};
 use rune::{El, Tx, col, el, row};
 use rune_kit::diff::{FileDiff, LineRef, Side};
@@ -99,6 +100,16 @@ pub(super) fn step(s: &mut State, next: bool) {
     }
 }
 
+impl State {
+    pub(crate) fn pulls_step_guide(&mut self) {
+        if self.pulls.guide.index + 1 >= self.pulls.guide.order.len() {
+            self.pulls_tab(Tab::Conversation);
+        } else {
+            step(self, true);
+        }
+    }
+}
+
 pub(super) fn view(s: &State, th: &Theme) -> El {
     let p = &s.pulls;
     let guide = &p.guide;
@@ -149,36 +160,17 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
     let can_write = s
         .current_thread()
         .is_some_and(|t| Some(&t.project) == p.open.as_ref());
-    let status = localized!(
-        th,
-        "{} of {count}  ·  {} reviewed  ·  {}",
-        "{} de {count}  ·  Revisados: {}  ·  {}",
-        guide.index + 1,
-        guide.seen.len(),
-        head.chars().take(8).collect::<String>()
-    );
-    let top = row()
-        .key("pulls-guide-progress")
-        .w_full()
-        .center_y()
-        .gap(space::X2)
-        .child(
-            text::clipped(th, status, text::UI_STRONG)
-                .color(th.ink2)
-                .grow(1.0)
-                .shrink(),
+    let write_button = can_write.then(|| {
+        action(
+            th,
+            "pulls-guide-write",
+            title,
+            if p.detail { Tone::Quiet } else { Tone::Secondary },
+            held || p.busy(),
+            write,
         )
-        .children(can_write.then(|| {
-            action(
-                th,
-                "pulls-guide-write",
-                title,
-                Tone::Secondary,
-                held || p.busy(),
-                write,
-            )
-            .min_w(width(&titles))
-        }));
+        .min_w(width(&titles))
+    });
     // Retire the whole stop before revealing its replacement. Two sets of
     // code showing through one another are unreadable even for a frame.
     let mut body = col()
@@ -222,143 +214,214 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
             .color(th.ink2),
         );
     }
-    if let Some(stop) = generated {
-        body = body
+    let (excerpt, anchor) = excerpt(th, p, patch);
+    let mut stop = col().w_full().gap(if p.detail { 20. } else { 12. });
+    if let Some(generated) = generated {
+        stop = stop
             .child(
-                text::para(th, stop.title.clone(), text::TITLE)
-                    .key("pulls-guide-title")
-                    .color(th.ink),
+                text::para(
+                    th,
+                    &generated.title,
+                    if p.detail { text::GUIDE_TITLE } else { text::TITLE },
+                )
+                .wrap_anywhere()
+                .key("pulls-guide-title")
+                .color(th.ink),
             )
             .child(
-                text::para(th, stop.note.clone(), text::READ)
-                    .key("pulls-guide-note")
-                    .color(th.ink),
-            );
-    }
-    let mut excerpt = glass::card(
-        th,
-        col()
-            .key("pulls-guide-excerpt")
-            .w_full()
-            .gap(space::X1)
-            .px(space::X3)
-            .py(space::X3),
-    )
-    .child(
-        text::para(th, patch.path().to_owned(), text::CODE)
-            .color(th.ink)
-            .pb(space::X2),
-    );
-    let mut anchor = None;
-    if let Some(hunk) = patch.hunks.first() {
-        let first = hunk
-            .lines
-            .iter()
-            .position(|l| l.old.is_none() || l.new.is_none())
-            .unwrap_or(0);
-        if let Some(line) = hunk.lines.get(first) {
-            anchor = line
-                .new
-                .map(|n| LineRef::new(Side::New, n))
-                .or_else(|| line.old.map(|n| LineRef::new(Side::Old, n)));
-        }
-        if !hunk.section.is_empty() {
-            excerpt = excerpt.child(text::clipped(th, hunk.section.clone(), text::CODE).color(th.ink2));
-        }
-        for line in hunk.lines.iter().skip(first.saturating_sub(1)).take(7) {
-            let sign = match (line.old, line.new) {
-                (None, _) => "+",
-                (_, None) => "−",
-                _ => " ",
-            };
-            let n = line.new.or(line.old).unwrap_or_default();
-            excerpt = excerpt.child(
-                text::clipped(
+                text::para(
                     th,
-                    format!(
-                        "{n:>4}  {sign} {}",
-                        line.text.chars().take(240).collect::<String>()
-                    ),
-                    text::CODE,
+                    &generated.note,
+                    if p.detail { text::REPLY } else { text::READ },
                 )
+                .wrap_anywhere()
+                .key("pulls-guide-note")
                 .color(th.ink),
             );
+    } else if p.detail {
+        let title = if count == 1 {
+            localized!(th, "Review the change", "Revisa el cambio")
+        } else {
+            localized!(
+                th,
+                "Follow the change across {count} files",
+                "Sigue el cambio en {count} archivos"
+            )
+        };
+        stop = stop.child(text::para(th, title, text::GUIDE_TITLE).color(th.ink));
+        if let Some(next) = guide.order.get(guide.index + 1) {
+            let next = p.diff.files()[*next].path();
+            stop = stop.child(
+                text::para(
+                    th,
+                    localized!(
+                        th,
+                        "Review the highlighted lines, then check {next}.",
+                        "Revisa las líneas resaltadas y luego {next}."
+                    ),
+                    text::REPLY,
+                )
+                .wrap_anywhere()
+                .color(th.ink2),
+            );
         }
-    } else {
-        excerpt = excerpt.child(text::line(th, th.tr("No text excerpt available"), text::UI).color(th.ink2));
     }
+    stop = stop.child(excerpt);
     let seen = guide.seen.contains(&file);
     let last = guide.index + 1 == count;
     let mark = [th.tr("Mark reviewed"), th.tr("Mark unread")];
     let next = [th.tr("Next"), th.tr("Conversation")];
+    let open = theme::button(
+        th,
+        "pulls-guide-open",
+        th.tr("Open diff"),
+        if p.detail { Tone::Quiet } else { Tone::Secondary },
+    )
+    .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        s.pulls_tab(Tab::Files);
+        if let Some(at) = anchor {
+            s.pulls.diff.scroll_to_line(file, at, tx);
+            s.pulls
+                .diff
+                .set_selection(Some(rune_kit::diff::LineRange::line(file, at)));
+        } else {
+            s.pulls.diff.scroll_to_file(file, tx);
+        }
+    });
+    let mark = action(
+        th,
+        "pulls-guide-mark",
+        mark[usize::from(seen)],
+        Tone::Quiet,
+        false,
+        move |s| {
+            let seen = &mut s.pulls.guide.seen;
+            if !seen.remove(&file) {
+                seen.insert(file);
+            }
+        },
+    )
+    .min_w(width(&mark));
+    let back = action(
+        th,
+        "pulls-guide-back",
+        th.tr("Previous"),
+        Tone::Quiet,
+        guide.index == 0,
+        |s| step(s, false),
+    );
+    let advance = State::pulls_step_guide;
+    if p.detail {
+        let colors = palette(th);
+        let path = patch.path();
+        let label = localized!(
+            th,
+            "{} of {count} / {path}",
+            "{} de {count} / {path}",
+            guide.index + 1
+        );
+        let progress = row()
+            .w_full()
+            .center_y()
+            .gap(12.)
+            .child(
+                text::clipped(th, label, brand::SECTION)
+                    .grow(1.)
+                    .shrink()
+                    .color(colors.foreground),
+            )
+            .children((!last).then(|| {
+                let next = localized!(th, "Next file →", "Archivo siguiente →");
+                motion::hover(
+                    row()
+                        .key("pulls-guide-forward")
+                        .role("button")
+                        .label(next.clone())
+                        .focusable(true)
+                        .hit()
+                        .child(text::line(th, next, text::TURN_META).color(colors.muted_foreground))
+                        .on_press(advance),
+                    colors.accent,
+                )
+            }));
+        let footer = detail::footer(th)
+            .child(open)
+            .child(mark)
+            .children(write_button)
+            .child(el().grow(1.))
+            .children((guide.index > 0).then_some(back))
+            .child(
+                detail::control(
+                    th,
+                    "pulls-guide-exit",
+                    localized!(th, "Exit guide", "Salir de la guía"),
+                    detail::Button::Quiet,
+                )
+                .on_press(|s: &mut State| s.pulls_tab(Tab::Conversation)),
+            )
+            .child(
+                detail::control(
+                    th,
+                    "pulls-guide-next",
+                    if last {
+                        th.tr("Overview").into()
+                    } else {
+                        localized!(th, "Next file", "Archivo siguiente")
+                    },
+                    detail::Button::Default,
+                )
+                .on_press(advance),
+            );
+        return col()
+            .w_full()
+            .gap(20.)
+            .child(progress)
+            .child(motion::screen(
+                stop.key(format!("guide-file-{file}-{}", generated.is_some())),
+            ))
+            .child(body)
+            .child(footer);
+    }
+    let status = localized!(
+        th,
+        "{} of {count}  ·  {} reviewed  ·  {}",
+        "{} de {count}  ·  Revisados: {}  ·  {}",
+        guide.index + 1,
+        guide.seen.len(),
+        head.chars().take(8).collect::<String>()
+    );
+    let top = row()
+        .key("pulls-guide-progress")
+        .w_full()
+        .center_y()
+        .gap(space::X2)
+        .child(
+            text::clipped(th, status, text::UI_STRONG)
+                .color(th.ink2)
+                .grow(1.)
+                .shrink(),
+        )
+        .children(write_button);
     let controls = row()
         .key("pulls-guide-controls")
         .w_full()
         .gap(space::X1)
         .center_y()
         .flex_wrap()
-        .child(
-            theme::button(th, "pulls-guide-open", th.tr("Open diff"), Tone::Secondary).on_press_tx(
-                move |s: &mut State, tx: &mut Tx| {
-                    s.pulls_tab(Tab::Files);
-                    if let Some(at) = anchor {
-                        s.pulls.diff.scroll_to_line(file, at, tx);
-                        s.pulls
-                            .diff
-                            .set_selection(Some(rune_kit::diff::LineRange::line(file, at)));
-                    } else {
-                        s.pulls.diff.scroll_to_file(file, tx);
-                    }
-                },
-            ),
-        )
+        .child(open)
+        .child(mark)
+        .child(el().grow(1.))
+        .child(back)
         .child(
             action(
                 th,
-                "pulls-guide-mark",
-                mark[usize::from(seen)],
-                Tone::Quiet,
+                "pulls-guide-next",
+                next[usize::from(last)],
+                Tone::Secondary,
                 false,
-                move |s| {
-                    let seen = &mut s.pulls.guide.seen;
-                    if !seen.remove(&file) {
-                        seen.insert(file);
-                    }
-                },
+                advance,
             )
-            .min_w(width(&mark)),
-        )
-        .child(
-            row()
-                .grow(1.0)
-                .center_y()
-                .gap(space::X1)
-                .child(el().grow(1.0))
-                .child(action(
-                    th,
-                    "pulls-guide-back",
-                    th.tr("Previous"),
-                    Tone::Quiet,
-                    guide.index == 0,
-                    |s| step(s, false),
-                ))
-                .child(
-                    action(
-                        th,
-                        "pulls-guide-next",
-                        next[usize::from(last)],
-                        Tone::Secondary,
-                        false,
-                        move |s| {
-                            if last {
-                                s.pulls_tab(Tab::Conversation);
-                            } else {
-                                step(s, true);
-                            }
-                        },
-                    )
-                    .min_w(width(&next)),
-                ),
+            .min_w(width(&next)),
         );
     col()
         .key("pulls-guide")
@@ -366,5 +429,97 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
         .gap(space::X3)
         .child(top)
         .child(controls)
-        .child(motion::screen(body.child(excerpt)))
+        .child(motion::screen(body.child(stop)))
+}
+
+fn excerpt(th: &Theme, p: &Pulls, patch: &FileDiff) -> (El, Option<LineRef>) {
+    let colors = palette(th);
+    let path = patch.path();
+    let file = p
+        .page
+        .as_ref()
+        .and_then(|page| page.files.iter().find(|f| f.path == path));
+    let header = row()
+        .w_full()
+        .h(52.)
+        .px(16.)
+        .gap(13.)
+        .center_y()
+        .border_sides(glass::BOTTOM, colors.border)
+        .child(icon::icon(&icon::FILE_TEXT, colors.muted_foreground))
+        .child(
+            text::clipped(th, path.to_owned(), brand::geist(14., 500., 21.))
+                .grow(1.)
+                .shrink()
+                .color(colors.foreground),
+        )
+        .children(file.map(|f| {
+            row()
+                .gap(12.)
+                .child(text::line(th, format!("+{}", f.additions), text::TURN_META).color(colors.live))
+                .child(text::line(th, format!("−{}", f.deletions), text::TURN_META).color(colors.destructive))
+        }));
+    let card = col()
+        .key("pulls-guide-excerpt")
+        .w_full()
+        .radius(radius::PATCH)
+        .border(1., colors.border)
+        .child(header);
+    let mut lines = col().w_full().py(12.);
+    let Some(hunk) = patch.hunks.first() else {
+        return (
+            card.child(
+                lines.child(
+                    text::line(th, th.tr("No text excerpt available"), text::UI)
+                        .px(16.)
+                        .color(th.ink2),
+                ),
+            ),
+            None,
+        );
+    };
+    if !p.detail && !hunk.section.is_empty() {
+        lines = lines.child(
+            text::clipped(th, &hunk.section, text::CODE)
+                .px(10.)
+                .color(colors.muted_foreground),
+        );
+    }
+    let first = hunk
+        .lines
+        .iter()
+        .position(|l| l.old.is_none() || l.new.is_none())
+        .unwrap_or(0);
+    let anchor = hunk.lines.get(first).and_then(|line| {
+        line.new
+            .map(|n| LineRef::new(Side::New, n))
+            .or_else(|| line.old.map(|n| LineRef::new(Side::Old, n)))
+    });
+    for line in hunk.lines.iter().skip(first.saturating_sub(1)).take(7) {
+        let (sign, ink) = match (line.old, line.new) {
+            (None, _) => ("+", colors.live),
+            (_, None) => ("−", colors.destructive),
+            _ => (" ", colors.foreground),
+        };
+        let n = line.new.or(line.old).unwrap_or_default();
+        let code = format!("{sign}{}", line.text.chars().take(240).collect::<String>());
+        let mut item = row()
+            .w_full()
+            .py(1.)
+            .px(10.)
+            .gap(16.)
+            .center_y()
+            .child(
+                row()
+                    .w(30.)
+                    .justify_end()
+                    .child(text::line(th, n.to_string(), text::TURN_META).color(colors.muted_foreground)),
+            )
+            .child(text::clipped(th, code, text::PATCH).shrink().color(ink));
+        if sign != " " {
+            item = item.fill(ink.alpha(tint::CHANGED_LINE));
+        }
+        lines = lines.child(item);
+    }
+    (card.child(lines), anchor)
 }

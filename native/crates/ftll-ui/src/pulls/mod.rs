@@ -2,8 +2,7 @@
 //! and search at the left; the open one's conversation, checks and files at the right, with
 //! review, comment, labels, reviewers, merge, close and reopen.
 //!
-//! Nothing runs here: every read and act is a `pr.*` command the project's machine answers
-//! through the user's own `gh`. Each reply is bound to the request that asked; a reply to a list,
+//! GitHub requests go through the Construct. A reply to a list,
 //! page or diff that a newer request replaced is dropped, and so is one for a pull request no
 //! longer open. An act waits for GitHub's answer and then reads the page and the list again;
 //! while one is on its way the page's actions are held, so two clicks never send it twice.
@@ -12,6 +11,7 @@
 //! - [`scenes`]: snapshots of each state, for `--snap`.
 
 // Issues (N3)
+mod detail;
 mod guide;
 use crate::i18n::Translate;
 pub mod issues;
@@ -47,6 +47,7 @@ pub enum Tab {
     Checks,
     Files,
     Guide,
+    Stack,
 }
 
 impl Tab {
@@ -58,6 +59,7 @@ impl Tab {
             Tab::Checks => "Checks",
             Tab::Files => "Files",
             Tab::Guide => "Guide",
+            Tab::Stack => "Stack",
         }
     }
 }
@@ -152,6 +154,9 @@ pub struct Pulls {
     pub viewing: Option<RequestId>,
     pub page_error: Option<String>,
     pub tab: Tab,
+    detail: bool,
+    composing: bool,
+    checking_merge: Option<MergeAsk>,
     // Files
     pub diff: DiffState,
     pub line: lines::Draft,
@@ -174,6 +179,15 @@ pub struct Pulls {
     pub done: Option<&'static str>,
     pub merge: Option<MergeAsk>,
     pub confirm_close: bool,
+}
+
+fn ready(page: &pulls::View) -> bool {
+    use ftll_protocol::git::{PrChecks, PrReview, PrState};
+    page.row.state == PrState::Open
+        && page.row.review == PrReview::Approved
+        && page.row.checks == PrChecks::Passing
+        && page.mergeable == pulls::Mergeable::Clean
+        && !page.head_oid.is_empty()
 }
 
 impl Pulls {
@@ -248,6 +262,7 @@ impl State {
                 ..Pulls::default()
             };
         }
+        self.pulls_back();
         self.pulls.open = Some(project);
     }
 
@@ -256,6 +271,7 @@ impl State {
         if self.pulls.kind == kind {
             return;
         }
+        self.pulls_back();
         self.pulls.kind = kind;
         match kind {
             Kind::Pulls if !self.pulls.listed && self.pulls.listing.is_none() => self.pulls_list(),
@@ -285,6 +301,7 @@ impl State {
 
     pub fn close_pulls(&mut self) {
         self.pulls.preview = None;
+        self.pulls_back();
         self.pulls.open = None;
         self.pulls.listing = None;
         self.pulls.viewing = None;
@@ -335,6 +352,29 @@ impl State {
         }
     }
 
+    fn github_pulls(&self) -> bool {
+        self.pulls_project().and_then(list_state::github_repo).is_some()
+    }
+
+    fn pulls_back(&mut self) {
+        self.pulls.checking_merge = None;
+        self.pulls.merge = None;
+        if self.pulls.detail {
+            self.pulls.detail = false;
+            self.pulls.tab = Tab::Conversation;
+        }
+    }
+
+    fn open_pull(&mut self, number: u64) {
+        if self.github_pulls() {
+            self.pulls.detail = true;
+            self.pulls.tab = Tab::Conversation;
+            self.pulls.merge = None;
+            self.pulls.confirm_close = false;
+        }
+        self.pulls_select(number);
+    }
+
     /// Opens pull request `number` at the right and reads its page.
     pub fn pulls_select(&mut self, number: u64) {
         if self.pulls.number != Some(number) {
@@ -348,6 +388,7 @@ impl State {
             self.pulls.act_error = None;
             self.pulls.done = None;
             self.pulls.reply = TextEdit::default();
+            self.pulls.composing = false;
         }
         self.pulls_read();
     }
@@ -357,10 +398,15 @@ impl State {
         let (Some(project), Some(number)) = (self.pulls.open.clone(), self.pulls.number) else {
             return;
         };
+        self.pulls.checking_merge = None;
         self.pulls.viewing = self.send(Command::Pulls(Pr::View { project, number }));
     }
 
     pub fn pulls_tab(&mut self, tab: Tab) {
+        if self.pulls.tab != tab {
+            self.pulls.checking_merge = None;
+            self.pulls.merge = None;
+        }
         self.pulls.tab = tab;
         if matches!(tab, Tab::Files | Tab::Guide) {
             self.pulls_diff();
@@ -442,6 +488,10 @@ impl State {
 
     /// Opens the merge card, or closes it.
     pub fn pulls_ask_merge(&mut self, open: bool) {
+        if open && self.github_pulls() && !self.pulls.page.as_deref().is_some_and(ready) {
+            return;
+        }
+        self.pulls.checking_merge = None;
         self.pulls.merge = open.then_some(MergeAsk {
             method: Method::Squash,
             delete_branch: true,
@@ -454,7 +504,20 @@ impl State {
         let (Some(ask), Some(page)) = (self.pulls.merge, self.pulls.page.as_ref()) else {
             return;
         };
-        let head = page.head_oid.clone();
+        if self.pulls.busy() {
+            return;
+        }
+        if self.github_pulls() || self.pulls.detail {
+            if ready(page) {
+                self.pulls_read();
+                self.pulls.checking_merge = self.pulls.viewing.as_ref().map(|_| ask);
+            }
+            return;
+        }
+        self.send_merge(ask, page.head_oid.clone());
+    }
+
+    fn send_merge(&mut self, ask: MergeAsk, head: String) {
         self.pulls_act(Act::Merge {
             method: ask.method,
             head,
@@ -484,6 +547,7 @@ impl State {
         if !ours {
             return false;
         }
+        let github = self.github_pulls();
         let p = &mut self.pulls;
         if p.listing.as_ref() == Some(request) {
             p.listing = None;
@@ -508,11 +572,22 @@ impl State {
             }
         } else if p.viewing.as_ref() == Some(request) {
             p.viewing = None;
+            let confirmation = p.checking_merge.take();
             match outcome {
                 Ok(Reply::Pulls(pulls::Reply::View { view })) if Some(view.row.number) == p.number => {
                     // The list's row follows the page, which is newer.
                     if let Some(row) = p.rows.iter_mut().find(|r| r.number == view.row.number) {
                         *row = view.row.clone();
+                    }
+                    // The Construct supplies the decision and GitHub enforces the
+                    // exact head on mutation. Never transfer consent to a new tip.
+                    let same_branch = p.page.as_ref().is_some_and(|old| {
+                        old.head_oid == view.head_oid
+                            && old.row.head == view.row.head
+                            && old.row.base == view.row.base
+                    });
+                    if github && (!same_branch || !ready(view)) {
+                        p.merge = None;
                     }
                     if !view.row.state.is_open() {
                         p.merge = None;
@@ -527,12 +602,26 @@ impl State {
                         p.anchors();
                     }
                     p.page_error = None;
-                    if matches!(p.tab, Tab::Files | Tab::Guide) {
+                    if let Some(ask) = confirmation {
+                        p.merge = None;
+                        if github && same_branch && ready(view) {
+                            self.send_merge(ask, view.head_oid.clone());
+                        } else {
+                            self.pulls.act_error = Some(localized!(
+                                language,
+                                "The pull request changed. Review it again before merging.",
+                                "La solicitud cambió. Revísala antes de fusionarla."
+                            ));
+                        }
+                    } else if matches!(p.tab, Tab::Files | Tab::Guide) {
                         self.pulls_diff();
                     }
                 }
                 Ok(_) => {}
-                Err(message) => p.page_error = Some(message),
+                Err(message) => {
+                    p.merge = None;
+                    p.page_error = Some(message)
+                }
             }
         } else if p.diffing.as_ref() == Some(request) {
             p.diffing = None;
@@ -576,7 +665,10 @@ impl State {
                     });
                     match acting {
                         Acting::LineComment => p.clear_line(),
-                        Acting::Comment | Acting::Review(_) => p.reply = TextEdit::default(),
+                        Acting::Comment | Acting::Review(_) => {
+                            p.reply = TextEdit::default();
+                            p.composing = false;
+                        }
                         Acting::Labels => p.label = TextEdit::default(),
                         Acting::Reviewers => p.reviewer = TextEdit::default(),
                         // The merge and close cards stay, held, until the page is read again:

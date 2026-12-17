@@ -375,6 +375,8 @@ mod forge;
 #[cfg(unix)]
 mod git;
 #[cfg(target_os = "macos")]
+mod github;
+#[cfg(target_os = "macos")]
 mod home;
 #[cfg(unix)]
 mod hubs;

@@ -874,6 +874,10 @@ impl State {
             project,
             pr: query.clone(),
         };
+        self.git
+            .actions
+            .pending
+            .retain(|_, op| !matches!(op, Pending::Resolve { .. }));
         if self.actions_send(command, Pending::Resolve { query }).is_none()
             && let Some(work) = &mut self.git.actions.work
         {

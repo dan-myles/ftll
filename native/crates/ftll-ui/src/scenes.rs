@@ -203,6 +203,11 @@ pub const SCENES: &[Scene] = &[
     ("state-error-details", states::details),
     // Pull requests (N3)
     ("pulls", crate::pulls::scenes::list),
+    ("github-changes", crate::pulls::scenes::github_changes),
+    ("github-approved", crate::pulls::scenes::github_approved),
+    ("github-stack", crate::pulls::scenes::github_stack),
+    ("github-guide", crate::pulls::scenes::github_guide),
+    ("github-tour", crate::pulls::scenes::github_tour),
     ("pulls-approved", crate::pulls::scenes::approved),
     ("pulls-saved", crate::pulls::scenes::saved),
     ("pulls-swarm", crate::pulls::scenes::swarm),

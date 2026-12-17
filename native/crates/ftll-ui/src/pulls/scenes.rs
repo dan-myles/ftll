@@ -516,3 +516,74 @@ pub fn motion_guide(s: &mut State) {
         (2.2, Step::Act(|s| super::guide::step(s, false))),
     ]));
 }
+
+fn github(s: &mut State) {
+    let project = s
+        .store
+        .shell
+        .projects
+        .iter_mut()
+        .find(|p| p.id.as_str() == PROJECT)
+        .unwrap();
+    project.repo = ftll_protocol::repos::RepoKey::parse("github.com/dan/ftll");
+    project.remote = Some("https://github.com/dan/ftll.git".into());
+    s.pulls.detail = true;
+    let page = s.pulls.page.as_mut().unwrap();
+    page.url = "https://github.com/dan/ftll/pull/96".into();
+    page.row.title = "Keep running totals for each swarm".into();
+    page.body =
+        "The overview reads one row per swarm. Each write updates the totals in the same transaction.".into();
+    page.checks[2].outcome = CheckOutcome::Passed;
+    page.remarks[0].body = "The 50k simulation passed locally.".into();
+    page.remarks[1].body = "Add a new migration for the totals table. Keep step 4 unchanged.".into();
+    page.files.push(File {
+        path: "crates/ftll-store/src/hub.rs".into(),
+        change: FileChange::Added,
+        additions: 3,
+        deletions: 0,
+    });
+    page.row.additions += 3;
+    s.pulls.rows[0] = page.row.clone();
+}
+
+pub fn github_changes(s: &mut State) {
+    list(s);
+    github(s);
+}
+
+pub fn github_approved(s: &mut State) {
+    approved(s);
+    github(s);
+    let page = s.pulls.page.as_mut().unwrap();
+    page.remarks.remove(0);
+    page.remarks[0].verdict = Some(Verdict::Approve);
+    page.remarks[0].body = "The migration is separate now.".into();
+    page.remarks[1].author = Some("bo".into());
+    page.remarks[1].body = "Rollback coverage looks good.".into();
+}
+
+pub fn github_stack(s: &mut State) {
+    stack(s);
+    github(s);
+    s.pulls.tab = Tab::Stack;
+    let stack = s.pulls.page.as_mut().unwrap().stack.as_mut().unwrap();
+    for (layer, (title, base)) in stack.layers.iter_mut().zip([
+        ("Add the totals table", "main"),
+        ("Speed up Inbox counts", "main"),
+        ("Keep running totals for each swarm", "feat/95"),
+        ("Update the overview UI", "feat/96"),
+    ]) {
+        layer.title = Some(title.into());
+        layer.base = Some(base.into());
+    }
+}
+
+pub fn github_tour(s: &mut State) {
+    tour(s);
+    github(s);
+}
+
+pub fn github_guide(s: &mut State) {
+    guide(s);
+    github(s);
+}
