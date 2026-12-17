@@ -16,10 +16,14 @@ const STAMP: &[u8] = b"FTLL-VERSION-STAMP:";
 /// macOS so it still runs.
 pub fn build(to: &Path, version: Option<&str>) {
     std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    static CLI: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    copy_build(Path::new(FTLL), to, version, &CLI);
+}
+
+fn copy_build(source: &Path, to: &Path, version: Option<&str>, offset: &std::sync::OnceLock<usize>) {
     if let Some(version) = version {
-        static OFFSET: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        let mut bytes = std::fs::read(FTLL).unwrap();
-        let at = *OFFSET.get_or_init(|| {
+        let mut bytes = std::fs::read(source).unwrap();
+        let at = *offset.get_or_init(|| {
             bytes
                 .windows(STAMP.len())
                 .position(|w| w == STAMP)
@@ -29,7 +33,7 @@ pub fn build(to: &Path, version: Option<&str>) {
         bytes[at..at + version.len()].copy_from_slice(version.as_bytes());
         std::fs::write(to, bytes).unwrap();
     } else {
-        std::fs::copy(FTLL, to).unwrap();
+        std::fs::copy(source, to).unwrap();
     }
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -49,6 +53,10 @@ pub fn build(to: &Path, version: Option<&str>) {
 
 /// The release assets for `version`: this machine's tarball, and on macOS the app zip.
 pub fn assets(dir: &Path, version: &str) -> Vec<(String, Vec<u8>)> {
+    release_assets(dir, version, None)
+}
+
+pub(super) fn release_assets(dir: &Path, version: &str, desktop: Option<&Path>) -> Vec<(String, Vec<u8>)> {
     let folder = dir.join(format!("assets-{version}"));
     build(&folder.join("ftll"), Some(version));
     let tarball = folder.join("ftll.tar.gz");
@@ -71,6 +79,14 @@ pub fn assets(dir: &Path, version: &str) -> Vec<(String, Vec<u8>)> {
         let macos = app.join("Contents/MacOS");
         std::fs::create_dir_all(&macos).unwrap();
         std::fs::rename(folder.join("ftll"), macos.join("ftll")).unwrap();
+        if let Some(source) = desktop {
+            copy_build(
+                source,
+                &macos.join("ftll-desktop"),
+                Some(version),
+                &std::sync::OnceLock::new(),
+            );
+        }
         let zip = folder.join("app.zip");
         let zipped = Command::new("ditto")
             .args(["-c", "-k", "--sequesterRsrc", "--keepParent"])
@@ -85,7 +101,7 @@ pub fn assets(dir: &Path, version: &str) -> Vec<(String, Vec<u8>)> {
 }
 
 /// Kills a child when the test ends.
-struct Stopping(std::process::Child);
+pub(super) struct Stopping(pub(super) std::process::Child);
 
 impl Drop for Stopping {
     fn drop(&mut self) {
@@ -109,7 +125,7 @@ fn update(ftll: &Path, github: &FakeGithub, keys: &Keys, args: &[&str]) -> Outpu
         .unwrap()
 }
 
-fn says(ftll: &Path) -> String {
+pub(super) fn says(ftll: &Path) -> String {
     let out = Command::new(ftll).arg("--version").output().unwrap();
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }

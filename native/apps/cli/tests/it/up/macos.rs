@@ -92,17 +92,28 @@ impl Desktop {
     }
 
     pub(super) async fn open_at(data: &Path, addr: std::net::SocketAddr, args: &[&str]) -> Self {
-        let out = tempfile::tempdir_in("/tmp").unwrap();
         let bin = Path::new(env!("CARGO_BIN_EXE_ftll")).with_file_name("ftll-desktop");
+        Self::open_binary(data, addr, args, &bin, |_| {}).await
+    }
+
+    pub(super) async fn open_binary(
+        data: &Path,
+        addr: std::net::SocketAddr,
+        args: &[&str],
+        bin: &Path,
+        configure: impl FnOnce(&mut tokio::process::Command),
+    ) -> Self {
+        let out = tempfile::tempdir_in("/tmp").unwrap();
         // H1: a shell outside the login session starts the window through a launcher.
         let mut child = match std::env::var_os("FTLL_DESKTOP_LAUNCHER") {
             Some(launcher) => {
                 let mut command = tokio::process::Command::new(launcher);
-                command.arg(&bin);
+                command.arg(bin);
                 command
             }
-            None => tokio::process::Command::new(&bin),
+            None => tokio::process::Command::new(bin),
         };
+        configure(&mut child);
         let mut child = child
             .args(args)
             .current_dir(out.path())
@@ -119,8 +130,10 @@ impl Desktop {
         let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
         let (menu, frame) = timeout(WAIT, async {
             let mut menu = String::new();
+            let mut last = String::new();
             let mut frame = vec![];
             while let Some(line) = log.next_line().await.unwrap() {
+                last.clone_from(&line);
                 if let Some(names) = line.strip_prefix("ftll-desktop: menu ") {
                     menu = names.to_owned();
                 }
@@ -137,7 +150,7 @@ impl Desktop {
                     return (menu, frame);
                 }
             }
-            panic!("desktop exited during startup")
+            panic!("desktop exited during startup ({:?}): {last}", child.try_wait())
         })
         .await
         .expect("initial Dock readback");
@@ -155,6 +168,14 @@ impl Desktop {
             inspector: Inspector(BufReader::new(socket)),
             frame,
         }
+    }
+
+    pub(super) async fn wait_for_restart(&mut self) {
+        let status = timeout(WAIT, self.child.wait())
+            .await
+            .expect("old app quit")
+            .unwrap();
+        assert!(status.success(), "{status}");
     }
 
     pub(super) async fn quit(mut self) {

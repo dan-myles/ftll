@@ -21,6 +21,10 @@ if [[ ${1:-} == up::github::review_detail || ${1:-} == up::projects::github_list
         environment+=(--env "FTLL_KEEP_UI_RUN=$FTLL_KEEP_UI_RUN")
     fi
 fi
+if [[ ${1:-} == up::fleet_release::signed_fleet_updates ]]; then
+    environment+=(--env "HOME=$root" --env FTLL_PORT=0 --env FTLL_UPDATE_SOURCE=http://127.0.0.1:9/repos/none
+        --env "XDG_CONFIG_HOME=$root/config" --env "XDG_DATA_HOME=$root/data" --env "XDG_CACHE_HOME=$root/cache")
+fi
 if [[ ${1:-} == up::github::review_detail ]]; then
     environment+=(--env GIT_ALLOW_PROTOCOL=file --env GIT_CONFIG_GLOBAL=/dev/null --env GIT_CONFIG_NOSYSTEM=1)
 fi

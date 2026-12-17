@@ -29,9 +29,9 @@ impl Drop for Stopping {
 
 /// The watchdog starts satellites outside our child handles. Stop them even on a failed RPC,
 /// and print the watchdog log before the temporary folder goes away.
-struct Restarts<'a> {
-    installed: &'a Path,
-    data: &'a Path,
+pub(super) struct Restarts<'a> {
+    pub(super) installed: &'a Path,
+    pub(super) data: &'a Path,
 }
 
 impl Drop for Restarts<'_> {
@@ -143,7 +143,7 @@ async fn watchdog_done(installed: &Path) {
 
 /// The commander can publish the fleet before the satellite gets its registration reply and
 /// writes its pid. Ignore an empty mark while the write is in progress.
-async fn ready_pid(data: &Path) -> u32 {
+pub(super) async fn ready_pid(data: &Path) -> u32 {
     let path = data.join(ftll_satellite::update::READY);
     tokio::time::timeout(WAIT, async {
         loop {

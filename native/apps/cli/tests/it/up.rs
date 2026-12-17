@@ -368,6 +368,8 @@ mod contexts;
 mod drafts;
 #[cfg(unix)]
 mod files_panel;
+#[cfg(target_os = "macos")]
+mod fleet_release;
 #[cfg(unix)]
 mod forge;
 #[cfg(unix)]
