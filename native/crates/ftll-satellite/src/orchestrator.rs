@@ -46,7 +46,7 @@ pub(crate) type Live = broadcast::Sender<EventRecord>;
 pub(crate) struct Inner {
     pub(crate) store: Store,
     pub(crate) sessions: HashMap<SessionId, ThreadId>,
-    /// Where backend item keys landed, for threads with a run going. The store keeps them all.
+    /// Open backend items of active threads. Late updates find closed items in the store.
     pub(crate) keys: HashMap<(ThreadId, String), Slot>,
     pub(crate) active: HashMap<ThreadId, RunId>,
     /// The next item ordinal per thread, loaded from the store on first use.
@@ -118,20 +118,16 @@ impl Inner {
 
 impl Inner {
     pub(crate) fn commit(&mut self, live: &Live, mut batch: Batch) -> Result<Vec<EventRecord>, RpcError> {
-        // An item closed here (a card answered or expired by the daemon, say) is closed under its
-        // backend key too, so a late backend update doesn't reopen it.
-        for event in &batch.events {
-            if let Event::ItemUpserted { item } = event
-                && item.status != ItemStatus::Running
-            {
-                for slot in self.keys.values_mut().filter(|slot| slot.id == item.id) {
-                    slot.open = false;
-                }
-            }
-        }
         self.slots.report(&mut batch.events);
         let records = self.store.append(batch).map_err(internal)?;
         for record in &records {
+            // The daemon can close a card without its backend key. A late update
+            // must read the committed status instead of a cached open slot.
+            if let Event::ItemUpserted { item } = &record.event
+                && item.status != ItemStatus::Running
+            {
+                self.keys.retain(|_, slot| slot.id != item.id);
+            }
             self.slots.observe(&record.event);
             self.idle.observe(&record.event);
             self.activity.observe(&record.event);
@@ -1644,7 +1640,10 @@ fn commit_marked(
         },
     )?;
     for (slot_key, slot) in new_keys.drain(..) {
-        if inner.active.contains_key(&slot_key.0) {
+        if !slot.open {
+            // The same batch can both open and close a key.
+            inner.keys.remove(&slot_key);
+        } else if inner.active.contains_key(&slot_key.0) {
             inner.keys.insert(slot_key, slot);
         }
     }

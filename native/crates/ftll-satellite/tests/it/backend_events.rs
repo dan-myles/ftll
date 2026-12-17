@@ -384,6 +384,25 @@ async fn text_streamed_in_the_same_batch_survives_a_sparse_update() {
     let streamed = replies(&snapshot, "streamed");
     assert_eq!(streamed.len(), 1, "{:?}", snapshot.items);
     assert_eq!(streamed[0].status, ItemStatus::Completed);
+
+    // The run is still active. A delta arriving in the next batch must
+    // not append to the item that opened and closed in the first one.
+    daemon
+        .orchestrator
+        .on_backend(vec![event(
+            &session,
+            BackendEventKind::TextDelta {
+                key: "text:msg_a:0".into(),
+                text: "late".into(),
+            },
+        )])
+        .await;
+    let id = streamed[0].id.clone();
+    let after = daemon
+        .orchestrator
+        .read(move |store| store.item(&id).unwrap().unwrap())
+        .await;
+    assert_eq!(after, streamed[0]);
 }
 
 #[tokio::test]

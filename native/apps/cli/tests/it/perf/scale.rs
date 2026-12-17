@@ -36,7 +36,7 @@ fn completed(db: &Store) -> usize {
         .unwrap()
 }
 
-async fn replay(events: usize) {
+async fn replay(events: usize) -> Duration {
     let mut bench = Bench::start().await;
     let local = bench.satellite_log();
     let copy = mirror(&bench);
@@ -97,6 +97,7 @@ async fn replay(events: usize) {
         events as f64 / ingest.as_secs_f64() > 5_000.,
         "{events} events took {ingest:?}"
     );
+    ingest
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -105,9 +106,14 @@ async fn replay(events: usize) {
     ignore = "wall-clock budget, release only: cargo test --release -p ftll-cli --test it perf::scale::events"
 )]
 async fn events_and_reconnect() {
-    for events in [10_000, 100_000] {
-        replay(events).await;
-    }
+    replay(10_000).await;
+    // Closing each tool used to scan all the earlier calls. The 100k run
+    // dropped below 16k events/s even when 10k cleared 50k events/s.
+    let elapsed = replay(100_000).await;
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "100k live events took {elapsed:?}"
+    );
 }
 
 // ps reports accumulated CPU time, unlike %cpu which includes the startup burst.
