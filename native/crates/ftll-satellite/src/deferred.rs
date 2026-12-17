@@ -136,6 +136,9 @@ impl Deferred {
 impl crate::loadout::Restarter for Deferred {
     fn restart(&self, secrets: BTreeMap<String, String>) -> BoxFuture<'_, std::result::Result<(), String>> {
         Box::pin(async move {
+            // A start under way has already taken its config: wait for it, then restart what it
+            // started or change what the next start takes.
+            let _one = self.starting.lock().await;
             if let Some(opencode) = self.running.get() {
                 return crate::loadout::Restarter::restart(opencode.as_ref(), secrets).await;
             }
@@ -330,5 +333,51 @@ impl Backend for Deferred {
         request: ftll_backend::ImportSession,
     ) -> Result<ftll_backend::ImportedSession> {
         self.running()?.import_session(request).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn secret_in(config: &ServerConfig) -> bool {
+        config
+            .env
+            .iter()
+            .any(|(key, value)| key == "FTLL_SECRET_TOKEN" && value == "new")
+    }
+
+    #[tokio::test]
+    async fn secrets_pushed_during_a_start_reach_the_server_it_starts() {
+        // No watchdog to start one: the start fails at once, as with no OpenCode installed.
+        let missing = ServerConfig {
+            watchdog: ftll_opencode::watchdog::Launch(Vec::new()),
+            ..ServerConfig::default()
+        };
+        let (sink, _events) = crate::backends::channel();
+        let deferred = Deferred::boot(missing.clone(), missing, sink, Vec::new()).await;
+        assert!(
+            deferred.get().is_none(),
+            "a missing binary leaves OpenCode waiting to start"
+        );
+
+        let start = deferred.starting.lock().await;
+        let secrets = BTreeMap::from([("FTLL_SECRET_TOKEN".to_owned(), "new".to_owned())]);
+        let restart = tokio::spawn({
+            let deferred = deferred.clone();
+            async move { crate::loadout::Restarter::restart(deferred.as_ref(), secrets).await }
+        });
+        for _ in 0..16 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!restart.is_finished(), "a restart waits for the start under way");
+        drop(start);
+        restart.await.expect("restart task").expect("restart");
+        let pending = deferred.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let pending = pending.as_ref().expect("still waiting to start");
+        assert!(
+            secret_in(&pending.native) && secret_in(&pending.restricted),
+            "the next start takes the new secret"
+        );
     }
 }
