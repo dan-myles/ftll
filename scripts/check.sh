@@ -10,13 +10,21 @@
 # workspace: Cargo rebuilds only what changed. Test runs the crates scripts/affected.py selects.
 set -euo pipefail
 
-# Cargo's test runner (see test below): run the binary only if its crate is affected.
+# Cargo's test runner (see test below): start the binary in the background if its crate is
+# affected, with the environment and folder Cargo gave it, and record its output and exit code.
 if [[ ${1-} == --runner ]]; then
   shift
   if [[ $FTLL_CHECK_CRATES == *" $CARGO_PKG_NAME "* ]]; then
-    exec "$@"
+    run="$FTLL_CHECK_RUNS/$CARGO_PKG_NAME $(basename "$1")"
+    (
+      code=0
+      "$@" < /dev/null > "$run.log" 2>&1 || code=$?
+      echo "$code" > "$run.exit"
+    ) &
+    echo "     started"
+  else
+    echo "     skipped: the change can't reach $CARGO_PKG_NAME"
   fi
-  echo "     skipped: the change can't reach $CARGO_PKG_NAME"
   exit 0
 fi
 
@@ -99,14 +107,38 @@ test() {
   # the runner skips the crates the change can't reach.
   # Doctests run in --full only: the workspace has none that runs, and `cargo test --doc -p`
   # would build the selected crates again with their own features.
-  local host
+  # The runner starts the selected binaries side by side; this waits for every one of them.
+  local host runs start=$SECONDS failed=0 log
   host=$(rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_')
+  runs=$(mktemp -d -t ftll-check)
   (
-    export FTLL_CHECK_CRATES=" $affected " "CARGO_TARGET_${host}_RUNNER=$PWD/scripts/check.sh --runner"
+    export FTLL_CHECK_CRATES=" $affected " FTLL_CHECK_RUNS=$runs
+    export "CARGO_TARGET_${host}_RUNNER=$PWD/scripts/check.sh --runner"
     # Gates that walk every scene check a sample here, and all of them in --full (docs/CHECKS.md).
     export FTLL_CHECK_TIER=fast
-    step cargo test --workspace --locked --no-fail-fast --tests
+    echo "== cargo test --workspace --locked --tests (affected crates, side by side)"
+    cargo test --workspace --locked --no-fail-fast --tests
   )
+  for log in "$runs"/*.log; do
+    [[ -e $log ]] || continue
+    while [[ ! -e ${log%.log}.exit ]]; do
+      if ((SECONDS - start > 3600)); then
+        echo "check: $(basename "$log" .log) still running after an hour" >&2
+        return 1
+      fi
+      sleep 0.1
+    done
+    if [[ $(< "${log%.log}.exit") == 0 ]]; then
+      echo "   ok   $(basename "$log" .log): $(grep -h '^test result' "$log" | tail -1)"
+    else
+      cat "$log"
+      echo "   FAILED $(basename "$log" .log)" >&2
+      failed=1
+    fi
+  done
+  echo "   $((SECONDS - start)) s"
+  rm -rf -- "$runs"
+  return $failed
 }
 
 # Incremental state is a cache that grows by about 2 GB per crate, target kind and feature set.
