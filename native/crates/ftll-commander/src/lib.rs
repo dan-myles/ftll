@@ -165,15 +165,40 @@ pub fn lock(dir: &std::path::Path) -> std::io::Result<CommanderLock> {
     private_dir(dir)?;
     let lock = std::fs::File::create(dir.join(config::LOCK))?;
     lock.try_lock().map_err(|error| match error {
-        std::fs::TryLockError::WouldBlock => {
-            std::io::Error::other(format!("another ftll construct is using {}", dir.display()))
-        }
+        std::fs::TryLockError::WouldBlock => std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            format!("another ftll construct is using {}", dir.display()),
+        ),
         std::fs::TryLockError::Error(error) => error,
     })?;
     let lock = CommanderLock(lock);
     // Export, import, backup (P3): a restore a crash cut short is finished before anything opens.
     backup::finish_pending(dir)?;
     Ok(lock)
+}
+
+/// Keep a managed process alive through transient contention. A failed exit
+/// makes launchd or systemd start a fresh process every few seconds. Manual
+/// starts and maintenance commands should still fail immediately.
+pub async fn lock_for_start(dir: &std::path::Path) -> std::io::Result<CommanderLock> {
+    use std::time::Duration;
+
+    let managed = std::env::var_os(ftll_release::service::LOG_VAR).is_some();
+    let mut delay = Duration::from_millis(200);
+    loop {
+        let folder = dir.to_owned();
+        let result = tokio::task::spawn_blocking(move || lock(&folder)).await?;
+        match result {
+            Err(error) if managed && error.kind() == std::io::ErrorKind::WouldBlock => {
+                if delay == Duration::from_millis(200) {
+                    tracing::warn!("{error}, waiting for it to stop");
+                }
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(15));
+            }
+            other => return other,
+        }
+    }
 }
 
 /// Makes the commander's data folder `dir`, private to this user (0700): it holds the local
@@ -210,7 +235,7 @@ pub async fn run_with(
     listening: impl FnOnce(SocketAddr),
     updater: Option<std::sync::Arc<dyn release::Apply>>,
 ) -> std::io::Result<()> {
-    let lock = lock(&config.data_dir)?;
+    let lock = lock_for_start(&config.data_dir).await?;
     // Export, import, backup (P3): a commander moved away stays stopped.
     backup::check_start(&config.data_dir, config.override_moved)?;
     let commander = Commander::open(&config.data_dir, config.name.clone()).await?;

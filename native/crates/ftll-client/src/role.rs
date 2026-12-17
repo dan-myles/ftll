@@ -91,10 +91,10 @@ pub fn read(root: &Path) -> io::Result<Option<Role>> {
     Ok(None)
 }
 
-/// The login service that runs this Mac's FTLL, when setup installed one (`dev.ftll.up`). The
-/// app then never starts `ftll up` itself: the service does, at login. Blocking.
+/// Setup records its service here, but a CLI install (including older installations)
+/// may have only a service file. The process itself can be absent during an update.
 pub fn service(root: &Path) -> io::Result<Option<String>> {
-    match std::fs::read(root.join("client").join(FILE)) {
+    let saved = match std::fs::read(root.join("client").join(FILE)) {
         Ok(bytes) if bytes.len() as u64 <= MAX_BYTES => {
             let value: serde_json::Value = serde_json::from_slice(&bytes)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{FILE}: {error}")))?;
@@ -103,7 +103,11 @@ pub fn service(root: &Path) -> io::Result<Option<String>> {
         Ok(_) => Ok(None),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
+    }?;
+    if saved.is_some() {
+        return Ok(saved);
     }
+    ftll_release::service::owner(root)
 }
 
 /// Keeps `role` as this Mac's, making the app's folder if it isn't there. Blocking.

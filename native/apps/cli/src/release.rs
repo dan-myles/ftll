@@ -286,6 +286,13 @@ impl ftll_commander::release::Apply for CommanderApply {
             // run from a helper outside it.
             return spawn_helper(&self.dir, &label, new, version);
         }
+        // No service file protects this restart. Pass the locked descriptor as the
+        // watchdog's unused stdin so there is no gap when this process exits.
+        let handover =
+            std::fs::File::create(self.dir.join(install::HANDOVER)).map_err(|error| error.to_string())?;
+        handover
+            .try_lock()
+            .map_err(|error| format!("reserving the update: {error}"))?;
         let swap = install::Swap::put(&target, new).map_err(|error| error.to_string())?;
         let started = (|| {
             let log = std::fs::OpenOptions::new()
@@ -305,7 +312,7 @@ impl ftll_commander::release::Apply for CommanderApply {
                 .arg(self.dir.join(ftll_commander::config::LOCK))
                 .arg("--")
                 .args(std::env::args_os().skip(1))
-                .stdin(std::process::Stdio::null())
+                .stdin(handover)
                 .stdout(log.try_clone()?)
                 .stderr(log);
             #[cfg(unix)]

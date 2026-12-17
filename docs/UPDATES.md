@@ -114,7 +114,11 @@ release. Machines that haven't updated yet must then be updated by hand once
   binary; otherwise, or with `--self`, the `ftll` that runs the command. A binary inside `FTLL.app`
   is replaced with the whole app from `FTLL-macos-arm64.zip`, so the app and its `ftll` stay one
   build. The old binary or app is kept as `.prev`. A service is restarted, and if it doesn't run
-  again within 60 s the old one goes back.
+  again within 60 s the old one goes back. The desktop leaves the restart to the service that
+  owns the data folder, even while the service has no process. If the folder is still locked,
+  the same service process retries after 200 ms, doubling the delay up to 15 s. Only its own
+  ready mark confirms the restart. Without a service, the update watchdog holds `update.lock`
+  through the handover so the desktop waits for it.
 - **The construct** checks its channel every 6 hours and on demand. It downloads and verifies an
   update, then waits until no turn is running anywhere in the fleet (or until its quiet hour, if
   one is set) before it applies the update and restarts.

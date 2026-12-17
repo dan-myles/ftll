@@ -10,6 +10,10 @@ use std::process::Command;
 
 use crate::{Error, Version};
 
+/// Locked across a standalone Construct's handover to its update watchdog. Only a
+/// live lock counts, so a crashed updater can never leave the desktop disabled.
+pub const HANDOVER: &str = "update.lock";
+
 /// What an update replaces for the binary at `exe`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {

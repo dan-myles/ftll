@@ -583,10 +583,20 @@ impl Dialer for MachineDialer {
         match self.tcp.dial().await {
             Ok(stream) => Ok(stream),
             Err(error) => match &self.launch {
-                Some(local) if !self.launched.swap(true, Ordering::SeqCst) => match local.spawn() {
-                    Ok(()) => Err(std::io::Error::other("starting ftll up")),
-                    Err(error) => Err(std::io::Error::other(format!("could not start ftll up: {error}"))),
-                },
+                Some(local) if !self.launched.swap(true, Ordering::SeqCst) => {
+                    let local = local.clone();
+                    match tokio::task::spawn_blocking(move || local.spawn())
+                        .await
+                        .map_err(std::io::Error::other)?
+                    {
+                        Ok(true) => Err(std::io::Error::other("starting ftll up")),
+                        Ok(false) => {
+                            self.launched.store(false, Ordering::SeqCst);
+                            Err(error)
+                        }
+                        Err(error) => Err(std::io::Error::other(format!("could not start ftll up: {error}"))),
+                    }
+                }
                 _ => Err(error),
             },
         }

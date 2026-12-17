@@ -13,6 +13,7 @@
 //!   has a deadline and every body a size limit.
 
 pub mod install;
+pub mod service;
 mod source;
 mod unpack;
 

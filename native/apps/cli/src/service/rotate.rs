@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The variable a service sets to the file its output goes to.
-pub const LOG_VAR: &str = "FTLL_SERVICE_LOG";
+pub use ftll_release::service::LOG_VAR;
 /// A log larger than this is rotated.
 pub const LIMIT: u64 = 16 * 1024 * 1024;
 /// Rotated copies kept.

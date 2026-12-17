@@ -205,6 +205,8 @@ async fn ftll_update_takes_only_signed_releases_from_its_channel() {
             .map(|entry| entry.file_name())
             .collect();
         assert_eq!(leftovers.len(), 2, "only the app and its .prev: {leftovers:?}");
+        #[cfg(target_os = "macos")]
+        restart_agent(&root, &inside, &github, &keys, nightly).await;
     }
 }
 
@@ -428,4 +430,178 @@ async fn a_commander_takes_its_channels_release_and_its_satellite_follows_to_the
             .arg(bin.to_str().unwrap())
             .status();
     }
+}
+
+/// Re-enter with a private HOME. The probe inherits stderr, so output() waits for any
+/// detached start too. This exercises the start decision of an already open window.
+#[cfg(target_os = "macos")]
+#[test]
+fn desktop_reconnect() {
+    if let Some(probe) = std::env::var_os("FTLL_TEST_PROBE") {
+        ftll_client::LocalDaemon {
+            binary: Some(probe.into()),
+            port: 7420,
+        }
+        .spawn()
+        .unwrap();
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn restart_agent(root: &Path, ftll: &Path, github: &FakeGithub, keys: &Keys, nightly: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Stdio;
+
+    let data = root.join("agent data");
+    let dir = data.join("commander");
+    let log = root.join("agent.log");
+    let pid = root.join("pid");
+    let script = |name: &str, body: &str| {
+        let file = root.join(name);
+        std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        file
+    };
+    script(
+        "launchctl",
+        r#"case "$1" in
+        print) test -f "$HOME/bootstrap" && test -f "$HOME/pid" || exit 1
+               printf '\tpid = %s\n' "$(/bin/cat "$HOME/pid")" ;;
+        bootout) /bin/rm "$HOME/pid" ;;
+        bootstrap) if test -f "$HOME/bootstrap"; then touch "$HOME/restarted"; else touch "$HOME/bootstrap"; fi ;;
+        *) exit 2 ;;
+    esac"#,
+    );
+    // No system launchctl on PATH, even if the shim disappears.
+    for tool in ["id", "ditto", "touch"] {
+        std::os::unix::fs::symlink(format!("/usr/bin/{tool}"), root.join(tool)).unwrap();
+    }
+    let probe = script("probe", r#"echo "desktop ran $*" >&2"#);
+    let command = |exe: &Path| {
+        let mut cmd = Command::new(exe);
+        cmd.env("HOME", root)
+            .env("FTLL_DATA_DIR", &data)
+            .env("FTLL_KEYCHAIN", "file")
+            .env("PATH", root)
+            .env("RUST_LOG", "warn")
+            .env_remove("FTLL_SERVICE_LOG")
+            .env(ftll_release::SOURCE_ENV, github.api())
+            .env(ftll_release::KEY_ENV, keys.public());
+        cmd
+    };
+    let desktop = || {
+        let out = command(&std::env::current_exe().unwrap())
+            .args(["--exact", "release::desktop_reconnect"])
+            .env("FTLL_TEST_PROBE", &probe)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        String::from_utf8(out.stderr).unwrap()
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    let handover = std::fs::File::create(dir.join(ftll_release::install::HANDOVER)).unwrap();
+    handover.try_lock().unwrap();
+    assert!(!desktop().contains("desktop ran"), "watchdog owns the restart");
+    drop(handover);
+    assert!(desktop().contains("desktop ran up --port 7420"));
+    let start = || {
+        let output = std::fs::File::create(&log).unwrap();
+        let child = command(ftll)
+            .args(["up", "--no-opencode", "--port", "0"])
+            .env("FTLL_SERVICE_LOG", &log)
+            .stdout(output.try_clone().unwrap())
+            .stderr(output)
+            .spawn()
+            .unwrap();
+        std::fs::write(&pid, child.id().to_string()).unwrap();
+        Stopping(child)
+    };
+    let mut old = start();
+    until("initial service listening", &log, || async {
+        dir.join("update-ready").exists()
+    })
+    .await;
+    let label = "dev.ftll.test-update";
+    let installed = command(ftll)
+        .args([
+            "service",
+            "install",
+            "--label",
+            label,
+            "--role",
+            "up",
+            "--",
+            "--no-opencode",
+            "--port",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert!(installed.status.success(), "{}", text(&installed));
+    let boot = root.join("restarted");
+    let update_log = root.join("update.log");
+    let output = std::fs::File::create(&update_log).unwrap();
+    let mut updater = Stopping(
+        command(ftll)
+            .args(["update", "--label", label, "--channel", "nightly"])
+            .stdin(Stdio::null())
+            .stdout(output.try_clone().unwrap())
+            .stderr(output)
+            .spawn()
+            .unwrap(),
+    );
+    until("agent restart", &update_log, || async { boot.exists() }).await;
+    assert!(!pid.exists(), "the old agent was never booted out");
+    old.0.kill().unwrap();
+    old.0.wait().unwrap();
+    let reconnect = desktop();
+    eprintln!("During restart: {reconnect:?}");
+    let mut stale_window = Stopping(
+        command(ftll)
+            .args(["up", "--port", "0", "--no-opencode"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    until("old desktop yielding to the installed service", &log, || {
+        std::future::ready(stale_window.0.try_wait().unwrap().is_some())
+    })
+    .await;
+    let mut refused = String::new();
+    std::io::Read::read_to_string(&mut stale_window.0.stderr.take().unwrap(), &mut refused).unwrap();
+    assert!(refused.contains(label), "{refused}");
+
+    let busy = ftll_commander::lock(&dir).unwrap();
+    let mut new = start();
+    until("the new agent encountering the lock", &log, || async {
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .contains("another ftll construct")
+    })
+    .await;
+    drop(busy);
+    until("signed update finishing", &update_log, || {
+        if let Some(status) = new.0.try_wait().unwrap() {
+            panic!(
+                "agent exited {status} on transient contention: {}",
+                std::fs::read_to_string(&log).unwrap()
+            );
+        }
+        std::future::ready(updater.0.try_wait().unwrap().is_some())
+    })
+    .await;
+    let result = updater.0.wait().unwrap();
+    let reported = std::fs::read_to_string(&update_log).unwrap();
+    assert!(result.success(), "{reported}");
+    assert!(
+        reported.contains(&format!("{label} runs ftll {nightly}")),
+        "{reported}"
+    );
+    assert_eq!(says(ftll), format!("ftll {nightly}"));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("update-ready")).unwrap(),
+        new.0.id().to_string()
+    );
+    assert!(!reconnect.contains("desktop ran"), "{reconnect}");
 }

@@ -32,8 +32,22 @@ impl LocalDaemon {
         }
     }
 
-    /// Starts `ftll up` detached from this process; it keeps running after the app exits.
-    pub fn spawn(&self) -> std::io::Result<()> {
+    /// Recheck at each start. The window can outlive a service install or reconnect
+    /// between stop and restart. False means another owner will bring the link back.
+    pub fn spawn(&self) -> std::io::Result<bool> {
+        if let Some(root) = crate::role::root() {
+            if crate::role::service(&root)?.is_some() {
+                return Ok(false);
+            }
+            let path = root
+                .join(pairing::COMMANDER_FOLDER)
+                .join(ftll_release::install::HANDOVER);
+            match std::fs::File::open(path) {
+                Ok(file) if file.try_lock().is_err() => return Ok(false),
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
         let binary = self.binary();
         let mut command = Command::new(&binary);
         command
@@ -50,7 +64,7 @@ impl LocalDaemon {
             .spawn()
             .map_err(|error| std::io::Error::new(error.kind(), format!("{}: {error}", binary.display())))?;
         tracing::info!(pid = child.id(), binary = %binary.display(), "started ftll up");
-        Ok(())
+        Ok(true)
     }
 }
 

@@ -85,6 +85,18 @@ pub fn config(args: Vec<String>) -> std::io::Result<Up> {
 /// Runs the commander and the home satellite until either stops. `listening` is told the
 /// commander's address once it is bound, before the satellite starts its agents.
 pub async fn run(mut up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
+    // A window from before the swap can still run the newly installed binary.
+    if std::env::var_os(crate::service::rotate::LOG_VAR).is_none() {
+        let root = up.parent.clone();
+        if let Some(label) =
+            tokio::task::spawn_blocking(move || ftll_release::service::owner(&root)).await??
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("service {label} owns this construct. Check `ftll service status --label {label}`"),
+            ));
+        }
+    }
     // The build both halves announce on their first link, found while the commander opens.
     ftll_link::build::warm();
     std::fs::create_dir_all(&up.parent)?;
@@ -92,7 +104,7 @@ pub async fn run(mut up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Res
     // After `adopt`, so a data folder from before the commander keeps its machine's name.
     up.satellite.settle_machine()?;
     let commander_dir = up.parent.join(ftll_commander::config::FOLDER);
-    let _lock = ftll_commander::lock(&commander_dir)?;
+    let _lock = ftll_commander::lock_for_start(&commander_dir).await?;
     // Export, import, backup (P3): a commander moved away stays stopped, and so does this
     // machine's satellite beside it: it belongs to the new commander now.
     ftll_commander::backup::check_start(&commander_dir, up.override_moved).map_err(|error| {
