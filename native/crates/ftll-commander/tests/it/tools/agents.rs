@@ -536,3 +536,97 @@ async fn sixty_threads_an_agent_started_are_all_agents_in_the_shell() {
     assert!(launched.iter().all(|t| agents.contains(t)));
     assert!(!agents.contains(&lead.id));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn thread_slots_skip_a_full_machine_but_an_explicit_pick_waits_there() {
+    use ftll_protocol::fleet::THREAD_SLOTS;
+    let mut f = fleet().await;
+    let send = |t: &Thread, text: &str| Command::MessageSend {
+        thread: t.id.clone(),
+        text: text.into(),
+        attachments: vec![],
+        delivery: Default::default(),
+    };
+    // Equal load makes the first machine the automatic pick unless a cap rules it out.
+    for machine in ["sat-1", "sat-2"] {
+        let t = create(&mut f.app, &f.project, machine).await;
+        assert!(matches!(
+            f.app.command(send(&t, "hang")).await,
+            Ok(Reply::MessageSent { .. })
+        ));
+    }
+    until("both machines running", async || {
+        f.commander
+            .read(|core| {
+                core.machines()
+                    .iter()
+                    .all(|m| m.load.is_some_and(|l| l.running_threads == 1))
+                    .then_some(())
+            })
+            .await
+    })
+    .await;
+    let auto = crate::routing::create(&mut f.app, &f.project, Place::Auto).await;
+    assert_eq!(auto.machine, Some("sat-1".into()));
+
+    let cap = |n: u32| {
+        json!({"action":"set", "key":THREAD_SLOTS, "value":n,
+        "level":{"on":"machine","machine":"sat-1"}})
+    };
+    let (answer, error) = call(&mut f.app, "settings", cap(1)).await;
+    assert!(!error, "{answer}");
+    until("sat-1 applied the cap", async || {
+        (f.one.orchestrator.settings.get().values.get(THREAD_SLOTS) == Some(&json!(1))).then_some(())
+    })
+    .await;
+    let (list, error) = call(&mut f.app, "machine", json!({"action":"list"})).await;
+    assert!(!error, "{list}");
+    let machines = json_of(&list);
+    assert_eq!(machines["machines"][0]["thread_slots"], 1);
+    assert!(machines["machines"][1]["thread_slots"].is_null());
+    let auto = crate::routing::create(&mut f.app, &f.project, Place::Auto).await;
+    assert_eq!(auto.machine, Some("sat-2".into()));
+    let picked = create(&mut f.app, &f.project, "sat-1").await;
+    assert!(matches!(
+        f.app.command(send(&picked, "say next")).await,
+        Ok(Reply::MessageQueued { .. })
+    ));
+    until("the sidebar sees the wait", async || {
+        let id = picked.id.clone();
+        f.commander
+            .read(move |core| {
+                core.shell_snapshot()
+                    .unwrap()
+                    .threads
+                    .iter()
+                    .any(|t| t.id == id && t.sidebar.waiting_for_slot)
+                    .then_some(())
+            })
+            .await
+    })
+    .await;
+    assert_eq!(*f.one.backend.sent.lock().unwrap(), ["hang"]);
+    let (answer, error) = call(&mut f.app, "settings", cap(0)).await;
+    assert!(!error, "{answer}");
+    transcript_until(&f.commander, &picked.id, |items| {
+        texts(items).iter().any(|s| s == "assistant: next")
+    })
+    .await;
+    let shell = f.commander.read(|core| core.shell_snapshot().unwrap()).await;
+    assert!(
+        !shell
+            .threads
+            .iter()
+            .find(|t| t.id == picked.id)
+            .unwrap()
+            .sidebar
+            .waiting_for_slot
+    );
+    assert_eq!(
+        f.one
+            .orchestrator
+            .read(|store| store.running_runs().unwrap().len())
+            .await,
+        1
+    );
+}

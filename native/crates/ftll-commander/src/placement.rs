@@ -26,6 +26,7 @@ pub struct Held {
     pub project: Project,
     pub online: bool,
     pub running: u32,
+    pub running_threads: u32,
 }
 
 fn not_found(message: impl Into<String>) -> RpcError {
@@ -131,6 +132,7 @@ impl Core {
                     log: log.clone(),
                     project: found,
                     online: known.is_some_and(|m| m.status == ftll_protocol::machine::MachineStatus::Online),
+                    running_threads: known.and_then(|m| m.load).map_or(0, |load| load.running_threads),
                     running: known.and_then(|m| m.load).map_or(0, |load| load.running_runs),
                 });
             }
@@ -252,10 +254,19 @@ impl Core {
                 Ok(found.machine.clone())
             }
             Place::Auto => {
-                let held: Vec<&Held> = held.iter().filter(|h| runs(&h.machine)).collect();
-                let Some(first) = held.first() else {
+                let mut eligible = held.iter().filter(|h| runs(&h.machine)).peekable();
+                if eligible.peek().is_none() {
                     return Err(bad_request(
                         "No machine holding this project runs threads. Turn on Runs threads for one on the Machines screen.",
+                    ));
+                }
+                let mut available = eligible
+                    .filter(|h| !roles(&h.machine).full(h.running_threads))
+                    .peekable();
+                let Some(&first) = available.peek() else {
+                    return Err(RpcError::new(
+                        ErrorCode::NoThreadSlot,
+                        "All machines holding this project are full. Pick a machine to wait for a free slot.",
                     ));
                 };
                 // Home first (the list puts it first), else the least busy online machine, else
@@ -263,8 +274,7 @@ impl Core {
                 if Some(&first.machine) == self.home.as_ref() {
                     return Ok(first.machine.clone());
                 }
-                let online = held
-                    .iter()
+                let online = available
                     .filter(|h| h.online)
                     .min_by(|a, b| a.running.cmp(&b.running).then_with(|| a.machine.cmp(&b.machine)));
                 Ok(online.unwrap_or(first).machine.clone())

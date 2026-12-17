@@ -204,6 +204,9 @@ pub enum MachineStatus {
 pub struct Load {
     /// Runs going on it now.
     pub running_runs: u32,
+    /// A thread can hold several runs but only occupies one slot.
+    #[serde(default)]
+    pub running_threads: u32,
 }
 
 /// What a satellite says about itself when its link comes up.
@@ -1018,7 +1021,10 @@ mod tests {
             os: "macos".into(),
             arch: "aarch64".into(),
             software: "ftll 0.1.0".into(),
-            load: Load { running_runs: 2 },
+            load: Load {
+                running_runs: 2,
+                running_threads: 2,
+            },
             backend: None,
             labels: Vec::new(),
             fleet: None,
@@ -1026,11 +1032,18 @@ mod tests {
         let json = serde_json::to_string(&register).unwrap();
         assert_eq!(
             json,
-            r#"{"uplink":"machine.register","machine":"studio","log":"log_1","os":"macos","arch":"aarch64","software":"ftll 0.1.0","load":{"running_runs":2}}"#
+            r#"{"uplink":"machine.register","machine":"studio","log":"log_1","os":"macos","arch":"aarch64","software":"ftll 0.1.0","load":{"running_runs":2,"running_threads":2}}"#
         );
         assert_eq!(serde_json::from_str::<Uplink>(&json).unwrap(), register);
-        let load = serde_json::to_string(&UplinkNotice::Load(Load { running_runs: 1 })).unwrap();
-        assert_eq!(load, r#"{"notice":"machine.load","running_runs":1}"#);
+        let load = serde_json::to_string(&UplinkNotice::Load(Load {
+            running_runs: 1,
+            running_threads: 1,
+        }))
+        .unwrap();
+        assert_eq!(
+            load,
+            r#"{"notice":"machine.load","running_runs":1,"running_threads":1}"#
+        );
     }
 
     #[test]

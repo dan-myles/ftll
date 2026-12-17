@@ -258,6 +258,9 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
             place_thread(tx, thread.as_str(), |t| t.resume_at = *resume)?;
         }
         // Composer: the thread's model and variant; not activity.
+        Event::ThreadSlotWait { thread, waiting } => {
+            place_thread(tx, thread.as_str(), |t| t.sidebar.waiting_for_slot = *waiting)?;
+        }
         Event::ThreadConfigured {
             thread,
             model,

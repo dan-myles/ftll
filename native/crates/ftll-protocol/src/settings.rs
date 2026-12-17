@@ -550,6 +550,23 @@ pub static DEFS: &[Def] = &[
         words: "threads agents satellite placement",
     },
     Def {
+        key: crate::fleet::THREAD_SLOTS,
+        page: Page::Machines,
+        section: "Fleet roles",
+        title: "Threads at once",
+        about: "Extra threads wait for a free slot. Lowering the limit lets running threads finish.",
+        control: Control::Number {
+            min: 0,
+            max: u32::MAX as i64,
+            unit: "threads",
+        },
+        default: Default::Int(0),
+        scope: Scope::Commander,
+        levels: Levels::MACHINE,
+        reach: Reach::Machine,
+        words: "thread slots concurrency parallel limit unlimited",
+    },
+    Def {
         key: crate::fleet::CORDON,
         page: Page::Machines,
         section: "Fleet roles",
@@ -1692,6 +1709,9 @@ pub fn check_set(key: &str, level: &Level, value: Option<&Value>) -> Result<&'st
     let def = def(key).ok_or_else(|| format!("FTLL has no setting {key:?}"))?;
     if def.scope != Scope::Commander {
         return Err(format!("{} belongs to each device, not the construct", def.title));
+    }
+    if key == crate::fleet::THREAD_SLOTS && !matches!(level, Level::Machine { .. }) {
+        return Err("Choose a machine for the thread limit".into());
     }
     if key == REPOSITORIES {
         let Level::Project { project } = level else {

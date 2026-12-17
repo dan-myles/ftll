@@ -77,6 +77,8 @@ pub struct ThreadSidebar {
     /// The agent produced output the user hasn't looked at.
     #[serde(default)]
     pub unread: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting_for_slot: bool,
     /// Runs finished so far. A read names the count it saw, so it never clears a newer reply.
     #[serde(default)]
     pub finished: u64,

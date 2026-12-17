@@ -16,9 +16,9 @@ use ftll_link::pairing::{IrohTarget, Join, Joined, RelayHint};
 use ftll_link::tls::Pinned;
 use ftll_link::transport::tcp::TcpDialer;
 use ftll_link::{Cursor, Dialer, Incoming, Link, LinkConfig, LinkError, Reconnect, Session, Stopped, Stream};
+use ftll_protocol::Reply;
 use ftll_protocol::link::{Role, Welcome};
 use ftll_protocol::machine::{BackendHealth, Load, Registration, Uplink, UplinkNotice};
-use ftll_protocol::{Reply, RunStatus};
 
 use crate::server::Server;
 
@@ -38,16 +38,7 @@ struct Commander<B> {
 
 impl<B: Backend> Commander<B> {
     async fn load(&self) -> Load {
-        let running = self
-            .server
-            .orchestrator
-            .read(|store| store.running_runs())
-            .await
-            .map(|runs| runs.iter().filter(|run| run.status == RunStatus::Running).count())
-            .unwrap_or_default();
-        Load {
-            running_runs: u32::try_from(running).unwrap_or(u32::MAX),
-        }
+        self.server.orchestrator.load().await
     }
 
     // Fleet UI

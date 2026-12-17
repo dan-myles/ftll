@@ -35,6 +35,30 @@ impl Slots {
         self.waiting.clear();
     }
 
+    /// Publish only changes to the thread's wait, including when one ticket replaces another.
+    pub(super) fn report(&self, events: &mut Vec<Event>) {
+        let mut changed = HashMap::new();
+        for event in events.iter() {
+            let (thread, delta) = match event {
+                Event::QueueWaiting { thread, .. } => (thread, 1),
+                Event::QueueRemoved { thread, id } | Event::QueueFailed { thread, id, .. }
+                    if self.waiting(id) =>
+                {
+                    (thread, -1)
+                }
+                _ => continue,
+            };
+            *changed.entry(thread.clone()).or_insert(0_isize) += delta;
+        }
+        for (thread, delta) in changed {
+            let before = self.waiting.iter().filter(|(t, _)| *t == thread).count();
+            let waiting = before.saturating_add_signed(delta) > 0;
+            if waiting != (before > 0) {
+                events.push(Event::ThreadSlotWait { thread, waiting });
+            }
+        }
+    }
+
     pub(super) fn observe(&mut self, event: &Event) {
         match event {
             Event::QueueWaiting { thread, id } => self.waiting.push_back((thread.clone(), id.clone())),

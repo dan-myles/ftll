@@ -61,6 +61,10 @@ pub fn roles(values: &crate::settings::Values, machine: &MachineId) -> Roles {
     let get = |key| values.resolve(key, Some(machine), None).value;
     Roles {
         threads: get(THREADS).as_bool().unwrap_or(true),
+        thread_slots: get(THREAD_SLOTS)
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0),
         build: get(BUILD).as_bool().unwrap_or(false),
         build_slots: get(BUILD_SLOTS)
             .as_u64()
@@ -148,6 +152,9 @@ pub struct Roles {
     /// turns it off. Threads already here stay.
     #[serde(default = "on")]
     pub threads: bool,
+    /// Concurrent threads, unlimited when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_slots: Option<u32>,
     /// Runs builds for agents on any machine.
     pub build: bool,
     /// How many builds at once, 1 to [`MAX_BUILD_SLOTS`].
@@ -174,6 +181,7 @@ impl Default for Roles {
     fn default() -> Self {
         Self {
             threads: true,
+            thread_slots: None,
             build: false,
             build_slots: 1,
             devices: false,
@@ -186,6 +194,10 @@ impl Default for Roles {
 }
 
 impl Roles {
+    pub fn full(&self, running_threads: u32) -> bool {
+        self.thread_slots.is_some_and(|limit| running_threads >= limit)
+    }
+
     /// A machine that does builds or devices and runs no threads: where agents' builds and
     /// simulators go first, so thread satellites keep their own compute.
     pub fn dedicated(&self) -> bool {

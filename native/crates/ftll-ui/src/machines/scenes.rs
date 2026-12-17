@@ -42,7 +42,10 @@ pub(crate) fn machine(
         } else {
             NOW - 2 * 3_600_000 - 20 * 60_000
         },
-        load: online.then_some(Load { running_runs: runs }),
+        load: online.then_some(Load {
+            running_runs: runs,
+            running_threads: runs,
+        }),
         route,
         label: None,
         diverged: None,

@@ -8,6 +8,11 @@ use ftll_protocol::{ComposerState, Event, TurnItemId};
 use super::{Shell, ThreadView};
 
 pub(super) fn apply_shell(shell: &mut Shell, event: &Event) {
+    if let Event::ThreadSlotWait { thread, waiting } = event
+        && let Some(stored) = shell.threads.iter_mut().find(|t| &t.id == thread)
+    {
+        stored.sidebar.waiting_for_slot = *waiting;
+    }
     if let Event::ThreadConfigured {
         thread,
         model,
@@ -21,6 +26,10 @@ pub(super) fn apply_shell(shell: &mut Shell, event: &Event) {
 }
 
 pub(super) fn apply_thread(view: &mut ThreadView, event: &Event) {
+    if let Event::ThreadSlotWait { waiting, .. } = event {
+        view.thread.sidebar.waiting_for_slot = *waiting;
+        return;
+    }
     if let Event::ThreadConfigured { model, variant, .. } = event {
         view.thread.model.clone_from(model);
         view.thread.variant.clone_from(variant);

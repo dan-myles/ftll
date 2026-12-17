@@ -61,7 +61,10 @@ async fn events_relays_and_machine_notices_reach_their_own_destinations() {
     ));
     assert_eq!(rx.try_recv().unwrap(), git);
 
-    let reported = Load { running_runs: 2 };
+    let reported = Load {
+        running_runs: 2,
+        running_threads: 2,
+    };
     let mut changes = commander.fleet().changes();
     for notice in [
         UplinkNotice::Load(reported),

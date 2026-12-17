@@ -148,7 +148,10 @@ pub(crate) fn home_machine(s: &mut State) {
     fleet.machines.truncate(1);
     fleet.devices.clear();
     let home = &mut fleet.machines[0];
-    home.machine.load = Some(ftll_protocol::machine::Load { running_runs: 0 });
+    home.machine.load = Some(ftll_protocol::machine::Load {
+        running_runs: 0,
+        running_threads: 0,
+    });
     home.history.clear();
     crate::machines::scenes::with_fleet(s, fleet);
 }

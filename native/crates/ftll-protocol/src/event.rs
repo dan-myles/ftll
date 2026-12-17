@@ -126,6 +126,9 @@ pub enum Event {
         resume: Option<crate::model::ResumeAt>,
     },
     // Composer
+    /// Only the wait state crosses the shell stream. Queue contents stay on the thread.
+    #[serde(rename = "thread.slot_wait")]
+    ThreadSlotWait { thread: ThreadId, waiting: bool },
     #[serde(rename = "thread.configured")]
     ThreadConfigured {
         thread: ThreadId,
@@ -283,7 +286,8 @@ impl Event {
             Event::ThreadIssueSet { thread, .. } => Some(thread),
             // Cleanup (N3)
             Event::ThreadWorktreeParked { thread, .. } => Some(thread),
-            Event::ThreadConfigured { thread, .. }
+            Event::ThreadSlotWait { thread, .. }
+            | Event::ThreadConfigured { thread, .. }
             | Event::ThreadUsage { thread, .. }
             | Event::ItemsRemoved { thread, .. }
             | Event::QueueAdded { thread, .. }
@@ -348,7 +352,7 @@ impl Event {
     /// Whether the shell (sidebar) stream carries this event. Transcript detail stays out of it.
     pub fn in_shell(&self) -> bool {
         // Commander subjects reach clients on streams of their own (fleet, hub), not the shell. Of
-        // the composer's, only a thread's model, variant and mode show in the sidebar.
+        // the composer's, the sidebar sees model, variant, mode and slot waits.
         !matches!(
             self,
             Event::ItemUpserted { .. }

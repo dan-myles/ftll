@@ -718,6 +718,24 @@ async fn a_build_machine_pairing_starts_with_no_threads_and_a_join_narrows_it() 
         ),
         "{roles}"
     );
+    for (limit, expected) in [("3", serde_json::json!(3)), ("off", serde_json::Value::Null)] {
+        let out = ftll(&[
+            "machines",
+            "role",
+            "forge",
+            "--thread-slots",
+            limit,
+            "--json",
+            "--port",
+            &port,
+            "--data-dir",
+            &data,
+        ]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let updated: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(updated["thread_slots"], expected);
+        assert_eq!(updated["threads"], roles["threads"]);
+    }
     trial.fleet.stop().unwrap();
 }
 

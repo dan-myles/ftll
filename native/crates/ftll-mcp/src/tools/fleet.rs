@@ -395,7 +395,7 @@ pub const SETTINGS_SPEC: ToolSpec = spec(
     "FTLL's settings, as Settings shows them. `get` reads every value with where it is set; `set` \
 changes one (`key`, `value`, `level`) and needs an admin device; `default_runtime_mode` is the mode new \
 threads start in; `mcp_assignments` and `mcp_assign` place MCP servers; `backups` lists the construct's \
-backups and where they live, and `backup_now` takes one. `updates` shows the fleet's FTLL versions, channel and any newer release; `update_check` looks for one now. `slack_list` lets an admin browse the bot's workspace, channels or members by name. Pass `next` back as `cursor` for another page. `usage` reports tokens and costs by model over `days`. Set `worktrees.repositories` at project level to two to eight {project, folder} entries, owner first. Use registered project IDs and non-overlapping relative folders. Set `usage.prices` to a list of {model, input, output, cache_read, cache_write} in USD per million tokens.",
+backups and where they live, and `backup_now` takes one. `updates` shows the fleet's FTLL versions, channel and any newer release; `update_check` looks for one now. `slack_list` lets an admin browse the bot's workspace, channels or members by name. Pass `next` back as `cursor` for another page. `usage` reports tokens and costs by model over `days`. Set `threads.slots` at machine level to a positive integer to cap concurrent threads, or 0 for unlimited. Set `worktrees.repositories` at project level to two to eight {project, folder} entries, owner first. Use registered project IDs and non-overlapping relative folders. Set `usage.prices` to a list of {model, input, output, cache_read, cache_write} in USD per million tokens.",
     settings_schema,
 );
 

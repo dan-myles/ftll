@@ -172,7 +172,10 @@ mod tests {
             os: "macos".into(),
             arch: "aarch64".into(),
             software: "ftll 0.1.0".into(),
-            load: Load { running_runs: 1 },
+            load: Load {
+                running_runs: 1,
+                running_threads: 1,
+            },
             backend: None,
             labels: Vec::new(),
             fleet: None,
@@ -200,7 +203,13 @@ mod tests {
             (machine.status, machine.last_seen, machine.load),
             (MachineStatus::Offline, 20, None)
         );
-        registry.set_load(&"studio".into(), Load { running_runs: 3 });
+        registry.set_load(
+            &"studio".into(),
+            Load {
+                running_runs: 3,
+                running_threads: 3,
+            },
+        );
         assert_eq!(
             registry.get(&"studio".into()).unwrap().load,
             None,
@@ -212,7 +221,10 @@ mod tests {
             back,
             Event::Online {
                 machine: "studio".into(),
-                load: Load { running_runs: 1 }
+                load: Load {
+                    running_runs: 1,
+                    running_threads: 1
+                }
             }
         );
         registry.apply(&tx, &back, 30).unwrap();

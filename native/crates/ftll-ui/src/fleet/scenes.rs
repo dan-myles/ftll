@@ -79,6 +79,7 @@ pub fn with_fleet(s: &mut State) {
             Host {
                 roles: Roles {
                     threads: true,
+                    thread_slots: None,
                     build: true,
                     build_slots: 2,
                     devices: true,
@@ -125,6 +126,7 @@ pub fn with_fleet(s: &mut State) {
                 // A build and simulator machine: no threads of its own.
                 roles: Roles {
                     threads: false,
+                    thread_slots: None,
                     build: true,
                     build_slots: 4,
                     devices: true,

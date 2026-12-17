@@ -61,6 +61,10 @@ pub struct Listed {
     pub name: String,
     pub online: bool,
     pub running_runs: u32,
+    #[serde(default)]
+    pub running_threads: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_slots: Option<u32>,
     pub os: String,
     /// The machine the asking thread runs on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

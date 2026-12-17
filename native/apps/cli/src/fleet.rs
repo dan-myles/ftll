@@ -1,10 +1,10 @@
 //! `ftll machines role`: what a machine offers the fleet (docs/FLEET.md §2), set from a shell.
 //!
 //! ```text
-//! ftll machines role MACHINE [--threads on|off] [--build on|off] [--build-slots N] [--devices on|off] [--3d on|off] [--cordon on|off] [--labels "gpu fast"]
+//! ftll machines role MACHINE [--threads on|off] [--thread-slots N|off] [--build on|off] [--build-slots N] [--devices on|off] [--3d on|off] [--cordon on|off] [--labels "gpu fast"]
 //! ```
 //!
-//! Each flag is one machine-level setting on the commander (`fleet.threads`, `fleet.build`,
+//! Each flag is one machine-level setting on the commander (`fleet.threads`, `threads.slots`, `fleet.build`,
 //! `fleet.build_slots`, `fleet.devices`, `fleet.3d`, `fleet.labels`); with no flag it shows what
 //! the machine has now.
 
@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::loadout::{Args, Failure, connect, print_json, run_async};
 
 pub const USAGE: &str = "\
-ftll machines role MACHINE [--threads on|off] [--build on|off] [--build-slots N] [--devices on|off] [--3d on|off] [--cordon on|off] [--labels \"gpu fast\"]
+ftll machines role MACHINE [--threads on|off] [--thread-slots N|off] [--build on|off] [--build-slots N] [--devices on|off] [--3d on|off] [--cordon on|off] [--labels \"gpu fast\"]
 (takes --port N, --data-dir D and --json)";
 
 const QUICK: Duration = Duration::from_secs(60);
@@ -44,6 +44,15 @@ fn changes(args: &Args) -> Result<Vec<(&'static str, Value)>, Failure> {
     let mut changes = Vec::new();
     if let Some(text) = args.flag("--threads") {
         changes.push((fleet::THREADS, on_off("--threads", text)?));
+    }
+    if let Some(text) = args.flag("--thread-slots") {
+        let n = match text {
+            "off" => 0,
+            _ => text
+                .parse::<u32>()
+                .map_err(|_| Failure::Usage("--thread-slots takes a whole number or off".into()))?,
+        };
+        changes.push((fleet::THREAD_SLOTS, Value::from(n)));
     }
     if let Some(text) = args.flag("--build") {
         changes.push((fleet::BUILD, on_off("--build", text)?));
@@ -79,6 +88,7 @@ fn command(args: Vec<String>) -> Result<(), Failure> {
     let args = Args::parse(args)?;
     args.only(&[
         "--threads",
+        "--thread-slots",
         "--build",
         "--build-slots",
         "--devices",
@@ -143,6 +153,7 @@ fn show(args: &Args, machine: &MachineId, values: &Values) -> Result<(), Failure
         return print_json(&serde_json::json!({
             "machine": machine,
             "threads": roles.threads,
+            "thread_slots": roles.thread_slots,
             "build": roles.build,
             "build_slots": roles.build_slots,
             "devices": roles.devices,
@@ -153,7 +164,10 @@ fn show(args: &Args, machine: &MachineId, values: &Values) -> Result<(), Failure
     }
     let word = |on: bool| if on { "on" } else { "off" };
     println!("{machine}");
-    println!("  threads  {}", word(roles.threads));
+    let limit = roles
+        .thread_slots
+        .map_or_else(|| "unlimited".into(), |n| format!("{n} at once"));
+    println!("  threads  {} ({limit})", word(roles.threads));
     println!("  builds   {} ({} at once)", word(roles.build), roles.build_slots);
     println!("  devices  {}", word(roles.devices));
     println!("  3d       {}", word(roles.three_d));

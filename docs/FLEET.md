@@ -126,6 +126,17 @@ capacity (`simlock config get capacity`) as reported by its daemon.
 
 ### Thread admission
 
+In Settings, open Machines and choose Manage beside the machine. Set Threads at once,
+or click its thread count in Worker tools to reach the same control. From a shell, use
+`ftll machines role studio --thread-slots 4` to set four slots and `--thread-slots off` to
+remove the limit. An admin device can use `ftll_settings` with action `set`, key
+`threads.slots`, level `{"on":"machine","machine":"studio"}` and an integer value.
+`ftll_machine list` reports `running_threads` and the optional `thread_slots` limit.
+
+Automatic placement skips full machines, including the home machine. If all are full,
+choose a machine explicitly to queue there. The satellite makes the final decision in
+case another thread starts between the last load report and the first message.
+
 A satellite reads `threads.slots` from its machine settings. With no value or a value of zero,
 threads run without a cap. A positive value limits how many threads the satellite can start at
 once. A steer joins an active thread in its current slot. Lowering the cap leaves every running

@@ -117,7 +117,7 @@ impl Inner {
 }
 
 impl Inner {
-    pub(crate) fn commit(&mut self, live: &Live, batch: Batch) -> Result<Vec<EventRecord>, RpcError> {
+    pub(crate) fn commit(&mut self, live: &Live, mut batch: Batch) -> Result<Vec<EventRecord>, RpcError> {
         // An item closed here (a card answered or expired by the daemon, say) is closed under its
         // backend key too, so a late backend update doesn't reopen it.
         for event in &batch.events {
@@ -129,6 +129,7 @@ impl Inner {
                 }
             }
         }
+        self.slots.report(&mut batch.events);
         let records = self.store.append(batch).map_err(internal)?;
         for record in &records {
             self.slots.observe(&record.event);
@@ -465,6 +466,18 @@ impl<B: Backend> Orchestrator<B> {
 
     pub fn log(&self) -> &LogId {
         &self.log
+    }
+
+    pub(crate) async fn load(&self) -> ftll_protocol::machine::Load {
+        self.with(|inner, _| {
+            let threads = inner.active.len();
+            let runs = threads + inner.waiting.values().map(Vec::len).sum::<usize>();
+            ftll_protocol::machine::Load {
+                running_runs: u32::try_from(runs).unwrap_or(u32::MAX),
+                running_threads: u32::try_from(threads).unwrap_or(u32::MAX),
+            }
+        })
+        .await
     }
 
     /// Subscribe before reading a snapshot, so nothing committed in between is missed.

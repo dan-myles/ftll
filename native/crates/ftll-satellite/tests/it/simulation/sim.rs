@@ -2462,6 +2462,12 @@ impl Checker {
     /// Recheck the visible transcript after replay settles. A recovered
     /// completion or backend failure has its own ending, never Killed.
     fn check_replay(&self, world: &World, snapshot: &ftll_protocol::ThreadSnapshot, out: &mut Vec<String>) {
+        if snapshot.thread.sidebar.waiting_for_slot != snapshot.queue.iter().any(|m| m.waiting_for_slot) {
+            out.push(format!(
+                "sidebar and slot tickets disagree on {}",
+                snapshot.thread.id
+            ));
+        }
         for (&index, work) in &self.interrupted_work {
             let original = &work.original;
             if self.threads.get(original) != Some(&snapshot.thread.id) {
