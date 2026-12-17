@@ -118,6 +118,15 @@ fn options(args: Vec<String>) -> Result<Options, String> {
             other => return Err(format!("unknown argument {other}")),
         }
     }
+    if options.label.is_none()
+        && let Some(label) = std::env::var_os("FTLL_DOCTOR_LABEL")
+    {
+        let label = label
+            .into_string()
+            .map_err(|_| "FTLL_DOCTOR_LABEL needs a valid service label")?;
+        service::check_label(&label)?;
+        options.label = Some(label);
+    }
     Ok(options)
 }
 
@@ -1071,22 +1080,11 @@ fn privacy(_: &Path) -> Vec<Finding> {
     Vec::new()
 }
 
-/// `FTLL.app`s to check: `--app`, the one this `ftll` is inside, and the usual places.
-fn bundles(app: Option<&Path>) -> Vec<Finding> {
-    if !cfg!(target_os = "macos") {
-        return match app {
-            Some(_) => vec![fail("FTLL.app is a macOS bundle; this isn't macOS.".into())],
-            None => Vec::new(),
-        };
-    }
-    let mut findings = Vec::new();
-    let mut candidates = Vec::new();
-    if let Some(app) = app {
-        if app.is_dir() {
-            candidates.push(app.to_owned());
-        } else {
-            findings.push(fail(format!("There is no app bundle at {}.", app.display())));
-        }
+/// Side-by-side installations can pin the bundle their Diagnostics page checks.
+/// A configured path replaces discovery, including for a satellite's `doctor --json`.
+fn installed_bundles() -> Vec<PathBuf> {
+    if let Some(path) = std::env::var_os("FTLL_DOCTOR_APP") {
+        return vec![path.into()];
     }
     let enclosing = std::env::current_exe().ok().and_then(|exe| {
         exe.ancestors()
@@ -1095,14 +1093,29 @@ fn bundles(app: Option<&Path>) -> Vec<Finding> {
     });
     let home = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications/FTLL.app"));
     let usual = [Some(PathBuf::from("/Applications/FTLL.app")), home];
-    candidates.extend(
-        enclosing
-            .into_iter()
-            .chain(usual.into_iter().flatten())
-            .filter(|app| app.is_dir()),
-    );
+    enclosing
+        .into_iter()
+        .chain(usual.into_iter().flatten())
+        .filter(|app| app.is_dir())
+        .collect()
+}
+
+/// Check the installed bundles and any additional bundle named by `--app`.
+fn bundles(app: Option<&Path>) -> Vec<Finding> {
+    if !cfg!(target_os = "macos") {
+        return match app {
+            Some(_) => vec![fail("FTLL.app is a macOS bundle; this isn't macOS.".into())],
+            None => Vec::new(),
+        };
+    }
+    let mut findings = Vec::new();
+    let candidates = app.into_iter().map(Path::to_owned).chain(installed_bundles());
     let mut seen = Vec::new();
     for app in candidates {
+        if !app.is_dir() {
+            findings.push(fail(format!("There is no app bundle at {}.", app.display())));
+            continue;
+        }
         let real = app.canonicalize().unwrap_or_else(|_| app.clone());
         if seen.contains(&real) {
             continue;
@@ -1110,7 +1123,7 @@ fn bundles(app: Option<&Path>) -> Vec<Finding> {
         seen.push(real);
         findings.push(bundle(&app));
     }
-    if seen.is_empty() && app.is_none() {
+    if findings.is_empty() {
         findings.push(note(
             "No FTLL.app in /Applications or ~/Applications (scripts/bundle-macos.sh builds one).".into(),
         ));

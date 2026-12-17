@@ -178,12 +178,9 @@ async fn ftll_up_moves_a_satellite_from_before_the_commander_and_keeps_its_threa
 #[tokio::test]
 async fn a_machine_diagnosed_from_the_app_says_what_ftll_doctor_says() {
     let data = tempfile::tempdir().unwrap();
-    let home = tempfile::tempdir().unwrap();
+    let install = crate::doctor::Installation::new(data.path());
     let up = Up::start_with(data.path(), |command| {
-        command
-            .arg("--no-opencode")
-            .env("HOME", home.path())
-            .env("FTLL_KEYCHAIN", "file");
+        command.arg("--no-opencode").env_clear().envs(install.env());
     })
     .unwrap();
     let mut client = Client::connect_as(up.addr, Some(local_auth(&data.path().join("commander")))).await;
@@ -194,6 +191,7 @@ async fn a_machine_diagnosed_from_the_app_says_what_ftll_doctor_says() {
     else {
         panic!("a diagnosis")
     };
+    install.check();
     assert_eq!(diagnosis.machine.as_str(), "home");
     let said = |needle: &str| {
         diagnosis

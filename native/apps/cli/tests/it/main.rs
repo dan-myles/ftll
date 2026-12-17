@@ -6,6 +6,7 @@ mod agent;
 // Boat machines (V1)
 mod boat;
 mod commander;
+mod doctor;
 mod e2e_account_usage;
 // Artifacts (H5)
 mod e2e_approvals;

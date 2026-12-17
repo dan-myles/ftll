@@ -458,12 +458,14 @@ async fn an_endpoint_added_once_on_the_commander_answers_a_thread_on_another_sat
         assert!(Instant::now() < deadline, "sat-b never reported the account used");
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    let doctor = Process::new(FTLL)
-        .args(["doctor", "--port", &addr.port().to_string(), "--data-dir"])
+    let install = crate::doctor::Installation::new(&root);
+    let doctor = install
+        .command()
+        .args(["--port", &addr.port().to_string(), "--data-dir"])
         .arg(root.join("commander"))
-        .env(KEYCHAIN.0, KEYCHAIN.1)
         .output()
         .unwrap();
+    install.check();
     let report = String::from_utf8_lossy(&doctor.stdout).into_owned();
     let line = report
         .lines()

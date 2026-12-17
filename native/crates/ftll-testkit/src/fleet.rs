@@ -50,6 +50,11 @@ const STOP: Duration = Duration::from_secs(10);
 pub enum Launcher {
     /// `ftll satellite … --no-opencode`.
     Ftll(PathBuf),
+    /// As `Ftll`, with a private environment for this satellite and its children.
+    Isolated {
+        binary: PathBuf,
+        env: Vec<(OsString, OsString)>,
+    },
     /// `program args…` with the satellite's flags in [`crate::scripted::ENV`]: a test binary
     /// whose [`crate::scripted::satellite_entry`] runs a satellite on the scripted backend.
     Scripted { program: PathBuf, args: Vec<OsString> },
@@ -69,8 +74,11 @@ impl Launcher {
 
     fn command(&self, flags: &[OsString]) -> Command {
         match self {
-            Launcher::Ftll(binary) => {
+            Launcher::Ftll(binary) | Launcher::Isolated { binary, .. } => {
                 let mut command = Command::new(binary);
+                if let Launcher::Isolated { env, .. } = self {
+                    command.env_clear().envs(env.iter().cloned());
+                }
                 command.arg("satellite").args(flags).arg("--no-opencode");
                 command
             }

@@ -5,14 +5,20 @@ use std::process::Command;
 
 use ftll_protocol::{Command as Cmd, Reply};
 use ftll_testkit::Fleet;
-use ftll_testkit::fleet::KEYCHAIN;
+use ftll_testkit::fleet::Launcher;
+
+use crate::doctor::Installation;
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
 
 #[tokio::test]
 async fn satellites_report_their_own_identity_and_diagnostics_and_stop_cleanly() {
     let root = tempfile::tempdir().unwrap();
-    let mut fleet = Fleet::new(FTLL, root.path());
+    let install = Installation::new(root.path());
+    let mut fleet = Fleet::new(FTLL, root.path()).launch_with(Launcher::Isolated {
+        binary: FTLL.into(),
+        env: install.env(),
+    });
     fleet.add_satellite().unwrap();
     fleet.add_satellite().unwrap();
     let satellite = fleet.satellite(0);
@@ -41,6 +47,7 @@ async fn satellites_report_their_own_identity_and_diagnostics_and_stop_cleanly()
     else {
         panic!("the satellite reports its own checks")
     };
+    install.check();
     let held = format!("Port {} is held by FTLL", satellite.addr.port());
     assert!(
         diagnosis
@@ -64,7 +71,8 @@ async fn satellites_report_their_own_identity_and_diagnostics_and_stop_cleanly()
                 "--data-dir",
             ])
             .arg(&satellite.data_dir)
-            .env(KEYCHAIN.0, KEYCHAIN.1)
+            .env_clear()
+            .envs(install.env())
             .output()
             .unwrap()
     };
@@ -84,7 +92,7 @@ async fn satellites_report_their_own_identity_and_diagnostics_and_stop_cleanly()
     );
 
     #[cfg(unix)]
-    doctor_recognizes_ftll_on_a_busy_port(root.path(), satellite).await;
+    doctor_recognizes_ftll_on_a_busy_port(install, satellite).await;
     fleet.stop().unwrap();
 }
 
@@ -112,24 +120,9 @@ fn up_refuses_stdio() {
 }
 
 #[cfg(unix)]
-fn fake_opencode(dir: &std::path::Path, version: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let path = dir.join("opencode");
-    std::fs::write(&path, format!("#!/bin/sh\necho 'opencode v{version}'\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
-}
-
-fn doctor(args: &[&str]) -> (bool, String) {
-    let out = Command::new(FTLL)
-        .arg("doctor")
-        .args(args)
-        // A service label nothing installs: without it, doctor checks this machine's real FTLL
-        // services, and a developer's running dev.ftll.up changes what the report says.
-        .args(["--label", "dev.ftll.test-doctor-none"])
-        .env(KEYCHAIN.0, KEYCHAIN.1)
-        .output()
-        .unwrap();
+fn doctor(install: &Installation, args: &[&str]) -> (bool, String) {
+    let out = install.command().args(args).output().unwrap();
+    install.check();
     (out.status.success(), String::from_utf8(out.stdout).unwrap())
 }
 
@@ -137,7 +130,8 @@ fn doctor(args: &[&str]) -> (bool, String) {
 #[test]
 fn doctor_reports_opencode_the_data_folder_and_the_port_in_sentences() {
     let root = tempfile::tempdir().unwrap();
-    let good = fake_opencode(root.path(), "2.4.6");
+    let install = Installation::new(root.path());
+    let good = install.opencode("2.4.6");
     let data = root.path().join("data");
     // A port free a moment ago can be taken by another process before doctor checks it, so a
     // port reported held is a reason to pick another, not a failure.
@@ -149,14 +143,17 @@ fn doctor_reports_opencode_the_data_folder_and_the_port_in_sentences() {
                 .unwrap()
                 .port()
                 .to_string();
-            let (passed, report) = doctor(&[
-                "--opencode-bin",
-                good.to_str().unwrap(),
-                "--data-dir",
-                data.to_str().unwrap(),
-                "--port",
-                &free,
-            ]);
+            let (passed, report) = doctor(
+                &install,
+                &[
+                    "--opencode-bin",
+                    good.to_str().unwrap(),
+                    "--data-dir",
+                    data.to_str().unwrap(),
+                    "--port",
+                    &free,
+                ],
+            );
             (free, passed, report)
         })
         .find(|(free, _, report)| !report.contains(&format!("Port {free} is held")))
@@ -169,17 +166,27 @@ fn doctor_reports_opencode_the_data_folder_and_the_port_in_sentences() {
     );
     assert!(report.contains(&format!("Port {free} is free.")), "{report}");
 
-    let old_dir = root.path().join("old");
-    std::fs::create_dir(&old_dir).unwrap();
-    let old = fake_opencode(&old_dir, "2.3.0");
-    let (passed, report) = doctor(&[
-        "--opencode-bin",
-        old.to_str().unwrap(),
-        "--data-dir",
-        data.to_str().unwrap(),
-        "--port",
-        &free,
-    ]);
+    #[cfg(target_os = "macos")]
+    assert!(
+        report.contains(&format!(
+            "Fixture.app is version {} and its embedded ftll matches",
+            crate::doctor::NIGHTLY
+        )),
+        "{report}"
+    );
+
+    let old = install.opencode("2.3.0");
+    let (passed, report) = doctor(
+        &install,
+        &[
+            "--opencode-bin",
+            old.to_str().unwrap(),
+            "--data-dir",
+            data.to_str().unwrap(),
+            "--port",
+            &free,
+        ],
+    );
     assert!(!passed, "{report}");
     assert!(
         report.contains("is version 2.3.0, but FTLL needs 2.4.6."),
@@ -189,22 +196,13 @@ fn doctor_reports_opencode_the_data_folder_and_the_port_in_sentences() {
     // Diagnostics (N3/S5): `--json` gives the app the same findings, and OpenCode found on PATH
     // comes with the install FTLL can run; one named with --opencode-bin doesn't.
     let json = |opencode: Option<&std::path::Path>| -> Vec<ftll_protocol::machine::Finding> {
-        let mut command = Command::new(FTLL);
-        command
-            .args([
-                "doctor",
-                "--json",
-                "--data-dir",
-                data.to_str().unwrap(),
-                "--port",
-                &free,
-            ])
-            .env(KEYCHAIN.0, KEYCHAIN.1)
-            .env("PATH", format!("{}:/usr/bin:/bin", old_dir.display()));
+        let mut command = install.command();
+        command.args(["--json", "--data-dir", data.to_str().unwrap(), "--port", &free]);
         if let Some(opencode) = opencode {
             command.arg("--opencode-bin").arg(opencode);
         }
         let out = command.output().unwrap();
+        install.check();
         serde_json::from_slice(&out.stdout).unwrap()
     };
     let wrong = |findings: Vec<ftll_protocol::machine::Finding>| {
@@ -224,21 +222,24 @@ fn doctor_reports_opencode_the_data_folder_and_the_port_in_sentences() {
 
 #[cfg(unix)]
 async fn doctor_recognizes_ftll_on_a_busy_port(
-    root: &std::path::Path,
+    install: Installation,
     satellite: &ftll_testkit::fleet::Satellite,
 ) {
-    let good = fake_opencode(root, "2.4.6");
+    let good = install.opencode("2.4.6");
     let port = satellite.addr.port().to_string();
     let data = satellite.data_dir.clone();
     let report = tokio::task::spawn_blocking(move || {
-        doctor(&[
-            "--opencode-bin",
-            good.to_str().unwrap(),
-            "--data-dir",
-            data.to_str().unwrap(),
-            "--port",
-            &port,
-        ])
+        doctor(
+            &install,
+            &[
+                "--opencode-bin",
+                good.to_str().unwrap(),
+                "--data-dir",
+                data.to_str().unwrap(),
+                "--port",
+                &port,
+            ],
+        )
     })
     .await
     .unwrap();

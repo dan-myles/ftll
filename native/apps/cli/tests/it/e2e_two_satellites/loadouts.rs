@@ -868,14 +868,15 @@ async fn executor_on_a_real_fleet() {
         _commander: Stopping(Some(child)),
         satellites: Vec::new(),
     };
+    let install = crate::doctor::Installation::new(&fleet.root);
     let doctor = |fleet: &Fleet| {
-        let output = Process::new(FTLL)
-            .arg("doctor")
+        let output = install
+            .command()
             .env("FTLL_DATA_DIR", &fleet.root)
             .env("FTLL_PORT", fleet.addr.port().to_string())
-            .env(KEYCHAIN.0, KEYCHAIN.1)
             .output()
             .unwrap();
+        install.check();
         String::from_utf8_lossy(&output.stdout)
             .lines()
             .filter(|line| line.contains("Executor"))

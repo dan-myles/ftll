@@ -666,13 +666,14 @@ async fn a_satellite_joined_over_iroh_streams_and_resumes_after_restarts() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
-    let doctor = ftll(&[
-        "doctor",
-        "--port",
-        &fleet.commander().addr.port().to_string(),
-        "--data-dir",
-        &root.path().display().to_string(),
-    ]);
+    let install = crate::doctor::Installation::new(root.path());
+    let doctor = install
+        .command()
+        .args(["--port", &fleet.commander().addr.port().to_string(), "--data-dir"])
+        .arg(root.path())
+        .output()
+        .unwrap();
+    install.check();
     let report = out(&doctor.stdout);
     assert!(
         report.contains(&format!("iroh key is {}", link.target.id)),

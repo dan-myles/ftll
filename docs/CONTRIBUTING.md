@@ -75,6 +75,11 @@ ftll service install                            # run `ftll up` from login (laun
 ftll service status | logs -f | uninstall       # ...and look after it (`--role commander|satellite`, `--label`)
 ```
 
+To diagnose one of several installations, set `FTLL_DOCTOR_LABEL` to the service label
+and, on macOS, `FTLL_DOCTOR_APP` to the app bundle path. These replace automatic service
+and bundle discovery for both `ftll doctor` and the satellite's Diagnostics page.
+`--label` overrides the service label. `--app` checks an additional bundle.
+
 ## Test
 
 ```sh
