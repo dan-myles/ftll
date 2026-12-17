@@ -1200,7 +1200,11 @@ fn update_preferences_change_the_construct_only_after_its_reply() {
 #[test]
 fn updates_check_then_update_now_waits_on_the_commander_and_a_late_status_never_wins() {
     use ftll_protocol::update::{self as wire, Available, Phase, Status};
-    let reply = |status: Status| Ok(Reply::Release(wire::Reply::Status { status }));
+    let reply = |status: Status| {
+        Ok(Reply::Release(wire::Reply::Status {
+            status: Box::new(status),
+        }))
+    };
     let status = |available: bool, phase: Phase| Status {
         channel: "stable".into(),
         auto: true,
@@ -1269,6 +1273,26 @@ fn updates_check_then_update_now_waits_on_the_commander_and_a_late_status_never_
     );
     assert!(rt.find("updates-error").is_some());
     assert!(rt.find("update-now").is_some(), "the button is back");
+
+    press(&mut rt, "update-now");
+    let (again, _) = recorder.last();
+    answer(
+        &mut rt,
+        again,
+        reply(status(
+            true,
+            Phase::Waiting {
+                version: "0.1.1".into(),
+                running: 0,
+                builds: 1,
+            },
+        )),
+    );
+    assert!(
+        rt.find("update-control.state.Waiting for work to finish")
+            .is_some()
+    );
+    assert!(rt.find("updates-error").is_none());
 }
 
 // Diagnostics (N3/S5)

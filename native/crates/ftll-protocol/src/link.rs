@@ -145,6 +145,14 @@ pub enum RefusalCode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionMismatch {
+    pub dialer: u32,
+    pub acceptor: u32,
+    /// A version hint only. The dialer chooses its own source and verification key.
+    pub release: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refusal {
     pub code: RefusalCode,
     pub reason: String,
@@ -153,6 +161,8 @@ pub struct Refusal {
     /// whose commander moved to a newer protocol takes that release itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub software: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mismatch: Option<VersionMismatch>,
 }
 
 impl Refusal {
@@ -161,6 +171,7 @@ impl Refusal {
             code,
             reason: reason.into(),
             software: None,
+            mismatch: None,
         }
     }
 }

@@ -58,7 +58,7 @@ fn tarball(dir: &Path, version: &str) -> Vec<u8> {
 
 async fn status(app: &mut ftll_testkit::Client) -> wire::Status {
     match app.command(Command::Update(wire::Command::Status)).await.unwrap() {
-        Reply::Release(wire::Reply::Status { status }) => status,
+        Reply::Release(wire::Reply::Status { status }) => *status,
         other => panic!("{other:?}"),
     }
 }
@@ -174,4 +174,103 @@ async fn a_verified_release_waits_for_the_running_turn_and_a_tampered_one_is_nev
     .await;
     assert!(error.contains("didn't restart FTLL"), "{error}");
     assert_eq!(recorder.applied.lock().unwrap().len(), 1, "applied once");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fleet_retries_only_the_failed_attempt_and_recovers_a_stalled_handover() {
+    use wire::{Progress, Target as Who};
+
+    let root = tempfile::tempdir().unwrap();
+    let github = FakeGithub::start().await;
+    let keys = Keys::generate();
+    let (version, _) = ftll_release::fake::newer_versions();
+    let asset = ftll_release::binary_asset().unwrap();
+    let tag = format!("v{version}");
+    let publish = || {
+        github.publish(
+            &keys,
+            &tag,
+            "Fleet",
+            vec![(asset.clone(), tarball(root.path(), &version))],
+        )
+    };
+    publish();
+    github.tamper(&tag, &asset, b"damaged".to_vec());
+    let dir = root.path().join("commander");
+    let (hq, addr, _serve) = commander(&dir, Some("home")).await;
+    let recorder = Arc::new(Recorder {
+        target: root.path().join("bin/ftll"),
+        applied: Mutex::new(Vec::new()),
+    });
+    hq.set_updater(recorder.clone());
+    hq.set_update_source(
+        Source::with_key(&github.api(), &keys.public()),
+        Duration::from_millis(50),
+    );
+    let mut app = linked(&hq, addr).await;
+    let mut other = linked(&hq, addr).await;
+    let mut sat = Daemon::start(&prepared(root.path(), "sat")).await;
+    let _uplink = sat.dial_commander("sat", local(&hq, addr), HEARTBEAT);
+    online(&hq, "sat").await;
+    app.command(Command::Update(wire::Command::Check)).await.unwrap();
+    let fleet = Command::Update(wire::Command::Fleet {
+        version: version.clone(),
+    });
+    app.command(fleet.clone()).await.unwrap();
+    let failed = until("the fleet download failing verification", async || {
+        let f = status(&mut app).await.fleet?;
+        matches!(f.participants[0].progress, Progress::Failed { .. }).then_some(f)
+    })
+    .await;
+    assert_eq!(failed.participants.len(), 2);
+    assert_eq!(failed.participants[1].progress, Progress::Queued);
+    assert!(recorder.applied.lock().unwrap().is_empty());
+
+    publish();
+    let retry = Command::Update(wire::Command::Retry {
+        version: version.clone(),
+        target: Who::Construct,
+        attempt: 1,
+    });
+    let (a, b) = tokio::join!(app.command(retry.clone()), other.command(retry.clone()));
+    a.unwrap();
+    b.unwrap();
+    until("the verified handover", async || {
+        (!recorder.applied.lock().unwrap().is_empty()).then_some(())
+    })
+    .await;
+    app.command(fleet).await.unwrap();
+    let logs = Command::Update(wire::Command::Logs {
+        version: version.clone(),
+        target: Who::Construct,
+    });
+    let Reply::Release(wire::Reply::Logs { entries }) = app.command(logs.clone()).await.unwrap() else {
+        panic!()
+    };
+    assert!(
+        entries.iter().any(|e| e.attempt == 1
+            && matches!(&e.progress, Progress::Failed { reason } if reason.contains("signed")))
+    );
+    assert_eq!(entries.last().unwrap().progress, Progress::Restarting);
+    assert_eq!(entries.last().unwrap().attempt, 2);
+    assert_eq!(recorder.applied.lock().unwrap().len(), 1);
+
+    // Simulate a process dying just after handing over. The old build boots again.
+    let recovered = root.path().join("restarted");
+    let updates = recovered.join(ftll_commander::release::FOLDER);
+    std::fs::create_dir_all(&updates).unwrap();
+    std::fs::copy(dir.join("updates/fleet.json"), updates.join("fleet.json")).unwrap();
+    let (restarted, addr, _serve) = commander(&recovered, Some("home")).await;
+    let mut after = linked(&restarted, addr).await;
+    after.command(retry).await.unwrap();
+    let recovered = status(&mut after).await.fleet.unwrap();
+    assert_eq!(recovered.participants[0].attempt, 2);
+    assert!(
+        matches!(&recovered.participants[0].progress, Progress::Failed { reason } if reason.contains("previous version"))
+    );
+    assert_eq!(recovered.participants[1], failed.participants[1]);
+    let Reply::Release(wire::Reply::Logs { entries: recovered }) = after.command(logs).await.unwrap() else {
+        panic!()
+    };
+    assert!(recovered.starts_with(&entries));
 }

@@ -238,6 +238,18 @@ Settings › Updates",
         ),
     ),
     (
+        "update.fleet",
+        Excluded("only a person starts a fleet restart in Settings"),
+    ),
+    (
+        "update.retry",
+        Excluded("only a person retries a failed machine restart"),
+    ),
+    (
+        "update.logs",
+        Excluded("the administrator's update history can include local paths and host details"),
+    ),
+    (
         "update.release",
         Excluded("the construct's own step to its satellites, never a client's"),
     ),

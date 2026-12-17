@@ -249,7 +249,7 @@ async fn status(addr: std::net::SocketAddr, token: &str) -> Option<ftll_protocol
         .try_command(Wire::Update(update::Command::Status))
         .await?
     {
-        Ok(Reply::Release(update::Reply::Status { status })) => Some(status),
+        Ok(Reply::Release(update::Reply::Status { status })) => Some(*status),
         _ => None,
     }
 }

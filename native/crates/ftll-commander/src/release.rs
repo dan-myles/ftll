@@ -6,14 +6,16 @@
 //!   downloaded into `updates/` in its data folder and verified (signed checksums, then the
 //!   unpacked `ftll --version`) before anything else happens.
 //! - **Apply.** With `updates.auto` on (or after `update.now`), once the window allows
-//!   (`updates.window`: `idle`, or `night` for 3:00 local), and once no turn runs anywhere in the
+//!   (`updates.window`: `idle`, or `night` for 3:00 local), and once no turn or build runs in the
 //!   fleet, the host's [`Apply`] puts the release in place and restarts this process. A commander
 //!   without one (a test, an embedder) checks and downloads but says it can't apply.
 //! - **Follow.** Whatever `updates.auto` says (it governs only when the commander itself
 //!   updates), each machine announcing an older version than the commander's own is told to
 //!   take exactly the commander's version (`update.release`), from the same releases, once none
-//!   of its own turns run. A machine never gets a version its commander doesn't run, and a
+//!   of its own turns or builds run. A machine never gets a version its commander doesn't run, and a
 //!   commander that isn't on a published release (a build from a checkout) asks nothing.
+
+pub(crate) mod fleet;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -102,6 +104,7 @@ struct State {
     /// The version whose apply failed: not tried again until a check finds it anew.
     failed: Option<Version>,
     machines: HashMap<MachineId, Follow>,
+    rollout: Option<fleet::Rollout>,
     last_check: Option<Instant>,
 }
 
@@ -110,6 +113,7 @@ struct Follow {
     version: Version,
     at: Instant,
     error: Option<String>,
+    accepted: bool,
 }
 
 impl Live {
@@ -180,7 +184,11 @@ impl Commander {
 }
 
 /// Reads the last check a previous run kept.
-async fn restore(commander: &Commander) {
+pub(crate) async fn restore(commander: &Commander) {
+    match fleet::load(commander).await {
+        Ok(rollout) => commander.releases().state().rollout = rollout,
+        Err(error) => tracing::error!(%error, "reading the fleet update journal"),
+    }
     let path = folder(commander).await.join(STATE);
     if let Ok(bytes) = tokio::fs::read(path).await
         && let Ok(checked) = serde_json::from_slice::<Checked>(&bytes)
@@ -203,10 +211,28 @@ fn keep_checked(dir: &Path, checked: &Checked) {
 pub async fn check(commander: &Arc<Commander>) {
     let live = commander.releases();
     let _one = live.checking.lock().await;
+    let pinned = {
+        let state = live.state();
+        if matches!(state.phase, Phase::Applying { .. }) {
+            return;
+        }
+        state.rollout.as_ref().and_then(fleet::Rollout::pending).cloned()
+    };
     let (channel, _, _) = policy(commander).await;
     live.state().phase = Phase::Checking;
     let source = live.source();
-    let found = source.latest(channel).await;
+    let found = if let Some(version) = pinned {
+        let tag = ftll_release::tag_of(&version);
+        source.release(&tag).await.and_then(|r| {
+            if r.version == version && r.tag == tag {
+                Ok(Some(r))
+            } else {
+                Err(ftll_release::Error::NoRelease(tag))
+            }
+        })
+    } else {
+        source.latest(channel).await
+    };
     let dir = folder(commander).await;
     let at = ftll_store::now();
     let current = current();
@@ -218,12 +244,15 @@ pub async fn check(commander: &Arc<Commander>) {
                 error: Some(error.to_string()),
             };
             keep_checked(&dir, &checked);
-            let mut state = live.state();
-            state.checked = Some(checked);
-            state.last_check = Some(Instant::now());
-            state.phase = Phase::Failed {
-                error: error.to_string(),
-            };
+            {
+                let mut state = live.state();
+                state.checked = Some(checked);
+                state.last_check = Some(Instant::now());
+                state.phase = Phase::Failed {
+                    error: error.to_string(),
+                };
+            }
+            fleet::checkpoint(commander).await;
             return;
         }
         Ok(found) => found.filter(|release| release.version > current),
@@ -270,6 +299,7 @@ pub async fn check(commander: &Arc<Commander>) {
     live.state().phase = Phase::Downloading {
         version: release.version.to_string(),
     };
+    fleet::checkpoint(commander).await;
     let stage = dir.join("staged").join(&release.tag);
     let _ = tokio::fs::remove_dir_all(dir.join("staged")).await;
     match install::stage(&source, &release, &target, &stage).await {
@@ -290,23 +320,41 @@ pub async fn check(commander: &Arc<Commander>) {
             };
         }
     }
+    fleet::checkpoint(commander).await;
 }
 
-/// Threads running now, on `machine` or anywhere.
-async fn running(commander: &Commander, machine: Option<&MachineId>) -> u32 {
+/// A missing mirror or build queue is never evidence of an idle machine.
+#[derive(Clone, Copy, Default)]
+struct Busy {
+    threads: u32,
+    builds: u32,
+}
+
+impl Busy {
+    fn any(&self) -> bool {
+        self.threads != 0 || self.builds != 0
+    }
+}
+
+async fn running(commander: &Commander, machine: Option<&MachineId>) -> Result<Busy, RpcError> {
     let machine = machine.cloned();
     commander
         .read(move |core| {
-            core.shell_snapshot()
-                .map(|shell| {
-                    shell
-                        .threads
-                        .iter()
-                        .filter(|thread| thread.status == ThreadStatus::Running)
-                        .filter(|thread| machine.is_none() || thread.machine == machine)
-                        .count() as u32
-                })
-                .unwrap_or(0)
+            let threads = core
+                .shell_snapshot()
+                .map_err(internal)?
+                .threads
+                .iter()
+                .filter(|thread| thread.status == ThreadStatus::Running)
+                .filter(|thread| machine.is_none() || thread.machine == machine)
+                .count() as u32;
+            let builds = crate::build::busy(core)
+                .map_err(internal)?
+                .into_iter()
+                .filter(|(id, _)| machine.as_ref().is_none_or(|m| m == id))
+                .map(|(_, count)| count)
+                .sum();
+            Ok(Busy { threads, builds })
         })
         .await
 }
@@ -318,6 +366,7 @@ fn in_window(window: &str) -> bool {
 /// Applies the staged release if it is due and nothing runs.
 async fn maybe_apply(commander: &Arc<Commander>) {
     let live = commander.releases();
+    let _one = live.checking.lock().await;
     let (_, auto, window) = policy(commander).await;
     let (version, new) = {
         let state = live.state();
@@ -327,7 +376,14 @@ async fn maybe_apply(commander: &Arc<Commander>) {
         if state.failed.as_ref() == Some(&version) {
             return;
         }
-        if !state.forced && !(auto && in_window(&window)) {
+        let explicit = state.rollout.as_ref().and_then(fleet::Rollout::pending);
+        if explicit.is_some_and(|requested| *requested != version)
+            || state
+                .rollout
+                .as_ref()
+                .is_some_and(|r| r.failed_on(&version, &wire::Target::Construct))
+            || (explicit.is_none() && !state.forced && !(auto && in_window(&window)))
+        {
             return;
         }
         (version, new)
@@ -335,17 +391,27 @@ async fn maybe_apply(commander: &Arc<Commander>) {
     let Some(apply) = live.apply.get().cloned() else {
         return;
     };
-    let busy = running(commander, None).await;
-    if busy > 0 {
+    let Ok(busy) = running(commander, None).await else {
+        return;
+    };
+    if busy.any() {
         live.state().phase = Phase::Waiting {
             version: version.to_string(),
-            running: busy,
+            running: busy.threads,
+            builds: busy.builds,
         };
+        fleet::checkpoint(commander).await;
         return;
     }
     live.state().phase = Phase::Applying {
         version: version.to_string(),
     };
+    if !fleet::checkpoint(commander).await {
+        live.state().phase = Phase::Failed {
+            error: "Couldn't save the update before restarting.".into(),
+        };
+        return;
+    }
     tracing::info!(%version, "applying a release; this construct restarts");
     let applied = {
         let version = version.clone();
@@ -362,21 +428,25 @@ async fn maybe_apply(commander: &Arc<Commander>) {
             tokio::spawn(async move {
                 tokio::time::sleep(limit).await;
                 let Some(commander) = weak.upgrade() else { return };
-                let mut state = commander.releases().state();
-                if matches!(state.phase, Phase::Applying { .. }) {
-                    // Where the CLI's updater writes, in the commander's data folder.
-                    let log = dir.with_file_name("update.log");
-                    tracing::error!(%version, "the updater didn't restart this construct");
-                    state.forced = false;
-                    state.failed = Some(version);
-                    state.phase = Phase::Failed {
-                        error: format!(
-                            "the updater didn't restart FTLL within {} minutes, so this one still runs; see {}",
-                            limit.as_secs().div_ceil(60),
-                            log.display()
-                        ),
-                    };
+                let _one = commander.releases().checking.lock().await;
+                {
+                    let mut state = commander.releases().state();
+                    if matches!(state.phase, Phase::Applying { .. }) {
+                        // Where the CLI's updater writes, in the commander's data folder.
+                        let log = dir.with_file_name("update.log");
+                        tracing::error!(%version, "the updater didn't restart this construct");
+                        state.forced = false;
+                        state.failed = Some(version);
+                        state.phase = Phase::Failed {
+                            error: format!(
+                                "the updater didn't restart FTLL within {} minutes, so this one still runs; see {}",
+                                limit.as_secs().div_ceil(60),
+                                log.display()
+                            ),
+                        };
+                    }
                 }
+                fleet::checkpoint(&commander).await;
             });
             return;
         }
@@ -384,10 +454,13 @@ async fn maybe_apply(commander: &Arc<Commander>) {
         Err(error) => error.to_string(),
     };
     tracing::error!(%error, %version, "applying a release failed");
-    let mut state = live.state();
-    state.forced = false;
-    state.failed = Some(version);
-    state.phase = Phase::Failed { error };
+    {
+        let mut state = live.state();
+        state.forced = false;
+        state.failed = Some(version);
+        state.phase = Phase::Failed { error };
+    }
+    fleet::checkpoint(commander).await;
 }
 
 /// Asks each machine on an older version to take the commander's.
@@ -396,6 +469,14 @@ async fn follow(commander: &Arc<Commander>) {
     let current = current();
     let tag = ftll_release::tag_of(&current);
     let source = live.source();
+    {
+        let state = live.state();
+        if state.rollout.as_ref().is_some_and(|r| r.pending().is_some())
+            || matches!(state.phase, Phase::Applying { .. })
+        {
+            return;
+        }
+    }
     let known = *live.published.lock().unwrap_or_else(PoisonError::into_inner);
     let published = match known {
         Some(published) => published,
@@ -407,59 +488,103 @@ async fn follow(commander: &Arc<Commander>) {
         },
     };
     *live.published.lock().unwrap_or_else(PoisonError::into_inner) = Some(published);
-    if !published {
+    let _one = live.checking.lock().await;
+    let mut rollout = live.state().rollout.clone();
+    if !published && rollout.is_none() {
         return;
     }
-    let home = commander.home().cloned();
+    if rollout.as_ref().is_some_and(|r| r.pending().is_some())
+        || matches!(live.state().phase, Phase::Applying { .. })
+    {
+        return;
+    }
     let machines = commander.read(|core| core.machines()).await;
+    let mut start = Vec::new();
     for machine in machines {
-        if Some(&machine.id) == home.as_ref() || machine.status != MachineStatus::Online {
+        if commander.home() == Some(&machine.id) {
             continue;
         }
-        let Some(theirs) = ftll_release::version_of(&machine.software) else {
-            continue;
-        };
-        if theirs >= current {
+        let theirs = ftll_release::version_of(&machine.software);
+        let online = machine.status == MachineStatus::Online;
+        let older = theirs.as_ref().is_some_and(|v| v < &current);
+        if !older && online {
             live.state().machines.remove(&machine.id);
-            continue;
         }
-        {
-            let state = live.state();
-            if let Some(follow) = state.machines.get(&machine.id)
-                && follow.version == current
-                && follow.at.elapsed() < RETRY_MACHINE
-            {
+        let busy = if online && older {
+            let Ok(busy) = running(commander, Some(&machine.id)).await else {
                 continue;
+            };
+            busy
+        } else {
+            Busy::default()
+        };
+        let state = live.state();
+        let previous = state.machines.get(&machine.id).filter(|f| f.version == current);
+        let action = rollout.as_mut().map_or(fleet::Action::FollowChannel, |r| {
+            r.observe(&machine, previous, busy, published)
+        });
+        match action {
+            fleet::Action::Send(attempt) => start.push((machine.id, attempt)),
+            fleet::Action::FollowChannel
+                if published
+                    && older
+                    && online
+                    && !busy.any()
+                    && previous.is_none_or(|f| f.at.elapsed() >= RETRY_MACHINE) =>
+            {
+                start.push((machine.id, 0))
             }
+            _ => {}
         }
-        if running(commander, Some(&machine.id)).await > 0 {
-            continue;
-        }
+    }
+    if let Some(rollout) = &rollout
+        && live.state().rollout.as_ref() != Some(rollout)
+        && let Err(error) = fleet::save(commander, rollout).await
+    {
+        tracing::error!(%error, "saving satellite update attempts");
+        return;
+    }
+    for (machine, attempt) in start {
+        let at = Instant::now();
         live.state().machines.insert(
-            machine.id.clone(),
+            machine.clone(),
             Follow {
                 version: current.clone(),
-                at: Instant::now(),
+                at,
                 error: None,
+                accepted: false,
             },
         );
         let (commander, tag, api) = (commander.clone(), tag.clone(), source.api().to_owned());
         tokio::spawn(async move {
-            tracing::info!(machine = %machine.id, %tag, "a machine takes the construct's release");
-            let id = RequestId(format!("update-release-{}-{tag}", machine.id));
-            let outcome = forward(
-                &commander,
-                &machine.id,
-                id,
-                MachineCommand::Update(Command::Release { tag, source: api }),
-                Delivery::Now,
+            tracing::info!(%machine, %tag, "a machine takes the construct's release");
+            let id = RequestId(format!("update-release-{machine}-{tag}-{attempt}"));
+            let outcome = tokio::time::timeout(
+                RETRY_MACHINE,
+                forward(
+                    &commander,
+                    &machine,
+                    id,
+                    MachineCommand::Update(Command::Release { tag, source: api }),
+                    Delivery::Now,
+                ),
             )
-            .await;
-            if let Err(error) = outcome {
-                tracing::warn!(machine = %machine.id, %error, "a machine didn't take the release");
-                if let Some(follow) = commander.releases().state().machines.get_mut(&machine.id) {
-                    follow.error = Some(error.message);
+            .await
+            .unwrap_or_else(|_| Err(internal("The machine didn't answer the update request.")));
+            let live = commander.releases();
+            let mut state = live.state();
+            if let Some(follow) = state.machines.get_mut(&machine)
+                && follow.at == at
+            {
+                match outcome {
+                    Ok(Reply::Accepted) => follow.accepted = true,
+                    Ok(_) => follow.error = Some("Unexpected reply to the update.".into()),
+                    Err(error) => {
+                        tracing::warn!(%machine, %error, "a machine didn't take the release");
+                        follow.error = Some(error.message);
+                    }
                 }
+                live.wake.notify_one();
             }
         });
     }
@@ -469,17 +594,17 @@ async fn follow(commander: &Arc<Commander>) {
 pub async fn run(commander: Weak<Commander>) {
     let timing = timing();
     if let Some(strong) = commander.upgrade() {
-        restore(&strong).await;
         let live = strong.releases();
         let _ = tokio::time::timeout(timing.first, live.wake.notified()).await;
     }
     loop {
         let Some(strong) = commander.upgrade() else { return };
-        let due = strong
-            .releases()
-            .state()
-            .last_check
-            .is_none_or(|at| at.elapsed() >= timing.every);
+        let due = {
+            let state = strong.releases().state();
+            let requested = state.rollout.as_ref().and_then(fleet::Rollout::pending);
+            state.last_check.is_none_or(|at| at.elapsed() >= timing.every)
+                || requested.is_some_and(|wanted| state.staged.as_ref().map(|(v, _)| v) != Some(wanted))
+        };
         if due {
             check(&strong).await;
         }
@@ -537,6 +662,7 @@ pub async fn status(commander: &Arc<Commander>) -> Status {
         checked: state.checked.clone(),
         phase: state.phase.clone(),
         machines,
+        fleet: state.rollout.as_ref().map(fleet::Rollout::status),
         unsupported,
     }
 }
@@ -559,6 +685,22 @@ pub async fn command(commander: &Arc<Commander>, command: Command) -> Result<Rep
             }
             {
                 let mut state = live.state();
+                let Some((version, _)) = &state.staged else {
+                    return Err(RpcError::new(
+                        ErrorCode::Conflict,
+                        "There is no verified update ready.",
+                    ));
+                };
+                if state
+                    .rollout
+                    .as_ref()
+                    .is_some_and(|r| r.failed_on(version, &wire::Target::Construct))
+                {
+                    return Err(RpcError::new(
+                        ErrorCode::Conflict,
+                        "Retry the failed Construct update.",
+                    ));
+                }
                 state.forced = true;
                 state.failed = None;
             }
@@ -568,6 +710,6 @@ pub async fn command(commander: &Arc<Commander>, command: Command) -> Result<Rep
         _ => return Err(internal("not an auto-update command")),
     }
     Ok(Reply::Release(wire::Reply::Status {
-        status: status(commander).await,
+        status: Box::new(status(commander).await),
     }))
 }

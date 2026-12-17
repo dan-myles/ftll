@@ -29,6 +29,9 @@ pub async fn command(commander: &Arc<Commander>, id: RequestId, command: Command
         Command::Release { .. } => Err(bad(
             "only a construct sends update.release, to its own satellites",
         )),
+        Command::Fleet { .. } | Command::Retry { .. } | Command::Logs { .. } => {
+            crate::release::fleet::command(commander, command).await
+        }
         Command::Status | Command::Check | Command::Now => crate::release::command(commander, command).await,
         Command::App => app_bundle(commander).await,
         // The machine checks the version against what it supports, and installs it.

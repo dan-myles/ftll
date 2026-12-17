@@ -123,7 +123,7 @@ impl State {
             Ok(Reply::Release(wire::Reply::Status { status })) => {
                 if asked.order >= updates.shown {
                     updates.shown = asked.order;
-                    updates.status = Some(status.clone());
+                    updates.status = Some(status.as_ref().clone());
                 }
                 if asked.ask != Ask::Read {
                     updates.error = None;
@@ -205,7 +205,26 @@ fn headline(s: &State, th: &Theme, status: Option<&Status>) -> (String, String, 
             Some((Lamp::On, th.tr("Downloading").to_owned())),
         ),
         Phase::Ready { version } => (ready_line(version), None),
-        Phase::Waiting { version, running } => (
+        Phase::Waiting {
+            version,
+            running,
+            builds,
+        } if *builds > 0 => (
+            localized!(
+                th,
+                "FTLL {version} will install when work finishes. Turns {running} · Builds {builds}",
+                "FTLL {version} se instalará cuando termine el trabajo. Turnos {running} · Compilaciones {builds}"
+            ),
+            Some((
+                Lamp::On,
+                localized!(
+                    th,
+                    "Waiting for work to finish",
+                    "Esperando a que termine el trabajo"
+                ),
+            )),
+        ),
+        Phase::Waiting { version, running, .. } => (
             localized!(
                 th,
                 "{version} goes in when {running} running turns end.",

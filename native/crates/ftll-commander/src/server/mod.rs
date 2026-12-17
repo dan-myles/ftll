@@ -346,6 +346,7 @@ impl Commander {
         // Boat machines (V1): the driver, then reconcile and refresh.
         crate::provision::start(&commander);
         // Auto-updates (U7): the channel's releases, and the fleet following the commander.
+        crate::release::restore(&commander).await;
         tokio::spawn(crate::release::run(Arc::downgrade(&commander)));
         Ok(commander)
     }

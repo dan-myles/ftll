@@ -137,7 +137,12 @@ async fn another_protocol_version_is_refused() {
     }))
     .await;
     match raw.handshake().await {
-        Handshake::Refused(refusal) => assert_eq!(refusal.code, RefusalCode::Version),
+        Handshake::Refused(refusal) => {
+            assert_eq!(refusal.code, RefusalCode::Version);
+            let mismatch = refusal.mismatch.unwrap();
+            assert_eq!((mismatch.dialer, mismatch.acceptor), (999, PROTOCOL_VERSION));
+            assert_eq!(mismatch.release, ftll_link::build::version());
+        }
         other => panic!("expected a refusal, got {other:?}"),
     }
     assert!(matches!(accept.await.unwrap(), Err(LinkError::Refused(_))));

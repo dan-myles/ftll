@@ -752,6 +752,7 @@ fn updates_status(phase: ftll_protocol::update::Phase, available: bool) -> ftll_
             error: None,
         }),
         phase,
+        fleet: None,
         machines: vec![
             machine("this-mac", "This Mac", "0.1.0", true),
             machine("studio", "studio", "0.1.0", true),
@@ -774,6 +775,20 @@ pub fn updates_ready(s: &mut State) {
         ftll_protocol::update::Phase::Waiting {
             version: "0.1.1".into(),
             running: 2,
+            builds: 0,
+        },
+        true,
+    ));
+}
+
+/// A build still holds the update after the last turn ends.
+pub fn updates_building(s: &mut State) {
+    on(s, Page::Updates);
+    s.settings.updates.status = Some(updates_status(
+        ftll_protocol::update::Phase::Waiting {
+            version: "0.1.1".into(),
+            running: 0,
+            builds: 1,
         },
         true,
     ));
@@ -830,7 +845,11 @@ pub fn updates_progress(s: &mut State) {
         status.phase = match &status.phase {
             Phase::Idle | Phase::Checking | Phase::Failed { .. } => Phase::Downloading { version },
             Phase::Downloading { .. } => Phase::Ready { version },
-            Phase::Ready { .. } => Phase::Waiting { version, running: 2 },
+            Phase::Ready { .. } => Phase::Waiting {
+                version,
+                running: 2,
+                builds: 0,
+            },
             Phase::Waiting { .. } => Phase::Applying { version },
             Phase::Applying { .. } => Phase::Idle,
         };

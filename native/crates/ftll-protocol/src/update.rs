@@ -54,6 +54,19 @@ pub enum Command {
     /// window and auto-update say, then bring every machine to it. Replies [`Reply::Status`].
     #[serde(rename = "update.now")]
     Now,
+    /// Start the release shown in the confirmation. Never silently substitute a newer one.
+    #[serde(rename = "update.fleet")]
+    Fleet { version: String },
+    /// Retry just the failure the person saw. Replaying this cannot retry a later failure.
+    #[serde(rename = "update.retry")]
+    Retry {
+        version: String,
+        target: Target,
+        attempt: u32,
+    },
+    /// Bounded transition log for one participant in the named rollout.
+    #[serde(rename = "update.logs")]
+    Logs { version: String, target: Target },
     /// Commander → satellite: install release `tag` of FTLL, this machine's own asset, from the
     /// releases at `source` (a GitHub API base), checked against the key compiled into this
     /// build, and restart on it. Replies [`crate::Reply::Accepted`] once it is in place.
@@ -81,10 +94,12 @@ pub enum Phase {
     Ready {
         version: String,
     },
-    /// Downloaded, verified and due, waiting for `running` turns to end.
+    /// Downloaded, verified and due, waiting for turns and builds to finish.
     Waiting {
         version: String,
         running: u32,
+        #[serde(default)]
+        builds: u32,
     },
     /// Being put in place; the commander restarts.
     Applying {
@@ -134,6 +149,58 @@ pub struct MachineVersion {
     pub error: Option<String>,
 }
 
+/// A local satellite shares the Construct's installation and has no second entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "role", rename_all = "snake_case")]
+pub enum Target {
+    Construct,
+    Satellite { machine: MachineId },
+    Client { device: crate::machine::DeviceId },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Progress {
+    Queued,
+    Offline,
+    Waiting { threads: u32, builds: u32 },
+    Downloading { percent: Option<u8> },
+    AwaitingConsent,
+    Restarting,
+    Current,
+    Failed { reason: String },
+}
+
+/// Construct → paired app. A request to stage a signed release, never to restart the app.
+/// The app replies with its Progress. Its release source and key are local.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageApp {
+    pub version: String,
+    pub attempt: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Participant {
+    pub target: Target,
+    pub name: String,
+    pub current: Option<String>,
+    pub attempt: u32,
+    pub progress: Progress,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fleet {
+    pub version: String,
+    pub participants: Vec<Participant>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Transition {
+    pub at: crate::Millis,
+    pub attempt: u32,
+    pub progress: Progress,
+}
+
 /// The fleet's updates, as the commander sees them.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Status {
@@ -155,6 +222,8 @@ pub struct Status {
     /// Every machine but the commander's own process.
     #[serde(default)]
     pub machines: Vec<MachineVersion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fleet: Option<Fleet>,
     /// Why this commander can't put a release in place itself (a build from a checkout, a
     /// platform FTLL isn't released for), if it can't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -165,5 +234,7 @@ pub struct Status {
 #[serde(tag = "reply")]
 pub enum Reply {
     #[serde(rename = "update.status")]
-    Status { status: Status },
+    Status { status: Box<Status> },
+    #[serde(rename = "update.logs")]
+    Logs { entries: Vec<Transition> },
 }

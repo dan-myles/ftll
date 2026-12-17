@@ -799,6 +799,10 @@ pub const SCENES: &[Scene] = &[
         s.sidebar.clock = None;
     }),
     ("settings-updates-ready", crate::settings::scenes::updates_ready),
+    (
+        "settings-updates-building",
+        crate::settings::scenes::updates_building,
+    ),
     ("motion-updates", crate::settings::scenes::updates_motion),
     (
         "settings-updates-following",

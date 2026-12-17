@@ -195,6 +195,11 @@ where
         );
         // Auto-updates (U7): which build to take to speak this side's protocol.
         refusal.software = config.software.clone();
+        refusal.mismatch = Some(ftll_protocol::link::VersionMismatch {
+            dialer: hello.protocol,
+            acceptor: PROTOCOL_VERSION,
+            release: crate::build::version().to_owned(),
+        });
         return refuse(writer, refusal).await;
     }
     if hello.max_frame < MIN_FRAME {
