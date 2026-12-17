@@ -41,9 +41,26 @@ plus untracked files. `FTLL_CHECK_BASE=<rev>` picks another base.
   environment and folder (one test needs rustup's `RUSTUP_HOME`, which Cargo passes on), and
   features unify over the workspace as in `--full`. `cargo test -p` would unify them over the
   selected crates only, and rebuild dependencies for every new selection: 341 s the first time
-  for `-p ftll-ui -p ftll-design -p ftll-desktop`. Doctests run with `cargo test --doc -p` for
-  the affected library crates: 2 to 8 s warm, but the first run for a new set of crates builds
-  their dependencies once with that set's features (147 s for ftll-webview).
+  for `-p ftll-ui -p ftll-design -p ftll-desktop`. The runner starts the selected binaries side
+  by side, and the check waits for each one, prints its result and fails if any failed. Lint runs
+  while they do: the order is fmt, build, tests started, lint, test results. Doctests run in
+  `--full` only; the workspace has none that runs, and `cargo test --doc -p` built the selected
+  crates again with their own features (53 to 226 s after a rebase).
+
+## Tiers
+
+The changed-only check is the fast tier: it sets `FTLL_CHECK_TIER=fast`, and the costliest
+ftll-ui tests then check a sample. Plain `cargo test`, `--full`, the hourly check and the nightly
+are the full tier and check everything.
+
+| Test | Fast tier | Full tier |
+| --- | --- | --- |
+| the three scene gates in `tests/it/design.rs`, the four motion gates in `src/motion/tests.rs` | every 16th scene or moment | every one |
+| `git::tests::scrolling_a_20k_line_diff_stays_within_the_frame_budget` (debug) | 60 frames per speed | 600 |
+| `thread::timeline::tests::partial_rebuilds_match_full_ones_over_random_live_runs` | seeds 0..8 | 0..40 |
+
+Every assertion runs in both tiers, except two counts that only hold over every scene: at least
+10 still and 1 live scene at rest, and the panel docking in more than 10 scenes.
 
 A test that reads another crate's files at run time must name the path as a literal joined to
 `CARGO_MANIFEST_DIR`, or `scripts/affected.py` can't see it.
@@ -110,6 +127,22 @@ change is still about 140 s, all of it ftll-ui's own tests (next section).
 
 ## ftll-ui's tests
 
+`scripts/check.sh` on a one-line ftll-ui change, warm, median of 3, in seconds. The load moved a
+lot between tries, so each row gives it (decision log: X1's `decision.tsv`).
+
+| Try | Change | Median | Load |
+| --- | --- | ---: | ---: |
+| | before (round 2) | 92.1 | 21-29 |
+| 1 | doctests in `--full` only | 61.7 | 20-26 |
+| 2 | fast tier: every 8th scene | 31.0 | 13-15 |
+| 3 | fast tier: diff scroll and timeline seeds | 25.4 | 11-14 |
+| 4 | test binaries side by side | 22.9 | 12-16 |
+| 5 | lint while the tests run | 18.0 | 24-27 |
+| 6 | fast tier: every 16th scene | 16.4 | 18-19 |
+| 7 | tests before build (reverted) | 18.7 | 30-32 |
+
+Below, the earlier work that made the gates parallel:
+
 ftll-ui's long tests check every scene, or every common moment, and each runs its scenes over
 `RUST_TEST_THREADS` threads with `par_map`. Each scene builds its own runtime and reports its own
 findings by name. Median of 3, load 14 to 24, in seconds:
@@ -140,5 +173,6 @@ to 37 GB in an hour.
 - A protocol change reaches 16 of 24 crates, including the commander's and the satellite's
   simulations (860 s and 300 s of the hourly run), so it can't reach 15 s without making those
   faster.
-- Cargo runs test binaries one after another. Running ftll-ui's two at once would overlap their
-  tails, but it adds no CPU.
+- Two gates flake when the machine is loaded (load 30): `the_beats_spring_without_snapping` sees
+  a flash in `motion-3d`, whose takes decode off the UI thread, and the rest gate once saw one
+  frame in `machines-threads`. Both look like off-thread work landing after the scene settles.
