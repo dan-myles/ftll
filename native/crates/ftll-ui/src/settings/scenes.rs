@@ -763,6 +763,137 @@ fn updates_status(phase: ftll_protocol::update::Phase, available: bool) -> ftll_
     }
 }
 
+/// The signed app, the Construct, and two stages of the same rollout.
+fn fleet_release(s: &mut State, older_app: bool) {
+    use ftll_protocol::update::{Participant, Progress, Target};
+    on(s, Page::Updates);
+    let mut status = updates_status(ftll_protocol::update::Phase::Idle, !older_app);
+    let fleet = s.store.fleet.as_mut().unwrap();
+    fleet.commander = "Iris".into();
+    fleet.you = Some("dev_laptop".into());
+    fleet.machines[0].machine.name = "stapler".into();
+    fleet.machines[0].machine.load = Some(Default::default());
+    fleet.machines[1].machine.load = Some(ftll_protocol::machine::Load {
+        running_threads: 2,
+        running_runs: 2,
+    });
+    fleet.machines[1].machine.label = Some("forge".into());
+    fleet.machines[1].host.as_mut().unwrap().builds_running = 0;
+    fleet.machines[2].machine.load = Some(Default::default());
+    s.app_update.bundled = Some("local".into());
+    let current = if older_app { "0.3.2" } else { "0.3.1" };
+    status.current = current.into();
+    status.checked.as_mut().unwrap().at = SCENE_EPOCH;
+    s.sidebar.clock = Some(SCENE_EPOCH);
+    if let Some(next) = &mut status.available {
+        next.version = "0.3.2".into();
+        next.tag = "v0.3.2".into();
+    }
+    status.machines[1].name = "forge".into();
+    status.machines[2].name = "studio".into();
+    let mut boat = status.machines[2].clone();
+    boat.name = "boat-1".into();
+    boat.machine = "boat-1".into();
+    status.machines.push(boat);
+    for machine in &mut status.machines {
+        machine.online = true;
+        machine.version = Some(current.into());
+    }
+    let client = |id: &str, name: &str, v: &str| Participant {
+        target: Target::Client { device: id.into() },
+        name: name.into(),
+        current: Some(v.into()),
+        attempt: 1,
+        progress: Progress::Queued,
+    };
+    status.clients = vec![
+        client("dev_laptop", "MacBook", if older_app { "0.3.1" } else { "0.3.2" }),
+        client("dev_office", "Office Mac", "0.3.1"),
+    ];
+    s.settings.updates.status = Some(status);
+}
+
+pub fn updates_app(s: &mut State) {
+    fleet_release(s, true);
+}
+pub fn updates_construct(s: &mut State) {
+    fleet_release(s, false);
+}
+pub fn updates_all(s: &mut State) {
+    updates_construct(s);
+    s.review_updates();
+}
+
+pub fn updates_retry(s: &mut State) {
+    use ftll_protocol::update::{Participant, Progress, Target};
+    updates_app(s);
+    let status = s.settings.updates.status.as_mut().unwrap();
+    let mut participants = vec![Participant {
+        target: Target::Construct,
+        name: "Iris".into(),
+        current: Some(status.current.clone()),
+        attempt: 1,
+        progress: Progress::Current,
+    }];
+    for machine in status.machines.iter().skip(1) {
+        let failure = machine.name == "forge";
+        participants.push(Participant {
+            target: Target::Satellite {
+                machine: machine.machine.clone(),
+            },
+            name: machine.name.clone(),
+            attempt: 2,
+            current: if failure {
+                Some("0.3.1".into())
+            } else {
+                machine.version.clone()
+            },
+            progress: if failure {
+                Progress::Failed {
+                    reason: "Not enough space. Free 1.2 GB on forge, then retry.".into(),
+                }
+            } else {
+                Progress::Current
+            },
+        });
+    }
+    for app in &mut status.clients {
+        app.current = Some(status.current.clone());
+        app.progress = Progress::Current;
+        participants.push(app.clone());
+    }
+    status.fleet = Some(ftll_protocol::update::Fleet {
+        version: status.current.clone(),
+        participants,
+    });
+    s.review_updates();
+}
+
+pub fn updates_running(s: &mut State) {
+    use ftll_protocol::update::Progress;
+    updates_retry(s);
+    let rows = &mut s
+        .settings
+        .updates
+        .status
+        .as_mut()
+        .unwrap()
+        .fleet
+        .as_mut()
+        .unwrap()
+        .participants;
+    for index in [1, 2, 3, 5] {
+        rows[index].current = Some("0.3.1".into());
+    }
+    rows[1].progress = Progress::Waiting {
+        threads: 2,
+        builds: 0,
+    };
+    rows[2].progress = Progress::Downloading { percent: Some(64) };
+    rows[3].progress = Progress::Restarting;
+    rows[5].progress = Progress::Queued;
+}
+
 /// Updates: up to date on Stable, the fleet on the commander's version.
 pub fn updates(s: &mut State) {
     on(s, Page::Updates);

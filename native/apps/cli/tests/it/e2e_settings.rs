@@ -35,6 +35,44 @@ async fn construct_values(client: &mut Client) -> Values {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop and OpenCode, run scripts/e2e/settings-ui.sh updates"]
+async fn review_the_installed_fleet_without_starting_an_update() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut client) = start(data.path()).await;
+    let project = add_project(&mut client, folder.path()).await;
+    let script = json!([
+        {"t":0.1,"type":"move","key":format!("project-header-{}",project.id),"wait_s":60},
+        {"t":0.2,"key":"rail-settings","wait_s":60},
+        {"t":0.5,"key":"settings-all","wait_s":60},
+        {"t":0.8,"key":"settings-go-updates","wait_s":60},
+        {"t":1.2,"key":"update-all-machines","wait_s":60},
+        {"t":1.5,"type":"move","key":"review-construct","wait_s":60},
+        {"t":1.9,"type":"mark","name":"before"},
+        {"t":2.1,"key":"update-close","wait_s":60},
+        {"t":2.6,"type":"move","key":"update-check","wait_s":60},
+        {"t":2.9,"type":"mark","name":"after"}
+    ]);
+    let (review, page) = run_desktop_at_size(data.path(), up.1, script, "1440x1050").await;
+    assert!(review.iter().any(|e| e["key"] == "update-review-sheet"));
+    assert!(review.iter().any(|e| e["key"] == "review-construct"));
+    assert!(!review.iter().any(|e| e["key"] == "update-start"));
+    assert!(!page.iter().any(|e| e["key"] == "update-review-sheet"));
+    assert!(page.iter().any(|e| e["key"] == "update-machine-construct"));
+    let Reply::Release(ftll_protocol::update::Reply::Status { status }) = client
+        .command(Command::Update(ftll_protocol::update::Command::Status))
+        .await
+        .unwrap()
+    else {
+        panic!("release status")
+    };
+    assert!(status.fleet.is_none());
+    println!(
+        "Settings → Updates → View all machines showed the current Construct once. Done closed the review without starting a rollout."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs ftll-desktop and OpenCode, run scripts/e2e/settings-ui.sh"]
 async fn directory_search_opens_the_matching_control_and_recovers_from_no_results() {
     let data = tempfile::tempdir().unwrap();

@@ -36,6 +36,7 @@ const SUGGESTIONS: usize = 5;
 impl State {
     pub(crate) fn settings_sheet_visible(&self) -> bool {
         (self.sidebar.settings && self.settings.directory.is_some())
+            || self.settings.updates.review.is_some()
             || self.boat_replace_visible()
             || self.settings.providers.sign_in.is_some()
             || self.settings.secrets.replacing.is_some()
@@ -58,7 +59,7 @@ impl State {
     }
 
     fn close_settings_sheet(&mut self) {
-        if self.settings.directory.take().is_some() {
+        if self.settings.updates.review.take().is_some() || self.settings.directory.take().is_some() {
             return;
         }
         if self.boat_replace_visible() {
@@ -100,6 +101,7 @@ pub fn view(s: &State, th: &Theme) -> El {
             s.settings.page,
             Page::ThisMac | Page::WorkerTools | Page::Updates | Page::Secrets
         );
+    let updates = device && s.settings.page == Page::Updates;
     let content = theme::motion::screen(col())
         .key(format!("settings-page-{shown}"))
         .w_full()
@@ -110,9 +112,21 @@ pub fn view(s: &State, th: &Theme) -> El {
                 MEASURE
             },
         )
-        .pt(if device { 46. } else { 42. })
+        .pt(if updates {
+            38.
+        } else if device {
+            46.
+        } else {
+            42.
+        })
         .pb(space::X12)
-        .gap(if device { 30. } else { 23. })
+        .gap(if updates {
+            20.
+        } else if device {
+            30.
+        } else {
+            23.
+        })
         .children(page(s, th));
     col()
         .key("settings")
@@ -1675,9 +1689,11 @@ pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     if !leaving && !s.settings_sheet_visible() {
         return None;
     }
-    let th = glass::admitted(th, s.appearance.settings);
+    // The fleet table can fill most of a small window, especially with logs open.
+    let th = glass::admitted(th, s.appearance.settings).solid(s.settings.updates.review.is_some());
     let th = &th;
     let content = match (&s.settings.providers.sign_in, &s.settings.tools.form) {
+        _ if s.settings.updates.review.is_some() => super::updates::sheet(s, th, window),
         (Some(flow), _) => Some(super::accounts_view::sign_in(s, th, flow)),
         (None, Some(form)) => Some(tool_form(s, th, form)),
         (None, None) if s.settings.usage.edit.is_some() => s
@@ -1708,7 +1724,10 @@ pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
         }),
         State::close_settings_sheet,
         State::admit_settings,
-        if s.settings.secrets.replacing.is_some() || s.boat_replace_visible() {
+        if s.settings.updates.review.is_some()
+            || s.settings.secrets.replacing.is_some()
+            || s.boat_replace_visible()
+        {
             glass::dialog
         } else {
             glass::sheet

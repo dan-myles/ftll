@@ -10,9 +10,12 @@ use crate::i18n::Translate;
 use std::collections::HashMap;
 
 use ftll_client::Update;
-use ftll_design::theme::brand::{self, MachineIcon};
+use ftll_design::theme::brand;
+
+mod fleet;
+pub(super) use fleet::{poll, sheet};
 use ftll_protocol::settings::{self, Level, Page};
-use ftll_protocol::update::{self as wire, MachineVersion, Phase, Status};
+use ftll_protocol::update::{self as wire, Phase, Status};
 use ftll_protocol::{Command, Reply, RequestId};
 use rune::{El, col, row};
 
@@ -26,6 +29,8 @@ use crate::theme::{self, Theme, motion, parts, space, text};
 pub struct Updates {
     /// The commander's answer; `None` until it answered.
     pub status: Option<Status>,
+    pub(super) review: Option<fleet::Review>,
+    next_poll: Option<f64>,
     asked: HashMap<RequestId, Asked>,
     shown: u64,
     sent: u64,
@@ -38,6 +43,8 @@ enum Ask {
     Read,
     Check,
     Now,
+    Fleet,
+    Logs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,19 +72,18 @@ impl Updates {
 }
 
 impl State {
-    fn ask_updates(&mut self, ask: Ask) {
-        let command = match ask {
-            Ask::Read => wire::Command::Status,
-            Ask::Check => wire::Command::Check,
-            Ask::Now => wire::Command::Now,
-        };
+    fn issue_update(&mut self, ask: Ask, command: wire::Command) -> Option<RequestId> {
         if let Some(id) = self.send(Command::Update(command)) {
             let updates = &mut self.settings.updates;
             updates.sent += 1;
             let order = updates.sent;
-            updates.asked.insert(id, Asked { order, ask });
-        } else if ask != Ask::Read {
-            self.settings.updates.error = self.notice.take();
+            updates.asked.insert(id.clone(), Asked { order, ask });
+            Some(id)
+        } else {
+            if ask != Ask::Read {
+                self.settings.updates.error = self.notice.take();
+            }
+            None
         }
     }
 
@@ -86,7 +92,7 @@ impl State {
         if self.outbox.is_none() {
             return;
         }
-        self.ask_updates(Ask::Read);
+        self.issue_update(Ask::Read, wire::Command::Status);
     }
 
     /// "Check now". Another press while one runs does nothing.
@@ -95,7 +101,7 @@ impl State {
             return;
         }
         self.settings.updates.error = None;
-        self.ask_updates(Ask::Check);
+        self.issue_update(Ask::Check, wire::Command::Check);
     }
 
     /// "Update now": the commander applies the release once no turn runs, then the machines
@@ -105,12 +111,19 @@ impl State {
             return;
         }
         self.settings.updates.error = None;
-        self.ask_updates(Ask::Now);
+        self.issue_update(Ask::Now, wire::Command::Now);
     }
 
     pub(crate) fn updates_update(&mut self, update: &Update) {
         let language = self.keys.remembered.language;
         let (request, outcome) = match update {
+            Update::Connected { .. } => {
+                self.settings.updates.asked.clear();
+                if fleet::visible(self) {
+                    self.read_updates();
+                }
+                return;
+            }
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),
             _ => return,
@@ -119,12 +132,26 @@ impl State {
         let Some(asked) = updates.asked.remove(request) else {
             return;
         };
+        if asked.ask == Ask::Logs {
+            if let Some(review) = &mut updates.review
+                && review.request.as_ref() == Some(request)
+            {
+                review.request = None;
+                match outcome {
+                    Ok(Reply::Release(wire::Reply::Logs { entries })) => review.logs = Some(entries.clone()),
+                    Err(error) => updates.error = Some(error.message.clone()),
+                    _ => {}
+                }
+            }
+            return;
+        }
+        if asked.order < updates.shown {
+            return;
+        }
         match outcome {
             Ok(Reply::Release(wire::Reply::Status { status })) => {
-                if asked.order >= updates.shown {
-                    updates.shown = asked.order;
-                    updates.status = Some(status.as_ref().clone());
-                }
+                updates.shown = asked.order;
+                updates.status = Some(status.as_ref().clone());
                 if asked.ask != Ask::Read {
                     updates.error = None;
                 }
@@ -144,7 +171,7 @@ impl State {
                         "La comprobación no terminó: {}.",
                         error.message
                     ),
-                    Ask::Now => localized!(
+                    Ask::Now | Ask::Fleet | Ask::Logs => localized!(
                         language,
                         "The update didn't start: {}.",
                         "La actualización no empezó: {}.",
@@ -168,7 +195,11 @@ fn headline(s: &State, th: &Theme, status: Option<&Status>) -> (String, String, 
     let Some(status) = status else {
         return (th.tr("Asking the construct").into(), String::new(), None);
     };
-    let title = format!("FTLL {}", status.current);
+    let title = if let Some(version) = fleet::this_app(s, status) {
+        localized!(th, "FTLL {version} on this Mac", "FTLL {version} en este Mac")
+    } else {
+        format!("FTLL {}", status.current)
+    };
     let channel = channel_name(th, &status.channel);
     let checked = status.checked.as_ref().map(|checked| {
         super::backups::when(s.language(), s.sidebar.clock.or(s.settings.clock), checked.at).to_lowercase()
@@ -194,6 +225,17 @@ fn headline(s: &State, th: &Theme, status: Option<&Status>) -> (String, String, 
             )
         }
     };
+    if fleet::this_app(s, status).is_some()
+        && matches!(status.phase, Phase::Idle | Phase::Ready { .. })
+        && status.checked.as_ref().is_some_and(|c| c.error.is_none())
+        && let Some(checked) = &checked
+    {
+        return (
+            title,
+            localized!(th, "Checked {checked}", "Comprobado {checked}"),
+            None,
+        );
+    }
     let (line, mark) = match &status.phase {
         Phase::Checking => (String::new(), Some((Lamp::On, th.tr("Checking").to_owned()))),
         Phase::Downloading { version } => (
@@ -300,7 +342,12 @@ fn control(th: &Theme, updates: &Updates) -> El {
         ("updating", busy(th.tr("Updating")))
     } else if updates.pending(Ask::Check) {
         ("checking", busy(th.tr("Checking")))
-    } else if status.is_some_and(|status| status.available.is_some() && status.unsupported.is_none()) {
+    } else if status.is_some_and(|status| {
+        status.available.is_some()
+            && status.unsupported.is_none()
+            && status.clients.is_empty()
+            && status.fleet.is_none()
+    }) {
         (
             "now",
             theme::button(th, "update-now", th.tr("Update now"), Tone::Primary)
@@ -314,110 +361,6 @@ fn control(th: &Theme, updates: &Updates) -> El {
         )
     };
     motion::words(th, row().key(format!("update-control.{form}")).child(child))
-}
-
-/// One machine's version and whether it follows the commander's.
-///
-/// Motion (A1): as the machines follow the commander, each takes its turn down the list (`turn`
-/// seconds): its state and version change as words then, not all at once.
-fn machine_row(s: &State, th: &Theme, current: &str, machine: &MachineVersion, turn: f32) -> El {
-    let in_turn = |key: String, words: El| {
-        let words = motion::words(th, words);
-        if turn > 0.0 {
-            motion::screen(row().key(key).child(words)).enter_delay(turn)
-        } else {
-            words
-        }
-    };
-    let id = &machine.machine;
-    let host = crate::machines::machine(s, id);
-    let art = if crate::machines::home(s) == Some(id) {
-        brand::construct(th, 34.)
-    } else {
-        host.map_or(MachineIcon::Terminal, |m| {
-            crate::machines::view::machine_icon(s, m)
-        })
-        .icon(34.)
-    };
-    let display = host.map_or(machine.name.as_str(), |m| m.machine.display_name());
-    let (mark, label) = if !machine.online {
-        (Lamp::Offline, th.tr("Offline").to_owned())
-    } else if machine.error.is_some() {
-        (Lamp::Fault, th.tr("Didn't update").to_owned())
-    } else if machine.updating {
-        (
-            Lamp::On,
-            localized!(th, "Updating to {current}", "Actualizando a {current}"),
-        )
-    } else if machine.version.as_deref() == Some(current) {
-        (Lamp::Live, th.tr("Up to date").to_owned())
-    } else if host
-        .and_then(|m| m.host.as_ref())
-        .is_some_and(|h| h.builds_running > 0)
-    {
-        (
-            Lamp::Off,
-            localized!(th, "Finishing a build", "Terminando una compilación"),
-        )
-    } else {
-        (Lamp::Off, th.tr("Follows the construct").to_owned())
-    };
-    let mut name = col().w(190.).shrink().gap(2.0).child(
-        text::para(th, display, brand::geist(14., 500., 21.))
-            .color(th.ink)
-            .wrap_anywhere(),
-    );
-    if let Some(error) = &machine.error {
-        name = name.child(text::para(th, error, text::UI).color(th.ink3));
-    }
-    motion::enter(
-        row()
-            .key(format!("update-machine-{}", machine.machine))
-            .w_full()
-            .border_sides(theme::glass::TOP, th.line)
-            .min_h(55.)
-            .py(8.)
-            .gap(10.)
-            .center_y()
-            .child(art.key(format!("update-machine-art-{id}")))
-            .child(name)
-            .child(
-                row()
-                    .key(format!("update-machine-{id}-version"))
-                    .grow(1.)
-                    .min_w(0.)
-                    .child({
-                        let version = machine.version.as_deref().unwrap_or("?");
-                        in_turn(
-                            format!("update-machine-{id}-version.{version}"),
-                            text::para(th, version, brand::CODE)
-                                .wrap_anywhere()
-                                .shrink()
-                                .key(format!("update-machine-{id}-version.{version}.words"))
-                                .color(th.ink2),
-                        )
-                    }),
-            )
-            .child(
-                row()
-                    .key(format!("update-machine-{id}-state"))
-                    .shrink()
-                    .justify_end()
-                    .child(in_turn(
-                        format!("update-machine-{id}-state.{label}"),
-                        row()
-                            .key(format!("update-machine-{id}-state.{label}.words"))
-                            .gap(10.)
-                            .center_y()
-                            .child(parts::lamp(th, mark, 7.))
-                            .child(
-                                text::para(th, &label, brand::geist(13., 400., 20.))
-                                    .color(th.ink2)
-                                    .shrink(),
-                            ),
-                    )),
-            ),
-    )
 }
 
 /// The same controls as search. A changed value keeps its reset and saving state.
@@ -447,8 +390,8 @@ fn preferences(s: &State, th: &Theme) -> El {
                 localized!(th, "Install updates", "Instalar actualizaciones"),
                 localized!(
                     th,
-                    "At 3 AM, FTLL waits for any running work to finish.",
-                    "A las 3:00, FTLL espera a que termine el trabajo en curso."
+                    "FTLL waits for running threads and builds to finish.",
+                    "FTLL espera a que terminen los hilos y las compilaciones."
                 ),
             ),
             _ => (th.tr(def.title).to_owned(), th.tr(def.about).to_owned()),
@@ -459,7 +402,8 @@ fn preferences(s: &State, th: &Theme) -> El {
             .key(format!("setting-{}", def.key))
             .w_full()
             .gap(12.)
-            .py(18.)
+            .min_h(73.)
+            .py(12.)
             .center_y()
             .flex_wrap()
             .border_sides(theme::glass::TOP, th.line)
@@ -558,6 +502,13 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         ));
     }
 
+    if let Some(status) = status {
+        out.extend(fleet::banner(s, th, status));
+    }
+    out.push(preferences(s, th));
+    if let Some(status) = status {
+        out.push(fleet::list(s, th, status));
+    }
     if let Some(available) = status.and_then(|status| status.available.as_ref()) {
         let heading = localized!(th, "What's new in {}", "Novedades de {}", available.version);
         let notes = if available.notes.trim().is_empty() {
@@ -580,78 +531,6 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                     .child(notes),
             ],
         )));
-    }
-    out.push(preferences(s, th));
-    if let Some(status) = status {
-        let rows = status.machines.iter().enumerate().map(|(n, machine)| {
-            machine_row(
-                s,
-                th,
-                &status.current,
-                machine,
-                (n as f32 * ROW_TURN).min(MOST_WAIT),
-            )
-        });
-        let heading = col()
-            .w_full()
-            .gap(4.)
-            .child(
-                text::line(
-                    th,
-                    localized!(th, "Fleet versions", "Versiones de la flota"),
-                    brand::geist(18., 520., 27.),
-                )
-                .color(th.ink),
-            )
-            .child(
-                text::para(
-                    th,
-                    localized!(
-                        th,
-                        "Workers use the same FTLL version as your construct.",
-                        "Los equipos de trabajo usan la misma versión de FTLL que tu constructo."
-                    ),
-                    brand::geist(14., 400., 21.),
-                )
-                .color(th.ink2),
-            );
-        let mut list = col().w_full();
-        if !status
-            .machines
-            .iter()
-            .any(|m| Some(&m.machine) == crate::machines::home(s))
-        {
-            list = list.child(
-                row()
-                    .key("updates-home")
-                    .w_full()
-                    .min_h(55.)
-                    .center_y()
-                    .gap(10.)
-                    .border_sides(theme::glass::TOP, th.line)
-                    .child(brand::construct(th, 34.))
-                    .child(
-                        text::para(th, crate::connection::commander(s), brand::geist(14., 500., 21.))
-                            .color(th.ink)
-                            .w(190.)
-                            .shrink(),
-                    )
-                    .child(
-                        text::para(th, &status.current, brand::CODE)
-                            .color(th.ink2)
-                            .wrap_anywhere()
-                            .shrink(),
-                    ),
-            );
-        }
-        out.push(
-            col()
-                .key("update-fleet")
-                .w_full()
-                .gap(20.)
-                .child(heading)
-                .child(list.children(rows)),
-        );
     }
     out
 }

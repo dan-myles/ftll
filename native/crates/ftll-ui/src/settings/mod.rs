@@ -311,6 +311,7 @@ impl State {
     }
 
     pub fn close_settings(&mut self) {
+        self.settings.updates.review = None;
         self.leave_boat_settings();
         self.close_sign_in();
         self.settings.directory = None;
@@ -377,6 +378,7 @@ impl State {
 
     /// Shows `page`, leaving any search.
     pub fn settings_page(&mut self, page: Page) {
+        self.settings.updates.review = None;
         self.leave_boat_settings();
         if self.settings.page == Page::Secrets {
             self.settings.secrets.dismiss();
@@ -765,6 +767,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         moved_search = true;
     }
     backups::poll(s, now, tx);
+    updates::poll(s, now, tx);
     let saved = backups::poll_save(s, now, tx);
     // Only live clients need a timer. Static previews have no outbox and scenes
     // can pin the sidebar clock to a fixed time.
@@ -841,6 +844,12 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             s.keys.filter = TextEdit::default();
             return true;
         }
+    }
+    if s.settings.updates.review.is_some() {
+        if key.key == rune::Key::Escape {
+            s.settings.updates.review = None;
+        }
+        return matches!(key.key, rune::Key::Escape | rune::Key::Enter);
     }
     // ↵ runs the open sheet's primary action.
     if s.sidebar.settings && key.key == rune::Key::Enter && !key.mods.cmd {

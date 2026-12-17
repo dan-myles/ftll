@@ -746,6 +746,41 @@ mod tests {
         host.click("connect-back");
         host.frame(1. / 60.);
         assert!(host.find("connect-link").is_some());
+
+        // Settings keeps a compatible connection open during the download.
+        let mut s = State::default();
+        crate::settings::scenes::updates_app(&mut s);
+        s.store.connection = ftll_client::Connection::Connected {
+            machine: "stapler".into(),
+        };
+        let local = Arc::new(DeviceLog::default());
+        s.device = Some(local.clone());
+        let mut page = Runtime::new(
+            s,
+            crate::view,
+            (1440., 900.),
+            Env {
+                system_dark: true,
+                scale: 2.,
+            },
+        );
+        page.frame(0.);
+        page.click("updates-download");
+        page.frame(1. / 60.);
+        assert!(page.find("updates-download").is_none());
+        page.update(|s, _| {
+            s.app_update_device(DeviceEvent::AppPrepared {
+                version: "0.3.2".into(),
+                result: Ok(()),
+            });
+        });
+        page.frame(1. / 60.);
+        assert_eq!(*local.0.lock().unwrap(), ["download 0.3.2"]);
+        assert!(page.find("updates-restart").is_some());
+        page.click("updates-restart");
+        page.frame(1. / 60.);
+        assert_eq!(*local.0.lock().unwrap(), ["download 0.3.2", "0.3.2"]);
+        assert!(page.find("updates-restart").is_none());
     }
 
     /// The app on another build than its commander offers "Restart to update": it asks for the

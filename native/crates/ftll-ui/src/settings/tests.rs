@@ -1198,6 +1198,134 @@ fn update_preferences_change_the_construct_only_after_its_reply() {
 }
 
 #[test]
+fn fleet_review_pins_the_release_and_retries_only_the_failed_attempt() {
+    use ftll_protocol::update::{self as wire, Progress, Target};
+    let (mut rt, sent, _) = runtime_sized(super::scenes::updates_construct, (1440., 900.));
+    rt.set_system_reduced_motion(true);
+    rt.settle_all();
+    let before_review = sent.count();
+    press(&mut rt, "update-review");
+    assert!(rt.find("review-construct").is_some());
+    assert!(rt.find("review-app-dev_laptop").is_some());
+    assert!(rt.find("review-satellite-this-mac").is_none());
+    rt.update(|s, _| {
+        s.settings
+            .updates
+            .status
+            .as_mut()
+            .unwrap()
+            .available
+            .as_mut()
+            .unwrap()
+            .version = "0.3.3".into()
+    });
+    step(&mut rt);
+    assert!(
+        rt.find("update-start").is_none(),
+        "a new release needs a new review"
+    );
+    press(&mut rt, "update-close");
+    assert_eq!(
+        sent.count(),
+        before_review,
+        "reviewing and closing sends no command"
+    );
+    rt.update(|s, _| {
+        s.settings
+            .updates
+            .status
+            .as_mut()
+            .unwrap()
+            .available
+            .as_mut()
+            .unwrap()
+            .version = "0.3.2".into()
+    });
+    step(&mut rt);
+    press(&mut rt, "update-all-machines");
+    press(&mut rt, "update-start");
+    assert_eq!(
+        sent.last().1,
+        Command::Update(wire::Command::Fleet {
+            version: "0.3.2".into()
+        })
+    );
+    assert!(rt.find("update-start").is_none());
+
+    let (mut rt, sent, _) = runtime_sized(super::scenes::updates_retry, (1440., 900.));
+    rt.settle_all();
+    let target = Target::Satellite {
+        machine: "studio".into(),
+    };
+    press(&mut rt, "update-logs-satellite-studio");
+    let (request, command) = sent.last();
+    assert_eq!(
+        command,
+        Command::Update(wire::Command::Logs {
+            version: "0.3.2".into(),
+            target: target.clone()
+        })
+    );
+    answer(
+        &mut rt,
+        request,
+        Ok(Reply::Release(wire::Reply::Logs {
+            entries: vec![wire::Transition {
+                at: 1000,
+                attempt: 2,
+                progress: Progress::Failed {
+                    reason: "No space left on device".into(),
+                },
+            }],
+        })),
+    );
+    assert!(rt.elements().iter().any(|e| {
+        e.text
+            .as_deref()
+            .is_some_and(|t| t.contains("No space left on device"))
+    }));
+    press(&mut rt, "update-retry-satellite-studio");
+    let (request, command) = sent.last();
+    assert_eq!(
+        command,
+        Command::Update(wire::Command::Retry {
+            version: "0.3.2".into(),
+            target,
+            attempt: 2
+        })
+    );
+    assert!(rt.find("update-retry-satellite-studio").is_none());
+    let mut status = rt.state.settings.updates.status.clone().unwrap();
+    let row = &mut status.fleet.as_mut().unwrap().participants[1];
+    row.attempt += 1;
+    row.progress = Progress::Waiting {
+        threads: 2,
+        builds: 0,
+    };
+    answer(
+        &mut rt,
+        request,
+        Ok(Reply::Release(wire::Reply::Status {
+            status: Box::new(status),
+        })),
+    );
+    rt.settle_all();
+    assert!(rt.find("update-retry-satellite-studio").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.contains("2 threads")))
+    );
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    step(&mut rt);
+    assert!(rt.state.settings.updates.review.is_none());
+    assert!(rt.state.sidebar.settings);
+}
+
+#[test]
 fn updates_check_then_update_now_waits_on_the_commander_and_a_late_status_never_wins() {
     use ftll_protocol::update::{self as wire, Available, Phase, Status};
     let reply = |status: Status| {
