@@ -454,6 +454,12 @@ impl OpenCode {
         &self,
         change: impl Fn(&mut ServerConfig) + Send + Sync + Clone + 'static,
     ) -> Result<()> {
+        // A start of the restricted server under way has taken its config already: wait for it,
+        // then restart what it started, or change what the next start takes.
+        let _starting = match &self.restricted {
+            Some(restricted) => Some(restricted.keys_pending.lock().await),
+            None => None,
+        };
         if let Some(restricted) = &self.restricted {
             change(
                 &mut restricted
@@ -1052,6 +1058,56 @@ mod tests {
             waiting,
             [(SessionId("ses_b".into()), None)],
             "told to its server once it starts"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_restart_during_the_restricted_servers_start_waits_and_reaches_it() {
+        let (sink, _events) = tokio::sync::mpsc::unbounded_channel();
+        let api = std::sync::Arc::new(crate::http::Client::new("http://127.0.0.1:1".into(), "x"));
+        let options = crate::session::Options {
+            wait_limit: std::time::Duration::from_secs(1),
+            evict_after: std::time::Duration::from_secs(1),
+            inbox: 8,
+        };
+        let (mut backend, _native) = super::OpenCode::with_api(api, sink.clone(), options);
+        backend.restricted = Some(super::Restricted {
+            keys_pending: tokio::sync::Mutex::default(),
+            config: std::sync::Mutex::new(super::ServerConfig::default()),
+            events: sink,
+            instance: tokio::sync::OnceCell::new(),
+            known: std::sync::Mutex::default(),
+        });
+        let backend = std::sync::Arc::new(backend);
+        let starting = backend.restricted.as_ref().unwrap().keys_pending.lock().await;
+        let restart = tokio::spawn({
+            let backend = backend.clone();
+            async move {
+                backend
+                    .restart(|config| config.env.push(("FTLL_SECRET_TOKEN".into(), "new".into())))
+                    .await
+            }
+        });
+        for _ in 0..16 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!restart.is_finished(), "a restart waits for the start under way");
+        drop(starting);
+        let _ = restart.await.expect("restart task");
+        let config = backend
+            .restricted
+            .as_ref()
+            .unwrap()
+            .config
+            .lock()
+            .unwrap()
+            .clone();
+        assert!(
+            config
+                .env
+                .iter()
+                .any(|(k, v)| k == "FTLL_SECRET_TOKEN" && v == "new"),
+            "the next start takes the new secret"
         );
     }
 
