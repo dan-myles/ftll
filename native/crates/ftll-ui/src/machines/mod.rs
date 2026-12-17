@@ -168,6 +168,7 @@ pub struct Connect {
     pub link: TextEdit,
     /// The attempt running, when one is.
     pub busy: Option<u64>,
+    pub mismatch: Option<(u64, ftll_client::app_update::Skew)>,
     pub error: Option<String>,
     // Keep the selection by key even if its announcement expires. A replacement
     // with the same name must not receive a request meant for the original.
@@ -635,7 +636,7 @@ impl State {
         let (Some(connect), Some(connector)) = (&mut self.machines.connect, connector) else {
             return;
         };
-        if connect.busy.is_some() {
+        if connect.busy.is_some() || connect.mismatch.is_some() {
             return;
         }
         self.machines.connect_attempt += 1;
@@ -680,7 +681,7 @@ impl State {
         let Some(connect) = &mut self.machines.connect else {
             return;
         };
-        if connect.busy.is_some() {
+        if connect.busy.is_some() || connect.mismatch.is_some() {
             return;
         }
         let link = connect.link.text.trim().to_owned();
@@ -703,14 +704,26 @@ impl State {
     }
 
     /// What became of join `attempt`: `Ok` with the commander's name once linked.
-    pub fn joined(&mut self, attempt: u64, outcome: Result<String, String>) {
+    pub fn joined(&mut self, attempt: u64, outcome: Result<String, ftll_client::remote::JoinError>) {
+        use ftll_client::remote::JoinError;
         let Some(connect) = self.machines.connect.as_mut().filter(|c| c.busy == Some(attempt)) else {
             return;
         };
         connect.busy = None;
         match outcome {
+            Err(JoinError::Version(skew)) => {
+                if connect.hidden {
+                    self.notice = Some(localized!(
+                        self.keys.remembered.language,
+                        "An update is needed to join. Open Machines to review it.",
+                        "Se necesita una actualización para conectarte. Revísala en Equipos."
+                    ));
+                }
+                connect.asking = None;
+                connect.mismatch = Some((attempt, skew));
+            }
             // Roles (O2): a failed ask stays on its page, saying why, with Ask again.
-            Err(error) if connect.asking.is_some() => {
+            Err(JoinError::Message(error)) if connect.asking.is_some() => {
                 if let Some(asking) = &mut connect.asking {
                     if connect.hidden {
                         let name = &asking.nearby.name;
@@ -734,7 +747,7 @@ impl State {
                     "Conectado a tu constructo en {commander}."
                 ));
             }
-            Err(error) => connect.error = Some(error),
+            Err(JoinError::Message(error)) => connect.error = Some(error),
         }
     }
 

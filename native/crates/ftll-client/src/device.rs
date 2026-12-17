@@ -43,6 +43,10 @@ pub enum DeviceEvent {
     BundledBuild(Option<String>),
     /// The answer to [`Device::install_app`]: the new app is opening, so this one quits.
     AppInstalled(Result<(), String>),
+    AppPrepared {
+        version: String,
+        result: Result<(), String>,
+    },
 }
 
 /// The room left for attachment bytes in one draft, shared by every read on its way for it, so
@@ -89,6 +93,10 @@ pub trait Device: Send + Sync {
     /// Install the `ftll` command for this device's terminals (`ftll path install`); the
     /// outcome arrives as [`DeviceEvent::Cli`].
     fn install_cli(&self);
+    /// Stage a signed app for the user to restart later.
+    fn prepare_release(&self, _version: String) -> Result<(), String> {
+        Err("This device can't download app updates.".into())
+    }
     /// A newer Construct refused the link. Fetch its signed app without that link.
     fn install_release(&self, _version: String) -> Result<(), String> {
         Err("This device can't install app updates.".into())
@@ -111,11 +119,13 @@ enum Op {
     InstallApp(Vec<u8>, String),
     // Offline upgrades (U7)
     ReleaseInstalled(Result<(), String>),
+    Prepared(String, Result<(), String>),
 }
 
 /// A worker thread that does the reading and writing. Dropping every handle stops it.
 pub struct LocalDevice {
     ops: mpsc::Sender<Op>,
+    downloads: crate::app_update::Downloads,
 }
 
 /// Where the app keeps its preferences: `FTLL_CONFIG_DIR`, else the platform's config folder.
@@ -231,6 +241,9 @@ impl LocalDevice {
                                 result,
                             });
                         }
+                        Op::Prepared(version, result) => {
+                            on_event(DeviceEvent::AppPrepared { version, result })
+                        }
                         Op::ReleaseInstalled(result) => on_event(DeviceEvent::AppInstalled(result)),
                         Op::InstallApp(zip, build) => {
                             on_event(DeviceEvent::AppInstalled(crate::app_update::install(
@@ -251,7 +264,10 @@ impl LocalDevice {
                     }
                 }
             })?;
-        Ok(Self { ops })
+        Ok(Self {
+            ops,
+            downloads: crate::app_update::downloads(),
+        })
     }
 }
 
@@ -272,6 +288,19 @@ impl Device for LocalDevice {
 
     fn install_app(&self, zip: Vec<u8>, build: String) {
         let _ = self.ops.send(Op::InstallApp(zip, build));
+    }
+
+    fn prepare_release(&self, version: String) -> Result<(), String> {
+        let ops = self.ops.clone();
+        let downloads = self.downloads.clone();
+        std::thread::Builder::new()
+            .name("ftll-app-download".into())
+            .spawn(move || {
+                let result = crate::app_update::prepare(&downloads, &version);
+                let _ = ops.send(Op::Prepared(version, result));
+            })
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     fn install_release(&self, version: String) -> Result<(), String> {

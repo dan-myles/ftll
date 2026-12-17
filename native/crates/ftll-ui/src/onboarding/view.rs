@@ -507,6 +507,16 @@ fn approve_here(s: &State, th: &Theme, ask: &crate::machines::Asking, words: &st
 /// construct. A discovery reply time is separate from a connected link’s RTT.
 fn pair(s: &State, th: &Theme) -> El {
     let connect = s.machines.connect.as_ref().expect("connect step");
+    if let Some((title, body)) = crate::app_update::pairing(s, th) {
+        return motion::screen(
+            col()
+                .key("connect-step")
+                .w_full()
+                .gap(28.)
+                .child(paper::heading(th, title))
+                .child(body),
+        );
+    }
     if s.onboarding.step == Step::Welcome
         && let Some(ask) = &connect.asking
     {

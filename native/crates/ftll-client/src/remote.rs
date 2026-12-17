@@ -227,12 +227,57 @@ pub fn forget(dir: &Path) -> io::Result<()> {
     }
 }
 
-fn reason(error: &LinkError) -> String {
+/// A refusal while pairing belongs to this attempt, even when the window
+/// already has a working connection to a different Construct.
+#[derive(Debug)]
+pub enum JoinError {
+    Message(String),
+    Version(crate::app_update::Skew),
+}
+
+impl From<String> for JoinError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+impl From<&str> for JoinError {
+    fn from(message: &str) -> Self {
+        Self::Message(message.to_owned())
+    }
+}
+
+impl std::fmt::Display for JoinError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::app_update::Skew;
+        match self {
+            Self::Message(message) => f.write_str(message),
+            Self::Version(Skew::App(version)) => {
+                write!(f, "Update this app to FTLL {version} to join your construct.")
+            }
+            Self::Version(Skew::Construct(version)) => {
+                write!(f, "Your construct runs FTLL {version}. Update it before joining.")
+            }
+        }
+    }
+}
+
+fn reason(error: &LinkError) -> JoinError {
     match error {
-        LinkError::Refused(refusal) => sentence(&refusal.reason),
+        LinkError::Refused(refusal) => {
+            if let Some(skew) = crate::app_update::Skew::from_refusal(refusal) {
+                return JoinError::Version(skew);
+            }
+            if refusal.code == ftll_protocol::link::RefusalCode::Version {
+                return "Install matching versions of FTLL on this Mac and your construct, then try again."
+                    .into();
+            }
+            sentence(&refusal.reason)
+        }
         LinkError::Closed(reason) => sentence(reason.strip_prefix("handshake: ").unwrap_or(reason)),
         other => sentence(&other.to_string()),
     }
+    .into()
 }
 
 async fn handshake(stream: Stream, name: &str, credential: &Credential) -> Result<String, LinkError> {
@@ -268,6 +313,17 @@ pub async fn join_in(
     dir: &Path,
     keychain: &Keychain,
 ) -> Result<(Remote, String), String> {
+    pair_in(link, name, dir, keychain)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+async fn pair_in(
+    link: &str,
+    name: &str,
+    dir: &Path,
+    keychain: &Keychain,
+) -> Result<(Remote, String), JoinError> {
     std::fs::create_dir_all(dir).map_err(|error| format!("Could not make {}: {error}.", dir.display()))?;
     let keep = |account: &str, secret: &str| {
         keychain
@@ -364,8 +420,8 @@ pub async fn join_in(
                         )
                     })?
                     .map_err(|error| match ftll_link::iroh::refused(&error) {
-                        Some(refusal) => sentence(&refusal.reason),
-                        None => sentence(&error.to_string()),
+                        Some(refusal) => reason(&LinkError::Refused(refusal)),
+                        None => sentence(&error.to_string()).into(),
                     })?;
                 handshake(stream, name, &credential)
                     .await
@@ -390,7 +446,7 @@ pub async fn join_in(
                 commander,
             ))
         }
-        Join::Ask(_) | Join::IrohAsk(_) => Err(check(link).err().unwrap_or_default()),
+        Join::Ask(_) | Join::IrohAsk(_) => Err(check(link).err().unwrap_or_default().into()),
     }
 }
 
@@ -413,6 +469,19 @@ pub async fn ask_in(
     phrase: impl Fn(String),
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<(Remote, String), String> {
+    ask_to_pair(target, name, dir, keychain, phrase, cancelled)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+async fn ask_to_pair(
+    target: &IrohTarget,
+    name: &str,
+    dir: &Path,
+    keychain: &Keychain,
+    phrase: impl Fn(String),
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<(Remote, String), JoinError> {
     use std::sync::atomic::Ordering;
     std::fs::create_dir_all(dir).map_err(|error| format!("Could not make {}: {error}.", dir.display()))?;
     let record = Joined {
@@ -434,8 +503,6 @@ pub async fn ask_in(
             .map(|_| ())
             .map_err(|error| format!("Could not keep the app's token: {error}."))
     };
-    keep(&record.account(), &token)?;
-    keep(&record.key_account(), &ftll_link::iroh::secret_text(&secret))?;
     let device = *secret.public().as_bytes();
     let endpoint = ftll_link::iroh::bind(target.options(secret.clone()))
         .await
@@ -446,13 +513,14 @@ pub async fn ask_in(
     let deadline = tokio::time::Instant::now() + ASK_PATIENCE;
     let outcome = loop {
         if cancelled.load(Ordering::SeqCst) {
-            break Err("Stopped asking.".to_owned());
+            break Err("Stopped asking.".into());
         }
         if tokio::time::Instant::now() >= deadline {
             break Err(format!(
                 "No one approved this Mac on the construct within {} minutes.",
                 ASK_PATIENCE.as_secs() / 60
-            ));
+            )
+            .into());
         }
         let attempt = async {
             let stream = tokio::time::timeout(3 * CONNECT, dialer.dial())
@@ -484,14 +552,11 @@ pub async fn ask_in(
         }
     };
     endpoint.close().await;
-    let commander = match outcome {
-        Ok(commander) => commander,
-        Err(error) => {
-            let _ = keychain.delete(&record.account());
-            let _ = keychain.delete(&record.key_account());
-            return Err(error);
-        }
-    };
+    // Unlike a pasted code, every nearby request uses a fresh identity.
+    // A refusal must leave an existing pairing's key and token intact.
+    let commander = outcome?;
+    keep(&record.account(), &token)?;
+    keep(&record.key_account(), &ftll_link::iroh::secret_text(&secret))?;
     record
         .save(dir)
         .map_err(|error| format!("Joined, but could not save it: {error}."))?;
@@ -516,13 +581,20 @@ pub fn ask_blocking(
     dir: &Path,
     phrase: impl Fn(String),
     cancelled: &std::sync::atomic::AtomicBool,
-) -> Result<(Remote, String), String> {
+) -> Result<(Remote, String), JoinError> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| format!("Could not start: {error}."))?;
     let keychain = Keychain::open(dir);
-    runtime.block_on(ask_in(&nearby.target(), name, dir, &keychain, phrase, cancelled))
+    runtime.block_on(ask_to_pair(
+        &nearby.target(),
+        name,
+        dir,
+        &keychain,
+        phrase,
+        cancelled,
+    ))
 }
 
 /// Roles (O2): watches the LAN for commanders on a thread of its own, telling `seen` each
@@ -559,12 +631,12 @@ pub fn watch_nearby(
 }
 
 /// [`join`] on a runtime of its own, for a host's background thread.
-pub fn join_blocking(link: &str, name: &str, dir: &Path) -> Result<(Remote, String), String> {
+pub fn join_blocking(link: &str, name: &str, dir: &Path) -> Result<(Remote, String), JoinError> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| format!("Could not start: {error}."))?;
-    runtime.block_on(join(link, name, dir))
+    runtime.block_on(pair_in(link, name, dir, &Keychain::open(dir)))
 }
 
 #[cfg(test)]
@@ -586,6 +658,59 @@ mod tests {
             !bad.starts_with(char::is_lowercase) && bad.ends_with('.'),
             "{bad}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_pinned_pairing_returns_the_matching_release_before_trust() {
+        use crate::app_update::Skew;
+        use ftll_link::{Authenticator, tls::ServerIdentity, transport::tcp::TcpListener};
+        use ftll_protocol::link::{Hello, Refusal, RefusalCode, VersionMismatch};
+
+        struct Newer(String);
+        impl Authenticator for Newer {
+            type Identity = ();
+            async fn admit(&self, hello: &Hello) -> Result<(), Refusal> {
+                let mut refusal = Refusal::new(RefusalCode::Version, "protocol mismatch");
+                refusal.mismatch = Some(VersionMismatch {
+                    dialer: hello.protocol,
+                    acceptor: hello.protocol + 1,
+                    release: self.0.clone(),
+                });
+                Err(refusal)
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let keys = Keychain::file(dir.path());
+        let identity = ServerIdentity::generate().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let link = pairing::PairingLink {
+            endpoint: pairing::Endpoint {
+                host: "127.0.0.1".into(),
+                port: listener.local_addr().unwrap().port(),
+            },
+            code: pairing::new_code(),
+            fingerprint: identity.fingerprint(),
+        }
+        .to_string();
+        let wanted = ftll_release::fake::newer_versions().0;
+        let accept = async {
+            let stream = listener.accept().await.unwrap();
+            let stream = identity.acceptor().unwrap().accept(stream).await.unwrap();
+            Link::accept(
+                stream,
+                LinkConfig::new(Role::Commander, "studio"),
+                &Newer(wanted.clone()),
+            )
+            .await
+        };
+        let (server, client) = tokio::time::timeout(Duration::from_secs(60), async {
+            tokio::join!(accept, pair_in(&link, "laptop", dir.path(), &keys))
+        })
+        .await
+        .unwrap();
+        assert!(matches!(server, Err(LinkError::Refused(_))));
+        assert!(matches!(client, Err(JoinError::Version(Skew::App(v))) if v == wanted));
+        assert!(load_in(dir.path(), &keys).unwrap().is_none());
     }
 
     #[test]

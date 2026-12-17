@@ -496,12 +496,20 @@ async fn run(
             }
             Stopped::Shutdown => return,
             Stopped::Refused(refusal) => {
-                let upgrade = crate::app_update::offered(&refusal);
-                let reason = match &upgrade {
-                    Some(version) => {
-                        format!("Your construct runs FTLL {version}. Update this app to reconnect.")
-                    }
-                    None => refused_reason(&target.to_string(), &refusal),
+                use crate::app_update::Skew;
+                let (reason, update) = match Skew::from_refusal(&refusal) {
+                    Some(Skew::App(version)) => (
+                        format!("Your construct runs FTLL {version}. Update this app to reconnect."),
+                        Update::AppUpgrade(Some(version)),
+                    ),
+                    Some(Skew::Construct(version)) => (
+                        format!("Your construct runs FTLL {version}. Update it on its host to reconnect."),
+                        Update::ConstructUpgrade(version),
+                    ),
+                    None => (
+                        refused_reason(&target.to_string(), &refusal),
+                        Update::AppUpgrade(None),
+                    ),
                 };
                 {
                     let mut dial = session.dial.lock().expect("dial lock");
@@ -510,7 +518,7 @@ async fn run(
                     }
                 }
                 emit(&sink, Update::Disconnected { reason });
-                emit(&sink, Update::AppUpgrade(upgrade));
+                emit(&sink, update);
                 tokio::select! {
                     _ = &mut stop => return,
                     _ = tokio::time::sleep(REFUSED_WAIT) => {}

@@ -24,6 +24,9 @@ impl State {
         let Some(c) = self.machines.connect.as_mut() else {
             return;
         };
+        if c.mismatch.is_some() {
+            return;
+        }
         if let Some(ask) = &c.asking {
             if ask.failed.is_some() {
                 self.ask_again();
@@ -248,6 +251,11 @@ pub(super) fn sheet(s: &State, th: &Theme) -> Option<El> {
         return None;
     }
     let c = s.machines.connect.as_ref()?;
+    if let Some((title, body)) = crate::app_update::pairing(s, th) {
+        return Some(motion::screen(
+            dialogs::panel(th, "connect-dialog", title).child(body),
+        ));
+    }
     if let Some(ask) = &c.asking {
         let form = if ask.failed.is_some() {
             "refused"

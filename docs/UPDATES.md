@@ -147,7 +147,10 @@ release. Machines that haven't updated yet must then be updated by hand once
   running turn or build holds an update back, including a live turn waiting for approval. Auto-update governs only
   when the construct applies; machines always follow the construct they run with.
 - **The Mac app** normally takes its bundle from its construct with **Restart to update**.
-  If a newer construct refuses the link because the protocols differ, choose **Update this app**.
+  If a newer Construct refuses the link because the protocols differ, choose **Update this app**.
+  This also works when you paste a pairing link or ask a nearby Construct to join. After the
+  restart, pair again. A refusal grants no trust. If the Construct speaks an older protocol,
+  update it on its host first. The Mac keeps its newer app.
   The app uses the version in the refusal to fetch that exact GitHub release. It verifies the
   signed checksums, archive and bundled version before replacing the app. If macOS cannot open
   the new app, FTLL restores the previous bundle. Pairing and role stay in place. If the release

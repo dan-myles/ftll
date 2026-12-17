@@ -62,7 +62,7 @@ pub(crate) fn known_commander(s: &State) -> Option<String> {
 }
 
 pub fn phase(s: &State) -> Phase {
-    if s.store.app_upgrade.is_some()
+    if (s.store.app_upgrade.is_some() || s.store.construct_upgrade.is_some())
         && !matches!(s.store.connection, ftll_client::Connection::Connected { .. })
     {
         return Phase::UpdateRequired {
@@ -146,6 +146,14 @@ pub fn lamp_line(s: &State, th: &Theme) -> (Status, String) {
         Phase::UpdateRequired { installing: true } => (
             Status::Running,
             localized!(th, "Updating this app…", "Actualizando esta aplicación…"),
+        ),
+        Phase::UpdateRequired { .. } if s.store.construct_upgrade.is_some() => (
+            Status::Offline,
+            localized!(
+                th,
+                "Your construct needs an update",
+                "Tu constructo necesita una actualización"
+            ),
         ),
         Phase::UpdateRequired { installing: false } => (
             Status::Offline,
@@ -345,7 +353,7 @@ pub fn lamp(s: &State, th: &Theme) -> El {
 
 /// The app's version, and the commander's when it says one: `ftll 0.1.1 (build …)`.
 pub fn versions(s: &State) -> (String, Option<String>) {
-    let app = env!("CARGO_PKG_VERSION").to_owned();
+    let app = ftll_client::app_update::version().to_owned();
     let theirs = s
         .store
         .link

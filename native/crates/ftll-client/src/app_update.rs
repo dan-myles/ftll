@@ -12,6 +12,15 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use ftll_protocol::update::{Progress, StageApp};
 use ftll_release::install::{self, Swap, Target};
 
+pub use ftll_link::build::version;
+
+/// Compare release precedence, ignoring build metadata.
+pub fn compare(app: &str, construct: &str) -> Option<std::cmp::Ordering> {
+    let app = ftll_release::Version::parse(app).ok()?;
+    let construct = ftll_release::Version::parse(construct).ok()?;
+    Some(app.cmp_precedence(&construct))
+}
+
 /// The app bundle this process runs from, if it runs from one.
 pub fn bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
@@ -93,14 +102,48 @@ pub fn install(zip: &[u8], build: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The handshake supplies a version, never an asset URL or a key. Build metadata
-/// alone does not make a release newer.
-pub(crate) fn offered(refusal: &ftll_protocol::link::Refusal) -> Option<String> {
+/// Which side can move forward. The peer supplies a release hint only.
+/// The app chooses its own download source and signature key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Skew {
+    App(String),
+    Construct(String),
+}
+
+impl Skew {
+    pub(crate) fn from_refusal(refusal: &ftll_protocol::link::Refusal) -> Option<Self> {
+        if let Some(version) = offered(refusal) {
+            return Some(Self::App(version));
+        }
+        let (version, direction) = peer_version(refusal)?;
+        direction.is_lt().then(|| Self::Construct(version.to_string()))
+    }
+}
+
+fn peer_version(
+    refusal: &ftll_protocol::link::Refusal,
+) -> Option<(ftll_release::Version, std::cmp::Ordering)> {
     if refusal.code != ftll_protocol::link::RefusalCode::Version {
         return None;
     }
+    if let Some(info) = &refusal.mismatch {
+        if info.dialer != ftll_protocol::PROTOCOL_VERSION {
+            return None;
+        }
+        let version = ftll_release::Version::parse(&info.release).ok()?;
+        return Some((version, info.acceptor.cmp(&info.dialer)));
+    }
+    // Older Constructs announced their release in the software label.
     let version = ftll_release::version_of(refusal.software.as_deref()?)?;
-    newer(&version).then(|| version.to_string())
+    let current = ftll_release::Version::parse(ftll_link::build::version()).ok()?;
+    let direction = version.cmp_precedence(&current);
+    Some((version, direction))
+}
+
+/// Never downgrade, even if a peer claims a newer protocol.
+fn offered(refusal: &ftll_protocol::link::Refusal) -> Option<String> {
+    let (version, direction) = peer_version(refusal)?;
+    (direction.is_gt() && newer(&version)).then(|| version.to_string())
 }
 
 fn newer(version: &ftll_release::Version) -> bool {
@@ -141,6 +184,11 @@ pub(crate) async fn offer(
     at: &Path,
 ) -> Progress {
     let mut slot = downloads.lock().await;
+    if let Some(local) = slot.as_mut().filter(|d| {
+        d.request.attempt == 0 && d.request.version == request.version && matches!(d.state, Ok(Some(_)))
+    }) {
+        local.request = request.clone();
+    }
     if slot.as_ref().is_none_or(|d| d.request != *request) {
         let state = stage(source, &request.version, at).await.map(Some);
         *slot = Some(Download {
@@ -155,6 +203,36 @@ pub(crate) async fn offer(
             reason: reason.clone(),
         },
     }
+}
+
+/// A local request on a compatible link uses the same signed archive as a
+/// fleet offer. It never invokes the installer or closes the current window.
+pub(crate) fn prepare(downloads: &Downloads, version: &str) -> Result<(), String> {
+    let at = bundle().ok_or("This app isn't running from a bundle.")?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?
+        .block_on(async {
+            let mut slot = downloads.lock().await;
+            if let Some(existing) = slot.as_ref().filter(|d| d.request.version == version) {
+                match &existing.state {
+                    Ok(Some(_)) => return Ok(()),
+                    Ok(None) => return Err("This app is already restarting.".into()),
+                    Err(_) => {}
+                }
+            }
+            let bundle = stage(&ftll_release::Source::github(), version, &at).await?;
+            *slot = Some(Download {
+                // Zero is local. A Construct always sends a positive attempt.
+                request: StageApp {
+                    version: version.into(),
+                    attempt: 0,
+                },
+                state: Ok(Some(bundle)),
+            });
+            Ok(())
+        })
 }
 
 /// Runs on an update thread. Keep the stage beside the app so the final rename
@@ -285,6 +363,29 @@ mod tests {
             refusal.software = Some(format!("ftll {version} (build 0123456789ab)"));
             assert_eq!(offered(&refusal), None);
         }
+        let current = ftll_protocol::PROTOCOL_VERSION;
+        let wanted = ftll_release::fake::newer_versions().0;
+        let mismatch = |dialer, acceptor, release| {
+            Some(ftll_protocol::link::VersionMismatch {
+                dialer,
+                acceptor,
+                release,
+            })
+        };
+        refusal.mismatch = mismatch(current, current + 1, wanted.clone());
+        assert_eq!(offered(&refusal), Some(wanted.clone()));
+        refusal.mismatch = mismatch(current, current - 1, "0.0.1".into());
+        assert_eq!(
+            Skew::from_refusal(&refusal),
+            Some(Skew::Construct("0.0.1".into()))
+        );
+        assert_eq!(offered(&refusal), None);
+        refusal.software = Some(format!("ftll {wanted}"));
+        refusal.mismatch = mismatch(current, current + 1, "0.0.1".into());
+        assert_eq!(offered(&refusal), None);
+        refusal.mismatch = mismatch(current - 1, current + 1, wanted);
+        assert_eq!(offered(&refusal), None);
+        refusal.mismatch = None;
         refusal.code = RefusalCode::Auth;
         refusal.software = Some(format!("ftll {}", ftll_release::fake::newer_versions().0));
         assert_eq!(offered(&refusal), None);

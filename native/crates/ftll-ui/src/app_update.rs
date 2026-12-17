@@ -23,8 +23,11 @@ pub struct AppUpdate {
     /// Fetching and installing; nothing more is asked meanwhile.
     pub installing: bool,
     /// A failed download stays visible through automatic reconnect attempts.
-    release_error: Option<String>,
+    pub(crate) release_error: Option<String>,
+    pub(crate) preparing: Option<String>,
     deferred: Option<String>,
+    /// A joining window can already be connected to a different Construct.
+    joining: Option<u64>,
     /// Why the update stopped, from the fetch's thread.
     failed: Arc<Mutex<Option<String>>>,
     /// The new app is opening: this one quits at the next poll.
@@ -40,6 +43,9 @@ impl AppUpdate {
 
 /// Whether the commander runs another build than this app's: "Restart to update" holds.
 pub fn updatable(s: &State) -> bool {
+    if s.store.construct_upgrade.is_some() || s.app_update.preparing.is_some() {
+        return false;
+    }
     if s.store.app_upgrade.is_some() {
         return s.app_update.bundled.is_some() && !s.app_update.installing;
     }
@@ -59,24 +65,72 @@ impl State {
         if !updatable(self) || self.app_update.asking.is_some() {
             return;
         }
-        if let Some(version) = &self.store.app_upgrade {
+        if let Some(version) = self.store.app_upgrade.clone() {
             self.app_update.deferred = None;
             self.app_update.release_error = None;
-            let result = self
-                .device
-                .as_ref()
-                .ok_or_else(|| self.tr("This app can't update itself.").to_owned())
-                .and_then(|device| device.install_release(version.clone()));
-            match result {
-                Ok(()) => self.app_update.installing = true,
-                Err(error) => self.app_update.release_error = Some(error),
-            }
+            self.install_release(version, None);
             return;
         }
         self.app_update.asking = self.send(Command::Update(ftll_protocol::update::Command::App));
         if self.app_update.asking.is_some() {
             self.app_update.installing = true;
         }
+    }
+
+    /// The update page can download ahead on a compatible connection. An
+    /// explicit second action is required to restart this app.
+    pub fn prepare_app(&mut self, version: String) {
+        if self.app_update.preparing.is_some()
+            || self.app_update.installing
+            || self.app_update.bundled.is_none()
+            || !matches!(self.store.connection, ftll_client::Connection::Connected { .. })
+            || self
+                .settings
+                .updates
+                .status
+                .as_ref()
+                .is_none_or(|status| status.current != version)
+        {
+            return;
+        }
+        self.app_update.release_error = None;
+        self.app_update.deferred = None;
+        match self
+            .device
+            .as_ref()
+            .ok_or_else(|| self.tr("This app can't update itself.").to_owned())
+            .and_then(|device| device.prepare_release(version.clone()))
+        {
+            Ok(()) => self.app_update.preparing = Some(version),
+            Err(error) => self.app_update.release_error = Some(error),
+        }
+    }
+
+    fn install_release(&mut self, version: String, joining: Option<u64>) {
+        if self.app_update.installing || self.app_update.bundled.is_none() {
+            return;
+        }
+        self.app_update.joining = joining;
+        self.app_update.installing = true;
+        if let Err(error) = self
+            .device
+            .as_ref()
+            .ok_or_else(|| self.tr("This app can't update itself.").to_owned())
+            .and_then(|device| device.install_release(version))
+        {
+            self.app_update_device(DeviceEvent::AppInstalled(Err(error)));
+        }
+    }
+
+    fn update_to_join(&mut self) {
+        let Some(connect) = &mut self.machines.connect else {
+            return;
+        };
+        let Some((attempt, ftll_client::app_update::Skew::App(version))) = connect.mismatch.clone() else {
+            return;
+        };
+        connect.error = None;
+        self.install_release(version, Some(attempt));
     }
 
     /// The commander's bundle: fetched off the UI thread and handed to the device.
@@ -92,7 +146,11 @@ impl State {
                     self.app_update.installing = false;
                 }
             }
-            Update::Connected { .. } => self.app_update.release_error = None,
+            Update::Connected { .. } => {
+                self.app_update.preparing = None;
+                self.app_update.release_error = None;
+            }
+            Update::Disconnected { .. } => self.app_update.preparing = None,
             _ => {}
         }
         let Some(asking) = self.app_update.asking.clone() else {
@@ -142,7 +200,25 @@ impl State {
     pub(crate) fn app_update_device(&mut self, event: DeviceEvent) -> Option<DeviceEvent> {
         match event {
             DeviceEvent::BundledBuild(build) => self.app_update.bundled = build,
+            DeviceEvent::AppPrepared { version, result } => {
+                if self.app_update.preparing.as_ref() == Some(&version) {
+                    self.app_update.preparing = None;
+                    match result {
+                        Ok(()) => self.apply(Update::AppUpgrade(Some(version))),
+                        Err(error) => self.app_update.release_error = Some(error),
+                    }
+                }
+            }
             DeviceEvent::AppInstalled(Ok(())) => self.app_update.quit = true,
+            DeviceEvent::AppInstalled(Err(error)) if self.app_update.joining.is_some() => {
+                self.app_update.installing = false;
+                let attempt = self.app_update.joining.take();
+                if let Some(connect) = &mut self.machines.connect
+                    && connect.mismatch.as_ref().map(|(id, _)| *id) == attempt
+                {
+                    connect.error = Some(error);
+                }
+            }
             DeviceEvent::AppInstalled(Err(error)) if self.store.app_upgrade.is_some() => {
                 self.app_update.installing = false;
                 self.app_update.release_error = Some(error);
@@ -161,8 +237,100 @@ impl State {
     }
 }
 
+/// Both nearby approval and a pasted link can reach this before trust exists.
+pub(crate) fn pairing(s: &State, th: &Theme) -> Option<(String, El)> {
+    use ftll_client::app_update::Skew;
+    let connect = s.machines.connect.as_ref()?;
+    let (_, skew) = connect.mismatch.as_ref()?;
+    let bundled = s.app_update.bundled.is_some();
+    let (title, detail, can_install) = match skew {
+        Skew::App(version) => (
+            localized!(
+                th,
+                "Update this app to match your construct",
+                "Actualiza esta aplicación para usar tu constructo"
+            ),
+            if s.app_update.installing {
+                localized!(th, "Updating this app…", "Actualizando esta aplicación…")
+            } else if bundled {
+                localized!(
+                    th,
+                    "FTLL will verify version {version} from GitHub before restarting. Pair this Mac again after it opens.",
+                    "FTLL verificará la versión {version} de GitHub antes de reiniciar. Vuelve a enlazar este Mac al abrirse."
+                )
+            } else {
+                localized!(
+                    th,
+                    "Install FTLL {version} from GitHub, then pair this Mac again.",
+                    "Instala FTLL {version} desde GitHub y vuelve a enlazar este Mac."
+                )
+            },
+            bundled && !s.app_update.installing,
+        ),
+        Skew::Construct(version) => (
+            localized!(
+                th,
+                "Update your construct first",
+                "Actualiza primero tu constructo"
+            ),
+            localized!(
+                th,
+                "Your construct runs FTLL {version}. Update it on its host, then try joining again.",
+                "Tu constructo usa FTLL {version}. Actualízalo en su equipo y vuelve a intentar la conexión."
+            ),
+            false,
+        ),
+    };
+    let body = col()
+        .key("connect-version")
+        .w_full()
+        .gap(space::X4)
+        .child(
+            text::para(th, detail, ftll_design::theme::brand::BODY)
+                .color(th.ink2)
+                .wrap_anywhere(),
+        )
+        .children(
+            connect
+                .error
+                .as_ref()
+                .map(|error| theme::parts::failure(th, error.clone()).key("connect-error")),
+        )
+        .child(
+            theme::parts::sheet_actions(th)
+                .gap(space::X2)
+                .child(
+                    theme::button(th, "connect-back", th.tr("Back"), Tone::Quiet).on_press(
+                        |s: &mut State| {
+                            if let Some(connect) = &mut s.machines.connect {
+                                connect.error = None;
+                                connect.mismatch = None;
+                            }
+                        },
+                    ),
+                )
+                .children(can_install.then(|| {
+                    theme::button(
+                        th,
+                        "connect-update-app",
+                        &localized!(th, "Update this app", "Actualizar esta aplicación"),
+                        Tone::Primary,
+                    )
+                    .on_press(State::update_to_join)
+                })),
+        );
+    Some((title, body))
+}
+
 /// Also shown on a cold launch, before any fleet or project snapshot exists.
 pub(crate) fn offer(s: &State, th: &Theme) -> Option<El> {
+    if let Some(version) = &s.store.construct_upgrade {
+        return Some(theme::motion::screen(col()).key("construct-upgrade").w_full().gap(space::X1)
+            .child(text::para(th, localized!(th, "Your construct needs an update.", "Tu constructo necesita una actualización."), text::UI_STRONG).color(th.ink))
+            .child(text::para(th, localized!(th,
+                "It runs FTLL {version}. Update it on its host. This app will reconnect automatically.",
+                "Usa FTLL {version}. Actualízalo en su equipo. Esta aplicación se volverá a conectar automáticamente."), text::UI).color(th.ink2).wrap_anywhere()));
+    }
     let version = s.store.app_upgrade.as_ref()?;
     s.app_update.bundled.as_ref()?;
     let connected = matches!(s.store.connection, ftll_client::Connection::Connected { .. });
@@ -266,6 +434,32 @@ pub(crate) fn scene_staged(s: &mut State) {
     s.apply(Update::AppUpgrade(Some("0.3.2".into())));
 }
 
+pub(crate) fn scene_join(s: &mut State) {
+    crate::onboarding::scenes::connect_asking(s);
+    s.app_update.bundled = Some("previous".into());
+    s.joined(
+        1,
+        Err(ftll_client::remote::JoinError::Version(
+            ftll_client::app_update::Skew::App("0.3.2".into()),
+        )),
+    );
+}
+
+pub(crate) fn scene_host(s: &mut State) {
+    crate::machines::scenes::connect_asking(s);
+    s.joined(
+        1,
+        Err(ftll_client::remote::JoinError::Version(
+            ftll_client::app_update::Skew::Construct("0.2.0".into()),
+        )),
+    );
+}
+
+pub(crate) fn scene_reconnect_host(s: &mut State) {
+    scene(s);
+    s.apply(Update::ConstructUpgrade("0.2.0".into()));
+}
+
 pub(crate) fn scene_installing(s: &mut State) {
     scene(s);
     s.app_update.installing = true;
@@ -361,6 +555,10 @@ mod tests {
             fn read(&self, _: u64, _: std::path::PathBuf, _: Budget) {}
             fn save_prefs(&self, _: String) {}
             fn install_cli(&self) {}
+            fn prepare_release(&self, version: String) -> Result<(), String> {
+                self.0.lock().unwrap().push(format!("download {version}"));
+                Ok(())
+            }
             fn install_release(&self, version: String) -> Result<(), String> {
                 self.0.lock().unwrap().push(version);
                 Ok(())
@@ -452,6 +650,102 @@ mod tests {
         assert!(rt.find("app-upgrade").is_none());
         assert!(updatable(&rt.state));
         assert_eq!(device.0.lock().unwrap().len(), 3);
+
+        rt.update(|s, _| {
+            s.apply(Update::Disconnected {
+                reason: "another protocol".into(),
+            });
+            s.apply(Update::ConstructUpgrade("0.1.0".into()));
+            s.update_app();
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("construct-upgrade").is_some());
+        assert!(rt.find("update-this-app").is_none());
+        assert_eq!(label(&rt, "connection-lamp"), "Your construct needs an update");
+        assert_eq!(device.0.lock().unwrap().len(), 3);
+
+        rt.update(|s, _| {
+            s.apply(Update::Connected {
+                machine: "studio".into(),
+                log: "live".into(),
+            });
+            s.settings.updates.status = Some(ftll_protocol::update::Status {
+                current: "0.4.0".into(),
+                ..Default::default()
+            });
+            s.prepare_app("0.4.0".into());
+            s.prepare_app("0.4.0".into());
+            s.app_update_device(DeviceEvent::AppPrepared {
+                version: "0.3.0".into(),
+                result: Ok(()),
+            });
+            assert!(s.store.app_upgrade.is_none());
+            s.app_update_device(DeviceEvent::AppPrepared {
+                version: "0.4.0".into(),
+                result: Ok(()),
+            });
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(device.0.lock().unwrap()[3..], ["download 0.4.0"]);
+        assert!(rt.find("update-this-app").is_some());
+
+        let mut s = State::default();
+        scene_join(&mut s);
+        s.device = Some(device.clone());
+        let mut join = Runtime::new(
+            s,
+            crate::view,
+            (1180., 760.),
+            Env {
+                system_dark: true,
+                scale: 2.,
+            },
+        );
+        join.frame(0.);
+        assert!(join.find("connect-update-app").is_some());
+        assert!(join.state.store.app_upgrade.is_none());
+        join.key(rune::KeyEvent {
+            key: rune::Key::Enter,
+            mods: Default::default(),
+        });
+        assert_eq!(device.0.lock().unwrap().len(), 4);
+        join.click("connect-update-app");
+        join.frame(1. / 60.);
+        assert_eq!(device.0.lock().unwrap().last().unwrap(), "0.3.2");
+        assert!(join.find("connect-update-app").is_none());
+        join.update(|s, _| {
+            s.app_update_device(DeviceEvent::AppInstalled(Err("Invalid signature".into())));
+        });
+        join.frame(1. / 60.);
+        assert!(join.find("connect-error").is_some());
+        join.click("connect-back");
+        join.frame(1. / 60.);
+        assert!(join.find("connect-version").is_none());
+        assert!(join.state.machines.connect.is_some());
+
+        let mut s = State::default();
+        scene_host(&mut s);
+        s.joined(
+            0,
+            Err(ftll_client::remote::JoinError::Version(
+                ftll_client::app_update::Skew::App("9.0.0".into()),
+            )),
+        );
+        let mut host = Runtime::new(
+            s,
+            crate::view,
+            (1180., 760.),
+            Env {
+                system_dark: true,
+                scale: 2.,
+            },
+        );
+        host.frame(0.);
+        assert!(host.find("connect-version").is_some());
+        assert!(host.find("connect-update-app").is_none());
+        host.click("connect-back");
+        host.frame(1. / 60.);
+        assert!(host.find("connect-link").is_some());
     }
 
     /// The app on another build than its commander offers "Restart to update": it asks for the

@@ -459,7 +459,8 @@ impl State {
             // Organize (N1): what installing the ftll command did.
             DeviceEvent::Cli(outcome) => self.cli_installed(outcome),
             // Self-update (U6): taken above.
-            DeviceEvent::BundledBuild(_) | DeviceEvent::AppInstalled(_) => {}
+            DeviceEvent::BundledBuild(_) | DeviceEvent::AppInstalled(_) | DeviceEvent::AppPrepared { .. } => {
+            }
             DeviceEvent::Read {
                 request,
                 path,

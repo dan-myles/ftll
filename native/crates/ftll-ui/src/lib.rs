@@ -418,7 +418,11 @@ fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Inner {
     /// A pairing's outcome: on success this Mac is a client of that commander, and the window
     /// connects to it.
-    fn linked(&self, outcome: Result<(ftll_client::remote::Remote, String), String>, attempt: u64) {
+    fn linked(
+        &self,
+        outcome: Result<(ftll_client::remote::Remote, String), ftll_client::remote::JoinError>,
+        attempt: u64,
+    ) {
         match outcome {
             Ok((remote, commander)) => {
                 *locked(&self.key) = Some(remote.key());

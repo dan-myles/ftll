@@ -71,6 +71,8 @@ pub enum Update {
     // Offline upgrades (U7)
     /// A refusal can name an exact release even before a link is up.
     AppUpgrade(Option<String>),
+    /// The remote host must move forward. Never install an older app for it.
+    ConstructUpgrade(String),
     // Connection lamp (O2)
     /// What the link to the commander is: on connecting, and again when its route or round trip
     /// changes.
@@ -509,6 +511,7 @@ pub struct Store {
     pub connection: Connection,
     /// A staged fleet release or a refusal offer. A new link replaces the old offer.
     pub app_upgrade: Option<String>,
+    pub construct_upgrade: Option<String>,
     // Connection lamp (O2)
     /// The live link's route and round trip, while connected.
     pub link: Option<LinkInfo>,
@@ -568,6 +571,7 @@ impl Store {
                 }
                 self.log = Some(log);
                 self.app_upgrade = None;
+                self.construct_upgrade = None;
                 self.connection = Connection::Connected { machine };
             }
             Update::Disconnected { reason } => {
@@ -575,7 +579,14 @@ impl Store {
                 self.link = None;
                 self.flows = None;
             }
-            Update::AppUpgrade(version) => self.app_upgrade = version,
+            Update::AppUpgrade(version) => {
+                self.construct_upgrade = None;
+                self.app_upgrade = version;
+            }
+            Update::ConstructUpgrade(version) => {
+                self.app_upgrade = None;
+                self.construct_upgrade = Some(version);
+            }
             Update::Link(info) => self.link = Some(info),
             Update::Stream { topic, item } => self.apply_stream(topic, item),
             Update::Replied { .. } => self.last_error = None,
