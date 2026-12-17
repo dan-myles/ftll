@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 ftll-keychain.workspace = true
 ftll-link.workspace = true
+ftll-retry.workspace = true
 bytes.workspace = true
 ftll-protocol.workspace = true
 ftll-release.workspace = true

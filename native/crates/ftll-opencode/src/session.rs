@@ -86,6 +86,7 @@ use ftll_backend::{
     BackendError, BackendEvent, BackendEventKind, EventSink, Intent, Prompt as Message, Result, SessionId,
 };
 use ftll_protocol::{ApprovalId, ItemStatus, RunId, RunOutcome, TurnItemBody};
+use ftll_retry::{Backoff, Retry};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -102,8 +103,11 @@ use crate::requests::{Pending, Stale};
 use crate::routes::{Lookup, Out, Routes};
 use crate::shell_output;
 
-const FIRST_RECOVERY_RETRY: Duration = Duration::from_millis(200);
-const MAX_RECOVERY_RETRY: Duration = Duration::from_secs(5);
+/// The waits before reading a session or a subagent back again after a failed or unsettled read.
+const RECOVERY_RETRY: Backoff = Backoff {
+    first: Duration::from_millis(200),
+    max: Duration::from_secs(5),
+};
 /// Bracketed reads per snapshot before giving up for now: a session busy without pause keeps
 /// moving its sequence number, and is read again later rather than in a loop.
 const SNAPSHOT_TRIES: u32 = 4;
@@ -1132,7 +1136,7 @@ enum Recovery {
 struct Owed {
     through: u64,
     state: Recovery,
-    backoff: Duration,
+    retry: Retry,
     /// Our prompt was admitted before the read in flight began: what the read shows of it counts.
     admitted: bool,
 }
@@ -2246,7 +2250,7 @@ impl Session {
                 self.quarantine = Quarantine::Unknown;
                 self.owe();
                 // Not at once: a server refusing every interrupt would be asked in a loop.
-                let wait = (FIRST_RECOVERY_RETRY * 2u32.saturating_pow(self.refused)).min(MAX_RECOVERY_RETRY);
+                let wait = RECOVERY_RETRY.ceiling(self.refused);
                 self.refused = self.refused.saturating_add(1);
                 if let Some(owed) = self.owed.as_mut()
                     && matches!(owed.state, Recovery::Pending)
@@ -3037,7 +3041,7 @@ impl Session {
                 self.owed = Some(Owed {
                     through,
                     state: Recovery::Pending,
-                    backoff: FIRST_RECOVERY_RETRY,
+                    retry: Retry::new(RECOVERY_RETRY),
                     admitted: false,
                 });
             }
@@ -3232,8 +3236,7 @@ impl Session {
                 self.mapper.requests().end_read();
                 // Unknown for now: read again after a while.
                 tracing::warn!(session = %self.id, %error, "could not read the session; will retry");
-                owed.state = Recovery::RetryAt(Instant::now() + owed.backoff);
-                owed.backoff = (owed.backoff * 2).min(MAX_RECOVERY_RETRY);
+                owed.state = Recovery::RetryAt(Instant::now() + owed.retry.next_wait());
                 return;
             }
         };
@@ -4621,8 +4624,7 @@ impl Session {
                             read.attempt = 0;
                         } else {
                             read.attempt += 1;
-                            let wait = (FIRST_RECOVERY_RETRY * 2u32.saturating_pow(read.attempt))
-                                .min(MAX_RECOVERY_RETRY);
+                            let wait = RECOVERY_RETRY.ceiling(read.attempt);
                             read.retry_at = Some(Instant::now() + wait);
                         }
                     }
@@ -4703,7 +4705,7 @@ impl Session {
             Err(error) => {
                 tracing::debug!(session = %self.id, %child, %error, "could not read a subagent back; will retry");
                 read.attempt += 1;
-                let wait = (FIRST_RECOVERY_RETRY * 2u32.pow(read.attempt)).min(MAX_RECOVERY_RETRY);
+                let wait = RECOVERY_RETRY.ceiling(read.attempt);
                 read.retry_at = Some(Instant::now() + wait);
             }
         }

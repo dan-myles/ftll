@@ -10,10 +10,11 @@ use crate::support::echo::{self, Answer, Ask, note};
 use crate::support::{ECHO_BIN, commander, satellite};
 use ftll_link::transport::{memory, stdio, tcp};
 use ftll_link::{
-    Authenticator, Backoff, Cursor, Dialer, Inbound, Incoming, Link, LinkError, Reconnect, Session, Status,
-    Stopped, Stream, Trusted,
+    Authenticator, Cursor, Dialer, Inbound, Incoming, Link, LinkError, Reconnect, Session, Status, Stopped,
+    Stream, Trusted,
 };
 use ftll_protocol::link::{Hello, Refusal, RefusalCode, Role, Welcome};
+use ftll_retry::Backoff;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 

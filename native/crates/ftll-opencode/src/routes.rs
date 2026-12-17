@@ -25,6 +25,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use ftll_backend::SessionId;
+use ftll_retry::Backoff;
 use serde_json::{Value, json};
 
 use crate::held::HeldStore;
@@ -40,6 +41,10 @@ pub const MAX_LOOKUPS: usize = 8;
 /// interval.
 const FIRST_RETRY: Duration = Duration::from_millis(250);
 pub const SLOW_RETRY: Duration = Duration::from_secs(30);
+const LOOKUP_RETRY: Backoff = Backoff {
+    first: FIRST_RETRY,
+    max: SLOW_RETRY,
+};
 /// Where the pump's held events sit in the backend's [`HeldStore`].
 const HELD: &str = "pump/";
 
@@ -178,9 +183,7 @@ impl Routes {
                 Err(()) => {
                     let ask = self.asks.get_mut(session).expect("checked above");
                     ask.failures += 1;
-                    let wait = FIRST_RETRY
-                        .saturating_mul(1 << ask.failures.min(10))
-                        .min(SLOW_RETRY);
+                    let wait = LOOKUP_RETRY.ceiling(ask.failures);
                     ask.state = Asking::Waiting(now + wait);
                 }
                 // Known meanwhile, from OpenCode's own events or a root's claim: that stands.

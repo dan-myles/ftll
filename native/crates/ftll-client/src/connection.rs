@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ftll_link::reconnect::{Backoff, Cursor, Reconnect, Session, Status, Stopped};
+use ftll_link::reconnect::{Cursor, Reconnect, Session, Status, Stopped};
 use ftll_link::transport::tcp::TcpDialer;
 use ftll_link::{Dialer, Inbound, Incoming, Link, LinkConfig, LinkError, Payload, Stream};
 use ftll_protocol::backup::Archive;
@@ -22,6 +22,7 @@ use ftll_protocol::{
     ClientRequest, Command, Delivery, ErrorCode, LogId, Notification, Reply, Request, RequestId, RpcError,
     Seq, StreamItem, ThreadId,
 };
+use ftll_retry::Backoff;
 // Files panel
 use ftll_protocol::files::{GrepQuery, Scope};
 use sha2::{Digest, Sha256};

@@ -9,6 +9,7 @@ publish.workspace = true
 base64.workspace = true
 ftll-backend.workspace = true
 ftll-protocol.workspace = true
+ftll-retry.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 jiff.workspace = true

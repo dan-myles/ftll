@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use ftll_retry::{Backoff, Retry};
 use futures_util::StreamExt;
 use serde_json::Value;
 use tokio::sync::watch;
@@ -15,11 +16,15 @@ use crate::sse::SseDecoder;
 
 /// OpenCode sends a heartbeat every 10 to 15 seconds; this much silence means the stream is stuck.
 const SILENCE: Duration = Duration::from_secs(45);
-const MAX_BACKOFF: Duration = Duration::from_secs(5);
+/// The waits before opening the stream again.
+const REOPEN: Backoff = Backoff {
+    first: Duration::from_millis(250),
+    max: Duration::from_secs(5),
+};
 
 /// Runs until the daemon stops listening.
 pub async fn run(shared: Arc<Shared>) {
-    let mut backoff = Duration::from_millis(250);
+    let mut reopen = Retry::new(REOPEN);
     while shared.listening() {
         let mut replaced = shared.servers.subscribe();
         replaced.borrow_and_update();
@@ -27,7 +32,7 @@ pub async fn run(shared: Arc<Shared>) {
         match client.events().await {
             Ok(response) => {
                 tracing::debug!(base = client.base(), "opencode event stream opened");
-                backoff = Duration::from_millis(250);
+                reopen.reset();
                 let ended = read(&shared, &client, response, &mut replaced).await;
                 shared.stream_down().await;
                 tracing::warn!(reason = %ended, "opencode event stream ended; reconnecting");
@@ -36,8 +41,7 @@ pub async fn run(shared: Arc<Shared>) {
                 tracing::warn!(base = client.base(), %error, "could not open the opencode event stream")
             }
         }
-        tokio::time::sleep(backoff).await;
-        backoff = (backoff * 2).min(MAX_BACKOFF);
+        tokio::time::sleep(reopen.next_wait()).await;
     }
 }
 

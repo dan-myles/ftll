@@ -42,5 +42,5 @@ pub use link::{
     Accepted, Inbound, Incoming, IncomingRequest, LOCAL_LANE_WINDOW, LOCAL_RTT, Link, LinkConfig, MIN_FRAME,
     Payload, PendingReply, Remote,
 };
-pub use reconnect::{Backoff, Cursor, Reconnect, Session, Status, Stopped};
+pub use reconnect::{Cursor, Reconnect, Session, Status, Stopped};
 pub use transport::{Dialer, Mux, Route, RouteInfo, Stream};

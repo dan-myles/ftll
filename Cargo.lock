@@ -2335,6 +2335,7 @@ dependencies = [
  "ftll-link",
  "ftll-protocol",
  "ftll-release",
+ "ftll-retry",
  "jiff",
  "serde_json",
  "sha2 0.10.9",
@@ -2436,6 +2437,7 @@ version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "ftll-protocol",
+ "ftll-retry",
  "futures-util",
  "getrandom 0.3.4",
  "iroh",
@@ -2477,6 +2479,7 @@ dependencies = [
  "base64 0.22.1",
  "ftll-backend",
  "ftll-protocol",
+ "ftll-retry",
  "futures-util",
  "getrandom 0.3.4",
  "jiff",
@@ -2560,6 +2563,10 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
 ]
+
+[[package]]
+name = "ftll-retry"
+version = "0.2.0"
 
 [[package]]
 name = "ftll-satellite"

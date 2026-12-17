@@ -302,7 +302,10 @@ async fn a_restart_runs_only_the_audited_opencode_version() {
             subscribe: Duration::from_secs(3),
             ..Default::default()
         },
-        restart: (Duration::from_millis(20), Duration::from_millis(100)),
+        restart: ftll_retry::Backoff {
+            first: Duration::from_millis(20),
+            max: Duration::from_millis(100),
+        },
         ..ServerConfig::default()
     };
     let (sink, _events) = crate::transcript_events();

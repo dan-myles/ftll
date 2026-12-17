@@ -25,6 +25,7 @@ members = [
     "native/crates/ftll-webview",
     "native/crates/ftll-video",
     "native/crates/ftll-release",
+    "native/crates/ftll-retry",
 ]
 
 [workspace.package]
@@ -57,6 +58,7 @@ ftll-otlp = { path = "native/crates/ftll-otlp" }
 ftll-webview = { path = "native/crates/ftll-webview" }
 ftll-video = { path = "native/crates/ftll-video" }
 ftll-release = { path = "native/crates/ftll-release" }
+ftll-retry = { path = "native/crates/ftll-retry" }
 # V1: machines rented from a provider (Boat).
 ftll-provision = { path = "native/crates/ftll-provision" }
 

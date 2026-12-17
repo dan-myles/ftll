@@ -59,6 +59,8 @@ pub use server::{Server, ServerConfig};
 use std::sync::Arc;
 use std::time::Duration;
 
+use ftll_retry::Retry;
+
 use api::Api;
 use ftll_backend::{
     Backend, BackendError, Capabilities, EventSink, ForkPoint, Forked, MessageRef, Models, Prompt, Result,
@@ -488,8 +490,7 @@ async fn supervise(
     shared: Arc<Shared>,
     mut planned: tokio::sync::mpsc::UnboundedReceiver<Restart>,
 ) {
-    let (first, max) = config.restart;
-    let mut backoff = first;
+    let mut restarts = Retry::new(config.restart);
     let mut started = tokio::time::Instant::now();
     let mut open = true;
     loop {
@@ -502,7 +503,7 @@ async fn supervise(
                 tracing::warn!("restarting opencode serve to settle a Stop it never answered");
                 shared.server_down("OpenCode restarted to settle a Stop it never answered.").await;
                 server.stop(PLANNED_STOP).await;
-                server = start_until_up(&config, &shared, &mut backoff, max, Wait::AfterFailure).await;
+                server = start_until_up(&config, &shared, &mut restarts, Wait::AfterFailure).await;
                 started = tokio::time::Instant::now();
                 continue;
             }
@@ -526,7 +527,7 @@ async fn supervise(
                     Err(error) => {
                         tracing::error!(%error, "opencode serve didn't start with the new config; retrying");
                         let _ = done.send(Err(error));
-                        start_until_up(&config, &shared, &mut backoff, max, Wait::First).await
+                        start_until_up(&config, &shared, &mut restarts, Wait::First).await
                     }
                 };
                 started = tokio::time::Instant::now();
@@ -542,9 +543,9 @@ async fn supervise(
         shared.server_down(&message).await;
         drop(server);
         if started.elapsed() >= STABLE {
-            backoff = first;
+            restarts.reset();
         }
-        server = start_until_up(&config, &shared, &mut backoff, max, Wait::First).await;
+        server = start_until_up(&config, &shared, &mut restarts, Wait::First).await;
         started = tokio::time::Instant::now();
         tracing::info!("opencode serve restarted");
     }
@@ -557,20 +558,18 @@ enum Wait {
     AfterFailure,
 }
 
-/// Starts a server with `config` until one comes up and tells the sessions it is up. Each wait is
-/// `backoff`, which doubles up to `max` and carries over to the next outage.
+/// Starts a server with `config` until one comes up and tells the sessions it is up. The waits
+/// carry over to the next outage until a server stays up.
 async fn start_until_up(
     config: &ServerConfig,
     shared: &Arc<Shared>,
-    backoff: &mut Duration,
-    max: Duration,
+    restarts: &mut Retry,
     wait: Wait,
 ) -> Server {
     let mut waits = matches!(wait, Wait::First);
     loop {
         if waits {
-            tokio::time::sleep(*backoff).await;
-            *backoff = (*backoff * 2).min(max);
+            tokio::time::sleep(restarts.next_wait()).await;
         }
         waits = true;
         match Server::start(config).await {

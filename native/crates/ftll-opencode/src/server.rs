@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ftll_backend::{BackendError, Result};
+use ftll_retry::Backoff;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStdin};
 
@@ -39,9 +40,9 @@ pub struct ServerConfig {
     pub env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     /// Extra arguments, between `serve` and `--hostname 127.0.0.1 --port N`.
     pub extra_args: Vec<String>,
-    /// The wait before restarting a server that died, doubling up to `.1` while restarts keep
-    /// failing or servers keep dying soon after starting.
-    pub restart: (Duration, Duration),
+    /// The waits before restarting a server that died, growing while restarts keep failing or
+    /// servers keep dying soon after starting.
+    pub restart: Backoff,
 }
 
 // Loadouts: the environment may carry secrets, so debug output names its variables only.
@@ -61,8 +62,10 @@ impl std::fmt::Debug for ServerConfig {
     }
 }
 
-const FIRST_RESTART: Duration = Duration::from_secs(1);
-const MAX_RESTART: Duration = Duration::from_secs(30);
+const RESTART: Backoff = Backoff {
+    first: Duration::from_secs(1),
+    max: Duration::from_secs(30),
+};
 
 impl Default for ServerConfig {
     fn default() -> Self {
@@ -75,7 +78,7 @@ impl Default for ServerConfig {
             watchdog: Launch::default(),
             env: Vec::new(),
             extra_args: Vec::new(),
-            restart: (FIRST_RESTART, MAX_RESTART),
+            restart: RESTART,
         }
     }
 }

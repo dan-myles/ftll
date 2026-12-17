@@ -1,10 +1,11 @@
-//! Keeping a dialed link up: jittered exponential backoff, and a resume hook so the caller can
+//! Keeping a dialed link up: jittered exponential backoff ([`Backoff`]), and a resume hook so the caller can
 //! resubscribe and resend from its last cursor on every new link.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ftll_protocol::link::{Refusal, RefusalCode, Welcome};
+use ftll_retry::Backoff;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -12,39 +13,6 @@ use crate::error::LinkError;
 use crate::link::{Incoming, Link, LinkConfig, Remote};
 use crate::rng::Rng;
 use crate::transport::Dialer;
-
-/// Exponential backoff with "equal jitter": attempt `n` waits a uniform time in
-/// `[ceiling(n) / 2, ceiling(n)]`, where `ceiling(n) = min(first * 2^n, max)`. Half the delay is
-/// guaranteed, so retries never hammer; the other half spreads a fleet's reconnects apart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Backoff {
-    pub first: Duration,
-    pub max: Duration,
-}
-
-impl Default for Backoff {
-    fn default() -> Self {
-        Self {
-            first: Duration::from_millis(200),
-            max: Duration::from_secs(10),
-        }
-    }
-}
-
-impl Backoff {
-    /// The longest wait before retry `attempt` (0-based).
-    pub fn ceiling(&self, attempt: u32) -> Duration {
-        let factor = 1u32.checked_shl(attempt).unwrap_or(u32::MAX);
-        self.first.saturating_mul(factor).min(self.max)
-    }
-
-    /// The wait before retry `attempt`: uniform in `[ceiling / 2, ceiling]`.
-    pub fn delay(&self, attempt: u32, rng: &mut Rng) -> Duration {
-        let ceiling = self.ceiling(attempt);
-        let half = ceiling / 2;
-        half + (ceiling - half).mul_f64(rng.unit())
-    }
-}
 
 /// The caller's resume position, shared between the code that advances it and the reconnect
 /// loop that hands it to [`Session::resume`].
@@ -233,7 +201,7 @@ impl<D: Dialer> Reconnect<D> {
                 }
                 Err(error) => error.to_string(),
             };
-            let delay = self.backoff.delay(attempt, &mut self.rng);
+            let delay = self.backoff.delay(attempt, self.rng.unit());
             tracing::debug!(peer = %self.dialer.describe(), %reason, ?delay, "link down; retrying");
             self.status.send_replace(Status::Retrying {
                 attempt: attempt + 1,
@@ -251,45 +219,5 @@ impl<D: Dialer> Reconnect<D> {
     fn stop(&self) -> Stopped {
         self.status.send_replace(Status::Stopped);
         Stopped::Shutdown
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ceilings_double_then_cap() {
-        let backoff = Backoff {
-            first: Duration::from_millis(100),
-            max: Duration::from_secs(3),
-        };
-        let ceilings: Vec<u64> = (0..8).map(|n| backoff.ceiling(n).as_millis() as u64).collect();
-        assert_eq!(ceilings, [100, 200, 400, 800, 1600, 3000, 3000, 3000]);
-        assert_eq!(backoff.ceiling(u32::MAX), Duration::from_secs(3));
-    }
-
-    #[test]
-    fn delays_stay_within_half_and_full_ceiling() {
-        let backoff = Backoff::default();
-        let mut rng = Rng::new(9);
-        for attempt in 0..40 {
-            let ceiling = backoff.ceiling(attempt);
-            let mut seen_low = false;
-            let mut seen_high = false;
-            for _ in 0..500 {
-                let delay = backoff.delay(attempt, &mut rng);
-                assert!(
-                    delay >= ceiling / 2 && delay <= ceiling,
-                    "{delay:?} outside {ceiling:?}"
-                );
-                seen_low |= delay < ceiling * 3 / 5;
-                seen_high |= delay > ceiling * 9 / 10;
-            }
-            assert!(
-                seen_low && seen_high,
-                "jitter spreads across the range at attempt {attempt}"
-            );
-        }
     }
 }

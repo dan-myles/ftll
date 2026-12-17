@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use std::sync::Arc;
 
+use ftll_retry::Backoff;
 use tokio::sync::mpsc;
 
 use crate::api::Api;
@@ -21,7 +22,11 @@ use crate::session::Input;
 /// How often a running shell's output is read: a few frames, and the coalescer joins what arrives
 /// between flushes.
 const POLL: Duration = Duration::from_millis(150);
-const MAX_RETRY: Duration = Duration::from_secs(2);
+/// The poll, longer after each failed read in a row.
+const RETRY: Backoff = Backoff {
+    first: POLL,
+    max: Duration::from_secs(2),
+};
 
 /// Reads `watch`'s output until aborted, handing each new chunk to the session task as `input`
 /// makes it, in order, waiting when its inbox is full. Stops when the task is gone.
@@ -32,7 +37,7 @@ pub async fn read(
     input: impl Fn(String) -> Input,
 ) {
     let mut cursor = 0;
-    let mut wait = POLL;
+    let mut failures = 0;
     loop {
         match api
             .shell_output(watch.shell.clone(), watch.directory.clone(), cursor)
@@ -40,7 +45,7 @@ pub async fn read(
         {
             Ok((output, next)) => {
                 cursor = next;
-                wait = POLL;
+                failures = 0;
                 if !output.is_empty() {
                     let Some(inbox) = inbox.upgrade() else { return };
                     if inbox.send(input(output)).await.is_err() {
@@ -50,9 +55,9 @@ pub async fn read(
             }
             Err(error) => {
                 tracing::debug!(%error, shell = %watch.shell, "could not read a shell's output; will retry");
-                wait = (wait * 2).min(MAX_RETRY);
+                failures += 1;
             }
         }
-        tokio::time::sleep(wait).await;
+        tokio::time::sleep(RETRY.ceiling(failures)).await;
     }
 }

@@ -1,0 +1,9 @@
+[package]
+name = "ftll-retry"
+description = "FTLL's one retry policy: exponential backoff, with or without jitter"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
