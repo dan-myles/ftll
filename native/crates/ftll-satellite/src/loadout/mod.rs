@@ -60,10 +60,16 @@ fn internal(error: impl std::fmt::Display) -> RpcError {
 /// while they are being started.
 #[derive(Debug, Default)]
 pub struct Gate {
-    lock: RwLock<()>,
+    lock: Arc<RwLock<()>>,
 }
 
 impl Gate {
+    /// Stop admission across the binary swap. An in-flight start or loadout
+    /// restart gets to finish first.
+    pub(crate) fn try_close(&self) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
+        self.lock.clone().try_write_owned().ok()
+    }
+
     /// Held while a run is being admitted and handed to the backend.
     pub async fn admit(&self) -> RwLockReadGuard<'_, ()> {
         self.lock.read().await

@@ -358,7 +358,10 @@ fn commander(args: Vec<String>) -> ExitCode {
 async fn run_commander(config: ftll_commander::Config) -> std::io::Result<()> {
     // Auto-updates (U7)
     let dir = config.data_dir.clone();
-    let updater = std::sync::Arc::new(release::CommanderApply { dir: dir.clone() });
+    let updater = std::sync::Arc::new(release::CommanderApply {
+        dir: dir.clone(),
+        home: None,
+    });
     let listening = move |addr| {
         release::ready(&dir);
         let mut stdout = std::io::stdout().lock();

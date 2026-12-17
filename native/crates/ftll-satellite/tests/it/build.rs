@@ -251,12 +251,19 @@ async fn a_dirty_tree_builds_on_a_host_and_the_second_build_sends_almost_nothing
     });
     ready.await.expect("the command started");
     assert!(status.running);
+    let daemon = ftll_testkit::Daemon::start(root.path()).await;
+    let admission = ftll_satellite::update::Admission::new(&daemon.orchestrator, Some(host.clone()));
+    assert_eq!(admission.try_idle().await.unwrap_err(), (0, 1));
     host.stop("b3").await.unwrap();
     status = tokio::time::timeout(std::time::Duration::from_secs(60), host.wait("b3"))
         .await
         .unwrap()
         .unwrap();
     assert!(status.cancelled && !status.running, "{status:?}");
+    assert!(
+        admission.try_idle().await.is_ok(),
+        "finished build released admission"
+    );
     // A build this machine doesn't know is not found; one it lost to a restart says so.
     assert!(host.status("nope").await.is_err());
     let restarted = Host::new(root.path().join("host"), host_blobs.clone());

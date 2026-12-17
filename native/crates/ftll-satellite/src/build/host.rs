@@ -104,6 +104,11 @@ pub struct Host {
 }
 
 impl Host {
+    /// Includes a build from its claim until its result is on disk.
+    pub(crate) fn running(&self) -> usize {
+        lock(&self.live).len()
+    }
+
     pub fn new(dir: PathBuf, blobs: PathBuf) -> Self {
         Self {
             dir,

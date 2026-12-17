@@ -234,6 +234,7 @@ pub fn ready(dir: &Path) {
 
 /// How `ftll up` and `ftll commander` put a release in place of themselves.
 pub struct CommanderApply {
+    pub home: Option<ftll_satellite::update::Home>,
     /// The commander's data folder: its lock and ready mark.
     pub dir: PathBuf,
 }
@@ -265,6 +266,16 @@ impl CommanderApply {
 }
 
 impl ftll_commander::release::Apply for CommanderApply {
+    fn admit(&self) -> ftll_commander::release::Admission<'_> {
+        Box::pin(async {
+            let Some(home) = &self.home else {
+                return Ok(Box::new(()) as Box<dyn Send>);
+            };
+            let gate = home.get().ok_or((0u32, 0u32))?;
+            Ok(Box::new(gate.try_idle().await?) as Box<dyn Send>)
+        })
+    }
+
     fn target(&self) -> Result<install::Target, String> {
         let exe = Self::exe()?;
         if exe.components().any(|part| part.as_os_str() == "target") {

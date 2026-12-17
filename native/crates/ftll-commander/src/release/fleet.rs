@@ -144,8 +144,6 @@ impl Rollout {
             }
         } else if previous.is_some_and(|f| f.accepted) {
             row.change(Progress::Restarting);
-        } else if previous.is_some() {
-            row.change(Progress::Downloading { percent: None });
         } else if machine.status != ftll_protocol::machine::MachineStatus::Online {
             row.change(Progress::Offline);
         } else if theirs.is_none() {
@@ -161,7 +159,9 @@ impl Rollout {
             });
         } else {
             row.change(Progress::Downloading { percent: None });
-            return Action::Send(row.participant.attempt);
+            if previous.is_none() {
+                return Action::Send(row.participant.attempt);
+            }
         }
         Action::Wait
     }

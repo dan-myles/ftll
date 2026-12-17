@@ -50,7 +50,13 @@ fn start(exe: &Path, args: &[String]) -> std::io::Result<Child> {
 fn came_back(ready: &Path, child: &mut Child, limit: Duration) -> bool {
     let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
-        if ready.exists() {
+        // A stale mark, or a different process registering in the same
+        // folder, cannot certify the child the watchdog just started.
+        if std::fs::read_to_string(ready)
+            .ok()
+            .and_then(|pid| pid.trim().parse::<u32>().ok())
+            == Some(child.id())
+        {
             return true;
         }
         if let Ok(Some(status)) = child.try_wait() {
@@ -60,6 +66,17 @@ fn came_back(ready: &Path, child: &mut Child, limit: Duration) -> bool {
         std::thread::sleep(TICK);
     }
     false
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn another_process_registering_cannot_prevent_rollback() {
+    let root = tempfile::tempdir().unwrap();
+    let ready = root.path().join("update-ready");
+    std::fs::write(&ready, std::process::id().to_string()).unwrap();
+    let mut child = Command::new("true").spawn().unwrap();
+    assert!(!came_back(&ready, &mut child, Duration::from_secs(60)));
+    child.wait().unwrap();
 }
 
 pub fn watch(args: Vec<String>) -> ExitCode {

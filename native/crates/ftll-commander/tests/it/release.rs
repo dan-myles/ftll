@@ -1,5 +1,5 @@
 //! Auto-updates (U7): the commander downloads and verifies its channel's release, and applies it
-//! only once no turn runs anywhere in the fleet.
+//! during a quiet window or, for an explicit rollout, once its own work finishes.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -226,6 +226,40 @@ async fn fleet_retries_only_the_failed_attempt_and_recovers_a_stalled_handover()
     assert_eq!(failed.participants[1].progress, Progress::Queued);
     assert!(recorder.applied.lock().unwrap().is_empty());
 
+    // The Construct goes first. One local turn holds it back, but the
+    // other machine's turn can finish while the Construct is restarting.
+    let mut home = Daemon::start(&prepared(root.path(), "home")).await;
+    let _local = home.dial_commander("home", local(&hq, addr), HEARTBEAT);
+    online(&hq, "home").await;
+    for machine in ["home", "sat"] {
+        let project = add(
+            &mut app,
+            &folder(root.path(), &format!("app-{machine}")),
+            machine,
+            None,
+        )
+        .await;
+        let thread = create(&mut app, &project, Place::Auto).await;
+        app.command(Command::MessageSend {
+            thread: thread.id,
+            text: "hang".into(),
+            attachments: Default::default(),
+            delivery: Default::default(),
+        })
+        .await
+        .unwrap();
+    }
+    until("both turns mirrored", async || {
+        let shell = hq.read(|core| core.shell_snapshot()).await.ok()?;
+        (shell
+            .threads
+            .iter()
+            .filter(|t| t.status == ThreadStatus::Running)
+            .count()
+            == 2)
+            .then_some(())
+    })
+    .await;
     publish();
     let retry = Command::Update(wire::Command::Retry {
         version: version.clone(),
@@ -235,10 +269,36 @@ async fn fleet_retries_only_the_failed_attempt_and_recovers_a_stalled_handover()
     let (a, b) = tokio::join!(app.command(retry.clone()), other.command(retry.clone()));
     a.unwrap();
     b.unwrap();
+    until("only the local turn blocks handover", async || {
+        let rollout = status(&mut app).await.fleet?;
+        matches!(
+            rollout.participants[0].progress,
+            Progress::Waiting {
+                threads: 1,
+                builds: 0
+            }
+        )
+        .then_some(())
+    })
+    .await;
+    assert!(recorder.applied.lock().unwrap().is_empty());
+    home.backend.complete(&home.backend.last_session());
     until("the verified handover", async || {
         (!recorder.applied.lock().unwrap().is_empty()).then_some(())
     })
     .await;
+    let shell = hq.read(|core| core.shell_snapshot()).await.unwrap();
+    assert!(
+        shell
+            .threads
+            .iter()
+            .any(|t| t.machine == Some("sat".into()) && t.status == ThreadStatus::Running)
+    );
+    assert_eq!(
+        sat.backend.interrupts.load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+    sat.backend.complete(&sat.backend.last_session());
     app.command(fleet).await.unwrap();
     let logs = Command::Update(wire::Command::Logs {
         version: version.clone(),

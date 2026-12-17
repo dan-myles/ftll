@@ -123,7 +123,8 @@ release. Machines that haven't updated yet must then be updated by hand once
   update, then waits for running turns and builds to finish and for its quiet hour, if set.
 - **Fleet updates.** An administrator starts `update.fleet` with the version shown at confirmation.
   The Construct records that version and each machine's progress in `updates/fleet.json` before
-  handing off to the updater. After restart it checks the version actually running. `update.logs`
+  handing off to the updater. It goes first, as soon as local turns and builds finish. Work on
+  other machines can continue. After restart it checks the version actually running. `update.logs`
   returns the last 32 state changes for one machine. `update.retry` names the version, machine and
   failed attempt, so two retries of the same failure start one download.
 - **Satellites follow in lockstep.** Once the construct runs version V, it tells each satellite to
@@ -131,10 +132,14 @@ release. Machines that haven't updated yet must then be updated by hand once
   same checks, installs it and restarts under U6's watchdog. A satellite only installs the version
   its construct names, so it never gets ahead of the construct. If the construct moved to a
   newer protocol, the refusal gives both protocol numbers and the Construct's release version.
-  The satellite fetches that release from its own source, verifies it and links again.
+  The satellite fetches that release from its own source and verifies it. In both cases it
+  checks again for local turns and builds just before swapping and blocks new starts through
+  restart. If the new process doesn't register within 60 seconds, the watchdog restores the
+  previous build. A refused connection won't automatically reinstall the same failed release.
+  Check `update.log` in the satellite data folder before retrying it manually.
 - **Settings.** `updates.channel` (stable, nightly), `updates.auto` (on by default) and
   `updates.window` (`idle`: once no turn runs; `night`: at 3:00, once no turn runs). Only a
-  running turn or build holds an update back. A turn waiting on an approval doesn't. Auto-update governs only
+  running turn or build holds an update back, including a live turn waiting for approval. Auto-update governs only
   when the construct applies; machines always follow the construct they run with.
 - **The Mac app** normally takes its bundle from its construct with **Restart to update**.
   If a newer construct refuses the link because the protocols differ, choose **Update this app**.

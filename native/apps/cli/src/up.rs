@@ -117,7 +117,9 @@ pub async fn run(mut up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Res
         ftll_commander::Commander::open_with(&commander_dir, up.satellite.machine.clone(), Some(home))
             .await?;
     // Auto-updates (U7)
+    let home = ftll_satellite::update::Home::default();
     commander.set_updater(std::sync::Arc::new(crate::release::CommanderApply {
+        home: Some(home.clone()),
         dir: commander_dir.clone(),
     }));
     // The home satellite's link: in memory, no port, no credential.
@@ -141,7 +143,7 @@ pub async fn run(mut up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Res
     };
     let result = tokio::select! {
         served = ftll_commander::listen_and_serve(commander.clone(), up.listen.as_ref(), up.port, &up.network, listening) => served,
-        ran = ftll_satellite::run_via(up.satellite, |_| {}, Some(address)) => ran,
+        ran = ftll_satellite::run_via(up.satellite, |_| {}, Some(address), Some(home)) => ran,
     };
     links.abort();
     result

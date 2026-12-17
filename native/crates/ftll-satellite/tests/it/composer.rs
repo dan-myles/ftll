@@ -115,6 +115,46 @@ async fn snapshot(addr: std::net::SocketAddr, thread: &Thread) -> ThreadSnapshot
 }
 
 #[tokio::test]
+async fn a_restart_excludes_new_work_only_after_the_last_turn_finishes() {
+    use futures_util::FutureExt;
+
+    let mut s = setup().await;
+    let admission = ftll_satellite::update::Admission::new(&s.daemon.orchestrator, None);
+    let gate = &s.daemon.orchestrator.gate;
+    let starting = gate.admit().await;
+    assert_eq!(
+        admission.try_idle().await.unwrap_err(),
+        (0, 0),
+        "a start is in flight"
+    );
+    drop(starting);
+    s.client
+        .command(send(&s.thread, "hang", Delivery::Queue))
+        .await
+        .unwrap();
+    assert_eq!(admission.try_idle().await.unwrap_err(), (1, 0));
+    s.daemon.backend.complete(&s.daemon.backend.last_session());
+    events_until(&mut s.client, |event| matches!(event, Event::RunFinished { .. })).await;
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        loop {
+            if let Ok(guard) = admission.try_idle().await {
+                break guard;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("turn drained");
+    let mut next = std::pin::pin!(gate.admit());
+    assert!(next.as_mut().now_or_never().is_none(), "closed through handover");
+    drop(closed);
+    assert!(
+        next.now_or_never().is_some(),
+        "a failed handover reopens admission"
+    );
+}
+
+#[tokio::test]
 async fn a_queued_message_is_sent_when_the_run_completes() {
     let Setup {
         daemon,

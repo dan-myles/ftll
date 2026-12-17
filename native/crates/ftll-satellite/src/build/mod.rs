@@ -78,6 +78,16 @@ impl Builds {
         link: &Link,
         command: Command,
     ) -> Result<Reply, RpcError> {
+        // A restart cannot pass between the last idle check and a new build's
+        // claim. Leave status, logs and stop available while a build drains.
+        let _admitted = match command {
+            Command::Start(_)
+            | Command::SecretRun { .. }
+            | Command::Snapshot { .. }
+            | Command::Bundle { .. }
+            | Command::Place { .. } => Some(orchestrator.gate.admit().await),
+            _ => None,
+        };
         match command {
             Command::SecretRun {
                 thread,

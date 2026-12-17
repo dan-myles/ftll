@@ -7,8 +7,8 @@
 //!   unpacked `ftll --version`) before anything else happens.
 //! - **Apply.** With `updates.auto` on (or after `update.now`), once the window allows
 //!   (`updates.window`: `idle`, or `night` for 3:00 local), and once no turn or build runs in the
-//!   fleet, the host's [`Apply`] puts the release in place and restarts this process. A commander
-//!   without one (a test, an embedder) checks and downloads but says it can't apply.
+//!   fleet (only on this host for an explicit fleet rollout), the host's [`Apply`] puts the release
+//!   in place and restarts this process. Without one, the Construct can only check and download.
 //! - **Follow.** Whatever `updates.auto` says (it governs only when the commander itself
 //!   updates), each machine announcing an older version than the commander's own is told to
 //!   take exactly the commander's version (`update.release`), from the same releases, once none
@@ -23,15 +23,14 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use ftll_protocol::machine::MachineStatus;
-use ftll_protocol::placement::Delivery;
 use ftll_protocol::update::{self as wire, Available, Checked, Command, MachineVersion, Phase, Status};
 use ftll_protocol::{
-    Command as MachineCommand, ErrorCode, MachineId, Reply, RequestId, RpcError, ThreadStatus,
+    ClientRequest, Command as MachineCommand, ErrorCode, MachineId, Reply, Request, RequestId, RpcError,
+    ThreadStatus,
 };
 use ftll_release::{Channel, Release, Source, Version, install};
 
 use crate::Commander;
-use crate::server::router::forward;
 
 /// Under the commander's data folder: downloaded releases, and [`STATE`].
 pub const FOLDER: &str = "updates";
@@ -43,8 +42,18 @@ const HANDOVER: Duration = Duration::from_secs(180);
 /// How long after a failed `update.release` a machine is asked again.
 const RETRY_MACHINE: Duration = Duration::from_secs(10 * 60);
 
+/// A home satellite closes local admission and returns a guard that the
+/// Construct holds until it exits. Zero counts on a refusal mean a start or
+/// configuration change is still in flight.
+pub type Admission<'a> = futures_util::future::BoxFuture<'a, Result<Box<dyn Send>, (u32, u32)>>;
+
 /// The host's way to put a release in place of this commander and restart it.
 pub trait Apply: Send + Sync + 'static {
+    /// A standalone Construct has no local turn or build admission to close.
+    fn admit(&self) -> Admission<'_> {
+        Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })
+    }
+
     /// What a release replaces for this commander, or why it can't update itself.
     fn target(&self) -> Result<install::Target, String>;
     /// Puts `new` (the unpacked, verified binary or app of `version`) in place and restarts this
@@ -368,7 +377,7 @@ async fn maybe_apply(commander: &Arc<Commander>) {
     let live = commander.releases();
     let _one = live.checking.lock().await;
     let (_, auto, window) = policy(commander).await;
-    let (version, new) = {
+    let (version, new, fleet) = {
         let state = live.state();
         let Some((version, new)) = state.staged.clone() else {
             return;
@@ -386,23 +395,43 @@ async fn maybe_apply(commander: &Arc<Commander>) {
         {
             return;
         }
-        (version, new)
+        (version, new, explicit.is_some())
     };
     let Some(apply) = live.apply.get().cloned() else {
         return;
     };
-    let Ok(busy) = running(commander, None).await else {
-        return;
+    // update.now retains the old fleet-wide quiet window. For a pinned
+    // rollout the remote machines keep working through our restart.
+    let busy = match (fleet, commander.home()) {
+        (true, None) => Busy::default(),
+        (true, Some(home)) => match running(commander, Some(home)).await {
+            Ok(counts) => counts,
+            Err(_) => return,
+        },
+        (false, _) => match running(commander, None).await {
+            Ok(counts) => counts,
+            Err(_) => return,
+        },
     };
-    if busy.any() {
-        live.state().phase = Phase::Waiting {
-            version: version.to_string(),
-            running: busy.threads,
-            builds: busy.builds,
-        };
-        fleet::checkpoint(commander).await;
-        return;
-    }
+    let admission = if busy.any() {
+        Err((busy.threads, busy.builds))
+    } else {
+        apply.admit().await
+    };
+    let hold = match admission {
+        Ok(guard) => guard,
+        Err((running, builds)) => {
+            if running != 0 || builds != 0 {
+                live.state().phase = Phase::Waiting {
+                    version: version.to_string(),
+                    running,
+                    builds,
+                };
+                fleet::checkpoint(commander).await;
+            }
+            return;
+        }
+    };
     live.state().phase = Phase::Applying {
         version: version.to_string(),
     };
@@ -427,6 +456,7 @@ async fn maybe_apply(commander: &Arc<Commander>) {
             let (weak, dir) = (Arc::downgrade(commander), folder(commander).await);
             tokio::spawn(async move {
                 tokio::time::sleep(limit).await;
+                drop(hold);
                 let Some(commander) = weak.upgrade() else { return };
                 let _one = commander.releases().checking.lock().await;
                 {
@@ -559,18 +589,21 @@ async fn follow(commander: &Arc<Commander>) {
         tokio::spawn(async move {
             tracing::info!(%machine, %tag, "a machine takes the construct's release");
             let id = RequestId(format!("update-release-{machine}-{tag}-{attempt}"));
-            let outcome = tokio::time::timeout(
-                RETRY_MACHINE,
-                forward(
-                    &commander,
-                    &machine,
-                    id,
-                    MachineCommand::Update(Command::Release { tag, source: api }),
-                    Delivery::Now,
-                ),
-            )
-            .await
-            .unwrap_or_else(|_| Err(internal("The machine didn't answer the update request.")));
+            // A release request starts one watchdog. Don't replay it on the
+            // router's shorter timeout while the original is still staging.
+            let command = MachineCommand::Update(Command::Release { tag, source: api });
+            let request = ClientRequest::new(id, Request::Command(command));
+            let outcome = match commander.linked(&machine) {
+                Some(peer) => peer
+                    .link
+                    .request_within::<_, Reply>(&request, RETRY_MACHINE)
+                    .await
+                    .map_err(|error| match error {
+                        ftll_link::LinkError::Remote(error) => error,
+                        other => internal(other),
+                    }),
+                None => Err(internal("The machine disconnected before the update.")),
+            };
             let live = commander.releases();
             let mut state = live.state();
             if let Some(follow) = state.machines.get_mut(&machine)
@@ -579,6 +612,12 @@ async fn follow(commander: &Arc<Commander>) {
                 match outcome {
                     Ok(Reply::Accepted) => follow.accepted = true,
                     Ok(_) => follow.error = Some("Unexpected reply to the update.".into()),
+                    // A turn or build started during the download. Recheck
+                    // the mirror on the next tick, without charging a retry.
+                    Err(error) if error.code == ErrorCode::Expired => {
+                        state.machines.remove(&machine);
+                        return;
+                    }
                     Err(error) => {
                         tracing::warn!(%machine, %error, "a machine didn't take the release");
                         follow.error = Some(error.message);

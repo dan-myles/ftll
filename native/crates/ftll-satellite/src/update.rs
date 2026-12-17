@@ -20,6 +20,9 @@ use ftll_blobs::Blobs;
 /// Under the data folder: written with the satellite's pid each time it registers with its
 /// commander, so a watchdog knows the new build came back.
 pub const READY: &str = "update-ready";
+/// Keep a refused satellite from repeatedly reinstalling a release that
+/// failed to register and was rolled back by the watchdog.
+const PENDING: &str = "update-pending";
 /// Under the data folder: what the watchdog and the builds it starts print.
 pub const LOG: &str = "update.log";
 /// Under the data folder: left when an update couldn't put the old build back, saying what to
@@ -31,6 +34,54 @@ const FETCH: Duration = Duration::from_secs(600);
 fn internal(error: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Internal, error.to_string())
 }
+
+/// The in-process satellite publishes its gate once its runs and builds are ready.
+/// A Construct must hold off while its home satellite is still starting.
+pub type Home = Arc<std::sync::OnceLock<Admission>>;
+
+/// The same gate protects the last idle check on a joined satellite and on `ftll up`.
+pub struct Admission {
+    gate: Arc<crate::loadout::Gate>,
+    runs: Arc<dyn crate::loadout::Runs>,
+    host: Option<Arc<crate::build::host::Host>>,
+}
+
+impl Admission {
+    pub fn new<B: ftll_backend::Backend>(
+        orchestrator: &Arc<crate::Orchestrator<B>>,
+        host: Option<Arc<crate::build::host::Host>>,
+    ) -> Self {
+        Self {
+            gate: orchestrator.gate.clone(),
+            runs: orchestrator.clone(),
+            host,
+        }
+    }
+
+    /// Hold the returned guard through restart. Never hold a writer while work
+    /// drains: an active turn may itself need a build or another message.
+    pub async fn try_idle(&self) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>, (u32, u32)> {
+        let closed = self.gate.try_close();
+        let threads = self.runs.running().await as u32;
+        let builds = self.host.as_ref().map_or(0, |host| host.running() as u32);
+        match closed {
+            Some(guard) if threads == 0 && builds == 0 => Ok(guard),
+            _ => Err((threads, builds)),
+        }
+    }
+
+    async fn idle(&self) -> tokio::sync::OwnedRwLockWriteGuard<()> {
+        loop {
+            if let Ok(closed) = self.try_idle().await {
+                return closed;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+}
+
+/// Keep both the update claim and exclusive admission until the process exits.
+pub(crate) type Handover = (Busy, tokio::sync::OwnedRwLockWriteGuard<()>);
 
 /// What this machine needs to update itself.
 #[derive(Debug)]
@@ -109,23 +160,28 @@ impl Updater {
     }
 
     /// Marks this process as registered: a watchdog waiting on it is done.
-    pub fn registered(&self) {
+    pub async fn registered(&self) {
         let path = self.data_dir.join(READY);
-        if let Err(error) = std::fs::write(&path, std::process::id().to_string()) {
+        if let Err(error) = tokio::fs::write(&path, std::process::id().to_string()).await {
             tracing::warn!(%error, "writing the update-ready mark");
+            return;
+        }
+        let pending = self.data_dir.join(PENDING);
+        if tokio::fs::read_to_string(&pending).await.as_deref().ok() == Some(ftll_link::build::version()) {
+            let _ = tokio::fs::remove_file(pending).await;
         }
     }
 
-    /// Fetches and installs blob `blob` as this machine's binary. On success the caller
-    /// [`Updater::restart`]s, then answers.
-    pub async fn apply(
-        &self,
-        _busy: &Busy,
+    /// Apply a manually offered build under the same idle gate as signed releases.
+    pub(crate) async fn apply(
+        self: &Arc<Self>,
+        admission: Admission,
         blobs: &Blobs,
         link: &Link,
         blob: &BlobId,
         size: u64,
-    ) -> Result<(), RpcError> {
+    ) -> Result<Handover, RpcError> {
+        let busy = self.begin()?;
         // Refused before anything is downloaded.
         let exe = self.exe()?;
         let ticket = match link
@@ -148,10 +204,21 @@ impl Updater {
         };
         blobs.fetch(link, &ticket, blob, size).await?;
         let (from, expected) = (blobs.path(blob), blob.as_str().to_owned());
-        tokio::task::spawn_blocking(move || install_at(&exe, &from, &expected))
-            .await
-            .map_err(internal)?
-            .map_err(|error| internal(format!("installing the new build: {error}")))
+        let closed = admission.try_idle().await.map_err(|_| {
+            RpcError::new(
+                ErrorCode::Conflict,
+                "This machine is busy. Try again after its work finishes.",
+            )
+        })?;
+        let updater = self.clone();
+        tokio::task::spawn_blocking(move || {
+            install_at(&exe, &from, &expected)
+                .map_err(|error| internal(format!("installing the new build: {error}")))?;
+            updater.restart(&busy)?;
+            Ok((busy, closed))
+        })
+        .await
+        .map_err(internal)?
     }
 
     /// Starts the watchdog on the new build; the caller answers, then ends this process. The
@@ -309,25 +376,50 @@ pub fn watchdog_of(exe: &Path) -> PathBuf {
 
 // Auto-updates (U7)
 impl Updater {
-    /// Installs release `tag` of FTLL, this machine's own asset, from the releases at `api` (GitHub
-    /// when `None`), checked against the key compiled into this build. Only a newer version than
-    /// this one. On success the caller answers, then [`Updater::restart`]s.
-    pub async fn take_release(&self, _busy: &Busy, api: Option<&str>, tag: &str) -> Result<(), RpcError> {
-        let refused = |error: ftll_release::Error| {
+    /// Install this machine's asset from the linked Construct's release source.
+    /// With no link, use the local source. Trust only this build's keys and a newer version than
+    /// this one. Keep the returned guards until this process exits.
+    pub(crate) async fn take_release(
+        self: &Arc<Self>,
+        admission: Admission,
+        request: Option<(&str, &ftll_link::IncomingRequest)>,
+        tag: &str,
+    ) -> Result<Handover, RpcError> {
+        let busy = self.begin()?;
+        let wanted = tag
+            .strip_prefix('v')
+            .and_then(|s| ftll_release::Version::parse(s).ok())
+            .ok_or_else(|| RpcError::new(ErrorCode::BadRequest, "Invalid FTLL release tag."))?;
+        let tag = tag.to_owned();
+        let label = tag.clone();
+        let refused = move |error: ftll_release::Error| {
             let code = if error.refused() {
                 ErrorCode::BadRequest
             } else {
                 ErrorCode::Unreachable
             };
-            RpcError::new(code, format!("release {tag}: {error}"))
+            RpcError::new(code, format!("release {label}: {error}"))
         };
-        let source = match api {
-            Some(api) => ftll_release::Source::at(api),
+        let pending = self.data_dir.join(PENDING);
+        if request.is_none() && tokio::fs::read_to_string(&pending).await.ok() == Some(wanted.to_string()) {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                "This release did not register. Check update.log before retrying.",
+            ));
+        }
+        let source = match request {
+            Some((api, _)) => ftll_release::Source::at(api),
             None => ftll_release::Source::github(),
         };
-        let release = source.release(tag).await.map_err(refused)?;
+        let release = source.release(&tag).await.map_err(&refused)?;
         let current = ftll_release::Version::parse(ftll_link::build::version()).map_err(internal)?;
-        if release.version <= current {
+        if release.tag != tag || release.version != wanted {
+            return Err(RpcError::new(
+                ErrorCode::BadRequest,
+                "The release did not match the Construct's version.",
+            ));
+        }
+        if !release.version.cmp_precedence(&current).is_gt() {
             return Err(RpcError::new(
                 ErrorCode::Conflict,
                 format!(
@@ -338,19 +430,50 @@ impl Updater {
         }
         let exe = self.exe()?;
         let target = ftll_release::install::Target::of(&exe);
-        let stage = self.data_dir.join("updates").join(tag);
-        let staged = ftll_release::install::stage(&source, &release, &target, &stage).await;
-        let put = match staged {
-            Ok(new) => tokio::task::spawn_blocking(move || ftll_release::install::Swap::put(&target, &new))
+        let stage = self.data_dir.join("updates").join(&tag);
+        let staged = async {
+            let new = ftll_release::install::stage(&source, &release, &target, &stage)
                 .await
-                .map_err(internal)?
-                .map(|_| ())
-                .map_err(refused),
-            Err(error) => Err(refused(error)),
-        };
-        let _ = tokio::fs::remove_dir_all(self.data_dir.join("updates")).await;
-        tracing::info!(version = %release.version, ok = put.is_ok(), "took the construct's release");
-        put
+                .map_err(&refused)?;
+            // A joined machine can defer to the next idle tick. A refused
+            // machine has no live link, so wait here until its own work ends.
+            let closed = if let Some((_, incoming)) = request {
+                let guard = admission
+                    .try_idle()
+                    .await
+                    .map_err(|_| RpcError::new(ErrorCode::Expired, "Work started during the download."))?;
+                if incoming.is_cancelled() {
+                    return Err(RpcError::new(ErrorCode::Expired, "The update request ended."));
+                }
+                guard
+            } else {
+                admission.idle().await
+            };
+            Ok((new, closed))
+        }
+        .await;
+        // Clean only this attempt's files while still holding the update
+        // claim. Once a swap starts, finish even if the link disappears.
+        let updater = self.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let result = (|| {
+                let (new, closed) = staged?;
+                std::fs::write(&pending, wanted.to_string()).map_err(internal)?;
+                let installed = ftll_release::install::Swap::put(&target, &new)
+                    .map_err(refused)
+                    .and_then(|_| updater.restart(&busy));
+                if installed.is_err() {
+                    let _ = std::fs::remove_file(&pending);
+                }
+                installed.map(|()| closed)
+            })();
+            let _ = std::fs::remove_dir_all(stage);
+            result.map(|closed| (busy, closed))
+        })
+        .await
+        .map_err(internal)?;
+        tracing::info!(version = %release.version, ok = result.is_ok(), "took the construct's release");
+        result
     }
 }
 
@@ -415,6 +538,19 @@ mod tests {
         assert_eq!(args[0], "update-watch");
         assert_eq!(args[1..3], ["--exe", exe.to_str().unwrap()]);
         assert!(std::fs::read_to_string(prev_of(&exe)).unwrap().contains("# old"));
+    }
+
+    #[tokio::test]
+    async fn only_registration_on_the_expected_version_clears_a_pending_update() {
+        let root = tempfile::tempdir().unwrap();
+        let updater = Updater::new(root.path().to_owned());
+        let pending = root.path().join(PENDING);
+        std::fs::write(&pending, "9999.1.0").unwrap();
+        updater.registered().await;
+        assert_eq!(std::fs::read_to_string(&pending).unwrap(), "9999.1.0");
+        std::fs::write(&pending, ftll_link::build::version()).unwrap();
+        updater.registered().await;
+        assert!(!pending.exists());
     }
 
     #[test]

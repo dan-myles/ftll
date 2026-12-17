@@ -148,6 +148,10 @@ impl<B: Backend> Server<B> {
         self
     }
 
+    pub(crate) fn update_admission(&self) -> crate::update::Admission {
+        crate::update::Admission::new(&self.orchestrator, self.builds.as_ref().map(|b| b.host.clone()))
+    }
+
     // Builds (F2)
     /// Keeps builds' mirrors, slots and runs in `dir`, their blobs with the machine's own.
     pub fn with_builds(mut self, dir: PathBuf, blobs: PathBuf) -> Self {
@@ -815,22 +819,12 @@ impl<B: Backend> Server<B> {
             ));
             return;
         };
+        let admission = self.update_admission();
         tokio::spawn(async move {
-            // As `update.apply`: accepted only once the watchdog runs.
-            let outcome = match updater.begin() {
-                Ok(busy) => match updater.take_release(&busy, Some(&source), &tag).await {
-                    Ok(()) => updater.restart(&busy),
-                    Err(error) => Err(error),
-                },
-                Err(error) => Err(error),
-            };
-            let restarting = outcome.is_ok();
-            let _ = answer(incoming, outcome.map(|()| Reply::Accepted));
-            if restarting {
-                // The answer goes out before this process does.
-                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                std::process::exit(0);
-            }
+            let result = updater
+                .take_release(admission, Some((&source, &incoming)), &tag)
+                .await;
+            handover(incoming, result).await;
         });
     }
 
@@ -858,24 +852,10 @@ impl<B: Backend> Server<B> {
             return;
         };
         let link = link.clone();
+        let admission = self.update_admission();
         tokio::spawn(async move {
-            // Accepted only once the watchdog runs: it waits for this process to let go of the
-            // data folder before it starts the new build. If it doesn't start, the old build is
-            // back in place and the commander hears why (`restart` has logged it).
-            let outcome = match updater.begin() {
-                Ok(busy) => match updater.apply(&busy, &blobs, &link, &blob, size).await {
-                    Ok(()) => updater.restart(&busy),
-                    Err(error) => Err(error),
-                },
-                Err(error) => Err(error),
-            };
-            let restarting = outcome.is_ok();
-            let _ = answer(incoming, outcome.map(|()| Reply::Accepted));
-            if restarting {
-                // The answer goes out before this process does.
-                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                std::process::exit(0);
-            }
+            let result = updater.apply(admission, &blobs, &link, &blob, size).await;
+            handover(incoming, result).await;
         });
     }
 
@@ -909,6 +889,20 @@ impl<B: Backend> Server<B> {
             }
             let _ = answer(incoming, outcome);
         });
+    }
+}
+
+async fn handover(incoming: IncomingRequest, result: Result<crate::update::Handover, RpcError>) {
+    match result {
+        Ok(_guards) => {
+            let _ = answer(incoming, Ok(Reply::Accepted));
+            // Give the reply time to leave while admission is still closed.
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            std::process::exit(0);
+        }
+        Err(error) => {
+            let _ = incoming.fail(error);
+        }
     }
 }
 

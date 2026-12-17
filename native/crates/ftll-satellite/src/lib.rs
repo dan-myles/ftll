@@ -121,7 +121,13 @@ pub async fn serve_stream<B: Backend>(
 /// Runs the satellite `config` describes until its listener fails or, with [`Listen::Stdio`],
 /// the commander on the other end hangs up. `listening` is told the address once TCP is bound.
 pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
-    run_via(config, listening, None::<ftll_link::transport::memory::Address>).await
+    run_via(
+        config,
+        listening,
+        None::<ftll_link::transport::memory::Address>,
+        None,
+    )
+    .await
 }
 
 /// As [`run`], reaching the commander through `uplink` when given (an in-memory address, for
@@ -130,6 +136,7 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
     mut config: Config,
     listening: impl FnOnce(SocketAddr),
     uplink: Option<D>,
+    home: Option<update::Home>,
 ) -> std::io::Result<()> {
     config.settle_machine()?;
     // Baku (B1): FTLL's own Baku lives in this data folder.
@@ -214,6 +221,7 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
         None => ftll_protocol::provider::Server::Managed,
     };
     let setup = Setup {
+        home,
         user_file,
         restarter: restarter.clone(),
         harness: harness.clone(),
@@ -261,6 +269,7 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
 /// underneath, and what restarts the backend once it is up.
 #[derive(Default)]
 struct Setup {
+    home: Option<update::Home>,
     user_file: Option<std::path::PathBuf>,
     restarter: loadout::RestarterSlot,
     // Onboarding
@@ -550,6 +559,9 @@ where
                     .and_then(|joined| joined.fleet),
             ),
     );
+    if let Some(home) = setup.home {
+        let _ = home.set(server.update_admission());
+    }
     // Agent tools, for this machine's agents, forwarded up the uplink.
     let (tools, endpoint) = match tools {
         Some(bound) => bound,

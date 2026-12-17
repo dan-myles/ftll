@@ -117,7 +117,7 @@ impl<B: Backend> Session for Commander<B> {
                 tracing::info!(commander = %welcome.name, peer = %link.remote().peer, "registered with the construct");
                 // Self-update (U6): a watchdog waiting on this build knows it came back.
                 if let Some(update) = &self.server.update {
-                    update.registered();
+                    update.registered().await;
                 }
                 Ok(())
             }
@@ -456,21 +456,23 @@ async fn run_session<B: Backend, D: Dialer>(
         // speaks it, and start again on it.
         if refusal.code == ftll_protocol::link::RefusalCode::Version
             && let Some(updater) = session.server.update.clone()
-            && let Some(theirs) = refusal.software.as_deref().and_then(ftll_release::version_of)
-            && ftll_release::Version::parse(ftll_link::build::version()).is_ok_and(|ours| theirs > ours)
+            && let Some(theirs) = match &refusal.mismatch {
+                Some(m) if m.dialer == ftll_protocol::PROTOCOL_VERSION && m.acceptor > m.dialer => {
+                    ftll_release::Version::parse(&m.release).ok()
+                }
+                Some(_) => None,
+                None => refusal.software.as_deref().and_then(ftll_release::version_of),
+            }
+            && ftll_release::Version::parse(ftll_link::build::version())
+                .is_ok_and(|ours| theirs.cmp_precedence(&ours).is_gt())
         {
             let tag = ftll_release::tag_of(&theirs);
             tracing::info!(%tag, "taking the construct's release to speak its protocol");
-            let taken = match updater.begin() {
-                Ok(busy) => match updater.take_release(&busy, None, &tag).await {
-                    // A watchdog that doesn't start is logged by `restart`; the old build is back.
-                    Ok(()) => updater.restart(&busy),
-                    Err(error) => Err(error),
-                },
-                Err(error) => Err(error),
-            };
-            match taken {
-                Ok(()) => std::process::exit(0),
+            match updater
+                .take_release(session.server.update_admission(), None, &tag)
+                .await
+            {
+                Ok(_guards) => std::process::exit(0),
                 Err(error) => tracing::error!(%error, %tag, "couldn't take the construct's release"),
             }
         }
