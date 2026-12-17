@@ -203,10 +203,12 @@ OpenChamber (MIT, read at `b49de194`, 2026-12-17) is a Node/Bun server that owns
    ignore cordon and slots, `Place::Machine` never checks slots, so automated threads see the cap
    only at the satellite. Every new fleet rule (Draining, slots) has had to be added in several
    places, and some were missed.
-2. **Swarm creates can run twice** (*inferred*, `swarm/plan.rs:889-894`). A create that was in
-   flight when its machine dropped "may have run" (`Unreachable`), yet the item is requeued with
-   the machine cleared and the same request id. Receipts are per satellite, so another machine runs
-   it again and the first keeps an orphan thread.
+2. **Swarm creates can run twice** (proved, then fixed by D1). An item placed on a machine that
+   went away with no thread recorded was assumed never to have run and was placed again with the
+   same request id (`swarm/plan.rs`, `observe`, and the `Unreachable` branch of `record`). A lost
+   create reply was enough. Receipts are per satellite, so another machine ran it again and the
+   first kept an orphan thread. The swarm simulation found it in 3 of its first 4 seeds once it
+   checked for it.
 3. **Seventeen retry and poll loops, no policy.** Only the two `Reconnect` users share `Backoff`. The rest
    pick their own first delay, cap, reset rule and jitter (none jitter).
    Examples: `oc/pump.rs:22-41`, `oc/lib.rs:491-578`, `oc/session.rs:2249`, `:3236`, `:4706`,
@@ -272,47 +274,42 @@ construct                                 satellite
 ## 5. Migration plan
 
 Each step is one commit, keeps behaviour, stored data and the wire unchanged unless marked, and
-ships alone. Steps marked **Dan** wait for a decision (§6).
+ships alone. Status as of 2026-12-17.
 
-| # | Step | Removes | Risk |
+| # | Step | Removes | Status |
 | --- | --- | --- | --- |
-| P1 | Supervisor: one `start_until_up` for its three copies (`oc/lib.rs:485-582`) | 2 duplicated loops | low |
-| P2 | `ftll-retry` crate: move `Backoff`, add `Retry`; migrate ftll-link, ftll-client, then ftll-opencode's loops (pump, supervisor, read-backs, interrupt, child reads, routes, shell output) with identical numbers | 8 hand-rolled schedules | low, simulation pins it |
-| P3 | Migrate the commander's and satellite's link-adjacent loops (ssh link, loadout and credential push, titles, PR watch) to `Retry` | 5 schedules | low |
-| P4 | Placement: one `Place::pinned_or_auto` for the three identical wrappers; `eligible()` shared by `place_with_layout`, swarm `pick` and `copy_for_thread`, each keeping its current preference | 3 wrappers, 3 copies of the role rule | low |
-| P5 | Harness state enum in ftll-opencode, owned by `supervise`, read by pump and `Deferred` | 6 holders | medium; extend the simulation's restart actions |
-| P6 | Satellite `Bindings`: the seven binding sites go through it; the backend forgets unbound sessions | 2 copies, 7 writers | medium; simulation + sessions tests |
-| P7 | Commander `wake::Loop` for swarm, captain, hub, scheduler | 4 copies of `Doing` | medium; four simulations pin it |
-| P8 | Construct registry owns online state and link generations; gate every notice | 3 copies of online | medium |
-| F1 | Fix: `Deferred::restart` takes the `starting` lock; same for the restricted server | bug 4 | behaviour fix with a race test |
-| F2 | Fix: executor restart after a crash waits its backoff | crash loop | behaviour fix |
-| F3 | Fix, **Dan** (D1): an in-doubt swarm create stays on its machine | bug 2 | needs a decision |
-| T1 | Simulation: drive the uplink (drops, generations, refusals) and add moves to the mirror simulation | coverage | tests only |
+| P1 | Supervisor: one `start_until_up` for its three copies (`oc/lib.rs`) | 2 duplicated loops | done, `baf4ad9` |
+| P2 | `ftll-retry` crate: `Backoff` (moved from ftll-link) and `Retry`; ftll-link, ftll-client and ftll-opencode's loops on it with identical numbers | 7 hand-rolled schedules | done, `132d8ca` |
+| P3 | Loadout and credential pushes through one `crate::push::follow`; SSH redial and title writes on `Retry` | 1 duplicated loop, 3 schedules | done, `0a677d9` |
+| P4 | `Core::place_pinned` for the three "pinned, else Auto" wrappers | 3 wrappers | done, `1d68d3b` |
+| P4b | `eligible()` shared by `place_with_layout`, swarm `pick` and `copy_for_thread`, each keeping its preference; errands and `captain::place_for` through it | 3 copies of the role rule | next |
+| P5 | One owner for the satellite's view of its harness: `Deferred`, `Restricted` and the loadout's `{running, wanted, restarting}` read one state the supervisor publishes. Reading `Shared` showed its fields each mean one thing (`connected` is the stream's), so the enum belongs in the satellite, not in `ftll-opencode` | 3 holders | open |
+| P6 | Satellite session map owned by `Inner::commit` (bind on `batch.session`, unbind on relocate and `ThreadDeleted`), the six hand-written updates gone; then the backend forgets unbound sessions | 6 writers | written, not pushed (`.snaps/p6.patch` in A2's worktree) |
+| P7 | Commander `crate::wake::run` for swarm, captain and hub | 3 copies of the loop | done, `b2ea202`; the scheduler's two inner loops are different and stay |
+| P8 | Construct registry owns online state and link generations; gate every notice | 3 copies of online | open |
+| F1 | `Deferred::restart` takes the start lock | lost secrets | done, `3f6262d`; the restricted server's same shape is open |
+| F2 | Executor restart after a crash waits its backoff | crash loop | open (no supervisor harness to test it) |
+| F3 | D1: in-doubt swarm creates | duplicate threads | see the D1 commit |
+| T1 | Simulation: drive the uplink (drops, generations, refusals) and add moves to the mirror simulation | coverage | open |
 
-## 6. Proposals for Dan
+## 6. Decisions
 
-These change stored data, the wire, or how services talk, so they wait for you. My pick is first.
+Dan delegated these to the coordinator, who approved all six on 2026-12-17.
 
-- **D1. In-doubt creates stay on their machine.** *Pick:* when a create answered `Unreachable`
-  after it may have run, keep the item's machine and resend the same request id there when it's
-  back (no new table: the item already stores `machine`; this changes when we clear it).
-  *Alternative:* a construct table of `request id → machine` for every routed create, so any
-  retry goes to the same place (new stored data). *Cost of doing nothing:* a batch can make two
-  threads for one item.
-- **D2. Session binding and "moving" as log events.** *Pick:* add `thread.session_bound` and put
-  freeze/thaw in the log so mirrors and the app see them; drop the direct `transfer_out` writes.
-  Changes stored data and the mirror's event set; protocol bump.
-- **D3. Adopt a surviving `opencode serve` on a planned satellite restart.** *Pick:* yes, for
-  updates only: keep the server's password and launch fingerprint in a 0600 file, let the
-  watchdog hold the group across a planned handover, adopt when the fingerprint matches, else stop
-  it as today. Runs would survive satellite updates. Changes how the satellite and its server
-  live together.
-- **D4. "Paired as another machine" as a link refusal**, not an RPC error the satellite retries
-  forever. *Pick:* a new `RefusalCode` with a protocol bump. Reusing `Auth` would make old
-  satellites forget their accounts.
-- **D5. Health-based OpenCode restarts.** *Pick:* probe `/api/info` every 15 s; after 2 minutes
-  without an answer and no period running (or 5 minutes regardless), restart through the same
-  gate as a config restart. Changes when the satellite restarts its server.
-- **D6. One durable-intent library over the existing outbox tables.** *Pick:* a shared Rust type
-  over each table as it is (no shape change, mine to do later). Merging the tables into one is
-  not worth the migration.
+- **D1, in-doubt creates (option C).** A starting item's create is noted as sent (`swarm_sent`,
+  construct `swarm` step 3) before it goes, and the note goes when its answer is recorded. With
+  its machine gone, an item whose create never went is placed again at once on the same try; one
+  whose create went waits for that machine for `retry.lost_after_s`, then ends that try and a new
+  try (a new request id) goes elsewhere. A try that ends with its create unanswered (also by a
+  cancel or narrowed machines) has the create sent to its machine again once it is back, and the
+  thread its receipt names is retired. No wire change. The fault that found it: a lost create
+  reply, or a link dropping mid-create, with the machine then away (`swarm/plan.rs`, `observe`).
+- **D2, approved:** session binding and freeze/thaw as log events (protocol bump, mirror event
+  set), after P6.
+- **D3, approved, last:** adopt a surviving `opencode serve` on a planned satellite restart, after
+  U7's fleet-update commits; fingerprint file 0600, any mismatch stops the server as today.
+- **D4, approved:** "paired as another machine" as a variant of U7's structured refusal (protocol
+  152), not a new type; protocol bump.
+- **D5, approved:** health restarts through the same gate as config restarts, tested so a hung
+  server is restarted and a running period is not.
+- **D6, approved:** one durable-intent library over the existing outbox tables, no table merge.
