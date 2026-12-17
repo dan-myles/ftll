@@ -114,4 +114,28 @@ test() {
   fi
 }
 
+# Incremental state is a cache that grows by about 2 GB per crate, target kind and feature set.
+# Keep the most recently used FTLL_CHECK_INCREMENTAL_GB of it (16 unless set), and never a dir
+# a build touched in the last 10 minutes.
+prune() {
+  local dir cap kept=0 freed=0 count=0 now size stamp unit
+  dir="$(cargo metadata --format-version 1 --no-deps --offline | jq -r .target_directory)/debug/incremental"
+  [[ -d $dir ]] || return 0
+  cap=$((${FTLL_CHECK_INCREMENTAL_GB:-16} * 1024 * 1024))
+  now=$(date +%s)
+  while read -r stamp unit; do
+    size=$(du -sk "$unit" | cut -f1)
+    if ((kept + size <= cap || now - stamp < 600)); then
+      kept=$((kept + size))
+    else
+      rm -rf -- "$unit"
+      freed=$((freed + size)) count=$((count + 1))
+    fi
+  done < <(find "$dir" -mindepth 1 -maxdepth 1 -type d -exec stat -f '%m %N' {} + | sort -rn)
+  if ((count)); then
+    echo "== pruned $count incremental entries ($((freed / 1024 / 1024)) GB), kept $((kept / 1024 / 1024)) GB"
+  fi
+}
+
 for s in "${steps[@]}"; do "$s"; done
+prune

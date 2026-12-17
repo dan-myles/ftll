@@ -108,11 +108,37 @@ change is still about 140 s, all of it ftll-ui's own tests (next section).
 - **Incremental state** is the biggest share of a target dir: 22 GB of 49 GB here, with a 2 GB
   copy of ftll-ui's for each target kind and feature set.
 
+## ftll-ui's tests
+
+ftll-ui's long tests check every scene, or every common moment, and each runs its scenes over
+`RUST_TEST_THREADS` threads with `par_map`. Each scene builds its own runtime and reports its own
+findings by name. Median of 3, load 14 to 24, in seconds:
+
+| ftll-ui test binary | Scenes one by one | Over threads |
+| --- | ---: | ---: |
+| unit tests (607) | 47.6 | 20.7 |
+| integration tests (8) | 71.9 | 19.0 |
+| **both** | **119** | **42** |
+
+What's left is CPU, not waiting. The four motion tests cost about 240 CPU-seconds over 78 to 222
+scenes each, and no scene takes over 2.1 s. Most of it is Rune's motion gate (`motion_gate::check`:
+tracks, regions, rasterizing) and Rune's paint, which already build at opt-level 2. All of
+ftll-ui's tests take about 420 CPU-seconds, so even 18 idle cores need over 23 s. A faster ftll-ui
+check needs a cheaper motion gate in Rune or fewer frames per scene, and the second changes what
+the tests cover.
+
+## Disk
+
+Each run ends by keeping the most recently used `FTLL_CHECK_INCREMENTAL_GB` of the target dir's
+`debug/incremental` (16 unless set) and deleting older entries. It never deletes one a build
+touched in the last 10 minutes. Incremental state is only a cache: a deleted entry makes its
+crate's next build slower, nothing else. Without a cap, one unit's incremental state grew from 22
+to 37 GB in an hour.
+
 ## What's left
 
-- ftll-ui's tests cost about 120 s warm at 4 threads, and seven of them hold most of it: the
-  scene loops in `tests/it/design.rs` (70, 49 and 25 s) and four motion checks in
-  `src/motion/tests.rs` (31 to 42 s). The rest of its 600 tests take about 18 s together.
 - A protocol change reaches 16 of 24 crates, including the commander's and the satellite's
   simulations (860 s and 300 s of the hourly run), so it can't reach 15 s without making those
   faster.
+- Cargo runs test binaries one after another. Running ftll-ui's two at once would overlap their
+  tails, but it adds no CPU.
