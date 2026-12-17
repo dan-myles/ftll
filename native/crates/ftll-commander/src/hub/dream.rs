@@ -619,13 +619,7 @@ pub fn claim(
 }
 
 fn place(core: &Core, settings: &Settings, project: &ProjectId) -> Result<MachineId, RpcError> {
-    let on = match &settings.machine {
-        Some(machine) => Place::Machine {
-            machine: machine.clone(),
-        },
-        None => Place::Auto,
-    };
-    core.place(project, &on)
+    core.place_pinned(project, settings.machine.as_ref())
 }
 
 // The plan

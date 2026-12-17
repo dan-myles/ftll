@@ -185,6 +185,22 @@ impl Core {
         self.place_with_layout(project, on, true)
     }
 
+    /// Where a thread the construct starts on its own goes: the machine its owner pinned, else
+    /// wherever [`Place::Auto`] puts a thread of `project`.
+    pub fn place_pinned(
+        &self,
+        project: &ProjectId,
+        pinned: Option<&MachineId>,
+    ) -> Result<MachineId, RpcError> {
+        let on = match pinned {
+            Some(machine) => Place::Machine {
+                machine: machine.clone(),
+            },
+            None => Place::Auto,
+        };
+        self.place(project, &on)
+    }
+
     /// A batch item has exactly one repository. It can run on a host that lacks the
     /// other members of the layout used for interactive threads.
     pub(crate) fn place_with_layout(

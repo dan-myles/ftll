@@ -17,7 +17,6 @@
 //!    thread, then goes to it with the rotation brief ahead of the batch.
 
 use ftll_protocol::hub::{self, Alert, AlertKind, InboxEvent};
-use ftll_protocol::placement::Place;
 use ftll_protocol::{ErrorCode, Event, MachineId, Millis, ProjectId, Reply, RequestId, RpcError, ThreadId};
 use rusqlite::{OptionalExtension, params};
 
@@ -87,16 +86,9 @@ fn title(core: &Core, project: &ProjectId) -> crate::Result<String> {
     Ok(format!("{name} swarm").trim().to_owned())
 }
 
-/// Where the next PM thread of `row`'s hub goes: its pinned machine, else the home satellite with
-/// a checkout, else the least busy online machine with one.
+/// Where the next PM thread of `row`'s hub goes.
 fn place(core: &Core, row: &Row) -> Result<MachineId, RpcError> {
-    let on = match &row.settings.machine {
-        Some(machine) => Place::Machine {
-            machine: machine.clone(),
-        },
-        None => Place::Auto,
-    };
-    core.place(&row.project, &on)
+    core.place_pinned(&row.project, row.settings.machine.as_ref())
 }
 
 /// What to do now, claiming any wake that is due.

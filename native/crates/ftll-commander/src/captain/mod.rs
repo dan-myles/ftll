@@ -32,7 +32,6 @@ use std::time::{Duration, Instant};
 
 use ftll_protocol::captain::{self as wire, Captain, CaptainId, RunsOn};
 use ftll_protocol::hub::{self, Alert, HubState, InboxKind, Settings, WakeState, Worker};
-use ftll_protocol::placement::Place;
 use ftll_protocol::{
     ErrorCode, MachineId, Millis, ProjectId, Reply, RequestId, RpcError, ThreadId, ThreadStatus,
 };
@@ -496,13 +495,7 @@ pub fn place_for(
 /// Where a captain's orchestrator thread goes: its pinned machine, else where placement puts a
 /// thread of its project.
 fn place_captain(core: &Core, row: &Row) -> Result<MachineId, RpcError> {
-    let on = match &row.settings.machine {
-        Some(machine) => Place::Machine {
-            machine: machine.clone(),
-        },
-        None => Place::Auto,
-    };
-    core.place(&row.project, &on)
+    core.place_pinned(&row.project, row.settings.machine.as_ref())
 }
 
 // Commands
