@@ -73,6 +73,26 @@ fn item(th: &Theme, key: String, label: String) -> El {
     )
 }
 
+impl State {
+    pub(super) fn rename_satellite(&mut self, id: &MachineId) {
+        self.machines.action = Some(Action::Rename(
+            id.clone(),
+            Box::new(TextEdit::new(name_of(self, id))),
+        ));
+    }
+}
+
+pub(super) fn disconnect_device(s: &State, m: &Machine) -> Option<ftll_protocol::machine::DeviceId> {
+    let f = fleet(s)?;
+    if !f.admin || home(s) == Some(&m.id) || crate::boat::rented_as(s, &m.id).is_some() {
+        return None;
+    }
+    f.devices
+        .iter()
+        .find(|d| d.role == Role::Satellite && d.name == m.name && d.status == DeviceStatus::Active)
+        .map(|d| d.id.clone())
+}
+
 pub(super) fn menu(s: &State, th: &Theme) -> Option<El> {
     let Action::Menu(id) = s.machines.action.as_ref()? else {
         return None;
@@ -94,12 +114,7 @@ pub(super) fn menu(s: &State, th: &Theme) -> Option<El> {
                 format!("rename-{id}"),
                 localized!(th, "Rename…", "Cambiar nombre…"),
             )
-            .on_press(move |s: &mut State| {
-                s.machines.action = Some(Action::Rename(
-                    id.clone(),
-                    Box::new(TextEdit::new(name_of(s, &id))),
-                ));
-            }),
+            .on_press(move |s: &mut State| s.rename_satellite(&id)),
         );
     }
     rows = rows.child(
@@ -129,14 +144,7 @@ pub(super) fn menu(s: &State, th: &Theme) -> Option<El> {
                 "Disponible si el historial del equipo retrocede."
             ))
         });
-        if home(s) != Some(id)
-            && crate::boat::rented_as(s, id).is_none()
-            && let Some(device) = fleet
-                .devices
-                .iter()
-                .find(|d| d.role == Role::Satellite && d.name == m.name && d.status == DeviceStatus::Active)
-        {
-            let device = device.id.clone();
+        if let Some(device) = disconnect_device(s, m) {
             rows = rows.child(el().w_full().h(1.).fill(p.border)).child(
                 item(
                     th,

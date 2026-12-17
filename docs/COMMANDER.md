@@ -80,6 +80,10 @@ to the construct, so it must be able to serve any thread; an offline satellite's
 readable and searchable; and captains read crew transcripts from the construct without a network
 round trip per read.
 
+Machines › Details shows **Last mirror** for the satellite's current log. The Construct records
+when it commits new events. A heartbeat, reconnect or replay of events it already has leaves that
+time alone. Until it has a recorded time, the page shows **Unknown**.
+
 The **construct's own log** is the source of truth for everything in the left column above. It never
 contains transcript items.
 

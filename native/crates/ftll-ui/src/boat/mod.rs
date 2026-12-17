@@ -10,6 +10,7 @@
 //! `provision.*` command. Answers are bound to the request that asked; a late one changes nothing
 //! it no longer applies to.
 
+pub(crate) mod list;
 pub(crate) mod sheets;
 pub mod view;
 
@@ -409,6 +410,17 @@ impl State {
             ..
         } = update
         {
+            // A stop confirmed after a fleet change must still target the same running machine.
+            if let Some((id, Act::Stop)) = &self.boat.confirm
+                && !fleet.rent.as_ref().is_some_and(|r| {
+                    r.provider.connected
+                        && r.machines
+                            .iter()
+                            .any(|m| &m.id == id && m.provider_state == "running" && m.op.is_none())
+                })
+            {
+                self.cancel_boat_confirm();
+            }
             if let Some(Sheet::DeleteStopped(id)) = &self.boat.sheet
                 && fleet.rent.as_ref().and_then(|r| stopped(r, id)).is_none()
             {

@@ -334,6 +334,29 @@ async fn check_read_target(desktop: &mut Desktop) {
     }
 }
 
+// A sheet can still block the underlying controls, and a joining row can have a
+// zero-height reveal, even after Rune reports the key in its tree.
+async fn wait_ready(desktop: &mut Desktop, key: &str) {
+    timeout(WAIT, async {
+        loop {
+            desktop.wait("main", key).await;
+            let tree = desktop.call("tree", json!({"window":"main"})).await;
+            if tree["tree"]["elements"].as_array().unwrap().iter().any(|e| {
+                e["key"] == key && e["exiting"] != true && e["inert"] == false && e["moving"] != true
+            }) {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{key} never became interactive"));
+}
+
+async fn click_ready(desktop: &mut Desktop, key: &str) {
+    wait_ready(desktop, key).await;
+    desktop.click("main", key).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a macOS desktop. Run scripts/e2e/macos.sh up::construct::boat_setup"]
 async fn boat_setup() {
@@ -424,7 +447,8 @@ async fn boat_setup() {
     assert_eq!(intent.spec.size, ftll_provision::provider::Size::Small);
 
     let open = format!("boat-setup-{}", intent.id);
-    desktop.click("main", "boat-hide").await;
+    click_ready(&mut desktop, "boat-hide").await;
+    wait_ready(&mut desktop, &open).await;
     capture(&mut desktop, &open, "hidden").await;
     held.after_hide.notify_one();
     timeout(WAIT, held.resumed.notified())
@@ -433,19 +457,90 @@ async fn boat_setup() {
     assert_eq!(mock.vms().len(), 1);
     println!("Setup continued after Hide. The mock VM has a separate name and satellite ID.");
 
-    desktop.click("main", &open).await;
-    desktop.click("main", "boat-setup-cancel").await;
+    click_ready(&mut desktop, "boat-list").await;
+    click_ready(&mut desktop, &format!("boat-details-{}", intent.id)).await;
+    desktop.wait("main", "boat-setup-cancel").await;
+    click_ready(&mut desktop, "boat-hide").await;
+    click_ready(&mut desktop, "fleet-overview").await;
+    click_ready(&mut desktop, &open).await;
+    click_ready(&mut desktop, "boat-setup-cancel").await;
     capture(&mut desktop, "boat-keep", "confirm").await;
     desktop.click("main", "boat-keep").await;
     desktop.wait("main", "boat-hide").await;
     assert_eq!(mock.vms().len(), 1);
-    desktop.click("main", "boat-setup-cancel").await;
-    desktop.click("main", "boat-cancel-go").await;
+    click_ready(&mut desktop, "boat-setup-cancel").await;
+    click_ready(&mut desktop, "boat-cancel-go").await;
     capture(&mut desktop, "boat-empty", "cancelled").await;
     assert!(mock.vms().is_empty());
     assert!(driver.ledger.lock().unwrap().live().unwrap().is_empty());
     assert!(mock.stdins().is_empty());
     println!("Cancel removed the mock VM and cleared live rentals before installation.");
+
+    // Two billed periods on the same disk. No bootstrap or pairing for this stopped VM.
+    let rental = driver
+        .record(&ftll_provision::ledger::Request {
+            provider: "boat".into(),
+            size: ftll_provision::provider::Size::Default,
+            ttl_secs: None,
+            duties: vec!["builds".into()],
+            name: Some("boat-history".into()),
+        })
+        .unwrap();
+    let vm = mock.create(&rental.spec, &rental.idempotency_key).await.unwrap();
+    let id = &rental.id;
+    let start = rental.created_at - 6_000_000;
+    driver
+        .ledger
+        .lock()
+        .unwrap()
+        .set_provider_id(id, &vm.id, start)
+        .unwrap();
+    for (offset, duration) in [(0, 3_600_000), (4_200_000, 1_800_000)] {
+        if offset != 0 {
+            mock.resume(&vm.id, 3600).await.unwrap();
+        }
+        let running = mock.get(&vm.id).await.unwrap();
+        driver
+            .ledger
+            .lock()
+            .unwrap()
+            .observe(id, &running, start + offset)
+            .unwrap();
+        mock.stop(&vm.id).await.unwrap();
+        let stopped = mock.get(&vm.id).await.unwrap();
+        driver
+            .ledger
+            .lock()
+            .unwrap()
+            .observe(id, &stopped, start + offset + duration)
+            .unwrap();
+    }
+    driver
+        .ledger
+        .lock()
+        .unwrap()
+        .set_op(id, None, rental.created_at)
+        .unwrap();
+    commander.fleet().touch();
+    click_ready(&mut desktop, "boat-list").await;
+    let session = format!("boat-session-{id}.$0.02");
+    capture(&mut desktop, &session, "boat-machines").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(
+        tree["tree"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["key"] == session && e["text"] == "$0.02")
+    );
+    click_ready(&mut desktop, &format!("boat-delete-{id}")).await;
+    desktop.wait("main", "boat-delete-confirm").await;
+    click_ready(&mut desktop, &format!("boat-do-{id}")).await;
+    desktop.wait("main", "boat-account-settings").await;
+    click_ready(&mut desktop, "fleet-overview").await;
+    desktop.wait("main", "boat-empty").await;
+    assert!(mock.vms().is_empty());
+    assert!(mock.stdins().is_empty());
     desktop.quit().await;
 }
 
@@ -502,11 +597,40 @@ async fn machine_actions() {
         panic!("newer thread")
     };
     app.request(Request::SubscribeFleet).await.unwrap();
-    let original = satellite(&mut app, |m| m.status == MachineStatus::Online).await;
+    let original = satellite(&mut app, |m| {
+        m.status == MachineStatus::Online && m.last_mirrored.is_some()
+    })
+    .await;
     let mut desktop = open_desktop(&root, addr).await;
     desktop.click("main", "rail-machines").await;
     desktop.click("main", "fleet-tabs-Machines").await;
     capture(&mut desktop, "overview-online.1 / 1", "fleet-overview").await;
+    desktop.click("main", "satellite-details-sat-1").await;
+    capture(&mut desktop, "satellite-page", "satellite-details").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    let elements = tree["tree"]["elements"].as_array().unwrap();
+    assert!(elements.iter().any(|e| {
+        e["key"]
+            .as_str()
+            .is_some_and(|k| k.starts_with("satellite-mirror."))
+            && e["text"]
+                .as_str()
+                .is_some_and(|t| t == "Just now" || t.ends_with(" ago"))
+    }));
+    assert!(
+        elements
+            .iter()
+            .any(|e| e["key"] == "satellite-projects.1" && e["text"] == "1")
+    );
+    assert!(!elements.iter().any(|e| e["key"] == "satellite-disconnect"));
+    click_ready(&mut desktop, "satellite-threads").await;
+    desktop
+        .click("main", &format!("machine-thread-{}", kept.id))
+        .await;
+    desktop.wait("main", &format!("title-of-{}", kept.id)).await;
+    desktop.click("main", "rail-machines").await;
+    desktop.wait("main", "satellite-page").await;
+    click_ready(&mut desktop, "fleet-overview").await;
     desktop.click("main", "show-updates").await;
     capture(&mut desktop, "build-status-sat-1", "fleet-updates").await;
     let tree = desktop.call("tree", json!({"window":"main"})).await;
@@ -517,7 +641,7 @@ async fn machine_actions() {
             .any(|e| e["key"] == "build-status-sat-1" && e["text"] == "Current")
     );
     assert!(!elements.iter().any(|e| e["key"] == "update-sat-1"));
-    desktop.click("main", "fleet-overview").await;
+    click_ready(&mut desktop, "fleet-overview").await;
     desktop.click("main", "manage-sat-1").await;
     desktop.click("main", "machine-actions-sat-1").await;
     capture(&mut desktop, "machine-actions-menu", "machine-actions").await;
@@ -625,7 +749,7 @@ async fn machine_actions() {
         .unwrap();
     assert!(link.starts_with("ftll://") && link.contains('#'));
     assert!(!tree.to_string().contains(link));
-    desktop.click("main", "pair-done").await;
+    click_ready(&mut desktop, "pair-done").await;
     println!("Construct issued a masked pairing link and revealed its QR on request");
     let target = ftll_link::pairing::IrohTarget {
         id: network.endpoint().id(),
@@ -637,7 +761,7 @@ async fn machine_actions() {
         code: ftll_link::pairing::new_code(),
     }
     .to_string();
-    desktop.click("main", "connect-commander").await;
+    click_ready(&mut desktop, "connect-commander").await;
     desktop.click("main", "connect-link").await;
     desktop
         .call("input", json!({"window":"main","type":"type","text":link}))
@@ -659,7 +783,7 @@ async fn machine_actions() {
                 .is_some_and(|line| line.contains("isn't one this construct issued"))),
         "the construct's refusal reaches the dialog"
     );
-    desktop.click("main", "connect-cancel").await;
+    click_ready(&mut desktop, "connect-cancel").await;
 
     // Launch Services cannot send multicast on every Mac. Use the same
     // loopback endpoint directly and compare the request on the receiving Mac.
@@ -685,7 +809,7 @@ async fn machine_actions() {
             .into_iter()
             .find(|d| d.name == "requester" && d.status == ftll_protocol::machine::DeviceStatus::Pending)
             .expect("the disposable construct received a join request");
-        desktop.click("main", &format!("review-{}", request.id)).await;
+        click_ready(&mut desktop, &format!("review-{}", request.id)).await;
         desktop.wait("main", "approve-dialog").await;
         let tree = desktop.call("tree", json!({"window":"main"})).await;
         assert!(

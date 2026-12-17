@@ -93,6 +93,11 @@ this month's spend plus the new machine's worst case (its size for its whole aut
 the cap. Settings warns at 80%. FTLL's count is conservative: while the construct is down, a
 running machine is counted as running.
 
+Machines › Boat machines shows the cost of each running session. Stop keeps the last session's
+cost on screen. Resume starts a new session on the same disk. The machine's controls still show
+its lifetime cost, and the header totals all rentals for the month. A dash means FTLL has no
+session record, which can happen for machines stopped before this update.
+
 ## How a machine is made
 
 1. **Intent first.** The construct writes a row with a fresh intent id, an idempotency key

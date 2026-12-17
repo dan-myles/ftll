@@ -34,26 +34,31 @@ use crate::app::State;
 /// Log lines a build's open log keeps.
 pub const LOG_LINES: usize = 400;
 
-/// The lease countdown and build durations share a single wake while visible.
+/// Fleet durations share a single wake. The Machines pages only show whole minutes.
 pub fn poll_clock(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     const TICK: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"fleetAge"));
-    let visible = s.outbox.is_some()
-        && s.sidebar.clock.is_none()
-        && tx.window_visible()
-        && (inspector::shows_time(s)
-            || (s.thread_lease().is_some()
-                && crate::home::conversation_visible(s)
-                && s.git.overview.is_none()));
-    if !visible {
+    let period = if s.outbox.is_none() || s.sidebar.clock.is_some() || !tx.window_visible() {
+        None
+    } else if inspector::shows_time(s)
+        || (s.thread_lease().is_some() && crate::home::conversation_visible(s) && s.git.overview.is_none())
+    {
+        Some(1.)
+    } else if crate::machines::shows_minutes(s) {
+        Some(60.)
+    } else {
+        None
+    };
+    let Some(period) = period else {
         if s.fleet.clock_tick.take().is_some() {
             tx.cancel_wake(TICK);
         }
         return false;
-    }
-    let due = s.fleet.clock_tick.get_or_insert(now + 1.);
+    };
+    let due = s.fleet.clock_tick.get_or_insert(now + period);
+    *due = due.min(now + period);
     let tick = now >= *due;
     if tick {
-        *due = now + 1.;
+        *due = now + period;
     }
     tx.wake_at_key(TICK, *due);
     tick

@@ -171,6 +171,32 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
     assert_eq!(text(&rt, "overview-online").as_deref(), Some("2 / 3"));
     assert_eq!(text(&rt, "overview-threads").as_deref(), Some("4"));
     assert_eq!(label(&rt, "manage-pi").as_deref(), Some("Details"));
+    press(&mut rt, "manage-pi");
+    assert_eq!(text(&rt, "satellite-mirror").as_deref(), Some("Unknown"));
+    assert_eq!(text(&rt, "satellite-agent").as_deref(), Some("Offline"));
+    press(&mut rt, "satellite-controls");
+    assert!(element(&rt, "machine-actions-pi").is_some());
+    press(&mut rt, "fleet-overview");
+    rt.update(|s, _| {
+        let mut f = scenes::fleet();
+        f.machines
+            .iter_mut()
+            .find(|m| m.machine.id.as_str() == "studio")
+            .unwrap()
+            .machine
+            .last_mirrored = Some(s.sidebar.now() - 240_000);
+        scenes::with_fleet(s, f);
+    });
+    rt.frame(0.);
+    press(&mut rt, "satellite-details-studio");
+    assert_eq!(text(&rt, "satellite-mirror").as_deref(), Some("4 min ago"));
+    press(&mut rt, "satellite-rename");
+    assert!(element(&rt, "rename-field-studio").is_some());
+    press(&mut rt, "rename-cancel-studio");
+    press(&mut rt, "satellite-disconnect");
+    assert!(element(&rt, "revoke-dialog").is_some());
+    press(&mut rt, "revoke-cancel");
+    press(&mut rt, "fleet-overview");
     press(&mut rt, "manage-studio");
     // O2: the page leads with the connection; the count follows it.
     assert_eq!(

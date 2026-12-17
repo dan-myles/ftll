@@ -330,6 +330,18 @@ pub(crate) fn fleet_projects(s: &mut State) {
     }
 }
 
+pub fn satellite(s: &mut State) {
+    screen(s);
+    let fleet = s.store.fleet.as_mut().unwrap();
+    let studio = fleet
+        .machines
+        .iter_mut()
+        .find(|m| m.machine.id.as_str() == "studio")
+        .unwrap();
+    studio.machine.last_mirrored = Some(NOW - 8_000);
+    s.machines.page = super::overview::Page::Satellite(studio.machine.id.clone());
+}
+
 pub fn screen(s: &mut State) {
     fleet_projects(s);
     s.open_machines();

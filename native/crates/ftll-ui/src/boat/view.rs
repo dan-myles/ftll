@@ -84,7 +84,7 @@ fn health_mark(health: &str) -> Status {
     }
 }
 
-fn op_words(th: &Theme, op: &str) -> String {
+pub(super) fn op_words(th: &Theme, op: &str) -> String {
     match op {
         "cancel" => localized!(th, "Cancelling setup", "Cancelando la configuración"),
         "create" => localized!(th, "Creating at Boat", "Creando en Boat"),
@@ -128,7 +128,7 @@ fn consequence(th: &Theme, act: Act) -> String {
 }
 
 /// The act's name in element keys, the same in every language.
-fn act_key(act: Act) -> &'static str {
+pub(super) fn act_key(act: Act) -> &'static str {
     match act {
         Act::Stop => "stop",
         Act::Resume => "resume",
@@ -137,7 +137,7 @@ fn act_key(act: Act) -> &'static str {
     }
 }
 
-fn act_label(th: &Theme, act: Act) -> String {
+pub(super) fn act_label(th: &Theme, act: Act) -> String {
     match act {
         Act::Stop => localized!(th, "Stop", "Detener"),
         Act::Resume => localized!(th, "Resume", "Reanudar"),
@@ -461,6 +461,7 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
     );
     let mut line = row()
         .w_full()
+        .flex_wrap()
         .gap(space::X3)
         .center_y()
         .child(MachineIcon::Vm.node(100.).key("boat-fleet-art"))
@@ -485,6 +486,15 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
             )
         }))
         .child(el().grow(1.0));
+    line = line.child(
+        theme::button(
+            th,
+            "boat-list",
+            &localized!(th, "Boat machines", "Máquinas Boat"),
+            Tone::Quiet,
+        )
+        .on_press(State::show_boat_machines),
+    );
     if rent.provider.connected && !s.boat.adding() {
         line = line.child(theme::motion::appear(
             theme::button(

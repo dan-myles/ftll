@@ -49,7 +49,7 @@ fn button(th: &Theme, key: &str, words: &str, primary: bool, enabled: bool) -> E
     b.build(th).key(key.to_owned())
 }
 
-fn size_name(size: &str) -> String {
+pub(super) fn size_name(size: &str) -> String {
     let mut label = size.to_owned();
     if let Some(first) = label.get_mut(..1) {
         first.make_ascii_uppercase();

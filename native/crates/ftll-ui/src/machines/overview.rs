@@ -14,6 +14,8 @@ pub(super) enum Page {
     #[default]
     Overview,
     Controls,
+    Satellite(ftll_protocol::MachineId),
+    Boat,
     Updates,
     Tools(ftll_protocol::MachineId),
 }
@@ -23,6 +25,11 @@ impl State {
         self.fleet_tab(crate::fleet::Tab::Machines);
         self.machines.page = Page::Controls;
         tx.scroll_into_view(format!("machine-{id}"));
+    }
+
+    pub(crate) fn show_boat_machines(&mut self) {
+        self.fleet_tab(crate::fleet::Tab::Machines);
+        self.machines.page = Page::Boat;
     }
 
     pub(crate) fn show_fleet_overview(&mut self) {
@@ -35,6 +42,38 @@ pub(super) fn shown(s: &State) -> bool {
     s.machines.page == Page::Overview
         && s.fleet.tab == crate::fleet::Tab::Machines
         && fleet(s).is_some_and(|f| !f.machines.is_empty())
+}
+
+pub(crate) fn shows_minutes(s: &State) -> bool {
+    if !s.machines.open || s.fleet.tab != crate::fleet::Tab::Machines {
+        return false;
+    }
+    match &s.machines.page {
+        Page::Satellite(id) => super::machine(s, id).is_some_and(|m| m.machine.last_mirrored.is_some()),
+        Page::Boat => crate::boat::rent(s).is_some_and(|r| {
+            r.machines.iter().any(|m| {
+                m.stops_at.is_some_and(|at| at > s.sidebar.now())
+                    && matches!(m.provider_state.as_str(), "starting" | "running")
+            })
+        }),
+        _ => false,
+    }
+}
+
+pub(crate) fn page_header(th: &Theme, art: El, title: &str, subtitle: String) -> El {
+    let p = brand::palette(th);
+    row().w_full().center_y().gap(16.).child(art).child(
+        col()
+            .w(0.)
+            .grow(1.)
+            .gap(4.)
+            .child(
+                text::clipped(th, title, text::FLEET_HEAD)
+                    .help(title.to_owned())
+                    .color(p.foreground),
+            )
+            .child(text::para(th, subtitle, brand::geist(14., 400., 21.)).color(p.muted_foreground)),
+    )
 }
 
 pub(super) fn header(s: &State, th: &Theme, f: &Fleet, title: String, line: String) -> El {
@@ -150,6 +189,7 @@ fn machine(s: &State, th: &Theme, m: &FleetMachine) -> El {
     let online = machine.status == MachineStatus::Online;
     let home = super::home(s) == Some(&id);
     let name = machine.display_name();
+    let manage = online && fleet(s).is_some_and(|f| f.admin);
     let role = if home {
         th.tr("Construct")
     } else if crate::boat::rented_as(s, &id).is_some() {
@@ -229,6 +269,16 @@ fn machine(s: &State, th: &Theme, m: &FleetMachine) -> El {
                         .shrink(),
                 ),
         )
+        .children(manage.then(|| {
+            let id = id.clone();
+            theme::button(
+                th,
+                &format!("satellite-details-{id}"),
+                th.tr("Details"),
+                Tone::Quiet,
+            )
+            .on_press(move |s: &mut State| s.machines.page = Page::Satellite(id.clone()))
+        }))
         .children(m.host.as_ref().filter(|h| h.roles.devices).map(|_| {
             let id = id.clone();
             theme::button(
@@ -243,15 +293,15 @@ fn machine(s: &State, th: &Theme, m: &FleetMachine) -> El {
             theme::button(
                 th,
                 &format!("manage-{id}"),
-                if online && fleet(s).is_some_and(|f| f.admin) {
-                    th.tr("Manage")
-                } else {
-                    th.tr("Details")
-                },
+                if manage { th.tr("Manage") } else { th.tr("Details") },
                 Tone::Secondary,
             )
             .on_press_tx(move |s: &mut State, tx: &mut Tx| {
-                s.manage_host(&id, tx);
+                if manage {
+                    s.manage_host(&id, tx);
+                } else {
+                    s.machines.page = Page::Satellite(id.clone());
+                }
             }),
         )
 }

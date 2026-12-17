@@ -185,17 +185,24 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     });
     let fleet_tab = crate::fleet::view::shown_tab(s);
     let devices = fleet_tab == crate::fleet::Tab::Devices;
-    let tools = match &s.machines.page {
+    let available = window.0 - s.side_width() - s.git_panel_width(window) - 2. * INSET;
+    let subpage = match &s.machines.page {
         overview::Page::Tools(id) if fleet_tab == crate::fleet::Tab::Machines => {
             super::machine(s, id).and_then(|m| m.host.as_ref().map(|h| super::tools::page(s, th, m, h)))
         }
+        overview::Page::Satellite(id) if fleet_tab == crate::fleet::Tab::Machines => {
+            super::machine(s, id).map(|m| super::satellite::page(s, th, m))
+        }
+        overview::Page::Boat if fleet_tab == crate::fleet::Tab::Machines => {
+            crate::boat::rent(s).map(|rent| crate::boat::list::page(s, th, rent, available))
+        }
         _ => None,
     };
-    let detail = updates.is_some() || tools.is_some();
+    let detail = updates.is_some() || subpage.is_some();
     let builds = fleet_tab == crate::fleet::Tab::Builds;
     let compact = overview || detail || devices || builds;
     let max_width = if compact { 940. } else { 1100. };
-    let width = (window.0 - s.side_width() - s.git_panel_width(window) - 2.0 * INSET).clamp(0.0, max_width);
+    let width = available.clamp(0.0, max_width);
     // A standalone commander need not have its own registered machine.
     let home = fleet(s)
         .filter(|_| !compact)
@@ -212,7 +219,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .children(
             (fleet_tab == crate::fleet::Tab::Machines
                 && !overview
-                && fleet(s).is_some_and(|f| !f.machines.is_empty()))
+                && fleet(s).is_some_and(|f| !f.machines.is_empty() || detail))
             .then(|| {
                 theme::button(
                     th,
@@ -238,8 +245,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         // The page's fact leads, as on every screen; this Mac's tile follows it.
         .children(if let Some(f) = updates {
             Some(super::update::page(s, th, f))
-        } else if devices || builds || tools.is_some() {
-            tools
+        } else if devices || builds || subpage.is_some() {
+            subpage
         } else {
             (!map || fleet(s).is_none_or(|f| f.machines.is_empty())).then(|| head(s, th, home.is_some()))
         })
@@ -357,6 +364,10 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     "overview-scroll"
                 } else if updates.is_some() {
                     "updates-scroll"
+                } else if detail && s.machines.page == overview::Page::Boat {
+                    "boat-scroll"
+                } else if detail && matches!(s.machines.page, overview::Page::Satellite(_)) {
+                    "satellite-scroll"
                 } else if detail {
                     "worker-tools-scroll"
                 } else {
@@ -1314,7 +1325,7 @@ pub(crate) fn os_name(os: &str) -> &str {
     }
 }
 
-fn backend_name(id: &str) -> &str {
+pub(super) fn backend_name(id: &str) -> &str {
     match id {
         "opencode" => "OpenCode",
         other => other,

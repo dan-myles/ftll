@@ -152,6 +152,25 @@ pub fn screen(s: &mut State) {
     with_rent(s, rent());
 }
 
+pub fn machines(s: &mut State) {
+    screen(s);
+    let mut list = rent();
+    list.machines.remove(1);
+    list.machines[1].session_micro_dollars = Some(8_000);
+    list.machines.push(rented(
+        "i4",
+        "boat-3",
+        "default",
+        "running",
+        "ready",
+        "pairing",
+        Some("bootstrap"),
+        2_000,
+    ));
+    with_rent(s, list);
+    s.show_boat_machines();
+}
+
 /// The add form open.
 pub fn add(s: &mut State) {
     screen(s);

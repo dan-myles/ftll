@@ -455,6 +455,8 @@ pub const SCENES: &[Scene] = &[
     ("machines-map-quiet", crate::fleet::map::scenes::quiet),
     ("machines-map-one", crate::fleet::map::scenes::one),
     ("machines-map-local", crate::fleet::map::scenes::local),
+    ("machines-satellite", crate::machines::scenes::satellite),
+    ("boat-machines", crate::boat::scenes::machines),
     ("boat-add", crate::boat::scenes::add),
     ("boat-confirm", crate::boat::scenes::confirm),
     ("boat-setting-up", crate::boat::scenes::setting_up),

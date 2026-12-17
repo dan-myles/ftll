@@ -154,6 +154,34 @@ fn each_act_is_confirmed_with_what_happens_to_running_work() {
         "no second tile in the Boat section"
     );
 
+    let mut changed = scenes::rent();
+    changed.machines[0].session_micro_dollars = Some(18_000);
+    changed.machines[1].session_micro_dollars = None;
+    rt.update(|s, _| scenes::with_rent(s, changed));
+    rt.frame(0.);
+    press(&mut rt, "boat-list");
+    assert_eq!(text(&rt, "boat-session-i1").as_deref(), Some("$0.02"));
+    assert_eq!(text(&rt, "boat-session-i2").as_deref(), Some("–"));
+    assert_eq!(text(&rt, "boat-ttl-i1").as_deref(), Some("42m"));
+    press(&mut rt, "boat-add-open");
+    assert!(shown(&rt, "boat-add"));
+    key(&mut rt, Key::Escape);
+    press(&mut rt, "boat-stop-i1");
+    assert!(shown(&rt, "boat-confirming-i1"));
+    let mut stopping = scenes::rent();
+    stopping.machines[0].op = Some("stop".into());
+    rt.update(|s, _| scenes::with_rent(s, stopping));
+    rt.frame(0.);
+    assert!(!shown(&rt, "boat-do-i1"));
+    rt.update(|s, _| scenes::with_rent(s, scenes::rent()));
+    rt.frame(0.);
+    press(&mut rt, "boat-delete-i3");
+    assert!(shown(&rt, "boat-delete-confirm"));
+    key(&mut rt, Key::Escape);
+    assert!(sent(&recorder).is_empty());
+    press(&mut rt, "fleet-overview");
+    press(&mut rt, "manage-this-mac");
+
     // Stop: a confirm first, nothing sent until it is pressed.
     press(&mut rt, "boat-stop-i1");
     assert!(sent(&recorder).is_empty());
@@ -199,6 +227,9 @@ fn each_act_is_confirmed_with_what_happens_to_running_work() {
     press(&mut rt, "boat-resume-i3");
     press(&mut rt, "boat-do-i3");
     assert_eq!(sent(&recorder).last(), Some(&Command::Resume { id: "i3".into() }));
+    press(&mut rt, "boat-list");
+    press(&mut rt, "boat-account-settings");
+    assert!(shown(&rt, "boat-connection"));
 }
 
 #[test]

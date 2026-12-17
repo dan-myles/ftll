@@ -18,6 +18,8 @@ mod actions;
 mod connect;
 pub mod dialogs;
 mod overview;
+mod satellite;
+pub(crate) use overview::{page_header, shows_minutes};
 pub(crate) mod tools;
 // Host picker (U6)
 pub mod host;
