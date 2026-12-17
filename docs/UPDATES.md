@@ -127,6 +127,11 @@ release. Machines that haven't updated yet must then be updated by hand once
   other machines can continue. After restart it checks the version actually running. `update.logs`
   returns the last 32 state changes for one machine. `update.retry` names the version, machine and
   failed attempt, so two retries of the same failure start one download.
+- **Paired Mac apps** follow once the satellites have finished their attempts. A failed or
+  disconnected satellite can catch up later. Each connected app downloads the exact signed
+  release from its own source. Only someone on that Mac can approve a restart. At approval the
+  app checks the archive against the signed checksum again, then checks the bundled version.
+  The Construct marks the Mac current when it reconnects on that version.
 - **Satellites follow in lockstep.** Once the construct runs version V, it tells each satellite to
   take V. The satellite fetches its own platform's asset of release `vV` from GitHub, runs the
   same checks, installs it and restarts under U6's watchdog. A satellite only installs the version

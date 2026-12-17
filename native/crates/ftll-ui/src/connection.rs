@@ -62,7 +62,9 @@ pub(crate) fn known_commander(s: &State) -> Option<String> {
 }
 
 pub fn phase(s: &State) -> Phase {
-    if s.store.app_upgrade.is_some() {
+    if s.store.app_upgrade.is_some()
+        && !matches!(s.store.connection, ftll_client::Connection::Connected { .. })
+    {
         return Phase::UpdateRequired {
             installing: s.app_update.installing,
         };

@@ -753,6 +753,7 @@ fn updates_status(phase: ftll_protocol::update::Phase, available: bool) -> ftll_
         }),
         phase,
         fleet: None,
+        clients: Vec::new(),
         machines: vec![
             machine("this-mac", "This Mac", "0.1.0", true),
             machine("studio", "studio", "0.1.0", true),

@@ -507,7 +507,7 @@ impl ThreadView {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Store {
     pub connection: Connection,
-    /// A release to offer while disconnected, cleared on a successful link.
+    /// A staged fleet release or a refusal offer. A new link replaces the old offer.
     pub app_upgrade: Option<String>,
     // Connection lamp (O2)
     /// The live link's route and round trip, while connected.

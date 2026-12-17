@@ -148,6 +148,7 @@ pub const SCENES: &[Scene] = &[
     ("state-unavailable", states::unavailable),
     ("state-disconnected", states::disconnected),
     ("client-upgrade", crate::app_update::scene),
+    ("client-upgrade-staged", crate::app_update::scene_staged),
     ("motion-upgrade", crate::app_update::motion_scene),
     ("client-upgrade-installing", crate::app_update::scene_installing),
     ("client-upgrade-failed", crate::app_update::scene_failed),

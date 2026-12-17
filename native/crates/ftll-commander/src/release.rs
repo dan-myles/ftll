@@ -15,6 +15,7 @@
 //!   of its own turns or builds run. A machine never gets a version its commander doesn't run, and a
 //!   commander that isn't on a published release (a build from a checkout) asks nothing.
 
+mod apps;
 pub(crate) mod fleet;
 
 use std::collections::HashMap;
@@ -113,6 +114,8 @@ struct State {
     /// The version whose apply failed: not tried again until a check finds it anew.
     failed: Option<Version>,
     machines: HashMap<MachineId, Follow>,
+    /// The link generation for each outstanding client request.
+    staging: HashMap<ftll_protocol::machine::DeviceId, u64>,
     rollout: Option<fleet::Rollout>,
     last_check: Option<Instant>,
 }
@@ -567,12 +570,19 @@ async fn follow(commander: &Arc<Commander>) {
             _ => {}
         }
     }
+    let apps = rollout
+        .as_mut()
+        .map(|r| r.clients(commander, published))
+        .unwrap_or_default();
     if let Some(rollout) = &rollout
         && live.state().rollout.as_ref() != Some(rollout)
         && let Err(error) = fleet::save(commander, rollout).await
     {
         tracing::error!(%error, "saving satellite update attempts");
         return;
+    }
+    for app in apps {
+        app.send(commander);
     }
     for (machine, attempt) in start {
         let at = Instant::now();
@@ -671,6 +681,7 @@ pub async fn status(commander: &Arc<Commander>) -> Status {
         Some(Err(reason)) => Some(reason),
         Some(Ok(_)) => None,
     };
+    let clients = apps::participants(commander);
     let state = live.state();
     let machines = machines
         .into_iter()
@@ -701,6 +712,7 @@ pub async fn status(commander: &Arc<Commander>) -> Status {
         checked: state.checked.clone(),
         phase: state.phase.clone(),
         machines,
+        clients,
         fleet: state.rollout.as_ref().map(fleet::Rollout::status),
         unsupported,
     }

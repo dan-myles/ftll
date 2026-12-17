@@ -108,6 +108,8 @@ impl LinkConfig {
 /// What the other side said about itself in the handshake.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Remote {
+    /// The peer's self-reported build, never an identity or a source of trust.
+    pub software: Option<String>,
     pub role: Role,
     pub name: String,
     pub protocol: u32,
@@ -370,6 +372,7 @@ impl Link {
         .await
         .map_err(|_| LinkError::closed("handshake timed out"))??;
         let remote = Remote {
+            software: welcome.software.clone(),
             role: welcome.role,
             name: welcome.name.clone(),
             protocol: welcome.protocol,
@@ -400,6 +403,7 @@ impl Link {
         .await
         .map_err(|_| LinkError::closed("handshake timed out"))??;
         let remote = Remote {
+            software: hello.software.clone(),
             role: hello.role,
             name: hello.name.clone(),
             protocol: hello.protocol,

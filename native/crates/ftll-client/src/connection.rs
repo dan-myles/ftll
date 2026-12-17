@@ -443,9 +443,11 @@ async fn run(
     link.handshake_timeout = config.handshake_timeout;
     link.max_frame = MAX_FRAME;
     link.auth = config.auth.clone();
-    link.software = Some(concat!("ftll-client ", env!("CARGO_PKG_VERSION")).into());
+    link.software = Some(format!("ftll-client {}", ftll_link::build::version()));
     let (done_tx, done) = mpsc::unbounded_channel();
     let mut session = Connection {
+        downloads: crate::app_update::downloads(),
+        paired: config.remote.is_some(),
         dial,
         ops,
         sink: sink.clone(),
@@ -690,6 +692,8 @@ enum BlobDone {
 }
 
 struct Connection {
+    downloads: crate::app_update::Downloads,
+    paired: bool,
     dial: Arc<Mutex<Dial>>,
     ops: mpsc::UnboundedReceiver<Op>,
     sink: Sink,
@@ -803,6 +807,52 @@ impl Session for Connection {
 }
 
 impl Connection {
+    fn stage_app(&self, request: ftll_link::IncomingRequest) {
+        use ftll_protocol::update::{Progress, StageApp};
+        let Ok(offer) = request.decode::<StageApp>() else {
+            let _ = request.fail(RpcError::new(ErrorCode::Unsupported, "Unknown app request."));
+            return;
+        };
+        let version = self
+            .link_info
+            .as_ref()
+            .and_then(|info| info.software.as_deref())
+            .and_then(ftll_release::version_of);
+        if !self.paired
+            || !self.live.commander
+            || offer.attempt == 0
+            || version.as_ref().is_none_or(|v| v.to_string() != offer.version)
+        {
+            let _ = request.fail(RpcError::new(
+                ErrorCode::Forbidden,
+                "Only the connected Construct can offer its own release.",
+            ));
+            return;
+        }
+        let downloads = self.downloads.clone();
+        let sink = self.sink.clone();
+        tokio::spawn(async move {
+            if request.is_cancelled() {
+                return;
+            }
+            let progress = match tokio::task::spawn_blocking(crate::app_update::bundle).await {
+                Ok(Some(at)) => {
+                    crate::app_update::offer(&downloads, &offer, &ftll_release::Source::github(), &at).await
+                }
+                Ok(None) | Err(_) => Progress::Failed {
+                    reason: "Only the installed Mac app can update itself.".into(),
+                },
+            };
+            if request.is_cancelled() {
+                return;
+            }
+            if matches!(progress, Progress::AwaitingConsent) {
+                emit(&sink, Update::AppUpgrade(Some(offer.version)));
+            }
+            let _ = request.reply(&progress);
+        });
+    }
+
     async fn serve_link(&mut self, link: &Link, mut incoming: Incoming) {
         // Connection lamp (O2): the route and round trip, looked at every few seconds and said
         // when they change enough to show.
@@ -819,9 +869,7 @@ impl Connection {
                 inbound = incoming.next() => match inbound {
                     None => return,
                     Some(Inbound::Notify(payload)) => self.notified(payload),
-                    Some(Inbound::Request(request)) => {
-                        let _ = request.fail(RpcError::new(ErrorCode::Unsupported, "a client takes no requests"));
-                    }
+                    Some(Inbound::Request(request)) => self.stage_app(request),
                 },
                 Some(done) = self.done.recv() => self.finished(done),
             }

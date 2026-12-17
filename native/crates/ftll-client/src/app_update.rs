@@ -7,6 +7,10 @@
 //! because the app cannot ask the Construct for its bundle until both speak the same protocol.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+use ftll_protocol::update::{Progress, StageApp};
+use ftll_release::install::{self, Swap, Target};
 
 /// The app bundle this process runs from, if it runs from one.
 pub fn bundle() -> Option<PathBuf> {
@@ -104,6 +108,55 @@ fn newer(version: &ftll_release::Version) -> bool {
     version.cmp_precedence(&current).is_gt()
 }
 
+/// The last window drops the staged bundle. Concurrent windows and the
+/// install thread share one download and one decision to replace this app.
+pub(crate) type Downloads = Arc<tokio::sync::Mutex<Option<Download>>>;
+pub(crate) struct Download {
+    request: StageApp,
+    state: Result<Option<Staged>, String>,
+}
+
+struct Staged {
+    folder: tempfile::TempDir,
+    version: ftll_release::Version,
+    checksum: String,
+    target: Target,
+}
+
+pub(crate) fn downloads() -> Downloads {
+    static WINDOWS: Mutex<Weak<tokio::sync::Mutex<Option<Download>>>> = Mutex::new(Weak::new());
+    let mut windows = WINDOWS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(existing) = windows.upgrade() {
+        return existing;
+    }
+    let fresh = Downloads::default();
+    *windows = Arc::downgrade(&fresh);
+    fresh
+}
+
+pub(crate) async fn offer(
+    downloads: &Downloads,
+    request: &StageApp,
+    source: &ftll_release::Source,
+    at: &Path,
+) -> Progress {
+    let mut slot = downloads.lock().await;
+    if slot.as_ref().is_none_or(|d| d.request != *request) {
+        let state = stage(source, &request.version, at).await.map(Some);
+        *slot = Some(Download {
+            request: request.clone(),
+            state,
+        });
+    }
+    match &slot.as_ref().expect("staged above").state {
+        Ok(Some(_)) => Progress::AwaitingConsent,
+        Ok(None) => Progress::Restarting,
+        Err(reason) => Progress::Failed {
+            reason: reason.clone(),
+        },
+    }
+}
+
 /// Runs on an update thread. Keep the stage beside the app so the final rename
 /// is on one volume. No pairing, preferences or role files take part in the swap.
 pub(crate) fn install_release(version: &str) -> Result<(), String> {
@@ -138,14 +191,28 @@ async fn replace(
     at: &Path,
     open: impl FnOnce(&Path) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
-    use ftll_release::install::{self, Swap, Target};
+    let downloads = downloads();
+    let mut slot = downloads.lock().await;
+    let pending = slot.as_mut().filter(|d| d.request.version == version);
+    let staged = match pending.and_then(|d| d.state.as_mut().ok()) {
+        Some(ready) => ready.take().ok_or("FTLL is already restarting.")?,
+        None => stage(source, version, at).await?,
+    };
+    let result = install_staged(staged, open).await;
+    if let Some(download) = slot.as_mut().filter(|d| d.request.version == version) {
+        download.state = result.clone().map(|()| None);
+    }
+    result
+}
+
+async fn stage(source: &ftll_release::Source, version: &str, at: &Path) -> Result<Staged, String> {
     let wanted = ftll_release::Version::parse(version).map_err(|e| e.to_string())?;
     if !newer(&wanted) {
         return Err("This app already runs that version or a newer one.".into());
     }
     let tag = ftll_release::tag_of(&wanted);
     let release = source.release(&tag).await.map_err(|e| e.to_string())?;
-    if release.tag != tag {
+    if release.tag != tag || release.version != wanted {
         return Err(format!("GitHub didn't return {tag}."));
     }
     let parent = at.parent().ok_or("The app has no parent folder.")?.to_owned();
@@ -158,11 +225,42 @@ async fn replace(
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
     let target = Target::Bundle(at.to_owned());
-    let new = install::stage(source, &release, &target, stage.path())
+    let asset = ftll_release::APP_ASSET;
+    let sums = source.sums(&release).await.map_err(|e| e.to_string())?;
+    let checksum = sums
+        .get(asset)
+        .ok_or("The signed checksums omit the Mac app.")?
+        .to_owned();
+    source
+        .download(&release, &sums, asset, &stage.path().join(asset))
         .await
         .map_err(|e| e.to_string())?;
+    Ok(Staged {
+        folder: stage,
+        version: wanted,
+        checksum,
+        target,
+    })
+}
+
+async fn install_staged(
+    staged: Staged,
+    open: impl FnOnce(&Path) -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        let _stage = stage;
+        let Staged {
+            folder,
+            version,
+            checksum,
+            target,
+        } = staged;
+        let archive = folder.path().join(ftll_release::APP_ASSET);
+        // Consent can come hours later. Check the bytes again before
+        // unpacking and running the bundled version check.
+        if ftll_link::build::file_digest(&archive).map_err(|e| e.to_string())? != checksum {
+            return Err("The downloaded app changed. Download it again.".into());
+        }
+        let new = install::unpack(&target, &archive, folder.path(), &version).map_err(|e| e.to_string())?;
         let swap = Swap::put(&target, &new).map_err(|e| e.to_string())?;
         if let Err(error) = open(swap.at()) {
             swap.undo()
@@ -297,6 +395,46 @@ mod tests {
                 .is_err()
         );
         assert!(app.join("old").exists());
+        // A fleet offer verifies and stages once, but cannot install. Even
+        // if GitHub changes afterwards, consent uses the verified copy.
+        let downloads = downloads();
+        let request = StageApp {
+            version: version.clone(),
+            attempt: 1,
+        };
+        assert_eq!(
+            offer(&downloads, &request, &source, &app).await,
+            Progress::AwaitingConsent
+        );
+        {
+            let slot = downloads.lock().await;
+            let staged = slot.as_ref().unwrap().state.as_ref().unwrap().as_ref().unwrap();
+            fs::write(staged.folder.path().join(APP_ASSET), "changed before consent").unwrap();
+        }
+        assert!(
+            replace(&source, &version, &app, |_| panic!("altered stage opened"))
+                .await
+                .is_err()
+        );
+        assert!(matches!(
+            offer(&downloads, &request, &source, &app).await,
+            Progress::Failed { .. }
+        ));
+        let request = StageApp {
+            attempt: 2,
+            ..request
+        };
+        assert_eq!(
+            offer(&downloads, &request, &source, &app).await,
+            Progress::AwaitingConsent
+        );
+        github.tamper(&tag, APP_ASSET, b"changed after staging".to_vec());
+        assert_eq!(
+            offer(&downloads, &request, &source, &app).await,
+            Progress::AwaitingConsent
+        );
+        assert!(app.join("old").exists());
+        assert!(!dir.join("Viewer.app.prev").exists());
         let expected = app.clone();
         replace(&source, &version, &app, move |new| {
             assert_eq!(new, expected);
@@ -306,6 +444,10 @@ mod tests {
         .await
         .unwrap();
         assert!(dir.join("Viewer.app.prev/old").exists());
+        assert_eq!(
+            offer(&downloads, &request, &source, &app).await,
+            Progress::Restarting
+        );
         assert_eq!(github.listed(), 0, "only the exact tag is fetched");
     }
 }

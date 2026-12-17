@@ -15,8 +15,8 @@ const HISTORY: usize = 32;
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Rollout {
     #[serde(serialize_with = "encode", deserialize_with = "decode")]
-    version: Version,
-    rows: Vec<Row>,
+    pub(super) version: Version,
+    pub(super) rows: Vec<Row>,
 }
 
 fn encode<S: serde::Serializer>(version: &Version, s: S) -> Result<S::Ok, S::Error> {
@@ -28,8 +28,8 @@ fn decode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Version, D::Error> {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Row {
-    participant: Participant,
+pub(super) struct Row {
+    pub(super) participant: Participant,
     history: Vec<Transition>,
 }
 
@@ -65,20 +65,20 @@ impl Row {
         });
     }
 
-    fn change(&mut self, progress: Progress) {
+    pub(super) fn change(&mut self, progress: Progress) {
         if self.participant.progress != progress {
             self.participant.progress = progress;
             self.record();
         }
     }
 
-    fn fail(&mut self, error: &str) {
+    pub(super) fn fail(&mut self, error: &str) {
         self.change(Progress::Failed {
             reason: error.chars().take(1024).collect(),
         });
     }
 
-    fn failed(&self) -> bool {
+    pub(super) fn failed(&self) -> bool {
         matches!(self.participant.progress, Progress::Failed { .. })
     }
 }
@@ -97,7 +97,7 @@ impl Rollout {
         }
     }
 
-    fn find(&mut self, target: &Target) -> Result<&mut Row, RpcError> {
+    pub(super) fn find(&mut self, target: &Target) -> Result<&mut Row, RpcError> {
         self.rows
             .iter_mut()
             .find(|row| row.participant.target == *target)
@@ -296,6 +296,9 @@ async fn begin(commander: &Arc<Commander>, version: &str) -> Result<(), RpcError
             ));
         }
     }
+    for app in status.clients {
+        rows.push(Row::new(app.target, app.name, app.current, &selected));
+    }
     save(
         commander,
         &Rollout {
@@ -341,7 +344,9 @@ pub(crate) async fn command(commander: &Arc<Commander>, command: Command) -> Res
                     Target::Construct => {
                         live.state().failed = None;
                     }
-                    Target::Client { .. } => {}
+                    Target::Client { device } => {
+                        live.state().staging.remove(&device);
+                    }
                 }
                 live.wake.notify_one();
             } else if attempt >= row.participant.attempt {

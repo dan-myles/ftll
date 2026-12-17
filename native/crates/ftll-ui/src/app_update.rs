@@ -24,6 +24,7 @@ pub struct AppUpdate {
     pub installing: bool,
     /// A failed download stays visible through automatic reconnect attempts.
     release_error: Option<String>,
+    deferred: Option<String>,
     /// Why the update stopped, from the fetch's thread.
     failed: Arc<Mutex<Option<String>>>,
     /// The new app is opening: this one quits at the next poll.
@@ -59,6 +60,7 @@ impl State {
             return;
         }
         if let Some(version) = &self.store.app_upgrade {
+            self.app_update.deferred = None;
             self.app_update.release_error = None;
             let result = self
                 .device
@@ -163,6 +165,10 @@ impl State {
 pub(crate) fn offer(s: &State, th: &Theme) -> Option<El> {
     let version = s.store.app_upgrade.as_ref()?;
     s.app_update.bundled.as_ref()?;
+    let connected = matches!(s.store.connection, ftll_client::Connection::Connected { .. });
+    if connected && s.app_update.deferred.as_ref() == Some(version) {
+        return None;
+    }
     let label = localized!(
         th,
         "Your construct runs a newer FTLL.",
@@ -179,6 +185,12 @@ pub(crate) fn offer(s: &State, th: &Theme) -> Option<El> {
             th,
             "Couldn't update the app: {error}",
             "No se pudo actualizar la aplicación: {error}"
+        )
+    } else if connected {
+        localized!(
+            th,
+            "FTLL {version} has downloaded. Restart this app when you’re ready.",
+            "FTLL {version} está lista. Reinicia esta aplicación cuando quieras."
         )
     } else {
         localized!(
@@ -215,11 +227,24 @@ pub(crate) fn offer(s: &State, th: &Theme) -> Option<El> {
                             .wrap_anywhere(),
                     )),
             )
+            .children((connected && !s.app_update.installing).then(|| {
+                theme::button(
+                    th,
+                    "update-app-later",
+                    &localized!(th, "Later", "Más tarde"),
+                    Tone::Quiet,
+                )
+                .on_press(|s: &mut State| s.app_update.deferred = s.store.app_upgrade.clone())
+            }))
             .children((!s.app_update.installing).then(|| {
                 theme::button(
                     th,
                     "update-this-app",
-                    &localized!(th, "Update this app", "Actualizar esta aplicación"),
+                    &if connected {
+                        localized!(th, "Restart to update", "Reiniciar para actualizar")
+                    } else {
+                        localized!(th, "Update this app", "Actualizar esta aplicación")
+                    },
                     Tone::Primary,
                 )
                 .on_press(State::update_app)
@@ -233,6 +258,12 @@ pub(crate) fn scene(s: &mut State) {
         reason: "Version mismatch".into(),
     });
     s.apply(Update::AppUpgrade(Some("0.2.0".into())));
+}
+
+pub(crate) fn scene_staged(s: &mut State) {
+    crate::scenes::empty(s);
+    s.app_update.bundled = Some("91d0e6a2c5f8".into());
+    s.apply(Update::AppUpgrade(Some("0.3.2".into())));
 }
 
 pub(crate) fn scene_installing(s: &mut State) {
@@ -393,6 +424,34 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(rt.state.app_update.quit);
         assert!(rt.find("app-upgrade").is_none());
+
+        // An offer on a live link waits for consent without taking the
+        // Construct offline or asking it for a replacement bundle.
+        rt.update(|s, _| {
+            s.app_update = AppUpdate {
+                bundled: Some("previous".into()),
+                ..Default::default()
+            };
+            s.apply(Update::AppUpgrade(Some("0.3.0".into())));
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("update-this-app").is_some());
+        assert!(!matches!(
+            crate::connection::phase(&rt.state),
+            crate::connection::Phase::UpdateRequired { .. }
+        ));
+        assert_eq!(device.0.lock().unwrap().len(), 2);
+        rt.click("update-this-app");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(device.0.lock().unwrap().last().unwrap(), "0.3.0");
+        rt.update(|s, _| s.app_update.installing = false);
+        rt.frame(1.0 / 60.0);
+        rt.click("update-app-later");
+        rt.update(|s, _| s.apply(Update::AppUpgrade(Some("0.3.0".into()))));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("app-upgrade").is_none());
+        assert!(updatable(&rt.state));
+        assert_eq!(device.0.lock().unwrap().len(), 3);
     }
 
     /// The app on another build than its commander offers "Restart to update": it asks for the

@@ -334,3 +334,132 @@ async fn fleet_retries_only_the_failed_attempt_and_recovers_a_stalled_handover()
     };
     assert!(recovered.starts_with(&entries));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paired_app_can_defer_restart_and_only_a_new_link_proves_it_updated() {
+    use ftll_commander::auth::Identity;
+    use ftll_link::pairing::{Join, new_token};
+    use ftll_link::transport::tcp::TcpDialer;
+    use ftll_link::{Dialer, Inbound, Link, LinkConfig};
+    use ftll_protocol::link::Role;
+    use ftll_protocol::machine::{Credential, Scope};
+    use wire::{Progress, StageApp};
+
+    let root = tempfile::tempdir().unwrap();
+    let github = FakeGithub::start().await;
+    let keys = Keys::generate();
+    let version = ftll_link::build::version().to_owned();
+    github.publish(&keys, &format!("v{version}"), "Signed release", vec![]);
+    let (hq, addr, _serve) = commander(root.path(), None).await;
+    hq.set_update_source(
+        Source::with_key(&github.api(), &keys.public()),
+        Duration::from_millis(50),
+    );
+    let mut owner = linked(&hq, addr).await;
+    let pair = hq
+        .trust()
+        .pair_over(
+            &Identity::Owner { role: Role::Client },
+            Role::Client,
+            vec![Scope::Read],
+            None,
+            None,
+            Some("tcp"),
+        )
+        .unwrap();
+    let Join::Link(pair) = pair.link.parse::<Join>().unwrap() else {
+        panic!()
+    };
+    let token = new_token();
+    let dial = async |software: String, credential: Credential| {
+        let stream = TcpDialer::new(addr.to_string()).dial().await.unwrap();
+        let mut config = LinkConfig::new(Role::Client, "Office Mac");
+        config.auth = Some(credential.to_auth());
+        config.software = Some(format!("ftll-client {software}"));
+        Link::dial(stream, config).await.unwrap()
+    };
+    let (old, mut inbox, _) = dial(
+        "0.0.1".into(),
+        Credential::Code {
+            code: pair.code,
+            token: token.clone(),
+        },
+    )
+    .await;
+    let client = until("paired app visible", async || {
+        status(&mut owner).await.clients.first().cloned()
+    })
+    .await;
+    assert_eq!(client.current.as_deref(), Some("0.0.1"));
+    owner
+        .command(Command::Update(wire::Command::Fleet {
+            version: version.clone(),
+        }))
+        .await
+        .unwrap();
+    let next = async |inbox: &mut ftll_link::Incoming| {
+        let Some(Inbound::Request(request)) = tokio::time::timeout(Duration::from_secs(60), inbox.next())
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        request
+    };
+    let first = next(&mut inbox).await;
+    assert_eq!(
+        first.decode::<StageApp>().unwrap(),
+        StageApp {
+            version: version.clone(),
+            attempt: 1
+        }
+    );
+    first
+        .reply(&Progress::Failed {
+            reason: "No space on Office Mac".into(),
+        })
+        .unwrap();
+    let progress = async |owner: &mut ftll_testkit::Client| {
+        status(owner)
+            .await
+            .fleet
+            .unwrap()
+            .participants
+            .into_iter()
+            .find(|p| p.target == client.target)
+            .unwrap()
+            .progress
+    };
+    until("the app failed", async || {
+        matches!(progress(&mut owner).await, Progress::Failed { .. }).then_some(())
+    })
+    .await;
+    owner
+        .command(Command::Update(wire::Command::Retry {
+            target: client.target.clone(),
+            version: version.clone(),
+            attempt: 1,
+        }))
+        .await
+        .unwrap();
+    let retry = next(&mut inbox).await;
+    assert_eq!(retry.decode::<StageApp>().unwrap().attempt, 2);
+    retry.reply(&Progress::AwaitingConsent).unwrap();
+    until("the app waits for consent", async || {
+        (progress(&mut owner).await == Progress::AwaitingConsent).then_some(())
+    })
+    .await;
+    let stale = next(&mut inbox).await;
+    let (_new, _inbox, _) = dial(version, Credential::Token(token)).await;
+    until("new app registered", async || {
+        (progress(&mut owner).await == Progress::Current).then_some(())
+    })
+    .await;
+    stale
+        .reply(&Progress::Failed {
+            reason: "late answer".into(),
+        })
+        .unwrap();
+    old.close("old app quit");
+    assert_eq!(progress(&mut owner).await, Progress::Current);
+}

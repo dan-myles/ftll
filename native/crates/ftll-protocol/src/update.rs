@@ -222,6 +222,9 @@ pub struct Status {
     /// Every machine but the commander's own process.
     #[serde(default)]
     pub machines: Vec<MachineVersion>,
+    /// Connected paired apps, including before a rollout starts. Older replies omit this.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clients: Vec<Participant>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fleet: Option<Fleet>,
     /// Why this commander can't put a release in place itself (a build from a checkout, a
