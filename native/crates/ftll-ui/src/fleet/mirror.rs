@@ -208,30 +208,6 @@ pub fn caption(s: &State, lease: &Lease) -> String {
     format!("{} · {}", lease.model, system(s, lease))
 }
 
-/// Only a visible conversation with a lease needs a second hand.
-pub fn poll_clock(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
-    const TICK: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"leaseAge"));
-    let visible = s.outbox.is_some()
-        && s.sidebar.clock.is_none()
-        && tx.window_visible()
-        && s.thread_lease().is_some()
-        && crate::home::conversation_visible(s)
-        && s.git.overview.is_none();
-    if !visible {
-        if s.fleet.lease_tick.take().is_some() {
-            tx.cancel_wake(TICK);
-        }
-        return false;
-    }
-    let due = s.fleet.lease_tick.get_or_insert(now + 1.);
-    let tick = now >= *due;
-    if tick {
-        *due = now + 1.;
-    }
-    tx.wake_at_key(TICK, *due);
-    tick
-}
-
 pub fn lease_row(s: &State, th: &Theme, lease: &Lease) -> El {
     let p = brand::palette(th);
     let host = crate::machines::name_of(s, &lease.host);

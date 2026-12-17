@@ -257,7 +257,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
 
 /// Apply scroll reports and redraw finished images and math.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let lease = crate::fleet::mirror::poll_clock(s, now, tx);
+    let clock = crate::fleet::poll_clock(s, now, tx);
     // Scroll reports have no input transaction. Apply the last edge in a poll
     // so even a single wheel step can ask Rune to animate the button.
     let jump = s.transcript.pending_bottom.take();
@@ -277,7 +277,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if sent && tx.window_visible() && !s.motion.reduced() {
         tx.animated();
     }
-    lease || images || math || jump.is_some()
+    clock || images || math || jump.is_some()
 }
 
 /// mod+F finds in the thread; Escape closes the find bar or the zoomed image.

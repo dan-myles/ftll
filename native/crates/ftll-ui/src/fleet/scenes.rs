@@ -187,8 +187,13 @@ pub fn with_fleet(s: &mut State) {
         2 * MIN + 14_000,
         None,
     );
+    ios.target = Some("iOS simulator".into());
+    ios.progress = Some(ftll_protocol::fleet::BuildProgress {
+        completed: 124,
+        total: 138,
+    });
     ios.labels = vec!["xcode>=16".to_owned()];
-    let gradle = build(
+    let mut gradle = build(
         "b-gradle",
         "t-copy",
         "studio",
@@ -197,6 +202,7 @@ pub fn with_fleet(s: &mut State) {
         48_000,
         None,
     );
+    gradle.target = Some("Android debug".into());
     let queued = build(
         "b-test",
         "t-sqlite",
@@ -215,13 +221,14 @@ pub fn with_fleet(s: &mut State) {
         40 * MIN,
         Some(36 * MIN),
     );
+    done.target = Some("Android release".into());
     done.artifacts = vec![Artifact {
         path: "app/build/outputs/apk/release/app-release.apk".into(),
         size: 18_400_000,
         blob: blob(1),
         dir: false,
     }];
-    let failed = build(
+    let mut failed = build(
         "b-failed",
         "t-stream",
         "this-mac",
@@ -230,6 +237,7 @@ pub fn with_fleet(s: &mut State) {
         62 * MIN,
         Some(58 * MIN),
     );
+    failed.target = Some("iOS tests".into());
     // Builds (F2): builds come with the commander's fleet, newest first.
     let mut builds = vec![failed, done, ios, gradle, queued];
     builds.sort_by_key(|b| std::cmp::Reverse(b.queued_at));

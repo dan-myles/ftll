@@ -167,7 +167,7 @@ pub fn body(s: &State, th: &Theme, width: f32) -> El {
         // Build hosts and device mirrors (F1)
         Tab::Device => crate::fleet::mirror::tab(s, th),
         // Builds (F2)
-        Tab::Builds => crate::fleet::view::thread_builds(s, th),
+        Tab::Builds => crate::fleet::inspector::view(s, th, true),
         // Baku (B1)
         Tab::Scene => crate::three_d::view::tab(s, th),
     }

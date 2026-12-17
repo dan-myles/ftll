@@ -437,6 +437,9 @@ impl State {
         self.git.overview = None;
         self.git.open = true;
         self.git.tab = tab;
+        if tab == Tab::Builds {
+            self.select_build(true);
+        }
         if tab == Tab::Diff {
             self.git_reload();
         }

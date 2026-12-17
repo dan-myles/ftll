@@ -4,7 +4,7 @@
 use crate::i18n::Translate;
 use ftll_design::theme::brand;
 use ftll_protocol::MachineId;
-use ftll_protocol::fleet::{self, Build, BuildState, Host, Lease, Tool};
+use ftll_protocol::fleet::{self, Host, Lease, Tool};
 use ftll_protocol::machine::FleetMachine;
 use rune::{El, col, el, row};
 
@@ -13,11 +13,6 @@ use super::mirror;
 use crate::app::State;
 use crate::theme::parts::{Lamp, Tone};
 use crate::theme::{self, Status, Theme, glass, parts, size, space, text};
-
-/// Recent builds shown at most.
-const RECENT: usize = 8;
-/// Lines an open build log shows.
-const LOG_SHOWN: usize = 40;
 
 /// The tabs a fleet has: Map and Machines, and Builds and Devices once a machine offers them.
 pub fn tabs(s: &State) -> Vec<Tab> {
@@ -125,35 +120,6 @@ pub fn shown_tab(s: &State) -> Tab {
         s.fleet.tab
     } else {
         Tab::Machines
-    }
-}
-
-/// How busy the Builds tab is.
-pub fn tab_line(s: &State, th: &Theme) -> Option<String> {
-    match shown_tab(s) {
-        Tab::Map | Tab::Machines | Tab::Devices => None,
-        Tab::Builds => {
-            let builds = super::builds(s);
-            let running = builds
-                .iter()
-                .filter(|b| matches!(b.state, BuildState::Running | BuildState::Syncing))
-                .count();
-            let queued = builds.iter().filter(|b| b.state == BuildState::Queued).count();
-            let hosts = super::hosts(s).iter().filter(|(_, h)| h.roles.build).count();
-            Some(match (running, queued) {
-                (0, 0) => localized!(
-                    th,
-                    "Nothing building. {hosts} build hosts take builds from agents on any machine.",
-                    "Nada en compilación. {hosts} equipos compilan para agentes de cualquier equipo."
-                ),
-                (running, 0) => localized!(th, "{running} running", "{running} en curso"),
-                (running, queued) => localized!(
-                    th,
-                    "{running} running, {queued} queued",
-                    "{running} en curso, {queued} en cola"
-                ),
-            })
-        }
     }
 }
 
@@ -594,204 +560,13 @@ fn section(th: &Theme, key: &str, index: usize, name: &str, body: El) -> El {
         .child(body)
 }
 
-fn thread_title(s: &State, thread: &ftll_protocol::ThreadId) -> String {
+pub(super) fn thread_title(s: &State, thread: &ftll_protocol::ThreadId) -> String {
     s.store
         .shell
         .threads
         .iter()
         .find(|t| &t.id == thread)
         .map_or_else(|| thread.to_string(), |t| t.title.clone())
-}
-
-fn duration(ms: i64) -> String {
-    let secs = (ms / 1000).max(0);
-    if secs < 60 {
-        format!("{secs}s")
-    } else if secs < 3600 {
-        format!("{}m {:02}s", secs / 60, secs % 60)
-    } else {
-        format!("{}h {:02}m", secs / 3600, (secs % 3600) / 60)
-    }
-}
-
-fn build_status(state: BuildState) -> Status {
-    match state {
-        BuildState::Queued => Status::Idle,
-        BuildState::Syncing | BuildState::Running => Status::Running,
-        BuildState::Succeeded => Status::Done,
-        BuildState::Failed | BuildState::Lost => Status::Failed,
-        BuildState::Cancelled => Status::Offline,
-    }
-}
-
-fn state_words(th: &Theme, build: &Build) -> String {
-    match build.state {
-        BuildState::Queued => th.tr("Queued").to_owned(),
-        BuildState::Syncing => th.tr("Sending the code").to_owned(),
-        BuildState::Running => th.tr("Running").to_owned(),
-        BuildState::Succeeded => th.tr("Succeeded").to_owned(),
-        BuildState::Failed => match build.exit_code {
-            Some(code) => localized!(th, "Failed with exit code {code}", "Falló con el código {code}"),
-            None => th.tr("Failed").to_owned(),
-        },
-        BuildState::Cancelled => th.tr("Cancelled").to_owned(),
-        BuildState::Lost => th.tr("Lost with its host").to_owned(),
-    }
-}
-
-/// One build: its command on the first line, which truncates; state, thread, host, commit and
-/// artifacts on the second, which wraps; its time and actions at the right.
-fn build_row(s: &State, th: &Theme, build: &Build, log: Option<&[String]>, compact: bool) -> El {
-    let now = s.sidebar.now();
-    let time = match (build.started_at, build.ended_at) {
-        (Some(start), Some(end)) => duration(end - start),
-        (Some(start), None) => duration(now - start),
-        _ => duration(now - build.queued_at),
-    };
-    let mut second = vec![state_words(th, build)];
-    // In a thread's own panel its title would only repeat the thread.
-    if !compact {
-        second.push(thread_title(s, &build.thread));
-    }
-    if let Some(host) = &build.host {
-        let on = super::ran_on(s, &build.thread, host, ftll_protocol::fleet::Work::Build);
-        second.push(localized!(th, "on {on}", "en {on}"));
-    }
-    let commit = &build.commit[..7.min(build.commit.len())];
-    second.push(if build.dirty {
-        localized!(th, "{commit} with changes", "{commit} con cambios")
-    } else {
-        commit.to_owned()
-    });
-    match build.artifacts.len() {
-        0 => {}
-        1 => second.push(th.tr("1 artifact").to_owned()),
-        n => second.push(localized!(th, "{n} artifacts", "{n} artefactos")),
-    }
-    let command = text::clipped(th, build.command.clone(), text::CODE)
-        .key(format!("build-command-{}", build.id))
-        .help(build.command.clone())
-        .color(th.ink);
-    // Motion (A1): its words change with its state (Running to Cancelled): the old clear first.
-    let meta = theme::motion::words(
-        th,
-        text::caption(th, second.join(" · "))
-            .wrap()
-            .key(format!("build-meta-{}.{:?}", build.id, build.state))
-            .color(if build.state == BuildState::Failed {
-                th.ink
-            } else {
-                th.ink2
-            }),
-    );
-    let time = row()
-        .h(20.0)
-        .center_y()
-        .child(text::caption(th, time).color(th.ink2));
-    let cancel = (!build.state.is_done() && !build.cancelling).then(|| {
-        let id = build.id.clone();
-        theme::button(
-            th,
-            &format!("build-cancel-{}", build.id),
-            th.tr("Cancel"),
-            Tone::Quiet,
-        )
-        .on_press(move |s: &mut State| s.cancel_build(id.clone()))
-    });
-    let toggle = {
-        let id = build.id.clone();
-        // One label either way, so the row's buttons don't move; open reads as pressed.
-        let tone = if log.is_some() {
-            Tone::Secondary
-        } else {
-            Tone::Quiet
-        };
-        theme::button(th, &format!("build-log-toggle-{}", build.id), th.tr("Log"), tone)
-            .on_press(move |s: &mut State| s.toggle_build_log(id.clone()))
-    };
-    let mark = row()
-        .h(20.0)
-        .center_y()
-        .child(parts::mark(th, build_status(build.state)));
-    let text_col = col()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .gap(space::X1)
-        .child(command)
-        .child(meta);
-    let head = if compact {
-        // Narrow: the command has the whole width; time and actions go under it.
-        let under = row()
-            .w_full()
-            .gap(space::X3)
-            .center_y()
-            .child(time)
-            .child(el().grow(1.0))
-            .children(cancel)
-            .child(toggle);
-        row()
-            .w_full()
-            .gap(space::X3)
-            .items_start()
-            .child(mark)
-            .child(text_col.gap(space::X2).child(under))
-    } else {
-        row()
-            .w_full()
-            .gap(space::X3)
-            .items_start()
-            .child(mark)
-            .child(text_col)
-            .child(time)
-            .children(cancel)
-            .child(toggle)
-    };
-    col()
-        .key(format!("build-{}", build.id))
-        .w_full()
-        .px(space::X4)
-        .py(space::X3)
-        .gap(space::X3)
-        .border_sides(theme::glass::BOTTOM, th.line)
-        .child(head)
-        .children(log.map(|lines| {
-            // The last lines, without the empty one a finished line leaves.
-            let shown = lines.strip_suffix(&[String::new()]).unwrap_or(lines);
-            let start = shown.len().saturating_sub(LOG_SHOWN);
-            let artifacts = build
-                .artifacts
-                .iter()
-                .map(|a| format!("{}  {}", a.path, size_words(a.size)));
-            col()
-                .key(format!("build-log-{}", build.id))
-                .w_full()
-                .padding(space::X3)
-                .gap(space::X1)
-                .fill(th.well)
-                .children(artifacts.enumerate().map(|(n, line)| {
-                    text::clipped(th, line, text::CODE)
-                        .key(format!("build-artifact-{}-{n}", build.id))
-                        .color(th.ink)
-                }))
-                // Motion (A1): a log is a stream. Its lines land at once, each its own, and the
-                // placeholder steps out as the first arrives: a cut, never two words through
-                // each other.
-                .children(shown.is_empty().then(|| {
-                    theme::motion::replace(
-                        text::caption(th, th.tr("Nothing printed yet"))
-                            .key(format!("build-log-empty-{}", build.id))
-                            .color(th.ink3),
-                    )
-                }))
-                .children(shown[start..].iter().enumerate().map(|(n, l)| {
-                    theme::motion::replace(
-                        text::clipped(th, l.clone(), text::CODE)
-                            .key(format!("build-log-line-{}-{}", build.id, start + n))
-                            .color(th.ink2),
-                    )
-                }))
-        }))
 }
 
 /// A file's size in words a person reads: 18.4 MB, 312 KB.
@@ -804,93 +579,7 @@ pub(crate) fn size_words(bytes: u64) -> String {
     }
 }
 
-// Builds (F2)
-/// The thread panel's Builds tab: the open thread's builds, newest first, each with its log.
-pub fn thread_builds(s: &State, th: &Theme) -> El {
-    let Some(thread) = s.selected.as_ref() else {
-        return col();
-    };
-    let mine: Vec<&Build> = super::builds(s).iter().filter(|b| &b.thread == thread).collect();
-    if mine.is_empty() {
-        return col()
-            .key("thread-builds")
-            .w_full()
-            .padding(space::X5)
-            .child(empty(
-                th,
-                "thread-builds-empty",
-                th.tr("No builds yet"),
-                th.tr("Builds this thread's agent runs with ftll_build show here, with their logs."),
-            ));
-    }
-    col()
-        .key("thread-builds")
-        .w_full()
-        .children(s.fleet.error.as_ref().map(|error| {
-            text::caption(th, error.clone())
-                .wrap()
-                .color(th.ink)
-                .px(space::X4)
-                .py(space::X3)
-        }))
-        .children(mine.into_iter().map(|b| {
-            let open = s.fleet.open_log.as_ref() == Some(&b.id);
-            let log = open.then(|| s.fleet.logs.get(&b.id).map_or(&[][..], Vec::as_slice));
-            build_row(s, th, b, log, true)
-        }))
-}
-
-/// The Builds tab: what runs, what waits, what finished.
-pub fn builds(s: &State, th: &Theme) -> El {
-    let all = super::builds(s);
-    if all.is_empty() {
-        return empty(
-            th,
-            "builds-empty",
-            th.tr("No builds yet"),
-            th.tr(
-                "Agents run builds on build hosts with ftll_build. Turn on Builds for a machine on its tile.",
-            ),
-        );
-    }
-    let running: Vec<&Build> = all
-        .iter()
-        .filter(|b| matches!(b.state, BuildState::Running | BuildState::Syncing))
-        .collect();
-    let queued: Vec<&Build> = all.iter().filter(|b| b.state == BuildState::Queued).collect();
-    let recent: Vec<&Build> = all.iter().filter(|b| b.state.is_done()).take(RECENT).collect();
-    let sections = [
-        ("builds-running", th.tr("Running"), running),
-        ("builds-queued", th.tr("Queued"), queued),
-        ("builds-recent", th.tr("Recent"), recent),
-    ];
-    col()
-        .key("builds")
-        .w_full()
-        .gap(space::X6)
-        .children(
-            s.fleet
-                .error
-                .as_ref()
-                .map(|error| text::caption(th, error.clone()).wrap().color(th.ink)),
-        )
-        .children(
-            sections
-                .into_iter()
-                .filter(|(_, _, list)| !list.is_empty())
-                .enumerate()
-                .map(|(i, (key, name, list))| {
-                    let body = col().w_full().children(list.into_iter().map(|b| {
-                        let open = s.fleet.open_log.as_ref() == Some(&b.id);
-                        let log = open.then(|| s.fleet.logs.get(&b.id).map_or(&[][..], Vec::as_slice));
-                        build_row(s, th, b, log, false)
-                    }));
-                    section(th, key, i + 1, name, body)
-                }),
-        )
-}
-
-fn empty(th: &Theme, key: &str, fact: &str, sentence: &str) -> El {
+pub(super) fn empty(th: &Theme, key: &str, fact: &str, sentence: &str) -> El {
     col()
         .key(key.to_owned())
         .w_full()

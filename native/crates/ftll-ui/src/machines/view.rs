@@ -192,7 +192,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         _ => None,
     };
     let detail = updates.is_some() || tools.is_some();
-    let compact = overview || detail || devices;
+    let builds = fleet_tab == crate::fleet::Tab::Builds;
+    let compact = overview || detail || devices || builds;
     let max_width = if compact { 940. } else { 1100. };
     let width = (window.0 - s.side_width() - s.git_panel_width(window) - 2.0 * INSET).clamp(0.0, max_width);
     // A standalone commander need not have its own registered machine.
@@ -237,7 +238,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         // The page's fact leads, as on every screen; this Mac's tile follows it.
         .children(if let Some(f) = updates {
             Some(super::update::page(s, th, f))
-        } else if devices || tools.is_some() {
+        } else if devices || builds || tools.is_some() {
             tools
         } else {
             (!map || fleet(s).is_none_or(|f| f.machines.is_empty())).then(|| head(s, th, home.is_some()))
@@ -312,7 +313,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         );
     // Build hosts and device mirrors (F1): the Builds and Devices tabs take the place of the list.
     let body = match fleet_tab {
-        crate::fleet::Tab::Builds => body.child(crate::fleet::view::builds(s, th)),
+        crate::fleet::Tab::Builds => body.child(crate::fleet::inspector::view(s, th, false)),
         crate::fleet::Tab::Devices => body.child(crate::fleet::view::devices(s, th, width, window.1)),
         crate::fleet::Tab::Machines => body,
         // The fleet map (V2): full bleed below the header, in place of the scrolling page.
@@ -495,7 +496,6 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
             .key(format!("machines-fact.{fact}"))
             .color(th.ink),
     ));
-    let line = crate::fleet::view::tab_line(s, th).unwrap_or(line);
     let detail = (!line.is_empty()).then(|| {
         col()
             .key("machines-line")

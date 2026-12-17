@@ -1100,3 +1100,144 @@ async fn scene_viewer() {
     capture(&mut desktop, "scene-caption-3-3", "scene-live").await;
     desktop.quit().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a macOS desktop. Run scripts/e2e/builds.sh --desktop"]
+async fn builds() {
+    use super::git::git;
+    use ftll_protocol::{RuntimeMode, fleet, settings, setup};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (_commander, sat, mut app, addr) = fleet(&root).await;
+    app.command(Command::Setup(setup::Command::Save {
+        progress: setup::Progress {
+            finished: true,
+            ..Default::default()
+        },
+    }))
+    .await
+    .unwrap();
+    app.command(Command::Settings(settings::Command::Set {
+        key: fleet::BUILD.into(),
+        level: settings::Level::Machine {
+            machine: "sat-1".into(),
+        },
+        value: Some(json!(true)),
+        expect: None,
+    }))
+    .await
+    .unwrap();
+
+    let repo = root.join("app");
+    git(&root, &["init", "-q", "-b", "main", "app"]);
+    // More than one log page. Hold the last step until Stop reaches the host.
+    std::fs::write(
+        repo.join("build.sh"),
+        r#"set -eu
+echo '[1/3] compile'
+awk 'BEGIN { for (i = 0; i < 600; i++) printf "object %04d %060d\n", i, i }'
+echo '[2/3] linking desktop'
+mkfifo finish
+read -r done < finish
+"#,
+    )
+    .unwrap();
+    git(&repo, &["add", "build.sh"]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "Fixture",
+        ],
+    );
+    let project = project(&mut app, &repo).await;
+    let Reply::Thread { thread } = app
+        .command(Command::ThreadCreate {
+            project: project.id,
+            title: Some("Build desktop".into()),
+            model: None,
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("build thread")
+    };
+    app.command(Command::ThreadRuntimeModeSet {
+        thread: thread.id.clone(),
+        mode: RuntimeMode::FullAccess,
+    })
+    .await
+    .unwrap();
+    let call = |request: &str, arguments| tool::ToolCall {
+        request: request.into(),
+        caller: thread.id.clone(),
+        run: None,
+        tool: "build".into(),
+        arguments,
+        upload: None,
+        checkout: None,
+    };
+    let run = call(
+        "desktop-run",
+        json!({
+            "action":"run", "target":"Desktop · arm64", "host":"sat-1", "command":"sh build.sh", "timeout":180
+        }),
+    );
+    let result = ftll_satellite::mcp::forward(&sat.uplink, run, WAIT, WAIT).await;
+    assert!(!result.error, "{}", result.text);
+    let build: Value = serde_json::from_str(&result.text).unwrap();
+    let id = build["build"].as_str().unwrap();
+    let mut desktop = open_desktop(&root, addr).await;
+    desktop.click("main", "rail-machines").await;
+    desktop.click("main", "fleet-tabs-Builds").await;
+    desktop.click("main", "build-host").await;
+    desktop.click("main", "build-host-sat-1").await;
+    capture(&mut desktop, &format!("build-progress-{id}.2-3"), "build-host").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    let elements = tree["tree"]["elements"].as_array().unwrap();
+    assert!(
+        elements
+            .iter()
+            .any(|e| e["key"] == format!("build-title-{id}") && e["text"] == "Desktop · arm64")
+    );
+    desktop.click("main", &format!("thread-{}", thread.id)).await;
+    desktop.click("main", "panel-toggle").await;
+    desktop.click("main", "panel-tab-builds").await;
+    capture(&mut desktop, &format!("build-progress-{id}.2-3"), "thread-build").await;
+    desktop.click("main", "build-full-log").await;
+    desktop.wait("main", "build-log-next").await;
+    desktop.click("main", "build-log-next").await;
+    let second = format!("build-page-{}", ftll_protocol::build::LOG_PAGE);
+    capture(&mut desktop, &second, "build-log").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(tree["tree"]["elements"].as_array().unwrap().iter().any(|e| {
+        e["key"] == second
+            && e["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("[2/3] linking desktop"))
+    }));
+    desktop.click("main", "build-log-previous").await;
+    desktop.wait("main", "build-page-0").await;
+    desktop.click("main", "build-log-back").await;
+    desktop.click("main", &format!("build-cancel-{id}")).await;
+    capture(
+        &mut desktop,
+        &format!("build-meta-{id}.Cancelled"),
+        "build-cancelled",
+    )
+    .await;
+    let status = call("desktop-result", json!({"action":"status", "build":id}));
+    let result = ftll_satellite::mcp::forward(&sat.uplink, status, WAIT, WAIT).await;
+    assert!(!result.error, "{}", result.text);
+    let status: Value = serde_json::from_str(&result.text).unwrap();
+    assert_eq!(status["state"], "cancelled");
+    assert_eq!(status["progress"], json!({"completed":2, "total":3}));
+    desktop.quit().await;
+}

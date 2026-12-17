@@ -255,8 +255,11 @@ Code: `ftll-protocol/src/build.rs`, `ftll-commander/src/build/` (`queue`, `drive
 - A thread archived or deleted cancels its open builds: the placement loop checks after every mirrored
   batch and at start, from the thread's state rather than the events, so a restart between them
   still catches it.
-- A thread with builds gets a Builds tab in its side panel: its builds, newest first, each with
-  Cancel and its log, compact for the panel's width.
+- Machines → Builds filters by host. The thread panel shows only that thread’s builds. Select a
+  target to follow its last lines and reported count, stop the build or open the retained log.
+  Previous and Next move by 32 KB. Returning to the build shows the latest output.
+- `bash scripts/e2e/builds.sh --desktop` runs the native window against a disposable build host.
+  Its scripted build waits on a pipe while the test reads both pages and stops it.
 
 ### 3.5 Windows build hosts
 

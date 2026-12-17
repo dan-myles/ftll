@@ -15,6 +15,10 @@
 # API_KEY_CMD: `$FTLL_E2E_GATEWAY`, by default ~/.ftll-coord/secrets/e2e-gateway.env.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# --desktop uses the scripted satellite and its own checkout, without an account or gateway.
+if [[ ${1:-} == --desktop ]]; then
+  exec bash scripts/e2e/macos.sh up::construct::builds
+fi
 env_file=${FTLL_E2E_GATEWAY:-$HOME/.ftll-coord/secrets/e2e-gateway.env}
 # shellcheck disable=SC1090
 source "$env_file"

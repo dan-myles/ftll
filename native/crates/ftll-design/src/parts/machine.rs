@@ -31,16 +31,27 @@ pub fn progress(th: &Theme, id: u32, value: f32, live: bool, tick: u64) -> El {
 
 /// Forty segments with one moving edge. Only the dither slot follows the live clock.
 pub fn segmented_progress(th: &Theme, id: u32, percent: u8, tick: u64) -> El {
+    segments(th, percent, Some((id, tick)))
+}
+
+/// A measured count changes only when the build reports another target.
+pub fn target_progress(th: &Theme, percent: u8) -> El {
+    segments(th, percent, None)
+}
+
+fn segments(th: &Theme, percent: u8, live: Option<(u32, u64)>) -> El {
     const SEGMENTS: usize = 40;
     let count = (usize::from(percent.min(100)) * SEGMENTS + 50) / 100;
-    let unfilled = crate::theme::brand::palette(th).input;
+    let p = crate::theme::brand::palette(th);
     row()
         .w_full()
         .role("progressbar")
         .label(format!("{percent}%"))
         .gap(3.)
         .children((0..SEGMENTS).map(|index| {
-            let segment = if index == count.saturating_sub(1) {
+            let segment = if let Some((id, tick)) = live
+                && index == count.saturating_sub(1)
+            {
                 let edge = Spec {
                     lo: th.live,
                     hi: th.live,
@@ -48,7 +59,8 @@ pub fn segmented_progress(th: &Theme, id: u32, percent: u8, tick: u64) -> El {
                 };
                 dither::slot(th, id, edge)
             } else {
-                el().fill(if index < count { th.live } else { unfilled })
+                let filled = if live.is_some() { th.live } else { p.live };
+                el().fill(if index < count { filled } else { p.input })
             };
             segment.grow(1.).w(0.).h(space::X3)
         }))

@@ -10,6 +10,7 @@
 //! tile is a `settings.set` for that machine, shown once the commander's fleet says so.
 
 // The fleet map (V2)
+pub(crate) mod inspector;
 pub mod keyboard;
 pub mod map;
 pub mod mirror;
@@ -32,6 +33,31 @@ use crate::app::State;
 // Builds (F2)
 /// Log lines a build's open log keeps.
 pub const LOG_LINES: usize = 400;
+
+/// The lease countdown and build durations share a single wake while visible.
+pub fn poll_clock(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
+    const TICK: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"fleetAge"));
+    let visible = s.outbox.is_some()
+        && s.sidebar.clock.is_none()
+        && tx.window_visible()
+        && (inspector::shows_time(s)
+            || (s.thread_lease().is_some()
+                && crate::home::conversation_visible(s)
+                && s.git.overview.is_none()));
+    if !visible {
+        if s.fleet.clock_tick.take().is_some() {
+            tx.cancel_wake(TICK);
+        }
+        return false;
+    }
+    let due = s.fleet.clock_tick.get_or_insert(now + 1.);
+    let tick = now >= *due;
+    if tick {
+        *due = now + 1.;
+    }
+    tx.wake_at_key(TICK, *due);
+    tick
+}
 
 /// The Machines screen's tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -73,6 +99,10 @@ pub struct Fleet {
     // Builds (F2)
     /// The build whose log is open in the Builds tab.
     pub open_log: Option<String>,
+    pub build_host: Option<MachineId>,
+    pub host_menu: bool,
+    page: Option<LogPage>,
+    page_request: Option<(RequestId, u64)>,
     /// How far each open log has been read, in bytes.
     pub read: HashMap<String, u64>,
     /// The log read in flight, by request: the build it reads.
@@ -83,9 +113,17 @@ pub struct Fleet {
     pub watches: HashMap<String, watch::Watch>,
     /// Wakes the window when a mirror has a new picture.
     pub waker: Option<rune::Waker>,
-    pub(super) lease_tick: Option<f64>,
+    clock_tick: Option<f64>,
     /// Worker tool installations and their results, by machine.
     pub setup: Setup,
+}
+
+struct LogPage {
+    base: u64,
+    from: u64,
+    next: u64,
+    len: u64,
+    text: String,
 }
 
 /// Setting Simlock up on device hosts, from their tiles.
@@ -183,6 +221,10 @@ impl State {
             self.fleet.map.pan = [0.0, 0.0];
         }
         self.fleet.tab = tab;
+        self.fleet.host_menu = false;
+        if tab == Tab::Builds {
+            self.select_build(false);
+        }
         self.fleet.focus = None;
     }
 
@@ -271,8 +313,26 @@ impl State {
         }
     }
 
-    /// Opens build `id`'s log under its row, or closes it.
+    fn log_page(&mut self, after: u64) {
+        let Some(build) = self.fleet.open_log.clone() else {
+            return;
+        };
+        self.fleet.error = None;
+        self.fleet.page_request = self
+            .send(ftll_protocol::Command::Build(
+                ftll_protocol::build::Command::Logs { build, after },
+            ))
+            .map(|request| (request, after));
+        if self.fleet.page_request.is_none() {
+            self.fleet.error = self.notice.take();
+        }
+    }
+
     pub fn toggle_build_log(&mut self, id: String) {
+        self.fleet.page = None;
+        self.fleet.page_request = None;
+        self.fleet.reading = None;
+        self.fleet.error = None;
         if self.fleet.open_log.as_ref() == Some(&id) {
             self.fleet.open_log = None;
             return;
@@ -281,9 +341,7 @@ impl State {
         self.read_build_log(None);
     }
 
-    /// Reads more of the open log when the commander has more than the app does: by `known`, the
-    /// builds a fleet update brings, else the fleet the app has.
-    fn read_build_log(&mut self, known: Option<&[Build]>) {
+    fn read_build_log(&mut self, known: Option<u64>) {
         let Some(id) = self.fleet.open_log.clone() else {
             return;
         };
@@ -291,11 +349,11 @@ impl State {
             return;
         }
         let after = self.fleet.read.get(&id).copied().unwrap_or(0);
-        let len = known
-            .unwrap_or_else(|| builds(self))
+        let len = builds(self)
             .iter()
             .find(|b| b.id == id)
-            .map_or(0, |b| b.log_len);
+            .map_or(0, |b| b.log_len)
+            .max(known.unwrap_or(0));
         if after > 0 && after >= len {
             return;
         }
@@ -338,7 +396,12 @@ impl State {
                 {
                     self.fleet.focus = None;
                 }
-                self.read_build_log(Some(&fleet.activity.builds));
+                if let Some(open) = self.fleet.open_log.as_deref()
+                    && let Some(build) = fleet.activity.builds.iter().find(|b| b.id == open)
+                    && build.log_len > 0
+                {
+                    self.read_build_log(Some(build.log_len));
+                }
             }
             Update::Replied {
                 request,
@@ -348,12 +411,30 @@ impl State {
                         text,
                         from,
                         next,
-                        ..
+                        len,
                     }),
-            } if self.fleet.reading.as_ref().is_some_and(|(r, _)| r == request) => {
-                self.fleet.reading = None;
-                // Only the log still open takes the page, and only where it left off.
-                if self.fleet.open_log.as_ref() == Some(build) {
+            } if self.fleet.open_log.as_ref() == Some(build) => {
+                if let Some((pending, after)) = &self.fleet.page_request
+                    && pending == request
+                {
+                    // If the log rotated, the first available byte can move past our request.
+                    let base = if from > after {
+                        *from
+                    } else {
+                        self.fleet.page.as_ref().map_or(*from, |page| page.base)
+                    };
+                    self.fleet.page_request = None;
+                    self.fleet.page = Some(LogPage {
+                        base,
+                        from: *from,
+                        next: *next,
+                        len: *len,
+                        text: text.clone(),
+                    });
+                    return;
+                }
+                if self.fleet.reading.as_ref().is_some_and(|(r, _)| r == request) {
+                    self.fleet.reading = None;
                     let lines = self.fleet.logs.entry(build.clone()).or_default();
                     let had = self.fleet.read.get(build).copied().unwrap_or(0);
                     if *from > had {
@@ -363,10 +444,20 @@ impl State {
                         append_lines(lines, text);
                     }
                     self.fleet.read.insert(build.clone(), *next);
-                    self.read_build_log(None);
+                    if next > from {
+                        self.read_build_log(Some(*len));
+                    }
                 }
             }
             Update::Failed { request, error, .. } => {
+                if self
+                    .fleet
+                    .page_request
+                    .as_ref()
+                    .is_some_and(|(r, _)| r == request)
+                {
+                    self.fleet.page_request = None;
+                }
                 if self.fleet.reading.as_ref().is_some_and(|(r, _)| r == request) {
                     self.fleet.reading = None;
                 }

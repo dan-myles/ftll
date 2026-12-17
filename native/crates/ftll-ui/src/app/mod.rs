@@ -92,6 +92,7 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.extend(sidebar::overlays(s, under, window));
     overlays.extend(crate::pulls::view::swarm_menu(s, under));
     overlays.extend(crate::feedback::view::sort_menu(s, under));
+    overlays.extend(crate::fleet::inspector::menu(s, under));
     overlays.extend(crate::settings::view::overlay(s, under, window));
     // Fleet UI
     overlays.push(crate::machines::dialogs::view(s, under));

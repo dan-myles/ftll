@@ -86,6 +86,14 @@ fn the_switch_moves_between_machines_builds_and_devices() {
         .unwrap_or_default();
     assert!(meta.contains("on studio, the build machine"), "{meta}");
     assert!(rt.find("machines-list").is_none(), "the tiles give way");
+    press(&mut rt, "build-host");
+    press(&mut rt, "build-host-studio");
+    assert!(rt.find("build-b-ios").is_none() && rt.find("build-b-test").is_none());
+    assert!(rt.find("build-log-b-gradle").is_some() && rt.find("build-b-done").is_some());
+    assert!(rt.find("build-progress-b-ios.124-138").is_none());
+    press(&mut rt, "build-host");
+    press(&mut rt, "build-host-all");
+    assert!(rt.find("build-b-ios").is_some() && rt.find("build-b-test").is_some());
 
     press(&mut rt, "fleet-tabs-Devices");
     assert!(
@@ -648,6 +656,12 @@ fn a_threads_builds_open_in_its_panel_with_artifacts_and_cancel() {
     );
     assert!(rt.find("build-b-gradle").is_none(), "not another thread's");
 
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("build-progress-b-ios.124-138")
+                && e.text.as_deref() == Some("124 of 138 targets complete"))
+    );
     // The failed build's log opens and is read from the start.
     press(&mut rt, "build-log-toggle-b-failed");
     assert_eq!(
