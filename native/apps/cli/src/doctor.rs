@@ -377,12 +377,13 @@ fn on_path(name: &str) -> Option<PathBuf> {
     find_on(name, &std::env::var_os("PATH")?)
 }
 
-/// The version in `opencode --version` output such as `opencode v2.4.6` or `2.4.6`.
+/// Keep the complete version for exact comparisons with the plist, service and supported
+/// OpenCode version, including a nightly's prerelease and any build metadata.
 fn parse_version(output: &str) -> Option<&str> {
     output
         .split_whitespace()
-        .map(|word| word.trim_start_matches('v'))
-        .find(|word| word.split('.').count() == 3 && word.split('.').all(|part| part.parse::<u32>().is_ok()))
+        .map(|word| word.strip_prefix('v').unwrap_or(word))
+        .find(|word| ftll_release::Version::parse(word).is_ok())
 }
 
 /// Runs `binary --version`, giving up after [`PATIENCE`].
@@ -1379,10 +1380,14 @@ mod tests {
     }
 
     #[test]
-    fn versions_are_read_from_what_opencode_prints() {
+    fn versions_are_read_from_what_opencode_and_ftll_print() {
         assert_eq!(parse_version("opencode v2.4.6\n"), Some("2.4.6"));
         assert_eq!(parse_version("2.4.6"), Some("2.4.6"));
         assert_eq!(parse_version("v10.0.1 (build abc)"), Some("10.0.1"));
+        let nightly = "0.3.0-nightly.202612170945.g4394b70";
+        assert_eq!(parse_version(&format!("ftll {nightly}\n")), Some(nightly));
+        assert_eq!(parse_version("ftll 0.3.0-rc.1+mac.42"), Some("0.3.0-rc.1+mac.42"));
+        assert_eq!(parse_version("ftll 0.3.0-nightly..broken"), None);
         assert_eq!(parse_version("no version here"), None);
         assert_eq!(parse_version("1.2"), None);
     }
