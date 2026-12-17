@@ -1061,6 +1061,7 @@ struct Starts {
     surveys: Mutex<u32>,
     revealed: Mutex<u32>,
     removes: Mutex<Vec<ftll_client::this_mac::Footprint>>,
+    scopes: Mutex<Vec<ftll_client::this_mac::Removal>>,
     clients: Mutex<u32>,
     locals: Mutex<u32>,
 }
@@ -1100,8 +1101,13 @@ impl crate::machines::Connector for Starts {
         *self.surveys.lock().unwrap() += 1;
     }
 
-    fn remove_from_mac(&self, found: ftll_client::this_mac::Footprint) {
+    fn remove_from_mac(
+        &self,
+        found: ftll_client::this_mac::Footprint,
+        scope: ftll_client::this_mac::Removal,
+    ) {
         self.removes.lock().unwrap().push(found);
+        self.scopes.lock().unwrap().push(scope);
     }
 
     fn become_client(&self, _: ftll_client::this_mac::Footprint) {
@@ -1514,6 +1520,10 @@ fn this_mac_removes_what_it_found_only_after_a_confirm() {
     rt.click("this-mac-remove-confirm");
     rt.frame(1.0 / 60.0);
     assert_eq!(*starts.removes.lock().unwrap(), [found.clone()]);
+    assert_eq!(
+        *starts.scopes.lock().unwrap(),
+        [ftll_client::this_mac::Removal::App]
+    );
     rt.update(|s: &mut State, _| s.removed_from_mac(Err("Could not delete /tmp/home/.ftll".into())));
     rt.frame(1.0 / 60.0);
     assert!(rt.find("this-mac-error").is_some() && rt.find("this-mac-remove-confirm").is_some());
@@ -1540,6 +1550,9 @@ fn a_commanders_removal_needs_its_name_typed_and_enter_never_removes() {
     });
     rt.frame(1.0 / 60.0);
     rt.click("this-mac-remove-open");
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.settings.this_mac.erase && rt.state.settings.this_mac.typed.text.is_empty());
+    rt.click("this-mac-erase");
     rt.frame(1.0 / 60.0);
     assert!(
         rt.find("this-mac-backup").is_some(),
@@ -1572,10 +1585,19 @@ fn a_commanders_removal_needs_its_name_typed_and_enter_never_removes() {
     assert!(starts.removes.lock().unwrap().is_empty());
     rt.click("this-mac-remove-open");
     rt.frame(1.0 / 60.0);
+    assert!(!rt.state.settings.this_mac.erase && rt.state.settings.this_mac.typed.text.is_empty());
+    rt.click("this-mac-erase");
+    rt.frame(1.0 / 60.0);
     rt.update(|s: &mut State, _| s.settings.this_mac.typed = rune::TextEdit::new("forge"));
     rt.frame(1.0 / 60.0);
+    enter(&mut rt);
+    assert!(starts.removes.lock().unwrap().is_empty());
     rt.click("this-mac-remove-confirm");
     rt.frame(1.0 / 60.0);
+    assert_eq!(
+        *starts.scopes.lock().unwrap(),
+        [ftll_client::this_mac::Removal::IncludingConstruct]
+    );
     assert_eq!(
         starts.removes.lock().unwrap().len(),
         1,
@@ -1621,6 +1643,21 @@ fn changing_role_says_what_moves_then_hands_over_to_setup() {
             role == Role::Commander,
             "a construct is shown the way to Backups"
         );
+        if role == Role::Client {
+            rt.click("this-mac-change-confirm");
+            rt.frame(1.0 / 60.0);
+            assert!(rt.find("connect-link").is_some());
+            assert_eq!(*starts.locals.lock().unwrap(), 0);
+            rt.update(|s, _| {
+                s.close_connect();
+                s.open_settings_page(ftll_protocol::settings::Page::ThisMac);
+            });
+            rt.frame(1.0 / 60.0);
+            rt.click("this-mac-change-open");
+            rt.frame(1.0 / 60.0);
+            rt.click("this-mac-local");
+            rt.frame(1.0 / 60.0);
+        }
         rt.click("this-mac-change-confirm");
         rt.frame(1.0 / 60.0);
         match role {

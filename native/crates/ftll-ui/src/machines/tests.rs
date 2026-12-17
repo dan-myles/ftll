@@ -63,7 +63,7 @@ impl super::Connector for Joins {
 
     fn survey(&self) {}
 
-    fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint) {}
+    fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint, _: ftll_client::this_mac::Removal) {}
 
     fn become_client(&self, _: ftll_client::this_mac::Footprint) {}
 
@@ -1102,7 +1102,7 @@ impl super::Connector for Lan {
 
     fn survey(&self) {}
 
-    fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint) {}
+    fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint, _: ftll_client::this_mac::Removal) {}
 
     fn become_client(&self, _: ftll_client::this_mac::Footprint) {}
 

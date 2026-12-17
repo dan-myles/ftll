@@ -80,9 +80,9 @@ pub trait Connector {
     fn survey(&self);
     /// Show this app's own data folder in Finder. Preview connectors do nothing.
     fn show_data_folder(&self) {}
-    /// Removes everything `found` lists from this Mac; the outcome comes back through
+    /// Removes the selected local data; the outcome comes back through
     /// [`State::removed_from_mac`].
-    fn remove_from_mac(&self, found: ftll_client::this_mac::Footprint);
+    fn remove_from_mac(&self, found: ftll_client::this_mac::Footprint, scope: ftll_client::this_mac::Removal);
     /// Stops this Mac's commander and makes it a client; the outcome comes back through
     /// [`State::became_client`].
     fn become_client(&self, found: ftll_client::this_mac::Footprint);

@@ -1913,10 +1913,32 @@ fn repository_layout_edits_stay_with_the_project_until_confirmed() {
         key, level: Level::Project { .. }, value: None, ..
     }) if key == "worktrees.cleanup_archived_days"));
 
-    let (mut full, _, _) = runtime_sized(super::scenes::repositories_limit, (1340.0, 1350.0));
+    let (mut full, layout, _) = runtime_sized(super::scenes::repositories_limit, (1340.0, 1350.0));
     press(&mut full, "repo-add");
     assert!(full.find("repo-search").is_none());
     assert!(full.find("repo-limit").is_some());
+    press(&mut full, "repo-limit-cancel");
+    press(&mut full, "repo-add");
+    press(&mut full, "repo-review");
+    press(&mut full, "repo-remove-p-ftll");
+    press(&mut full, "repo-add");
+    assert!(
+        full.find("repo-add-p-ftll").is_some(),
+        "review frees a slot without dropping the draft"
+    );
+    press(&mut full, "repo-cancel");
+    press(&mut full, "repo-edit");
+    assert!(
+        full.find("repo-row-p-ftll").is_some(),
+        "cancelling restores the saved membership"
+    );
+    press(&mut full, "repo-workspace");
+    press(&mut full, "repo-save");
+    assert!(
+        matches!(layout.last().1, Command::Settings(settings::Command::Set {
+        key, level: Level::Project { project }, value: None, expect: Some(6),
+    }) if key == settings::REPOSITORIES && project.as_str() == "p-site")
+    );
 }
 
 // Portable secrets (K2)

@@ -5,12 +5,13 @@ cd "$(dirname "$0")/../.."
 [[ $(uname -s) == Darwin ]] || { echo "Settings UI requires macOS" >&2; exit 1; }
 case "${1:-}" in
   "") tests=e2e_settings:: ;;
+  layout-device) exec bash scripts/e2e/macos.sh up::construct::layout_and_device ;;
   boat) exec bash scripts/e2e/macos.sh up::construct::boat_account ;;
   catalog) tests=e2e_settings::workspace_providers_tools_and_diagnostics ;;
   fleet) tests=e2e_settings::workspace_machine_limits_swarm_actions_and_notification_hours ;;
   personal) tests=e2e_settings::window_shortcuts_and_display_choices_stay_on_this_device ;;
   usage) tests=e2e_settings::usage_changes_the_chart_and_provider_totals_together ;;
-  *) echo "Usage: $0 [boat|catalog|fleet|personal|usage]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [layout-device|boat|catalog|fleet|personal|usage]" >&2; exit 2 ;;
 esac
 command -v opencode >/dev/null
 command -v python3 >/dev/null

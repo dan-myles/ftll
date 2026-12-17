@@ -383,6 +383,139 @@ async fn mock_boat(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a confined macOS desktop. Run scripts/e2e/settings-ui.sh layout-device"]
+async fn layout_and_device() {
+    use ftll_client::role::{self, Role};
+    use ftll_protocol::{settings, setup};
+    use std::fs;
+
+    let root = Path::new(&std::env::var_os("HOME").unwrap())
+        .canonicalize()
+        .unwrap();
+    assert_eq!(root.parent(), Some(Path::new("/private/tmp")));
+    assert!(
+        root.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("ftll-macos.")
+    );
+    assert_eq!(std::env::var("FTLL_KEYCHAIN").as_deref(), Ok("file"));
+    let home = root.join("home");
+    assert_eq!(home.canonicalize().unwrap(), home);
+    let guard = root.join("unrelated");
+    fs::write(&guard, b"outside").unwrap();
+    let server = home.join("fixture");
+    let (_commander, _sat, mut app, addr) = fleet(&server).await;
+    app.command(Command::Setup(setup::Command::Save {
+        progress: setup::Progress {
+            finished: true,
+            ..Default::default()
+        },
+    }))
+    .await
+    .unwrap();
+    let mut members = Vec::new();
+    for n in 0..ftll_protocol::git::MAX_REPOSITORIES {
+        let folder = format!("repo-{n}");
+        let p = project(&mut app, &home.join(&folder)).await;
+        members.push(ftll_protocol::git::Repository {
+            project: p.id,
+            folder,
+        });
+    }
+    let owner = &members[0].project;
+    let level = settings::Level::Project {
+        project: owner.clone(),
+    };
+    app.command(Command::Settings(settings::Command::Set {
+        key: settings::REPOSITORIES.into(),
+        level: level.clone(),
+        value: Some(json!(members)),
+        expect: None,
+    }))
+    .await
+    .unwrap();
+
+    // Only a copy of the disposable local credential enters the app's removal target.
+    let data = home.join("data");
+    let config = home.join("config");
+    fs::create_dir_all(data.join("commander")).unwrap();
+    fs::create_dir_all(&config).unwrap();
+    let token = "commander/local.token";
+    fs::copy(server.join(token), data.join(token)).unwrap();
+    role::choose(&data, Role::Commander).unwrap();
+    let marker = data.join("commander/keep");
+    fs::write(&marker, b"local").unwrap();
+    let prefs = config.join("prefs.json");
+    fs::write(&prefs, b"{}").unwrap();
+    let mut desktop = Desktop::confined(&home, addr).await;
+    desktop
+        .call("input", json!({"window":"main","prefer":{"reduce_motion":true}}))
+        .await;
+    for key in [
+        "rail-settings",
+        "settings-all",
+        "settings-go-worktrees",
+        &format!("context-project-{owner}"),
+        "repo-edit",
+        "repo-add",
+        "repo-review",
+        &format!("repo-remove-{}", members[1].project),
+        "repo-cancel",
+    ] {
+        click_ready(&mut desktop, key).await;
+    }
+    let Reply::Settings(settings::Reply::Values { values }) = app
+        .command(Command::Settings(settings::Command::Get))
+        .await
+        .unwrap()
+    else {
+        panic!("project settings")
+    };
+    assert_eq!(values.get(settings::REPOSITORIES, &level), Some(&json!(members)));
+    println!("Reviewed the limit and cancelled a removal. All eight memberships survived.");
+    for key in [
+        "settings-all",
+        "settings-go-this-mac",
+        "this-mac-change-open",
+        "this-mac-change-cancel",
+        "this-mac-remove-open",
+        "this-mac-erase",
+        "this-mac-typed",
+    ] {
+        click_ready(&mut desktop, key).await;
+    }
+    desktop
+        .call("input", json!({"window":"main","type":"type","text":"hq"}))
+        .await;
+    wait_ready(&mut desktop, "this-mac-remove-confirm").await;
+    desktop
+        .call("input", json!({"window":"main","type":"key","name":"Enter"}))
+        .await;
+    click_ready(&mut desktop, "this-mac-remove-cancel").await;
+    wait_ready(&mut desktop, "this-mac-remove-open").await;
+    assert_eq!(role::read(&data).unwrap(), Some(Role::Commander));
+    assert_eq!(fs::read(&marker).unwrap(), b"local");
+    assert!(prefs.is_file() && data.join(token).is_file());
+    println!("Cancelled the role change and typed removal. The role, preferences and data survived.");
+    for key in ["this-mac-remove-open", "this-mac-erase", "this-mac-typed"] {
+        click_ready(&mut desktop, key).await;
+    }
+    desktop
+        .call("input", json!({"window":"main","type":"type","text":"hq"}))
+        .await;
+    click_ready(&mut desktop, "this-mac-remove-confirm").await;
+    desktop.wait("main", "this-mac-quit").await;
+    assert!(!data.exists() && !config.exists());
+    desktop.quit().await;
+    assert_eq!(fs::read(&guard).unwrap(), b"outside");
+    assert!(!root.join("outside-home").exists());
+    assert!(server.join(token).exists() && home.join("repo-1").is_dir());
+    println!("Typed removal deleted only the disposable app folders. Outside writes denied.");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a macOS desktop. Run scripts/e2e/settings-ui.sh boat"]
 async fn boat_account() {
     async fn submit(desktop: &mut Desktop, candidate: &str) {

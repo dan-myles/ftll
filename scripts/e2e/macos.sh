@@ -21,6 +21,12 @@ if [[ ${1:-} == up::github::review_detail || ${1:-} == up::projects::github_list
         environment+=(--env "FTLL_KEEP_UI_RUN=$FTLL_KEEP_UI_RUN")
     fi
 fi
+if [[ ${1:-} == up::construct::layout_and_device ]]; then
+    mkdir "$root/home"
+    environment+=(--env "TMPDIR=$root/home" --env "CFFIXED_USER_HOME=$root"
+        --env FTLL_UPDATE_SOURCE=http://127.0.0.1:9/repos/none
+        --env GIT_ALLOW_PROTOCOL=file --env GIT_CONFIG_GLOBAL=/dev/null --env GIT_CONFIG_NOSYSTEM=1)
+fi
 if [[ ${1:-} == up::github::review_detail ]]; then
     environment+=(--env GIT_ALLOW_PROTOCOL=file --env GIT_CONFIG_GLOBAL=/dev/null --env GIT_CONFIG_NOSYSTEM=1)
 fi

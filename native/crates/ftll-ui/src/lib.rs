@@ -682,14 +682,18 @@ impl machines::Connector for Host {
         });
     }
 
-    fn remove_from_mac(&self, found: ftll_client::this_mac::Footprint) {
+    fn remove_from_mac(
+        &self,
+        found: ftll_client::this_mac::Footprint,
+        scope: ftll_client::this_mac::Removal,
+    ) {
         let inner = self.0.clone();
         std::thread::spawn(move || {
             // Nothing is left to connect to: stop the link first, so it doesn't start FTLL again.
             inner.generation.fetch_add(1, Ordering::SeqCst);
             inner.handle.update(|s: &mut State, _| s.outbox = None);
             let outcome = match ftll_client::this_mac::Places::here() {
-                Some(places) => ftll_client::this_mac::remove(&places, &found),
+                Some(places) => ftll_client::this_mac::remove(&places, &found, scope),
                 None => Err("This Mac has no home folder.".into()),
             };
             inner

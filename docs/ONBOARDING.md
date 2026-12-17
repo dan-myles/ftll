@@ -337,19 +337,20 @@ Later or Continue with the switch off leaves the service alone. Hide minimizes t
 installation runs. If installation fails, setup stays open so you can retry or choose Later.
 A paired client skips this question.
 
-Settings › This Mac shows the role, whether this Mac runs agents, and everything FTLL keeps on it:
-its folders and their sizes, its keychain items (every item under the `dev.ftll` service), its
-login services, the `ftll` command on `PATH`, and the port it listens on. "Remove FTLL from this
-Mac" asks once, saying what the role means for it (a construct's projects and threads go with
-it; a client's construct keeps everything). Then it stops and removes the services, stops the
-running FTLL, takes back the command and the keychain items, deletes the folders, and offers
-Quit. A failed step says which; running it again finishes the rest (`ftll_client::this_mac`).
+Settings › This Mac lists the role, data folders, keychain items, login services, command
+and listening port. **Remove FTLL from this Mac** stops the local service and running FTLL,
+removes the command and clears local pairing details and preferences. By default it keeps
+local construct data, even on a Mac that became a client.
 
-This Mac's "Change role" says what moves before anything does. A construct becoming a client
-stops its FTLL and login service and keeps its folder (its projects and threads, with the way to
-Backups to move them first), then setup opens on Connect. A client becoming the construct forgets
-its construct, whose projects and threads stay there, and setup starts this Mac's own as the
-welcome would (`ftll_client::this_mac::stop_commander`, `Connector::go_local`).
+To erase local projects, threads and keys, select **Also remove local construct data**.
+Check Backups first. Type the exact name shown, or `DELETE` when there is no connected
+local construct. Click **Remove FTLL** to proceed. Return never removes data. Cancel or
+Escape clears the confirmation. A failed step identifies what to retry.
+
+**Change role** lets a client connect to another construct or start its own. Work on
+the previous construct keeps running. On a Mac running a construct, Continue stops
+the construct and its login service, keeps the local projects and threads, and opens
+Connect. Cancel leaves the current role and connection intact.
 
 The welcome has two roles, not three. A satellite is set up headless (`ftll join <link>`, then
 `ftll service install`), and a Mac with the app that should also run threads is a client that turns

@@ -508,8 +508,10 @@ folder containing both Git worktrees. OpenCode, the terminal and the file browse
 at that folder. Edits in the two repositories belong to one turn.
 
 **What the user chooses.** Settings › Worktrees stores an ordered list of project IDs
-and relative folders for a project. The first entry names the project itself. The
-construct chooses a machine that holds every checkout. It includes the layout in
+and relative folders for a project. The first entry names the project itself. At eight
+repositories, **Review layout** opens the first removable row. Removing a row leaves
+its files on disk. Turning off **Workspace** and saving clears the layout for new
+threads. **Cancel** discards the draft and keeps the saved layout. The construct chooses a machine that holds every checkout. It includes the layout in
 the creation request so an earlier settings bundle cannot change what gets created.
 An admin can also use `ftll_settings` with `action: "set"`, `key: "worktrees.repositories"`,
 `level: {"on":"project","project":"shop"}` and

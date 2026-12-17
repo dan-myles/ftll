@@ -4,14 +4,14 @@
 
 use crate::connection::{self, Phase};
 use ftll_client::role::Role;
-use ftll_client::this_mac::Footprint;
+use ftll_client::this_mac::{Footprint, Removal};
 use ftll_design::theme::brand::{self, MachineIcon};
 use rune::{El, col, el, row};
 
 use crate::app::State;
 use crate::i18n::Translate;
 use crate::theme::parts::{self, Button, Look, Tone};
-use crate::theme::{self, Status, Theme, glass, space, text};
+use crate::theme::{self, Status, Theme, glass, icon, motion, space, text};
 
 /// What the page holds.
 #[derive(Default)]
@@ -21,15 +21,16 @@ pub struct ThisMac {
     pub surveying: bool,
     /// Expand the connection facts even when the sidebar is hidden.
     pub details: bool,
-    /// The confirm under Remove is open.
+    /// The removal dialog is open.
     pub confirming: bool,
     pub removing: bool,
     /// What the removal did, a line each, or why it stopped.
     pub removed: Option<Result<Vec<String>, String>>,
-    /// On a commander, the machine's name typed to confirm.
+    pub erase: bool,
+    pub run_here: bool,
     pub typed: rune::TextEdit,
     // Changing role
-    /// The confirm under Change role is open.
+    /// The role dialog is open.
     pub changing: bool,
     /// The change is under way.
     pub switching: bool,
@@ -38,9 +39,7 @@ pub struct ThisMac {
 }
 
 impl State {
-    /// Changing role: the commander becomes a client (its FTLL and login service stop; its
-    /// folder stays), or a client becomes the commander (it forgets its commander and starts its
-    /// own, through setup's commander start).
+    /// Opening the pairing dialog keeps the current connection until a new one succeeds.
     pub fn change_role(&mut self) {
         let mac = &mut self.settings.this_mac;
         let (Some(footprint), Some(connector)) = (mac.footprint.clone(), self.machines.connector.clone())
@@ -55,6 +54,10 @@ impl State {
             Some(Role::Commander) => {
                 mac.switching = true;
                 connector.become_client(footprint);
+            }
+            _ if !mac.run_here => {
+                self.close_settings();
+                self.open_connect();
             }
             _ => {
                 mac.changing = false;
@@ -104,40 +107,62 @@ impl State {
 
     pub fn open_remove_confirm(&mut self) {
         let mac = &mut self.settings.this_mac;
-        if mac.changing || mac.removing || mac.footprint.as_ref().is_none_or(Footprint::is_empty) {
+        if mac.changing
+            || mac.switching
+            || mac.removing
+            || mac.footprint.as_ref().is_none_or(Footprint::is_empty)
+        {
             return;
         }
         mac.confirming = true;
+        mac.erase = false;
         mac.typed = rune::TextEdit::default();
     }
 
     pub fn close_remove_confirm(&mut self) {
-        if !self.settings.this_mac.removing {
-            self.settings.this_mac.confirming = false;
+        let mac = &mut self.settings.this_mac;
+        if !mac.removing {
+            mac.confirming = false;
+            mac.erase = false;
+            mac.typed = rune::TextEdit::default();
         }
     }
 
-    /// Removes everything the last survey found, once confirmed.
-    pub fn remove_from_mac(&mut self) {
+    pub(super) fn dismiss_mac(&mut self) {
+        self.close_remove_confirm();
         let mac = &mut self.settings.this_mac;
-        let (Some(footprint), Some(connector)) = (mac.footprint.clone(), self.machines.connector.clone())
-        else {
+        if !mac.switching {
+            mac.changing = false;
+            mac.run_here = false;
+            mac.switch_error = None;
+        }
+    }
+
+    fn removal(&self, footprint: &Footprint) -> Option<Removal> {
+        let mac = &self.settings.this_mac;
+        if !mac.confirming || mac.removing || mac.changing || mac.switching || footprint.is_empty() {
+            return None;
+        }
+        if !mac.erase {
+            return Some(Removal::App);
+        }
+        let name = confirmation(self, footprint);
+        (!name.trim().is_empty() && mac.typed.text == name).then_some(Removal::IncludingConstruct)
+    }
+
+    pub fn remove_from_mac(&mut self) {
+        let mac = &self.settings.this_mac;
+        let (Some(found), Some(connector)) = (&mac.footprint, &self.machines.connector) else {
             return;
         };
-        if !mac.confirming || mac.removing || mac.changing || footprint.is_empty() {
+        let Some(scope) = self.removal(found) else {
             return;
-        }
-        // A commander's data goes only once its name is typed.
-        if footprint.role == Some(Role::Commander) {
-            let name = crate::onboarding::machine(self);
-            if self.settings.this_mac.typed.text.trim() != name {
-                return;
-            }
-        }
+        };
+        let found = found.clone();
         let mac = &mut self.settings.this_mac;
         mac.removing = true;
         mac.removed = None;
-        connector.remove_from_mac(footprint);
+        connector.remove_from_mac(found, scope);
     }
 
     pub fn removed_from_mac(&mut self, outcome: Result<Vec<String>, String>) {
@@ -145,6 +170,9 @@ impl State {
         mac.removing = false;
         mac.confirming = outcome.is_err();
         mac.removed = Some(outcome);
+        if !mac.confirming {
+            self.close_remove_confirm();
+        }
     }
 }
 
@@ -196,20 +224,21 @@ fn title(s: &State, th: &Theme, footprint: &Footprint) -> El {
                     text::para(th, footprint.device.clone(), brand::geist(15., 400., 23.)).color(th.ink2)
                 })),
         )
-        .children(
-            (!mac.changing && !mac.confirming && !matches!(mac.removed, Some(Ok(_)))).then(|| {
-                theme::button(
-                    th,
-                    "this-mac-change-open",
-                    &localized!(th, "Change role", "Cambiar de función"),
-                    Tone::Secondary,
-                )
-                .on_press(|s: &mut State| {
-                    s.settings.this_mac.changing = true;
-                    s.settings.this_mac.switch_error = None;
-                })
-            }),
-        )
+        .children((!matches!(mac.removed, Some(Ok(_)))).then(|| {
+            theme::button(
+                th,
+                "this-mac-change-open",
+                &localized!(th, "Change role", "Cambiar de función"),
+                Tone::Secondary,
+            )
+            .on_press(|s: &mut State| {
+                if s.settings.this_mac.confirming || s.settings.this_mac.switching {
+                    return;
+                }
+                s.settings.this_mac.changing = true;
+                s.settings.this_mac.switch_error = None;
+            })
+        }))
 }
 
 /// The connection card retains the build, key and uptime behind the route.
@@ -421,14 +450,17 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
         .gap(space::X3);
     if let Some(Ok(done)) = &mac.removed {
         body = body
-            .children(done.iter().map(|said| text::para(th, said.clone(), text::UI).color(th.ink2)))
+            .children(
+                done.iter()
+                    .map(|said| text::para(th, said.clone(), text::UI).color(th.ink2)),
+            )
             .child(
                 text::para(
                     th,
                     localized!(
                         th,
-                        "FTLL is off this Mac. Quit now; opening the app again starts setup.",
-                        "FTLL ya no está en este Mac. Sal ahora; al abrir la app de nuevo empieza la configuración."
+                        "Removal complete. Quit FTLL to finish.",
+                        "Se completó la eliminación. Sal de FTLL para terminar."
                     ),
                     text::UI,
                 )
@@ -445,144 +477,197 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
             );
         return body;
     }
-    let commander = footprint.role == Some(Role::Commander);
-    let what = if commander {
-        localized!(
-            th,
-            "This deletes this Mac's projects, threads, settings and keys, and the machines that joined it lose access to the construct.",
-            "Esto borra los proyectos, hilos, ajustes y claves de este Mac, y los equipos que se unieron pierden su constructo."
-        )
-    } else {
-        localized!(
-            th,
-            "Delete local data and disconnect from your construct. Your threads will keep running.",
-            "Borra los datos locales y desconecta este Mac de tu constructo. Tus hilos seguirán en ejecución."
-        )
-    };
-    // Motion (A1): closed, the sentence and Remove are one form; open, the confirm is a block
-    // that unfolds from its top as its room grows, so its buttons settle last, and folds shut
-    // the same way on Cancel or Esc.
-    if !mac.confirming {
-        return body.child(theme::motion::folded(
-            row()
-                .key("this-mac-remove-closed")
-                .w_full()
-                .center_y()
-                .gap(12.)
-                .child(
-                    col()
-                        .grow(1.)
-                        .min_w(0.)
-                        .gap(4.)
-                        .child(
-                            text::para(
-                                th,
-                                localized!(th, "Remove FTLL from this Mac", "Quitar FTLL de este Mac"),
-                                brand::geist(15., 500., 23.),
-                            )
-                            .color(th.ink),
+    body.child(
+        row()
+            .key("this-mac-remove-closed")
+            .w_full()
+            .center_y()
+            .gap(12.)
+            .child(
+                col()
+                    .grow(1.)
+                    .min_w(0.)
+                    .gap(4.)
+                    .child(
+                        text::para(
+                            th,
+                            localized!(th, "Remove FTLL from this Mac", "Quitar FTLL de este Mac"),
+                            brand::geist(15., 500., 23.),
                         )
-                        .child(text::para(th, what, brand::geist(14., 400., 21.)).color(th.ink2)),
-                )
-                .child(
-                    Button::new(localized!(th, "Remove FTLL…", "Quitar FTLL…"))
-                        .tone(Tone::Secondary)
-                        .look(if footprint.is_empty() || mac.changing {
-                            Look::Disabled
-                        } else {
-                            Look::Rest
-                        })
-                        .build(th)
-                        .key("this-mac-remove-open")
-                        .on_press(|s: &mut State| s.open_remove_confirm()),
-                ),
-        ));
-    }
-    // A commander's removal destroys data: its name, typed, is the last step before the key.
-    let name = crate::onboarding::machine(s);
-    let matches = !commander || mac.typed.text.trim() == name;
-    let confirm = col()
-        .key("this-mac-remove-confirming")
-        .w_full()
-        .gap(space::X3)
-        .child(
-            text::para(
-                th,
-                localized!(
-                    th,
-                    "Everything listed above goes: the services stop and are removed, the ftll command and the keychain items are taken back, and the folders are deleted. {what}",
-                    "Todo lo de arriba se va: los servicios se detienen y se quitan, el comando ftll y los elementos del llavero se retiran y las carpetas se borran. {what}"
-                ),
-                text::UI,
-            )
-            .color(th.ink),
-        )
-        .children(commander.then(|| backup_line(s, th)))
-        .children(commander.then(|| {
-            col()
-                .w_full()
-                .gap(space::X2)
-                .child(
-                    text::para(
-                        th,
-                        localized!(th, "Type {name} to confirm.", "Escribe {name} para confirmar."),
-                        text::UI,
+                        .color(th.ink),
                     )
-                    .color(th.ink2),
-                )
-                .child(
-                    rune::text_input(&mac.typed, th.text(text::CODE))
-                        .key("this-mac-typed")
-                        .label(localized!(th, "The machine's name", "El nombre del equipo"))
-                        .placeholder(name.clone(), th.ink3)
-                        .color(th.ink)
-                        .w_full()
-                        .px(space::X3)
-                        .py(space::X2)
-                        .radius(crate::theme::radius::CONTROL)
-                        .fill(th.well)
-                        .border(1.0, th.line_strong)
-                        .on_edit(|s: &mut State| &mut s.settings.this_mac.typed),
-                )
-        }))
-        .children(mac.removed.as_ref().and_then(|r| r.as_ref().err()).map(|error| {
-            row()
-                .key("this-mac-error")
-                .gap(space::X2)
-                .center_y()
-                .child(parts::mark(th, Status::Failed))
-                .child(text::para(th, error.clone(), text::UI).color(th.ink).grow(1.0).shrink())
-        }))
+                    .child(
+                        text::para(
+                            th,
+                            localized!(
+                                th,
+                                "Remove local pairing details, preferences and the login service.",
+                                "Quita el enlace local, las preferencias y el servicio de inicio."
+                            ),
+                            brand::geist(14., 400., 21.),
+                        )
+                        .color(th.ink2),
+                    ),
+            )
+            .child(
+                Button::new(localized!(th, "Remove FTLL…", "Quitar FTLL…"))
+                    .tone(Tone::Secondary)
+                    .look(if footprint.is_empty() {
+                        Look::Disabled
+                    } else {
+                        Look::Rest
+                    })
+                    .build(th)
+                    .key("this-mac-remove-open")
+                    .on_press(State::open_remove_confirm),
+            ),
+    )
+}
+
+// A client may still have a previous local Construct. Never use its remote host as confirmation.
+fn confirmation(s: &State, footprint: &Footprint) -> String {
+    if footprint.role == Some(Role::Commander)
+        && let ftll_client::Connection::Connected { machine } = &s.store.connection
+    {
+        machine.0.clone()
+    } else {
+        "DELETE".into()
+    }
+}
+
+fn actions(th: &Theme, key: &str, busy: bool, primary: El) -> El {
+    parts::sheet_actions(th)
+        .pt(18.)
+        .gap(9.)
+        .flex_wrap()
+        .child(
+            Button::new(th.tr("Cancel"))
+                .tone(Tone::Quiet)
+                .large()
+                .build_paper(th)
+                .key(format!("this-mac-{key}-cancel"))
+                .disabled(busy)
+                .on_press(State::dismiss_mac),
+        )
+        .child(primary)
+}
+
+fn remove_sheet(s: &State, th: &Theme, footprint: &Footprint) -> El {
+    let mac = &s.settings.this_mac;
+    let label = localized!(
+        th,
+        "Also remove local construct data",
+        "Eliminar también los datos del constructo local"
+    );
+    let checkbox = row()
+        .key("this-mac-erase")
+        .w_full()
+        .center_y()
+        .gap(10.)
+        .role("checkbox")
+        .checked(mac.erase)
+        .label(label.clone())
+        .focusable(true)
+        .hit()
+        .disabled(mac.removing)
         .child(
             row()
-                .gap(space::X3)
-                .child(
-                    Button::new(th.tr("Cancel"))
-                        .tone(Tone::Quiet)
-                        .keys(parts::Keys::Text("esc"))
-                        .look(if mac.removing { Look::Disabled } else { Look::Rest })
-                        .build(th)
-                        .key("this-mac-remove-cancel")
-                        // Focus starts here, so ↵ cancels: nothing destroys data by default.
-                        .autofocus()
-                        .on_press(|s: &mut State| s.close_remove_confirm()),
-                )
-                .child(
-                    Button::new(localized!(th, "Remove everything", "Quitarlo todo"))
-                        .tone(Tone::Destructive)
-                        .look(if mac.removing {
-                            Look::Busy
-                        } else if matches {
-                            Look::Rest
-                        } else {
-                            Look::Disabled
-                        })
-                        .build(th)
-                        .key("this-mac-remove-confirm")
-                        .on_press(State::remove_from_mac),
-                ),
-        );
-    body.child(theme::motion::unfold_over(confirm))
+                .w(16.)
+                .h(16.)
+                .radius(4.)
+                .border(1., th.line_strong)
+                .center_y()
+                .justify_center()
+                .children(mac.erase.then(|| icon::small(&icon::CHECK, th.ink))),
+        )
+        .child(
+            text::para(th, label, brand::geist(14., 400., 22.))
+                .color(th.ink)
+                .shrink(),
+        )
+        .on_press(|s: &mut State| {
+            let mac = &mut s.settings.this_mac;
+            if mac.confirming && !mac.removing {
+                mac.erase = !mac.erase;
+                mac.typed = rune::TextEdit::default();
+            }
+        });
+    let fields = col()
+        .w_full()
+        .gap(13.)
+        .child(checkbox)
+        .children(mac.erase.then(|| {
+            let name = confirmation(s, footprint);
+            let warning = localized!(
+                th,
+                "Local projects, threads and keys will be deleted. Type {name} to confirm.",
+                "Se borrarán los proyectos, hilos y claves locales. Escribe {name} para confirmar."
+            );
+            let input = rune::text_input(&mac.typed, th.text(text::CODE))
+                .key("this-mac-typed")
+                .label(localized!(
+                    th,
+                    "Type {name} to confirm.",
+                    "Escribe {name} para confirmar."
+                ))
+                .single_line()
+                .placeholder(name, th.ink3)
+                .color(th.ink)
+                .w_full()
+                .px(12.)
+                .py(8.)
+                .radius(theme::radius::CONTROL)
+                .fill(th.well)
+                .border(1., th.line_strong)
+                .on_edit_opt(|s: &mut State| {
+                    let mac = &mut s.settings.this_mac;
+                    (mac.confirming && mac.erase && !mac.removing).then_some(&mut mac.typed)
+                });
+            motion::unfold(
+                col()
+                    .key("this-mac-erase-fields")
+                    .w_full()
+                    .gap(8.)
+                    .child(text::para(th, warning, text::UI).color(th.ink))
+                    .child(input),
+            )
+        }));
+    let enabled = s.removal(footprint).is_some();
+    let remove = Button::new(localized!(th, "Remove FTLL", "Quitar FTLL"))
+        .tone(Tone::Destructive)
+        .look(if mac.removing {
+            Look::Busy
+        } else if enabled {
+            Look::Rest
+        } else {
+            Look::Disabled
+        })
+        .large()
+        .build_paper(th)
+        .key("this-mac-remove-confirm")
+        .disabled(!enabled)
+        .on_press(State::remove_from_mac);
+    let description = localized!(
+        th,
+        "This removes local pairing details, preferences and the login service. Check your backups before removing construct data.",
+        "Se eliminarán los datos de enlace locales, las preferencias y el servicio de inicio. Revisa tus copias de seguridad antes de borrar los datos del constructo."
+    );
+    super::view::panel(
+        th,
+        "this-mac-remove-confirming",
+        localized!(th, "Remove FTLL from this Mac?", "¿Quitar FTLL de este Mac?"),
+        State::dismiss_mac,
+    )
+    .child(text::para(th, description, brand::geist(15., 400., 23.)).color(th.ink))
+    .child(fields)
+    .children((footprint.role == Some(Role::Commander)).then(|| backup_line(s, th)))
+    .children(
+        mac.removed
+            .as_ref()
+            .and_then(|r| r.as_ref().err())
+            .map(|error| super::view::failure(th, "this-mac-error", error)),
+    )
+    .child(actions(th, "remove", mac.removing, remove))
 }
 
 /// The last backup's age, and the way to Backups (a commander's removal deletes what it holds).
@@ -614,86 +699,127 @@ fn backup_line(s: &State, th: &Theme) -> El {
         )
 }
 
-/// Changing role: what moves and what stays, said before anything changes.
-fn change_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
-    let mac = &s.settings.this_mac;
-    let commander = footprint.role == Some(Role::Commander);
-    let remote = s.machines.connector.as_ref().and_then(|c| c.remote());
-    let (consequence, go) = if commander {
-        (
-            localized!(
-                th,
-                "The construct on this Mac stops, and so does its login service. Its projects and threads stay in its folder, but nothing runs them, and the machines that joined it go offline. To keep using them, move them to the new construct first with a backup.",
-                "El constructo de este Mac se detiene, y su servicio de inicio también. Sus proyectos e hilos se quedan en su carpeta, pero nada los ejecuta, y los equipos que se unieron se desconectan. Para seguir usándolos, muévelos antes al nuevo constructo con una copia."
-            ),
-            localized!(
-                th,
-                "Stop the construct and connect",
-                "Detener el constructo y conectar"
-            ),
+fn role_choice(th: &Theme, run_here: bool, selected: bool) -> El {
+    let label = if run_here {
+        localized!(
+            th,
+            "Run my construct on this Mac",
+            "Ejecutar mi constructo en este Mac"
         )
     } else {
-        let from = remote.unwrap_or_else(|| localized!(th, "its construct", "su constructo"));
-        (
-            localized!(
-                th,
-                "This Mac stops using {from}, whose projects and threads stay there. It starts its own construct, and setup checks OpenCode next.",
-                "Este Mac deja de usar {from}, cuyos proyectos e hilos se quedan allí. Inicia su propio constructo, y la configuración revisa OpenCode a continuación."
-            ),
-            localized!(
-                th,
-                "Start your construct on this Mac",
-                "Iniciar tu constructo en este Mac"
-            ),
-        )
+        localized!(th, "Change construct…", "Cambiar de constructo…")
     };
-    let body = col()
-        .key("this-mac-change")
+    let option = row()
+        .key(if run_here {
+            "this-mac-local"
+        } else {
+            "this-mac-other"
+        })
+        .role("radio")
+        .label(label.clone())
+        .checked(selected)
+        .focusable(true)
+        .hit()
         .w_full()
-        .px(space::X5)
-        .py(space::X4)
-        .gap(space::X3);
-    let confirm = col()
-        .key("this-mac-change-confirming")
-        .w_full()
-        .gap(space::X3)
-        .child(text::para(th, consequence, text::UI).color(th.ink))
-        .children(commander.then(|| backup_line(s, th)))
-        .children(mac.switch_error.clone().map(|error| {
-            row()
-                .key("this-mac-change-error")
-                .gap(space::X2)
-                .center_y()
-                .child(parts::mark(th, Status::Failed))
-                .child(text::para(th, error, text::UI).color(th.ink).grow(1.0).shrink())
-        }))
+        .gap(12.)
+        .center_y()
+        .px(15.)
+        .py(14.)
+        .radius(7.)
+        .border(1., if selected { th.ink2 } else { th.line })
         .child(
             row()
-                .gap(space::X3)
-                .child(
-                    Button::new(th.tr("Cancel"))
-                        .tone(Tone::Quiet)
-                        .keys(parts::Keys::Text("esc"))
-                        .look(if mac.switching { Look::Disabled } else { Look::Rest })
-                        .build(th)
-                        .key("this-mac-change-cancel")
-                        .autofocus()
-                        .on_press(|s: &mut State| {
-                            if !s.settings.this_mac.switching {
-                                s.settings.this_mac.changing = false;
-                            }
-                        }),
-                )
-                .child(
-                    Button::new(go)
-                        .tone(Tone::Secondary)
-                        .look(if mac.switching { Look::Busy } else { Look::Rest })
-                        .build(th)
-                        .key("this-mac-change-confirm")
-                        .on_press(State::change_role),
-                ),
+                .w(16.)
+                .h(16.)
+                .radius(12.)
+                .border(1., th.ink2)
+                .center_y()
+                .justify_center()
+                .children(selected.then(|| el().w(8.).h(8.).radius(9.).fill(th.ink))),
+        )
+        .child(
+            text::para(th, label, brand::geist(15., 500., 23.))
+                .color(th.ink)
+                .shrink(),
         );
-    body.child(theme::motion::unfold_over(confirm))
+    let option = if selected {
+        option.fill(brand::palette(th).card)
+    } else {
+        motion::hover(option, th.hover)
+    };
+    option.on_press(move |s: &mut State| s.settings.this_mac.run_here = run_here)
+}
+
+fn change_sheet(s: &State, th: &Theme, footprint: &Footprint) -> El {
+    let mac = &s.settings.this_mac;
+    let commander = footprint.role == Some(Role::Commander);
+    let detail = if commander {
+        localized!(
+            th,
+            "This stops the construct and its login service on this Mac. Projects and threads stay here. Other machines will lose their connection.",
+            "El constructo y su servicio de inicio se detendrán en este Mac. Los proyectos e hilos seguirán aquí. Los demás equipos perderán la conexión."
+        )
+    } else {
+        let name = connection::commander(s);
+        localized!(
+            th,
+            "Changing roles disconnects this Mac from {name}. Work on {name} keeps running.",
+            "Al cambiar de función, este Mac se desconecta de {name}. El trabajo en {name} continúa."
+        )
+    };
+    super::view::panel(
+        th,
+        "this-mac-change-confirming",
+        localized!(th, "Change this Mac’s role?", "¿Cambiar la función de este Mac?"),
+        State::dismiss_mac,
+    )
+    .child(text::para(th, detail, brand::geist(15., 400., 23.)).color(th.ink))
+    .child(if commander {
+        backup_line(s, th)
+    } else {
+        col()
+            .role("radiogroup")
+            .w_full()
+            .gap(5.)
+            .child(role_choice(th, false, !mac.run_here))
+            .child(role_choice(th, true, mac.run_here))
+    })
+    .children(
+        mac.switch_error
+            .as_ref()
+            .map(|error| super::view::failure(th, "this-mac-change-error", error)),
+    )
+    .child(actions(
+        th,
+        "change",
+        mac.switching,
+        Button::new(th.tr("Continue"))
+            .tone(Tone::Primary)
+            .large()
+            .keys(parts::Keys::Return)
+            .look(if mac.switching { Look::Busy } else { Look::Rest })
+            .build_paper(th)
+            .key("this-mac-change-confirm")
+            .on_press(State::change_role),
+    ))
+}
+
+pub(super) fn visible(s: &State) -> bool {
+    let mac = &s.settings.this_mac;
+    s.sidebar.settings
+        && s.settings.page == ftll_protocol::settings::Page::ThisMac
+        && mac.footprint.is_some()
+        && (mac.changing || mac.confirming)
+}
+
+pub(super) fn sheet(s: &State, th: &Theme) -> Option<El> {
+    let mac = &s.settings.this_mac;
+    let footprint = mac.footprint.as_ref()?;
+    Some(if mac.changing {
+        change_sheet(s, th, footprint)
+    } else {
+        remove_sheet(s, th, footprint)
+    })
 }
 
 /// The page's cards.
@@ -756,9 +882,6 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 .children(connection::facts_rows(s, th)),
         ));
     }
-    if mac.changing {
-        page.push(change_body(s, th, footprint));
-    }
     page.push(
         col()
             .key("this-mac-storage")
@@ -772,8 +895,5 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                     .child(remove_body(s, th, footprint)),
             ),
     );
-    if mac.changing || mac.confirming {
-        page.extend(super::view::fleet_rows(s, th, false));
-    }
     page
 }

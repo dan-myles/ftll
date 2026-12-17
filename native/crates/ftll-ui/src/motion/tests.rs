@@ -204,7 +204,12 @@ fn every_motion_scene_comes_to_rest_in_full_and_reduced_motion() {
             name.starts_with("state-")
                 || matches!(
                     *name,
-                    "git-actions-menu"
+                    "settings-repositories-edit"
+                        | "settings-repository-limit-sheet"
+                        | "settings-this-mac-other"
+                        | "settings-this-mac-remove"
+                        | "settings-this-mac-confirm"
+                        | "git-actions-menu"
                         | "git-connect-github"
                         | "git-commit-changes"
                         | "git-actions-sheet-writing"
@@ -2059,7 +2064,16 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 crate::machines::scenes::connect_asking(s);
             }
         }),
-        // Settings: This Mac's inline confirms, Change role and Remove.
+        ("settings-repositories-limit", "repository-limit", |s, _| {
+            if s.settings_sheet_visible() {
+                crate::settings::repositories::dismiss(s);
+            } else {
+                crate::settings::repositories::choose(s);
+            }
+        }),
+        ("settings-this-mac-remove", "confirm-data", |s, _| {
+            s.settings.this_mac.erase = !s.settings.this_mac.erase;
+        }),
         ("settings-this-mac-change", "change-role", |s, _| {
             s.settings.this_mac.changing = !s.settings.this_mac.changing;
         }),

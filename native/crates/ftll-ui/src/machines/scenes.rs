@@ -386,7 +386,7 @@ impl super::Connector for ClientOf {
     fn stop_ask(&self) {}
     fn keep_running(&self) {}
     fn survey(&self) {}
-    fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint) {}
+    fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint, _: ftll_client::this_mac::Removal) {}
     fn become_client(&self, _: ftll_client::this_mac::Footprint) {}
 
     fn disconnect(&self) {}
@@ -528,7 +528,7 @@ impl super::Connector for Quiet {
 
     fn survey(&self) {}
 
-    fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint) {}
+    fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint, _: ftll_client::this_mac::Removal) {}
 
     fn become_client(&self, _: ftll_client::this_mac::Footprint) {}
 

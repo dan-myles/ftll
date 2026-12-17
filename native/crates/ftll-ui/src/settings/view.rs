@@ -36,6 +36,8 @@ const SUGGESTIONS: usize = 5;
 impl State {
     pub(crate) fn settings_sheet_visible(&self) -> bool {
         (self.sidebar.settings && self.settings.directory.is_some())
+            || super::this_mac::visible(self)
+            || super::repositories::limited(self)
             || self.boat_replace_visible()
             || self.settings.providers.sign_in.is_some()
             || self.settings.secrets.replacing.is_some()
@@ -59,6 +61,14 @@ impl State {
 
     fn close_settings_sheet(&mut self) {
         if self.settings.directory.take().is_some() {
+            return;
+        }
+        if super::this_mac::visible(self) {
+            self.dismiss_mac();
+            return;
+        }
+        if super::repositories::limited(self) {
+            super::repositories::dismiss(self);
             return;
         }
         if self.boat_replace_visible() {
@@ -90,6 +100,8 @@ pub fn bar_title(_s: &State, th: &Theme) -> El {
 pub fn view(s: &State, th: &Theme) -> El {
     let shown = if s.settings.searching() {
         "search"
+    } else if s.settings.repositories.is_some() {
+        "layout"
     } else if s.settings.page == Page::Machines && s.settings.preference == Some("boat") {
         "boat"
     } else {
@@ -138,6 +150,11 @@ pub fn view(s: &State, th: &Theme) -> El {
 
 /// The page's title, its line, the last error, and its cards.
 fn page(s: &State, th: &Theme) -> Vec<El> {
+    if !s.settings.searching()
+        && let Some(draft) = &s.settings.repositories
+    {
+        return super::repositories::editor(s, th, draft);
+    }
     let query = s.settings.query.as_ref().map_or("", |edit| edit.text.trim());
     let mut out = Vec::new();
     let found = if query.is_empty() {
@@ -1689,10 +1706,13 @@ pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
         _ if let Some(name) = s.settings.secrets.replacing.as_deref() => {
             Some(super::secrets::replace_sheet(s, th, name))
         }
+        _ if super::this_mac::visible(s) => super::this_mac::sheet(s, th),
+        _ if super::repositories::limited(s) => Some(super::repositories::limit_sheet(th)),
         _ if s.boat_replace_visible() => Some(boat::replace_sheet(s, th)),
         _ => super::accounts_view::sheet(s, th),
     };
-    let sheet = if s.settings.preference == Some("boat") {
+    let dialog = super::this_mac::visible(s) || super::repositories::limited(s);
+    let sheet = if s.settings.preference == Some("boat") || dialog {
         widgets::text_sheet_with
     } else {
         widgets::sheet_with
@@ -1708,7 +1728,7 @@ pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
         }),
         State::close_settings_sheet,
         State::admit_settings,
-        if s.settings.secrets.replacing.is_some() || s.boat_replace_visible() {
+        if dialog || s.settings.secrets.replacing.is_some() || s.boat_replace_visible() {
             glass::dialog
         } else {
             glass::sheet

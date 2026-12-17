@@ -743,6 +743,10 @@ pub const SCENES: &[Scene] = &[
         crate::settings::scenes::repositories_limit,
     ),
     ("settings-worktrees", crate::settings::scenes::worktrees),
+    (
+        "settings-repository-limit-sheet",
+        crate::settings::scenes::repository_limit_sheet,
+    ),
     ("settings-repositories", crate::settings::scenes::repositories),
     (
         "settings-repositories-edit",
@@ -818,6 +822,11 @@ pub const SCENES: &[Scene] = &[
         crate::settings::scenes::diagnostics_report,
     ),
     // Roles (O2)
+    ("settings-this-mac-other", crate::settings::scenes::this_mac_other),
+    (
+        "settings-this-mac-remove",
+        crate::settings::scenes::this_mac_remove,
+    ),
     ("settings-this-mac", crate::settings::scenes::this_mac),
     (
         "settings-this-mac-change",

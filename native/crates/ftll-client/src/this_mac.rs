@@ -4,8 +4,7 @@
 //! it installed, the `ftll` command it put on `PATH`, and the port its own FTLL listens on.
 //! [`remove`] undoes each, in an order that never leaves a running FTLL without its folder: stop
 //! the services, stop the FTLL the app started, take the command back, forget the keychain
-//! items, then delete the folders. It deletes what this Mac keeps, including a commander's
-//! projects and threads. A commander on another machine keeps its own.
+//! items, then delete the folders. Only an explicit request includes local projects and keys.
 //!
 //! Everything reads from a [`Places`], so tests point it at throwaway folders: nothing here
 //! looks at the real home, keychain or launchd unless the app asks for [`Places::here`].
@@ -314,9 +313,6 @@ fn run(ftll: &Path, args: &[&str]) -> Result<(), String> {
     }
 }
 
-/// Takes back everything [`survey`] found, and says what it did, a line each. Stops at the first
-/// step that fails, saying which; what was already undone stays undone, and running it again
-/// finishes the rest. Blocking.
 /// Stops what runs FTLL here: the login services (uninstalled) and the FTLL listening on the
 /// port. Folders, keychain items and the command stay. Blocking.
 fn stop(places: &Places, found: &Footprint, done: &mut Vec<String>) -> Result<(), String> {
@@ -358,12 +354,36 @@ pub fn stop_commander(places: &Places, found: &Footprint) -> Result<Vec<String>,
     Ok(done)
 }
 
-pub fn remove(places: &Places, found: &Footprint) -> Result<Vec<String>, String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    App,
+    IncludingConstruct,
+}
+
+pub fn remove(places: &Places, found: &Footprint, scope: Removal) -> Result<Vec<String>, String> {
     let mut done = Vec::new();
     stop(places, found, &mut done)?;
     if let Some(shim) = &found.command {
         run(&places.ftll, &["path", "uninstall"])?;
         done.push(format!("Removed the ftll command ({}).", shim.display()));
+    }
+    if scope == Removal::App {
+        // A former host can still hold a Construct and its keys. Never infer permission
+        // to erase them from the current role, or recursively remove a shared config dir.
+        let client = places.root.join("client");
+        crate::remote::forget(&client).map_err(|e| format!("Could not clear the local pairing: {e}"))?;
+        if let Some(dir) = &places.config {
+            remove_file(&dir.join("prefs.json"))?;
+        }
+        if places.root.join(ftll_link::pairing::COMMANDER_FOLDER).exists() {
+            // With no explicit role, the next launch would restart the retained Construct.
+            role::choose(&places.root, Role::Client)
+                .map_err(|e| format!("Could not reset this Mac's role: {e}"))?;
+        } else {
+            remove_file(&client.join(role::FILE))?;
+        }
+        done.push("Removed local pairing details and preferences. Kept local construct data.".into());
+        return Ok(done);
     }
     let forgotten = places
         .keychain
@@ -385,6 +405,15 @@ pub fn remove(places: &Places, found: &Footprint) -> Result<Vec<String>, String>
         }
     }
     Ok(done)
+}
+
+fn remove_file(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("Could not delete {}: {error}", path.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -439,7 +468,7 @@ mod tests {
         assert!(found.services.is_empty(), "another app's agent isn't FTLL's");
         assert_eq!(found.listening, None, "a client listens on nothing");
 
-        let done = remove(&places, &found).unwrap();
+        let done = remove(&places, &found, Removal::IncludingConstruct).unwrap();
         assert_eq!(done.len(), 3, "{done:?}");
         assert!(survey(&places).is_empty());
         assert!(agents.join("com.other.app.plist").exists());
@@ -469,6 +498,22 @@ mod tests {
             "the data stays"
         );
         assert_eq!(places.keychain.accounts().unwrap(), ["provider.anthropic"]);
+
+        let mut places = places;
+        places.config = Some(places.root.clone());
+        let prefs = places.root.join("prefs.json");
+        std::fs::write(&prefs, "{}").unwrap();
+        remove(&places, &survey(&places), Removal::App).unwrap();
+        assert!(!prefs.exists());
+        assert_eq!(role::read(&places.root).unwrap(), Some(Role::Client));
+        assert_eq!(
+            std::fs::read(places.root.join("commander/commander.sqlite")).unwrap(),
+            b"projects"
+        );
+        assert_eq!(
+            places.keychain.get("provider.anthropic").unwrap().as_deref(),
+            Some("key")
+        );
     }
 
     #[test]

@@ -34,7 +34,7 @@ pub mod usage;
 pub mod first_model;
 mod navigation;
 pub mod providers;
-mod repositories;
+pub(crate) mod repositories;
 pub mod scenes;
 mod slack;
 pub mod tools;
@@ -312,6 +312,7 @@ impl State {
 
     pub fn close_settings(&mut self) {
         self.leave_boat_settings();
+        self.dismiss_mac();
         self.close_sign_in();
         self.settings.directory = None;
         self.settings.secrets.dismiss();
@@ -378,6 +379,7 @@ impl State {
     /// Shows `page`, leaving any search.
     pub fn settings_page(&mut self, page: Page) {
         self.leave_boat_settings();
+        self.dismiss_mac();
         if self.settings.page == Page::Secrets {
             self.settings.secrets.dismiss();
             self.settings.secrets.recovery = false;
@@ -844,6 +846,16 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     // ↵ runs the open sheet's primary action.
     if s.sidebar.settings && key.key == rune::Key::Enter && !key.mods.cmd {
+        if this_mac::visible(s) {
+            if s.settings.this_mac.changing {
+                s.change_role();
+            }
+            return true;
+        }
+        if repositories::limited(s) {
+            repositories::review(s);
+            return true;
+        }
         if s.boat_replace_visible() {
             s.connect_boat();
             return true;
@@ -878,6 +890,14 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if !s.sidebar.settings || key.key != rune::Key::Escape {
         return false;
+    }
+    if this_mac::visible(s) {
+        s.dismiss_mac();
+        return true;
+    }
+    if repositories::limited(s) {
+        repositories::dismiss(s);
+        return true;
     }
     if s.settings.directory.take().is_some() || s.settings.query.take().is_some() {
         return true;
@@ -916,13 +936,6 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     } else if s.settings.slack.is_some() {
         s.settings.slack = None;
-    // Roles (O2): Escape is Cancel on Remove's confirm.
-    } else if s.settings.this_mac.confirming && s.settings.page == Page::ThisMac {
-        s.close_remove_confirm();
-    } else if s.settings.this_mac.changing && s.settings.page == Page::ThisMac {
-        if !s.settings.this_mac.switching {
-            s.settings.this_mac.changing = false;
-        }
     } else if s.settings.page == Page::Backups && s.settings.backups.dismiss_retention() {
         return true;
     } else {

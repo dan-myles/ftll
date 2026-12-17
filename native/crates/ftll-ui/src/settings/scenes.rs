@@ -435,6 +435,7 @@ pub fn repositories_limit(s: &mut State) {
         let mut p = s.store.shell.projects[0].clone();
         p.id = name.into();
         p.name = name.into();
+        p.path = format!("/Users/you/src/{name}");
         s.store.shell.projects.push(p);
         members
             .as_array_mut()
@@ -447,6 +448,11 @@ pub fn repositories_limit(s: &mut State) {
         Some(members),
     );
     super::repositories::edit(s);
+}
+
+pub fn repository_limit_sheet(s: &mut State) {
+    repositories_limit(s);
+    super::repositories::choose(s);
 }
 
 pub fn repositories_edit(s: &mut State) {
@@ -1429,13 +1435,27 @@ pub fn this_mac(s: &mut State) {
     s.settings.this_mac.footprint = Some(footprint(ftll_client::role::Role::Client));
 }
 
+pub fn this_mac_other(s: &mut State) {
+    this_mac(s);
+    s.settings.this_mac.changing = true;
+}
+
+pub fn this_mac_remove(s: &mut State) {
+    this_mac(s);
+    s.open_remove_confirm();
+}
+
 /// The commander's, with Remove's confirm open.
 pub fn this_mac_confirm(s: &mut State) {
     on(s, Page::ThisMac);
     s.settings.this_mac.footprint = Some(footprint(ftll_client::role::Role::Commander));
     s.settings.this_mac.confirming = true;
     s.settings.backups.status = Some(backups_status(false, None));
-    s.settings.this_mac.typed = rune::TextEdit::new("this-m");
+    s.store.connection = ftll_client::Connection::Connected {
+        machine: crate::scenes::EXAMPLE_HOST.into(),
+    };
+    s.settings.this_mac.erase = true;
+    s.settings.this_mac.typed = rune::TextEdit::new("Iri");
 }
 
 // Portable secrets (K2)

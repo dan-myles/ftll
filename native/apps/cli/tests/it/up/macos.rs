@@ -95,7 +95,7 @@ impl Desktop {
         let out = tempfile::tempdir_in("/tmp").unwrap();
         let bin = Path::new(env!("CARGO_BIN_EXE_ftll")).with_file_name("ftll-desktop");
         // H1: a shell outside the login session starts the window through a launcher.
-        let mut child = match std::env::var_os("FTLL_DESKTOP_LAUNCHER") {
+        let child = match std::env::var_os("FTLL_DESKTOP_LAUNCHER") {
             Some(launcher) => {
                 let mut command = tokio::process::Command::new(launcher);
                 command.arg(&bin);
@@ -103,13 +103,72 @@ impl Desktop {
             }
             None => tokio::process::Command::new(&bin),
         };
+        Self::launch(child, out, data, data, addr, args).await
+    }
+
+    pub(super) async fn confined(home: &Path, addr: std::net::SocketAddr) -> Self {
+        let bin = Path::new(env!("CARGO_BIN_EXE_ftll")).with_file_name("ftll-desktop");
+        assert!(bin.is_file() && addr.ip().is_loopback() && addr.port() != 7420);
+        let profile = r#"(version 1)
+            (allow default)
+            (deny file-write*)
+            (allow file-write* (subpath (param "HOME")) (literal "/dev/null"))
+            (deny process-exec (literal "/bin/launchctl") (literal "/bin/kill")
+                (subpath "/Applications/FTLL.app"))
+            (deny network-outbound (remote tcp "localhost:7420"))"#;
+        let sandbox = || {
+            let mut cmd = tokio::process::Command::new("/usr/bin/sandbox-exec");
+            cmd.arg("-D")
+                .arg(format!("HOME={}", home.display()))
+                .args(["-p", profile]);
+            cmd
+        };
+        let outside = home.parent().unwrap().join("outside-home");
+        let probe = sandbox()
+            .arg("/usr/bin/touch")
+            .arg(&outside)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            !probe.status.success() && !outside.exists(),
+            "outside writes must be denied"
+        );
+        let mut child = sandbox();
+        child
+            .arg(bin)
+            .env("HOME", home)
+            .env("CFFIXED_USER_HOME", home)
+            .env("TMPDIR", home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("XDG_DATA_HOME", home.join(".local/share"))
+            .env("XDG_CACHE_HOME", home.join(".cache"));
+        Self::launch(
+            child,
+            tempfile::tempdir_in(home).unwrap(),
+            &home.join("data"),
+            &home.join("config"),
+            addr,
+            &["--size", "1440x1050", "--theme", "dark"],
+        )
+        .await
+    }
+
+    async fn launch(
+        mut child: tokio::process::Command,
+        out: tempfile::TempDir,
+        data: &Path,
+        config: &Path,
+        addr: std::net::SocketAddr,
+        args: &[&str],
+    ) -> Self {
         let mut child = child
             .args(args)
             .current_dir(out.path())
             .args(["--inspect-socket", "app.sock"])
             .env("FTLL_INSPECT_NATIVE", "1")
             .env("FTLL_DATA_DIR", data)
-            .env("FTLL_CONFIG_DIR", data)
+            .env("FTLL_CONFIG_DIR", config)
             .env("FTLL_KEYCHAIN", "file")
             .env("FTLL_PORT", addr.port().to_string())
             .stderr(Stdio::piped())
