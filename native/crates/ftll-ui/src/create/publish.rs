@@ -7,7 +7,10 @@ use ftll_design::theme::{
 use ftll_protocol::git::{HookChoice, PushHooks};
 use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
-use super::{Owners, Publish, view::error_line};
+use super::{
+    Owners, Publish,
+    view::{error_line, field, labelled},
+};
 use crate::app::State;
 use crate::i18n::Translate;
 use crate::theme::{
@@ -86,26 +89,6 @@ pub(super) fn open(s: &mut State, tx: &mut Tx) {
         let _ = tx.open_url(url);
         s.close_new_publish();
     }
-}
-
-fn field(th: &Theme) -> El {
-    row()
-        .w_full()
-        .center_y()
-        .min_h(44.)
-        .px(14.)
-        .gap(space::X3)
-        .radius(brand::RADIUS_FIELD)
-        .fill(th.well)
-        .border(1., palette(th).input)
-}
-
-fn labelled(th: &Theme, label: String, field: El) -> El {
-    col()
-        .w_full()
-        .gap(space::X2)
-        .child(text::line(th, label, geist(14., 500., 21.)).color(th.ink))
-        .child(field)
 }
 
 fn form(s: &State, th: &Theme, d: &Publish) -> El {

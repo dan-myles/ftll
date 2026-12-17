@@ -1494,6 +1494,43 @@ fn renaming_to_a_title_the_backend_just_gave_still_sends_the_rename() {
 // Sidebar rails
 
 #[test]
+fn showing_the_sidebar_returns_to_the_same_draft() {
+    let (mut rt, _) = runtime(crate::thread::scenes::long_message);
+    press(&mut rt, "composer-input");
+    key(&mut rt, Key::Text("next question".into()), Mods::default());
+    press(&mut rt, "sidebar-toggle");
+    rt.settle_all();
+    frame(&mut rt);
+    assert!(rt.state.sidebar.closed);
+    press(&mut rt, "sidebar-toggle");
+    rt.settle_all();
+    frame(&mut rt);
+    assert_eq!(rt.presented_focus_key(), Some("composer-input"));
+    assert_eq!(rt.state.composer.draft.text, "next question");
+}
+
+#[test]
+fn a_settled_thread_reopens_and_can_return_to_the_active_list() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "fold-settled");
+    rt.settle_all();
+    frame(&mut rt);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.label.as_deref() == Some("Settled, 2"))
+    );
+    press(&mut rt, "thread-t-done1");
+    assert_eq!(rt.state.selected, Some("t-done1".into()));
+    press(&mut rt, "thread-menu-t-done1");
+    press(&mut rt, "menu-settle");
+    assert!(recorder.take().contains(&Command::ThreadShelve {
+        thread: "t-done1".into(),
+        shelf: Shelf::Active
+    }));
+}
+
+#[test]
 fn mod_b_folds_the_sidebar_into_tabs_and_mod_w_closes_the_open_tab() {
     let (mut rt, _) = runtime(scenes::sidebar_statuses);
     press(&mut rt, "thread-t-run");
@@ -1524,6 +1561,26 @@ fn mod_b_folds_the_sidebar_into_tabs_and_mod_w_closes_the_open_tab() {
     key(&mut rt, w.clone(), mods);
     assert_eq!(rt.state.sidebar.tabs, ["t-idle".into()] as [ThreadId; 1]);
     assert_eq!(rt.state.selected, Some("t-idle".into()));
+    let name = &rt.state.store.shell.thread(&"t-idle".into()).unwrap().title;
+    let title = format!("ftll / {name}");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(title.as_str()))
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Show sidebar"))
+    );
+    press(&mut rt, "sidebar-toggle");
+    rt.settle_all();
+    frame(&mut rt);
+    assert!(!rt.state.sidebar.closed);
+    assert_eq!(rt.state.selected, Some("t-idle".into()));
+    press(&mut rt, "sidebar-toggle");
+    rt.settle_all();
+    frame(&mut rt);
     // A tab's close button closes it without opening it.
     press(&mut rt, "tab-close-t-idle");
     assert!(rt.state.sidebar.tabs.is_empty());

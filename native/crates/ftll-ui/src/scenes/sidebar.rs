@@ -342,26 +342,47 @@ pub fn rename(s: &mut State) {
 /// S3: the statuses, forty more threads settled, and the Settled fold open: it scrolls past six
 /// rows and builds only those in view.
 pub fn settled_open(s: &mut State) {
+    super::streaming(s);
     statuses(s);
     let mut threads = s.store.shell.threads.clone();
+    if let Some(running) = threads.iter_mut().find(|t| t.id.0 == "t-run") {
+        running.id = "t-stream".into();
+        s.selected = Some(running.id.clone());
+    }
     let topics = [
-        "Tidy the release notes",
-        "Rename the event fields",
-        "Check the relay port",
-        "Draft the pairing copy",
-        "Measure the cold start",
+        "Restore the last tab",
+        "Extract status dots",
+        "Fix a cursor jump",
+        "Remove sidebar flicker",
+        "Record startup time",
+        "Render Markdown",
+        "Set up worktrees",
+        "Add CI logs",
+        "Archive completed runs",
     ];
+    let now = s.sidebar.now();
+    for (i, t) in threads
+        .iter_mut()
+        .filter(|t| t.sidebar.shelf == Shelf::Settled)
+        .enumerate()
+    {
+        t.updated_at = now - (41 + i as i64) * 86_400_000;
+    }
     for n in 0..40 {
-        let title = format!("{} {}", topics[n % topics.len()], n / topics.len() + 1);
-        threads.push(thread(
+        let title = topics
+            .get(n)
+            .map_or_else(|| format!("Tidy release notes {n}"), |t| (*t).into());
+        let mut row = thread(
             &format!("t-settled-{n}"),
             "p-ftll",
             &title,
             ThreadStatus::Idle,
             Shelf::Settled,
             false,
-            8 - n as i64,
-        ));
+            0,
+        );
+        row.updated_at = now - (n as i64 + 1) * 86_400_000;
+        threads.push(row);
     }
     s.apply(Update::Stream {
         topic: Topic::Shell,

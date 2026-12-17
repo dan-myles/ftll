@@ -75,8 +75,22 @@ pub struct NewProject {
     pub folder: TextEdit,
     /// `None` is the home machine.
     pub machine: Option<MachineId>,
+    pub choosing_machine: bool,
     pub sending: Option<RequestId>,
     pub error: Option<String>,
+}
+
+impl NewProject {
+    fn available(&self, s: &State) -> bool {
+        let Some(fleet) = &s.store.fleet else {
+            return self.machine.is_none();
+        };
+        self.machine
+            .as_ref()
+            .or(fleet.home.as_ref())
+            .and_then(|id| fleet.machine(id))
+            .is_some_and(|m| m.machine.status == ftll_protocol::machine::MachineStatus::Online)
+    }
 }
 
 #[derive(Debug)]
@@ -159,6 +173,8 @@ impl State {
     pub fn new_project_on(&mut self, machine: Option<MachineId>) {
         if let Some(dialog) = &mut self.create.new {
             dialog.machine = machine;
+            dialog.choosing_machine = false;
+            dialog.error = None;
         }
     }
 
@@ -166,7 +182,10 @@ impl State {
     pub fn submit_new_project(&mut self) {
         let language = self.keys.remembered.language;
         let Some(dialog) = &self.create.new else { return };
-        if dialog.sending.is_some() {
+        if dialog.sending.is_some() || dialog.choosing_machine {
+            return;
+        }
+        if !dialog.available(self) {
             return;
         }
         let name = dialog.name.text.trim().to_owned();

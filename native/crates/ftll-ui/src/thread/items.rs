@@ -3,6 +3,7 @@
 
 use crate::i18n::Translate;
 use ftll_client::ThreadView;
+use ftll_design::theme::brand;
 use ftll_protocol::{ItemStatus, Run, RunStatus, TodoStatus, TokenUsage, TurnItem, TurnItemBody};
 use rune::{El, Tx, col, el, row};
 
@@ -13,6 +14,52 @@ use crate::theme::{Status, Theme, glass, icon, motion, parts, radius, size, spac
 
 /// The widest a user message runs before it wraps.
 const USER_MESSAGE_MAX: f32 = size::MEASURE * 0.85;
+
+/// A long filename pasted as its own last paragraph gets the full reading width.
+/// Preserve the original bytes for selection and Copy, including any path.
+fn filename_paragraph(message: &str) -> Option<(&str, &str)> {
+    let (question, name) = message.rsplit_once("\n\n")?;
+    if question.trim().is_empty()
+        || name.len() < 64
+        || name.contains(char::is_whitespace)
+        || name.contains("://")
+    {
+        return None;
+    }
+    let (_, extension) = name.rsplit_once('.')?;
+    (!extension.is_empty() && extension.chars().all(|c| c.is_ascii_alphanumeric()))
+        .then_some((question, name))
+}
+
+fn filename_well(th: &Theme, item: &TurnItem, name: &str) -> El {
+    let value = name.to_owned();
+    row()
+        .key(format!("filename-{}", item.id))
+        .mt(24.)
+        .w_full()
+        .px(16.)
+        .py(14.)
+        .gap(space::X2)
+        .fill(th.well)
+        .border(1., brand::palette(th).border)
+        .radius(brand::RADIUS_FIELD)
+        .hover_group()
+        .child(
+            text::para(th, value.clone(), brand::CODE)
+                .color(th.ink)
+                .grow(1.)
+                .shrink()
+                .w(0.)
+                .wrap_anywhere()
+                .selectable(true),
+        )
+        .child(
+            parts::icon_button_at(th, &icon::COPY, th.tr("Copy"), size::CHIP)
+                .key(format!("copy-filename-{}", item.id))
+                .group_opacity(0., 1.)
+                .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(value.clone())),
+        )
+}
 
 /// Reasoning shows this many lines while it streams collapsed.
 const THINKING_TAIL: usize = 3;
@@ -97,6 +144,8 @@ pub(super) fn view(
                     && prefix.lines().all(|line| line == ">" || line.starts_with("> "))
             });
             let message = quote.map_or(body.as_str(), |(_, message)| message);
+            let (message, filename) = filename_paragraph(message)
+                .map_or((message, None), |(question, name)| (question, Some(name)));
             let chief = s.chief_thread() == Some(&view.thread.id) && item.parent.is_none();
             let base = col()
                 .key(format!("bubble-{}", item.id))
@@ -156,6 +205,7 @@ pub(super) fn view(
                         .child(el().grow(1.0))
                         .child(bubble),
                 )
+                .children(filename.map(|name| filename_well(th, item, name)))
                 .children(item.started_at.filter(|_| chief).map(|at| {
                     let time = crate::chief::view::date(at, "%-I:%M %p");
                     text::line(

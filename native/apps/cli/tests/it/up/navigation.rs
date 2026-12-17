@@ -362,8 +362,172 @@ async fn thread_actions() {
     );
     assert_eq!(after.group.as_deref(), Some("Field work"));
     assert_eq!(after.title, "Rain gauges");
+
+    desktop.click("main", &menu).await;
+    desktop.click("main", "menu-snooze").await;
+    desktop.click("main", "snooze-custom").await;
+    desktop.wait("main", "snooze-custom-field").await;
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"type","text":"yesterday-ish"}),
+        )
+        .await;
+    capture(&mut desktop, "snooze-custom-error", "future-time").await;
+    desktop.click("main", "snooze-custom-go").await;
+    desktop.wait("main", "snooze-custom-examples").await;
+    assert_eq!(snapshot(&mut app, &id).await.thread.sidebar.shelf, Shelf::Active);
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"type","text":"in 30 minutes"}),
+        )
+        .await;
+    capture(&mut desktop, "snooze-custom-wakes", "snooze").await;
+    let earliest = ftll_store::now() + 30 * 60_000;
+    desktop.click("main", "snooze-custom-go").await;
+    change(&mut app, |e| {
+        matches!(e, Event::ThreadPlaced { thread, place }
+            if thread == &id && matches!(place.shelf, Shelf::Snoozed { until: Some(_) }))
+    })
+    .await;
+    let Shelf::Snoozed { until: Some(until) } = snapshot(&mut app, &id).await.thread.sidebar.shelf else {
+        panic!("snooze missing")
+    };
+    assert!((earliest..=ftll_store::now() + 30 * 60_000).contains(&until));
+    desktop.click("main", "fold-snoozed").await;
+    desktop.click("main", &menu).await;
+    desktop.click("main", "menu-wake").await;
+    change(
+        &mut app,
+        |e| matches!(e, Event::ThreadPlaced { thread, place } if thread == &id && place.shelf == Shelf::Active),
+    )
+    .await;
+
+    desktop.wait("main", "group-named-field-work").await;
+    desktop.click("main", &menu).await;
+    desktop.click("main", "menu-settle").await;
+    change(
+        &mut app,
+        |e| matches!(e, Event::ThreadPlaced { thread, place } if thread == &id && place.shelf == Shelf::Settled),
+    )
+    .await;
+    desktop.click("main", "fold-settled").await;
+    capture(&mut desktop, &format!("row-fold-{id}"), "settled").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(
+        tree["tree"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["key"] == "fold-settled" && e["label"] == "Settled, 1")
+    );
+    desktop.click("main", &menu).await;
+    desktop.click("main", "menu-settle").await;
+    change(
+        &mut app,
+        |e| matches!(e, Event::ThreadPlaced { thread, place } if thread == &id && place.shelf == Shelf::Active),
+    )
+    .await;
+    desktop.wait("main", "group-named-field-work").await;
+
+    desktop.click("main", "sidebar-toggle").await;
+    capture(&mut desktop, &format!("tab-{}", first.id), "closed-sidebar").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(
+        tree["tree"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["text"] == "Show sidebar")
+    );
+    desktop.click("main", "sidebar-toggle").await;
+    desktop.wait("main", &selected).await;
+
+    long_message(&mut desktop, &mut app, &first.id).await;
+    new_project(&mut desktop, &root).await;
+    println!(
+        "Corrected an invalid time, snoozed for 30 minutes, woke, settled and reopened the group. Restored the same tab, read the full filename and created a local Git project on main."
+    );
     desktop.quit().await;
     println!(
         "Copy targeted the unopened thread. Renamed it, checked the group count, created Field work, confirmed archive and restored the title, group and position with Undo."
+    );
+}
+
+async fn long_message(desktop: &mut super::macos::Desktop, app: &mut Client, thread: &ThreadId) {
+    use super::construct::capture;
+
+    let name = "garden-desktop-nightly-macos-arm64-2026-12-10-release-profile-with-debug-symbols.tar.zst";
+    let Reply::MessageSent { item, .. } = app
+        .command(Command::MessageSend {
+            thread: thread.clone(),
+            text: format!("Check this archive name.\n\n{name}"),
+            attachments: vec![],
+            delivery: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("the scripted satellite should accept the prompt")
+    };
+    capture(desktop, &format!("filename-{item}"), "long-message").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(
+        tree["tree"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["text"] == name && e["path"].as_str().unwrap().contains(&format!("filename-{item}")))
+    );
+}
+
+async fn new_project(desktop: &mut super::macos::Desktop, root: &Path) {
+    use super::construct::capture;
+
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"key","cmd":true,"name":"k"}),
+        )
+        .await;
+    desktop.wait("main", "palette-query").await;
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"type","text":"New project"}),
+        )
+        .await;
+    desktop.click("main", "palette-action-project.new").await;
+    desktop.wait("main", "new-project-name").await;
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"type","text":"Rain station"}),
+        )
+        .await;
+    desktop.click("main", "new-project-folder").await;
+    desktop
+        .call("input", json!({"window":"main","type":"type","text":root}))
+        .await;
+    capture(desktop, "new-project-destination", "new-project").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    let rows = tree["tree"]["elements"].as_array().unwrap();
+    let created = root.join("rain-station");
+    assert!(
+        rows.iter()
+            .any(|e| e["key"] == "new-project-destination" && e["text"] == created.to_str().unwrap())
+    );
+    assert!(rows.iter().any(|e| e["text"] == "Creates a Git repository"));
+    assert!(!created.exists());
+    desktop.click("main", "new-project-go").await;
+    desktop.wait("main", "transcript-empty").await;
+    assert_eq!(
+        std::fs::read_to_string(created.join("README.md")).unwrap(),
+        "# Rain station\n"
+    );
+    assert_eq!(
+        super::git::git(&created, &["symbolic-ref", "--short", "HEAD"]),
+        "main"
     );
 }

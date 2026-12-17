@@ -122,6 +122,19 @@ fn tab(s: &State, th: &Theme, thread: &Thread) -> El {
     let glance = s.sidebar.glance(thread);
     let strong = active || glance.is_some_and(Glance::needs_you) || thread.sidebar.unread;
     let (open, close) = (thread.id.clone(), thread.id.clone());
+    let project = (s.sidebar.tabs.len() == 1 && active)
+        .then(|| {
+            s.store
+                .shell
+                .projects
+                .iter()
+                .find(|p| p.id == thread.project && !p.sidebar.scratch)
+        })
+        .flatten();
+    let title = project.map_or_else(
+        || thread.title.clone(),
+        |p| format!("{} / {}", p.name, thread.title),
+    );
     let base = row()
         .key(format!("tab-{}", thread.id))
         .role("tab")
@@ -129,14 +142,20 @@ fn tab(s: &State, th: &Theme, thread: &Thread) -> El {
         .focusable(true)
         .hit()
         .hover_group()
-        .w(TAB_WIDTH)
+        .w(if project.is_some() {
+            TAB_WIDTH * 2.
+        } else {
+            TAB_WIDTH
+        })
         .h(size::TAB)
         .pl(space::X2)
         .pr(space::X1)
         .gap(space::X2)
         .center_y()
         .radius(radius::CONTROL);
-    let base = if active {
+    let base = if project.is_some() {
+        base.checked(true)
+    } else if active {
         parts::selected_row(th, base).checked(true)
     } else {
         motion::hover(base, th.hover).checked(false)
@@ -154,10 +173,18 @@ fn tab(s: &State, th: &Theme, thread: &Thread) -> El {
         .on_press(move |s: &mut State| s.open_thread(open.clone()))
         .children(glance.and_then(|g| g.shows_mark().then(|| g.mark(th))))
         .child(
-            text::clipped(th, thread.title.clone(), text::BAR_TITLE)
-                .color(if strong { th.ink } else { th.ink2 })
-                .grow(1.0)
-                .shrink(),
+            text::clipped(
+                th,
+                title,
+                if project.is_some() {
+                    ftll_design::theme::brand::geist(14., 530., 21.)
+                } else {
+                    text::BAR_TITLE
+                },
+            )
+            .color(if strong { th.ink } else { th.ink2 })
+            .grow(1.0)
+            .shrink(),
         )
         .child(if active {
             close_button

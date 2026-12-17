@@ -496,7 +496,9 @@ fn bar(th: &Theme, b: Bar) -> El {
                 .as_ref()
                 .map(|a| crate::git::actions_view::control(th, a).mr(space::X2)),
         )
-        .child(
+        // The same three tools move between bars when the sidebar toggles.
+        // Mount their glyphs with the bar so they stay legible through the swap.
+        .child(theme::motion::replace(
             parts::icon_button(th, &icon::LIST_FILTER, language.tr("Tool calls"))
                 .key("tool-visibility")
                 .children(filtered.then(|| {
@@ -506,13 +508,13 @@ fn bar(th: &Theme, b: Bar) -> El {
                         .fill(th.ink)
                 }))
                 .on_press(|s: &mut State| s.open_tools_menu()),
-        )
-        .child(
+        ))
+        .child(theme::motion::replace(
             parts::icon_button(th, &icon::SEARCH, language.tr("Find in thread, ⌘F"))
                 .key("find-open")
                 .on_press(|s: &mut State| s.open_find()),
-        )
-        .child({
+        ))
+        .child(theme::motion::replace({
             let button = parts::icon_button(th, &icon::PANEL_RIGHT, language.tr("Toggle the panel, ⌘D"))
                 .key("panel-toggle")
                 .on_press(|s: &mut State| {
@@ -520,7 +522,7 @@ fn bar(th: &Theme, b: Bar) -> El {
                     s.toggle_panel(tab);
                 });
             if b.panel { glass::lit(th, button) } else { button }
-        })
+        }))
 }
 
 fn hash(v: &impl std::hash::Hash) -> u64 {

@@ -276,6 +276,25 @@ pub fn quote_chip(s: &mut State) {
     s.add_context(crate::composer::context::Source::Quote, "reconnect path".into());
 }
 
+pub const GENERATED_NAME: &str =
+    "ftll-desktop-nightly-macos-arm64-2026-12-10-release-profile-with-debug-symbols.tar.zst";
+
+pub fn long_message(s: &mut State) {
+    Script::default()
+        .run("r1", RunStatus::Completed)
+        .item(
+            "u1",
+            ItemStatus::Completed,
+            user(&format!("Can you check this generated name?\n\n{GENERATED_NAME}")),
+        )
+        .item(
+            "a1",
+            ItemStatus::Completed,
+            reply("The filename wraps inside the transcript. Copying it preserves the original string."),
+        )
+        .apply(s, "Port the diff view");
+}
+
 /// S3: a pasted line with no break opportunity breaks anywhere inside the user's bubble.
 pub fn long_line(s: &mut State) {
     let mut script = Script::default();

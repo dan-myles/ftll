@@ -22,15 +22,22 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .key("history-forward")
         .disabled(s.sidebar.forward.is_empty())
         .on_press(State::go_forward);
-    // The left cluster: the lights' room, the toggle where the open sidebar has always had it,
-    // Back, Forward.
+    // When the tabs already need to scroll, leave the compact toggle beside
+    // history so the trailing key does not take another tab's title away.
+    let tabs_width = (tabs::TAB_WIDTH + space::X1) * s.sidebar.tabs.len() as f32;
+    let show_key =
+        s.sidebar.closed && tabs_width + TOGGLE_X + 3. * size::CONTROL + tabs::TAB_WIDTH <= window.0;
     let left = row()
         .key("bar-left")
         .h_full()
         .gap(space::X1)
         .center_y()
         .child(el().w(TOGGLE_X - space::X1).h_full())
-        .child(toggle(th, s.sidebar.closed))
+        .child(if show_key {
+            el().w(size::CONTROL)
+        } else {
+            toggle(th, s.sidebar.closed)
+        })
         .child(back)
         .child(forward);
     let open_width = parts::l_side_width(s.appearance.look, !s.sidebar.closed);
@@ -44,7 +51,26 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
         // Closed: the tabs run from past the cluster, then the main column's own buttons.
         bar = bar
             .child(left)
-            .child(motion::replace(tabs::tab_row(s, th)).grow(1.0).shrink().w(0.0));
+            .child(motion::replace(tabs::tab_row(s, th)).grow(1.0).shrink().w(0.0))
+            .children(show_key.then(|| {
+                motion::replace(
+                    parts::Button::new(th.tr("Show sidebar"))
+                        .build(th)
+                        .key("sidebar-toggle")
+                        .mr(space::X3)
+                        .children(
+                            s.keys
+                                .label("sidebar.toggle")
+                                .map(|hint| text::line(th, hint, text::FIGURE).color(th.ink2)),
+                        )
+                        .on_press_tx(|s: &mut State, tx: &mut rune::Tx| {
+                            s.toggle_sidebar();
+                            if s.thread().is_some() {
+                                tx.focus("composer-input", false);
+                            }
+                        }),
+                )
+            }));
     } else {
         // Open: the cluster spans the rail and the sidebar; the title row sits over the main
         // column, its left edge on the column's.

@@ -1008,9 +1008,9 @@ pub fn view(s: &State, th: &Theme, key: &'static str) -> El {
             },
             move |s: &State, i| row(s, &theme, i),
         )
-        // Keep half a viewport beyond each edge. The fixed row heights let
-        // Rune jump straight to a new range even on a large wheel step.
-        .virtual_overscan(0.5, 0.25)
+        // An expanding fold shortens the viewport before the clip edge has
+        // moved. Keep the covered rows mounted while it travels.
+        .virtual_overscan(if s.sidebar.open_folds.is_empty() { 0.5 } else { 1.5 }, 0.25)
         .virtual_rows_version(rows)
         .virtual_row_heights(|s: &State, i| s.sidebar.list.index.borrow().as_ref()?.height(s, i))
         .virtual_row_heights_version(heights)

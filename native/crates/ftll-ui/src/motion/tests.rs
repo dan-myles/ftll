@@ -1762,6 +1762,18 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 s.ask_custom_snooze(id);
             }
         }),
+        ("sidebar-settled", "toggle-settled", |s, _| {
+            s.toggle_fold(crate::sidebar::Fold::Settled)
+        }),
+        ("snooze-custom", "refused", |s, _| {
+            if let Some(d) = &mut s.organize.snooze {
+                d.field = rune::TextEdit::new(if d.field.text == "tomorrow 9am" {
+                    "yesterday-ish"
+                } else {
+                    "tomorrow 9am"
+                });
+            }
+        }),
         ("home", "open-thread", |s, _| {
             let id = s.store.shell.threads[0].id.clone();
             s.open_thread(id)
@@ -1854,6 +1866,11 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
             }
         }),
         // New project and Publish (N1): sending, refused, published, and whose account.
+        ("new-project", "machines", |s, _| {
+            if let Some(d) = &mut s.create.new {
+                d.choosing_machine = !d.choosing_machine;
+            }
+        }),
         ("new-project", "sending", |s, _| {
             if let Some(d) = &mut s.create.new {
                 d.sending = match d.sending {

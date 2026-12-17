@@ -5,6 +5,7 @@ use crate::i18n::Translate;
 use std::borrow::Cow;
 use std::rc::Rc;
 
+use ftll_design::theme::brand;
 use ftll_protocol::{Thread, ThreadId};
 use rune::{El, GrowthSpec, PointerPress, ScrollSpec, Tx, col, row};
 
@@ -258,7 +259,10 @@ pub fn fold(s: &State, th: &Theme, count: usize, fold: Fold) -> Option<El> {
         Fold::Snoozed => th.tr("Snoozed"),
         Fold::Settled => th.tr("Settled"),
     };
-    let slug = name.to_lowercase();
+    let slug = match fold {
+        Fold::Settled => "settled",
+        Fold::Snoozed => "snoozed",
+    };
     let head = motion::hover(
         row()
             .key(format!("fold-{slug}"))
@@ -284,16 +288,27 @@ pub fn fold(s: &State, th: &Theme, count: usize, fold: Fold) -> Option<El> {
             .center()
             .child(chevron(th, open)),
     )
-    .child(text::line(th, name, text::UI).color(th.ink3))
+    .child(text::line(th, name, brand::geist(14., 410., 21.)).color(if open { th.ink } else { th.ink3 }))
     .child(rune::el().grow(1.0))
-    .child(text::figure(th, count.to_string()));
+    .child(text::line(th, count.to_string(), brand::mono(11., 400., 17.)).color(th.ink3));
     Some(
         col()
             .key(format!("fold-{slug}-group"))
             .w_full()
             .child(head)
-            .children(open.then(|| fold_rows(s, th, fold, &slug, count))),
+            .children(open.then(|| motion::unfold(fold_rows(s, th, fold, slug, count)))),
     )
+}
+
+/// Settled titles have a 21 pt line and 10 pt of breathing room above and below.
+/// Detailed rows keep their second line. Use the same pitch for scrolling and drawing.
+fn fold_height(s: &State, thread: &Thread) -> f32 {
+    let height = threads::row_height(s, thread);
+    if thread.sidebar.shelf == ftll_protocol::Shelf::Settled {
+        height.max(41.)
+    } else {
+        height
+    }
 }
 
 /// An open fold's threads: a short scroll over a virtual column of them.
@@ -303,7 +318,7 @@ fn fold_rows(s: &State, th: &Theme, fold: Fold, slug: &str, count: usize) -> El 
     let selected = s.selected.as_ref().map(|id| format!("row-fold-{id}"));
     let height = (0..count.min(FOLD_ROWS))
         .filter_map(|i| folded(s, fold, i))
-        .map(|thread| threads::row_height(s, thread))
+        .map(|thread| fold_height(s, thread))
         .sum();
     let rows = col()
         .key(format!("fold-{slug}-list"))
@@ -320,13 +335,15 @@ fn fold_rows(s: &State, th: &Theme, fold: Fold, slug: &str, count: usize) -> El 
                 match folded(s, fold, i) {
                     Some(thread) => col()
                         .w_full()
+                        .h(fold_height(s, thread))
+                        .center_y()
                         .child(threads::row_for(s, &theme, thread, &none, 0)),
                     None => col(),
                 }
             },
         )
         .virtual_rows_version(version)
-        .virtual_row_heights(move |s: &State, i| folded(s, fold, i).map(|t| threads::row_height(s, t)))
+        .virtual_row_heights(move |s: &State, i| folded(s, fold, i).map(|t| fold_height(s, t)))
         .virtual_row_heights_version((version, s.sidebar.bare))
         .reveal_selected(true)
         .virtual_selected_row(selected.as_deref());

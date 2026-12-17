@@ -228,6 +228,21 @@ pub(crate) struct FormSheet {
 }
 
 impl FormSheet {
+    /// Keep the button's input key stable when the form changes its action.
+    pub fn primary(
+        th: &Theme,
+        key: &'static str,
+        label: String,
+        enabled: bool,
+        press: fn(&mut crate::app::State, &mut Tx),
+    ) -> El {
+        motion::words(th, row().key(format!("{key}-{label}"))).child(
+            ftll_design::theme::onboarding::primary(th, label, enabled, true)
+                .key(key)
+                .on_press_tx(press),
+        )
+    }
+
     pub fn build<S: 'static>(
         self,
         th: &Theme,
@@ -247,12 +262,14 @@ impl FormSheet {
                     .w_full()
                     .center_y()
                     .gap(space::X3)
-                    .child(
-                        text::clipped(th, self.title, text::IMAGE_TITLE)
+                    .child(motion::words(
+                        th,
+                        text::clipped(th, self.title.clone(), text::IMAGE_TITLE)
+                            .key(format!("{}-title-{}", self.key, self.title))
                             .color(th.ink)
                             .grow(1.)
                             .shrink(),
-                    )
+                    ))
                     .child(
                         parts::icon_button(th, &icon::X, th.tr("Close"))
                             .key(dismiss)

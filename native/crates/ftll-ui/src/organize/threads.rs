@@ -90,7 +90,7 @@ pub(super) fn dialog(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     Some(sheet.build(th, window, "organize-dismiss", State::close_organize))
 }
 
-fn labelled(th: &Theme, label: String, input: El) -> El {
+pub(super) fn labelled(th: &Theme, label: String, input: El) -> El {
     col()
         .w_full()
         .gap(space::X2)

@@ -37,6 +37,7 @@ fn snooze_with(s: &mut State, typed: &str) {
     let mut field = TextEdit::new(typed);
     field.focused = true;
     s.organize.snooze = Some(CustomSnooze {
+        retry: None,
         thread: "t-stream".into(),
         field,
     });

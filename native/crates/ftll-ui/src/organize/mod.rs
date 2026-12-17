@@ -57,6 +57,7 @@ pub(crate) fn selected_title(title: &str) -> TextEdit {
 
 #[derive(Debug)]
 pub struct CustomSnooze {
+    retry: Option<String>,
     pub thread: ThreadId,
     pub field: TextEdit,
 }
@@ -125,7 +126,11 @@ impl State {
         self.organize_zone();
         let mut field = TextEdit::new("");
         field.focused = true;
-        self.organize.snooze = Some(CustomSnooze { thread, field });
+        self.organize.snooze = Some(CustomSnooze {
+            thread,
+            field,
+            retry: None,
+        });
     }
 
     pub fn close_organize(&mut self) {
@@ -272,14 +277,29 @@ impl State {
         let now = self.organize_now();
         Some(
             when::parse(&dialog.field.text, now, zone)
-                .map(|at| (at, when::describe(self.language(), at, now, zone)))
-                .map_err(|msg| self.tr(msg).to_owned()),
+                .map(|at| (at, when::preview(self.language(), at, now, zone)))
+                .map_err(|msg| {
+                    if msg == when::UNREAD {
+                        localized!(
+                            self,
+                            "I couldn’t read that time.",
+                            "No he podido interpretar esa hora."
+                        )
+                    } else {
+                        self.tr(msg).to_owned()
+                    }
+                }),
         )
     }
 
     /// Snoozes the dialog's thread until the time typed, if it reads as one.
     pub fn submit_custom_snooze(&mut self) {
         let Some(Ok((until, _))) = self.custom_snooze_reading() else {
+            if let Some(d) = &mut self.organize.snooze {
+                d.retry = Some(d.field.text.clone());
+                d.field.set_selection(0, d.field.text.len());
+                d.field.focused = true;
+            }
             return;
         };
         let Some(dialog) = self.organize.snooze.take() else {

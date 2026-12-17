@@ -82,9 +82,38 @@ fn a_typed_wake_time_reads_back_as_you_type_and_return_snoozes_until_it() {
     assert!(recorder.take().is_empty());
     assert!(rt.find("snooze-custom").is_some(), "the dialog stays to fix it");
 
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("I couldn’t read that time."))
+    );
+    assert_eq!(rt.state.organize.snooze.as_ref().unwrap().field.text, "someday");
+    key(&mut rt, Key::Text("yesterday-ish".into()));
+    assert_eq!(
+        rt.state.organize.snooze.as_ref().unwrap().field.text,
+        "yesterday-ish"
+    );
+    press(&mut rt, "snooze-custom-go");
+    assert!(recorder.take().is_empty());
+
+    key(&mut rt, Key::Text("2026-12-01".into()));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("That time has passed."))
+    );
+    key(&mut rt, Key::Enter);
+    assert!(recorder.take().is_empty());
+
     // An example fills the field in; what it reads as shows before anything is sent.
     press(&mut rt, "snooze-example-tomorrow-9am");
     assert!(rt.find("snooze-custom-wakes").is_some());
+    for value in ["Saturday, December 12 at 9 AM", "London time"] {
+        assert!(
+            rt.elements().iter().any(|e| e.text.as_deref() == Some(value)),
+            "{value}"
+        );
+    }
     assert!(recorder.take().is_empty());
     key(&mut rt, Key::Enter);
     let tomorrow_nine = NOW + 19 * 3_600_000;

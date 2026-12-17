@@ -4,6 +4,7 @@
 use crate::i18n::Translate;
 use std::rc::Rc;
 
+use ftll_design::theme::brand;
 use ftll_protocol::{Shelf, Thread, ThreadId, ThreadStatus};
 use rune::{Drag, El, Phase, PointerPress, Tx, col, el, row, text_input};
 
@@ -431,7 +432,9 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         .as_ref()
         .is_some_and(|d| d.section.get(d.from) == Some(&thread.id));
 
+    let settled = thread.sidebar.shelf == Shelf::Settled;
     let strong = selected
+        || settled
         || thread.sidebar.unread
         || glance.is_some_and(Glance::waits)
         || glance == Some(Glance::Failed);
@@ -466,6 +469,8 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                 thread.title.clone(),
                 if selected || thread.sidebar.unread {
                     text::LIST_STRONG
+                } else if settled {
+                    brand::geist(14., 410., 21.)
                 } else {
                     text::LIST_TITLE
                 },
@@ -502,10 +507,25 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     let section = Rc::clone(section);
     let renaming = s.sidebar.renaming.as_ref() == Some(&thread.id);
     // The right edge is shared by the time on either line.
-    let when = ago(th.language, s.sidebar.now(), thread.updated_at);
+    let now = s.sidebar.now();
+    let days = now.saturating_sub(thread.updated_at) / 86_400_000;
+    let when = if settled && (7..10).contains(&days) {
+        format!("{days}d")
+    } else {
+        ago(th.language, now, thread.updated_at)
+    };
     let meta = has_meta(s, thread);
     let two = meta || s.sidebar.bare == Bare::TimeLeft;
-    let time = text::line(th, when, text::LIST_META).color(th.ink3);
+    let time = text::line(
+        th,
+        when,
+        if settled {
+            brand::mono(11., 400., 17.)
+        } else {
+            text::LIST_META
+        },
+    )
+    .color(th.ink3);
     // On one line with no state mark, the time takes the trailing slot.
     let pilot = crate::git::autopilot::status(s, &thread.id)
         .filter(|v| thread.pr.as_ref().is_some_and(|pr| pr.number == v.number));

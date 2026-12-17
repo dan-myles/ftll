@@ -326,6 +326,7 @@ pub const SCENES: &[Scene] = &[
     // N2: F6 brought the keyboard to the transcript.
     ("focus-transcript", crate::a11y::scene_transcript_focused),
     // S3: a long unbroken line breaks inside its bubble.
+    ("long-message", crate::thread::scenes::long_message),
     ("long-line", crate::thread::scenes::long_line),
     ("tools", crate::thread::scenes::tools),
     ("tools-folded", crate::thread::scenes::tools_folded),

@@ -99,6 +99,49 @@ pub fn describe(language: Language, at: i64, now: i64, zone: &TimeZone) -> Strin
     at.strftime(format).to_string()
 }
 
+pub(super) fn preview(language: Language, at: i64, now: i64, zone: &TimeZone) -> String {
+    let (Some(at), Some(now)) = (zoned(at, zone), zoned(now, zone)) else {
+        return String::new();
+    };
+    let year = if at.year() == now.year() {
+        String::new()
+    } else {
+        format!(", {}", at.year())
+    };
+    if language == Language::Spanish {
+        let day = [
+            "Lunes",
+            "Martes",
+            "Miércoles",
+            "Jueves",
+            "Viernes",
+            "Sábado",
+            "Domingo",
+        ][at.weekday().to_monday_zero_offset() as usize];
+        let month = [
+            "enero",
+            "febrero",
+            "marzo",
+            "abril",
+            "mayo",
+            "junio",
+            "julio",
+            "agosto",
+            "septiembre",
+            "octubre",
+            "noviembre",
+            "diciembre",
+        ][at.month() as usize - 1];
+        return format!(
+            "{day}, {} de {month}{year} a las {}",
+            at.day(),
+            at.strftime("%H:%M")
+        );
+    }
+    let clock = if at.minute() == 0 { "%-I %p" } else { "%-I:%M %p" };
+    format!("{}{year} at {}", at.strftime("%A, %B %-d"), at.strftime(clock))
+}
+
 fn zoned(ms: i64, zone: &TimeZone) -> Option<Zoned> {
     Some(Timestamp::from_millisecond(ms).ok()?.to_zoned(zone.clone()))
 }
@@ -134,9 +177,10 @@ fn duration(text: &str) -> Option<i64> {
     (parts > 0).then_some(total)
 }
 
+pub(super) const UNREAD: &str = "Try 2h, 9am, tomorrow 9am, friday 17:00 or 2026-12-24.";
+
 /// A day, a time, or both, in `zone`.
 fn civil(text: &str, now: i64, zone: &TimeZone) -> Result<i64, &'static str> {
-    const UNREAD: &str = "Try 2h, 9am, tomorrow 9am, friday 17:00 or 2026-12-24.";
     let today = zoned(now, zone).ok_or(UNREAD)?;
     let words: Vec<&str> = text
         .split_whitespace()

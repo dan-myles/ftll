@@ -1873,6 +1873,33 @@ fn hill_frame_times() {
     println!("hill at rest: {drawn} of 240 frames animating (the live dither steps at 12 fps)");
 }
 
+#[test]
+fn a_filename_wraps_below_the_prompt_and_copies_without_line_breaks() {
+    let mut rt = scroll_window(scenes::long_message, (900., 720.));
+    let elements = rt.elements();
+    let rect = |key: &str| {
+        elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect
+    };
+    let [x, y, w, _] = rect("filename-u1");
+    let [bx, by, bw, bh] = rect("bubble-u1");
+    assert!(y >= by + bh && x < bx && w > bw);
+    let [left, _, width, height] = elements
+        .iter()
+        .find(|e| e.text.as_deref() == Some(scenes::GENERATED_NAME))
+        .unwrap()
+        .rect;
+    assert!(height > 20. && left >= x && left + width <= x + w + 0.5);
+    press(&mut rt, "copy-filename-u1");
+    assert_eq!(
+        rt.take_copy_request().unwrap().content().text(),
+        scenes::GENERATED_NAME
+    );
+}
+
 /// H1: a very long line with no break opportunity (a hash, a URL, a log line) breaks anywhere and
 /// stays inside the user's bubble.
 #[test]

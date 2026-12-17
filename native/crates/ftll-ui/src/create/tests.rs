@@ -137,10 +137,55 @@ fn a_new_project_is_named_made_on_its_machine_and_opens_a_thread_in_it() {
     );
     assert!(rt.find("new-project-error").is_some());
 
+    rt.update(|s, _| crate::scripts::scenes::fleet(s));
+    frame(&mut rt);
+    rt.click("new-project-machines");
+    frame(&mut rt);
+    key(&mut rt, Key::Escape);
+    assert!(rt.find("new-project").is_some() && rt.find("new-project-machine-devbox").is_none());
+    rt.click("new-project-machines");
+    frame(&mut rt);
+    rt.click("new-project-machine-devbox");
+    frame(&mut rt);
+    rt.click("new-project-folder");
+    key(&mut rt, Key::Text("/tmp/lab".into()));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("new-project-destination")
+                && e.text.as_deref() == Some("/tmp/lab/weather-station"))
+    );
+
+    // A machine can disappear between the choice and Return.
+    let fleet = rt.state.store.fleet.clone();
+    rt.update(|s, _| {
+        s.store
+            .fleet
+            .as_mut()
+            .unwrap()
+            .machines
+            .retain(|m| m.machine.id.0 != "devbox")
+    });
+    frame(&mut rt);
+    key(&mut rt, Key::Enter);
+    assert!(rt.find("new-project-error").is_some());
+    assert_eq!(recorder.take(), sent);
+    rt.update(move |s, _| s.store.fleet = fleet);
+    frame(&mut rt);
+
     // Again, made: the dialog goes and a thread starts in the new project.
     recorder.0.lock().unwrap().clear();
     key(&mut rt, Key::Enter);
-    let request = recorder.take()[0].0.clone();
+    let sent = recorder.take();
+    assert_eq!(
+        sent[0].1,
+        Command::Repo(RepoCommand::ProjectCreate {
+            name: "Weather station".into(),
+            parent: Some("/tmp/lab".into()),
+            machine: Some("devbox".into())
+        })
+    );
+    let request = sent[0].0.clone();
     let mut project = rt.state.store.shell.projects[0].clone();
     project.id = "p-weather".into();
     reply(&mut rt, request, Ok(RepoReply::Created { project, note: None }));
