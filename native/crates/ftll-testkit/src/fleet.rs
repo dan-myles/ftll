@@ -95,6 +95,17 @@ pub fn spawn(command: Command, prefix: &'static str, what: &str) -> std::io::Res
     spawn_with(command, prefix, what, None)
 }
 
+/// As [`spawn`], handing the process `listener` on stdin to take instead of binding its port, so
+/// no other process can take the port between the test choosing it and the process starting.
+pub fn spawn_on(
+    command: Command,
+    prefix: &'static str,
+    what: &str,
+    listener: &TcpListener,
+) -> std::io::Result<(Child, SocketAddr)> {
+    spawn_with(command, prefix, what, Some(listener))
+}
+
 /// As [`spawn`]; with `listener`, the process takes that listener instead of binding its port.
 fn spawn_with(
     mut command: Command,

@@ -281,7 +281,7 @@ async fn tell(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_commander_takes_its_channels_release_and_its_satellite_follows_to_the_same_version() {
     use ftll_protocol::{Command as Wire, settings};
-    use ftll_testkit::fleet::{COMMANDER_LISTENING, LISTENING, spawn};
+    use ftll_testkit::fleet::{COMMANDER_LISTENING, LISTENING, spawn, spawn_on};
 
     let root = tempfile::tempdir().unwrap();
     let root = root.path().canonicalize().unwrap();
@@ -308,12 +308,10 @@ async fn a_commander_takes_its_channels_release_and_its_satellite_follows_to_the
             // No service of the person's is ever found or touched.
             .env("HOME", root.join("home"));
     };
-    // A fixed port: the commander comes back on it after each restart.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // A fixed port: the commander comes back on it after each restart. It starts on this
+    // listener, so no other test can take the port first.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
     let commander_bin = root.join("c-bin/ftll");
     build(&commander_bin, None);
     let mut commander = Command::new(&commander_bin);
@@ -323,7 +321,9 @@ async fn a_commander_takes_its_channels_release_and_its_satellite_follows_to_the
         .arg("--data-dir")
         .arg(root.join("commander"));
     env(&mut commander);
-    let (commander, addr) = spawn(commander, COMMANDER_LISTENING, "ftll commander").unwrap();
+    let (commander, addr) = spawn_on(commander, COMMANDER_LISTENING, "ftll commander", &listener).unwrap();
+    // The commander holds the port now. An updated build binds it again after a restart.
+    drop(listener);
     let _commander = Stopping(commander);
     let satellite_bin = root.join("s-bin/ftll");
     build(&satellite_bin, None);
