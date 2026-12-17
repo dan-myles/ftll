@@ -548,13 +548,29 @@ fn a_new_thread_on_a_project_held_by_several_machines_asks_where_and_remembers()
     assert!(rt.find("machine-preparing-studio").is_none());
     rt.update(|s, _| scenes::with_fleet(s, scenes::fleet()));
     rt.frame(1.0 / 60.0);
-    // Auto stays the plain command; a project on one machine never asks.
+    // Auto stays the plain command. A single available machine needs no picker.
     press(&mut rt, "new-thread-p-site");
     press(&mut rt, "place-auto");
     assert!(matches!(last(&recorder), Command::ThreadCreate { .. }));
     press(&mut rt, "new-thread-p-ftll");
     assert!(rt.find("place-dialog").is_none());
     assert!(matches!(last(&recorder), Command::ThreadCreate { .. }));
+
+    rt.update(|s, _| {
+        let mut fleet = scenes::fleet();
+        fleet.machines.truncate(1);
+        fleet.machines[0].host.as_mut().unwrap().roles.thread_slots = Some(1);
+        scenes::with_fleet(s, fleet);
+    });
+    press(&mut rt, "new-thread-p-site");
+    assert!(rt.find("place-dialog").is_some());
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        last(&recorder),
+        create(Place::Machine {
+            machine: "this-mac".into()
+        })
+    );
 }
 
 // Self-update (U6)

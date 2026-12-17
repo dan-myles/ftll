@@ -81,6 +81,8 @@ fn event_beat(event: &Event) -> bool {
             | E::ItemUpserted { .. }
             | E::ItemsRemoved { .. }
             | E::ItemWithdrawn { .. }
+            | E::ThreadSlotWait { .. }
+            | E::QueueWaiting { .. }
             | E::QueueAdded { .. }
             | E::QueueRemoved { .. }
             | E::QueueMoved { .. }

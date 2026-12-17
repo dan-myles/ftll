@@ -964,6 +964,21 @@ fn a_stopped_queue_says_it_is_paused_and_how_to_go_on() {
 }
 
 #[test]
+fn a_slot_wait_offers_cancellation_but_cannot_skip_the_line() {
+    let (mut rt, recorder) = runtime(scenes::queue_slot);
+    assert!(rt.find("waiting-slot-t-sqlite").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Waiting for a free slot on studio"))
+    );
+    assert!(rt.find("queue-next").is_none() && rt.find("queued-send-q1").is_none());
+    rt.click("queued-remove-q1");
+    rt.frame(0.);
+    assert!(matches!(recorder.last().1, Command::QueueRemove { id, .. } if id.as_str() == "q1"));
+}
+
+#[test]
 fn messages_from_before_a_clear_offer_no_edit() {
     let (mut rt, _) = runtime(scenes::idle);
     assert!(rt.find("edit-from-u1").is_some());

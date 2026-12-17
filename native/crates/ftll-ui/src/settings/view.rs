@@ -95,7 +95,13 @@ pub fn view(s: &State, th: &Theme) -> El {
     let content = theme::motion::screen(col())
         .key(format!("settings-page-{shown}"))
         .w_full()
-        .max_w(MEASURE)
+        .max_w(
+            if !s.settings.searching() && s.settings.page == Page::WorkerTools {
+                1000.
+            } else {
+                MEASURE
+            },
+        )
         .pt(if device { 46. } else { 42. })
         .pb(space::X12)
         .gap(if device { 30. } else { 23. })
@@ -178,6 +184,11 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
                     th,
                     "Display preferences on this device.",
                     "Preferencias de visualización en este dispositivo."
+                ),
+                Page::WorkerTools => localized!(
+                    th,
+                    "Set fleet defaults, then adjust what each machine can run.",
+                    "Configura los valores de la flota y ajusta qué puede ejecutar cada equipo."
                 ),
                 Page::Providers => localized!(
                     th,
@@ -400,6 +411,7 @@ pub(crate) fn failure(th: &Theme, key: &str, message: &str) -> El {
 fn unit_for(unit: &'static str, n: i64) -> &'static str {
     match (unit, n) {
         ("builds", 1) => "build",
+        ("threads", 1) => "thread",
         ("days", 1) => "day",
         ("backups", 1) => "backup",
         ("minutes", 1) => "minute",
@@ -590,6 +602,10 @@ fn schema_cards(s: &State, th: &Theme, page: Page) -> Vec<El> {
                 th.tr(section),
                 settings::on_page(page)
                     .filter(|def| def.section == section)
+                    .filter(|def| {
+                        def.key != ftll_protocol::fleet::THREAD_SLOTS
+                            || matches!(s.settings.context, Level::Machine { .. })
+                    })
                     .map(|def| setting_row(s, th, def))
                     .collect(),
             )
@@ -706,7 +722,19 @@ fn search_results(th: &Theme, found: &[&Def], language: bool) -> El {
                         }
                         if page == Page::Machines {
                             s.settings_context(Level::Global);
-                            s.settings.preference = Some("fleet-defaults");
+                            if key == ftll_protocol::fleet::THREAD_SLOTS {
+                                if let Some(id) = crate::machines::home(s).cloned().or_else(|| {
+                                    crate::machines::fleet(s)?
+                                        .machines
+                                        .first()
+                                        .map(|m| m.machine.id.clone())
+                                }) {
+                                    s.settings_context(Level::Machine { machine: id });
+                                    s.settings.preference = Some("machine");
+                                }
+                            } else {
+                                s.settings.preference = Some("fleet-defaults");
+                            }
                         }
                         if key == "worktrees.new_threads" {
                             s.settings_context(Level::Global);
@@ -996,9 +1024,16 @@ pub(super) fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<E
                     .center_y()
                     .child(step(-1, "less", "−"))
                     .child(
-                        text::figure(th, format!("{n} {}", th.tr(unit_for(unit, n))))
-                            .key(format!("value-{key}"))
-                            .color(th.ink),
+                        text::figure(
+                            th,
+                            if key == ftll_protocol::fleet::THREAD_SLOTS && n == 0 {
+                                localized!(th, "Unlimited", "Sin límite")
+                            } else {
+                                format!("{n} {}", th.tr(unit_for(unit, n)))
+                            },
+                        )
+                        .key(format!("value-{key}"))
+                        .color(th.ink),
                     )
                     .child(step(1, "more", "+")),
                 None,

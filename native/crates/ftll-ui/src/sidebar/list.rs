@@ -299,6 +299,7 @@ impl Keep {
         let thread = match &record.event {
             Event::RunStarted { run } => &run.thread,
             Event::RunFinished { thread, .. }
+            | Event::ThreadSlotWait { thread, .. }
             | Event::ThreadStatusChanged { thread, .. }
             | Event::ThreadRenamed { thread, .. }
             | Event::ThreadTitled { thread, .. }

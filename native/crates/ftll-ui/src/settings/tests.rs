@@ -2243,7 +2243,22 @@ fn worker_tools_set_defaults_and_overrides_and_rule_out_what_cant_run() {
     );
     assert_eq!(
         figure(&rt, "tools-threads-this-mac-figure").as_deref(),
-        Some("on")
+        Some("1 of 4 busy")
+    );
+    assert_eq!(
+        figure(&rt, "tools-threads-studio-figure").as_deref(),
+        Some("3 running")
+    );
+    press(&mut rt, "tools-threads-this-mac-switch");
+    assert_eq!(
+        set(&sent),
+        (
+            ftll_protocol::fleet::THREADS.into(),
+            Level::Machine {
+                machine: "this-mac".into()
+            },
+            Some(json!(false))
+        )
     );
     let label = rt
         .elements()
@@ -2251,6 +2266,18 @@ fn worker_tools_set_defaults_and_overrides_and_rule_out_what_cant_run() {
         .find(|e| e.key.as_deref() == Some("tools-builds-this-mac-figure"))
         .and_then(|e| e.label);
     assert_eq!(label.as_deref(), Some("Builds, 1 of 2 slots busy"));
+    press(&mut rt, "tools-threads-this-mac-figure");
+    press(&mut rt, "less-threads.slots");
+    assert_eq!(
+        set(&sent),
+        (
+            ftll_protocol::fleet::THREAD_SLOTS.into(),
+            Level::Machine {
+                machine: "this-mac".into()
+            },
+            Some(json!(3))
+        )
+    );
 }
 
 #[test]

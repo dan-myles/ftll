@@ -86,7 +86,10 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         .runs
         .last()
         .is_some_and(|r| r.status == RunStatus::Interrupted);
-    let (state, action) = if first.returned {
+    let waiting = !s.running() && queue.iter().any(|m| m.waiting_for_slot);
+    let (state, action) = if waiting {
+        (slot_wait(s), String::new())
+    } else if first.returned {
         (
             localized!(
                 th,
@@ -143,14 +146,17 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             ))
         };
         let (now, edit, remove, up, down) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
-        let mut controls = row().key(format!("queue-controls-{id}")).gap(2.).child(
-            button(
-                "queued-send",
-                th.tr("Send now"),
-                parts::glyph_sized(Glyph::Play, th.ink3, icon::SIZE),
-            )
-            .on_press(move |s: &mut State| s.send_queued_now(now.clone())),
-        );
+        let mut controls = row()
+            .key(format!("queue-controls-{id}"))
+            .gap(2.)
+            .children((!waiting).then(|| {
+                button(
+                    "queued-send",
+                    th.tr("Send now"),
+                    parts::glyph_sized(Glyph::Play, th.ink3, icon::SIZE),
+                )
+                .on_press(move |s: &mut State| s.send_queued_now(now.clone()))
+            }));
         // One that may already have reached the agent goes as it is, with the same id.
         if !message.maybe_received {
             controls = controls.child(
@@ -203,6 +209,10 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             if message.maybe_received || at > 0 {
                 detail = note;
             }
+        }
+        if !s.running() && message.waiting_for_slot {
+            key = format!("queued-slot-{id}");
+            detail = slot_wait(s);
         }
         if let Some(error) = &message.error {
             key = format!("queued-error-{id}");
@@ -298,10 +308,10 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .flex_wrap()
                     .child(rune::el().grow(1.))
                     .child(motion::page(th, clear))
-                    .child(
+                    .children((!waiting).then(|| {
                         theme::button(th, "queue-next", &action, Tone::Primary)
-                            .on_press(move |s: &mut State| s.send_queued_now(next.clone())),
-                    ),
+                            .on_press(move |s: &mut State| s.send_queued_now(next.clone()))
+                    })),
             ),
     )
 }
@@ -323,6 +333,18 @@ pub fn note(
     }
 }
 
+fn slot_wait(s: &State) -> String {
+    match s.thread().and_then(|view| view.thread.machine.as_ref()) {
+        Some(id) => localized!(
+            s,
+            "Waiting for a free slot on {}",
+            "En espera de un espacio libre en {}",
+            crate::machines::name_of(s, id)
+        ),
+        None => localized!(s, "Waiting for a free slot", "En espera de un espacio libre"),
+    }
+}
+
 /// The line above the queue: whether it goes on its own, and if not, why and how to go on.
 pub fn status(s: &State, queue: &[ftll_protocol::QueuedMessage]) -> String {
     let count = queue.len();
@@ -332,6 +354,9 @@ pub fn status(s: &State, queue: &[ftll_protocol::QueuedMessage]) -> String {
             "{count} queued, sent when the agent finishes",
             "{count} en cola para cuando termine el agente"
         );
+    }
+    if queue.iter().any(|m| m.waiting_for_slot) {
+        return slot_wait(s);
     }
     if queue.first().is_some_and(|m| m.error.is_some()) {
         return localized!(

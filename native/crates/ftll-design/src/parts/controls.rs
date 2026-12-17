@@ -446,13 +446,16 @@ pub fn switch(th: &Theme, key: &str, on: bool) -> El {
 /// once, as a hardware slide's would, and the knob slides on `SNAP`. Where one setting flips many
 /// switches (a default every machine follows), each takes its turn in order, not all at once.
 pub fn switch_after(th: &Theme, key: &str, on: bool, delay: f32) -> El {
-    slide(th, key, on, delay).role("switch").focusable(true).hit()
+    slide(th, key, on, delay, false)
+        .role("switch")
+        .focusable(true)
+        .hit()
 }
 
 /// A switch whose action changes key. Keep the slide mounted and replace
 /// only the focusable target above it when the change is confirmed.
 pub fn action_switch(th: &Theme, key: &str, on: bool, action: El) -> El {
-    slide(th, key, on, 0.).child(
+    slide(th, key, on, 0., false).child(
         action
             .role("switch")
             .checked(on)
@@ -464,9 +467,21 @@ pub fn action_switch(th: &Theme, key: &str, on: bool, action: El) -> El {
     )
 }
 
-fn slide(th: &Theme, key: &str, on: bool, delay: f32) -> El {
+pub fn compact_switch(th: &Theme, key: &str, on: bool, delay: f32) -> El {
+    slide(th, key, on, delay, true)
+        .role("switch")
+        .checked(on)
+        .focusable(true)
+        .hit()
+}
+
+fn slide(th: &Theme, key: &str, on: bool, delay: f32, compact: bool) -> El {
     use rune::AnimExt;
-    let (w, h, k) = (34.0, 20.0, 14.0);
+    let (w, h, k, track, knob) = if compact {
+        (31., 18., 12., 20., 20.)
+    } else {
+        (34., 20., 14., radius::CHIP, radius::PIXEL)
+    };
     let inset = (h - k) / 2.0;
     let lit = |e: El, shown: bool| {
         e.opacity(if shown { 1.0 } else { 0.0 })
@@ -474,30 +489,30 @@ fn slide(th: &Theme, key: &str, on: bool, delay: f32) -> El {
     };
     el().key(key.to_string())
         .size(w, h)
-        .radius(radius::CHIP)
+        .radius(track)
         .fill(th.well)
-        .border(1.0, th.line_strong)
+        .border(if compact { 0. } else { 1. }, th.line_strong)
         // On: the action colour fills the recess.
         .child(lit(
             el().key(format!("{key}.track"))
                 .absolute(0.0, 0.0)
                 .size(w, h)
-                .radius(radius::CHIP)
-                .fill(th.action),
+                .radius(track)
+                .fill(if compact { th.ink } else { th.action }),
             on,
         ))
         .child(
             el().key(format!("{key}.knob"))
                 .absolute(if on { w - k - inset } else { inset }, inset)
                 .size(k, k)
-                .radius(radius::PIXEL)
+                .radius(knob)
                 .frame_motion(motion::SNAP.delay(delay))
                 .fill(th.ink3)
                 .child(lit(
                     el().key(format!("{key}.knob-on"))
                         .size(k, k)
-                        .radius(radius::PIXEL)
-                        .fill(th.on_action),
+                        .radius(knob)
+                        .fill(if compact { th.base } else { th.on_action }),
                     on,
                 )),
         )

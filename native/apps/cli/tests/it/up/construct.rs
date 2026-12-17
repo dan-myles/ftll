@@ -1241,3 +1241,142 @@ read -r done < finish
     assert_eq!(status["progress"], json!({"completed":2, "total":3}));
     desktop.quit().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "real macOS desktop, run scripts/e2e/macos.sh up::construct::thread_slots"]
+async fn thread_slots() {
+    use ftll_protocol::{fleet::THREAD_SLOTS, placement, setup};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (_commander, sat, mut app, addr) = fleet(&root).await;
+    app.command(Command::Setup(setup::Command::Save {
+        progress: setup::Progress {
+            finished: true,
+            ..Default::default()
+        },
+    }))
+    .await
+    .unwrap();
+    let repo = project(&mut app, &root.join("website")).await;
+    let mut desktop = open_desktop(&root, addr).await;
+    desktop.click("main", "rail-settings").await;
+    desktop.click("main", "settings-all").await;
+    desktop.click("main", "settings-go-worker-tools").await;
+    desktop
+        .wait("main", "tools-threads-sat-1-figure.true.0 running")
+        .await;
+    desktop.click("main", "tools-threads-sat-1-figure").await;
+    desktop.click("main", "more-threads.slots").await;
+    desktop.wait("main", "reset-threads.slots").await;
+    timeout(WAIT, async {
+        while sat.orchestrator.settings.get().values.get(THREAD_SLOTS) != Some(&json!(1)) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the satellite applied one thread slot");
+    let create = |name: &str| {
+        Command::Placement(placement::Command::ThreadCreate {
+            project: repo.id.clone(),
+            title: Some(name.into()),
+            model: None,
+            workspace: Default::default(),
+            on: placement::Place::Machine {
+                machine: "sat-1".into(),
+            },
+        })
+    };
+    let mut submit = async |desktop: &mut Desktop, title: &str, text: &str| {
+        let Reply::Thread { thread } = app.command(create(title)).await.unwrap() else {
+            panic!("expected a thread on sat-1")
+        };
+        desktop.click("main", &format!("thread-{}", thread.id)).await;
+        desktop.wait("main", &format!("title-of-{}", thread.id)).await;
+        desktop.wait("main", "transcript-empty").await;
+        desktop.click("main", "composer-input").await;
+        // Inspector input returns before the window renders. The send button exists
+        // even with an empty draft, so wait for focus and then for the actual text.
+        let ready = async |desktop: &mut Desktop, expected: &str| {
+            timeout(WAIT, async {
+                loop {
+                    desktop.wait("main", "composer-input").await;
+                    let tree = desktop.call("tree", json!({"window":"main"})).await;
+                    if tree["tree"]["elements"].as_array().unwrap().iter().any(|e| {
+                        e["key"] == "composer-input"
+                            && e["exiting"] != true
+                            && e["focused"] == true
+                            && e["text"] == expected
+                    }) {
+                        break;
+                    }
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("waiting for focused {title} draft {expected:?}"));
+        };
+        ready(desktop, "").await;
+        desktop
+            .call("input", json!({"window":"main","type":"type","text":text}))
+            .await;
+        ready(desktop, text).await;
+        desktop.click("main", "send").await;
+        thread.id
+    };
+    let first = submit(&mut desktop, "First", "hang first").await;
+    desktop.wait("main", "stop").await;
+    let session = sat
+        .orchestrator
+        .read(move |store| store.session(&first))
+        .await
+        .unwrap()
+        .unwrap();
+    desktop.click("main", "rail-settings").await;
+    desktop.click("main", "settings-all").await;
+    desktop.click("main", "settings-go-worker-tools").await;
+    capture(
+        &mut desktop,
+        "tools-threads-sat-1-figure.true.1 of 1 busy",
+        "slots-busy",
+    )
+    .await;
+    let second = submit(&mut desktop, "Second", "hang second").await;
+    let row = format!("waiting-slot-{second}");
+    capture(&mut desktop, "queue-status", "slots-queued").await;
+    capture(&mut desktop, &row, "slots-waiting").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    let elements = tree["tree"]["elements"].as_array().unwrap();
+    assert!(
+        elements
+            .iter()
+            .any(|e| { e["exiting"] != true && e["key"] == row && e["text"] == "Waiting for a slot" })
+    );
+    assert!(
+        elements
+            .iter()
+            .any(|e| { e["exiting"] != true && e["text"] == "Waiting for a free slot on sat-1" })
+    );
+    assert_eq!(*sat.backend.sent.lock().unwrap(), ["hang first"]);
+    sat.backend.complete(&session);
+    timeout(WAIT, async {
+        loop {
+            desktop.wait("main", "stop").await;
+            let tree = desktop.call("tree", json!({"window":"main"})).await;
+            let waiting = tree["tree"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["exiting"] != true && (e["key"] == row || e["key"] == "queue-status"));
+            if !waiting && sat.backend.sent.lock().unwrap().len() >= 2 {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("second thread reached the model and both views cleared the wait");
+    capture(&mut desktop, "stop", "slots-started").await;
+    assert_eq!(*sat.backend.sent.lock().unwrap(), ["hang first", "hang second"]);
+    println!(
+        "Worker tools → Machines set 1 slot. Saw 1 of 1 busy, then a wait in the composer and sidebar. Completing the first turn started the second once and cleared both waits."
+    );
+    desktop.quit().await;
+}

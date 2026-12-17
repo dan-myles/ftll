@@ -111,16 +111,30 @@ pub fn choices(s: &State, project: &ProjectId) -> Vec<Place> {
         .collect()
 }
 
+fn full(s: &State, machine: &MachineId) -> bool {
+    super::machine(s, machine).is_some_and(|m| {
+        m.host
+            .as_ref()
+            .zip(m.machine.load)
+            .is_some_and(|(h, l)| h.roles.full(l.running_threads))
+    })
+}
+
 impl State {
-    /// New thread in `project`: asks where it runs when more than one machine could run it, else
-    /// starts it at once. True when it asked.
+    /// Ask if there is a choice, or if the only machine needs an explicit pick to queue.
     pub(crate) fn pick_machine(&mut self, project: &ProjectId) -> bool {
         let choices = choices(self, project);
-        if choices.len() < 3 {
-            return false;
-        }
-        let remembered = self.machines.places.get(project).cloned().unwrap_or_default();
-        let selected = choices.into_iter().find(|c| *c == remembered).unwrap_or_default();
+        let selected = match choices.as_slice() {
+            [Place::Auto, place @ Place::Machine { machine }] if full(self, machine) => place.clone(),
+            [Place::Auto] | [Place::Auto, _] => return false,
+            _ => self
+                .machines
+                .places
+                .get(project)
+                .filter(|c| choices.contains(c))
+                .cloned()
+                .unwrap_or_default(),
+        };
         self.machines.picker = Some(Picker {
             project: project.clone(),
             selected,
@@ -175,8 +189,8 @@ fn choice(s: &State, th: &Theme, picker: &Picker, place: &Place) -> El {
             match super::home(s) {
                 Some(home) => localized!(
                     th,
-                    "{} when it has the project, else the least busy machine",
-                    "{} si tiene el proyecto. Si no, el equipo menos ocupado",
+                    "{} when it has the project and room, else the least busy available machine",
+                    "{} si tiene el proyecto y espacio. Si no, el equipo disponible menos ocupado",
                     name_of(s, home)
                 ),
                 None => th.tr("The least busy machine that has the project").to_owned(),
@@ -190,6 +204,13 @@ fn choice(s: &State, th: &Theme, picker: &Picker, place: &Place) -> El {
             let runs = m.and_then(|m| m.machine.load).map_or(0, |l| l.running_runs);
             let detail = match (offline, runs) {
                 (true, _) => th.tr("Offline").to_owned(),
+                (false, _) if full(s, machine) => {
+                    localized!(
+                        th,
+                        "Full · Wait for a free slot",
+                        "Sin espacio · Esperar un espacio libre"
+                    )
+                }
                 (false, _) if !holds(s, &picker.project, machine) => {
                     localized!(th, "Clones the repo first", "Primero clona el repositorio")
                 }

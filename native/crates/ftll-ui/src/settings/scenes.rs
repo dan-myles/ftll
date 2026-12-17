@@ -1602,6 +1602,7 @@ pub fn this_mac_change(s: &mut State) {
 /// are on everywhere by default, studio has 3D switched off for itself, the Pi can't run Baku or
 /// simulators, and this Mac's Baku is installed.
 pub fn worker_tools(s: &mut State) {
+    crate::scenes::projects(s);
     crate::fleet::scenes::with_fleet(s);
     s.open_settings_page(Page::WorkerTools);
     let mut values = values();
@@ -1614,7 +1615,23 @@ pub fn worker_tools(s: &mut State) {
         },
         Some(json!(false)),
     );
+    values.put(
+        ftll_protocol::fleet::THREAD_SLOTS,
+        Level::Machine {
+            machine: "this-mac".into(),
+        },
+        Some(json!(4)),
+    );
     s.settings.commander = Some(values);
+    if let Some(host) = tool_host(s, "this-mac") {
+        host.roles.thread_slots = Some(4);
+    }
+    if let Some(host) = tool_host(s, "studio") {
+        host.roles.threads = true;
+        if let Some(cap) = host.capabilities.iter_mut().find(|c| c.key == "threads") {
+            cap.state = ftll_protocol::fleet::CapState::Available;
+        }
+    }
     // The Pi: Linux on arm64, so no simulators and no Baku, each with its reason.
     if let Some(fleet) = s.store.fleet.as_mut()
         && let Some(pi) = fleet.machines.iter_mut().find(|m| m.machine.id.as_str() == "pi")

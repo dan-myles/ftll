@@ -886,6 +886,7 @@ pub const SCENES: &[Scene] = &[
     ("motion-queue-changes", crate::composer::scenes::queue_changes),
     ("motion-delivery", crate::composer::scenes::delivery_retry),
     ("motion-retry-limit", crate::composer::scenes::retry_limit),
+    ("composer-queue-slot", crate::composer::scenes::queue_slot),
     ("composer-queue-paused", crate::composer::scenes::queue_paused),
     ("composer-queue-returned", crate::composer::scenes::queue_returned),
     ("composer-attachments", crate::composer::scenes::attachments),

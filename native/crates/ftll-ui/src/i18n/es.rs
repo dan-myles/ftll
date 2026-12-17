@@ -200,6 +200,11 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Los agentes de cualquier equipo pueden compilar aquí con ftll_build."
         }
         "Build host" => "Equipo de compilación",
+        "Threads at once" => "Hilos a la vez",
+        "Extra threads wait for a free slot. Lowering the limit lets running threads finish." => {
+            "Los demás hilos esperan un espacio libre. Si reduces el límite, los hilos activos pueden terminar."
+        }
+        "waiting for a slot" => "en espera de un espacio",
         "Builds at once" => "Compilaciones a la vez",
         "Device host" => "Equipo de dispositivos",
         "Extra labels builds and leases can ask for, such as gpu or fast, separated by spaces." => {

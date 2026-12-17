@@ -580,6 +580,25 @@ pub fn queue(s: &mut State) {
     s.composer.draft = TextEdit::new("Also check the receipts table");
 }
 
+pub fn queue_slot(s: &mut State) {
+    queue_paused(s);
+    let view = s.store.threads.get_mut(&"t-sqlite".into()).unwrap();
+    view.queue.truncate(1);
+    view.queue[0].waiting_for_slot = true;
+    view.thread.machine = Some("studio".into());
+    view.thread.sidebar.waiting_for_slot = true;
+    let row = s
+        .store
+        .shell
+        .threads
+        .iter_mut()
+        .find(|t| t.id == view.thread.id)
+        .unwrap();
+    row.status = view.thread.status;
+    row.sidebar.waiting_for_slot = true;
+    row.machine.clone_from(&view.thread.machine);
+}
+
 /// A message that met the agent busy with work of its own, back at the head of the queue.
 pub fn queue_returned(s: &mut State) {
     queue(s);

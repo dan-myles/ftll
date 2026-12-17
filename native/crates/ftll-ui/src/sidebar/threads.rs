@@ -44,6 +44,7 @@ pub enum Glance {
     NeedsInput,
     Failed,
     Paused,
+    Slot,
     Running,
     Interrupted,
     Unread,
@@ -87,6 +88,14 @@ impl super::Sidebar {
 impl Glance {
     pub fn of(thread: &Thread) -> Option<Self> {
         // Resume at reset (U6)
+        if thread.sidebar.waiting_for_slot
+            && !matches!(
+                thread.status,
+                ThreadStatus::Running | ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput
+            )
+        {
+            return Some(Glance::Slot);
+        }
         if let Some(at) = resumes_at(thread) {
             return Some(Glance::Resuming { at });
         }
@@ -107,6 +116,9 @@ impl Glance {
         match self {
             Glance::NeedsApproval => Some(language.tr("Waits for approval").into()),
             Glance::NeedsInput => Some(language.tr("Waits for an answer").into()),
+            Glance::Slot => {
+                Some(localized!(language, "Waiting for a slot", "En espera de un espacio").into())
+            }
             Glance::Failed => Some(language.tr("Failed").into()),
             Glance::Paused => Some(language.tr("Paused at usage limit").into()),
             // Resume at reset (U6)
@@ -125,6 +137,7 @@ impl Glance {
             Glance::NeedsInput => "needs input",
             Glance::Failed => "failed",
             Glance::Paused => "paused at usage limit",
+            Glance::Slot => "waiting for a slot",
             Glance::Running => "running",
             Glance::Interrupted => "interrupted",
             Glance::Unread => "unread",
@@ -153,7 +166,7 @@ impl Glance {
             Glance::NeedsApproval | Glance::NeedsInput => parts::mark(th, Status::Waiting),
             Glance::Failed => parts::mark(th, Status::Failed),
             Glance::Running => parts::mark(th, Status::Running),
-            Glance::Paused | Glance::Resuming { .. } => icon::small(&icon::CLOCK, th.ink2),
+            Glance::Slot | Glance::Paused | Glance::Resuming { .. } => icon::small(&icon::CLOCK, th.ink2),
             Glance::Interrupted => parts::mark(th, Status::Offline),
             // Something new to read: the title is brighter; no mark, since unread is not a state
             // of the agent.
@@ -330,11 +343,15 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
         // Keep the clock and other details still. Only the new status fades
         // in, even when the row itself is moving into place.
         let status = text::clipped(th, words, text::LIST_META)
-            .key(format!("status-words.{}", glance.label()))
+            .key(if glance == Glance::Slot {
+                format!("waiting-slot-{}", thread.id)
+            } else {
+                format!("status-words.{}", glance.label())
+            })
             .color(ink)
             .shrink();
         items.push(match glance {
-            Glance::Paused | Glance::Resuming { .. } => motion::words(th, status),
+            Glance::Slot | Glance::Paused | Glance::Resuming { .. } => motion::words(th, status),
             _ => motion::screen(status),
         });
     }

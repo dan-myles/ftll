@@ -818,6 +818,14 @@ pub(crate) fn route_reading(
     (reading, route)
 }
 
+pub(crate) fn thread_load(th: &Theme, m: &FleetMachine) -> Option<String> {
+    let n = m.machine.load?.running_threads;
+    Some(match m.host.as_ref().and_then(|host| host.roles.thread_slots) {
+        Some(limit) => localized!(th, "{n} of {limit} busy", "{n} de {limit} ocupados"),
+        None => localized!(th, "{n} running", "{n} en curso"),
+    })
+}
+
 pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
     let machine = &m.machine;
     let id = machine.id.clone();
@@ -874,10 +882,8 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
             "Sin conexión desde hace {}",
             ago(th.language, s.sidebar.now(), machine.last_seen)
         )
-    } else if let Some(load) = machine.load {
-        localized!(th, "{} running", "{} en curso", load.running_runs)
     } else {
-        localized!(th, "Load unavailable", "Carga no disponible")
+        thread_load(th, m).unwrap_or_else(|| localized!(th, "Load unavailable", "Carga no disponible"))
     };
     let mut figures = row()
         .key(format!("machine-figures-{id}"))
