@@ -32,6 +32,9 @@ pub struct Take {
 /// Where the scene is.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Stage {
+    /// Basename of the file opened in Baku. New and older unnamed scenes omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default)]
     pub takes: Vec<Take>,
     /// What runs now: `run` (the agent's edit), `render` (the agent's render), `view` (a frame
@@ -175,7 +178,11 @@ mod tests {
 
     #[test]
     fn messages_survive_the_lane_cut_anywhere() {
+        let legacy: Stage = serde_json::from_str(r#"{"takes":[],"busy":"run"}"#).unwrap();
+        assert_eq!(legacy.name, None);
+        assert!(serde_json::to_value(legacy).unwrap().get("name").is_none());
         let stage = Down::Stage(Stage {
+            name: Some("Tower.blend".into()),
             takes: vec![Take {
                 n: 1,
                 tool: "run".into(),

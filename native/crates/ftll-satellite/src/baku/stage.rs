@@ -62,6 +62,7 @@ fn stage_of(scene: &Scene) -> Stage {
     let now = scene.stage().borrow().clone();
     let skip = now.takes.len().saturating_sub(MAX_TAKES);
     Stage {
+        name: now.name,
         takes: now
             .takes
             .iter()

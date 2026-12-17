@@ -176,6 +176,7 @@ fn a_watched_scene_shows_frames_turns_on_a_drag_and_stops_when_hidden() {
 
     stages.feed(StageEvent::Watching);
     stages.feed(StageEvent::Stage(Stage {
+        name: None,
         takes: vec![Take {
             n: 2,
             tool: "run".into(),

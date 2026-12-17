@@ -39,6 +39,7 @@ fn lighthouse(s: &mut State, seen: usize, busy: Option<&str>) {
     };
     let mut watch = Watch::new(thread, None);
     watch.stage = Stage {
+        name: None,
         takes: SUMMARIES
             .iter()
             .take(seen + 1)

@@ -49,6 +49,7 @@ pub struct Take {
 /// What watchers of a scene see.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stage {
+    pub name: Option<String>,
     pub takes: Vec<Take>,
     /// The call running now, if any (`run`, `render`).
     pub busy: Option<String>,
@@ -97,8 +98,11 @@ impl Scene {
         self.stage.send_modify(|s| s.busy = what.map(str::to_owned));
     }
 
-    fn take(&self, tool: &str, summary: String, preview: Option<PathBuf>) {
+    fn take(&self, tool: &str, summary: String, preview: Option<PathBuf>, source: Option<&str>) {
         self.stage.send_modify(|s| {
+            if tool == "open" {
+                s.name = source.and_then(|path| Path::new(path).file_name()?.to_str().map(str::to_owned));
+            }
             let n = s.takes.last().map_or(1, |t| t.n + 1);
             s.takes.push(Take {
                 n,
@@ -369,8 +373,8 @@ pub async fn call(home: &Home, thread: &ThreadId, root: &Path, action: Action) -
                     json!({ "session": session, "already_open": true, "objects": info.get("object_count"), "file": info.get("filepath") }),
                 );
             }
-            let opened = match path {
-                Some(path) => match in_path(&root, &path) {
+            let opened = match path.as_deref() {
+                Some(path) => match in_path(&root, path) {
                     Ok(file) => ba(home, &session, "session.open", &json!({ "path": file }), wait).await,
                     Err(why) => Err(why),
                 },
@@ -395,7 +399,7 @@ pub async fn call(home: &Home, thread: &ThreadId, root: &Path, action: Action) -
                     return Err(why);
                 }
             };
-            scene.take("open", "opened the scene".into(), None);
+            scene.take("open", "opened the scene".into(), None, path.as_deref());
             all.changed.send_modify(|n| *n = n.wrapping_add(1));
             Ok(json!({ "session": session, "opened": opened }))
         }
@@ -445,7 +449,7 @@ pub async fn call(home: &Home, thread: &ThreadId, root: &Path, action: Action) -
                     .and_then(|p| p.last())
                     .and_then(Value::as_str)
                     .map(PathBuf::from);
-                scene.take("run", summary(changed), preview);
+                scene.take("run", summary(changed), preview, None);
             }
             Ok(ran)
         }
@@ -515,7 +519,7 @@ pub async fn call(home: &Home, thread: &ThreadId, root: &Path, action: Action) -
                 (None, None) => return Err("`restore` takes `name` or `steps`.".into()),
             };
             let restored = ba(home, &session, "snapshot.restore", &params, wait).await?;
-            scene.take("restore", "restored a snapshot".into(), None);
+            scene.take("restore", "restored a snapshot".into(), None, None);
             Ok(restored)
         }
         Action::Describe { command, topic } => describe(home, command, topic).await,
