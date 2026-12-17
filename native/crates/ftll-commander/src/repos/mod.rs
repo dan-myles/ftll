@@ -284,14 +284,12 @@ pub async fn copy_for_thread(
     let values = values.unwrap_or_default();
     let takes_threads = |machine: &MachineId| {
         let roles = ftll_protocol::fleet::roles(&values, machine);
-        roles.threads
-            && !roles.cordon
-            && commander.is_online(machine)
-            && !machines
-                .iter()
-                .find(|m| &m.id == machine)
-                .and_then(|m| m.load)
-                .is_some_and(|load| roles.full(load.running_threads))
+        let running = machines
+            .iter()
+            .find(|m| &m.id == machine)
+            .and_then(|m| m.load)
+            .map_or(0, |load| load.running_threads);
+        commander.is_online(machine) && crate::placement::takes_thread(&roles, running).is_ok()
     };
     let holds = |machine: &MachineId| project.checkouts.iter().any(|c| &c.machine == machine);
     let target = match on {

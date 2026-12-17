@@ -27,6 +27,7 @@ use ftll_commander::swarm::{self, Job};
 use ftll_commander::{Core, Error, Generation, captain};
 use ftll_protocol::captain::{self as named, RunsOn};
 use ftll_protocol::machine::{Load, Registration};
+use ftll_protocol::placement::Place;
 use ftll_protocol::swarm::{self as wire, BatchId, Collect, ItemSpec, ItemState, Owner, Placement, Retry};
 use ftll_protocol::{
     ErrorCode, Event, MachineId, Millis, Project, Reply, RequestId, RpcError, Run, RunId, RunOutcome,
@@ -1579,4 +1580,72 @@ fn a_create_never_sent_is_placed_again_at_once_and_leaves_nothing_to_reclaim() {
         "nothing waits to be reclaimed"
     );
     assert_eq!(reclaimed(&mut world, 0).0, 0);
+}
+
+/// Where each placement path puts a new thread of the project, with sat-1 closed by `close`.
+fn placements(close: impl FnOnce(&mut World)) -> Vec<(&'static str, Result<MachineId, ErrorCode>)> {
+    let mut world = World::new(Collect::Report, false);
+    close(&mut world);
+    let now = world.now;
+    let project: ftll_protocol::ProjectId = PROJECT.into();
+    let auto = world.core().place(&project, &Place::Auto).map_err(|e| e.code);
+    let configure = named::Command::Configure {
+        captain: "fanout".into(),
+        name: None,
+        settings: Box::default(),
+        runs_on: Some(RunsOn::Machines {
+            machines: vec!["sat-1".into(), "sat-2".into()],
+        }),
+    };
+    captain::apply(world.core(), &"both".into(), configure, now).unwrap();
+    let crew = captain::place_for(world.core(), &"fanout".into(), &project)
+        .map(Option::unwrap)
+        .map_err(|e| e.code);
+    let batch: Vec<_> = swarm::plan::plan(world.core(), now)
+        .unwrap()
+        .jobs
+        .into_iter()
+        .filter_map(|job| match job {
+            Job::Create { machine, .. } => Some(Ok(machine)),
+            _ => None,
+        })
+        .collect();
+    assert!(!batch.is_empty(), "the batch placed its first items");
+    let mut out = vec![("auto", auto), ("crew", crew)];
+    out.extend(batch.into_iter().map(|placed| ("batch", placed)));
+    out
+}
+
+fn set_on_sat_1(world: &mut World, key: &str, value: serde_json::Value) {
+    let level = ftll_protocol::settings::Level::Machine {
+        machine: "sat-1".into(),
+    };
+    ftll_commander::settings::store::put_on(world.core(), key, &level, &value).unwrap();
+}
+
+#[test]
+fn every_placement_path_skips_a_draining_or_full_machine() {
+    let sat_2: MachineId = "sat-2".into();
+    let draining = placements(|w| set_on_sat_1(w, ftll_protocol::fleet::CORDON, serde_json::json!(true)));
+    let full = placements(|w| {
+        set_on_sat_1(w, ftll_protocol::fleet::THREAD_SLOTS, serde_json::json!(1));
+        let load = Load {
+            running_threads: 1,
+            ..Load::default()
+        };
+        w.core().set_load(&"sat-1".into(), load);
+    });
+    for (closed, placed) in [("draining", draining), ("full", full)] {
+        for (path, machine) in placed {
+            assert_eq!(machine, Ok(sat_2.clone()), "{path} with sat-1 {closed}");
+        }
+    }
+    // Picked by name, a draining machine is refused.
+    let mut world = World::new(Collect::Report, false);
+    set_on_sat_1(&mut world, ftll_protocol::fleet::CORDON, serde_json::json!(true));
+    let named = Place::Machine {
+        machine: "sat-1".into(),
+    };
+    let refused = world.core().place(&PROJECT.into(), &named).unwrap_err();
+    assert!(refused.message.contains("draining"), "{}", refused.message);
 }

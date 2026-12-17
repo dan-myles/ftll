@@ -468,6 +468,15 @@ pub fn place_for(
     };
     let held = core.checkouts(project).map_err(RpcError::internal)?;
     let allowed: Vec<_> = held.iter().filter(|h| machines.contains(&h.machine)).collect();
+    let settings = crate::settings::store::load(core.conn()).map_err(RpcError::internal)?;
+    let open: Vec<_> = allowed
+        .iter()
+        .copied()
+        .filter(|h| {
+            let roles = ftll_protocol::fleet::roles(&settings, &h.machine);
+            crate::placement::takes_thread(&roles, h.running_threads).is_ok()
+        })
+        .collect();
     if allowed.is_empty() {
         return Err(RpcError::new(
             ErrorCode::BadRequest,
@@ -481,11 +490,18 @@ pub fn place_for(
             ),
         ));
     }
-    let online = allowed
+    let Some(&first) = open.first() else {
+        return Err(RpcError::new(
+            ErrorCode::NoThreadSlot,
+            "none of the machines this swarm's threads run on takes a new thread now: they are full, \
+             draining or don't run threads",
+        ));
+    };
+    let online = open
         .iter()
         .filter(|h| h.online)
         .min_by(|a, b| a.running.cmp(&b.running).then_with(|| a.machine.cmp(&b.machine)));
-    Ok(Some(online.unwrap_or(&allowed[0]).machine.clone()))
+    Ok(Some(online.copied().unwrap_or(first).machine.clone()))
 }
 
 /// Where a captain's orchestrator thread goes: its pinned machine, else where placement puts a

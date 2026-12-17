@@ -459,7 +459,7 @@ fn pick(held: &[crate::placement::Held], allowed: Option<&[MachineId]>, fleet: &
         .filter(|h| {
             let roles = ftll_protocol::fleet::roles(&fleet.settings, &h.machine);
             let ours = fleet.ours.get(&h.machine).copied().unwrap_or_default();
-            roles.threads && !roles.cordon && !roles.full(h.running_threads.max(ours))
+            crate::placement::takes_thread(&roles, h.running_threads.max(ours)).is_ok()
         })
         .min_by_key(|h| {
             let ours = fleet.ours.get(&h.machine).copied().unwrap_or_default();

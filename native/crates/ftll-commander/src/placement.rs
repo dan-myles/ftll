@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+use ftll_protocol::fleet::Roles;
 use ftll_protocol::placement::{Checkout, Place};
 use ftll_protocol::{ErrorCode, Event, LogId, MachineId, Project, ProjectId, RpcError, Thread, ThreadId};
 
@@ -61,6 +62,31 @@ fn first(project: Project, machine: MachineId) -> Project {
     Project {
         checkouts: vec![checkout],
         ..project
+    }
+}
+
+/// Why a machine takes no new thread now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Closed {
+    /// Draining: what runs there finishes, nothing new starts.
+    Draining,
+    /// Runs threads is off: a build and simulator machine.
+    NoThreads,
+    /// Every thread slot is in use.
+    Full,
+}
+
+/// Whether a machine with `roles`, running `running_threads` threads, takes a new one. Every
+/// path that places a thread asks this, so a role, a drain or a slot limit holds for all of them.
+pub(crate) fn takes_thread(roles: &Roles, running_threads: u32) -> std::result::Result<(), Closed> {
+    if roles.cordon {
+        Err(Closed::Draining)
+    } else if !roles.threads {
+        Err(Closed::NoThreads)
+    } else if roles.full(running_threads) {
+        Err(Closed::Full)
+    } else {
+        Ok(())
     }
 }
 
@@ -235,13 +261,11 @@ impl Core {
                 found.project.name
             )));
         }
-        // Only machines that run threads take a new one (a build and simulator machine doesn't);
-        // threads already on a machine stay when its role changes.
-        let roles = |machine: &MachineId| ftll_protocol::fleet::roles(&settings, machine);
-        // A draining machine takes nothing new either.
-        let runs = |machine: &MachineId| {
-            let roles = roles(machine);
-            roles.threads && !roles.cordon
+        let takes = |h: &Held| {
+            takes_thread(
+                &ftll_protocol::fleet::roles(&settings, &h.machine),
+                h.running_threads,
+            )
         };
         let name = |machine: &MachineId| {
             self.registry
@@ -255,30 +279,31 @@ impl Core {
                         "{machine} needs a checkout of every repository in this project"
                     ))
                 })?;
-                if roles(machine).cordon {
-                    return Err(bad_request(format!(
+                // A machine picked by name that is full takes the thread, which waits there for a
+                // slot.
+                match takes(found) {
+                    Err(Closed::Draining) => Err(bad_request(format!(
                         "{} is draining: it takes no new threads until it's turned back on, on the Machines screen.",
                         name(machine)
-                    )));
-                }
-                if !runs(machine) {
-                    return Err(bad_request(format!(
+                    ))),
+                    Err(Closed::NoThreads) => Err(bad_request(format!(
                         "{} doesn't run threads: it's set up for builds and simulators. Turn on Runs threads for it on the Machines screen, or pick another machine.",
                         name(machine)
-                    )));
+                    ))),
+                    Ok(()) | Err(Closed::Full) => Ok(found.machine.clone()),
                 }
-                Ok(found.machine.clone())
             }
             Place::Auto => {
-                let mut eligible = held.iter().filter(|h| runs(&h.machine)).peekable();
+                let mut eligible = held
+                    .iter()
+                    .filter(|h| matches!(takes(h), Ok(()) | Err(Closed::Full)))
+                    .peekable();
                 if eligible.peek().is_none() {
                     return Err(bad_request(
                         "No machine holding this project runs threads. Turn on Runs threads for one on the Machines screen.",
                     ));
                 }
-                let mut available = eligible
-                    .filter(|h| !roles(&h.machine).full(h.running_threads))
-                    .peekable();
+                let mut available = eligible.filter(|h| takes(h).is_ok()).peekable();
                 let Some(&first) = available.peek() else {
                     return Err(RpcError::new(
                         ErrorCode::NoThreadSlot,

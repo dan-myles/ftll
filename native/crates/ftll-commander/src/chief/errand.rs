@@ -56,6 +56,26 @@ pub async fn start(
             "An errand needs the construct's home satellite.",
         )
     })?;
+    // Its thread goes home: a full home makes it wait for a slot, but a draining one, or one that
+    // doesn't run threads, takes none.
+    let home = machine.clone();
+    let closed = commander
+        .read(move |core| {
+            let settings = crate::settings::store::load(core.conn()).ok()?;
+            crate::placement::takes_thread(&ftll_protocol::fleet::roles(&settings, &home), 0).err()
+        })
+        .await;
+    if let Some(closed @ (crate::placement::Closed::Draining | crate::placement::Closed::NoThreads)) = closed
+    {
+        let why = match closed {
+            crate::placement::Closed::Draining => "is draining",
+            _ => "doesn't run threads",
+        };
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            format!("The construct's home machine {why}, so it takes no errand now."),
+        ));
+    }
     let id = crate::blobs::hex(&Sha256::digest(request.as_str().as_bytes())[..16]);
     commander
         .with(move |inner| {

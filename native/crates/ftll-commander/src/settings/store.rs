@@ -89,6 +89,16 @@ pub fn put(
     Ok(())
 }
 
+/// Sets `key` at `level` on `core` in a transaction of its own, as a settings change does.
+#[doc(hidden)]
+pub fn put_on(core: &crate::Core, key: &str, level: &Level, value: &serde_json::Value) -> Result<()> {
+    let tx = core.conn().unchecked_transaction()?;
+    let rev = load(&tx)?.rev + 1;
+    put(&tx, key, level, Some(value), rev)?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// The reply a change under `request` gave, if it was made.
 pub fn receipt(conn: &Connection, request: &RequestId) -> Result<Option<Values>> {
     let reply: Option<String> = conn
