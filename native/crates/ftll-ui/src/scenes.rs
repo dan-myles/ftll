@@ -207,6 +207,8 @@ pub const SCENES: &[Scene] = &[
     ("github-approved", crate::pulls::scenes::github_approved),
     ("github-stack", crate::pulls::scenes::github_stack),
     ("github-guide", crate::pulls::scenes::github_guide),
+    ("github-saved", crate::pulls::scenes::github_saved),
+    ("github-swarm", crate::pulls::scenes::github_swarm),
     ("github-browser", crate::pulls::scenes::github_browser),
     ("github-files", crate::pulls::scenes::github_files),
     ("github-work", crate::pulls::scenes::github_work),

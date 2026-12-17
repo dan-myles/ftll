@@ -32,20 +32,16 @@ fn header(s: &State, th: &Theme, repo: &str) -> El {
                 .on_press(|s: &mut State| s.pulls.views.open = true)
         }))
         .children(view::filter_swarms(s).map(|_| {
-            let label = match &s.pulls.captain {
-                None => localized!(th, "All swarms", "Todos los enjambres"),
-                Some(id) => s
-                    .captain(id)
-                    .map_or_else(|| th.tr("Unavailable swarm").into(), |c| c.name.clone()),
-            };
+            let label = localized!(th, "All swarms", "Todos los enjambres");
             list_state::button(th, "pulls-swarm".into(), format!("{label}  ⌄"))
+                .help(th.tr("Linked threads in the first 100 matches"))
                 .on_press(|s: &mut State| s.pulls.choose_swarm = true)
         }))
 }
 
 fn tabs(s: &State, th: &Theme) -> El {
     let p = &s.pulls;
-    let saved = p.views.open;
+    let saved = p.views.open || p.views.applied;
     row()
         .w_full()
         .key("pulls-browser-tabs")
@@ -88,10 +84,7 @@ fn tabs(s: &State, th: &Theme) -> El {
                 saved,
                 "pulls-filter-rule",
             )
-            .on_press(|s: &mut State| {
-                s.pulls.views.open = true;
-                s.pulls.views.sorting = false;
-            }),
+            .on_press(State::saved_pulls),
         )
 }
 
@@ -134,9 +127,7 @@ pub(super) fn view(s: &State, th: &Theme, repo: &str) -> El {
     let search =
         list_state::search(s, th).children(crate::search::clear_button(th, "pulls-search", &p.query, |s| {
             s.pulls.query = Default::default();
-            s.pulls.rows.clear();
-            s.pulls.listed = false;
-            s.pulls_list();
+            s.search_pulls();
         }));
     let content = col()
         .key("pulls-browser")
@@ -148,14 +139,6 @@ pub(super) fn view(s: &State, th: &Theme, repo: &str) -> El {
         .child(tabs(s, th))
         .child(search)
         .children(p.views.open.then(|| saved::controls(s, th)))
-        .children(p.captain.as_ref().map(|_| {
-            text::line(
-                th,
-                th.tr("Linked threads in the first 100 matches"),
-                text::TURN_DETAIL,
-            )
-            .color(th.ink2)
-        }))
         .child(motion::screen(view::list_body(s, th, true)));
     col()
         .key("pulls")

@@ -26,6 +26,7 @@ pub(crate) use list_state::find_target;
 mod preview;
 pub mod saved;
 pub mod scenes;
+mod search;
 mod stack;
 #[cfg(test)]
 mod tests;
@@ -329,8 +330,17 @@ impl State {
         let Some(project) = self.pulls.open.clone() else {
             return;
         };
-        let query = self.pulls.query.text.trim().to_owned();
-        self.pulls.searched = query.clone();
+        let search::Search { captain, query } = match self.pull_search() {
+            Ok(search) => search,
+            Err(why) => {
+                self.pulls.listing = None;
+                self.pulls.rows.clear();
+                self.pulls.list_error = Some(why.into());
+                return;
+            }
+        };
+        self.pulls.captain = captain;
+        self.pulls.searched = self.pulls.query.text.trim().to_owned();
         self.pulls.list_error = None;
         self.pulls.listing = self.send(Command::Pulls(Pr::List {
             project,
@@ -341,22 +351,10 @@ impl State {
         }));
     }
 
-    pub fn pulls_swarm(&mut self, captain: Option<ftll_protocol::captain::CaptainId>) {
-        self.pulls.choose_swarm = false;
-        if captain != self.pulls.captain {
-            self.pulls.captain = captain;
-            self.pulls.rows.clear();
-            self.pulls.listed = false;
-            self.pulls_list();
-        }
-    }
-
     pub fn pulls_filter(&mut self, filter: Filter) {
-        if self.pulls.filter != filter {
+        if self.pulls.filter != filter || self.pulls.views.applied {
             self.pulls.filter = filter;
-            self.pulls.rows.clear();
-            self.pulls.listed = false;
-            self.pulls_list();
+            self.search_pulls();
         }
     }
 

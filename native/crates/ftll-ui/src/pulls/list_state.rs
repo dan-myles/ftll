@@ -21,6 +21,7 @@ fn result(p: &Pulls) -> Option<ResultState> {
         Kind::Pulls => {
             if p.detail
                 || p.preview.is_some()
+                || p.views.applied
                 || p.views.open
                 || p.views.sorting
                 || p.choose_swarm
@@ -108,7 +109,7 @@ fn clear_filters(s: &mut State) {
             s.pulls.captain = None;
             s.pulls.filter = pulls::Filter::Open;
             s.pulls.query = TextEdit::default();
-            s.pulls_list();
+            s.search_pulls();
         }
         Kind::Issues => {
             s.pulls.issues.filter = issues::Filter::Open;
@@ -243,7 +244,7 @@ pub(super) fn search(s: &State, th: &Theme) -> El {
                 .single_line()
                 .on_edit(query)
                 .on_submit(move |s: &mut State, _: &mut Tx| match kind {
-                    Kind::Pulls => s.pulls_list(),
+                    Kind::Pulls => s.search_pulls(),
                     Kind::Issues => s.issues_list(),
                 }),
         )

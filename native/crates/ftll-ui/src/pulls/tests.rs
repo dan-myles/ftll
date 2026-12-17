@@ -1008,3 +1008,85 @@ fn the_browser_fetches_details_on_demand_and_keeps_the_management_view() {
         }
     ));
 }
+
+#[test]
+fn github_saves_the_swarm_by_id_and_only_sends_search_terms_to_github() {
+    let (mut rt, calls) = runtime(scenes::github_browser);
+    let submit = |rt: &mut Runtime<State>| {
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Enter,
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+    };
+    type_into(&mut rt, "pulls-search", r#"label:"test swarm:word" swarm:parity"#);
+    submit(&mut rt);
+    let (sent, command) = calls.last();
+    assert!(
+        matches!(command, Pr::List { captain:Some(id), query,.. } if id.as_str() == crate::captains::scenes::ID && query == r#"label:"test swarm:word""#)
+    );
+    answer(
+        &mut rt,
+        &sent,
+        Ok(Reply::Pulls(pulls::Reply::List {
+            rows: scenes::rows(),
+            me: None,
+        })),
+    );
+    press(&mut rt, "pulls-views");
+    type_into(&mut rt, "pulls-view-name", "Test PRs");
+    press(&mut rt, "pulls-view-save");
+    let saved = rt.state.keys.remembered.write();
+    let (mut rt, calls) = runtime(scenes::github_browser);
+    rt.update(move |s, _| {
+        s.store.hubs.captains[0].name = "Rust upgrades".into();
+        s.remember(crate::keys::Remembered::parse(&saved));
+    });
+    press(&mut rt, "pulls-filter-Saved");
+    assert_eq!(
+        rt.state.pulls.query.text,
+        r#"swarm:rust-upgrades label:"test swarm:word""#
+    );
+    let (pending, command) = calls.last();
+    assert!(
+        matches!(command, Pr::List { captain:Some(id), query,.. } if id.as_str() == crate::captains::scenes::ID && query == r#"label:"test swarm:word""#)
+    );
+    assert!(rt.state.pulls.views.applied);
+    press(&mut rt, "pulls-search-clear");
+    assert!(matches!(calls.last().1, Pr::List { captain:None, query,.. } if query.is_empty()));
+    assert!(!rt.state.pulls.views.applied);
+    let count = calls.pulls().len();
+    type_into(&mut rt, "pulls-search", "swarm:missing");
+    submit(&mut rt);
+    answer(
+        &mut rt,
+        &pending,
+        Ok(Reply::Pulls(pulls::Reply::List {
+            rows: scenes::rows(),
+            me: None,
+        })),
+    );
+    assert!(rt.find("pulls-list-error").is_some());
+    assert!(rt.state.pulls.rows.is_empty());
+    assert_eq!(calls.pulls().len(), count);
+    rt.update(|s, _| {
+        let mut other = s.store.hubs.captains[0].clone();
+        other.id = "other".into();
+        s.store.hubs.captains.push(other);
+    });
+    press(&mut rt, "pulls-search-clear");
+    let count = calls.pulls().len();
+    type_into(&mut rt, "pulls-search", "swarm:rust-upgrades");
+    submit(&mut rt);
+    assert!(rt.find("pulls-list-error").is_some());
+    assert_eq!(calls.pulls().len(), count);
+    press(&mut rt, "pulls-swarm");
+    press(&mut rt, &format!("pulls-swarm-{}", crate::captains::scenes::ID));
+    assert_eq!(
+        rt.state.pulls.query.text,
+        format!("swarm:#{}", crate::captains::scenes::ID)
+    );
+    assert!(
+        matches!(calls.last().1, Pr::List { captain:Some(id), query,.. } if id.as_str() == crate::captains::scenes::ID && query.is_empty())
+    );
+}

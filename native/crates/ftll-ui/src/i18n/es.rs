@@ -675,6 +675,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Choose a folder" => "Elegir carpeta",
         "Choose a machine first." => "Primero elige un equipo.",
         "Choose a model" => "Elegir modelo",
+        "Choose a matching swarm in this project." => "Elige un enjambre que coincida en este proyecto.",
+        "Choose one swarm at a time." => "Elige un solo enjambre a la vez.",
         "Choose a project folder" => "Elegir carpeta del proyecto",
         "Choose a provider first." => "Primero elige un proveedor.",
         "Choose an effort" => "Elegir nivel de esfuerzo",

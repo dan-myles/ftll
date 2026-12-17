@@ -1563,6 +1563,12 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
             let accounts = &mut s.settings.accounts;
             accounts.loading = accounts.loading.is_none().then(|| "account-list".into());
         }),
+        ("github-saved", "manage saved searches", |s, _| {
+            s.pulls.views.open = !s.pulls.views.open;
+        }),
+        ("github-swarm", "choose a swarm", |s, _| {
+            s.pulls.choose_swarm = !s.pulls.choose_swarm;
+        }),
         ("github-browser", "show split view", |s, _| {
             s.toggle_pulls_layout()
         }),

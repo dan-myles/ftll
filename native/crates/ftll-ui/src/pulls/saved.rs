@@ -108,6 +108,7 @@ pub(crate) fn parse(value: &serde_json::Value) -> Vec<Saved> {
 #[derive(Default)]
 pub struct Menu {
     pub open: bool,
+    pub applied: bool,
     pub sorting: bool,
     pub sort: Sort,
     name: TextEdit,
@@ -116,6 +117,22 @@ pub struct Menu {
 }
 
 impl State {
+    pub(super) fn saved_pulls(&mut self) {
+        let mut matches = self
+            .keys
+            .remembered
+            .pull_views
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| Some(&v.project) == self.pulls.open.as_ref());
+        if let (Some((at, _)), None) = (matches.next(), matches.next()) {
+            self.apply_view(at);
+        } else {
+            self.pulls.views.open = true;
+            self.pulls.views.sorting = false;
+        }
+    }
+
     fn apply_view(&mut self, at: usize) {
         let Some(v) = self.keys.remembered.pull_views.get(at) else {
             return;
@@ -126,8 +143,9 @@ impl State {
         self.pulls.filter = v.filter;
         self.pulls.captain = v.captain.clone();
         self.pulls.choose_swarm = false;
-        self.pulls.query = TextEdit::new(&v.query);
+        self.pulls.query = self.pull_query_text(v.captain.as_ref(), &v.query);
         self.pulls.views = Menu {
+            applied: true,
             sort: v.sort,
             ..Menu::default()
         };
@@ -136,19 +154,26 @@ impl State {
         self.pulls_list();
     }
 
+    fn search_to_save(&mut self) -> Option<super::search::Search> {
+        let error = match self.pull_search() {
+            Ok(search) if valid(&search.query, MAX_QUERY) => return Some(search),
+            Ok(_) => self.tr("Shorten the search before saving."),
+            Err(why) => why,
+        };
+        self.pulls.views.error = Some(error);
+        None
+    }
+
     fn save_view(&mut self) {
         let language = self.keys.remembered.language;
         let Some(project) = self.pulls.open.clone() else {
             return;
         };
         let name = self.pulls.views.name.text.trim();
-        let query = self.pulls.query.text.trim();
         let views = &mut self.keys.remembered.pull_views;
         let editing = self.pulls.views.editing;
         let error = if name.is_empty() || !valid(name, 320) || name.chars().count() > 80 {
             Some(language.tr("Use a name of 1 to 80 characters."))
-        } else if !valid(query, MAX_QUERY) {
-            Some(language.tr("Shorten the search before saving."))
         } else if views
             .iter()
             .enumerate()
@@ -167,12 +192,16 @@ impl State {
         if let Some(i) = editing {
             views[i].name = name.into();
         } else {
-            views.push(Saved {
+            let name = name.to_owned();
+            let Some(search) = self.search_to_save() else {
+                return;
+            };
+            self.keys.remembered.pull_views.push(Saved {
                 project,
-                name: name.into(),
+                name,
                 filter: self.pulls.filter,
-                captain: self.pulls.captain.clone(),
-                query: query.into(),
+                captain: search.captain,
+                query: search.query,
                 sort: self.pulls.views.sort,
             });
         }
@@ -270,6 +299,7 @@ pub(super) fn views(s: &State, th: &Theme) -> El {
                 Tone::Quiet,
                 false,
                 move |s| {
+                    s.pulls.views.applied = false;
                     s.pulls.views.sort = sort;
                     sort.order(&mut s.pulls.rows);
                     s.pulls.views.sorting = false;
@@ -283,6 +313,7 @@ pub(super) fn views(s: &State, th: &Theme) -> El {
             }
         }));
     }
+    let search = s.pull_search().ok();
     let mut found = false;
     for (i, v) in s
         .keys
@@ -293,9 +324,10 @@ pub(super) fn views(s: &State, th: &Theme) -> El {
         .filter(|(_, v)| Some(&v.project) == p.open.as_ref())
     {
         found = true;
-        let active = v.captain == p.captain
+        let active = search
+            .as_ref()
+            .is_some_and(|search| search.captain == v.captain && search.query == v.query)
             && v.filter == p.filter
-            && v.query == p.query.text.trim()
             && v.sort == p.views.sort;
         let label = if v.query.is_empty() {
             th.tr(v.filter.name()).to_owned()
@@ -358,16 +390,12 @@ pub(super) fn views(s: &State, th: &Theme) -> El {
                         Tone::Secondary,
                         active,
                         move |s| {
+                            let Some(search) = s.search_to_save() else { return };
                             let v = &mut s.keys.remembered.pull_views[i];
-                            let query = s.pulls.query.text.trim();
-                            if !valid(query, MAX_QUERY) {
-                                s.pulls.views.error = Some(language.tr("Shorten the search before saving."));
-                                return;
-                            }
                             v.filter = s.pulls.filter;
-                            v.captain = s.pulls.captain.clone();
+                            v.captain = search.captain;
                             v.sort = s.pulls.views.sort;
-                            v.query = query.into();
+                            v.query = search.query;
                             s.finish_view_edit();
                         },
                     ))

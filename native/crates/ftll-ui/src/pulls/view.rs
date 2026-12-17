@@ -297,13 +297,11 @@ fn list(s: &State, th: &Theme) -> El {
                 &p.query,
                 th.tr("Search"),
                 query_seat,
-                State::pulls_list,
+                State::search_pulls,
             )
             .children(crate::search::clear_button(th, "pulls-search", &p.query, |s| {
                 s.pulls.query = Default::default();
-                s.pulls.rows.clear();
-                s.pulls.listed = false;
-                s.pulls_list();
+                s.search_pulls();
             })),
         )
         .child(super::saved::controls(s, th))

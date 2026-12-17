@@ -31,6 +31,7 @@ struct GitHub {
     mutations: usize,
     head: String,
     reviews: Vec<Value>,
+    searches: Vec<String>,
 }
 
 impl GitHub {
@@ -106,12 +107,41 @@ impl GitHub {
                 "pageInfo":{"hasNextPage":false}}
         });
         if list {
-            json!({"data":{"viewer":{"login":"tester"},"search":{"nodes":[pr]}}})
+            self.searches.push(
+                request["variables"]["query"]
+                    .as_str()
+                    .unwrap()
+                    .trim_end()
+                    .to_owned(),
+            );
+            let mut other = pr.clone();
+            other["number"] = json!(95);
+            other["title"] = json!("Track writes");
+            other["headRefName"] = json!("writes");
+            other["baseRefName"] = json!("main");
+            json!({"data":{"viewer":{"login":"tester"},"search":{"nodes":[pr, other]}}})
         } else {
             json!({"data":{"viewer":{"login":"tester"},"repository":{"pullRequest":pr}}})
         }
         .to_string()
     }
+}
+
+async fn open_list(desktop: &mut Desktop) {
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"key","cmd":true,"name":"k"}),
+        )
+        .await;
+    desktop.wait("main", "palette-query").await;
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"type","text":"Pull requests"}),
+        )
+        .await;
+    desktop.click("main", "palette-action-pulls.show").await;
 }
 
 async fn check(desktop: &mut Desktop, words: &str, merge: bool) {
@@ -199,20 +229,7 @@ async fn review_detail() {
         .push_back(json!([{"file":2,"title":"Check the write","note":NOTE}]).to_string());
     let mut desktop = open_desktop(&root, addr).await;
     desktop.click("main", &format!("thread-{}", thread.id)).await;
-    desktop
-        .call(
-            "input",
-            json!({"window":"main","type":"key","cmd":true,"name":"k"}),
-        )
-        .await;
-    desktop.wait("main", "palette-query").await;
-    desktop
-        .call(
-            "input",
-            json!({"window":"main","type":"type","text":"Pull requests"}),
-        )
-        .await;
-    desktop.click("main", "palette-action-pulls.show").await;
+    open_list(&mut desktop).await;
     capture(&mut desktop, "pulls-browser", "browser").await;
     desktop.click("main", "pull-96").await;
     capture(&mut desktop, "pulls-review", "changes").await;
@@ -395,6 +412,49 @@ async fn review_detail() {
         head
     );
     capture(&mut desktop, &format!("thread-{}", created.id), "linked").await;
+    app.command(Command::Captain(ftll_protocol::captain::Command::Promote {
+        captain: "deps".into(),
+        thread: created.id.clone(),
+        name: "Rust upgrades".into(),
+        settings: Default::default(),
+        runs_on: Default::default(),
+    }))
+    .await
+    .unwrap();
+    desktop.click("main", &format!("thread-{}", thread.id)).await;
+    open_list(&mut desktop).await;
+    desktop.wait("main", "pull-95").await;
+    desktop.wait("main", "pulls-swarm").await;
+    write(&mut desktop, "pulls-search", "swarm:rust-upgrades author:ana").await;
+    desktop
+        .call("input", json!({"window":"main","type":"key","name":"Enter"}))
+        .await;
+    capture(&mut desktop, "pull-96", "swarm-results").await;
+    dismissed(&mut desktop, "pull-95").await;
+    desktop.click("main", "pulls-views").await;
+    write(&mut desktop, "pulls-view-name", "Rust reviews").await;
+    desktop.click("main", "pulls-view-save").await;
+    desktop.wait("main", "pulls-view-0").await;
+    desktop.click("main", "pulls-views").await;
+    desktop.click("main", "pulls-search-clear").await;
+    desktop.wait("main", "pull-95").await;
+    desktop.click("main", "pulls-filter-Saved").await;
+    capture(&mut desktop, "pull-96", "saved-results").await;
+    dismissed(&mut desktop, "pull-95").await;
+    {
+        let github = seen.lock().unwrap();
+        let prefix = "repo:garden/weather-station is:pr is:open sort:updated-desc";
+        assert!(
+            github.searches.ends_with(&[
+                format!("{prefix} author:ana"),
+                prefix.into(),
+                format!("{prefix} author:ana")
+            ]),
+            "{:?}",
+            github.searches
+        );
+    }
+    println!("Saved restored Rust upgrades and #96, excluded #95 and sent only author:ana to GitHub.");
     desktop.quit().await;
     assert_eq!(*sat.backend.sent.lock().unwrap(), [FIRST]);
     assert_eq!(seen.lock().unwrap().mutations, 3);

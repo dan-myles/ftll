@@ -670,3 +670,30 @@ pub fn github_browser(s: &mut State) {
         },
     ]);
 }
+
+pub fn github_saved(s: &mut State) {
+    github_browser(s);
+    let query = "is:open review-requested:@me";
+    s.keys.remembered.pull_views = vec![super::saved::Saved {
+        project: PROJECT.into(),
+        name: "My reviews".into(),
+        captain: None,
+        filter: Filter::Open,
+        query: query.into(),
+        sort: super::saved::Sort::Newest,
+    }];
+    s.pulls.views.applied = true;
+    s.pulls.searched = query.into();
+    s.pulls.query = rune::TextEdit::new(query);
+    s.pulls.rows.truncate(2);
+}
+
+pub fn github_swarm(s: &mut State) {
+    github_browser(s);
+    let swarm = &mut s.store.hubs.captains[0];
+    swarm.name = "Rust upgrades".into();
+    s.pulls.captain = Some(swarm.id.clone());
+    s.pulls.searched = "swarm:rust-upgrades".into();
+    s.pulls.query = s.pull_query_text(s.pulls.captain.as_ref(), "");
+    s.pulls.rows.truncate(2);
+}
