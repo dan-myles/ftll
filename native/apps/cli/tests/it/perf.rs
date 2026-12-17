@@ -286,6 +286,103 @@ impl Bench {
     }
 }
 
+fn up_command(binary: &Path, data: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(binary);
+    command
+        .args([
+            "up",
+            "--port",
+            "0",
+            "--name",
+            "home",
+            "--no-opencode",
+            "--data-dir",
+        ])
+        .arg(data)
+        // Never a person's real keychain.
+        .env(ftll_testkit::fleet::KEYCHAIN.0, ftll_testkit::fleet::KEYCHAIN.1)
+        .env("RUST_LOG", "warn");
+    command
+}
+
+fn wait_for_home(runtime: &tokio::runtime::Runtime, addr: std::net::SocketAddr, data: &Path) {
+    let token =
+        ftll_link::pairing::read_local_token(&data.join("commander").join(ftll_link::pairing::LOCAL_TOKEN))
+            .unwrap()
+            .expect("a local token");
+    runtime.block_on(async {
+        let mut client = Client::connect_as(
+            addr,
+            Some(ftll_protocol::machine::Credential::Local(token).to_auth()),
+        )
+        .await;
+        online(&mut client, "home").await;
+    });
+}
+
+fn stop_up(child: &mut std::process::Child) {
+    let _ = std::process::Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status();
+    assert!(child.wait().unwrap().success(), "ftll up stopped cleanly");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-cli --test it perf::installed_build"
+)]
+fn installed_build_restarts_within_the_up_budget() {
+    use crate::release::{Stopping, build};
+    use ftll_release::install::{Swap, Target, says_version};
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let version = ftll_release::fake::newer_versions().0;
+    let stage = tempfile::tempdir().unwrap();
+    let new = stage.path().join("ftll");
+    build(&new, Some(&version));
+    let expected = version.parse().unwrap();
+    says_version(&new, &expected).unwrap();
+    let mut restarts = [Duration::ZERO; 3];
+    for elapsed in &mut restarts {
+        let dir = tempfile::tempdir().unwrap();
+        let installed = dir.path().join("bin/ftll");
+        let data = dir.path().join("data");
+        build(&installed, None);
+        let start = || {
+            let mut command = up_command(&installed, &data);
+            command.env("HOME", dir.path());
+            let (child, addr) = spawn(command, UP_LISTENING, "installed ftll up").unwrap();
+            let child = Stopping(child);
+            wait_for_home(&runtime, addr, &data);
+            child
+        };
+
+        let mut old = start();
+        let install = Instant::now();
+        Swap::put(&Target::of(&installed), &new).unwrap();
+        assert!(old.0.try_wait().unwrap().is_none());
+        // Measure the outage separately from the work done while the old build serves.
+        let restart = Instant::now();
+        stop_up(&mut old.0);
+        let mut current = start();
+        *elapsed = restart.elapsed();
+        let total = install.elapsed();
+        says_version(&installed, &expected).unwrap();
+        stop_up(&mut current.0);
+        emit(
+            "up.installed",
+            json!({"restart_ms": ms(*elapsed), "install_to_ready_ms": ms(total), "errors": 0}),
+        );
+    }
+    restarts.sort();
+    assert!(
+        restarts[1] < Duration::from_millis(500),
+        "restart to ready {restarts:?}"
+    );
+}
+
 /// `ftll up`, this machine's commander and satellite in one process, from exec to listening and
 /// to its satellite online, and its memory at rest.
 #[test]
@@ -299,40 +396,11 @@ fn ftll_up_starts_quickly_and_rests_small() {
     let mut rest = 0.0;
     for _ in 0..3 {
         let data = tempfile::tempdir().unwrap();
-        let mut command = std::process::Command::new(FTLL);
-        command
-            .args([
-                "up",
-                "--port",
-                "0",
-                "--name",
-                "home",
-                "--no-opencode",
-                "--data-dir",
-            ])
-            .arg(data.path())
-            // Never a person's real keychain.
-            .env(ftll_testkit::fleet::KEYCHAIN.0, ftll_testkit::fleet::KEYCHAIN.1)
-            .env("RUST_LOG", "warn");
+        let command = up_command(Path::new(FTLL), data.path());
         let started = Instant::now();
         let (mut child, addr) = spawn(command, UP_LISTENING, "ftll up").unwrap();
         listening.push(started.elapsed());
-        let token = ftll_link::pairing::read_local_token(
-            &data
-                .path()
-                .join("commander")
-                .join(ftll_link::pairing::LOCAL_TOKEN),
-        )
-        .unwrap()
-        .expect("a local token");
-        runtime.block_on(async {
-            let mut client = Client::connect_as(
-                addr,
-                Some(ftll_protocol::machine::Credential::Local(token).to_auth()),
-            )
-            .await;
-            online(&mut client, "home").await;
-        });
+        wait_for_home(&runtime, addr, data.path());
         ready.push(started.elapsed());
         // At rest: a moment after start, nothing asked of it.
         std::thread::sleep(Duration::from_millis(500));
@@ -341,10 +409,7 @@ fn ftll_up_starts_quickly_and_rests_small() {
             "up.sample",
             json!({"ready_ms": ms(*ready.last().unwrap()), "rss_mib": rest}),
         );
-        let _ = std::process::Command::new("kill")
-            .args(["-TERM", &child.id().to_string()])
-            .status();
-        assert!(child.wait().unwrap().success(), "ftll up stopped cleanly");
+        stop_up(&mut child);
     }
     let best = |samples: &[Duration]| samples.iter().copied().min().unwrap();
     emit("up.listening_ms", json!(ms(best(&listening))));

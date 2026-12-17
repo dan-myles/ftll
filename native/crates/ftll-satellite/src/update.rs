@@ -318,7 +318,10 @@ pub fn install_at(exe: &Path, from: &Path, expected: &str) -> std::io::Result<()
         std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).map_err(fail)?;
     }
     std::fs::copy(&exe, prev_of(&exe)).map_err(fail)?;
-    std::fs::rename(&staged, &exe).map_err(fail)
+    std::fs::rename(&staged, &exe).map_err(fail)?;
+    #[cfg(target_os = "macos")]
+    ftll_release::install::warm_installed(&exe);
+    Ok(())
 }
 
 /// What [`BROKEN`] says, when a failed update left it in `data_dir`.
@@ -514,6 +517,11 @@ mod tests {
         build(&new, "new", &ran);
         let digest = ftll_link::build::file_digest(&new).unwrap();
         install_at(&exe, &new, &digest).unwrap();
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(std::fs::read_to_string(&ran).unwrap(), "--version\n");
+            std::fs::remove_file(&ran).unwrap();
+        }
         (Updater::with_exe(data, exe.clone()), exe, ran)
     }
 

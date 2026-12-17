@@ -109,6 +109,10 @@ release. Machines that haven't updated yet must then be updated by hand once
 
 ### Who updates
 
+On macOS the updater runs `ftll --version` from the installed path before restarting.
+This gives macOS time to scan the new file while the old process still serves requests.
+The staging checks and the restart watchdog still apply.
+
 - **`ftll update [--channel stable|nightly] [--check] [--label L | --self]`** updates this machine
   to the newest release on its channel. With an FTLL service installed, it updates the service's
   binary; otherwise, or with `--self`, the `ftll` that runs the command. A binary inside `FTLL.app`

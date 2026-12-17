@@ -75,6 +75,42 @@ pub fn says_version(binary: &Path, version: &Version) -> Result<(), Error> {
     Ok(())
 }
 
+/// Let macOS check the installed file while the old process is still serving.
+/// Even a rename can trigger another scan after the check in staging. This probe
+/// is best effort. The watchdog still decides whether the new process is healthy.
+#[cfg(target_os = "macos")]
+pub fn warm_installed(binary: &Path) {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    // A bare filename must never resolve to some other ftll on PATH.
+    let Ok(binary) = std::path::absolute(binary) else {
+        return;
+    };
+    let Ok(mut child) = Command::new(binary)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return;
+    };
+    // A digest-verified build may still be broken. Don't let it hold up the handover.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+        }
+    }
+}
+
 /// Unpacks `asset` (downloaded and verified for `target`) into `stage`, checks it is `version`,
 /// and returns what goes in place: a binary or an app.
 pub fn unpack(target: &Target, asset: &Path, stage: &Path, version: &Version) -> Result<PathBuf, Error> {
@@ -104,10 +140,16 @@ pub struct Swap {
 impl Swap {
     /// Puts `new` (an unpacked binary or app) in place of `target`.
     pub fn put(target: &Target, new: &Path) -> Result<Self, Error> {
-        match target {
+        let swap = match target {
             Target::Binary(at) => Self::binary(at, new),
             Target::Bundle(at) => Self::bundle(at, new),
+        }?;
+        #[cfg(target_os = "macos")]
+        match target {
+            Target::Binary(at) => warm_installed(at),
+            Target::Bundle(at) => warm_installed(&at.join("Contents/MacOS/ftll")),
         }
+        Ok(swap)
     }
 
     /// Copies `new` beside `at` and renames it over it, `at` copied to `.prev` first.
