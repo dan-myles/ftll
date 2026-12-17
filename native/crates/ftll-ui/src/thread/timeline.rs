@@ -1347,7 +1347,7 @@ mod tests {
     /// events), and still a third of the rebuilds or more must be partial.
     #[test]
     fn partial_rebuilds_match_full_ones_over_random_live_runs() {
-        for seed in 0..40u64 {
+        for seed in 0..crate::tier::pick(8, 40u64) {
             let mut rng = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
             let mut next = move |n: usize| {
                 rng ^= rng << 13;

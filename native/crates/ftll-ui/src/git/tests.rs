@@ -837,9 +837,11 @@ fn scrolling_a_20k_line_diff_stays_within_the_frame_budget() {
         (400.0, "400 pt a frame"),
     ];
     for (i, (speed, name)) in speeds.into_iter().enumerate() {
+        // Debug builds assert no timing, so the fast tier scrolls a tenth as far.
+        let frames = crate::tier::pick(60, 600);
         let mut samples = Vec::new();
-        for n in 0..600 {
-            let dy = if n < 300 { speed } else { -speed };
+        for n in 0..frames {
+            let dy = if n < frames / 2 { speed } else { -speed };
             if speed > 0.0 {
                 rt.wheel(1200.0, 500.0, dy);
             }
@@ -853,7 +855,7 @@ fn scrolling_a_20k_line_diff_stays_within_the_frame_budget() {
         let p99 = samples[samples.len() * 99 / 100];
         let max = samples[samples.len() - 1];
         println!(
-            "20k-line diff in the app, {name}: p50 {p50:.3} ms, p95 {p95:.3} ms, p99 {p99:.3} ms, max {max:.3} ms over 600 frames"
+            "20k-line diff in the app, {name}: p50 {p50:.3} ms, p95 {p95:.3} ms, p99 {p99:.3} ms, max {max:.3} ms over {frames} frames"
         );
         if i > 0 {
             p99s[i - 1] = p99;

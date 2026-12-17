@@ -22,20 +22,14 @@ fn motion_scenes() -> impl Iterator<Item = (&'static str, fn(&mut State))> {
         .copied()
 }
 
-/// `scripts/check.sh` sets `FTLL_CHECK_TIER=fast` for a change: the gates that walk every scene
-/// then check every `FAST_STRIDE`-th one. `cargo test`, `--full`, the hourly check and the nightly
-/// check all of them.
+/// The fast tier checks every `FAST_STRIDE`-th scene of the gates that walk them all.
 const FAST_STRIDE: usize = 8;
-
-fn fast_tier() -> bool {
-    std::env::var_os("FTLL_CHECK_TIER").is_some_and(|tier| tier == "fast")
-}
 
 /// Runs `check` on each item over `RUST_TEST_THREADS` threads (4 when unset) and returns the
 /// results in the items' order; in the fast tier, on every `FAST_STRIDE`-th item. Each item builds
 /// its own runtime; the threads share nothing else.
 fn par_map<I: Sync, T: Send>(items: &[I], check: impl Fn(&I) -> T + Sync) -> Vec<T> {
-    let stride = if fast_tier() { FAST_STRIDE } else { 1 };
+    let stride = crate::tier::pick(FAST_STRIDE, 1);
     let items: Vec<&I> = items.iter().step_by(stride).collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let threads = std::env::var("RUST_TEST_THREADS")
