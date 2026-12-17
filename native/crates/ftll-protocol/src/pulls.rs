@@ -280,6 +280,7 @@ pub enum Act {
         body: String,
     },
     Review {
+        head: String,
         verdict: Verdict,
         #[serde(default)]
         body: String,
@@ -363,11 +364,12 @@ impl Act {
             Act::Review {
                 verdict: Verdict::RequestChanges | Verdict::Comment,
                 body,
+                ..
             } if body.trim().is_empty() => Some("Say what to change".into()),
-            Act::Merge { head, .. }
+            Act::Review { head, .. } | Act::Merge { head, .. }
                 if head.len() < 7 || head.len() > 64 || !head.bytes().all(|b| b.is_ascii_hexdigit()) =>
             {
-                Some("The merge must name the head commit it was reviewed at".into())
+                Some("Name the head commit you reviewed.".into())
             }
             Act::Labels { add, remove } | Act::Reviewers { add, remove } => names(add, remove),
             _ => None,
@@ -507,13 +509,21 @@ mod tests {
         let no = |act: Act| act.invalid().is_some();
         assert!(no(Act::Comment { body: "  ".into() }));
         assert!(no(Act::Review {
+            head: "0123456789abcdef".into(),
             verdict: Verdict::RequestChanges,
             body: String::new()
         }));
         assert!(!no(Act::Review {
+            head: "0123456789abcdef".into(),
             verdict: Verdict::Approve,
             body: String::new()
         }));
+        assert!(no(Act::Review {
+            head: "HEAD".into(),
+            verdict: Verdict::Approve,
+            body: String::new()
+        }));
+        assert!(serde_json::from_str::<Act>(r#"{"act":"review","verdict":"approve"}"#).is_err());
         assert!(no(Act::Merge {
             method: Method::Merge,
             head: "HEAD".into(),

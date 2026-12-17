@@ -7,7 +7,7 @@ use ftll_protocol::{ErrorCode, RpcError};
 use reqwest::Method as Http;
 use serde_json::{Value, json};
 
-use super::{GitHub, Graph, incomplete, moved, variables};
+use super::{GitHub, Graph, HEAD, incomplete, moved, variables};
 
 const FIND: &str = r#"query ReviewedHead($owner:String!, $repo:String!, $number:Int!) {
     repository(owner:$owner,name:$repo) {
@@ -35,9 +35,6 @@ async fn merge(
     delete: bool,
 ) -> Result<(), RpcError> {
     let pr = &repo["pullRequest"];
-    if pr["headRefOid"] != head {
-        return Err(moved());
-    }
     if pr["state"] == "MERGED" {
         return Ok(());
     }
@@ -91,6 +88,12 @@ pub(super) async fn run(github: &GitHub, key: &RepoKey, number: u64, act: &Act) 
     if pr["number"] != number || !pr["id"].is_string() || !pr["headRefOid"].is_string() {
         return Err(incomplete());
     }
+    if let Act::Review { head, .. } | Act::Merge { head, .. } = act {
+        let current = pr["headRefOid"].as_str().ok_or_else(incomplete)?;
+        if current != head {
+            return Err(RpcError::head_moved(current));
+        }
+    }
     let path = format!("/repos/{}/pulls/{number}", key.short());
     let issue = format!("/repos/{}/issues/{number}", key.short());
     let (method, path, input) = match act {
@@ -98,7 +101,19 @@ pub(super) async fn run(github: &GitHub, key: &RepoKey, number: u64, act: &Act) 
             method,
             head,
             delete_branch,
-        } => return merge(&graph, repo, *method, head, *delete_branch).await,
+        } => {
+            let result = merge(&graph, repo, *method, head, *delete_branch).await;
+            // A push can still win between FIND and GitHub checking expectedHeadOid.
+            if let Err(error) = &result
+                && error.code == ErrorCode::Conflict
+                && let Ok(data) = graph.ask(HEAD, variables(key, number)?).await
+                && let Some(current) = data["repository"]["pullRequest"]["headRefOid"].as_str()
+                && current != head
+            {
+                return Err(RpcError::head_moved(current));
+            }
+            return result;
+        }
         Act::Ready => {
             if pr["isDraft"] == false {
                 return Ok(());
@@ -144,13 +159,13 @@ pub(super) async fn run(github: &GitHub, key: &RepoKey, number: u64, act: &Act) 
             }
             (Http::POST, format!("{path}/comments"), input)
         }
-        Act::Review { verdict, body } => {
+        Act::Review { head, verdict, body } => {
             let event = match verdict {
                 Verdict::Approve => "APPROVE",
                 Verdict::RequestChanges => "REQUEST_CHANGES",
                 Verdict::Comment => "COMMENT",
             };
-            let mut input = json!({"event":event,"commit_id":pr["headRefOid"]});
+            let mut input = json!({"event":event,"commit_id":head});
             if !body.is_empty() {
                 input["body"] = json!(body);
             }

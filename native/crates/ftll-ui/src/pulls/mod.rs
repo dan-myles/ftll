@@ -476,7 +476,14 @@ impl State {
         let body = self.pulls.reply.text.to_owned();
         self.pulls_act(match verdict {
             None => Act::Comment { body },
-            Some(verdict) => Act::Review { verdict, body },
+            Some(verdict) => {
+                let Some(page) = &self.pulls.page else { return };
+                Act::Review {
+                    head: page.head_oid.clone(),
+                    verdict,
+                    body,
+                }
+            }
         });
     }
 
@@ -550,6 +557,14 @@ impl State {
     /// True when it was a failure of one of the screen's own requests, which it shows itself.
     pub fn pulls_update(&mut self, update: &Update) -> bool {
         let language = self.keys.remembered.language;
+        let head_moved = matches!(update, Update::Failed { error, .. } if error.code == ftll_protocol::ErrorCode::HeadMoved);
+        let review_again = || {
+            localized!(
+                language,
+                "New commits since you reviewed. Review again.",
+                "Hay nuevos commits desde tu revisión. Vuelve a revisar los cambios."
+            )
+        };
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error.message.clone())),
@@ -630,7 +645,11 @@ impl State {
                         p.merge = None;
                         p.confirm_close = false;
                     }
-                    if p.page.as_ref().is_some_and(|old| old.head_oid != view.head_oid) {
+                    let moved = p.page.as_ref().is_some_and(|old| old.head_oid != view.head_oid);
+                    if moved {
+                        if reviewing.is_some() || confirmation.is_some() {
+                            p.act_error = Some(review_again());
+                        }
                         p.reset_diff();
                         p.merge = None;
                     }
@@ -643,7 +662,7 @@ impl State {
                         && p.review.is_some()
                     {
                         review::checked(self, act);
-                    } else if let Some(ask) = confirmation {
+                    } else if let Some(ask) = confirmation.filter(|_| !moved) {
                         p.merge = None;
                         if github && same_branch && ready(view) {
                             self.send_merge(ask, view.head_oid.clone());
@@ -730,6 +749,12 @@ impl State {
                         self.pulls.confirm_close = false;
                     }
                     self.pulls_list();
+                }
+                Err(_) if p.number == Some(number) && head_moved => {
+                    p.merge = None;
+                    p.review = None;
+                    p.act_error = Some(review_again());
+                    self.pulls_read();
                 }
                 Err(message) if p.number == Some(number) => p.act_error = Some(message),
                 Err(_) => {}

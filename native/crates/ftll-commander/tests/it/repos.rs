@@ -162,6 +162,7 @@ struct Seen {
     requests: Vec<(String, Option<String>, Option<String>)>,
     created: bool,
     branch_tip: Option<String>,
+    push_on_merge: Option<String>,
     edits: Vec<serde_json::Value>,
 }
 
@@ -218,7 +219,7 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
                                 "/repos/org/app/stacks" => reply.body(Full::new(Bytes::from(r#"[{"number":3}]"#))),
                                 "/repos/org/app/stacks/3" => reply.body(Full::new(Bytes::from(r#"{"number":3,"base":{"ref":"main"},"pull_requests":[{"number":17,"head":{"ref":"fix/docs"},"state":"open"}]}"#))),
                                 "/repos/org/app/pulls/17/comments" if request.method()=="GET" => reply.body(Full::new(Bytes::from(r#"[{"id":97,"body":"Fix","path":"a.txt","line":5}]"#))),
-                                "/repos/org/app/pulls/17/comments" => {
+                                "/repos/org/app/pulls/17/comments" | "/repos/org/app/pulls/17/reviews" => {
                                     use http_body_util::BodyExt;
                                     assert_eq!(request.method(),"POST");
                                     let body=request.into_body().collect().await.unwrap().to_bytes();

@@ -16,7 +16,7 @@ pub(super) fn answer(query: &Value, seen: &mut Seen) -> Option<Value> {
     let vars = &query["variables"];
     let mut pr = json!({
         "number":17,"id":"P17","title":"First run","url":"https://github.com/org/app/pull/17",
-        "repository":{"nameWithOwner":"org/app"},"headRefOid":TIP,"headRefName":"fix/docs","baseRefName":"main",
+        "repository":{"nameWithOwner":"org/app"},"headRefOid":seen.branch_tip.as_deref().unwrap_or(TIP),"headRefName":"fix/docs","baseRefName":"main",
         "isCrossRepository":false,"state":"OPEN","isDraft":true,"labels":{"nodes":[{"name":"docs","color":"ffffff"}]},
         "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[
             {"name":"Lint","status":"COMPLETED","conclusion":"FAILURE"}
@@ -34,6 +34,11 @@ pub(super) fn answer(query: &Value, seen: &mut Seen) -> Option<Value> {
         return Some(json!({"viewer":{"login":"sam"},"search":{"nodes":[pr,{}]}}));
     }
     if document.starts_with("mutation Merge(") {
+        if let Some(next) = seen.push_on_merge.take() {
+            assert_eq!(vars["input"]["expectedHeadOid"], TIP);
+            seen.branch_tip = Some(next);
+            return Some(json!({"errors":[{"message":"Head branch was modified"}]}));
+        }
         seen.edits.push(query.clone());
         // A different push wins the race after merge, before deleting the branch.
         seen.branch_tip = Some("a".repeat(40));
@@ -153,9 +158,29 @@ async fn review_reads_and_writes_use_the_construct_and_name_the_reviewed_commit(
             delete_branch: true,
         })
     };
-    for bad in [line(OLD), merge(OLD)] {
-        assert_eq!(app.command(bad).await.unwrap_err().code, ErrorCode::Conflict);
+    assert_eq!(
+        app.command(line(OLD)).await.unwrap_err().code,
+        ErrorCode::Conflict
+    );
+    let review = change(Act::Review {
+        head: view.head_oid.clone(),
+        verdict: pulls::Verdict::Approve,
+        body: String::new(),
+    });
+    seen.lock().unwrap().branch_tip = Some(OLD.into());
+    for bad in [review, merge(&view.head_oid)] {
+        let error = app.command(bad).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::HeadMoved);
+        assert_eq!(error.current_head.as_deref(), Some(OLD));
     }
+    assert!(seen.lock().unwrap().edits.is_empty());
+    seen.lock().unwrap().branch_tip = Some(TIP.into());
+    seen.lock().unwrap().push_on_merge = Some(OLD.into());
+    let refused = app.command(merge(TIP)).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::HeadMoved);
+    assert_eq!(refused.current_head.as_deref(), Some(OLD));
+    assert!(seen.lock().unwrap().edits.is_empty());
+    seen.lock().unwrap().branch_tip = Some(TIP.into());
     assert_eq!(app.command(line(TIP)).await, Ok(Reply::Accepted));
     for _ in 0..2 {
         assert_eq!(

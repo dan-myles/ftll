@@ -69,6 +69,7 @@ fn submit(s: &mut State) {
         return;
     }
     let act = Act::Review {
+        head: page.head_oid.clone(),
         verdict: draft.verdict,
         body,
     };
@@ -76,8 +77,6 @@ fn submit(s: &mut State) {
         s.pulls.act_error = Some(why);
         return;
     }
-    // Keep the submitted text with the read. The Construct checks the live tip
-    // again when it posts, but the review command has no expected-head field.
     s.pulls.act_error = None;
     s.pulls_read();
     if let Some(draft) = &mut s.pulls.review {

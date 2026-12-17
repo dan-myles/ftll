@@ -25,6 +25,8 @@ const NOTE: &str = "Does a rolled-back write leave the previous total intact?";
 #[derive(Default)]
 struct GitHub {
     revoked: bool,
+    push_on_submit: Option<String>,
+    writes: String,
     rechecked: bool,
     mutations: usize,
     head: String,
@@ -79,10 +81,15 @@ impl GitHub {
         };
         let review = if approved { "APPROVED" } else { "CHANGES_REQUESTED" };
         let oid = if number == 96 {
-            self.head.clone()
+            &mut self.head
         } else {
-            format!("{number:040x}")
+            &mut self.writes
         };
+        if query.starts_with("query ReviewedHead(")
+            && let Some(next) = self.push_on_submit.take()
+        {
+            *oid = next;
+        }
         let pr = json!({
             "isCrossRepository":false,"additions":2,"deletions":2,"changedFiles":2,
             "number":number,"title":title,"id":format!("PR{number}"),"author":{"login":"ana"},
@@ -169,7 +176,9 @@ async fn review_detail() {
         ..sat.orchestrator.git.config()
     });
     let head = prepare_mirror(&root, &repo);
-    seen.lock().unwrap().head = head.clone();
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    seen.lock().unwrap().head = base.clone();
+    seen.lock().unwrap().writes = base;
     let project = project(&mut app, &repo).await;
     let Reply::Thread { thread } = app
         .command(Command::ThreadCreate {
@@ -228,8 +237,26 @@ async fn review_detail() {
     check(&mut desktop, "Ready to merge", true).await;
     desktop.click("main", "pulls-merge").await;
     desktop.wait("main", "pulls-merge-go").await;
+    seen.lock().unwrap().push_on_submit = Some(head.clone());
+    desktop.click("main", "pulls-merge-go").await;
+    desktop.wait("main", "pulls-merge").await;
+    check(
+        &mut desktop,
+        "New commits since you reviewed. Review again.",
+        true,
+    )
+    .await;
+    {
+        let github = seen.lock().unwrap();
+        assert_eq!(github.writes, head);
+        assert_eq!(github.mutations, 0);
+    }
+    println!("The head moved after merge confirmation. No merge was written.");
+    desktop.click("main", "pulls-merge").await;
+    desktop.wait("main", "pulls-merge-go").await;
     seen.lock().unwrap().revoked = true;
     desktop.click("main", "pulls-merge-go").await;
+    desktop.wait("main", "pulls-review").await;
     capture(&mut desktop, "pulls-said", "revoked").await;
     check(&mut desktop, "Changes requested", false).await;
     {
@@ -270,6 +297,30 @@ async fn review_detail() {
     assert_eq!(sat.orchestrator.read(|s| s.threads()).await.unwrap().len(), 1);
     assert!(sat.backend.sent.lock().unwrap().is_empty());
     desktop.click("main", "pulls-tab-Files").await;
+    capture(&mut desktop, "pulls-mark-unviewed", "reviewed-files").await;
+    desktop.click("main", "pulls-review").await;
+    capture(&mut desktop, "pulls-review-sheet", "before-race").await;
+    desktop.click("main", "pulls-approve").await;
+    seen.lock().unwrap().push_on_submit = Some(head.clone());
+    desktop.click("main", "pulls-submit-review").await;
+    dismissed(&mut desktop, "pulls-review-sheet").await;
+    {
+        let github = seen.lock().unwrap();
+        assert_eq!(github.head, head);
+        assert_eq!(
+            github.mutations, 0,
+            "approved an unseen commit: {:?}",
+            github.reviews
+        );
+    }
+    capture(&mut desktop, "pulls-said", "moved").await;
+    check(
+        &mut desktop,
+        "New commits since you reviewed. Review again.",
+        false,
+    )
+    .await;
+    println!("The head moved after the desktop recheck. No review was written.");
     let mut expected = Vec::new();
     for (key, event, body) in [
         ("pulls-review-comment", "COMMENT", "Is the total cached?"),

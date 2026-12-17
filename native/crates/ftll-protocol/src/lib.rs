@@ -341,7 +341,8 @@ use serde::{Deserialize, Serialize};
 /// 150: machines report thread occupancy and publish slot waits to the sidebar.
 /// 151: project colours, archive dates and worktree queries by checkout machine.
 /// 152: fleet release attempts, targeted retries, client staging and structured version refusals.
-pub const PROTOCOL_VERSION: u32 = 152;
+/// 153: require the reviewed commit on reviews and report the new head on stale submissions.
+pub const PROTOCOL_VERSION: u32 = 153;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

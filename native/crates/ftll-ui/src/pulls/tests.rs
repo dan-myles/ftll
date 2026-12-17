@@ -767,7 +767,7 @@ fn github_detail_keeps_the_project_and_draft_while_moving_between_tabs() {
     assert!(matches!(recorder.last().1, Pr::View { number: 96, .. }));
     answer(&mut rt, &recorder.last().0, Ok(page_of(96)));
     assert!(
-        matches!(recorder.last().1,Pr::Act{number:96,act:Act::Review{verdict:Verdict::RequestChanges,body},..} if body=="Please split the migration.")
+        matches!(recorder.last().1,Pr::Act{number:96,act:Act::Review{verdict:Verdict::RequestChanges,body,head},..} if head == scenes::page().head_oid && body=="Please split the migration.")
     );
     let review = recorder.last().0;
     press(&mut rt, "pulls-submit-review");
@@ -812,7 +812,9 @@ fn a_review_belongs_to_one_revision_and_cancel_never_sends_it() {
     assert!(matches!(recorder.last().1, Pr::View { number: 96, .. }));
     answer(&mut rt, &recorder.last().0, Ok(page_of(96)));
     let (id, command) = recorder.last();
-    assert!(matches!(command,Pr::Act{act:Act::Review{verdict:Verdict::Approve,body},..} if body.is_empty()));
+    assert!(
+        matches!(command,Pr::Act{act:Act::Review{verdict:Verdict::Approve,body,head},..} if head == scenes::page().head_oid && body.is_empty())
+    );
     answer(
         &mut rt,
         &id,
@@ -843,6 +845,10 @@ fn a_review_belongs_to_one_revision_and_cancel_never_sends_it() {
     );
     assert!(rt.state.pulls.guide.seen.is_empty());
     assert!(rt.state.pulls.review.is_none());
+    assert_eq!(
+        rt.state.pulls.act_error.as_deref(),
+        Some("New commits since you reviewed. Review again.")
+    );
     press(&mut rt, "pulls-tab-Conversation");
     press(&mut rt, "pulls-review");
     assert!(rt.find("pulls-approve").is_none());

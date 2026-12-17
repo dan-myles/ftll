@@ -599,6 +599,13 @@ pub fn github_files(s: &mut State) {
     s.pulls.diff.set_collapsed(1, true);
 }
 
+pub fn github_head_moved(s: &mut State) {
+    github_files(s);
+    s.pulls.guide.seen.clear();
+    s.pulls.act_error =
+        Some(ftll_protocol::RpcError::head_moved(&s.pulls.page.as_ref().unwrap().head_oid).message);
+}
+
 pub fn github_review(s: &mut State) {
     github_files(s);
     s.pulls.review = Some(super::review::Draft {

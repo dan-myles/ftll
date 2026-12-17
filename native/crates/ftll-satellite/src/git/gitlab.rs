@@ -566,13 +566,14 @@ impl Forge for Repo {
                     self.write(dir, &format!("{path}/notes"), "POST", &[format!("body={body}")])
                         .await
                 }
-                pulls::Act::Review { verdict, body } => match verdict {
+                pulls::Act::Review { head, verdict, body } => match verdict {
                     pulls::Verdict::Comment => {
                         self.write(dir, &format!("{path}/notes"), "POST", &[format!("body={body}")])
                             .await
                     }
                     pulls::Verdict::Approve if body.trim().is_empty() => {
-                        self.write(dir, &format!("{path}/approve"), "POST", &[]).await
+                        self.write(dir, &format!("{path}/approve"), "POST", &[format!("sha={head}")])
+                            .await
                     }
                     pulls::Verdict::Approve => unsupported("Approval with a comment in one action"),
                     pulls::Verdict::RequestChanges => unsupported("Requesting changes"),

@@ -392,15 +392,21 @@ pub(super) async fn act(
             args
         }
         Act::Comment { body } => vec!["pr".into(), "comment".into(), n, format!("--body={body}")],
-        Act::Review { verdict, body } => {
-            let verdict = match verdict {
-                Verdict::Approve => "--approve",
-                Verdict::RequestChanges => "--request-changes",
-                Verdict::Comment => "--comment",
+        Act::Review { head, verdict, body } => {
+            let event = match verdict {
+                Verdict::Approve => "APPROVE",
+                Verdict::RequestChanges => "REQUEST_CHANGES",
+                Verdict::Comment => "COMMENT",
             };
-            let mut args = vec!["pr".into(), "review".into(), n, verdict.into()];
+            let mut args = vec![
+                "api".into(),
+                "--method=POST".into(),
+                format!("repos/{{owner}}/{{repo}}/pulls/{number}/reviews"),
+                format!("--raw-field=commit_id={head}"),
+                format!("--raw-field=event={event}"),
+            ];
             if !body.trim().is_empty() {
-                args.push(format!("--body={body}"));
+                args.push(format!("--raw-field=body={body}"));
             }
             args
         }
@@ -561,7 +567,7 @@ impl<B: Backend> Orchestrator<B> {
                 let held = self.git.repo_lock(&dir.join(format!(".ftll-pr-{number}")));
                 let _held = held.lock().await;
                 let branch = match &act {
-                    Act::LineComment { head, .. } => {
+                    Act::LineComment { head, .. } | Act::Review { head, .. } => {
                         verify_head(forge.as_ref(), &dir, number, head).await?;
                         None
                     }

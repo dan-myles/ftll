@@ -302,6 +302,7 @@ case "$5 $6" in
   "GET $base/issues?state=opened&scope=assigned_to_me&order_by=updated_at&per_page=10&search=")
     echo '[{"iid":42,"web_url":"https://gitlab.com/acme/tools/app/-/issues/42","title":"First launch","state":"opened"}]' ;;
   "POST $base/merge_requests/7/notes") test "$7 $8" = '--raw-field body=@literal' ;;
+  "POST $base/merge_requests/7/approve") test "$7 $8" = '--raw-field sha=0123456789abcdef' ;;
   "PUT $base/merge_requests/7/merge") test "$7 $8 $9 ${10} ${11} ${12}" = '--raw-field sha=0123456789abcdef --field squash=true --field should_remove_source_branch=true' ;;
   *) echo "unexpected $*" >&2; exit 2 ;;
 esac
@@ -373,6 +374,7 @@ esac
     }
     for act in [
         pulls::Act::Review {
+            head: view.head_oid.clone(),
             verdict: pulls::Verdict::Comment,
             body: "@literal".into(),
         },
@@ -406,6 +408,22 @@ esac
     let calls = fs::read_to_string(root.join("calls")).unwrap();
     assert_eq!(calls.matches("--method PUT").count(), 1);
     assert_eq!(calls.matches("--method POST").count(), 1);
+    app.command(Command::Pulls(pulls::Command::Act {
+        project: id.clone(),
+        number: 7,
+        act: pulls::Act::Review {
+            head: view.head_oid.clone(),
+            verdict: pulls::Verdict::Approve,
+            body: String::new(),
+        },
+    }))
+    .await
+    .unwrap();
+    let calls = fs::read_to_string(root.join("calls")).unwrap();
+    assert_eq!(
+        calls.matches("/approve --raw-field sha=0123456789abcdef").count(),
+        1
+    );
     git(
         &repo,
         &["remote", "set-url", "origin", "https://github.com/acme/app.git"],

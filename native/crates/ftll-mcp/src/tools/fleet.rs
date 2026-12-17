@@ -39,10 +39,10 @@ Construct. Pass `destination` with an optional `parent` path and `folder` name f
  `pin`, \
 `archive`, `trust` change one; `identity` sets its display `name` and `icon` (omit to clear), and optionally `color`; `models` and `slash_commands` list what its agent harness offers, `usage_limits` the \
 account's allowance; `worktrees` \
-lists its git worktrees on an optional `machine` or the machine of a `thread`; `resolve_pr` looks up a pull request. Its pull requests on GitHub, through `gh` on \
-its machine: `prs` (`filter`: open, review_requested, mine, closed; `query` in GitHub's search syntax, optional `captain` id for a named swarm's linked PRs among the first 100 matches), `pr` \
+lists its git worktrees on an optional `machine` or the machine of a `thread`; `resolve_pr` looks up a pull request. Its GitHub pull requests go through the Construct: \
+`prs` (`filter`: open, review_requested, mine, closed; `query` in GitHub's search syntax, optional `captain` id for a named swarm's linked PRs among the first 100 matches), `pr` \
 (`number`) reads one with its checks, reviews, inline comments, stack and files, `pr_diff` (`number`, optional reviewed `head`) its diff, `pr_guide` (`number`, `head`, `thread` in this project) uses the text model for a review guide, and `pr_act` \
-(`number`, `act`: comment with `body`; line_comment with reviewed `head`, `path`, `side` LEFT or RIGHT, `line`, optional first line `start`, and `body`; line_reply with the thread root `parent` id and `body`; review with `verdict` approve, request_changes or comment and `body`; \
+(`number`, `act`: comment with `body`; line_comment with reviewed `head`, `path`, `side` LEFT or RIGHT, `line`, optional first line `start`, and `body`; line_reply with the thread root `parent` id and `body`; review with reviewed `head`, `verdict` approve, request_changes or comment and `body`; \
 merge with `method` squash, merge or rebase, `head` the commit reviewed and `delete_branch`; labels or reviewers \
 with `add` and `remove`; close; reopen; ready) acts on one. Its issues the same way: `issues` (`filter`: open, \
 assigned, created, closed; `query`), `issue` (`number`), and `issue_act` (`number`, `act`: comment with `body`; \

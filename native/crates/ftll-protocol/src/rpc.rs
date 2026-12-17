@@ -235,6 +235,7 @@ pub enum ErrorCode {
     NotFound,
     /// The request conflicts with current state, such as sending while a run is going.
     Conflict,
+    HeadMoved,
     /// A deadline-bound first turn stays with its sender until a slot opens.
     NoThreadSlot,
     /// The backend doesn't do this.
@@ -261,6 +262,8 @@ pub enum ErrorCode {
 pub struct RpcError {
     pub code: ErrorCode,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_head: Option<Box<str>>,
 }
 
 impl RpcError {
@@ -268,6 +271,15 @@ impl RpcError {
         Self {
             code,
             message: message.into(),
+            current_head: None,
+        }
+    }
+
+    pub fn head_moved(current: &str) -> Self {
+        Self {
+            code: ErrorCode::HeadMoved,
+            message: "New commits since you reviewed. Review again.".into(),
+            current_head: Some(current.into()),
         }
     }
 
