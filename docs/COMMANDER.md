@@ -449,7 +449,8 @@ path is the guaranteed one and the import is the upgrade.
 - **Freeze.** Under the thread's composer gate the source refuses a running thread (unless
   `interrupt`, which stops the run and waits for it to end), an open ask or subagent card (OpenCode
   can ask on its own, with no run), a non-empty queue and an unconfirmed delivery, then records
-  the thread frozen (`transfer_out`, satellite subject `transfer`, step 1).
+  the thread frozen with a `thread.frozen` event, which keeps `transfer_out` (satellite subject
+  `transfer`, step 1); a thaw or release logs `thread.thawed` (protocol 154), so mirrors see both.
   From then on every command that changes the thread is refused, and a message is refused where it
   would be admitted, under the same gate.
 - **Export.** The manifest (thread, runs, items, message ids, attachment bytes, `session_from`,

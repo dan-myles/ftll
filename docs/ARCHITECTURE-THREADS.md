@@ -284,6 +284,7 @@ ships alone. Status as of 2026-12-17.
 | P4 | `Core::place_pinned` for the three "pinned, else Auto" wrappers | 3 wrappers | done, `1d68d3b` |
 | P4b | `eligible()` shared by `place_with_layout`, swarm `pick` and `copy_for_thread`, each keeping its preference; errands and `captain::place_for` through it | 3 copies of the role rule | next |
 | P5 | One owner for the satellite's view of its harness: `Deferred`, `Restricted` and the loadout's `{running, wanted, restarting}` read one state the supervisor publishes. Reading `Shared` showed its fields each mean one thing (`connected` is the stream's), so the enum belongs in the satellite, not in `ftll-opencode` | 3 holders | open |
+| D2 | `thread.session_bound`, `thread.frozen`, `thread.thawed` events; `sessions` and `transfer_out` rows follow them; protocol 154 | 2 tables written outside the log | done |
 | P6 | Satellite session map owned by `Inner::commit` (bind on `batch.session`, unbind on relocate and `ThreadDeleted`), the six hand-written updates gone; then the backend forgets unbound sessions | 6 writers | done, `c5ec2ad`; the backend forgetting unbound sessions is open |
 | P7 | Commander `crate::wake::run` for swarm, captain and hub | 3 copies of the loop | done, `b2ea202`; the scheduler's two inner loops are different and stay |
 | P8 | Construct registry owns online state and link generations; gate every notice | 3 copies of online | open |

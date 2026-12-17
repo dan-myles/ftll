@@ -342,7 +342,8 @@ use serde::{Deserialize, Serialize};
 /// 151: project colours, archive dates and worktree queries by checkout machine.
 /// 152: fleet release attempts, targeted retries, client staging and structured version refusals.
 /// 153: a satellite names its machine in `Hello`, and one paired as another machine is refused.
-pub const PROTOCOL_VERSION: u32 = 153;
+/// 154: a thread's backend session and its freezing for a move are events in its log.
+pub const PROTOCOL_VERSION: u32 = 154;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

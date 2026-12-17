@@ -320,6 +320,10 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         | Event::QueueMoved { .. }
         | Event::QueueFailed { .. }
         | Event::ThreadSessionStarted { .. }
+        // Threads across machines (A2): the satellite's sessions and transfer_out
+        | Event::ThreadSessionBound { .. }
+        | Event::ThreadFrozen { .. }
+        | Event::ThreadThawed { .. }
         | Event::DeliveryFailed { .. }
         | Event::DeliveryRetrying { .. }
         | Event::DeliveryDiscarded { .. }

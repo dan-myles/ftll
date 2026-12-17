@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Millis;
 use crate::composer::{QueuedMessage, Usage};
-use crate::ids::{ProjectId, QueuedId, RunId, Seq, ThreadId, TurnItemId};
+use crate::ids::{MachineId, ProjectId, QueuedId, RunId, Seq, ThreadId, TurnItemId};
 use crate::model::{
     PermissionGrant, Project, ProjectTrust, Run, RunOutcome, RuntimeMode, Thread, ThreadStatus, TurnItem,
 };
@@ -182,6 +182,27 @@ pub enum Event {
     /// rewound to.
     #[serde(rename = "thread.session_started")]
     ThreadSessionStarted { thread: ThreadId, ordinal: u64 },
+    // Threads across machines (A2)
+    /// `thread` runs on the backend's session `session` from now on, in place of any before it.
+    /// `fresh`: the session holds nothing told yet (a new one, not a fork or an import).
+    #[serde(rename = "thread.session_bound")]
+    ThreadSessionBound {
+        thread: ThreadId,
+        backend: String,
+        session: String,
+        fresh: bool,
+    },
+    /// `thread` is held for the move `transfer` to `to`: nothing changes it here until it thaws
+    /// or leaves.
+    #[serde(rename = "thread.frozen")]
+    ThreadFrozen {
+        thread: ThreadId,
+        transfer: String,
+        to: MachineId,
+    },
+    /// The move `transfer` let go of `thread`: it was rolled back, or the thread left.
+    #[serde(rename = "thread.thawed")]
+    ThreadThawed { thread: ThreadId, transfer: String },
     /// The message for `item` may not have reached the backend.
     #[serde(rename = "delivery.failed")]
     DeliveryFailed {
@@ -297,6 +318,10 @@ impl Event {
             | Event::QueueMoved { thread, .. }
             | Event::QueueFailed { thread, .. }
             | Event::ThreadSessionStarted { thread, .. }
+            // Threads across machines (A2)
+            | Event::ThreadSessionBound { thread, .. }
+            | Event::ThreadFrozen { thread, .. }
+            | Event::ThreadThawed { thread, .. }
             | Event::QueueReturned { thread, .. }
             | Event::ItemWithdrawn { thread, .. }
             | Event::DeliveryFailed { thread, .. }
@@ -366,6 +391,10 @@ impl Event {
                 | Event::QueueMoved { .. }
                 | Event::QueueFailed { .. }
                 | Event::ThreadSessionStarted { .. }
+                // Threads across machines (A2)
+                | Event::ThreadSessionBound { .. }
+                | Event::ThreadFrozen { .. }
+                | Event::ThreadThawed { .. }
                 | Event::QueueReturned { .. }
                 | Event::ItemWithdrawn { .. }
                 | Event::DeliveryFailed { .. }

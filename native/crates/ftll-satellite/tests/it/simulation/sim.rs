@@ -2395,6 +2395,11 @@ struct Checker {
     trace: Vec<String>,
     /// Ids in order of first appearance, so traces compare across runs.
     names: BTreeMap<String, usize>,
+    // Threads across machines (A2): what the log says of each thread's session and moves.
+    /// Threads with a backend session bound in the log.
+    bound: BTreeSet<ThreadId>,
+    /// Threads the log shows frozen, and the move holding each.
+    frozen: BTreeMap<ThreadId, String>,
 }
 
 impl Checker {
@@ -2513,7 +2518,28 @@ impl Checker {
         for record in records {
             self.after = record.seq.0;
             match record.event {
+                Event::ThreadSessionBound { thread, .. } => {
+                    self.bound.insert(thread);
+                }
+                Event::ThreadFrozen { thread, transfer, .. } => {
+                    if let Some(held) = self.frozen.insert(thread.clone(), transfer) {
+                        self.violations
+                            .push(format!("{thread} frozen again while {held} holds it"));
+                    }
+                }
+                Event::ThreadThawed { thread, transfer } => {
+                    if self.frozen.remove(&thread).as_ref() != Some(&transfer) {
+                        self.violations
+                            .push(format!("{thread} thawed from {transfer}, which didn't hold it"));
+                    }
+                }
                 Event::RunStarted { run } => {
+                    if !self.bound.contains(&run.thread) {
+                        self.violations.push(format!(
+                            "a run started in {} before its session was bound",
+                            run.thread
+                        ));
+                    }
                     self.threads.insert(run.id.clone(), run.thread.clone());
                     if let Some(limit) = self.thread_slots {
                         let busy = self
@@ -2546,6 +2572,13 @@ impl Checker {
                 }
                 Event::ItemUpserted { item } => {
                     let n = self.name(&item.id.0);
+                    if !self.items.contains_key(&item.id)
+                        && matches!(item.body, TurnItemBody::UserMessage { .. })
+                        && let Some(transfer) = self.frozen.get(&item.thread)
+                    {
+                        self.violations
+                            .push(format!("message {n} admitted while {transfer} held its thread"));
+                    }
                     if let Some(run) = &item.run
                         && self.threads.get(run) != Some(&item.thread)
                     {

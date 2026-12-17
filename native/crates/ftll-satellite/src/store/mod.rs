@@ -29,7 +29,7 @@ pub struct Batch {
     pub events: Vec<Event>,
     /// A clone ends in the transaction that registers its folder. Recovery only removes unfinished jobs.
     pub cloned: Option<ftll_protocol::repo::CloneJob>,
-    /// A new thread's backend session.
+    /// A thread's backend session from now on, logged as `thread.session_bound`.
     pub session: Option<(ThreadId, String, SessionId)>,
     /// The reply to remember for a command's request id.
     pub receipt: Option<(RequestId, Reply)>,
@@ -85,6 +85,40 @@ impl std::ops::Deref for Store {
     }
 }
 
+/// Where a thread runs and whether a move holds it, as its log says: the `sessions` and
+/// `transfer_out` rows follow these events only.
+fn bound(tx: &rusqlite::Transaction<'_>, event: &Event) -> Result<()> {
+    match event {
+        Event::ThreadSessionBound {
+            thread,
+            backend,
+            session,
+            fresh,
+        } => {
+            // S4: a session just started holds nothing told yet; one forked holds history.
+            let mark = fresh.then_some("");
+            tx.execute(
+                "INSERT OR REPLACE INTO sessions (thread, backend, session, mark) VALUES (?1, ?2, ?3, ?4)",
+                params![thread.as_str(), backend, session, mark],
+            )?;
+        }
+        Event::ThreadFrozen { thread, transfer, to } => {
+            tx.execute(
+                "INSERT INTO transfer_out (thread, transfer, to_machine) VALUES (?1, ?2, ?3)",
+                params![thread.as_str(), transfer, to.as_str()],
+            )?;
+        }
+        Event::ThreadThawed { thread, transfer } => {
+            tx.execute(
+                "DELETE FROM transfer_out WHERE thread = ?1 AND transfer = ?2",
+                params![thread.as_str(), transfer],
+            )?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         Ok(Self {
@@ -109,7 +143,17 @@ impl Store {
                 [old.as_str()],
             )?;
         }
-        for event in batch.events {
+        let mut events = batch.events;
+        if let Some((thread, backend, session)) = batch.session {
+            events.push(Event::ThreadSessionBound {
+                thread,
+                backend,
+                session: session.0,
+                fresh: batch.fresh,
+            });
+        }
+        for event in events {
+            bound(append.tx(), &event)?;
             if let Event::ThreadDeleted { thread } = &event {
                 // The satellite's rows refer to the thread's items, so they go first.
                 forget_thread(append.tx(), thread)?;
@@ -131,14 +175,6 @@ impl Store {
         }
         if let Some(outbound) = &batch.outbound {
             composer::save_outbound(tx, outbound)?;
-        }
-        if let Some((thread, backend, session)) = batch.session {
-            // S4: a session just started holds nothing told yet; one forked holds history.
-            let mark = batch.fresh.then_some("");
-            tx.execute(
-                "INSERT OR REPLACE INTO sessions (thread, backend, session, mark) VALUES (?1, ?2, ?3, ?4)",
-                params![thread.as_str(), backend, session.0, mark],
-            )?;
         }
         for (session, mark) in batch.marks {
             tx.execute(

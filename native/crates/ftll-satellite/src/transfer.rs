@@ -573,7 +573,7 @@ impl<B: Backend> Orchestrator<B> {
         let gate = self.enter_thread(&thread).await;
         let (t, row) = (thread.clone(), (transfer.clone(), to.clone()));
         let title = found.title.clone();
-        self.with(move |inner, _| {
+        self.with(move |inner, live| {
             if inner.active.contains_key(&t) {
                 return Err(conflict(format!(
                     "“{title}” is working. Stop it first, or move it and stop it."
@@ -606,14 +606,18 @@ impl<B: Backend> Orchestrator<B> {
                     "A message's delivery isn't confirmed yet. Retry or discard it first.",
                 ));
             }
-            inner
-                .store
-                .conn()
-                .execute(
-                    "INSERT INTO transfer_out (thread, transfer, to_machine) VALUES (?1, ?2, ?3)",
-                    params![t.as_str(), row.0, row.1.as_str()],
-                )
-                .map_err(sql)?;
+            let frozen = Event::ThreadFrozen {
+                thread: t,
+                transfer: row.0,
+                to: row.1,
+            };
+            inner.commit(
+                live,
+                Batch {
+                    events: vec![frozen],
+                    ..Batch::default()
+                },
+            )?;
             Ok(())
         })
         .await?;
@@ -1280,14 +1284,20 @@ impl<B: Backend> Orchestrator<B> {
 
     async fn forget_frozen(&self, thread: &ThreadId, transfer: &str) -> Result<(), RpcError> {
         let (t, done) = (thread.clone(), transfer.to_owned());
-        self.with(move |inner, _| {
-            inner.store.conn().execute(
-                "DELETE FROM transfer_out WHERE thread = ?1 AND transfer = ?2",
-                params![t.as_str(), done],
+        self.with(move |inner, live| {
+            let thawed = Event::ThreadThawed {
+                thread: t,
+                transfer: done,
+            };
+            inner.commit(
+                live,
+                Batch {
+                    events: vec![thawed],
+                    ..Batch::default()
+                },
             )
         })
-        .await
-        .map_err(sql)?;
+        .await?;
         let mut frozen = lock(&self.transfer.frozen);
         if frozen.get(thread).is_some_and(|(held, _)| held == transfer) {
             frozen.remove(thread);

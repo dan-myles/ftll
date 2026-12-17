@@ -108,7 +108,7 @@ fn projections_follow_the_log() {
     assert_eq!(shell.threads[0].status, ThreadStatus::Running);
 
     let snapshot = store.thread_snapshot(&"t1".into()).unwrap().unwrap();
-    assert_eq!(snapshot.seq, Seq(5));
+    assert_eq!(snapshot.seq, Seq(6));
     assert_eq!(
         snapshot.items[0].body,
         TurnItemBody::AssistantMessage {
@@ -146,8 +146,8 @@ fn shell_and_thread_replays_filter_the_log() {
         .collect();
     assert_eq!(
         shell,
-        [1, 2, 3],
-        "transcript detail stays out of the shell stream"
+        [1, 2, 4],
+        "the session binding and transcript detail stay out of the shell stream"
     );
     let thread: Vec<u64> = store
         .events_after(Seq(2), Some(&"t1".into()))
@@ -155,7 +155,7 @@ fn shell_and_thread_replays_filter_the_log() {
         .iter()
         .map(|r| r.seq.0)
         .collect();
-    assert_eq!(thread, [3, 4, 5]);
+    assert_eq!(thread, [3, 4, 5, 6]);
 }
 
 #[test]
@@ -177,7 +177,7 @@ fn receipts_sessions_and_the_log_id_survive_a_reopen() {
         store.session(&"t1".into()).unwrap(),
         Some(SessionId("ses_1".into()))
     );
-    assert_eq!(store.last_seq().unwrap(), Seq(2));
+    assert_eq!(store.last_seq().unwrap(), Seq(3));
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn a_failed_batch_writes_nothing() {
         ..Batch::default()
     });
     assert!(duplicate.is_err());
-    assert_eq!(store.last_seq().unwrap(), Seq(2));
+    assert_eq!(store.last_seq().unwrap(), Seq(3));
 }
 
 #[test]
