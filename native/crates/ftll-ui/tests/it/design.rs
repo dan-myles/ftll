@@ -88,6 +88,39 @@ fn open(scene: &str, dark: bool) -> Runtime<State> {
 /// `uv`. Live dither steps by moving its texture's `uv`; but the glyph atlas is shared by the whole
 /// test process, and another test's text can move a glyph in it, changing that glyph's `uv` while
 /// the frame looks the same. A still scene is checked without `uv`.
+/// Runs `check` on each item over `RUST_TEST_THREADS` threads (4 when unset) and returns the
+/// results in the items' order. Each item builds its own runtime; the threads share nothing else.
+fn par_map<I: Sync, T: Send>(items: &[I], check: impl Fn(&I) -> T + Sync) -> Vec<T> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::env::var("RUST_TEST_THREADS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(4usize)
+        .clamp(1, items.len().max(1));
+    let mut found: Vec<(usize, T)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut found = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(item) = items.get(i) else {
+                            return found;
+                        };
+                        found.push((i, check(item)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+            .collect()
+    });
+    found.sort_by_key(|(i, _)| *i);
+    found.into_iter().map(|(_, t)| t).collect()
+}
+
 fn fingerprint(rt: &Runtime<State>, uv: bool) -> u64 {
     // A multiply-xor mix, not SipHash: it runs on every frame of every scene, and SipHash's
     // unoptimized build was most of what the frame checks cost.
@@ -143,8 +176,8 @@ fn source_uses_tokens_only() {
 
 #[test]
 fn every_scene_renders_with_tokens_only_and_holds_its_layout() {
-    let mut problems = Vec::new();
-    for (scene, _) in SCENES {
+    let problems = par_map(SCENES, |(scene, _)| {
+        let mut problems = Vec::new();
         for dark in [true, false] {
             let rt = open(scene, dark);
             let els = rt.elements();
@@ -172,7 +205,9 @@ fn every_scene_renders_with_tokens_only_and_holds_its_layout() {
                 problems.push(format!("{scene} ({look}) layout: {p}"));
             }
         }
-    }
+        problems
+    })
+    .concat();
     assert!(
         problems.is_empty(),
         "{} problems:\n{}",
@@ -245,13 +280,13 @@ fn the_brand_is_the_ftll_mark() {
 
 #[test]
 fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
-    let (mut wrong, mut still, mut live) = (Vec::new(), 0, 0);
-    for (scene, _) in SCENES {
+    let found = par_map(SCENES, |(scene, _)| {
+        let (mut wrong, mut still, mut live) = (Vec::new(), 0, 0);
         // The stress thread is for frame budgets; the undo toast leaves on its own 5 s clock.
         // Motion (A1): a `motion-` scene plays a scripted feed; `motion::tests` holds it to rest.
         // N2: a reading under way checks for its end at 4 Hz (the synthesizer has no safe callback).
         if matches!(*scene, "stress" | "sidebar-toast" | "read-aloud") || scene.starts_with("motion-") {
-            continue;
+            return (wrong, still, live);
         }
         let mut rt = open(scene, true);
         // Exercise the live canvas first. Stop traffic before measuring the same scene at rest.
@@ -349,6 +384,13 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
                 "{scene}: Reduce Motion drew {draws} frames at rest, next wake {wake:?}"
             ));
         }
+        (wrong, still, live)
+    });
+    let (mut wrong, mut still, mut live) = (Vec::new(), 0, 0);
+    for (w, s, l) in found {
+        wrong.extend(w);
+        still += s;
+        live += l;
     }
     println!("{still} still scenes drew nothing; {live} live scenes stepped at 12 fps");
     assert!(
@@ -362,9 +404,8 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
 /// and narrows beside it (1440); with no room it floats over a scrim instead (1180).
 #[test]
 fn no_text_runs_under_the_docked_panel() {
-    let mut problems = Vec::new();
-    let mut docked = 0;
-    for (scene, setter) in SCENES {
+    let found = par_map(SCENES, |(scene, setter)| {
+        let (mut problems, mut docked) = (Vec::new(), 0);
         for width in [1180.0, 1440.0] {
             let mut state = State::default();
             setter(&mut state);
@@ -389,7 +430,10 @@ fn no_text_runs_under_the_docked_panel() {
                 problems.push(format!("{scene} at {width}: {p}"));
             }
         }
-    }
+        (problems, docked)
+    });
+    let docked: usize = found.iter().map(|(_, d)| d).sum();
+    let problems = found.into_iter().flat_map(|(p, _)| p).collect::<Vec<_>>();
     assert!(docked > 10, "the panel docked in {docked} scenes");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

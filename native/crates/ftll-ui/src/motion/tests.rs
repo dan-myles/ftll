@@ -22,6 +22,39 @@ fn motion_scenes() -> impl Iterator<Item = (&'static str, fn(&mut State))> {
         .copied()
 }
 
+/// Runs `check` on each item over `RUST_TEST_THREADS` threads (4 when unset) and returns the
+/// results in the items' order. Each item builds its own runtime; the threads share nothing else.
+fn par_map<I: Sync, T: Send>(items: &[I], check: impl Fn(&I) -> T + Sync) -> Vec<T> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::env::var("RUST_TEST_THREADS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(4usize)
+        .clamp(1, items.len().max(1));
+    let mut found: Vec<(usize, T)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut found = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(item) = items.get(i) else {
+                            return found;
+                        };
+                        found.push((i, check(item)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+            .collect()
+    });
+    found.sort_by_key(|(i, _)| *i);
+    found.into_iter().map(|(_, t)| t).collect()
+}
+
 fn open(scene: fn(&mut State), reduced: bool) -> Runtime<State> {
     let mut state = State::default();
     scene(&mut state);
@@ -163,7 +196,6 @@ fn play_out(rt: &mut Runtime<State>) -> (usize, Option<std::time::Duration>) {
 
 #[test]
 fn every_motion_scene_comes_to_rest_in_full_and_reduced_motion() {
-    let mut wrong = Vec::new();
     // Include static loading, empty and recovery screens. Only a visible
     // activity mark may keep ticking, and never under Reduce Motion.
     let states = SCENES
@@ -185,7 +217,9 @@ fn every_motion_scene_comes_to_rest_in_full_and_reduced_motion() {
                 )
         })
         .copied();
-    for (name, scene) in motion_scenes().chain(states) {
+    let scenes: Vec<_> = motion_scenes().chain(states).collect();
+    let wrong = par_map(&scenes, |&(name, scene)| {
+        let mut wrong = Vec::new();
         for reduced in [false, true] {
             let mut rt = open(scene, reduced);
             let (drawing, wake) = play_out(&mut rt);
@@ -202,7 +236,9 @@ fn every_motion_scene_comes_to_rest_in_full_and_reduced_motion() {
                 ));
             }
         }
-    }
+        wrong
+    })
+    .concat();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
@@ -594,8 +630,9 @@ fn check_sidebar_titles(scene: &str, rec: &motion_gate::Recording) {
 /// spring, and nothing asks for frames after the motion ended.
 #[test]
 fn the_beats_spring_without_snapping() {
-    let mut wrong = Vec::new();
-    for (name, scene) in motion_scenes() {
+    let scenes: Vec<_> = motion_scenes().collect();
+    let wrong = par_map(&scenes, |&(name, scene)| {
+        let mut wrong = Vec::new();
         let mut run = Run::new(open(scene, false), 60.0);
         run.step();
         while run.rt.state.motion.scripted() && run.rec.frames < 60 * 30 {
@@ -1219,7 +1256,9 @@ fn the_beats_spring_without_snapping() {
                 println!("noted {name}: {f}");
             }
         }
-    }
+        wrong
+    })
+    .concat();
     assert!(wrong.is_empty(), "{} snaps:\n{}", wrong.len(), wrong.join("\n"));
 }
 
@@ -2317,8 +2356,8 @@ fn play_moment(scene: &str, what: &str, act: Act, reduced: bool) -> Run<State> {
 /// at once by design (its title carries `MotionIntent::CUT`).
 #[test]
 fn the_common_moments_spring_without_snapping() {
-    let mut wrong = Vec::new();
-    for (scene, what, act) in common_moments() {
+    let wrong = par_map(&common_moments(), |&(scene, what, act)| {
+        let mut wrong = Vec::new();
         let run = play_moment(scene, what, act, false);
         for f in run.finish() {
             if SNAPS.contains(&f.kind) {
@@ -2339,7 +2378,9 @@ fn the_common_moments_spring_without_snapping() {
                 wrong.push(detail);
             }
         }
-    }
+        wrong
+    })
+    .concat();
     assert!(
         wrong.is_empty(),
         "{} motion failures\n{}",
@@ -2751,24 +2792,30 @@ fn under_reduce_motion_nothing_travels() {
             "{scene}/{what} travels in full motion"
         );
     }
-    let mut wrong = Vec::new();
-    for (name, scene) in motion_scenes() {
+    let scenes: Vec<_> = motion_scenes().collect();
+    let mut wrong = par_map(&scenes, |&(name, scene)| {
         let mut run = Run::new(open(scene, true), 60.0);
         run.step();
         while run.rt.state.motion.scripted() && run.rec.frames < 60 * 30 {
             run.step();
         }
         run.play(1.5);
-        wrong.extend(travels(&run.rec).into_iter().map(|e| format!("{name}: {e}")));
-    }
-    for (scene, what, act) in common_moments() {
-        let run = play_moment(scene, what, act, true);
-        wrong.extend(
+        travels(&run.rec)
+            .into_iter()
+            .map(|e| format!("{name}: {e}"))
+            .collect::<Vec<_>>()
+    })
+    .concat();
+    wrong.extend(
+        par_map(&common_moments(), |&(scene, what, act)| {
+            let run = play_moment(scene, what, act, true);
             travels(&run.rec)
                 .into_iter()
-                .map(|e| format!("{scene}/{what}: {e}")),
-        );
-    }
+                .map(|e| format!("{scene}/{what}: {e}"))
+                .collect::<Vec<_>>()
+        })
+        .concat(),
+    );
     assert!(wrong.is_empty(), "{} travel:\n{}", wrong.len(), wrong.join("\n"));
 }
 
