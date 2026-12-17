@@ -32,6 +32,7 @@ pub struct Organize {
     pub group: Option<GroupDialog>,
     action: Option<ThreadAction>,
     pub identity: Option<identity::Editor>,
+    details: Option<ftll_protocol::ProjectId>,
     pub import: import::Import,
     pub relocate: relocate::Relocate,
     /// The dialogs' glass admission into the window's blur.
@@ -98,6 +99,7 @@ impl Organize {
             || self.group.is_some()
             || self.action.is_some()
             || self.identity.is_some()
+            || self.details.is_some()
             || self.import.preview.is_some()
             || self.relocate.picker.is_some()
     }
@@ -141,6 +143,7 @@ impl State {
         self.organize.relocate.picker = None;
         self.organize.import.preview = None;
         self.organize.identity = None;
+        self.organize.details = None;
         self.organize.snooze = None;
         self.organize.action = None;
         self.organize.group = None;

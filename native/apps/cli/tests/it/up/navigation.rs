@@ -242,6 +242,70 @@ async fn change(app: &mut Client, wanted: impl Fn(&Event) -> bool) {
 }
 
 #[cfg(target_os = "macos")]
+async fn project_sidebar(
+    desktop: &mut super::macos::Desktop,
+    first: &Thread,
+    second: &ThreadId,
+    repo: &Path,
+) {
+    use super::construct::capture;
+    desktop
+        .click("main", &format!("project-menu-{}", first.project))
+        .await;
+    capture(desktop, "menu-project-details", "project-menu").await;
+    desktop.click("main", "menu-project-details").await;
+    capture(desktop, "identity-edit", "project-details").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    let rows = tree["tree"]["elements"].as_array().unwrap();
+    for fact in ["garden", "Local repository", repo.to_str().unwrap(), "sat-1"] {
+        assert!(
+            rows.iter().any(|e| e["path"]
+                .as_str()
+                .is_some_and(|path| path.contains("project-details/"))
+                && e["text"] == fact),
+            "missing project detail {fact}"
+        );
+    }
+    desktop.click("main", "identity-edit").await;
+    desktop.wait("main", "identity-name").await;
+    desktop.click("main", "identity-cancel").await;
+
+    desktop.click("main", "filter-threads").await;
+    desktop.wait("main", "sidebar-filter").await;
+    desktop
+        .call("input", json!({"window":"main","type":"type","text":"WEATHER"}))
+        .await;
+    let matched = format!("thread-{second}");
+    let hidden = format!("thread-{}", first.id);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            desktop.wait("main", &matched).await;
+            let tree = desktop.call("tree", json!({"window":"main"})).await;
+            let rows = tree["tree"]["elements"].as_array().unwrap();
+            if !rows.iter().any(|e| e["key"] == hidden && e["exiting"] != true)
+                && rows
+                    .iter()
+                    .any(|e| e["text"] == "sat-1" && e["path"].as_str().is_some_and(|p| p.contains(&matched)))
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("Weather notes alone with its machine");
+    capture(desktop, &matched, "sidebar-filter").await;
+    desktop
+        .call("input", json!({"window":"main","type":"key","name":"Escape"}))
+        .await;
+    capture(desktop, "group-named-calendar", "sidebar-grouped").await;
+    desktop.wait("main", &hidden).await;
+    desktop.wait("main", &format!("title-of-{}", first.id)).await;
+    println!(
+        "Project identity showed garden on sat-1 at its exact checkout. WEATHER isolated Weather notes. Escape restored Calendar and the selected thread."
+    );
+}
+
+#[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs a macOS desktop. Run scripts/e2e/macos.sh up::navigation::thread_actions"]
 async fn thread_actions() {
@@ -299,6 +363,7 @@ async fn thread_actions() {
     desktop.click("main", &format!("thread-{}", first.id)).await;
     let selected = format!("title-of-{}", first.id);
     desktop.wait("main", &selected).await;
+    project_sidebar(&mut desktop, &first, &id, &repo).await;
     desktop.click("main", &menu).await;
     capture(&mut desktop, "menu-pin", "thread-menu").await;
     desktop.click("main", "menu-copy").await;

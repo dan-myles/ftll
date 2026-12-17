@@ -88,6 +88,7 @@ pub mod size {
     /// Paper's ThreadRow, with and without a second line.
     pub const THREAD: f32 = 34.0;
     pub const THREAD_TWO: f32 = 50.0;
+    pub const THREAD_LOCATION: f32 = 62.;
     /// Project workspace thread rows in Paper (bH4L).
     pub const SWARM_AGENT: f32 = 64.;
     pub const SWARM_USER: f32 = 60.;
@@ -168,7 +169,7 @@ pub mod radius {
     pub const EXCERPT: f32 = 5.;
     pub const ATTACHMENT: f32 = EXCERPT;
     pub const CHECKBOX: f32 = 4.;
-    pub const SCALE: [f32; 12] = [
+    pub const SCALE: [f32; 13] = [
         DEVICE,
         CHART,
         CHECKBOX,
@@ -179,6 +180,7 @@ pub mod radius {
         CONTROL,
         super::brand::RADIUS_CARD,
         super::brand::RADIUS_FIELD,
+        super::brand::RADIUS_PROJECT,
         super::brand::RADIUS_PHRASE,
         super::brand::RADIUS_SHEET,
     ];

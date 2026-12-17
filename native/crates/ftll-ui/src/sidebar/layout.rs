@@ -31,7 +31,8 @@ pub const WORKING: &str = "Working";
 /// thread is unpinned with its agent working (not waiting on you). A thread in a named group
 /// stays with its group.
 pub fn working(sidebar: &Sidebar, thread: &Thread) -> bool {
-    sidebar.working
+    !sidebar.filtering()
+        && sidebar.working
         && thread.group.is_none()
         && sidebar.grouping == Grouping::Project
         && thread.sidebar.shelf == Shelf::Active
@@ -53,6 +54,9 @@ pub(crate) fn section_of(sidebar: &Sidebar, thread: &Thread) -> Option<RowSectio
     {
         return None;
     }
+    if sidebar.filtering() {
+        return Some(RowSection::Project(thread.project.clone()));
+    }
     Some(match &thread.group {
         Some(name) => RowSection::Named(name.to_lowercase()),
         None if working(sidebar, thread) => RowSection::Working,
@@ -65,7 +69,8 @@ pub(crate) fn section_of(sidebar: &Sidebar, thread: &Thread) -> Option<RowSectio
 /// project, on its open shelves.
 pub fn away_from_project(sidebar: &Sidebar, thread: &Thread) -> bool {
     working(sidebar, thread)
-        || (sidebar.grouping == Grouping::Project
+        || (!sidebar.filtering()
+            && sidebar.grouping == Grouping::Project
             && thread.group.is_some()
             && matches!(thread.sidebar.shelf, Shelf::Active | Shelf::Pinned))
 }
@@ -325,11 +330,30 @@ impl<'a> Layout<'a> {
                 _ => listed.push(thread),
             }
         }
+        let filtering = sidebar.filtering();
+        let grouping = if filtering {
+            let query = sidebar.filter.text.trim().to_lowercase();
+            let matching_projects: std::collections::HashSet<_> = projects
+                .iter()
+                .filter(|p| p.name.to_lowercase().contains(&query))
+                .map(|p| &p.id)
+                .collect();
+            listed.retain(|t| {
+                matching_projects.contains(&t.project)
+                    || t.title.to_lowercase().contains(&query)
+                    || t.group
+                        .as_ref()
+                        .is_some_and(|group| group.to_lowercase().contains(&query))
+            });
+            Grouping::Project
+        } else {
+            sidebar.grouping
+        };
         // Side chats (N1): keep unplaced children next to their parent, even if the parent
         // moves to Working or a named group. An archived, hidden or missing parent leaves
         // its children accessible in their own right. The Inbox still counts each one.
         let mut children: HashMap<&ThreadId, Vec<&Thread>> = HashMap::new();
-        if sidebar.grouping == Grouping::Project && listed.iter().any(|t| side_parent(t).is_some()) {
+        if !filtering && grouping == Grouping::Project && listed.iter().any(|t| side_parent(t).is_some()) {
             let visible: std::collections::HashSet<_> = listed.iter().map(|t| &t.id).collect();
             listed.retain(|t| {
                 if let Some(parent) = side_parent(t)
@@ -354,10 +378,26 @@ impl<'a> Layout<'a> {
         // Projects whose threads list elsewhere (in a group, or Working): one left with none
         // under it has no header (N1).
         let mut gone_elsewhere: std::collections::HashSet<&ProjectId> = std::collections::HashSet::new();
+        // Working section (N1): by project, unpinned threads whose agent works gather first, and
+        // go back to their project when they finish, fail or need you.
+        if !filtering && sidebar.working && grouping == Grouping::Project {
+            let (mut busy, rest): (Vec<&Thread>, Vec<&Thread>) =
+                listed.into_iter().partition(|t| working(sidebar, t));
+            listed = rest;
+            gone_elsewhere.extend(busy.iter().map(|t| &t.project));
+            if !busy.is_empty() {
+                busy.sort_by(newest);
+                groups.push(Group {
+                    of: Of::Working,
+                    pinned: Vec::new(),
+                    threads: busy,
+                });
+            }
+        }
         // Thread groups (N1): by project, a group's open threads gather under its name, before
-        // the Working section and the projects; pinned ones first. A grouped thread that works
+        // the projects; pinned ones first. A grouped thread that works
         // stays with its group.
-        if sidebar.grouping == Grouping::Project {
+        if !filtering && grouping == Grouping::Project {
             let mut named: std::collections::BTreeMap<String, (&str, Vec<&Thread>, Vec<&Thread>)> =
                 std::collections::BTreeMap::new();
             let mut rest = Vec::with_capacity(listed.len());
@@ -389,23 +429,7 @@ impl<'a> Layout<'a> {
                 });
             }
         }
-        // Working section (N1): by project, unpinned threads whose agent works gather first, and
-        // go back to their project when they finish, fail or need you.
-        if sidebar.working && sidebar.grouping == Grouping::Project {
-            let (mut busy, rest): (Vec<&Thread>, Vec<&Thread>) =
-                listed.into_iter().partition(|t| working(sidebar, t));
-            listed = rest;
-            gone_elsewhere.extend(busy.iter().map(|t| &t.project));
-            if !busy.is_empty() {
-                busy.sort_by(newest);
-                groups.push(Group {
-                    of: Of::Working,
-                    pinned: Vec::new(),
-                    threads: busy,
-                });
-            }
-        }
-        match sidebar.grouping {
+        match grouping {
             Grouping::Project => {
                 let mut by: HashMap<&ProjectId, (Vec<&Thread>, Vec<&Thread>)> = HashMap::new();
                 for thread in listed {
@@ -418,7 +442,10 @@ impl<'a> Layout<'a> {
                 }
                 for project in &projects {
                     let (mut pinned, mut threads) = by.remove(&project.id).unwrap_or_default();
-                    if pinned.is_empty() && threads.is_empty() && gone_elsewhere.contains(&project.id) {
+                    if pinned.is_empty()
+                        && threads.is_empty()
+                        && (filtering || gone_elsewhere.contains(&project.id))
+                    {
                         continue;
                     }
                     pinned.sort_by(by_place);
@@ -469,13 +496,13 @@ impl<'a> Layout<'a> {
 
         let mut order: Vec<&ThreadId> = Vec::new();
         for group in groups.iter().filter(|_| sidebar.view != View::Inbox) {
-            if group.id().is_some_and(|id| sidebar.collapsed.contains(&id)) {
+            if !filtering && group.id().is_some_and(|id| sidebar.collapsed.contains(&id)) {
                 continue;
             }
             order.extend(group.pinned.iter().chain(&group.threads).map(|t| &t.id));
         }
         for (fold, threads) in [(Fold::Snoozed, &snoozed), (Fold::Settled, &settled)] {
-            if sidebar.open_folds.contains(&fold) && sidebar.view != View::Inbox {
+            if !filtering && sidebar.open_folds.contains(&fold) && sidebar.view != View::Inbox {
                 order.extend(threads.iter().map(|t| &t.id));
             }
         }

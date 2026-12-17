@@ -52,6 +52,12 @@ impl State {
                 {
                     self.sidebar.regenerating = None;
                 }
+                if let Reply::Workspace(ftll_protocol::files::Reply::Editors { editors }) = reply
+                    && let Some(menu) = &mut self.sidebar.menu
+                    && matches!(&menu.editors, Some(super::menus::Editors::Loading(id)) if id == request)
+                {
+                    menu.editors = Some(super::menus::Editors::Ready(editors.clone()));
+                }
                 self.sidebar_replied(request, reply);
             }
             Update::Failed {
@@ -68,6 +74,10 @@ impl State {
                 } else if matches!(command, Some(Command::ThreadRegenerateTitle { .. })) {
                     // A newer request or a manual rename superseded this one.
                     return true;
+                }
+                if matches!(self.sidebar.menu.as_ref().and_then(|m| m.editors.as_ref()), Some(super::menus::Editors::Loading(id)) if id == request)
+                {
+                    self.sidebar.menu = None;
                 }
                 if self.sidebar.search.pending.as_ref() == Some(request) {
                     self.sidebar.search.pending = None;

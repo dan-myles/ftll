@@ -148,6 +148,7 @@ pub(crate) fn built_fresh(s: &State) -> Index {
 pub fn structure(s: &State) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let (shell, sidebar) = (&s.store.shell, &s.sidebar);
+    sidebar.filtering().then_some(&sidebar.filter.text).hash(&mut h);
     (
         sidebar.list.changes.get(),
         sidebar.limit_revision,
@@ -284,6 +285,10 @@ impl Keep {
 
     /// The event's thread now, when the event names one thread and the list's index is current.
     pub fn before(s: &State, update: &Update) -> Option<Keep> {
+        // A rename can add or remove a filter match.
+        if s.sidebar.filtering() {
+            return None;
+        }
         let Update::Stream {
             topic: Topic::Shell,
             item: StreamItem::Event(record),
@@ -810,46 +815,49 @@ fn build(s: &State, version: u64, previous: Option<&Index>) -> Index {
         }
         return index;
     }
-    let swarms = !s.orchestrators.is_empty();
-    if swarms {
+    let filtering = s.sidebar.filtering();
+    if !filtering {
+        let swarms = !s.orchestrators.is_empty();
+        if swarms {
+            push(
+                &mut index,
+                Item::Heading {
+                    section: Section::Swarms,
+                    count: s.orchestrators.len(),
+                    first: true,
+                },
+                "row-swarms-heading".into(),
+            );
+            if !s.sidebar.folded.contains(&Section::Swarms) {
+                for (i, o) in s.orchestrators.iter().enumerate() {
+                    push(&mut index, Item::Swarm(i), format!("row-orchestrator-{}", o.id));
+                }
+            }
+        }
+        if shell.seq.is_none() {
+            return index;
+        }
         push(
             &mut index,
             Item::Heading {
-                section: Section::Swarms,
-                count: s.orchestrators.len(),
-                first: true,
+                section: Section::Threads,
+                count: layout.groups.iter().map(layout::Group::len).sum(),
+                first: !swarms,
             },
-            "row-swarms-heading".into(),
+            "row-projects-heading".into(),
         );
-        if !s.sidebar.folded.contains(&Section::Swarms) {
-            for (i, o) in s.orchestrators.iter().enumerate() {
-                push(&mut index, Item::Swarm(i), format!("row-orchestrator-{}", o.id));
-            }
+        if s.sidebar.folded.contains(&Section::Threads) {
+            return index;
         }
-    }
-    if shell.seq.is_none() {
-        return index;
-    }
-    push(
-        &mut index,
-        Item::Heading {
-            section: Section::Threads,
-            count: layout.groups.iter().map(layout::Group::len).sum(),
-            first: !swarms,
-        },
-        "row-projects-heading".into(),
-    );
-    if s.sidebar.folded.contains(&Section::Threads) {
-        return index;
-    }
-    if layout.projects.is_empty() {
-        push(&mut index, Item::NoProjects, "row-no-projects".into());
+        if layout.projects.is_empty() {
+            push(&mut index, Item::NoProjects, "row-no-projects".into());
+        }
     }
     let drags = |head: &layout::GroupHead| !matches!(head.of, Head::When(_) | Head::Working | Head::Named(_));
     for (g, group) in layout.groups.iter().enumerate() {
         let head = group.head();
-        let collapsed = head.id().is_some_and(|id| s.sidebar.collapsed.contains(&id));
-        let draggable = drags(&head);
+        let collapsed = !filtering && head.id().is_some_and(|id| s.sidebar.collapsed.contains(&id));
+        let draggable = !filtering && drags(&head);
         let slot = index.heads.len();
         push(
             &mut index,
@@ -950,6 +958,7 @@ impl Index {
             Item::Swarm(_) => size::THREAD_TWO,
             // Outbox and the decision queue
             Item::QueueEntry(_) => size::INBOX_ROW,
+            Item::Header { .. } if s.sidebar.filtering() => 39.,
             Item::Header { head, first } => {
                 let top = if *first { 0.0 } else { space::X4 };
                 top + match self.heads[*head].of {
@@ -986,7 +995,7 @@ pub fn view(s: &State, th: &Theme, key: &'static str) -> El {
     let index = index(s);
     let theme = *th;
     // A selected thread the list doesn't hold names no row, which reveals nothing.
-    let selected = s.selected.as_ref().map(|id| format!("row-thread-{id}"));
+    let selected = super::filter::selected(s).map(|id| format!("row-thread-{id}"));
     // The rows' heights move with the drag's drop line and the rows' second lines.
     let rows = (index.keys_version, index.queue_version);
     let heights = (
@@ -1060,7 +1069,7 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
                 return col();
             };
             let ids = &index.sections[*section];
-            let selected = s.selected.as_ref() == Some(&thread.id);
+            let selected = super::filter::selected(s) == Some(&thread.id);
             let renaming = s.sidebar.renaming.as_ref() == Some(&thread.id);
             let version = (
                 s.store.shell.seq,
@@ -1078,7 +1087,16 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
                     s.appearance.look,
                 ),
                 // Working section and thread groups (N1): their rows say their project.
-                layout::away_from_project(&s.sidebar, thread),
+                (
+                    layout::away_from_project(&s.sidebar, thread),
+                    s.sidebar.filtering(),
+                    thread.machine.as_ref().map(|id| {
+                        (
+                            crate::machines::name_of(s, id),
+                            crate::machines::is_offline(s, id),
+                        )
+                    }),
+                ),
                 // Motion (A1): lifted while it crosses another row.
                 s.motion.crossing(&thread.id),
             );
@@ -1113,6 +1131,10 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
             .color(th.ink3)
             .px(space::X2)
             .pt(space::X1),
+        Item::Header { head, .. } if s.sidebar.filtering() => rune::col()
+            .w_full()
+            .pb(3.)
+            .child(crate::search::view::heading(th, &index.heads[*head].title())),
         Item::Header { head, first } => col()
             .w_full()
             .pt(if *first { 0.0 } else { space::X4 })

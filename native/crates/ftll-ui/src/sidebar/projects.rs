@@ -118,6 +118,7 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
                     .grow(1.0)
                     .shrink(),
             )
+            .child(text::line(th, group.len.to_string(), text::LIST_META).color(th.ink3))
             .child(
                 icon_button(th, button_key, th.tr("Group actions"), more(th.ink2))
                     .group_opacity(0.0, 1.0)
@@ -132,6 +133,9 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
     let Some(id) = group.id() else {
         return row()
             .key(group.key())
+            .role("heading")
+            .label(format!("{title}, {}", thread_count(th, group.len)))
+            .pr(space::X2)
             .w_full()
             .h(size::ROW)
             .pl(threads::INDENT)
@@ -141,6 +145,10 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
                     .color(th.ink3)
                     .grow(1.0)
                     .shrink(),
+            )
+            .children(
+                matches!(group.of, Head::Working)
+                    .then(|| text::line(th, group.len.to_string(), text::LIST_META).color(th.ink3)),
             );
     };
     let mark = match &group.of {

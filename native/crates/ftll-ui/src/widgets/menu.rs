@@ -105,29 +105,34 @@ pub fn menu<S: 'static>(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Style {
+pub(crate) enum Style {
     Standard,
     Thread,
+    Project,
     Older,
 }
 
-pub(crate) fn thread_menu<S: 'static>(
+pub(crate) fn sidebar_menu<S: 'static>(
     th: &Theme,
     at: &MenuAt,
     entries: Vec<Entry<S>>,
-    older: bool,
+    style: Style,
     window: (f32, f32),
     dismiss: fn(&mut S),
     mounted: fn(&mut S),
 ) -> El {
-    let (width, pad, gap, style) = if older {
-        (276., 12., 5., Style::Older)
-    } else {
-        (256., 6., 1., Style::Thread)
+    let (width, pad, gap) = match style {
+        Style::Older => (276., 12., 5.),
+        Style::Project => (253., 6., 1.),
+        Style::Thread | Style::Standard => (256., 6., 1.),
     };
     let panel = col().key(crate::appearance::MENU_GLASS).w(width).padding(pad);
     let list = col()
-        .key("thread-actions")
+        .key(if matches!(style, Style::Project) {
+            "project-actions"
+        } else {
+            "thread-actions"
+        })
         .shrink()
         .min_h(0.)
         .w_full()
@@ -147,7 +152,7 @@ fn fill<S: 'static>(
     use ftll_design::theme::brand::{self, geist, palette};
     let (height, inset, rounding, label_style, hover) = match style {
         Style::Standard => (size::ROW, space::X2, radius::CONTROL, text::UI, th.hover),
-        Style::Thread => (34., 11., radius::EXCERPT, text::SCRIPT_MENU, palette(th).input),
+        Style::Thread | Style::Project => (34., 11., radius::EXCERPT, text::SCRIPT_MENU, palette(th).input),
         Style::Older => (
             43.,
             12.,

@@ -10,6 +10,7 @@
 use crate::i18n::Translate;
 mod actions;
 mod archived;
+mod filter;
 pub mod layout;
 pub mod list;
 mod menus;
@@ -62,6 +63,7 @@ pub enum View {
 pub enum Pane {
     #[default]
     Threads,
+    Filter,
     Archived,
 }
 
@@ -90,6 +92,7 @@ pub struct MenuState {
     pub target: Target,
     pub at: MenuAt,
     pub page: MenuPage,
+    editors: Option<menus::Editors>,
 }
 
 impl MenuState {
@@ -98,6 +101,7 @@ impl MenuState {
             target,
             at,
             page: MenuPage::Main,
+            editors: None,
         }
     }
 }
@@ -108,6 +112,8 @@ impl MenuState {
 pub struct Sidebar {
     pub pane: Pane,
     pub archive_query: TextEdit,
+    pub(crate) filter: TextEdit,
+    filter_cursor: Option<(String, ThreadId)>,
     pub collapsed: HashSet<ProjectId>,
     pub open_folds: HashSet<Fold>,
     pub search: Search,
@@ -473,6 +479,13 @@ pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
     vec![
         projects::icon_button(
             th,
+            "filter-threads".into(),
+            &localized!(th, "Filter the sidebar", "Filtrar la barra lateral"),
+            icon::small(&icon::LIST_FILTER, th.ink3),
+        )
+        .on_press_tx(State::filter_sidebar),
+        projects::icon_button(
+            th,
             "group-toggle".into(),
             if by_time {
                 th.tr("Group by project")
@@ -522,9 +535,21 @@ fn version(s: &State, th: &Theme) -> u64 {
         &s.sidebar.rename,
         &s.sidebar.search.query,
         &s.sidebar.archive_query,
+        &s.sidebar.filter,
+        &s.sidebar.filter_cursor,
     )
         .hash(&mut h);
     let sidebar = &s.sidebar;
+    if let Some(fleet) = &s.store.fleet {
+        for host in &fleet.machines {
+            (
+                &host.machine.id,
+                host.machine.display_name(),
+                host.machine.status as u8,
+            )
+                .hash(&mut h);
+        }
+    }
     let mut collapsed: Vec<&ProjectId> = sidebar.collapsed.iter().collect();
     collapsed.sort();
     let mut folds: Vec<String> = sidebar.open_folds.iter().map(|f| format!("{f:?}")).collect();
@@ -748,6 +773,21 @@ fn build(s: &State, th: &Theme) -> El {
         View::Inbox => (crate::queue::view::inbox_head(s, th), list::view(s, th, "inbox")),
         View::Threads if s.sidebar.pane == Pane::Archived => {
             (Some(archived::head(s, th)), archived::view(s, th))
+        }
+        View::Threads if s.sidebar.filtering() => {
+            let rows = if list::index(s).order.is_empty() {
+                text::para(
+                    th,
+                    localized!(th, "No matching threads.", "No hay hilos que coincidan."),
+                    text::UI,
+                )
+                .key("filter-empty")
+                .color(th.ink2)
+                .padding(space::X2)
+            } else {
+                list::view(s, th, "filtered-projects")
+            };
+            (Some(filter::field(s, th)), rows)
         }
         View::Threads => (None, list::view(s, th, "projects")),
     };

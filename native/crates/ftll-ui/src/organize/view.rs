@@ -126,13 +126,15 @@ fn custom_snooze(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
 /// All project dialogs share one glass layer, including the exit.
 pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let th = &glass::admitted(th, s.organize.admission);
-    let thread = super::threads::dialog(s, th, window).or_else(|| custom_snooze(s, th, window));
-    let surface = if thread.is_some() {
+    let form = super::threads::dialog(s, th, window)
+        .or_else(|| custom_snooze(s, th, window))
+        .or_else(|| super::identity::details(s, th, window));
+    let surface = if form.is_some() {
         glass::dialog
     } else {
         glass::sheet
     };
-    let content = thread
+    let content = form
         .or_else(|| super::identity::dialog(s, th))
         .or_else(|| super::relocate::dialog(s, th))
         .or_else(|| super::import::dialog(s, th));
@@ -150,6 +152,10 @@ pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> El {
 pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
     if key.key == Key::Escape && s.organize.dialog() {
         s.close_organize();
+        return true;
+    }
+    if key.key == Key::Enter && s.organize.details.is_some() {
+        s.edit_project_details();
         return true;
     }
     if key.key == Key::Enter && s.organize.action.is_some() {

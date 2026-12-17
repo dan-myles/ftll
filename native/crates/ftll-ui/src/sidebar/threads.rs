@@ -369,9 +369,66 @@ fn pr_of(thread: &Thread) -> Option<parts::ThreadPr> {
     })
 }
 
+fn location_row(s: &State, thread: &Thread) -> bool {
+    s.sidebar.filtering()
+        || (s.sidebar.view == super::View::Threads
+            && super::layout::away_from_project(&s.sidebar, thread)
+            && thread.pr.is_none()
+            && !thread.workspace.as_ref().is_some_and(|w| w.worktree)
+            && super::layout::side_parent(thread).is_none()
+            && !matches!(
+                s.sidebar.glance(thread),
+                Some(Glance::Resuming { .. } | Glance::Paused)
+            ))
+}
+
+fn location(s: &State, th: &Theme, thread: &Thread) -> El {
+    let machine = thread.machine.as_ref().map_or_else(
+        || th.tr("This machine").to_owned(),
+        |id| crate::machines::name_of(s, id),
+    );
+    let mut detail = row().w_full().center_y().gap(4.);
+    let meta = brand::geist(12., 400., 18.);
+    if !s.sidebar.filtering()
+        && let Some(project) = working_project(s, thread)
+    {
+        detail = detail
+            .child(
+                text::clipped(th, project, meta)
+                    .color(th.ink2)
+                    .shrink()
+                    .test_id(format!("working-project-{}", thread.id)),
+            )
+            .child(text::line(th, "·", meta).color(th.ink2));
+    }
+    detail.child(text::clipped(th, machine, meta).color(th.ink2).shrink())
+}
+
+fn lamp(s: &State, th: &Theme, thread: &Thread) -> El {
+    use parts::Lamp;
+    let state = match s.sidebar.glance(thread) {
+        Some(Glance::NeedsApproval | Glance::NeedsInput) => Lamp::Signal,
+        Some(Glance::Failed) => Lamp::Fault,
+        _ if thread
+            .machine
+            .as_ref()
+            .is_some_and(|id| crate::machines::is_offline(s, id)) =>
+        {
+            Lamp::Offline
+        }
+        Some(Glance::Running) => Lamp::Live,
+        Some(Glance::Paused | Glance::Resuming { .. }) => Lamp::Unavailable,
+        Some(Glance::Unread) => Lamp::On,
+        _ => Lamp::Offline,
+    };
+    parts::lamp(th, state, 7.)
+}
+
 /// Keep the virtual list and the drawn row on the same rhythm.
 pub fn row_height(s: &State, thread: &Thread) -> f32 {
-    if two_lines(s, thread) {
+    if location_row(s, thread) {
+        size::THREAD_LOCATION + 3.
+    } else if two_lines(s, thread) {
         ROW_HEIGHT
     } else {
         size::THREAD
@@ -417,7 +474,8 @@ fn two_lines(s: &State, thread: &Thread) -> bool {
 /// that don't reorder).
 /// A row names its project in Working and in named groups.
 pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>, index: usize) -> El {
-    let selected = s.selected.as_ref() == Some(&thread.id);
+    let selected = super::filter::selected(s) == Some(&thread.id);
+    let located = location_row(s, thread);
     let glance = s.sidebar.glance(thread);
     let id = thread.id.clone();
     let key = format!("thread-{}", thread.id);
@@ -467,7 +525,17 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
             text::clipped(
                 th,
                 thread.title.clone(),
-                if selected || thread.sidebar.unread {
+                if located {
+                    brand::geist(
+                        14.,
+                        if selected || thread.sidebar.unread {
+                            540.
+                        } else {
+                            410.
+                        },
+                        21.,
+                    )
+                } else if selected || thread.sidebar.unread {
                     text::LIST_STRONG
                 } else if settled {
                     brand::geist(14., 410., 21.)
@@ -476,7 +544,9 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                 },
             )
             .key(format!("title-{}.{}", thread.id, thread.title))
-            .color(if selected {
+            .color(if located {
+                th.ink
+            } else if selected {
                 th.action
             } else if strong {
                 th.ink
@@ -506,6 +576,77 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     let secondary_id = id.clone();
     let section = Rc::clone(section);
     let renaming = s.sidebar.renaming.as_ref() == Some(&thread.id);
+    let two = two_lines(s, thread);
+    let base = row()
+        .key(key)
+        // While renaming the row is a field, not a row the alignment audit measures.
+        .trace_name(if renaming {
+            "sidebar-row-editing"
+        } else if located {
+            ftll_design::audit::render::LOCATION_ROW_TRACE
+        } else {
+            ftll_design::audit::render::ROW_TRACE
+        })
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .hit()
+        .hover_group()
+        .w_full()
+        .h(row_height(s, thread))
+        .pl(INDENT)
+        .pr(space::X2)
+        .radius(radius::CONTROL)
+        // Centre the same text block in both row heights.
+        .items_start()
+        .pt(if two {
+            (ROW_HEIGHT - LINE - GAP - META) / 2.0
+        } else {
+            (size::THREAD - LINE) / 2.0
+        });
+    let base = base
+        .on_press(move |s: &mut State| {
+            if s.sidebar.filtering() {
+                s.show_pane(super::Pane::Threads);
+                s.show_thread_pane();
+            }
+            s.open_thread(press_id.clone());
+        })
+        .on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| {
+            s.sidebar.menu = Some(MenuState::new(
+                Target::Thread(secondary_id.clone()),
+                MenuAt::Point(at.x, at.y),
+            ));
+        });
+    if located {
+        let base = base
+            .pt(0.)
+            .px(11.)
+            .gap(9.)
+            .h(size::THREAD_LOCATION)
+            .center_y()
+            .radius(brand::RADIUS_CARD);
+        let line = if selected {
+            base.fill(brand::palette(th).input)
+        } else {
+            motion::hover(base, th.hover)
+        };
+        return motion::screen(col().key("located").w_full().pb(3.)).child(
+            motion::press_only(line)
+                .child(lamp(s, th, thread))
+                .child(
+                    col()
+                        .min_w(0.)
+                        .grow(1.)
+                        .shrink()
+                        .gap(3.)
+                        .child(title)
+                        .child(location(s, th, thread)),
+                )
+                .children(shelf_mark())
+                .child(menu_button),
+        );
+    }
     // The right edge is shared by the time on either line.
     let now = s.sidebar.now();
     let days = now.saturating_sub(thread.updated_at) / 86_400_000;
@@ -515,7 +656,6 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         ago(th.language, now, thread.updated_at)
     };
     let meta = has_meta(s, thread);
-    let two = meta || s.sidebar.bare == Bare::TimeLeft;
     let time = text::line(
         th,
         when,
@@ -566,31 +706,6 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         .children(
             (!renaming).then(|| menu_button.pin(None, Some((LINE - size::CHIP) / 2.), Some(-3.0), None)),
         );
-    let base = row()
-        .key(key)
-        // While renaming the row is a field, not a row the alignment audit measures.
-        .trace_name(if renaming {
-            "sidebar-row-editing"
-        } else {
-            ftll_design::audit::render::ROW_TRACE
-        })
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .hit()
-        .hover_group()
-        .w_full()
-        .h(row_height(s, thread))
-        .pl(INDENT)
-        .pr(space::X2)
-        .radius(radius::CONTROL)
-        // Centre the same text block in both row heights.
-        .items_start()
-        .pt(if two {
-            (ROW_HEIGHT - LINE - GAP - META) / 2.0
-        } else {
-            (size::THREAD - LINE) / 2.0
-        });
     let base = if dragging || renaming {
         base
     } else {
@@ -607,13 +722,6 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     } else {
         motion::hover(base, th.hover)
     }
-    .on_press(move |s: &mut State| s.open_thread(press_id.clone()))
-    .on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| {
-        s.sidebar.menu = Some(MenuState::new(
-            Target::Thread(secondary_id.clone()),
-            MenuAt::Point(at.x, at.y),
-        ));
-    })
     .child(
         col()
             .grow(1.0)

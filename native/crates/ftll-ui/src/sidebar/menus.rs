@@ -1,7 +1,7 @@
 //! Context menus for a thread and a project, and the delete confirmation.
 
 use crate::i18n::Translate;
-use ftll_protocol::{Shelf, ThreadId, ThreadStatus, TurnItemBody};
+use ftll_protocol::{Command, ProjectId, RequestId, Shelf, ThreadId, ThreadStatus, TurnItemBody, files};
 use rune::{El, Tx, col, row};
 
 use super::{MenuPage, Target};
@@ -338,6 +338,42 @@ fn copy_menu(s: &State, th: &Theme, id: &ThreadId, at: &widgets::MenuAt) -> El {
     )
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Editors {
+    Loading(RequestId),
+    Ready(Vec<files::Editor>),
+}
+
+fn project_editors(s: &State, id: &ProjectId, editors: &Editors) -> Vec<Entry<State>> {
+    match editors {
+        Editors::Loading(_) => vec![Entry::Heading(s.tr("Loading…").into())],
+        Editors::Ready(list) if list.is_empty() => vec![Entry::Heading(localized!(
+            s,
+            "No editors available",
+            "No hay editores disponibles"
+        ))],
+        Editors::Ready(list) => list
+            .iter()
+            .map(|editor| {
+                let scope = files::Scope::Project(id.clone());
+                let target = editor.id.clone();
+                Entry::item(
+                    format!("project-editor-{target}"),
+                    editor.name.clone(),
+                    move |s: &mut State, _: &mut Tx| {
+                        s.sidebar_send(Command::Files(files::Command::Open {
+                            scope: scope.clone(),
+                            path: String::new(),
+                            editor: target.clone(),
+                            line: None,
+                        }));
+                    },
+                )
+            })
+            .collect(),
+    }
+}
+
 fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>> {
     let Some(project) = s.store.shell.projects.iter().find(|p| &p.id == id) else {
         return Vec::new();
@@ -384,28 +420,79 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
                 move |s: &mut State, _: &mut Tx| s.restore_captain(captain.clone()),
             )
         });
-    let mut entries: Vec<Entry<State>> = swarm
-        .into_iter()
-        .chain(named)
-        .chain(restore)
-        .chain([Entry::Separator])
-        .collect();
-    if entries.len() == 1 {
-        entries.clear();
-    }
-    if s.selected_project().as_ref() == Some(id) {
+    let with = |f: fn(&mut State, ProjectId)| {
         let project = id.clone();
-        entries.push(Entry::item(
-            "menu-project-scripts",
-            s.tr("Project scripts"),
-            move |s: &mut State, _: &mut Tx| s.open_scripts_menu(Some(project.clone())),
-        ));
+        move |s: &mut State, _: &mut Tx| f(s, project.clone())
+    };
+    let mut new = Entry::item("menu-project-new", s.tr("New thread"), with(State::new_thread));
+    if let Some(shortcut) = s.keys.label("thread.new")
+        && s.new_thread_destination().as_ref() == Some(id)
+    {
+        new = new.hint(&shortcut);
+    }
+    let mut entries = vec![
+        new,
+        Entry::item(
+            "menu-project-setup",
+            localized!(s, "Project setup…", "Configuración del proyecto…"),
+            with(|s, project| {
+                s.open_settings_page(ftll_protocol::settings::Page::Worktrees);
+                s.settings_context(ftll_protocol::settings::Level::Project { project });
+            }),
+        ),
+        Entry::item(
+            "menu-project-editor",
+            localized!(s, "Open in editor", "Abrir en el editor"),
+            with(|s, project| {
+                let scope = files::Scope::Project(project);
+                if let Some(request) = s.sidebar_send(Command::Files(files::Command::Editors { scope }))
+                    && let Some(menu) = &mut s.sidebar.menu
+                {
+                    menu.editors = Some(Editors::Loading(request));
+                }
+            }),
+        )
+        .hint("›")
+        .keep_open(),
+    ];
+    if s.selected_project().as_ref() == Some(id) && !s.selected_archived() {
+        entries.push(
+            Entry::item(
+                "menu-project-scripts",
+                localized!(s, "Run script", "Ejecutar script"),
+                with(|s, project| s.open_scripts_menu(Some(project))),
+            )
+            .hint("›"),
+        );
     }
     entries.extend([
-        Entry::item("menu-project-identity", s.tr("Edit name and icon…"), {
+        Entry::Separator,
+        Entry::item(
+            "menu-project-details",
+            localized!(s, "Project identity…", "Identidad del proyecto…"),
+            with(State::project_details),
+        ),
+        Entry::item(
+            "menu-project-identity",
+            localized!(s, "Edit identity…", "Editar identidad…"),
+            with(State::edit_identity),
+        ),
+        // New and publish (N1): the project's repository made on GitHub.
+        Entry::item("menu-project-publish", s.tr("Publish to GitHub…"), {
             let project = id.clone();
-            move |s: &mut State, _: &mut Tx| s.edit_identity(project.clone())
+            move |s: &mut State, _: &mut Tx| s.open_publish(project.clone())
         }),
+        Entry::Separator,
+        Entry::item(
+            "menu-project-archive",
+            if archived {
+                s.tr("Unarchive project")
+            } else {
+                s.tr("Archive project")
+            },
+            move |s: &mut State, _: &mut Tx| s.archive_project(archive.clone(), !archived),
+        ),
+        Entry::Separator,
         Entry::item(
             "menu-project-pin",
             if pinned {
@@ -419,11 +506,6 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
             let project = id.clone();
             move |s: &mut State, tx: &mut Tx| s.pick_conversation(project.clone(), tx)
         }),
-        // New and publish (N1): the project's repository made on GitHub.
-        Entry::item("menu-project-publish", s.tr("Publish to GitHub…"), {
-            let project = id.clone();
-            move |s: &mut State, _: &mut Tx| s.open_publish(project.clone())
-        }),
         Entry::item(
             "menu-project-copy-path",
             s.tr("Copy path"),
@@ -431,17 +513,10 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
                 tx.copy(path.clone());
             },
         ),
-        Entry::Separator,
-        Entry::item(
-            "menu-project-archive",
-            if archived {
-                s.tr("Unarchive project")
-            } else {
-                s.tr("Archive project")
-            },
-            move |s: &mut State, _: &mut Tx| s.archive_project(archive.clone(), !archived),
-        ),
     ]);
+    entries.extend(swarm);
+    entries.extend(named);
+    entries.extend(restore);
     entries
 }
 
@@ -526,7 +601,7 @@ fn tools_entries(s: &State) -> Vec<Entry<State>> {
 pub(super) fn pointer_anchor(s: &State) -> Option<El> {
     match s.sidebar.menu.as_ref()? {
         super::MenuState {
-            target: Target::Thread(_),
+            target: Target::Thread(_) | Target::Project(_),
             at: widgets::MenuAt::Point(x, y),
             ..
         } => Some(rune::el().key("thread-menu-point").absolute(*x, *y).size(0., 0.)),
@@ -538,13 +613,18 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let menu = s.sidebar.menu.as_ref()?;
     let th = glass::admitted(th, s.appearance.menu);
     let at = match (&menu.target, &menu.at) {
-        (Target::Thread(_), widgets::MenuAt::Point(..)) => &widgets::MenuAt::Beside("thread-menu-point"),
+        (Target::Thread(_) | Target::Project(_), widgets::MenuAt::Point(..)) => {
+            &widgets::MenuAt::Beside("thread-menu-point")
+        }
         _ => &menu.at,
     };
     let entries = match &menu.target {
         Target::Thread(id) if menu.page == MenuPage::Copy => return Some(copy_menu(s, &th, id, at)),
         Target::Thread(id) => thread_entries(s, id, menu.page),
-        Target::Project(id) => project_entries(s, id),
+        Target::Project(id) => match &menu.editors {
+            Some(editors) => project_editors(s, id, editors),
+            None => project_entries(s, id),
+        },
         Target::Tools => tools_entries(s),
         // Thread groups (N1)
         Target::Group(name) => group_entries(s, name),
@@ -552,13 +632,22 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     if entries.is_empty() {
         return None;
     }
-    if let Target::Thread(id) = &menu.target {
-        let older = menu.page == MenuPage::Main && s.sidebar_thread(id)?.sidebar.can.predates_forks;
-        return Some(widgets::thread_menu(
+    let style = match &menu.target {
+        Target::Thread(id)
+            if menu.page == MenuPage::Main && s.sidebar_thread(id)?.sidebar.can.predates_forks =>
+        {
+            Some(widgets::MenuStyle::Older)
+        }
+        Target::Thread(_) => Some(widgets::MenuStyle::Thread),
+        Target::Project(_) => Some(widgets::MenuStyle::Project),
+        _ => None,
+    };
+    if let Some(style) = style {
+        return Some(widgets::sidebar_menu(
             &th,
             at,
             entries,
-            older,
+            style,
             window,
             close,
             State::admit_menu,

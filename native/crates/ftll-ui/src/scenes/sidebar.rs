@@ -540,3 +540,77 @@ pub fn settled_open(s: &mut State) {
     });
     s.toggle_fold(crate::sidebar::layout::Fold::Settled);
 }
+
+/// A running thread in a named group stays with the group, even with Working enabled.
+pub fn grouped(s: &mut State) {
+    use ThreadStatus::{Idle, NeedsApproval, Running};
+    connected(s);
+    let iris = super::EXAMPLE_HOST;
+    let threads: Vec<_> = [
+        ("t-stream", "p-ftll", "Port the diff view", Running, iris),
+        ("t-metal", "p-rune", "Measure text on Metal", Running, "forge"),
+        ("t-build", "p-boat", "Build the base image", Running, "forge"),
+        ("t-pair", "p-ftll", "Pair a new machine", NeedsApproval, iris),
+        ("t-cache", "p-ftll", "Cache the file tree", Idle, iris),
+        ("t-relay", "p-ftll", "Reconnect over relay", Idle, "studio"),
+        ("t-caret", "p-rune", "Fix the caret on resize", Idle, "forge"),
+        ("t-clip", "p-rune", "Clip rounded corners", Idle, iris),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (id, project, title, status, machine))| {
+        let mut row = thread(id, project, title, status, Shelf::Active, false, 10 - i as i64);
+        row.machine = Some(machine.into());
+        if matches!(id, "t-build" | "t-pair") {
+            row.group = Some("Launch week".into());
+        }
+        row
+    })
+    .collect();
+    let diff = threads[0].clone();
+    s.apply(Update::Stream {
+        topic: Topic::Shell,
+        item: StreamItem::Shell(ShellSnapshot {
+            seq: Seq(10),
+            default_runtime_mode: Default::default(),
+            agents: Vec::new(),
+            projects: ["ftll", "rune", "boat"]
+                .into_iter()
+                .map(|name| project(&format!("p-{name}"), name, Default::default()))
+                .collect(),
+            threads,
+        }),
+    });
+    s.sidebar.working = true;
+    show_diff(s, diff);
+}
+
+pub fn filtered(s: &mut State) {
+    grouped(s);
+    for t in &mut s.store.shell.threads {
+        match t.id.as_str() {
+            "t-relay" => t.title = "Diff keyboard shortcuts".into(),
+            "t-metal" => t.title = "Measure diff rows".into(),
+            _ => {}
+        }
+    }
+    s.show_pane(crate::sidebar::Pane::Filter);
+    s.sidebar.filter = rune::TextEdit::new("diff");
+}
+
+pub fn project_details(s: &mut State) {
+    grouped(s);
+    let project = &mut s.store.shell.projects[0];
+    project.name = "FTLL desktop".into();
+    project.remote = Some("git@github.com:dan/ftll.git".into());
+    project.path = "~/Developer/ftll".into();
+    s.project_details("p-ftll".into());
+}
+
+pub fn repo_menu(s: &mut State) {
+    grouped(s);
+    s.sidebar.menu = Some(MenuState::new(
+        Target::Project("p-ftll".into()),
+        MenuAt::Point(235., 180.),
+    ));
+}

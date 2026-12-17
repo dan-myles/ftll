@@ -613,6 +613,9 @@ pub fn under_panel(elements: &[ElementInfo]) -> Vec<Problem> {
 /// The trace name every thread row in the sidebar carries, for [`rows_aligned`].
 pub const ROW_TRACE: &str = "sidebar-row";
 
+/// Filtered and cross-project rows lead with a status lamp and carry the machine below the title.
+pub const LOCATION_ROW_TRACE: &str = "sidebar-row-location";
+
 /// The trace name of the sidebar's rows that sit at the list's own inset rather than nested
 /// under a project (swarms, the folds), for [`rows_aligned`].
 pub const TOP_ROW_TRACE: &str = "sidebar-row-top";
@@ -643,6 +646,7 @@ pub const SWARM_THREAD_TRACE: &str = "swarm-thread-row";
 pub fn rows_aligned(elements: &[ElementInfo]) -> Vec<Problem> {
     [
         ROW_TRACE,
+        LOCATION_ROW_TRACE,
         TOP_ROW_TRACE,
         PANE_ROW_TRACE,
         HOME_ROW_TRACE,
@@ -693,7 +697,9 @@ fn family_aligned(elements: &[ElementInfo], trace: &str, trailing: bool) -> Vec<
         let (left, right) = edges(at);
         let mut what = Vec::new();
         use crate::theme::size;
-        let rhythm = if trace == HOME_ROW_TRACE {
+        let rhythm = if trace == LOCATION_ROW_TRACE {
+            [size::THREAD_LOCATION; 2]
+        } else if trace == HOME_ROW_TRACE {
             [size::HOME_DETAIL, size::HOME_RECENT]
         } else if trace == SWARM_THREAD_TRACE {
             [size::SWARM_AGENT, size::SWARM_USER]

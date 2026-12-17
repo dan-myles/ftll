@@ -1645,6 +1645,13 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 s.open_model_picker()
             }
         }),
+        ("sidebar-grouped", "project-details", |s, _| {
+            if s.organize.dialog() {
+                s.close_organize();
+            } else {
+                s.project_details("p-ftll".into());
+            }
+        }),
         ("project-identity", "edit-project", |s, _| {
             if s.organize.identity.is_some() {
                 s.close_organize();

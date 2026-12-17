@@ -501,6 +501,44 @@ fn mod_digits_jump_and_mod_shift_brackets_step_through_threads() {
 }
 
 #[test]
+fn filtering_uses_the_live_sidebar_without_expanding_groups_or_searching_messages() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "project-header-p-ftll");
+    press(&mut rt, "filter-threads");
+    key(&mut rt, Key::Text("EVENT".into()), Mods::default());
+    assert!(rt.find("thread-t-unread").is_some());
+    assert!(rt.find("thread-t-hero").is_none());
+    assert!(rt.find("thread-t-old").is_none());
+    assert!(recorder.take().is_empty());
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(ftll_protocol::EventRecord {
+                seq: Seq(41),
+                at: 100,
+                event: Event::ThreadRenamed {
+                    thread: "t-unread".into(),
+                    title: "Trace the log".into(),
+                },
+            }),
+        })
+    });
+    frame(&mut rt);
+    assert!(rt.find("filter-empty").is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("sidebar-filter").is_none());
+    assert!(rt.find("thread-t-unread").is_none());
+    press(&mut rt, "filter-threads");
+    key(&mut rt, Key::Text("marketing-site".into()), Mods::default());
+    assert!(rt.find("thread-t-old").is_none());
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.selected, Some("t-hero".into()));
+    assert!(rt.find("thread-t-unread").is_none());
+}
+
+#[test]
 fn search_sends_each_query_and_arrows_and_return_open_a_result() {
     let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
     press(&mut rt, "rail-search");
@@ -2025,6 +2063,8 @@ fn every_row_measures_the_height_the_list_knows_for_it() {
         crate::scenes::hill::sections_rule,
         crate::scenes::hill::by_time,
         crate::scenes::hill::inbox,
+        scenes::sidebar_grouped,
+        scenes::sidebar_filtered,
     ] {
         let (rt, _) = runtime(scene);
         let index = crate::sidebar::list::index(&rt.state);
@@ -2122,5 +2162,127 @@ fn a_scratch_folder_reads_scratch_wherever_a_list_names_its_project() {
         crate::search::place(&s, &hit),
         "Scratch",
         "a search hit, as Home's Recent and Archived"
+    );
+}
+
+#[test]
+fn working_precedes_groups_and_filtered_threads_open_on_their_machine() {
+    let (mut rt, _) = runtime(scenes::sidebar_grouped);
+    let top = |key: &str| rt.find(key).unwrap().1;
+    assert!(top("group-working") < top("group-named-launch-week"));
+    assert!(top("group-named-launch-week") < top("thread-t-build"));
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|e| e.key.as_deref() == Some("thread-t-build"))
+            .count(),
+        1
+    );
+    press(&mut rt, "filter-threads");
+    key(&mut rt, Key::Text("launch WEEK".into()), Mods::default());
+    assert!(rt.find("thread-t-stream").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.path.contains("thread-t-build/") && e.text.as_deref() == Some("forge"))
+    );
+    press(&mut rt, "thread-t-build");
+    assert_eq!(rt.state.selected, Some("t-build".into()));
+    assert!(rt.find("sidebar-filter").is_none());
+    press(&mut rt, "filter-threads");
+    press(&mut rt, "filter-close");
+    assert!(rt.find("group-working").is_some());
+}
+
+#[test]
+fn project_identity_lists_each_checkout_and_never_exposes_origin_credentials() {
+    use ftll_protocol::placement::Checkout;
+    let (mut rt, sent) = runtime(|s| {
+        scenes::sidebar_grouped(s);
+        let project = &mut s.store.shell.projects[0];
+        project.remote = Some("https://private@example.org/team/repo.git?token=secret".into());
+        project.checkouts = vec![
+            Checkout {
+                machine: "forge".into(),
+                path: "/src/one".into(),
+            },
+            Checkout {
+                machine: "studio".into(),
+                path: "/dev/two".into(),
+            },
+        ];
+    });
+    press(&mut rt, "project-menu-p-ftll");
+    press(&mut rt, "menu-project-details");
+    let rows = rt.elements();
+    for label in ["example.org/team/repo", "/src/one", "forge", "/dev/two", "studio"] {
+        assert!(
+            rows.iter()
+                .any(|e| e.path.contains("project-details/") && e.text.as_deref() == Some(label)),
+            "{label}"
+        );
+    }
+    assert!(
+        rows.iter()
+            .filter_map(|e| e.text.as_deref())
+            .all(|t| !t.contains("private") && !t.contains("secret"))
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.find("identity-name").is_some());
+    press(&mut rt, "identity-cancel");
+    assert!(sent.take().is_empty());
+    press(&mut rt, "project-menu-p-rune");
+    press(&mut rt, "menu-project-setup");
+    assert_eq!(
+        rt.state.settings.context,
+        ftll_protocol::settings::Level::Project {
+            project: "p-rune".into()
+        }
+    );
+}
+
+#[test]
+fn the_editor_picker_ignores_a_reply_for_the_previous_project() {
+    use ftll_protocol::files::{self, Scope};
+    let (mut rt, sent) = runtime(scenes::sidebar_grouped);
+    press(&mut rt, "project-menu-p-ftll");
+    press(&mut rt, "menu-project-editor");
+    key(&mut rt, Key::Escape, Mods::default());
+    press(&mut rt, "project-menu-p-rune");
+    press(&mut rt, "menu-project-editor");
+    let scope = Scope::Project("p-rune".into());
+    assert_eq!(
+        sent.take(),
+        [
+            Command::Files(files::Command::Editors {
+                scope: Scope::Project("p-ftll".into())
+            }),
+            Command::Files(files::Command::Editors { scope: scope.clone() }),
+        ]
+    );
+    for (request, id) in [("r1", "cursor"), ("r2", "zed")] {
+        rt.update(|s: &mut State, _| {
+            s.apply(Update::Replied {
+                request: RequestId(request.into()),
+                reply: Reply::Workspace(files::Reply::Editors {
+                    editors: vec![files::Editor {
+                        id: id.into(),
+                        name: id.into(),
+                    }],
+                }),
+            })
+        });
+        frame(&mut rt);
+        assert!(rt.find("project-editor-cursor").is_none());
+    }
+    press(&mut rt, "project-editor-zed");
+    assert_eq!(
+        sent.take(),
+        [Command::Files(files::Command::Open {
+            scope,
+            path: String::new(),
+            editor: "zed".into(),
+            line: None
+        })]
     );
 }
