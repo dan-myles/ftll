@@ -119,8 +119,25 @@ impl Inner {
 impl Inner {
     pub(crate) fn commit(&mut self, live: &Live, mut batch: Batch) -> Result<Vec<EventRecord>, RpcError> {
         self.slots.report(&mut batch.events);
+        let bound = batch
+            .session
+            .as_ref()
+            .map(|(thread, _, session)| (thread.clone(), session.clone()));
+        let relocated = batch.relocate.clone();
         let records = self.store.append(batch).map_err(internal)?;
+        // The session map follows the store's `sessions` rows: one session per thread, set by the
+        // batch, gone with a relocated or deleted thread.
+        if let Some(source) = relocated {
+            self.sessions.retain(|_, owner| *owner != source);
+        }
+        if let Some((thread, session)) = bound {
+            self.sessions.retain(|_, owner| *owner != thread);
+            self.sessions.insert(session, thread);
+        }
         for record in &records {
+            if let Event::ThreadDeleted { thread } = &record.event {
+                self.sessions.retain(|_, owner| owner != thread);
+            }
             // The daemon can close a card without its backend key. A late update
             // must read the committed status instead of a cached open slot.
             if let Event::ItemUpserted { item } = &record.event
@@ -746,7 +763,6 @@ impl<B: Backend> Orchestrator<B> {
                         ..Batch::default()
                     };
                     inner.commit(live, batch)?;
-                    inner.sessions.insert(session, thread.id);
                     Ok(reply)
                 })
                 .await;

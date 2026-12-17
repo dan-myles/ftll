@@ -385,7 +385,6 @@ impl<B: Backend> Orchestrator<B> {
                 ..Batch::default()
             };
             inner.commit(live, batch)?;
-            inner.sessions.insert(session, thread.id);
             Ok(reply)
         })
         .await
@@ -696,9 +695,6 @@ impl<B: Backend> Orchestrator<B> {
                     }],
                     Reply::Accepted,
                 )?;
-                if let Some(session) = session {
-                    inner.sessions.remove(&session);
-                }
                 inner.active.remove(&thread);
                 inner.waiting.remove(&thread);
                 inner.keys.retain(|(t, _), _| *t != thread);

@@ -988,7 +988,6 @@ impl<B: Backend> Orchestrator<B> {
                     ..Batch::default()
                 },
             )?;
-            inner.sessions.insert(session, thread.id);
             Ok::<_, RpcError>(())
         })
         .await?;

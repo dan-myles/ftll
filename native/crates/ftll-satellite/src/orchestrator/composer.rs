@@ -2093,8 +2093,6 @@ impl<B: Backend> Orchestrator<B> {
                 ..Batch::default()
             };
             inner.commit(live, batch)?;
-            inner.sessions.retain(|_, owner| *owner != thread);
-            inner.sessions.insert(session, thread);
             Ok(Reply::Accepted)
         })
         .await

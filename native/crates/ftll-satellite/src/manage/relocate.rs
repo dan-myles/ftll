@@ -171,8 +171,6 @@ impl<B: Backend> Orchestrator<B> {
                     ..Batch::default()
                 };
                 terminals.retire_idle(&source, || inner.commit(live, batch))?;
-                inner.sessions.retain(|_, id| *id != source);
-                inner.sessions.insert(fresh, moved.id);
                 inner.keys.retain(|(id, _), _| *id != source);
                 Ok((reply, previous))
             })
