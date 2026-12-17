@@ -28,6 +28,7 @@ fn machine(id: &str, name: &str) -> FleetMachine {
             software: "ftll 0.1.0".into(),
             log: "log_1".into(),
             status: MachineStatus::Online,
+            last_mirrored: None,
             last_seen: crate::scenes::SCENE_EPOCH,
             load: None,
             route: None,

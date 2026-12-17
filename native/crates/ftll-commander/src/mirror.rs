@@ -11,7 +11,8 @@
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
-use ftll_protocol::{EventRecord, LogId, MachineId, Seq, ThreadId};
+use ftll_protocol::{EventRecord, LogId, MachineId, Millis, Seq, ThreadId};
+use rusqlite::OptionalExtension;
 use tokio::sync::broadcast;
 
 use crate::{Error, Result};
@@ -25,6 +26,8 @@ pub const LIVE_BUFFER: usize = 4096;
 pub(crate) struct Index {
     pub schema: usize,
     pub last: Seq,
+    #[serde(default)]
+    pub last_mirrored: Option<Millis>,
     pub threads: Vec<(ThreadId, bool)>,
 }
 
@@ -35,6 +38,7 @@ pub struct Mirror {
     /// The machine that last registered with this log.
     pub machine: MachineId,
     pub last: Seq,
+    pub last_mirrored: Option<Millis>,
     pub relayed: Seq,
     /// Recovery: where an earlier mirror of this log ended, when it was started over
     /// ([`crate::Core::remirror`]). A subscriber's cursor at or before it is the old mirror's.
@@ -55,6 +59,14 @@ impl Mirror {
             ftll_store::Store::reopen_mirror(&path, log)?
         };
         let last = store.last_seq()?;
+        let last_mirrored = store
+            .conn()
+            .query_row(
+                "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'last_mirrored'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
         // Shell events after `relayed`, if any, were mirrored and never relayed: a crash.
         let unrelayed = relayed < last && !store.events_after(relayed, None)?.is_empty();
         Ok(Self {
@@ -63,6 +75,7 @@ impl Mirror {
             log: log.clone(),
             machine,
             last,
+            last_mirrored,
             relayed,
             floor,
             unrelayed,
@@ -76,14 +89,15 @@ impl Mirror {
         machine: MachineId,
         relayed: Seq,
         floor: Seq,
-        last: Seq,
+        index: &Index,
     ) -> Result<Self> {
         Ok(Self {
             store: OnceCell::new(),
             path: path(dir, log)?,
             log: log.clone(),
             machine,
-            last,
+            last: index.last,
+            last_mirrored: index.last_mirrored,
             relayed,
             floor,
             unrelayed: false,
@@ -125,6 +139,7 @@ impl Mirror {
         Ok(Index {
             schema: ftll_store::LOG.steps.len(),
             last: self.last,
+            last_mirrored: self.last_mirrored,
             threads,
         })
     }
@@ -142,7 +157,7 @@ impl Mirror {
 
     /// Appends the records after `last`, in one transaction, and returns them. Records at or
     /// before it are repeats from a resumed feed and skipped.
-    pub fn append(&mut self, records: Vec<EventRecord>) -> Result<Vec<EventRecord>> {
+    pub fn append(&mut self, records: Vec<EventRecord>, now: Millis) -> Result<Vec<EventRecord>> {
         let mut last = self.last;
         self.store()?;
         let mut append = self.store.get_mut().expect("opened above").begin()?;
@@ -153,7 +168,16 @@ impl Mirror {
             last = record.seq;
             append.mirror(record)?;
         }
+        if last != self.last {
+            append.tx().execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('last_mirrored', ?1)",
+                [now],
+            )?;
+        }
         let mirrored = append.commit()?;
+        if !mirrored.is_empty() {
+            self.last_mirrored = Some(now);
+        }
         self.last = last;
         publish(&self.live, &mirrored);
         Ok(mirrored)

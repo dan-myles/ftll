@@ -211,7 +211,7 @@ impl Core {
                 let dir = dir.join(MIRRORS);
                 let (mirror, index) = match cached {
                     Some(index) => {
-                        let mirror = Mirror::resume(&dir, &log, machine, relayed, floor, index.last)?;
+                        let mirror = Mirror::resume(&dir, &log, machine, relayed, floor, &index)?;
                         (mirror, index)
                     }
                     None => {
@@ -662,7 +662,14 @@ impl Core {
     }
 
     pub fn machines(&self) -> Vec<Machine> {
-        self.registry.machines()
+        let mut machines = self.registry.machines();
+        for machine in &mut machines {
+            machine.last_mirrored = self
+                .mirrors
+                .get(&machine.log)
+                .and_then(|mirror| mirror.last_mirrored);
+        }
+        machines
     }
 
     /// Mirrors `records` from `log`'s replication feed on link `generation`, then relays their
@@ -678,11 +685,12 @@ impl Core {
         if self.feeds.get(log) != Some(&generation) {
             return Err(Error::Superseded);
         }
+        let now = self.now();
         let mirror = self
             .mirrors
             .get_mut(log)
             .ok_or_else(|| Error::NoMirror(log.clone()))?;
-        let mirrored = mirror.append(records)?;
+        let mirrored = mirror.append(records, now)?;
         for record in &mirrored {
             match &record.event {
                 // Thread transfer (H9): a copy of a thread pinned to another log (a move's import
@@ -729,7 +737,6 @@ impl Core {
         }
         // Hub core: the hubs' feeders. One that fails is fed again with the next batch, or when
         // the commander next opens; mirroring goes on.
-        let now = self.now();
         match crate::hub::inbox::feed(self, log, now) {
             Ok(true) => self.hub.bump(),
             Ok(false) => {}

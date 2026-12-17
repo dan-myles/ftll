@@ -81,6 +81,7 @@ impl Registry {
                 arch,
                 software,
                 status: MachineStatus::Online,
+                last_mirrored: None,
                 last_seen: now,
                 load: Some(load),
                 route: None,

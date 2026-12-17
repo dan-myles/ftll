@@ -37,6 +37,7 @@ pub(crate) fn machine(
         } else {
             MachineStatus::Offline
         },
+        last_mirrored: None,
         last_seen: if online {
             NOW
         } else {

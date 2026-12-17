@@ -243,8 +243,11 @@ fn an_offline_mirror_opens_on_demand_and_a_crash_invalidates_its_index() {
     .unwrap();
     let mut core = Core::open(dir.path()).unwrap();
     let link = core.register(registration(&log), "sat".into(), 5).unwrap();
+    assert_eq!(core.machines()[0].last_mirrored, None);
+    core.set_clock(Some(5));
     core.ingest(&log, link.generation, sat.log_after(Seq(0), 100).unwrap())
         .unwrap();
+    assert_eq!(core.machines()[0].last_mirrored, Some(5));
     core.disconnect(&"sat".into(), &log, link.generation, 6).unwrap();
     let path = core.mirror_paths().pop().unwrap();
     drop(core);
@@ -256,6 +259,7 @@ fn an_offline_mirror_opens_on_demand_and_a_crash_invalidates_its_index() {
     let mut core = Core::open(dir.path()).unwrap();
     assert_eq!(core.thread_log(&thread), Some(&log));
     assert_eq!(core.mirror_cursor(&log), Some(sat.last_seq().unwrap()));
+    assert_eq!(core.machines()[0].last_mirrored, Some(5));
     assert!(ftll_commander::queue::snapshot(&core, 7).is_err());
     let error = ftll_commander::queue::answer(
         &mut core,
@@ -275,6 +279,14 @@ fn an_offline_mirror_opens_on_demand_and_a_crash_invalidates_its_index() {
     // in that gap by replacing the backup's mirror with the later copy below.
     ftll_commander::backup::snapshot::databases(dir.path(), backup.path()).unwrap();
     let link = core.register(registration(&log), "sat".into(), 8).unwrap();
+    core.set_clock(Some(9));
+    core.ingest(&log, link.generation, sat.log_after(Seq(0), 100).unwrap())
+        .unwrap();
+    assert_eq!(
+        core.machines()[0].last_mirrored,
+        Some(5),
+        "a replay is not a new batch"
+    );
     let batch = sat
         .append_events(vec![Event::ThreadDeleted {
             thread: thread.clone(),
@@ -290,6 +302,7 @@ fn an_offline_mirror_opens_on_demand_and_a_crash_invalidates_its_index() {
     ftll_commander::backup::snapshot::online_copy(&path, &copy).unwrap();
     for root in [dir.path(), backup.path()] {
         let core = Core::open(root).unwrap();
+        assert_eq!(core.machines()[0].last_mirrored, Some(9));
         assert_eq!(core.thread_log(&thread), None);
         assert_eq!(core.mirror_cursor(&log), Some(sat.last_seq().unwrap()));
         assert!(matches!(relayed(&core).last(), Some(Event::ThreadDeleted { .. })));

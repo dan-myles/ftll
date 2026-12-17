@@ -35,6 +35,9 @@ pub struct Machine {
     pub status: MachineStatus,
     /// When the commander last heard from it: the end of its last link, or now while online.
     pub last_seen: Millis,
+    /// Construct time of the latest new batch committed for this log. Heartbeats don't advance it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_mirrored: Option<Millis>,
     /// Its latest heartbeat while online; `None` before the first and once offline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<Load>,
