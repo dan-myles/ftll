@@ -1666,6 +1666,30 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 s.ask_group("t-stream".into());
             }
         }),
+        ("rename-thread", "thread-title", |s, _| {
+            if s.organize.dialog() {
+                s.close_organize();
+            } else {
+                s.ask_rename("t-stream".into());
+            }
+        }),
+        ("archive-thread", "confirm-archive", |s, _| {
+            if s.organize.dialog() {
+                s.close_organize();
+            } else {
+                s.ask_archive("t-stream".into());
+            }
+        }),
+        ("thread-copy-menu", "copy", |s, _| {
+            if s.sidebar.menu.take().is_none() {
+                let mut menu = crate::sidebar::MenuState::new(
+                    crate::sidebar::Target::Thread("t-stream".into()),
+                    crate::widgets::MenuAt::Point(263., 238.),
+                );
+                menu.page = crate::sidebar::MenuPage::Copy;
+                s.sidebar.menu = Some(menu);
+            }
+        }),
         ("tools", "tool-output", |s, _| s.toggle("tool-t6")),
         ("reasoning", "reasoning", |s, _| s.toggle("reasoning-r1b")),
         ("subagent", "subagent", |s, _| s.toggle("subagent-s1")),

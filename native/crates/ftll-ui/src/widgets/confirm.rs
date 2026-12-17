@@ -1,10 +1,11 @@
 //! A modal question with Cancel and one destructive answer: `Float` glass over the scrim.
 
 use crate::i18n::Translate;
-use rune::{El, Tx, col, el};
+use ftll_design::theme::brand::palette;
+use rune::{El, ScrollSpec, Tx, col, el, row};
 
 use crate::theme::parts::{self, Keys, Tone};
-use crate::theme::{self, Theme, glass, motion, size, space, text};
+use crate::theme::{self, Theme, glass, icon, motion, size, space, text};
 
 /// The question a [`confirm`] asks, while one is asked.
 pub struct Question<'a, S> {
@@ -170,8 +171,20 @@ pub fn text_sheet<S: 'static>(
     close: fn(&mut S),
     mounted: fn(&mut S),
 ) -> El {
-    let panel = view(th).map(|content| {
-        let panel = glass::sheet(
+    text_sheet_with(th, key, panel_key, view(th), close, mounted, glass::sheet)
+}
+
+pub(crate) fn text_sheet_with<S: 'static>(
+    th: &Theme,
+    key: &str,
+    panel_key: &'static str,
+    content: Option<El>,
+    close: fn(&mut S),
+    mounted: fn(&mut S),
+    surface: fn(&Theme, El) -> El,
+) -> El {
+    let panel = content.map(|content| {
+        let panel = surface(
             th,
             el().key(panel_key)
                 .on_mount(move |s: &mut S, _: &mut Tx| mounted(s)),
@@ -179,7 +192,13 @@ pub fn text_sheet<S: 'static>(
         let mut rise = motion::float_in(th);
         rise.insertion.offset.y = space::X2;
         let panel = opaque(th, panel, rise, rune::Edge::Top);
-        panel.child(col().padding(space::X6).modal(true, close).child(content))
+        panel.child(
+            col()
+                .key(format!("{key}-body"))
+                .padding(space::X6)
+                .modal(true, close)
+                .child(content),
+        )
     });
     modal_layer(th, key, panel)
 }
@@ -198,4 +217,67 @@ pub(crate) fn modal_layer(th: &Theme, key: &str, panel: Option<El>) -> El {
     let layer = el().key(format!("{key}-layer")).absolute(0., 0.);
     let layer = if panel.is_some() { layer.raise() } else { layer };
     layer.w_full().h_full().center().children(scrim).children(panel)
+}
+
+pub(crate) struct FormSheet {
+    pub key: &'static str,
+    pub title: String,
+    pub body: El,
+    pub confirm: El,
+    pub cancel: &'static str,
+}
+
+impl FormSheet {
+    pub fn build<S: 'static>(
+        self,
+        th: &Theme,
+        window: (f32, f32),
+        dismiss: &'static str,
+        close: fn(&mut S),
+    ) -> El {
+        col()
+            .key(self.key)
+            .role("dialog")
+            .label(self.title.clone())
+            .w((window.0 - 80.).min(552. - 2. * space::X6))
+            .padding(space::X1)
+            .gap(21.)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(space::X3)
+                    .child(
+                        text::clipped(th, self.title, text::IMAGE_TITLE)
+                            .color(th.ink)
+                            .grow(1.)
+                            .shrink(),
+                    )
+                    .child(
+                        parts::icon_button(th, &icon::X, th.tr("Close"))
+                            .key(dismiss)
+                            .on_press(close),
+                    ),
+            )
+            .child(
+                col()
+                    .w_full()
+                    .max_h((window.1 - 215.).max(100.))
+                    .scroll(ScrollSpec { stick_bottom: false })
+                    .child(self.body),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .justify_end()
+                    .gap(9.)
+                    .pt(18.)
+                    .border_sides(glass::TOP, palette(th).border)
+                    .child(
+                        theme::button(th, self.cancel, th.tr("Cancel"), parts::Tone::Quiet).on_press(close),
+                    )
+                    .child(self.confirm),
+            )
+    }
 }

@@ -895,6 +895,8 @@ pub const SCENES: &[Scene] = &[
     ("snooze-custom", crate::organize::scenes::snooze),
     ("snooze-custom-refused", crate::organize::scenes::snooze_refused),
     ("thread-copy-menu", crate::organize::scenes::copy_menu),
+    ("rename-thread", crate::organize::scenes::rename),
+    ("archive-thread", crate::organize::scenes::archive),
     ("sidebar-working", crate::organize::scenes::working),
     ("sidebar-groups", crate::organize::scenes::groups),
     ("import-conversation", crate::organize::import::scene),

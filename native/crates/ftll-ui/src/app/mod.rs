@@ -89,7 +89,7 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     // Sidebar & thread management
     let mut overlays = Vec::new();
     overlays.extend(crate::connection::card(s, under, window));
-    overlays.extend(sidebar::overlays(s, under));
+    overlays.extend(sidebar::overlays(s, under, window));
     overlays.extend(crate::pulls::view::swarm_menu(s, under));
     overlays.extend(crate::feedback::view::sort_menu(s, under));
     overlays.extend(crate::settings::view::overlay(s, under, window));
@@ -109,7 +109,7 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     // Batches (H10): the start sheet.
     overlays.push(crate::captains::swarm::start::overlay(s, under));
     // Organize (N1): the custom snooze dialog.
-    overlays.push(crate::organize::view::overlay(s, under));
+    overlays.push(crate::organize::view::overlay(s, under, window));
     // New and publish (N1): New project and Publish.
     overlays.extend(crate::create::view::overlays(s, under, window));
     // Palette, keys and notifications: quit-hold's hint, and the palette over everything.

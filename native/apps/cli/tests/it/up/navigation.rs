@@ -225,3 +225,145 @@ async fn navigate_and_resume_after_restart() {
     println!("Resume sent continue once and OpenCode remembered the word from before the restart.");
     up.stop();
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a macOS desktop. Run scripts/e2e/macos.sh up::navigation::thread_actions"]
+async fn thread_actions() {
+    use super::construct::{capture, fleet, open_desktop};
+    use crate::e2e_captain::project;
+    use ftll_protocol::Request;
+
+    async fn change(app: &mut Client, wanted: impl Fn(&Event) -> bool) {
+        tokio::time::timeout(WAIT, async {
+            loop {
+                if let StreamItem::Event(record) = app.next_item().await
+                    && wanted(&record.event)
+                {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("the Construct should receive the thread change");
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (_commander, _sat, mut app, addr) = fleet(&root).await;
+    let repo = root.join("garden");
+    super::git::git(&root, &["init", "-q", "-b", "main", "garden"]);
+    let garden = project(&mut app, &repo).await;
+    let Reply::Thread { thread: first } = app
+        .command(Command::ThreadCreate {
+            project: garden.id,
+            title: Some("Planting calendar".into()),
+            model: None,
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("garden thread")
+    };
+    let id = draft(&mut app, &first, "Weather notes").await;
+    app.command(Command::ThreadGroupSet {
+        thread: first.id.clone(),
+        group: Some("Calendar".into()),
+    })
+    .await
+    .unwrap();
+    app.request(Request::SubscribeShell { after: None })
+        .await
+        .unwrap();
+    let mut desktop = open_desktop(&root, addr).await;
+    let menu = format!("thread-menu-{id}");
+    desktop.click("main", &format!("thread-{}", first.id)).await;
+    let selected = format!("title-of-{}", first.id);
+    desktop.wait("main", &selected).await;
+    desktop.click("main", &menu).await;
+    desktop.click("main", "menu-copy").await;
+    capture(&mut desktop, "menu-copy-response", "thread-copy").await;
+    // No clipboard writes in a shared login session. This other thread has no messages.
+    desktop.click("main", "menu-copy-response").await;
+    desktop.wait("main", "banner").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(
+        tree["tree"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["text"] == "This thread has no response to copy.")
+    );
+    desktop.wait("main", &selected).await;
+    desktop.click("main", &menu).await;
+    desktop.click("main", "menu-rename").await;
+    capture(&mut desktop, "thread-name", "thread-rename").await;
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"type","text":"Rain gauges"}),
+        )
+        .await;
+    desktop.click("main", "rename-go").await;
+    change(
+        &mut app,
+        |e| matches!(e, Event::ThreadTitled {thread,title} if thread == &id && title == "Rain gauges"),
+    )
+    .await;
+    desktop.click("main", &menu).await;
+    desktop.click("main", "menu-group").await;
+    capture(&mut desktop, "group-pick-calendar", "thread-group").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(
+        tree["tree"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["text"] == "1 thread" && e["path"].as_str().unwrap().contains("group-pick-calendar"))
+    );
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"type","text":"Field work"}),
+        )
+        .await;
+    desktop.click("main", "group-go").await;
+    change(&mut app, |e| matches!(e, Event::ThreadGroupSet {thread,group} if thread == &id && group.as_deref() == Some("Field work"))).await;
+    desktop.wait("main", "group-named-field-work").await;
+    desktop.click("main", &menu).await;
+    desktop.click("main", "menu-archive").await;
+    capture(&mut desktop, "archive-detail", "thread-archive").await;
+    let before = snapshot(&mut app, &id).await.thread;
+    assert_eq!(before.title, "Rain gauges");
+    assert_eq!(before.sidebar.shelf, Shelf::Active);
+    desktop.click("main", "archive-go").await;
+    change(&mut app, |e| matches!(e, Event::ThreadPlaced {thread,place} if thread == &id && place.shelf == Shelf::Archived)).await;
+    capture(&mut desktop, "archive-confirmed", "thread-archived").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    let rows = tree["tree"]["elements"].as_array().unwrap();
+    assert!(
+        rows.iter()
+            .any(|e| e["key"] == "archive-title" && e["text"] == "Rain gauges")
+    );
+    assert!(!rows.iter().any(|e| e["key"] == menu && e["exiting"] != true));
+    desktop.click("main", "toast-undo").await;
+    change(
+        &mut app,
+        |e| matches!(e, Event::ThreadPlaced {thread,place} if thread == &id && place.shelf == Shelf::Active),
+    )
+    .await;
+    desktop.wait("main", &menu).await;
+    let after = snapshot(&mut app, &id).await.thread;
+    assert_eq!(after.sidebar.placement(), before.sidebar.placement());
+    assert_eq!(
+        after.sidebar.placement_revision,
+        before.sidebar.placement_revision + 2
+    );
+    assert_eq!(after.group.as_deref(), Some("Field work"));
+    assert_eq!(after.title, "Rain gauges");
+    desktop.quit().await;
+    println!(
+        "Copy targeted the unopened thread. Renamed it, checked the group count, created Field work, confirmed archive and restored the title, group and position with Undo."
+    );
+}

@@ -52,7 +52,7 @@ pub fn snooze_refused(s: &mut State) {
 
 pub fn copy_menu(s: &mut State) {
     in_worktree(s);
-    let mut menu = MenuState::new(Target::Thread("t-stream".into()), MenuAt::Point(150.0, 220.0));
+    let mut menu = MenuState::new(Target::Thread("t-stream".into()), MenuAt::Point(263., 238.));
     menu.page = MenuPage::Copy;
     s.sidebar.menu = Some(menu);
 }
@@ -91,4 +91,18 @@ pub fn group_dialog(s: &mut State) {
     }
     s.sidebar.list = Default::default();
     s.ask_group("t-stream".into());
+    s.organize.group.as_mut().unwrap().field = TextEdit::new("Diff review");
+}
+
+pub fn rename(s: &mut State) {
+    in_worktree(s);
+    s.ask_rename("t-stream".into());
+    if let Some(super::ThreadAction::Rename(_, field)) = &mut s.organize.action {
+        **field = TextEdit::new("Keep the diff cursor in view");
+    }
+}
+
+pub fn archive(s: &mut State) {
+    in_worktree(s);
+    s.ask_archive("t-stream".into());
 }

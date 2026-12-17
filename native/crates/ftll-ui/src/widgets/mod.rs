@@ -2,13 +2,14 @@
 //! window from state, so headless snapshots show them and tests drive them like any button.
 
 mod confirm;
-pub(crate) use confirm::modal_layer;
+pub(crate) use confirm::{FormSheet, modal_layer, text_sheet_with};
 mod menu;
 mod toast;
 
 pub use confirm::{
     Question, above_composer, below_picker, confirm, sheet, sheet_with, solid_sheet, text_sheet,
 };
+pub(crate) use menu::menu_panel;
 pub use menu::{Entry, MenuAt, menu};
 pub use toast::{ToastAction, toast};
 

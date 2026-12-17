@@ -157,6 +157,63 @@ fn copy_offers_the_link_id_worktree_and_branch() {
     );
 }
 
+#[test]
+fn copy_response_uses_the_target_thread_and_ignores_subagent_replies() {
+    use ftll_client::{Topic, Update};
+    use ftll_protocol::{ItemStatus, Seq, StreamItem, ThreadSnapshot, TurnItem, TurnItemBody};
+
+    let (mut rt, _) = runtime();
+    press(&mut rt, "thread-t-hero");
+    press(&mut rt, "thread-menu-t-idle");
+    press(&mut rt, "menu-copy");
+    assert!(rt.find("menu-copy-pending").is_some());
+    rt.update(|s: &mut State, _| {
+        let thread = s.sidebar_thread(&"t-idle".into()).unwrap().clone();
+        let reply = |ordinal, text: &str, parent| TurnItem {
+            id: ftll_protocol::TurnItemId(format!("answer-{ordinal}")),
+            thread: thread.id.clone(),
+            run: Some("run".into()),
+            ordinal,
+            status: ItemStatus::Completed,
+            body: TurnItemBody::AssistantMessage {
+                text: text.into(),
+                streaming: false,
+            },
+            parent,
+            started_at: None,
+            ended_at: None,
+        };
+        let items = vec![
+            reply(0, "Earlier", None),
+            reply(1, "Keep **this**.\nSecond line.", None),
+            reply(2, "Private worker note", Some("worker".into())),
+        ];
+        s.apply(Update::Stream {
+            topic: Topic::Thread(thread.id.clone()),
+            item: StreamItem::Thread(ThreadSnapshot {
+                seq: Seq(12),
+                thread,
+                items,
+                log: None,
+                runs: Vec::new(),
+                queue: Vec::new(),
+                usage: None,
+                session_from: None,
+                undelivered: Vec::new(),
+            }),
+        });
+    });
+    rt.frame(0.);
+    press(&mut rt, "menu-copy-response");
+    assert_eq!(
+        rt.take_copy_request().as_deref(),
+        Some("Keep **this**.\nSecond line.")
+    );
+    assert_eq!(rt.state.selected.as_ref().unwrap().as_str(), "t-hero");
+    assert!(!rt.state.store.threads.contains_key(&"t-idle".into()));
+    assert!(rt.find("context-menu").is_none());
+}
+
 // Deep links (N1)
 #[test]
 fn a_thread_link_waits_for_the_threads_then_opens_and_a_pairing_link_only_fills_connect() {
@@ -418,6 +475,19 @@ fn a_thread_joins_a_group_from_its_menu_and_the_groups_menu_renames_and_ungroups
     // Another thread picks the group there is with one press.
     press(&mut rt, "thread-menu-t-run");
     press(&mut rt, "menu-group");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.path.contains("group-pick-launch-week/") && e.text.as_deref() == Some("2 threads"))
+    );
+    // Membership can change on another client while the picker is open.
+    set(&mut rt, 902, "t-hero", None);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.path.contains("group-pick-launch-week/") && e.text.as_deref() == Some("1 thread"))
+    );
+    set(&mut rt, 903, "t-hero", Some("Launch week"));
     press(&mut rt, "group-pick-launch-week");
     assert_eq!(groups(&recorder), [("t-run".into(), Some("Launch week".into()))]);
 

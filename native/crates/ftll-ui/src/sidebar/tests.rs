@@ -117,6 +117,37 @@ fn f2_renames_the_open_thread_in_place_and_return_saves_it() {
     assert!(recorder.take().is_empty(), "Escape keeps the old title");
 }
 
+#[test]
+fn rename_sheet_keeps_its_target_and_rejects_an_empty_title() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "thread-t-idle");
+    recorder.take();
+    press(&mut rt, "thread-menu-t-hero");
+    press(&mut rt, "menu-rename");
+    assert_eq!(
+        field_text(&rt, "thread-name").as_deref(),
+        Some("Hero image variants")
+    );
+    key(&mut rt, Key::Text("  ".into()), Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.find("rename-thread").is_some());
+    assert!(recorder.take().is_empty());
+    key(&mut rt, Key::Text("New header".into()), Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadRename {
+            thread: "t-hero".into(),
+            title: "New header".into()
+        }]
+    );
+    press(&mut rt, "thread-menu-t-hero");
+    press(&mut rt, "menu-rename");
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("rename-thread").is_none());
+    assert!(recorder.take().is_empty());
+}
+
 fn placed(rt: &mut Runtime<State>, request: &str, before: Placement, after: Placement) {
     let revision = 7;
     let request = RequestId::from(request);
@@ -159,6 +190,13 @@ fn archiving_from_the_menu_shows_a_toast_whose_undo_restores_the_place_it_report
     frame(&mut rt);
     assert!(rt.find("context-menu").is_some(), "right-click opens the menu");
     press(&mut rt, "menu-archive");
+    assert!(rt.find("archive-thread").is_some());
+    assert!(recorder.take().is_empty(), "archive requires confirmation");
+    press(&mut rt, "archive-cancel");
+    assert!(recorder.take().is_empty());
+    press(&mut rt, "thread-menu-t-hero");
+    press(&mut rt, "menu-archive");
+    key(&mut rt, Key::Enter, Mods::default());
     assert!(rt.find("context-menu").is_none());
     let archive = Command::ThreadShelve {
         thread: "t-hero".into(),
@@ -167,7 +205,19 @@ fn archiving_from_the_menu_shows_a_toast_whose_undo_restores_the_place_it_report
     assert_eq!(recorder.take(), std::slice::from_ref(&archive));
     assert!(rt.find("toast").is_some());
 
+    assert_eq!(
+        field_text(&rt, "archive-status").as_deref(),
+        Some("Archiving thread…")
+    );
     placed(&mut rt, "r1", ACTIVE, ARCHIVED);
+    assert_eq!(
+        field_text(&rt, "archive-status").as_deref(),
+        Some("Thread archived")
+    );
+    assert_eq!(
+        field_text(&rt, "archive-title").unwrap(),
+        rt.state.sidebar_thread(&"t-hero".into()).unwrap().title
+    );
     let (k, mods) = command('z');
     key(&mut rt, k.clone(), mods);
     assert_eq!(
@@ -185,6 +235,7 @@ fn an_undo_pressed_before_the_change_is_answered_waits_for_the_answer() {
     let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
     press(&mut rt, "thread-menu-t-hero");
     press(&mut rt, "menu-archive");
+    press(&mut rt, "archive-go");
     recorder.take();
     let (k, mods) = command('z');
     key(&mut rt, k, mods);
@@ -202,6 +253,7 @@ fn the_undo_toast_leaves_after_five_seconds() {
     let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
     press(&mut rt, "thread-menu-t-hero");
     press(&mut rt, "menu-archive");
+    press(&mut rt, "archive-go");
     recorder.take();
     for _ in 0..=(60.0 * crate::sidebar::TOAST_SECONDS) as usize {
         frame(&mut rt);
@@ -1165,6 +1217,7 @@ fn an_undo_asked_for_in_time_still_happens_when_the_change_replies_after_the_toa
     let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
     press(&mut rt, "thread-menu-t-hero");
     press(&mut rt, "menu-archive");
+    press(&mut rt, "archive-go");
     recorder.take();
     let (k, mods) = command('z');
     key(&mut rt, k, mods);
@@ -1181,6 +1234,7 @@ fn a_toast_that_left_unclicked_undoes_nothing_when_its_change_replies() {
     let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
     press(&mut rt, "thread-menu-t-hero");
     press(&mut rt, "menu-archive");
+    press(&mut rt, "archive-go");
     recorder.take();
     for _ in 0..=(60.0 * (crate::sidebar::TOAST_SECONDS + 1.0)) as usize {
         frame(&mut rt);

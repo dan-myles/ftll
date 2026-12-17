@@ -246,6 +246,13 @@ impl State {
         // keeps the list's index; any other change to the shell rebuilds it (Q2).
         let keep = crate::sidebar::list::Keep::before(self, &update);
         let palette_move = crate::palette::StatusMove::before(self, &update, keep.as_ref());
+        let regrouped = matches!(
+            &update,
+            Update::Stream {
+                topic: ftll_client::Topic::Shell,
+                item: ftll_protocol::StreamItem::Event(record),
+            } if matches!(record.event, ftll_protocol::Event::ThreadGroupSet { .. })
+        );
         let (shell_seq, thread_count, snapshot) = (
             self.store.shell.seq,
             self.store.shell.threads.len(),
@@ -279,6 +286,9 @@ impl State {
         let shell_changed =
             snapshot || self.store.shell.seq != shell_seq || self.store.shell.threads.len() != thread_count;
         if shell_changed {
+            if snapshot || regrouped || self.store.shell.threads.len() != thread_count {
+                self.refresh_group_choices();
+            }
             self.composer.forget_thread_miss();
             self.init_changed();
         }

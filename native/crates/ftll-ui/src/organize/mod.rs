@@ -1,11 +1,11 @@
-//! Organizing threads beyond the sidebar's shelves (N1): a snooze until a time the user types,
-//! and what a thread's Copy menu copies (its link, ID, folder and branch).
+//! Thread and project dialogs, scheduling, grouping and copy actions.
 
 use crate::i18n::Translate;
 pub mod identity;
 pub mod import;
 pub mod relocate;
 pub mod scenes;
+mod threads;
 pub mod view;
 pub mod when;
 
@@ -30,6 +30,7 @@ pub struct Organize {
     // Thread groups (N1)
     /// The group dialog, while open.
     pub group: Option<GroupDialog>,
+    action: Option<ThreadAction>,
     pub identity: Option<identity::Editor>,
     pub import: import::Import,
     pub relocate: relocate::Relocate,
@@ -39,6 +40,19 @@ pub struct Organize {
     pub zone: Option<jiff::tz::TimeZone>,
     /// The time "now" reads as; `None` reads the clock. Scenes and tests set it.
     pub clock: Option<i64>,
+}
+
+#[derive(Debug)]
+enum ThreadAction {
+    Rename(ThreadId, Box<TextEdit>),
+    Archive(ThreadId),
+}
+
+pub(crate) fn selected_title(title: &str) -> TextEdit {
+    let mut field = TextEdit::new(title);
+    field.set_selection(0, title.len());
+    field.focused = true;
+    field
 }
 
 #[derive(Debug)]
@@ -62,13 +76,25 @@ pub struct GroupDialog {
     pub purpose: GroupFor,
     pub field: TextEdit,
     pub error: Option<String>,
+    choices: std::rc::Rc<[(String, usize)]>,
 }
 
 impl Organize {
+    pub(crate) fn forget(&mut self, thread: &ThreadId) {
+        if matches!(&self.action, Some(ThreadAction::Rename(id, _) | ThreadAction::Archive(id)) if id == thread)
+        {
+            self.action = None;
+        }
+        if matches!(self.group.as_ref().map(|g| &g.purpose), Some(GroupFor::Join(id)) if id == thread) {
+            self.group = None;
+        }
+    }
+
     /// Whether one of the dialogs is open.
     pub fn dialog(&self) -> bool {
         self.snooze.is_some()
             || self.group.is_some()
+            || self.action.is_some()
             || self.identity.is_some()
             || self.import.preview.is_some()
             || self.relocate.picker.is_some()
@@ -110,21 +136,38 @@ impl State {
         self.organize.import.preview = None;
         self.organize.identity = None;
         self.organize.snooze = None;
+        self.organize.action = None;
         self.organize.group = None;
     }
 
     // Thread groups (N1)
 
-    /// Every group's name, from the threads in one, sorted, each once (any case).
-    pub fn group_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
-        for name in self.store.shell.threads.iter().filter_map(|t| t.group.as_deref()) {
-            if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
-                names.push(name.to_owned());
+    fn group_choices(shell: &ftll_client::Shell, thread: &ThreadId) -> Vec<(String, usize)> {
+        let current = shell.thread(thread).and_then(|t| t.group.as_deref());
+        let mut groups = std::collections::BTreeMap::new();
+        for name in shell.threads.iter().filter_map(|t| t.group.as_deref()) {
+            if !current.is_some_and(|g| g.eq_ignore_ascii_case(name)) {
+                groups
+                    .entry(name.to_ascii_lowercase())
+                    .or_insert_with(|| (name.to_owned(), 0))
+                    .1 += 1;
             }
         }
-        names.sort_by_key(|n| n.to_lowercase());
-        names
+        let mut choices: Vec<_> = groups.into_values().collect();
+        choices.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        choices
+    }
+
+    /// Refresh counts on membership changes, never on transcript deltas or keystrokes.
+    pub(crate) fn refresh_group_choices(&mut self) {
+        if let Some(GroupDialog {
+            purpose: GroupFor::Join(id),
+            choices,
+            ..
+        }) = &mut self.organize.group
+        {
+            *choices = Self::group_choices(&self.store.shell, id).into();
+        }
     }
 
     /// Opens the group dialog to put `thread` in a group.
@@ -133,6 +176,7 @@ impl State {
         let mut field = TextEdit::new("");
         field.focused = true;
         self.organize.group = Some(GroupDialog {
+            choices: Self::group_choices(&self.store.shell, &thread).into(),
             purpose: GroupFor::Join(thread),
             field,
             error: None,
@@ -142,12 +186,10 @@ impl State {
     /// Opens the group dialog to rename group `name`.
     pub fn ask_rename_group(&mut self, name: String) {
         self.sidebar.menu = None;
-        let mut field = TextEdit::new(&name);
-        field.set_selection(0, name.len());
-        field.focused = true;
         self.organize.group = Some(GroupDialog {
+            choices: Default::default(),
+            field: selected_title(&name),
             purpose: GroupFor::Rename(name),
-            field,
             error: None,
         });
     }
@@ -201,9 +243,13 @@ impl State {
         };
         // An existing group's spelling, whatever case was typed.
         let name = self
-            .group_names()
-            .into_iter()
+            .store
+            .shell
+            .threads
+            .iter()
+            .filter_map(|thread| thread.group.as_ref())
             .find(|n| n.eq_ignore_ascii_case(&name))
+            .cloned()
             .unwrap_or(name);
         match dialog.purpose.clone() {
             GroupFor::Join(thread) => self.join_group(thread, name),

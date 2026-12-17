@@ -6,7 +6,6 @@ use ftll_protocol::{
     Command, Event, ProjectId, Reply, RequestId, Shelf, StreamItem, Thread, ThreadId, ThreadStatus,
     TurnItemId,
 };
-use rune::TextEdit;
 
 use super::toasts::{PendingUndo, Toast};
 use super::{Pane, View};
@@ -79,10 +78,8 @@ impl State {
                 }
                 // The change failed, so there is nothing to undo.
                 self.sidebar.undos.remove(request);
-                if let Some(toast) = &mut self.sidebar.toast
-                    && toast.undo.as_ref() == Some(request)
-                {
-                    toast.undo = None;
+                if self.sidebar.toast.as_ref().and_then(|t| t.undo.as_ref()) == Some(request) {
+                    self.withdraw_toast();
                 }
             }
             Update::Stream {
@@ -140,6 +137,7 @@ impl State {
         if self.selected.as_ref() == Some(thread) {
             self.deselect();
         }
+        self.organize.forget(thread);
         let sidebar = &mut self.sidebar;
         sidebar.tabs.retain(|t| t != thread);
         if sidebar.renaming.as_ref() == Some(thread) {
@@ -229,12 +227,14 @@ impl State {
     /// Moves `thread` to `shelf`, with a toast whose Undo waits for the daemon's answer, so it
     /// can't overtake the change it reverses.
     pub fn shelve(&mut self, thread: ThreadId, shelf: Shelf) {
-        let Some(from) = self.sidebar_thread(&thread).map(|t| t.sidebar.shelf) else {
+        let Some(target) = self.sidebar_thread(&thread) else {
             return;
         };
+        let from = target.sidebar.shelf;
         if from == shelf {
             return;
         }
+        let archive_title = (shelf == Shelf::Archived).then(|| target.title.clone());
         if let Some(request) = self.sidebar_send(Command::ThreadShelve {
             thread: thread.clone(),
             shelf,
@@ -268,7 +268,9 @@ impl State {
                     self.tr(shelved_message(shelf, from))
                 ),
             };
-            self.sidebar.toast = Some(Toast::new(&message, undo));
+            let mut toast = Toast::new(&message, undo);
+            toast.archive_title = archive_title;
+            self.sidebar.toast = Some(toast);
         }
     }
 
@@ -323,10 +325,7 @@ impl State {
         let Some(title) = self.sidebar_thread(&thread).map(|t| t.title.clone()) else {
             return;
         };
-        let mut edit = TextEdit::new(&title);
-        edit.set_selection(0, title.len());
-        edit.focused = true;
-        self.sidebar.rename = edit;
+        self.sidebar.rename = crate::organize::selected_title(&title);
         self.sidebar.renaming = Some(thread);
     }
 
@@ -334,7 +333,12 @@ impl State {
         let Some(thread) = self.sidebar.renaming.take() else {
             return;
         };
-        let title = std::mem::take(&mut self.sidebar.rename).text.trim().to_owned();
+        let edit = std::mem::take(&mut self.sidebar.rename);
+        self.rename_thread(thread, &edit.text);
+    }
+
+    pub(crate) fn rename_thread(&mut self, thread: ThreadId, title: &str) {
+        let title = title.trim().to_owned();
         // As in the satellite: the same text with the backend still owning the title is a rename, since it
         // makes the title the user's.
         let unchanged = self

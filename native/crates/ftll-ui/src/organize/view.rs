@@ -130,167 +130,38 @@ fn custom_snooze(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
-// Thread groups (N1)
-/// Put a thread in a group (a press on one there is, or a new name), or rename a group.
-fn group_dialog(s: &State, th: &Theme) -> Option<El> {
-    use super::GroupFor;
-    let dialog = s.organize.group.as_ref()?;
-    let (title, about, current) = match &dialog.purpose {
-        GroupFor::Join(thread) => {
-            let t = s.store.shell.thread(thread);
-            let current = t.and_then(|t| t.group.clone());
-            let title = if current.is_some() {
-                th.tr("Move to group")
-            } else {
-                th.tr("Add to group")
-            };
-            let name = t.map_or_else(|| th.tr("This thread").to_owned(), |t| format!("“{}”", t.title));
-            (
-                title,
-                localized!(
-                    th,
-                    "{name} lists under its group, with threads from any project or machine.",
-                    "{name} aparecerá en su grupo junto a hilos de cualquier equipo o proyecto."
-                ),
-                current,
-            )
-        }
-        GroupFor::Rename(old) => (
-            th.tr("Rename group"),
-            localized!(
-                th,
-                "Every thread in {old} moves to the new name.",
-                "Todos los hilos de {old} pasarán al nuevo nombre."
-            ),
-            None,
-        ),
-    };
-    let joining = match &dialog.purpose {
-        GroupFor::Join(thread) => Some(thread.clone()),
-        GroupFor::Rename(_) => None,
-    };
-    // Groups there are, to pick with one press (not the one it's in).
-    let picks = joining.as_ref().map(|thread| {
-        let names: Vec<String> = s
-            .group_names()
-            .into_iter()
-            .filter(|n| current.as_deref() != Some(n.as_str()))
-            .take(8)
-            .collect();
-        names
-            .into_iter()
-            .fold(row().key("group-picks").gap(space::X2).wrap(), |row, name| {
-                let (thread, pick) = (thread.clone(), name.clone());
-                // The app's chip, washing under the pointer: a choice, pressed to join.
-                row.child(
-                    crate::theme::motion::hover(
-                        parts::chip(th, &name, false, Look::Rest)
-                            .key(format!("group-pick-{}", name.to_lowercase().replace(' ', "-")))
-                            .role("button")
-                            .label(localized!(th, "Join {name}", "Unirse a {name}"))
-                            .focusable(true)
-                            .hit(),
-                        th.hover,
-                    )
-                    .on_press(move |s: &mut State| s.join_group(thread.clone(), pick.clone())),
-                )
-            })
-    });
-    let field = text_input(&dialog.field, th.text(text::UI))
-        .key("group-field")
-        .label(th.tr("Group name"))
-        .placeholder(
-            if joining.is_some() {
-                th.tr("New group")
-            } else {
-                th.tr("Group name")
-            },
-            th.ink3,
-        )
-        .color(th.ink)
-        .w_full()
-        .px(space::X3)
-        .py(space::X2)
-        .radius(radius::CONTROL)
-        .fill(th.well)
-        .border(1.0, th.line_strong)
-        .single_line()
-        .on_edit(|s: &mut State| match &mut s.organize.group {
-            Some(dialog) => &mut dialog.field,
-            None => &mut s.git.scratch,
-        })
-        .on_submit(|s: &mut State, _| s.submit_group());
-    let typed = ftll_protocol::sidebar::group_name(&dialog.field.text)
-        .ok()
-        .flatten()
-        .is_some();
-    let go = parts::Button::new(if joining.is_some() {
-        th.tr("Add")
-    } else {
-        th.tr("Rename")
-    })
-    .tone(Tone::Secondary)
-    .keys(Keys::Return)
-    .look(if typed { Look::Rest } else { Look::Disabled })
-    .build(th)
-    .key("group-go")
-    .on_press(State::submit_group);
-    let error = dialog.error.as_ref().map(|error| {
-        text::para(th, error.clone(), text::UI)
-            .key("group-error")
-            .color(th.ink2)
-    });
-    Some(
-        col()
-            .key("group-dialog")
-            .role("dialog")
-            .label(title)
-            .w(size::DIALOG)
-            .gap(space::X3)
-            .child(text::para(th, title, text::TITLE).color(th.ink))
-            .child(text::para(th, about, text::READ).color(th.ink2))
-            .children(picks)
-            .child(field)
-            .children(error)
-            .child(
-                parts::sheet_actions(th)
-                    .child(
-                        theme::button_keys(
-                            th,
-                            "group-cancel",
-                            th.tr("Cancel"),
-                            Tone::Quiet,
-                            Keys::Text("esc"),
-                        )
-                        .on_press(State::close_organize),
-                    )
-                    .child(go),
-            ),
-    )
-}
-
 /// All project dialogs share one glass layer, including the exit.
-pub fn overlay(s: &State, th: &Theme) -> El {
-    widgets::text_sheet(
-        &glass::admitted(th, s.organize.admission),
+pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    let th = &glass::admitted(th, s.organize.admission);
+    let thread = super::threads::dialog(s, th, window);
+    let surface = if thread.is_some() {
+        glass::dialog
+    } else {
+        glass::sheet
+    };
+    let content = thread
+        .or_else(|| custom_snooze(s, th))
+        .or_else(|| super::identity::dialog(s, th))
+        .or_else(|| super::relocate::dialog(s, th))
+        .or_else(|| super::import::dialog(s, th));
+    widgets::text_sheet_with(
+        th,
         "organize-dialog",
         super::GLASS,
-        |th| {
-            custom_snooze(s, th)
-                .or_else(|| group_dialog(s, th))
-                .or_else(|| super::identity::dialog(s, th))
-                .or_else(|| super::relocate::dialog(s, th))
-                .or_else(|| super::import::dialog(s, th))
-        },
+        content,
         State::close_organize,
         State::admit_organize,
+        surface,
     )
 }
 
-/// Escape closes the open dialog.
 pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
     if key.key == Key::Escape && s.organize.dialog() {
         s.close_organize();
+        return true;
+    }
+    if key.key == Key::Enter && s.organize.action.is_some() {
+        s.submit_thread_action();
         return true;
     }
     false

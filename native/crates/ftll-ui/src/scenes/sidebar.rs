@@ -302,6 +302,15 @@ pub fn archived(s: &mut State) {
 
 pub fn toast(s: &mut State) {
     statuses(s);
+    let archived = s
+        .store
+        .shell
+        .threads
+        .iter_mut()
+        .find(|t| t.id.0 == "t-hero")
+        .unwrap();
+    archived.sidebar.shelf = Shelf::Archived;
+    s.sidebar.list = Default::default();
     let request = RequestId::from("scene-archive");
     s.sidebar.undos.insert(
         request.clone(),
@@ -315,7 +324,9 @@ pub fn toast(s: &mut State) {
             asked: false,
         },
     );
-    s.sidebar.toast = Some(Toast::new("Archived", Some(request)));
+    let mut toast = Toast::new("Archived", Some(request));
+    toast.archive_title = Some(archived.title.clone());
+    s.sidebar.toast = Some(toast);
 }
 
 pub fn confirm(s: &mut State) {

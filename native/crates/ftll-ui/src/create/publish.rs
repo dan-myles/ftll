@@ -11,7 +11,7 @@ use super::{Owners, Publish, view::error_line};
 use crate::app::State;
 use crate::i18n::Translate;
 use crate::theme::{
-    self, Theme, glass, icon, motion,
+    self, Theme, icon, motion,
     parts::{self, Tone},
     radius, space, text,
 };
@@ -66,53 +66,19 @@ pub(super) fn sheet(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     } else {
         "publish-cancel"
     };
-    Some(motion::screen(
-        col()
-            .key(key)
-            .role("dialog")
-            .label(title.clone())
-            .w((window.0 - 80.).min(552. - 2. * space::X6))
-            .padding(space::X1)
-            .gap(21.)
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(space::X3)
-                    .child(
-                        text::clipped(th, title, text::IMAGE_TITLE)
-                            .color(th.ink)
-                            .grow(1.)
-                            .shrink(),
-                    )
-                    .child(
-                        parts::icon_button(th, &icon::X, th.tr("Close"))
-                            .key("publish-dismiss")
-                            .on_press(State::close_new_publish),
-                    ),
-            )
-            .child(
-                col()
-                    .w_full()
-                    .max_h((window.1 - 215.).max(100.))
-                    .scroll(ScrollSpec { stick_bottom: false })
-                    .child(body),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .justify_end()
-                    .gap(9.)
-                    .pt(18.)
-                    .border_sides(glass::TOP, palette(th).border)
-                    .child(
-                        theme::button(th, cancel, th.tr("Cancel"), Tone::Quiet)
-                            .on_press(State::close_new_publish),
-                    )
-                    .child(action),
-            ),
-    ))
+    let sheet = crate::widgets::FormSheet {
+        key,
+        title,
+        body,
+        confirm: action,
+        cancel,
+    };
+    Some(motion::screen(sheet.build(
+        th,
+        window,
+        "publish-dismiss",
+        State::close_new_publish,
+    )))
 }
 
 pub(super) fn open(s: &mut State, tx: &mut Tx) {

@@ -89,19 +89,8 @@ pub fn menu<S: 'static>(
     dismiss: fn(&mut S),
     mounted: fn(&mut S),
 ) -> El {
-    let mut list = glass::menu(
-        th,
-        col().key(key).role("menu").w(MENU_WIDTH).padding(space::X1 + 1.0),
-    )
-    .motion(motion::FLOAT_IN)
-    .transition(motion::float_in(th))
-    .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
-    .on_mount(move |s: &mut S, _: &mut Tx| mounted(s));
-    list = match at {
-        MenuAt::Point(x, y) => list.absolute(*x, *y),
-        MenuAt::Below(anchor) => list.anchored_fit(anchor.clone(), Side::Bottom, Align::End, space::X1),
-    };
-    list = list.raise().modal(true, dismiss);
+    let panel = col().key(key).w(MENU_WIDTH).padding(space::X1 + 1.);
+    let mut list = menu_panel(th, panel, at, dismiss, mounted);
     for entry in entries {
         list = list.child(match entry {
             Entry::Item {
@@ -163,4 +152,23 @@ pub fn menu<S: 'static>(
         });
     }
     list
+}
+
+pub(crate) fn menu_panel<S: 'static>(
+    th: &Theme,
+    panel: El,
+    at: &MenuAt,
+    dismiss: fn(&mut S),
+    mounted: fn(&mut S),
+) -> El {
+    let mut list = glass::menu(th, panel.role("menu"))
+        .motion(motion::FLOAT_IN)
+        .transition(motion::float_in(th))
+        .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
+        .on_mount(move |s: &mut S, _: &mut Tx| mounted(s));
+    list = match at {
+        MenuAt::Point(x, y) => list.absolute(*x, *y),
+        MenuAt::Below(anchor) => list.anchored_fit(anchor.clone(), Side::Bottom, Align::End, space::X1),
+    };
+    list.raise().modal(true, dismiss)
 }

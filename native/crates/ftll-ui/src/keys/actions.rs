@@ -269,7 +269,7 @@ const THREADS: &[Action] = &[
         Group::Threads,
         &[],
         Some("threadOpen"),
-        |s, _| on_selected(s, |s, id| s.shelve(id, ftll_protocol::Shelf::Archived)),
+        |s, _| on_selected(s, State::ask_archive),
     ),
     action(
         "thread.undo",
