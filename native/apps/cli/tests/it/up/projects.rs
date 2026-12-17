@@ -633,3 +633,145 @@ async fn publish_with_hook_from_the_desktop() {
         "Reviewed the hook before execution. Ran it once, verified the private URL, branch, upstream and bare commit."
     );
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the native desktop. Run scripts/e2e/macos.sh up::projects::github_lists"]
+async fn github_lists() {
+    use super::construct::{capture, open_desktop};
+    use serde_json::{Value, json};
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpListener;
+
+    async fn empty(github: &TcpListener, kind: &str, filter: &str, query: &str) {
+        let (mut stream, _) = tokio::time::timeout(WAIT, github.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let (path, body) = tokio::time::timeout(WAIT, crate::e2e_delegate::read_request(&mut stream))
+            .await
+            .unwrap()
+            .expect("GitHub request");
+        assert_eq!(path, "/graphql");
+        let request: Value = serde_json::from_slice(&body).unwrap();
+        let expected = format!("repo:garden/weather-station is:{kind} is:{filter} sort:updated-desc {query}");
+        assert_eq!(
+            request["variables"]["query"].as_str().unwrap().trim_end(),
+            expected.trim_end()
+        );
+        let response = json!({"data":{"viewer":{"login":"tester"},"search":{"nodes":[]}}}).to_string();
+        let message = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+            response.len()
+        );
+        stream.write_all(message.as_bytes()).await.unwrap();
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let repo = root.join("weather-station");
+    git(&root, &["init", "-q", "-b", "main", "weather-station"]);
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/garden/weather-station.git",
+        ],
+    );
+    let github = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let up = Up::start_with(&data, |cmd| {
+        cmd.arg("--no-opencode")
+            .env(
+                "FTLL_TEST_GITHUB_PORT",
+                github.local_addr().unwrap().port().to_string(),
+            )
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+    })
+    .unwrap();
+    let mut app = Client::connect_as(up.addr, Some(local_auth(&data.join("commander")))).await;
+    home_online(&mut app).await;
+    let Reply::Project { project } = app
+        .command(Command::ProjectAdd {
+            path: repo.to_str().unwrap().into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("disposable checkout")
+    };
+    let mut desktop = open_desktop(&data, up.addr).await;
+    desktop
+        .wait("main", &format!("project-header-{}", project.id))
+        .await;
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"key","cmd":true,"name":"k"}),
+        )
+        .await;
+    desktop.wait("main", "palette-query").await;
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"type","text":"Pull requests"}),
+        )
+        .await;
+    desktop.click("main", "palette-action-pulls.show").await;
+    capture(&mut desktop, "pulls-list-loading", "pulls-loading").await;
+    for (prefix, kind, name) in [
+        ("pulls", "pr", "pull requests"),
+        ("issues", "issue", "GitHub issues"),
+    ] {
+        if kind == "issue" {
+            desktop.click("main", "pulls-kind-Issues").await;
+        }
+        empty(&github, kind, "open", "").await;
+        let closed = format!("{prefix}-view-closed");
+        capture(&mut desktop, &closed, &format!("{prefix}-empty")).await;
+        let tree = desktop.call("tree", json!({"window":"main"})).await;
+        let detail = format!("garden/weather-station has no open {name}.");
+        assert!(
+            tree["tree"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["exiting"] != true
+                    && e["key"] == format!("{prefix}-empty-repo")
+                    && e["text"] == detail),
+            "expected {detail}"
+        );
+        desktop.click("main", &closed).await;
+        empty(&github, kind, "closed", "").await;
+        desktop.wait("main", &format!("{prefix}-filter-Closed")).await;
+        let query = "author:lee label:desktop";
+        desktop
+            .call(
+                "input",
+                json!({"window":"main","type":"key","cmd":true,"name":"f"}),
+            )
+            .await;
+        desktop
+            .call("input", json!({"window":"main","type":"type","text":query}))
+            .await;
+        desktop
+            .call("input", json!({"window":"main","type":"key","name":"Enter"}))
+            .await;
+        empty(&github, kind, "closed", query).await;
+        capture(
+            &mut desktop,
+            &format!("{prefix}-no-matches"),
+            &format!("{prefix}-filtered"),
+        )
+        .await;
+        desktop.click("main", &format!("{prefix}-clear-filters")).await;
+        empty(&github, kind, "open", "").await;
+        desktop.wait("main", &closed).await;
+    }
+    desktop.quit().await;
+    up.stop();
+}

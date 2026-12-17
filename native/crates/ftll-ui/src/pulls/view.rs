@@ -39,6 +39,18 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .px(space::X5)
         .gap(space::X3)
         .center_y()
+        .children(s.pulls_project().map(|project| {
+            let label = if super::list_state::github_repo(project).is_some() {
+                format!("{} / GitHub", project.name)
+            } else {
+                project.name.clone()
+            };
+            text::clipped(th, label, ftll_design::theme::brand::geist(14., 530., 21.))
+                .key("pulls-project")
+                .color(th.ink)
+                .shrink()
+        }))
+        .child(el().grow(1.0))
         // Issues (N3): the project's pull requests or its issues.
         .child(parts::segmented_on(
             th,
@@ -53,13 +65,6 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
                 })
             },
         ))
-        .children(s.pulls_project_name().map(|name| {
-            text::clipped(th, name.to_owned(), text::UI)
-                .key("pulls-project")
-                .color(th.ink3)
-                .shrink()
-        }))
-        .child(el().grow(1.0))
         .child(
             parts::icon_button(th, &icon::X, th.tr("Close pull requests"))
                 .key("pulls-close")
@@ -69,6 +74,9 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
 
 /// The screen, filling the main column.
 pub fn view(s: &State, th: &Theme) -> El {
+    if let Some(view) = super::list_state::view(s, th) {
+        return view;
+    }
     // Issues (N3)
     if s.pulls.kind == super::Kind::Issues {
         return super::issues_view::view(s, th);

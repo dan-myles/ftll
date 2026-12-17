@@ -41,7 +41,12 @@ pub fn no_matches(s: &mut State) {
 
 pub fn pulls_loading(s: &mut State) {
     projects(s);
-    s.open_pulls("p-ftll".into());
+    let project = &mut s.store.shell.projects[0];
+    project.git = Some(true);
+    project.remote = Some("https://github.com/dan/ftll.git".into());
+    project.repo = ftll_protocol::repos::RepoKey::parse("github.com/dan/ftll");
+    let id = project.id.clone();
+    s.open_pulls(id);
     s.notice = None;
     s.pulls.listing = Some("pull-list".into());
 }
@@ -60,13 +65,13 @@ pub fn issues_empty(s: &mut State) {
 
 pub fn pulls_filtered(s: &mut State) {
     pulls_empty(s);
-    s.pulls.searched = "label:accessibility".into();
+    s.pulls.searched = "author:lee label:desktop".into();
     s.pulls.query = rune::TextEdit::new(&s.pulls.searched);
 }
 
 pub fn issues_filtered(s: &mut State) {
     issues_empty(s);
-    s.pulls.issues.searched = "label:accessibility".into();
+    s.pulls.issues.searched = "author:lee label:desktop".into();
     s.pulls.issues.query = rune::TextEdit::new(&s.pulls.issues.searched);
 }
 

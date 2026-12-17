@@ -18,6 +18,8 @@ pub mod issues;
 pub mod issues_view;
 pub mod keys;
 mod lines;
+mod list_state;
+pub(crate) use list_state::find_target;
 mod preview;
 pub mod saved;
 pub mod scenes;
@@ -292,15 +294,9 @@ impl State {
         self.pulls.issues.viewing = None;
     }
 
-    /// The project's name, for the bar.
-    pub fn pulls_project_name(&self) -> Option<&str> {
+    fn pulls_project(&self) -> Option<&ftll_protocol::Project> {
         let open = self.pulls.open.as_ref()?;
-        self.store
-            .shell
-            .projects
-            .iter()
-            .find(|p| &p.id == open)
-            .map(|p| p.name.as_str())
+        self.store.shell.projects.iter().find(|p| &p.id == open)
     }
 
     /// Reads the list for the filter and the search as they are now.

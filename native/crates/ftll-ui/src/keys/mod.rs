@@ -404,7 +404,6 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 /// The keys in effect, after the focused control and the open dialogs had theirs.
 pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     let context = when::Context::of(s);
-    // Both lists have a Find field even when no transcript is open.
     let projects = s.projects_visible();
     if projects && key.key == rune::Key::Escape && !s.palette.open && s.sidebar.menu.is_none() {
         s.organize.index = None;
@@ -413,22 +412,19 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     let archive = s.sidebar.view == crate::sidebar::View::Threads
         && s.sidebar.pane == crate::sidebar::Pane::Archived
         && !s.sidebar.closed;
-    if (projects || archive)
+    if (projects || archive || s.pulls.open.is_some())
         && !s.palette.open
         && !s.sidebar.settings
         && s.keys
             .keymap
             .resolve(key, context.with(when::Flag::ThreadOpen, true))
             .is_some_and(|i| registry()[i].id == "thread.find")
+        && let Some(target) = projects
+            .then_some("projects-query")
+            .or_else(|| crate::pulls::find_target(s))
+            .or(archive.then_some("archive-search"))
     {
-        tx.focus(
-            if projects {
-                "projects-query"
-            } else {
-                "archive-search"
-            },
-            true,
-        );
+        tx.focus(target, true);
         return true;
     }
     let Some(index) = s.keys.keymap.resolve(key, context) else {

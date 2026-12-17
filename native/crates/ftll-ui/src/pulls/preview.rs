@@ -55,8 +55,8 @@ pub(super) fn view(th: &Theme, page: &View) -> El {
 
 fn overview(s: &State, th: &Theme, page: &View) -> El {
     let caption = s.pulls.preview.as_deref().unwrap_or_default();
-    let detail = match s.pulls_project_name() {
-        Some(name) => format!("{name} / {caption}"),
+    let detail = match s.pulls_project() {
+        Some(project) => format!("{} / {caption}", project.name),
         None => caption.to_owned(),
     };
     let url = page.url.clone();

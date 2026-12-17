@@ -592,3 +592,101 @@ fn the_guide_opens_the_reviewed_file_and_drops_a_late_rewrite() {
     assert!(rt.find("pulls-guide-note").is_none());
     assert!(rt.state.pulls.guide.writing.is_none());
 }
+
+#[test]
+fn empty_github_lists_switch_to_closed_and_clear_a_search_without_losing_the_other_list() {
+    use crate::scenes::states;
+    use ftll_protocol::issues::{self, Command as Issue};
+    use rune::{Key, KeyEvent, Mods};
+
+    let (mut rt, recorder) = runtime(states::pulls_loading);
+    let empty = || {
+        Ok(Reply::Pulls(pulls::Reply::List {
+            rows: vec![],
+            me: None,
+        }))
+    };
+    let search = |rt: &mut Runtime<State>, query: &str| {
+        rt.key(KeyEvent {
+            key: Key::Command('f'),
+            mods: Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(1. / 60.);
+        rt.paste(query);
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+        rt.frame(1. / 60.);
+    };
+    assert!(rt.find("pulls-list-loading").is_some());
+    assert!(rt.find("pulls-view-closed").is_none());
+    answer(&mut rt, &"pull-list".into(), empty());
+    press(&mut rt, "pulls-view-closed");
+    let (first, closed) = recorder.last();
+    assert!(matches!(closed, Pr::List { filter: Filter::Closed, query, .. } if query.is_empty()));
+    search(&mut rt, "author:lee label:desktop");
+    let (filtered, command) = recorder.last();
+    assert!(
+        matches!(command, Pr::List { filter: Filter::Closed, query, .. } if query == "author:lee label:desktop")
+    );
+    answer(&mut rt, &first, empty());
+    assert!(rt.find("pulls-list-loading").is_some());
+    assert!(rt.find("pulls-no-matches").is_none());
+    answer(&mut rt, &filtered, empty());
+    assert!(rt.find("pulls-no-matches").is_some());
+
+    press(&mut rt, "pulls-kind-Issues");
+    let issues = || recorder.sent.lock().unwrap().last().unwrap().clone();
+    let no_issues = || {
+        Ok(Reply::Issues(issues::Reply::List {
+            rows: vec![],
+            me: None,
+        }))
+    };
+    answer(&mut rt, &issues().0, no_issues());
+    press(&mut rt, "issues-view-closed");
+    let (closed, request) = issues();
+    assert!(matches!(
+        request,
+        Command::Issues(Issue::List {
+            filter: issues::Filter::Closed,
+            ..
+        })
+    ));
+    answer(&mut rt, &closed, no_issues());
+    search(&mut rt, "label:mobile");
+    let (query, request) = issues();
+    assert!(
+        matches!(request, Command::Issues(Issue::List { filter: issues::Filter::Closed, query, .. }) if query == "label:mobile")
+    );
+    answer(&mut rt, &query, no_issues());
+    assert!(rt.find("issues-no-matches").is_some());
+    press(&mut rt, "issues-clear-filters");
+    let (cleared, request) = issues();
+    assert!(
+        matches!(request, Command::Issues(Issue::List { filter: issues::Filter::Open, query, .. }) if query.is_empty())
+    );
+    answer(&mut rt, &cleared, no_issues());
+    assert!(rt.find("issues-view-closed").is_some());
+
+    press(&mut rt, "pulls-kind-Pull requests");
+    press(&mut rt, "pulls-clear-filters");
+    let (clear, command) = recorder.last();
+    assert!(
+        matches!(command, Pr::List { filter: Filter::Open, query, captain: None, .. } if query.is_empty())
+    );
+    answer(
+        &mut rt,
+        &clear,
+        Ok(Reply::Pulls(pulls::Reply::List {
+            rows: scenes::rows(),
+            me: None,
+        })),
+    );
+    assert!(rt.find("pull-96").is_some());
+    assert!(rt.find("pulls-no-matches").is_none());
+}

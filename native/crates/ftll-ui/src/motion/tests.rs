@@ -1572,6 +1572,13 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
             issues.listed = !issues.listed;
             issues.listing = (!issues.listed).then(|| "issue-list".into());
         }),
+        ("state-pulls-filtered", "search again", |s, _| {
+            s.pulls.listing = s.pulls.listing.is_none().then(|| "pull-list".into());
+        }),
+        ("state-issues-filtered", "search again", |s, _| {
+            let issues = &mut s.pulls.issues;
+            issues.listing = issues.listing.is_none().then(|| "issue-list".into());
+        }),
         ("state-disconnected", "details", |s, _| {
             s.offline.details = !s.offline.details;
         }),
