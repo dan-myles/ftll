@@ -502,17 +502,7 @@ async fn supervise(
                 tracing::warn!("restarting opencode serve to settle a Stop it never answered");
                 shared.server_down("OpenCode restarted to settle a Stop it never answered.").await;
                 server.stop(PLANNED_STOP).await;
-                server = loop {
-                    match Server::start(&config).await {
-                        Ok((next, client)) => {
-                            shared.server_up(Arc::new(client.clone()), Some(client)).await;
-                            break next;
-                        }
-                        Err(error) => tracing::error!(%error, "could not restart opencode serve"),
-                    }
-                    tokio::time::sleep(backoff).await;
-                    backoff = (backoff * 2).min(max);
-                };
+                server = start_until_up(&config, &shared, &mut backoff, max, Wait::AfterFailure).await;
                 started = tokio::time::Instant::now();
                 continue;
             }
@@ -536,17 +526,7 @@ async fn supervise(
                     Err(error) => {
                         tracing::error!(%error, "opencode serve didn't start with the new config; retrying");
                         let _ = done.send(Err(error));
-                        loop {
-                            tokio::time::sleep(backoff).await;
-                            backoff = (backoff * 2).min(max);
-                            match Server::start(&config).await {
-                                Ok((next, client)) => {
-                                    shared.server_up(Arc::new(client.clone()), Some(client)).await;
-                                    break next;
-                                }
-                                Err(error) => tracing::error!(%error, "could not restart opencode serve"),
-                            }
-                        }
+                        start_until_up(&config, &shared, &mut backoff, max, Wait::First).await
                     }
                 };
                 started = tokio::time::Instant::now();
@@ -564,20 +544,43 @@ async fn supervise(
         if started.elapsed() >= STABLE {
             backoff = first;
         }
-        server = loop {
-            tokio::time::sleep(backoff).await;
-            backoff = (backoff * 2).min(max);
-            match Server::start(&config).await {
-                Ok((server, client)) => {
-                    tracing::debug!(base = client.base(), "switching to the restarted server");
-                    shared.server_up(Arc::new(client.clone()), Some(client)).await;
-                    break server;
-                }
-                Err(error) => tracing::error!(%error, "could not restart opencode serve"),
-            }
-        };
+        server = start_until_up(&config, &shared, &mut backoff, max, Wait::First).await;
         started = tokio::time::Instant::now();
         tracing::info!("opencode serve restarted");
+    }
+}
+
+/// Whether [`start_until_up`] waits before its first try or only after a failed one.
+#[derive(Clone, Copy)]
+enum Wait {
+    First,
+    AfterFailure,
+}
+
+/// Starts a server with `config` until one comes up and tells the sessions it is up. Each wait is
+/// `backoff`, which doubles up to `max` and carries over to the next outage.
+async fn start_until_up(
+    config: &ServerConfig,
+    shared: &Arc<Shared>,
+    backoff: &mut Duration,
+    max: Duration,
+    wait: Wait,
+) -> Server {
+    let mut waits = matches!(wait, Wait::First);
+    loop {
+        if waits {
+            tokio::time::sleep(*backoff).await;
+            *backoff = (*backoff * 2).min(max);
+        }
+        waits = true;
+        match Server::start(config).await {
+            Ok((server, client)) => {
+                tracing::debug!(base = client.base(), "switching to the restarted server");
+                shared.server_up(Arc::new(client.clone()), Some(client)).await;
+                return server;
+            }
+            Err(error) => tracing::error!(%error, "could not restart opencode serve"),
+        }
     }
 }
 
