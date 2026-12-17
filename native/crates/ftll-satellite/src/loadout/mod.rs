@@ -49,6 +49,13 @@ const RESTART_WAIT: Duration = Duration::from_secs(90);
 const POLL: Duration = Duration::from_millis(100);
 /// How long one skill file may take to fetch.
 const FETCH_WAIT: Duration = Duration::from_secs(5 * 60);
+/// How often the backend is asked whether it answers, and how long one ask may take.
+const PROBE: Duration = Duration::from_secs(15);
+pub const PROBE_WAIT: Duration = Duration::from_secs(5);
+/// A backend silent this long is restarted once no run is going, like a config restart.
+const SILENT: Duration = Duration::from_secs(2 * 60);
+/// A backend silent this long is restarted whatever is going: its runs can't end.
+const SILENT_FORCED: Duration = Duration::from_secs(5 * 60);
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -90,6 +97,10 @@ impl<B: Backend> Runs for Orchestrator<B> {
 /// Restarts the agent backend with these secret variables (name to value) in its environment.
 pub trait Restarter: Send + Sync {
     fn restart(&self, secrets: BTreeMap<String, String>) -> BoxFuture<'_, Result<(), String>>;
+
+    /// Whether the backend answers within [`PROBE_WAIT`]. One that isn't running yet, or is
+    /// being restarted by its own supervisor, counts as answering.
+    fn answers(&self) -> BoxFuture<'_, bool>;
 }
 
 impl Restarter for ftll_opencode::OpenCode {
@@ -100,6 +111,15 @@ impl Restarter for ftll_opencode::OpenCode {
             })
             .await
             .map_err(|error| error.to_string())
+        })
+    }
+
+    fn answers(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async move {
+            let Some(client) = self.client() else { return true };
+            tokio::time::timeout(PROBE_WAIT, client.version())
+                .await
+                .is_ok_and(|version| version.is_ok())
         })
     }
 }
@@ -115,6 +135,8 @@ struct State {
     running: BTreeMap<String, String>,
     /// A restart task is alive.
     restarting: bool,
+    /// The backend stopped answering: the next restart goes even with the same secrets.
+    silent: bool,
 }
 
 pub struct Applier {
@@ -129,6 +151,8 @@ pub struct Applier {
     state: Mutex<State>,
     /// Bumped after every restart attempt, with its outcome.
     restarted: watch::Sender<(u64, Result<(), String>)>,
+    /// Since when the backend hasn't answered, while it doesn't.
+    silent_since: std::sync::Mutex<Option<tokio::time::Instant>>,
     // Deadbolt
     deadbolt: std::sync::RwLock<deadbolt::Deadbolt>,
     // Settings and providers
@@ -268,8 +292,10 @@ impl Applier {
                 wanted: BTreeMap::new(),
                 running: BTreeMap::new(),
                 restarting: false,
+                silent: false,
             }),
             restarted: watch::channel((0, Ok(()))).0,
+            silent_since: std::sync::Mutex::new(None),
             deadbolt: std::sync::RwLock::new(deadbolt::Deadbolt::from_env()),
             on_settings: std::sync::OnceLock::new(),
             endpoints,
@@ -687,6 +713,46 @@ impl Applier {
         Ok(())
     }
 
+    /// Asks the backend every [`PROBE`] whether it answers. Silent for [`SILENT`], it is restarted
+    /// through the same gate as new secrets: once no run is going, or after [`SILENT_FORCED`]
+    /// whatever is.
+    pub fn watch_health(self: &Arc<Self>) {
+        let applier = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(PROBE).await;
+                let Some(applier) = applier.upgrade() else { return };
+                let Some(restarter) = applier.restarter.get().cloned() else {
+                    continue;
+                };
+                if restarter.answers().await {
+                    *lock(&applier.silent_since) = None;
+                    continue;
+                }
+                let since = *lock(&applier.silent_since).get_or_insert_with(tokio::time::Instant::now);
+                if since.elapsed() < SILENT {
+                    continue;
+                }
+                let mut state = applier.state.lock().await;
+                if !state.silent {
+                    tracing::warn!(
+                        "OpenCode hasn't answered for {}s; restarting it once no run is going",
+                        since.elapsed().as_secs()
+                    );
+                    state.silent = true;
+                }
+                if !state.restarting {
+                    state.restarting = true;
+                    tokio::spawn(applier.clone().restart_when_idle());
+                }
+            }
+        });
+    }
+
+    fn silent_for(&self) -> Duration {
+        lock(&self.silent_since).map_or(Duration::ZERO, |since| since.elapsed())
+    }
+
     /// Waits until no run is going, holding new ones at the gate, then restarts the backend with
     /// the secrets wanted then, rewrites `opencode.json` with them available, and reports.
     async fn restart_when_idle(self: Arc<Self>) {
@@ -695,7 +761,7 @@ impl Applier {
             let deadline = tokio::time::Instant::now() + HOLD;
             let mut idle = false;
             while tokio::time::Instant::now() < deadline {
-                if self.runs.running().await == 0 {
+                if self.runs.running().await == 0 || self.silent_for() >= SILENT_FORCED {
                     idle = true;
                     break;
                 }
@@ -709,8 +775,10 @@ impl Applier {
             }
             let mut state = self.state.lock().await;
             let wanted = state.wanted.clone();
+            let silent = std::mem::take(&mut state.silent);
+            let secrets = wanted != state.running;
             let outcome = match self.restarter.get() {
-                Some(restarter) if wanted != state.running => {
+                Some(restarter) if secrets || silent => {
                     let outcome = restarter.restart(wanted.clone()).await;
                     // The supervisor keeps the new config even if this start failed and retries.
                     state.running = wanted;
@@ -745,15 +813,23 @@ impl Applier {
                 .map(|stored| (stored.rev, stored.hash.clone()));
             drop(state);
             drop(closed);
+            let why = if secrets {
+                "with new secrets"
+            } else {
+                "after it stopped answering"
+            };
             match &outcome {
-                Ok(()) => tracing::info!("OpenCode restarted with new secrets"),
-                Err(error) => tracing::error!(%error, "OpenCode didn't restart with new secrets"),
+                Ok(()) => tracing::info!("OpenCode restarted {why}"),
+                Err(error) => tracing::error!(%error, "OpenCode didn't restart {why}"),
+            }
+            if silent {
+                *lock(&self.silent_since) = None;
             }
             self.restarted.send_modify(|value| {
                 value.0 = value.0.wrapping_add(1);
                 value.1 = outcome.clone();
             });
-            if let (Ok(()), Some((rev, hash))) = (outcome, applied) {
+            if let (Ok(()), Some((rev, hash)), true) = (outcome, applied, secrets) {
                 let link = self
                     .uplink
                     .watch()
@@ -770,5 +846,127 @@ impl Applier {
             }
             return;
         }
+    }
+}
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+
+    use super::*;
+
+    /// Runs going on a stand-in machine, and a stand-in backend that may stop answering.
+    #[derive(Default)]
+    struct Machine {
+        running: AtomicUsize,
+        answers: AtomicBool,
+        restarts: AtomicUsize,
+    }
+
+    struct Going(Arc<Machine>);
+
+    impl Runs for Going {
+        fn running(&self) -> BoxFuture<'_, usize> {
+            Box::pin(async move { self.0.running.load(SeqCst) })
+        }
+    }
+
+    struct Backend(Arc<Machine>);
+
+    impl Restarter for Backend {
+        fn restart(&self, _: BTreeMap<String, String>) -> BoxFuture<'_, Result<(), String>> {
+            Box::pin(async move {
+                self.0.restarts.fetch_add(1, SeqCst);
+                self.0.answers.store(true, SeqCst);
+                Ok(())
+            })
+        }
+
+        fn answers(&self) -> BoxFuture<'_, bool> {
+            Box::pin(async move { self.0.answers.load(SeqCst) })
+        }
+    }
+
+    /// An applier over `machine`, watching its backend; the backend has stopped answering.
+    fn watching(machine: &Arc<Machine>) -> (tempfile::TempDir, Arc<Applier>) {
+        let dir = tempfile::tempdir().unwrap();
+        let slot = RestarterSlot::default();
+        let _ = slot.set(Arc::new(Backend(machine.clone())) as Arc<dyn Restarter>);
+        let applier = Applier::open(
+            dir.path().join(FOLDER),
+            Blobs::new(dir.path().join("blobs")),
+            None,
+            Arc::new(Going(machine.clone())),
+            Arc::new(Gate::default()),
+            slot,
+            crate::mcp::UplinkSlot::default(),
+        )
+        .unwrap();
+        applier.watch_health();
+        (dir, applier)
+    }
+
+    /// Lets every task woken run, moves the paused clock on by `time`, and lets every timer due
+    /// run too: a task spawned just before starts its own timers before the clock moves.
+    async fn pass(time: Duration) {
+        settle().await;
+        tokio::time::advance(time).await;
+        settle().await;
+    }
+
+    async fn settle() {
+        for _ in 0..8 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_backend_is_restarted_once_no_run_is_going() {
+        let machine = Arc::new(Machine::default());
+        machine.running.store(1, SeqCst);
+        let (_dir, _applier) = watching(&machine);
+        pass(PROBE).await;
+        pass(SILENT).await;
+        pass(Duration::from_secs(60)).await;
+        assert_eq!(machine.restarts.load(SeqCst), 0, "a run going holds the restart");
+        machine.running.store(0, SeqCst);
+        pass(POLL * 30).await;
+        assert_eq!(machine.restarts.load(SeqCst), 1, "restarted once the run ended");
+        for _ in 0..10 {
+            pass(PROBE).await;
+        }
+        assert_eq!(
+            machine.restarts.load(SeqCst),
+            1,
+            "it answers again: no second restart"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_backend_silent_too_long_is_restarted_whatever_runs() {
+        let machine = Arc::new(Machine::default());
+        machine.running.store(1, SeqCst);
+        let (_dir, _applier) = watching(&machine);
+        pass(PROBE).await;
+        for _ in 0..(SILENT.as_secs() / 30) {
+            pass(Duration::from_secs(30)).await;
+        }
+        assert_eq!(
+            machine.restarts.load(SeqCst),
+            0,
+            "within the forced limit a run holds it"
+        );
+        for _ in 0..((SILENT_FORCED - SILENT).as_secs() / 30 + 4) {
+            pass(Duration::from_secs(30)).await;
+        }
+        assert_eq!(
+            machine.restarts.load(SeqCst),
+            1,
+            "a run on a silent server can't end"
+        );
     }
 }

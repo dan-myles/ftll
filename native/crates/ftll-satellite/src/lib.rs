@@ -474,6 +474,8 @@ where
         orchestrator.settings.set_server(server);
     }
     settings::take(&orchestrator, &applier.settings().await, &default_prefix);
+    // A backend that stops answering is restarted through the loadout's gate.
+    applier.watch_health();
     tokio::spawn(orchestrator.clone().follow_backend(events));
     tokio::spawn(orchestrator.clone().keep_shelves(SHELF_TICK));
     // Resume at reset (U6): threads set to go on when their usage limit resets.

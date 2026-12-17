@@ -1406,6 +1406,10 @@ impl ftll_satellite::loadout::Restarter for FakeRestarter {
             Ok(())
         })
     }
+
+    fn answers(&self) -> ftll_satellite::loadout::BoxFuture<'_, bool> {
+        Box::pin(async { true })
+    }
 }
 
 impl Daemon {

@@ -150,6 +150,15 @@ impl crate::loadout::Restarter for Deferred {
             Ok(())
         })
     }
+
+    fn answers(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async move {
+            match self.running.get() {
+                Some(opencode) => crate::loadout::Restarter::answers(opencode.as_ref()).await,
+                None => true,
+            }
+        })
+    }
 }
 
 // Onboarding: the doctor's view of it.
