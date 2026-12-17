@@ -23,7 +23,7 @@ fn motion_scenes() -> impl Iterator<Item = (&'static str, fn(&mut State))> {
 }
 
 /// The fast tier checks every `FAST_STRIDE`-th scene of the gates that walk them all.
-const FAST_STRIDE: usize = 8;
+const FAST_STRIDE: usize = 16;
 
 /// Runs `check` on each item over `RUST_TEST_THREADS` threads (4 when unset) and returns the
 /// results in the items' order; in the fast tier, on every `FAST_STRIDE`-th item. Each item builds

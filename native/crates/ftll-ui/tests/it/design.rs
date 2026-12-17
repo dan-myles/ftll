@@ -87,7 +87,7 @@ fn open(scene: &str, dark: bool) -> Runtime<State> {
 /// `scripts/check.sh` sets `FTLL_CHECK_TIER=fast` for a change: the gates that walk every scene
 /// then check every `FAST_STRIDE`-th one. `cargo test`, `--full`, the hourly check and the nightly
 /// check all of them.
-const FAST_STRIDE: usize = 8;
+const FAST_STRIDE: usize = 16;
 
 fn fast_tier() -> bool {
     std::env::var_os("FTLL_CHECK_TIER").is_some_and(|tier| tier == "fast")
