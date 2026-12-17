@@ -19,6 +19,7 @@ use ftll_link::transport::stdio::{CommandDialer, Said};
 use ftll_link::{Dialer, Link, Trusted};
 use ftll_protocol::MachineId;
 use ftll_protocol::link::Role;
+use ftll_retry::{Backoff, Retry};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
@@ -29,9 +30,11 @@ use crate::Commander;
 pub const FILE: &str = "ssh.json";
 /// How long the satellite on the other end has to say hello: it starts its agent backend first.
 pub const HELLO: Duration = Duration::from_secs(120);
-/// The first wait before opening a dropped session again, doubling up to [`MOST`].
-const FIRST: Duration = Duration::from_secs(1);
-const MOST: Duration = Duration::from_secs(60);
+/// The waits before opening a dropped session again.
+const REOPEN: Backoff = Backoff {
+    first: Duration::from_secs(1),
+    max: Duration::from_secs(60),
+};
 /// A session that stayed up this long starts the backoff over.
 const STABLE: Duration = Duration::from_secs(30);
 
@@ -203,7 +206,7 @@ async fn run(
     first: watch::Sender<Ended>,
 ) {
     let remote = kept.remote();
-    let mut attempt = 0u32;
+    let mut reopen = Retry::new(REOPEN);
     let mut first = Some(first);
     loop {
         if *stop.borrow() {
@@ -231,10 +234,9 @@ async fn run(
             return;
         }
         if opened.elapsed() >= STABLE {
-            attempt = 0;
+            reopen.reset();
         }
-        let delay = FIRST.saturating_mul(1 << attempt.min(6)).min(MOST);
-        attempt = attempt.saturating_add(1);
+        let delay = reopen.next_wait();
         tracing::info!(machine = %kept.machine, target = %kept.target, %why, ?delay, "the SSH link ended; opening it again");
         tokio::select! {
             () = stopped(&mut stop) => return,

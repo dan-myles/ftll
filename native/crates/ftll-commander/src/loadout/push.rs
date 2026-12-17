@@ -18,15 +18,13 @@ use ftll_protocol::{ClientRequest, Command, Event, MachineId, Reply, Request, Re
 use super::{plan, store};
 use crate::Commander;
 use crate::core::Generation;
+use crate::push::{Push, Pushed};
 
 /// How long a satellite may take to apply: fetching skill files, writing them, restarting
 /// OpenCode when idle.
 pub const APPLY_WAIT: Duration = Duration::from_secs(10 * 60);
-/// How long before a push that couldn't be sent is tried again, at first and at most.
-const RETRY: Duration = Duration::from_secs(2);
-const MAX_RETRY: Duration = Duration::from_secs(60);
 
-enum Pushed {
+enum Outcome {
     /// Applied, or nothing to send.
     Done,
     /// The satellite refused this hash.
@@ -39,38 +37,37 @@ enum Pushed {
 
 /// Keeps `machine` on its bundle while `link` (of `generation`) is its newest.
 pub async fn follow(commander: Arc<Commander>, machine: MachineId, link: Link, generation: Generation) {
-    let mut changes = commander.loadouts().subscribe();
-    changes.mark_changed();
-    let mut failed: Option<String> = None;
-    let mut retry: Option<Duration> = None;
-    loop {
-        tokio::select! {
-            changed = changes.changed() => {
-                if changed.is_err() {
-                    return;
-                }
-                // Something changed: a hash that failed may work now.
-                failed = None;
+    let changes = commander.loadouts().subscribe();
+    let bundle = Bundle { failed: None };
+    crate::push::follow(commander, machine, link, generation, changes, bundle).await;
+}
+
+/// The bundle push, and the hash the satellite last refused on this link.
+struct Bundle {
+    failed: Option<String>,
+}
+
+impl Push for Bundle {
+    fn changed(&mut self) {
+        // Something changed: a hash that failed may work now.
+        self.failed = None;
+    }
+
+    async fn push(
+        &mut self,
+        commander: &Arc<Commander>,
+        machine: &MachineId,
+        link: &Link,
+        generation: Generation,
+    ) -> Pushed {
+        match push(commander, machine, link, generation, self.failed.as_deref()).await {
+            Outcome::Done => Pushed::Done,
+            Outcome::Failed(hash) => {
+                self.failed = Some(hash);
+                Pushed::Done
             }
-            _ = link.closed() => return,
-            () = tokio::time::sleep(retry.unwrap_or(MAX_RETRY)), if retry.is_some() => {}
-        }
-        let current = commander
-            .linked(&machine)
-            .is_some_and(|linked| linked.generation == generation);
-        if !current || link.is_closed() {
-            return;
-        }
-        match push(&commander, &machine, &link, generation, failed.as_deref()).await {
-            Pushed::Done => retry = None,
-            Pushed::Failed(hash) => {
-                failed = Some(hash);
-                retry = None;
-            }
-            Pushed::Retry => {
-                retry = Some(retry.map_or(RETRY, |wait| (wait * 2).min(MAX_RETRY)));
-            }
-            Pushed::Gone => return,
+            Outcome::Retry => Pushed::Retry,
+            Outcome::Gone => Pushed::Gone,
         }
     }
 }
@@ -81,7 +78,7 @@ async fn push(
     link: &Link,
     generation: Generation,
     failed: Option<&str>,
-) -> Pushed {
+) -> Outcome {
     let force = commander.loadouts().take_force(machine);
     let wanted = machine.clone();
     let planned = commander
@@ -98,15 +95,15 @@ async fn push(
         Ok(planned) => planned,
         Err(error) => {
             tracing::error!(%machine, %error, "could not work out a machine's config");
-            return Pushed::Retry;
+            return Outcome::Retry;
         }
     };
     let waiting = matches!(applied.took, Some(Took::RestartWaiting { .. }));
     if !force && !waiting && applied.hash.as_deref() == Some(plan.hash.as_str()) {
-        return Pushed::Done;
+        return Outcome::Done;
     }
     if !force && failed == Some(plan.hash.as_str()) {
-        return Pushed::Failed(plan.hash);
+        return Outcome::Failed(plan.hash);
     }
     let wanted = machine.clone();
     let (rev, hash) = (plan.rev, plan.hash.clone());
@@ -127,7 +124,7 @@ async fn push(
         Ok(bundle) => bundle,
         Err(error) => {
             record_failure(commander, machine, rev, &hash, &error.message).await;
-            return Pushed::Failed(hash);
+            return Outcome::Failed(hash);
         }
     };
     let (rev, hash) = (bundle.rev, bundle.hash.clone());
@@ -150,17 +147,17 @@ async fn push(
         })) => {
             tracing::info!(%machine, %rev, ?took, "config applied");
             record_applied(commander, machine, rev, &hash, took, Some(deadbolt)).await;
-            Pushed::Done
+            Outcome::Done
         }
         Ok(other) => {
             let error = format!("the satellite answered config.apply with {other:?}");
             record_failure(commander, machine, rev, &hash, &error).await;
-            Pushed::Failed(hash)
+            Outcome::Failed(hash)
         }
         Err(LinkError::Remote(error)) => {
             tracing::warn!(%machine, %error, "the satellite could not apply its config");
             record_failure(commander, machine, rev, &hash, &error.message).await;
-            Pushed::Failed(hash)
+            Outcome::Failed(hash)
         }
         Err(LinkError::TooLarge { size, limit }) => {
             let error = format!(
@@ -168,15 +165,15 @@ async fn push(
                  into skills, whose files travel separately"
             );
             record_failure(commander, machine, rev, &hash, &error).await;
-            Pushed::Failed(hash)
+            Outcome::Failed(hash)
         }
         Err(error) if link.is_closed() => {
             tracing::debug!(%machine, %error, "the link went while applying config");
-            Pushed::Gone
+            Outcome::Gone
         }
         Err(error) => {
             tracing::warn!(%machine, %error, "config.apply got no answer; trying again");
-            Pushed::Retry
+            Outcome::Retry
         }
     }
 }

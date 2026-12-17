@@ -16,48 +16,36 @@ use ftll_protocol::{ClientRequest, MachineId, Request, RequestId};
 use super::{open, store};
 use crate::Commander;
 use crate::core::Generation;
+use crate::push::Pushed;
 
 /// How long a satellite may take to apply its accounts.
 pub const APPLY_WAIT: Duration = Duration::from_secs(2 * 60);
-const RETRY: Duration = Duration::from_secs(2);
-const MAX_RETRY: Duration = Duration::from_secs(60);
-
-enum Pushed {
-    Done,
-    Retry,
-    Gone,
-}
 
 /// Keeps `machine` on its accounts while `link` (of `generation`) is its newest.
 pub async fn follow(commander: Arc<Commander>, machine: MachineId, link: Link, generation: Generation) {
-    let mut changes = commander.credentials().subscribe();
-    changes.mark_changed();
-    let mut first = true;
-    let mut retry: Option<Duration> = None;
-    loop {
-        tokio::select! {
-            changed = changes.changed() => {
-                if changed.is_err() {
-                    return;
-                }
-            }
-            _ = link.closed() => return,
-            () = tokio::time::sleep(retry.unwrap_or(MAX_RETRY)), if retry.is_some() => {}
+    let changes = commander.credentials().subscribe();
+    let accounts = Accounts { first: true };
+    crate::push::follow(commander, machine, link, generation, changes, accounts).await;
+}
+
+/// The accounts push, and whether it has gone once on this link.
+struct Accounts {
+    first: bool,
+}
+
+impl crate::push::Push for Accounts {
+    async fn push(
+        &mut self,
+        commander: &Arc<Commander>,
+        machine: &MachineId,
+        link: &Link,
+        _generation: Generation,
+    ) -> Pushed {
+        let pushed = push(commander, machine, link, self.first).await;
+        if matches!(pushed, Pushed::Done) {
+            self.first = false;
         }
-        let current = commander
-            .linked(&machine)
-            .is_some_and(|linked| linked.generation == generation);
-        if !current || link.is_closed() {
-            return;
-        }
-        match push(&commander, &machine, &link, first).await {
-            Pushed::Done => {
-                first = false;
-                retry = None;
-            }
-            Pushed::Retry => retry = Some(retry.map_or(RETRY, |wait| (wait * 2).min(MAX_RETRY))),
-            Pushed::Gone => return,
-        }
+        pushed
     }
 }
 

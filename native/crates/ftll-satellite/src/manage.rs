@@ -19,6 +19,7 @@ use ftll_protocol::{
     Abilities, Command, ErrorCode, Event, Millis, Placement, Project, ProjectId, Reply, RequestId, RpcError,
     RunId, Shelf, Thread, ThreadId, ThreadStatus, TurnItem, TurnItemBody, TurnItemId,
 };
+use ftll_retry::{Backoff, Retry};
 
 use crate::orchestrator::{Inner, Live, Orchestrator, backend_error, internal, not_found};
 use crate::store::{Batch, Store, StoreError, now};
@@ -974,8 +975,10 @@ impl<B: Backend> Orchestrator<B> {
     /// doubling up to five minutes, until it takes or the title stops being the user's. Runs once
     /// per daemon.
     pub async fn keep_titles(self: Arc<Self>) {
-        const LONGEST: Duration = Duration::from_secs(300);
-        let first = self.options.title_retry.unwrap_or(Duration::from_secs(1));
+        let backoff = Backoff {
+            first: self.options.title_retry.unwrap_or(Duration::from_secs(1)),
+            max: Duration::from_secs(300),
+        };
         let wake = self.sidebar.retitled.clone();
         // A write that failed before the daemon stopped is still owed, and the backend may have
         // retitled a session meanwhile, with no event to say so: every title the user gave is
@@ -987,9 +990,9 @@ impl<B: Backend> Orchestrator<B> {
         // Only while it works on a thread does the task hold the daemon, so it ends with it.
         let daemon = Arc::downgrade(&self);
         drop(self);
-        // Per thread: when to write next, and the wait used last. Ordered, so a history replays
-        // the same.
-        let mut due: std::collections::BTreeMap<ThreadId, (tokio::time::Instant, Duration)> =
+        // Per thread: when to write next, and its failed writes so far. Ordered, so a history
+        // replays the same.
+        let mut due: std::collections::BTreeMap<ThreadId, (tokio::time::Instant, Retry)> =
             std::collections::BTreeMap::new();
         loop {
             {
@@ -1003,7 +1006,7 @@ impl<B: Backend> Orchestrator<B> {
                 );
                 let now = tokio::time::Instant::now();
                 for thread in queued {
-                    due.entry(thread).or_insert((now, Duration::ZERO));
+                    due.entry(thread).or_insert((now, Retry::new(backoff)));
                 }
                 let ready: Vec<ThreadId> = due
                     .iter()
@@ -1025,10 +1028,9 @@ impl<B: Backend> Orchestrator<B> {
                     if this.write_title(&thread, &current.title).await {
                         due.remove(&thread);
                     } else {
-                        let wait = due
-                            .get(&thread)
-                            .map_or(first, |(_, last)| (*last * 2).clamp(first, LONGEST));
-                        due.insert(thread, (tokio::time::Instant::now() + wait, wait));
+                        let mut retry = due.get(&thread).map_or(Retry::new(backoff), |(_, retry)| *retry);
+                        let at = tokio::time::Instant::now() + retry.next_wait();
+                        due.insert(thread, (at, retry));
                     }
                 }
             }

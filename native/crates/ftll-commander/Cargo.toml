@@ -20,6 +20,7 @@ ftll-protocol.workspace = true
 # Boat machines (V1)
 ftll-provision.workspace = true
 ftll-release.workspace = true
+ftll-retry.workspace = true
 ftll-store.workspace = true
 futures-util = { workspace = true, features = ["sink"] }
 tokio-websockets.workspace = true

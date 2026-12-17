@@ -68,6 +68,8 @@ pub mod outbox;
 pub mod placement;
 // Boat machines (V1)
 pub mod provision;
+// Threads across machines (A2): pushing to a satellite while its link is newest
+mod push;
 // Outbox and the decision queue
 pub mod queue;
 // Dogfood follow-ups (F3)
