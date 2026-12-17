@@ -190,6 +190,26 @@ pub const LOG: Subject = Subject {
     UPDATE usage_by_run SET usage = json_extract(i.json, '$.body.usage')
         FROM items i WHERE i.run=usage_by_run.run AND json_extract(i.json, '$.body.type')='usage';
     ",
+        // 7: backfill the start of the current archive, not the last rename or pin.
+        // Earlier projects without a colour get the protocol default on read.
+        "
+    WITH changes AS (
+        SELECT seq, at, json_extract(json, '$.project.id') AS id,
+               coalesce(json_extract(json, '$.project.sidebar.archived'), 0) AS archived
+        FROM events WHERE shell AND thread IS NULL
+            AND json_extract(json, '$.event') IN ('project.added', 'project.updated')
+    ), transitions AS (
+        SELECT *, lag(archived, 1, 0) OVER (PARTITION BY id ORDER BY seq) AS previous
+        FROM changes
+    ), starts AS (
+        SELECT id, at, row_number() OVER (PARTITION BY id ORDER BY seq DESC) AS latest
+        FROM transitions WHERE archived AND NOT previous
+    )
+    UPDATE projects SET json = json_set(projects.json, '$.sidebar.archived_at', starts.at)
+    FROM starts WHERE projects.id = starts.id AND starts.latest = 1
+        AND json_extract(projects.json, '$.sidebar.archived')
+        AND json_extract(projects.json, '$.sidebar.archived_at') IS NULL;
+    ",
     ],
     // Legacy 1 had the log's step 1; 2 added streamed text; 3 touched only the satellite's tables;
     // 4 added search.

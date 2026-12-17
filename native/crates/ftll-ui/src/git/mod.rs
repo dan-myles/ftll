@@ -1029,6 +1029,7 @@ impl State {
         self.git.worktrees.clear();
         self.git.trees_request = self.git_send(
             Command::GitWorktrees {
+                machine: None,
                 thread: Some(thread.clone()),
                 project,
             },

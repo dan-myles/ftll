@@ -175,6 +175,17 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         }
         // Sidebar & thread management
         Event::ProjectUpdated { project } => {
+            // A fresh mirror can replay events written before archive dates. Match log step 7.
+            let legacy;
+            let project = if project.sidebar.archived && project.sidebar.archived_at.is_none() {
+                let previous: ftll_protocol::Project = load(tx, "SELECT json FROM projects WHERE id = ?1", project.id.as_str())?;
+                let mut dated = project.clone();
+                dated.sidebar.archived_at = previous.sidebar.archived_at.or(Some(at));
+                legacy = dated;
+                &legacy
+            } else {
+                project
+            };
             tx.execute(
                 "UPDATE projects SET json = ?2 WHERE id = ?1",
                 params![project.id.as_str(), serde_json::to_string(project)?],

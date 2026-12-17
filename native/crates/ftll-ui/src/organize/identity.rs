@@ -55,6 +55,7 @@ impl State {
             project: edit.project.clone(),
             name: name.to_owned(),
             icon: edit.icon,
+            color: None,
         };
         if self.sidebar_send(command).is_some() {
             self.close_organize();

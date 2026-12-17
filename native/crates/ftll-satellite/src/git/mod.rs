@@ -302,7 +302,17 @@ impl<B: Backend> Orchestrator<B> {
                 self.git.watch.refresh(&target.dir);
                 done.map(|()| Reply::Accepted)
             }
-            Command::GitWorktrees { project, thread } => {
+            Command::GitWorktrees {
+                project,
+                thread,
+                machine,
+            } => {
+                if machine.is_some() && thread.is_some() {
+                    return Err(RpcError::new(
+                        ErrorCode::BadRequest,
+                        "Choose a machine or a thread for worktrees.",
+                    ));
+                }
                 let project = self
                     .read(move |store| {
                         if let Some(id) = thread

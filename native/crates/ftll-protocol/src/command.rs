@@ -158,6 +158,9 @@ pub enum Command {
         project: ProjectId,
         name: String,
         icon: Option<crate::sidebar::ProjectIcon>,
+        /// Omitted by name-only clients to preserve the current colour.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<crate::sidebar::ProjectColor>,
     },
     #[serde(rename = "project.pin")]
     ProjectPin { project: ProjectId, pinned: bool },
@@ -196,6 +199,9 @@ pub enum Command {
     #[serde(rename = "git.worktrees")]
     GitWorktrees {
         project: ProjectId,
+        /// Query a registered checkout even if it has no threads. Exclusive with `thread`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<crate::MachineId>,
         /// List worktrees on this thread's machine when the project has multiple checkouts.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread: Option<ThreadId>,

@@ -253,10 +253,14 @@ async fn commands_reach_the_machine_that_owns_the_thread_and_a_project_spans_mac
 
     // A project made on satellite 2, then a checkout of it on satellite 1: one project.
     let on_two = folder(root.path(), "app-on-two");
+    sh(&on_two, &["init", "-q", "-b", "docs"]);
+    sh(&on_two, &["commit", "-qm", "Docs", "--allow-empty"]);
     let project = add(&mut app, &on_two, "sat-2", None).await;
     assert_eq!(project.checkouts.len(), 1);
     assert_eq!(project.checkouts[0].machine.as_str(), "sat-2");
     let on_one = folder(root.path(), "app-on-one");
+    sh(&on_one, &["init", "-q", "-b", "main"]);
+    sh(&on_one, &["commit", "-qm", "App", "--allow-empty"]);
     let both = add(&mut app, &on_one, "sat-1", Some(&project)).await;
     assert_eq!(both.id, project.id);
     let machines: Vec<_> = both.checkouts.iter().map(|c| c.machine.as_str()).collect();
@@ -267,6 +271,23 @@ async fn commands_reach_the_machine_that_owns_the_thread_and_a_project_spans_mac
     };
     assert_eq!(projects.len(), 1, "one logical project: {projects:?}");
     assert_eq!(projects[0].checkouts.len(), 2);
+    let list = |machine| Command::GitWorktrees {
+        project: project.id.clone(),
+        thread: None,
+        machine: Some(machine),
+    };
+    for (checkout, branch) in projects[0].checkouts.iter().zip(["main", "docs"]) {
+        let Reply::Worktrees { worktrees } = app.command(list(checkout.machine.clone())).await.unwrap()
+        else {
+            panic!("expected the machine's worktrees")
+        };
+        let root = worktrees.iter().find(|tree| tree.path == checkout.path).unwrap();
+        assert_eq!(root.branch.as_deref(), Some(branch));
+    }
+    assert_eq!(
+        app.command(list("missing".into())).await.unwrap_err().code,
+        ErrorCode::NotFound
+    );
     // Adding the same folder again is the same project; a checkout of nothing is refused.
     assert_eq!(add(&mut app, &on_two, "sat-2", None).await.id, project.id);
     let ghost = Command::Placement(placement::Command::ProjectAdd {

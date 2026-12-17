@@ -187,7 +187,7 @@ impl MachineCommand {
             | C::ProjectIdentity { project, .. }
             | C::ProjectPin { project, .. }
             | C::ProjectArchive { project, .. }
-            | C::GitWorktrees { project, thread: None }
+            | C::GitWorktrees { project, thread: None, .. }
             // Approvals
             | C::ProjectTrustSet { project, .. }
             // Composer

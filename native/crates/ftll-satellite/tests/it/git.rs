@@ -408,6 +408,7 @@ async fn two_projects_on_one_repository_keep_their_own_names_icons_and_checkouts
         project: site.id.clone(),
         name: name.into(),
         icon: Some(ProjectIcon::Web),
+        color: Some(ftll_protocol::sidebar::ProjectColor::Coral),
     };
     assert_eq!(
         client.command(edit("   ")).await.unwrap_err().code,
@@ -419,6 +420,7 @@ async fn two_projects_on_one_repository_keep_their_own_names_icons_and_checkouts
     assert_eq!(again.id, site.id);
     assert_eq!(again.name, "Handbook");
     assert_eq!(again.sidebar.icon, Some(ProjectIcon::Web));
+    assert_eq!(again.sidebar.color, ftll_protocol::sidebar::ProjectColor::Coral);
     let thread = thread_in(&mut client, &again, None, WorkspaceChoice::Local).await;
     watch(&mut client, &thread).await;
     let status = status_where(&mut client, |_| true).await;
@@ -482,6 +484,7 @@ async fn worktrees_are_made_for_threads_listed_reused_and_removed_only_when_clea
 
     let Ok(Reply::Worktrees { worktrees }) = client
         .command(Command::GitWorktrees {
+            machine: None,
             thread: Some(thread.id.clone()),
             project: project.id.clone(),
         })
@@ -2868,6 +2871,7 @@ async fn grouped_worktrees_share_a_root_and_keep_each_repository_in_status_and_d
     );
     let thread = thread_in(&mut client, &owner, None, layout(other.id.as_str())).await;
     let list = |project| Command::GitWorktrees {
+        machine: None,
         thread: Some(thread.id.clone()),
         project,
     };

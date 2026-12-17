@@ -343,6 +343,25 @@ async fn without_a_scratch_folder_scratch_is_refused_and_projects_pin_and_archiv
         panic!("expected projects");
     };
     assert!(projects[0].sidebar.pinned && projects[0].sidebar.archived);
+    let archived_at = projects[0].sidebar.archived_at.expect("archive records the date");
+    drop(client);
+    daemon.stop_and_wait().await;
+    let restarted = Daemon::start(data.path()).await;
+    let mut client = Client::connect(restarted.addr).await;
+    for archived in [true, false] {
+        client
+            .command(Command::ProjectArchive {
+                project: project.id.clone(),
+                archived,
+            })
+            .await
+            .unwrap();
+        let Reply::Projects { projects } = client.command(Command::ProjectList).await.unwrap() else {
+            panic!("expected projects after restart")
+        };
+        assert_eq!(projects[0].sidebar.archived_at, archived.then_some(archived_at));
+    }
+    restarted.stop();
 }
 
 // Regressions: each failed before its fix.

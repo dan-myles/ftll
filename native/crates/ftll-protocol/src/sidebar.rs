@@ -206,6 +206,24 @@ pub struct ProjectSidebar {
     // Project identity (N1)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<ProjectIcon>,
+    #[serde(default)]
+    pub color: ProjectColor,
+    /// Unknown for an old archive with no surviving transition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<Millis>,
+}
+
+/// The six project swatches shared by the sidebar and the project index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectColor {
+    #[default]
+    Mint,
+    Blue,
+    Coral,
+    Gold,
+    Mauve,
+    Slate,
 }
 
 /// A project mark from FTLL's icon set, independent of the folder's name.

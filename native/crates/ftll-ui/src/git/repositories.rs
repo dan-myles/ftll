@@ -41,6 +41,7 @@ impl State {
         // worktrees are ones that already have a thread on this machine.
         if self.repositories().is_empty() {
             page.trees = self.send(Command::GitWorktrees {
+                machine: None,
                 project,
                 thread: Some(thread.clone()),
             });

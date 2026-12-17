@@ -182,7 +182,8 @@ fn the_swarm_title_edits_its_project_without_renaming_the_folder() {
         Command::ProjectIdentity {
             project: "p-ftll".into(),
             name: "Handbook".into(),
-            icon: Some(ftll_protocol::sidebar::ProjectIcon::Web)
+            icon: Some(ftll_protocol::sidebar::ProjectIcon::Web),
+            color: None,
         }
     );
     assert!(rt.find("project-identity").is_none());

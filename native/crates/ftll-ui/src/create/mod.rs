@@ -226,6 +226,7 @@ impl State {
             project: project.clone(),
         }));
         let trees = self.send(Command::GitWorktrees {
+            machine: None,
             project: project.clone(),
             thread: None,
         });

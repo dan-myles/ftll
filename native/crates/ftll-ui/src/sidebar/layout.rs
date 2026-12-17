@@ -558,6 +558,7 @@ mod tests {
                 archived: false,
                 icon: None,
                 scratch,
+                ..Default::default()
             },
             checkouts: Vec::new(),
             git: None,

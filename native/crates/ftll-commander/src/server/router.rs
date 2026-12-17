@@ -189,6 +189,40 @@ async fn answer(
             });
             forward(commander, &machine, id, command, Delivery::Now).await
         }
+        Command::GitWorktrees {
+            project,
+            machine: Some(machine),
+            thread: None,
+        } => {
+            let (id_project, host) = (project.clone(), machine.clone());
+            let held = commander
+                .read(move |core| {
+                    core.checkouts(&id_project)
+                        .map(|rows| rows.iter().any(|row| row.machine == host))
+                })
+                .await
+                .map_err(internal)?;
+            if !held {
+                return Err(RpcError::new(
+                    ErrorCode::NotFound,
+                    "This machine has no checkout of the project.",
+                ));
+            }
+            let command = Command::GitWorktrees {
+                project,
+                thread: None,
+                machine: None,
+            };
+            forward(commander, &machine, id, command, delivery).await
+        }
+        Command::GitWorktrees {
+            machine: Some(_),
+            thread: Some(_),
+            ..
+        } => Err(RpcError::new(
+            ErrorCode::BadRequest,
+            "Choose a machine or a thread for worktrees.",
+        )),
         Command::ProjectList => Ok(Reply::Projects {
             projects: commander.read(|core| core.projects()).await.map_err(internal)?,
         }),
