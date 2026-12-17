@@ -418,7 +418,14 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .projects
         .iter()
         .find(|p| &p.id == project)
-        .and_then(|p| p.sidebar.icon);
+        .and_then(|p| {
+            p.sidebar.icon.map(|icon| {
+                crate::organize::identity::mark(
+                    Some(icon),
+                    crate::organize::identity::color(th, p.sidebar.color),
+                )
+            })
+        });
     let fallback = if s.hub.board.shown { "Board" } else { "Starting" };
     let (status, word) = s.hub_of(project).map_or((Status::Idle, fallback), display);
     let word = th.tr(word);
@@ -441,7 +448,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
                     .shrink()
                     .h(size::CONTROL)
                     .radius(crate::theme::radius::CONTROL)
-                    .children(mark.map(|icon| crate::organize::identity::mark(icon, th)))
+                    .children(mark)
                     .child(
                         text::clipped(
                             th,

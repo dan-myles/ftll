@@ -1645,6 +1645,13 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 s.open_model_picker()
             }
         }),
+        ("sidebar-grouped", "projects-index", |s, _| {
+            if s.projects_visible() {
+                s.go_back();
+            } else {
+                s.open_projects();
+            }
+        }),
         ("sidebar-grouped", "project-details", |s, _| {
             if s.organize.dialog() {
                 s.close_organize();

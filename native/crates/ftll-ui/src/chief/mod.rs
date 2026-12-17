@@ -86,6 +86,7 @@ impl State {
 
     fn chief_visible(&self) -> bool {
         self.chief_selected()
+            && self.organize.index.is_none()
             && !self.sidebar.settings
             && !self.swarms.open
             && !self.machines.open
@@ -141,6 +142,7 @@ impl State {
     }
 
     pub(crate) fn open_commander(&mut self, swarm_draft: bool) {
+        self.organize.index = None;
         self.swarms.open = false;
         self.machines.open = false;
         self.feedback.open = false;

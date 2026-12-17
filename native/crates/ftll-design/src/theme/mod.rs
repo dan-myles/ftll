@@ -674,6 +674,18 @@ impl Theme {
             ("dither_hi", self.dither_hi),
         ];
         roles.extend(brand::palette(self).roles());
+        roles.extend(
+            [
+                "project_mint",
+                "project_blue",
+                "project_coral",
+                "project_gold",
+                "project_mauve",
+                "project_slate",
+            ]
+            .into_iter()
+            .zip(brand::project_colors(self)),
+        );
         roles.extend(syntax::roles(self));
         // The fleet map (V2): each traffic kind.
         for (i, c) in self.flow.into_iter().enumerate() {

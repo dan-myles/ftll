@@ -68,9 +68,8 @@ pub(super) fn head(s: &State, th: &Theme) -> El {
         ))
 }
 
-fn date(s: &State, thread: &Thread) -> String {
-    let Ok(at) = jiff::Timestamp::from_millisecond(thread.sidebar.placed_at.unwrap_or(thread.updated_at))
-    else {
+pub(crate) fn archive_date(s: &State, at: i64) -> String {
+    let Ok(at) = jiff::Timestamp::from_millisecond(at) else {
         return String::new();
     };
     let at = at.to_zoned(s.organize.zone.clone().unwrap_or(jiff::tz::TimeZone::UTC));
@@ -166,11 +165,14 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
 
 fn thread_row(s: &State, th: &Theme, thread: &Thread) -> El {
     let project = super::project_label(s, &thread.project).unwrap_or_default();
-    let detail = [project, date(s, thread)]
-        .into_iter()
-        .filter(|v| !v.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
+    let detail = [
+        project,
+        archive_date(s, thread.sidebar.placed_at.unwrap_or(thread.updated_at)),
+    ]
+    .into_iter()
+    .filter(|v| !v.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ");
     let selected = s.selected.as_ref() == Some(&thread.id);
     let id = thread.id.clone();
     let delete = id.clone();

@@ -16,7 +16,7 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let swarms = s.swarms.open && !s.machines.open && !s.sidebar.settings && !issues;
     let back = parts::icon_button(th, &icon::CHEVRON_LEFT, th.tr("Back"))
         .key("history-back")
-        .disabled(s.sidebar.back.is_empty())
+        .disabled(s.sidebar.back.is_empty() && !s.projects_visible())
         .on_press(State::go_back);
     let forward = parts::icon_button(th, &icon::CHEVRON_RIGHT, th.tr("Forward"))
         .key("history-forward")
@@ -154,7 +154,15 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     && !crate::queue::view::showing(s)
                     && crate::thread::header_in_bar(s))
                 .then(|| {
-                    let title = if s.chief_selected() {
+                    let title = if s.projects_visible() {
+                        motion::screen(
+                            row()
+                                .key("bar-projects")
+                                .px(space::X5)
+                                .center_y()
+                                .child(text::line(th, th.tr("Projects"), text::BAR_TITLE).color(th.ink)),
+                        )
+                    } else if s.chief_selected() {
                         crate::chief::view::header(s, th, window)
                     } else if s.selected.is_none() {
                         motion::screen(row().key("bar-home").px(space::X5).center_y().child(

@@ -90,5 +90,5 @@ pub(super) fn selected(s: &State) -> Option<&ThreadId> {
     {
         return Some(id);
     }
-    s.selected.as_ref()
+    s.selected.as_ref().filter(|_| !s.projects_visible())
 }

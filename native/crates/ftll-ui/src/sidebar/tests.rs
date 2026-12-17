@@ -2286,3 +2286,131 @@ fn the_editor_picker_ignores_a_reply_for_the_previous_project() {
         })]
     );
 }
+
+#[test]
+fn project_index_keeps_each_checkout_branch_and_saves_only_the_chosen_color() {
+    use ftll_protocol::{git::WorktreeInfo, placement::Checkout, sidebar::ProjectColor};
+    let (mut rt, sent) = runtime(|s| {
+        scenes::sidebar_grouped(s);
+        s.store.shell.projects.truncate(1);
+        s.store.shell.threads.retain(|t| t.project.as_str() == "p-ftll");
+        s.store.shell.projects[0].checkouts = [
+            (crate::scenes::EXAMPLE_HOST, "/src/ftll"),
+            ("studio", "/linked/ftll"),
+        ]
+        .map(|(host, path)| Checkout {
+            machine: host.into(),
+            path: path.into(),
+        })
+        .into();
+    });
+    press(&mut rt, "all-projects");
+    assert!(rt.find("projects-index").is_some());
+    let reply = |rt: &mut Runtime<State>, request: &str, path: &str, branch: &str| {
+        let tree = |path: &str, branch: &str, main| WorktreeInfo {
+            path: path.into(),
+            branch: Some(branch.into()),
+            head: None,
+            main,
+            ours: false,
+        };
+        rt.update(|s: &mut State, _| {
+            s.apply(Update::Replied {
+                request: request.into(),
+                reply: Reply::Worktrees {
+                    worktrees: vec![tree("/other", "unrelated", true), tree(path, branch, false)],
+                },
+            })
+        });
+        frame(rt);
+    };
+    rt.update(|s: &mut State, _| s.refresh_projects());
+    reply(&mut rt, "r4", "/linked/ftll", "topic");
+    reply(&mut rt, "r3", "/src/ftll", "main");
+    reply(&mut rt, "r2", "/linked/ftll", "stale");
+    let studio = "project-row-p-ftll-studio";
+    let local = format!("project-row-p-ftll-{}", crate::scenes::EXAMPLE_HOST);
+    for (key, words) in [(studio, ["topic", "1"]), (local.as_str(), ["main", "3"])] {
+        for word in words {
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.path.contains(key) && e.text.as_deref() == Some(word)),
+                "{key} missing {word}"
+            );
+        }
+    }
+    let (find, mods) = command('f');
+    key(&mut rt, find, mods);
+    key(&mut rt, Key::Text("TOPIC".into()), Mods::default());
+    assert!(rt.find(&local).is_none() && rt.find(studio).is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find(&local).is_some());
+    press(&mut rt, studio);
+    press(&mut rt, "identity-edit");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.path.contains("identity-color-mint/") && e.key.as_deref() == Some("color-check"))
+    );
+    press(&mut rt, "identity-color-coral");
+    sent.take();
+    press(&mut rt, "identity-save");
+    assert_eq!(
+        sent.take(),
+        [Command::ProjectIdentity {
+            project: "p-ftll".into(),
+            name: "ftll".into(),
+            icon: None,
+            color: Some(ProjectColor::Coral),
+        }]
+    );
+    assert_eq!(rt.state.store.shell.projects[0].sidebar.color, ProjectColor::Mint);
+    rt.update(|s: &mut State, _| {
+        let mut project = s.store.shell.projects[0].clone();
+        project.sidebar.color = ProjectColor::Coral;
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(20),
+                at: 20,
+                event: Event::ProjectUpdated { project },
+            }),
+        });
+    });
+    frame(&mut rt);
+    rt.settle_all();
+    frame(&mut rt);
+    let mark = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("project-mark-p-ftll"))
+        .unwrap();
+    assert_eq!(
+        mark.text_color,
+        Some(crate::organize::identity::color(
+            &theme::Theme::new(true),
+            ProjectColor::Coral
+        ))
+    );
+    press(&mut rt, studio);
+    press(&mut rt, "identity-edit");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.path.contains("identity-color-coral/") && e.key.as_deref() == Some("color-check"))
+    );
+    key(&mut rt, Key::Escape, Mods::default());
+    press(&mut rt, "projects-new");
+    assert!(rt.find("new-project-name").is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    press(&mut rt, "projects-add");
+    assert!(rt.state.scripts.clone.is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    press(&mut rt, "history-back");
+    assert!(rt.find("projects-index").is_none());
+    press(&mut rt, "all-projects");
+    assert!(rt.find("projects-index").is_some());
+    press(&mut rt, "thread-t-stream");
+    assert!(rt.find("projects-index").is_none());
+}

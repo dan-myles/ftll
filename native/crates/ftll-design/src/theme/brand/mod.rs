@@ -10,6 +10,16 @@ use rune::{El, Family, ImageFilter, Pixels, TextStyle, el};
 
 use super::{Theme, dither};
 
+/// Paper project marks. Light grounds need darker swatches to retain the same contrast.
+pub fn project_colors(th: &Theme) -> [rune::Color; 6] {
+    if th.dark {
+        ["#6AC3A3", "#8BAAE7", "#DA917F", "#E9C877", "#C29EBD", "#949AA1"]
+    } else {
+        ["#20745E", "#365C9D", "#9D4639", "#805E10", "#824C7B", "#525D68"]
+    }
+    .map(super::swatch)
+}
+
 pub const RADIUS_KEY: f32 = 2.;
 pub const RADIUS_CARD: f32 = 6.;
 pub const RADIUS_FIELD: f32 = 7.;

@@ -3,6 +3,7 @@
 use crate::i18n::Translate;
 pub mod identity;
 pub mod import;
+pub(crate) mod projects;
 pub mod relocate;
 pub mod scenes;
 mod threads;
@@ -25,6 +26,7 @@ pub fn thread_link(thread: &ThreadId) -> String {
 
 #[derive(Debug, Default)]
 pub struct Organize {
+    pub(crate) index: Option<projects::Index>,
     /// The custom snooze dialog, while open.
     pub snooze: Option<CustomSnooze>,
     // Thread groups (N1)

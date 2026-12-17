@@ -10,6 +10,7 @@
 use crate::i18n::Translate;
 mod actions;
 mod archived;
+pub(crate) use archived::archive_date;
 mod filter;
 pub mod layout;
 pub mod list;
@@ -257,18 +258,18 @@ fn quiet_entries(s: &State, th: &Theme) -> El {
         index.fold_places(layout::Fold::Settled).len(),
     );
     let archived = index.archived;
-    let any = snoozed > 0 || settled > 0 || archived > 0;
+    let all = localized!(th, "All projects", "Todos los proyectos");
     col()
         .key("quiet-entries")
         .w_full()
         // A hairline where the list passes under the pinned foot.
-        .children(any.then(|| {
+        .child({
             el().h(1.0)
                 .mx(space::X2)
                 .mb(space::X1)
                 .fill(th.line)
                 .self_stretch()
-        }))
+        })
         .children(projects::fold(s, th, snoozed, layout::Fold::Snoozed))
         .children(projects::fold(s, th, settled, layout::Fold::Settled))
         .children((archived > 0).then(|| {
@@ -282,6 +283,10 @@ fn quiet_entries(s: &State, th: &Theme) -> El {
             )
             .on_press(|s: &mut State| s.show_pane(Pane::Archived))
         }))
+        .child(
+            quiet_row(th, "all-projects", all.clone(), &icon::FOLDER, &all, None)
+                .on_press(State::open_projects),
+        )
 }
 
 /// A quiet entry at the end of the list, on the threads' rhythm: an icon in the icon column,
@@ -505,6 +510,7 @@ fn version(s: &State, th: &Theme) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     crate::chief::view::nav_version(s).hash(&mut h);
+    s.projects_visible().hash(&mut h);
     // The Construct can update Autopilot without advancing the shell cursor.
     for v in &s.store.hubs.autopilot {
         (&v.thread, v.number, v.state as u8).hash(&mut h);

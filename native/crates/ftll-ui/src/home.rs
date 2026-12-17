@@ -37,6 +37,10 @@ pub(crate) fn visible(s: &State) -> bool {
 
 /// Home or a conversation occupies the main column.
 pub(crate) fn conversation_visible(s: &State) -> bool {
+    main_visible(s) && s.organize.index.is_none()
+}
+
+pub(crate) fn main_visible(s: &State) -> bool {
     !s.onboarding.open
         && !s.sidebar.settings
         && !s.feedback.open

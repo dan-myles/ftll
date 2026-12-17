@@ -56,6 +56,13 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     } else if s.queue.open.is_some() {
         // Outbox and the decision queue: the open decision, or the catch-up brief.
         Some(crate::queue::view::page(s, &th))
+    } else if let Some(index) = &s.organize.index {
+        Some(crate::organize::projects::view(
+            s,
+            &th,
+            index,
+            window.0 - s.side_width(),
+        ))
     } else if s.chief_selected() {
         Some(crate::chief::view::conversation(s, &th, window))
     } else {
@@ -183,6 +190,9 @@ fn window_focus(s: &mut State, focused: bool, _: &mut Tx) {
     // git: the app regaining focus reads the thread's status again.
     if focused {
         s.git_focused();
+        if s.projects_visible() && s.outbox.is_some() {
+            s.refresh_projects();
+        }
     }
     // Palette, keys and notifications: the open thread notifies while the window is behind.
     s.notify.background = !focused;

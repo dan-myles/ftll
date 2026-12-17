@@ -152,7 +152,10 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
             );
     };
     let mark = match &group.of {
-        Head::Project { icon: Some(mark), .. } => crate::organize::identity::mark(*mark, th),
+        Head::Project { icon, color, .. } => {
+            crate::organize::identity::mark(*icon, crate::organize::identity::color(th, *color))
+                .key(format!("project-mark-{id}"))
+        }
         _ => icon::small(&icon::GIT_BRANCH, th.ink3),
     };
     let collapsed = s.sidebar.collapsed.contains(&id);

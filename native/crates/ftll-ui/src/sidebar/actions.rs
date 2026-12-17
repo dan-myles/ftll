@@ -531,6 +531,7 @@ impl State {
 
     /// Shows one of the rail's destinations. Search takes the keyboard to its field.
     pub fn show_view(&mut self, view: View, tx: &mut rune::Tx) {
+        self.organize.index = None;
         self.sidebar.view = view;
         self.sidebar.menu = None;
         if view == View::Inbox {

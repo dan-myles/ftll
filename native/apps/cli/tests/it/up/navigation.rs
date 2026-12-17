@@ -243,6 +243,7 @@ async fn change(app: &mut Client, wanted: impl Fn(&Event) -> bool) {
 
 #[cfg(target_os = "macos")]
 async fn project_sidebar(
+    app: &mut Client,
     desktop: &mut super::macos::Desktop,
     first: &Thread,
     second: &ThreadId,
@@ -269,6 +270,82 @@ async fn project_sidebar(
     desktop.click("main", "identity-edit").await;
     desktop.wait("main", "identity-name").await;
     desktop.click("main", "identity-cancel").await;
+
+    desktop.click("main", "all-projects").await;
+    let row = format!("project-row-{}-sat-1", first.project);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            desktop.wait("main", &row).await;
+            let tree = desktop.call("tree", json!({"window":"main"})).await;
+            let rows = tree["tree"]["elements"].as_array().unwrap();
+            if ["garden", "sat-1", "main", "2"].iter().all(|fact| {
+                rows.iter()
+                    .any(|e| e["path"].as_str().is_some_and(|path| path.contains(&row)) && e["text"] == *fact)
+            }) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("garden has two threads on sat-1's main checkout");
+    capture(desktop, &row, "projects-index").await;
+    desktop.click("main", "projects-query").await;
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"type","text":"not-a-repo"}),
+        )
+        .await;
+    desktop.wait("main", "projects-empty").await;
+    desktop
+        .call("input", json!({"window":"main","type":"key","name":"Escape"}))
+        .await;
+    desktop.click("main", &row).await;
+    desktop.click("main", "identity-edit").await;
+    desktop.click("main", "identity-color-blue").await;
+    capture(desktop, "identity-save", "project-edit").await;
+    desktop.click("main", "identity-save").await;
+    let blue = ftll_protocol::sidebar::ProjectColor::Blue;
+    change(app, |event| {
+        matches!(event, Event::ProjectUpdated {project}
+        if project.id == first.project && project.sidebar.color == blue
+        && project.name == "garden" && project.path == repo.to_str().unwrap() && project.remote.is_none())
+    })
+    .await;
+    desktop
+        .click("main", &format!("project-menu-{}", first.project))
+        .await;
+    desktop.click("main", "menu-project-archive").await;
+    change(app, |event| {
+        matches!(event, Event::ProjectUpdated {project}
+        if project.id == first.project && project.sidebar.archived && project.sidebar.archived_at.is_some())
+    })
+    .await;
+    let restore = format!("projects-restore-{}", first.project);
+    capture(desktop, &restore, "projects-archived").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(
+        tree["tree"]["elements"].as_array().unwrap().iter().any(|e| {
+            e["text"]
+                .as_str()
+                .and_then(|text| text.strip_prefix("sat-1 · Archived "))
+                .is_some_and(|date| !date.is_empty())
+        }),
+        "the archive row should show its machine and date"
+    );
+    desktop.click("main", &restore).await;
+    change(app, |event| {
+        matches!(event, Event::ProjectUpdated {project}
+        if project.id == first.project && !project.sidebar.archived && project.sidebar.archived_at.is_none()
+        && project.sidebar.color == blue)
+    })
+    .await;
+    desktop.wait("main", &row).await;
+    desktop.click("main", "history-back").await;
+    desktop.wait("main", &format!("title-of-{}", first.id)).await;
+    println!(
+        "All projects showed garden, sat-1, main and two threads. Search cleared on Escape. Blue survived archive and restore. The archive date cleared and Back returned to Planting calendar."
+    );
 
     desktop.click("main", "filter-threads").await;
     desktop.wait("main", "sidebar-filter").await;
@@ -363,7 +440,7 @@ async fn thread_actions() {
     desktop.click("main", &format!("thread-{}", first.id)).await;
     let selected = format!("title-of-{}", first.id);
     desktop.wait("main", &selected).await;
-    project_sidebar(&mut desktop, &first, &id, &repo).await;
+    project_sidebar(&mut app, &mut desktop, &first, &id, &repo).await;
     desktop.click("main", &menu).await;
     capture(&mut desktop, "menu-pin", "thread-menu").await;
     desktop.click("main", "menu-copy").await;

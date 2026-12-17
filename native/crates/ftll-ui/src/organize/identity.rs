@@ -2,19 +2,20 @@
 
 use crate::i18n::Translate;
 use ftll_design::theme::brand::{self, geist, palette};
-use ftll_protocol::sidebar::{ProjectIcon, project_name};
+use ftll_protocol::sidebar::{ProjectColor, ProjectIcon, project_name};
 use ftll_protocol::{Command, ProjectId};
 use rune::{El, TextEdit, col, el, row, text_input};
 
 use crate::State;
-use crate::theme::parts::{Button, Keys, Look, Tone};
 use crate::theme::{self, Theme, icon, motion, radius, size, space, text};
+use crate::widgets::FormSheet;
 
 #[derive(Debug)]
 pub struct Editor {
     project: ProjectId,
     name: TextEdit,
     icon: Option<ProjectIcon>,
+    color: Option<ProjectColor>,
 }
 
 impl State {
@@ -41,6 +42,7 @@ impl State {
             project,
             name,
             icon: p.sidebar.icon,
+            color: None,
         });
     }
 
@@ -55,7 +57,7 @@ impl State {
             project: edit.project.clone(),
             name: name.to_owned(),
             icon: edit.icon,
-            color: None,
+            color: edit.color,
         };
         if self.sidebar_send(command).is_some() {
             self.close_organize();
@@ -63,8 +65,21 @@ impl State {
     }
 }
 
-pub(crate) fn mark(icon: ProjectIcon, th: &Theme) -> El {
-    icon::small(glyph(icon), th.ink2)
+pub(crate) fn color(th: &Theme, choice: ProjectColor) -> rune::Color {
+    use ProjectColor::*;
+    let [mint, blue, coral, gold, mauve, slate] = brand::project_colors(th);
+    match choice {
+        Mint => mint,
+        Blue => blue,
+        Coral => coral,
+        Gold => gold,
+        Mauve => mauve,
+        Slate => slate,
+    }
+}
+
+pub(crate) fn mark(icon: Option<ProjectIcon>, ink: rune::Color) -> El {
+    icon::small(icon.map_or(&icon::GIT_BRANCH, glyph), ink)
 }
 
 fn glyph(icon: ProjectIcon) -> &'static rune::Icon {
@@ -137,7 +152,7 @@ pub(super) fn details(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
             .child(
                 el().size(42., 42.)
                     .radius(brand::RADIUS_PROJECT)
-                    .fill(p.live)
+                    .fill(color(th, project.sidebar.color))
                     .center()
                     .child(mark),
             )
@@ -211,20 +226,33 @@ pub(super) fn details(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     )
 }
 
-pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
+pub(super) fn dialog(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     use ProjectIcon::*;
     let edit = s.organize.identity.as_ref()?;
-    let field = text_input(&edit.name, th.text(text::UI))
+    let current = edit
+        .color
+        .or_else(|| {
+            s.store
+                .shell
+                .projects
+                .iter()
+                .find(|p| p.id == edit.project)
+                .map(|p| p.sidebar.color)
+        })
+        .unwrap_or_default();
+    let name = localized!(th, "Display name", "Nombre visible");
+    let field = text_input(&edit.name, th.text(geist(14., 400., 22.)))
         .key("identity-name")
-        .label(th.tr("Name"))
+        .autofocus()
+        .label(name.clone())
         .placeholder(th.tr("Project name"), th.ink3)
         .color(th.ink)
         .w_full()
-        .px(space::X3)
-        .py(space::X2)
-        .radius(radius::CONTROL)
-        .fill(th.well)
-        .border(1.0, th.line_strong)
+        .min_h(44.)
+        .px(14.)
+        .radius(brand::RADIUS_FIELD)
+        .fill(palette(th).well)
+        .border(1., palette(th).input)
         .single_line()
         .on_edit(|s: &mut State| match &mut s.organize.identity {
             Some(edit) => &mut edit.name,
@@ -246,7 +274,10 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
         let key = format!("identity-{}", label.to_lowercase());
         let label = th.tr(label);
         let selected = edit.icon == choice;
-        let glyph = choice.map_or_else(|| text::line(th, label, text::UI).color(th.ink2), |i| mark(i, th));
+        let glyph = choice.map_or_else(
+            || text::line(th, label, text::UI).color(th.ink2),
+            |i| mark(Some(i), color(th, current)),
+        );
         let item = row()
             .key(key)
             .role("radio")
@@ -287,76 +318,125 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
         }
     });
     let error = project_name(&edit.name.text).err().map(|e| th.tr(e));
+    use ProjectColor::*;
+    let swatches = [
+        ("mint", Mint, localized!(th, "Mint", "Menta")),
+        ("blue", Blue, localized!(th, "Blue", "Azul")),
+        ("coral", Coral, localized!(th, "Coral", "Coral")),
+        ("gold", Gold, localized!(th, "Gold", "Oro")),
+        ("mauve", Mauve, localized!(th, "Mauve", "Malva")),
+        ("slate", Slate, localized!(th, "Slate", "Pizarra")),
+    ]
+    .into_iter()
+    .map(|(key, choice, label)| {
+        let selected = current == choice;
+        motion::press(
+            row()
+                .key(format!("identity-color-{key}"))
+                .role("radio")
+                .label(label.clone())
+                .help(label)
+                .checked(selected)
+                .focusable(true)
+                .focus_on_press()
+                .focus_selected(selected)
+                .tab_always(true)
+                .hit()
+                .center()
+                .size(31., 31.)
+                .radius(brand::RADIUS_FIELD)
+                .fill(color(th, choice))
+                .children(selected.then(|| {
+                    icon::small(&icon::CHECK, palette(th).background)
+                        .key("color-check")
+                        .matched("identity-color")
+                        .matched_in_place()
+                        .matched_motion(motion::SNAP)
+                }))
+                .on_press(move |s: &mut State| {
+                    if let Some(edit) = &mut s.organize.identity {
+                        edit.color = Some(choice);
+                    }
+                }),
+        )
+    });
+    let colors = localized!(th, "Color", "Color");
+    let body = col()
+        .w_full()
+        .gap(21.)
+        .child(
+            col()
+                .w_full()
+                .gap(8.)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(space::X3)
+                        .child(text::line(th, name, geist(14., 500., 21.)).color(th.ink))
+                        .children(error.map(|e| {
+                            motion::screen(
+                                text::para(th, e, text::UI)
+                                    .key("identity-error")
+                                    .shrink()
+                                    .color(th.fail),
+                            )
+                        })),
+                )
+                .child(field),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(8.)
+                .child(text::line(th, th.tr("Icon"), brand::SECTION).color(th.ink))
+                .child(
+                    row()
+                        .role("radiogroup")
+                        .label(th.tr("Icon"))
+                        .focus_group()
+                        .gap(space::X1)
+                        .wrap()
+                        .children(icons),
+                ),
+        )
+        .child(text::line(th, &colors, brand::SECTION).color(th.ink))
+        .child(
+            row()
+                .role("radiogroup")
+                .label(colors)
+                .focus_group()
+                .gap(12.)
+                .wrap()
+                .children(swatches),
+        )
+        .child(
+            text::para(
+                th,
+                localized!(
+                    th,
+                    "Changing the display name leaves the folder and remote unchanged.",
+                    "Cambiar el nombre visible no cambia la carpeta ni el remoto."
+                ),
+                geist(14., 400., 21.),
+            )
+            .w_full()
+            .color(th.ink2),
+        );
     Some(
-        col()
-            .key("project-identity")
-            .role("dialog")
-            .label(th.tr("Edit project"))
-            .w(size::DIALOG)
-            .gap(space::X3)
-            .child(text::line(th, th.tr("Edit project"), text::TITLE).color(th.ink))
-            .child(
-                col()
-                    .w_full()
-                    .gap(space::X1)
-                    // Keep the caret and the icon choices still as the name empties.
-                    .child(
-                        row()
-                            .w_full()
-                            .gap(space::X3)
-                            .child(text::line(th, th.tr("Name"), text::UI_STRONG).color(th.ink))
-                            .children(error.map(|e| {
-                                motion::screen(
-                                    text::para(th, e, text::UI)
-                                        .key("identity-error")
-                                        .shrink()
-                                        .color(th.fail),
-                                )
-                            })),
-                    )
-                    .child(field),
-            )
-            .child(
-                col()
-                    .w_full()
-                    .gap(space::X1)
-                    .child(text::line(th, th.tr("Icon"), text::UI_STRONG).color(th.ink))
-                    .child(
-                        row()
-                            .role("radiogroup")
-                            .label(th.tr("Icon"))
-                            .focus_group()
-                            .gap(space::X1)
-                            .wrap()
-                            .children(icons),
-                    ),
-            )
-            .child(
-                theme::parts::sheet_actions(th)
-                    .child(
-                        theme::button_keys(
-                            th,
-                            "identity-cancel",
-                            th.tr("Cancel"),
-                            Tone::Quiet,
-                            Keys::Text("esc"),
-                        )
-                        .on_press(State::close_organize),
-                    )
-                    .child(
-                        Button::new(th.tr("Save"))
-                            .tone(Tone::Primary)
-                            .keys(Keys::Return)
-                            .look(if error.is_some() {
-                                Look::Disabled
-                            } else {
-                                Look::Rest
-                            })
-                            .build(th)
-                            .key("identity-save")
-                            .on_press(State::save_identity),
-                    ),
+        FormSheet {
+            key: "project-identity",
+            title: localized!(th, "Edit project identity", "Editar identidad del proyecto"),
+            body,
+            confirm: FormSheet::primary(
+                th,
+                "identity-save",
+                localized!(th, "Save changes", "Guardar cambios"),
+                error.is_none(),
+                |s, _| s.save_identity(),
             ),
+            cancel: "identity-cancel",
+        }
+        .build(th, window, "identity-edit-dismiss", State::close_organize),
     )
 }
 

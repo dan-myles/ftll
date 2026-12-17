@@ -62,7 +62,7 @@ pub fn dock(s: &State, window: f32) -> Option<f32> {
 /// ([`docking_changed`]): reflowing it a frame at a time would drop the text under every
 /// paragraph that wraps a line further, a line at a time, all the way down the transcript.
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
-    if !s.git.open || s.selected.is_none() {
+    if !s.git.open || s.selected.is_none() || s.projects_visible() {
         return None;
     }
     let width = dock(s, window.0)?;
@@ -82,7 +82,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
 /// Whether this build docks or undocks the panel: the build where the conversation reflows to
 /// its new width, which lands at once as a cut. Call once per window build.
 pub fn docking_changed(s: &State, window: f32) -> bool {
-    let open = s.git.open && s.selected.is_some();
+    let open = s.git.open && s.selected.is_some() && !s.projects_visible();
     if !open || s.panel.opened_on.get().is_none() {
         s.panel.opened_on.set(open.then_some(s.git.tab));
     }
@@ -105,7 +105,7 @@ pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     if dock(s, window.0).is_some() {
         return None;
     }
-    let open = s.git.open && s.selected.is_some();
+    let open = s.git.open && s.selected.is_some() && !s.projects_visible();
     let leaving = s.appearance.blur.holder() == Some(OVERLAY_GLASS);
     if !open && !leaving {
         return None;

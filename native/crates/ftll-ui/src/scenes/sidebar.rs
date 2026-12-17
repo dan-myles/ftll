@@ -614,3 +614,38 @@ pub fn repo_menu(s: &mut State) {
         MenuAt::Point(235., 180.),
     ));
 }
+
+pub fn projects(s: &mut State, query: &str) {
+    use crate::organize::scenes::{NOW, pin_clock};
+    use ftll_protocol::placement::Checkout;
+    grouped(s);
+    pin_clock(s);
+    s.sidebar.clock = Some(NOW);
+    let shell = &mut s.store.shell;
+    let mut orbit = project("p-orbit", "orbit", Default::default());
+    orbit.sidebar.archived = true;
+    orbit.sidebar.archived_at = Some(NOW - 3 * 86_400_000);
+    shell.projects.push(orbit);
+    for project in &mut shell.projects {
+        let (machine, minutes) = match project.id.as_str() {
+            "p-rune" => ("studio", 8),
+            "p-boat" => (super::EXAMPLE_HOST, 14),
+            _ => (super::EXAMPLE_HOST, 0),
+        };
+        project.checkouts.push(Checkout {
+            machine: machine.into(),
+            path: project.path.clone(),
+        });
+        for t in shell.threads.iter_mut().filter(|t| t.project == project.id) {
+            t.machine = Some(machine.into());
+            t.updated_at = NOW - minutes * 60_000;
+        }
+    }
+    crate::organize::projects::scene(s, query);
+}
+
+pub fn project_edit(s: &mut State) {
+    projects(s, "");
+    s.store.shell.projects[0].name = "FTLL desktop".into();
+    s.edit_identity("p-ftll".into());
+}

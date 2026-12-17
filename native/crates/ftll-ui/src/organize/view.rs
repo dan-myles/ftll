@@ -128,14 +128,14 @@ pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let th = &glass::admitted(th, s.organize.admission);
     let form = super::threads::dialog(s, th, window)
         .or_else(|| custom_snooze(s, th, window))
-        .or_else(|| super::identity::details(s, th, window));
+        .or_else(|| super::identity::details(s, th, window))
+        .or_else(|| super::identity::dialog(s, th, window));
     let surface = if form.is_some() {
         glass::dialog
     } else {
         glass::sheet
     };
     let content = form
-        .or_else(|| super::identity::dialog(s, th))
         .or_else(|| super::relocate::dialog(s, th))
         .or_else(|| super::import::dialog(s, th));
     widgets::text_sheet_with(

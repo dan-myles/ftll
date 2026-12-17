@@ -644,10 +644,22 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
             .center_y()
             .radius(brand::RADIUS_CARD);
         let line = if selected {
-            base.fill(brand::palette(th).input)
+            base
         } else {
             motion::hover(base, th.hover)
         };
+        // Keep the lamp and the title in their slots while the selection fades.
+        let highlight = selected.then(|| {
+            motion::appear(
+                el().key("selection")
+                    .absolute(0., 0.)
+                    .w_full()
+                    .h_full()
+                    .radius(brand::RADIUS_CARD)
+                    .fill(brand::palette(th).input)
+                    .paint_order(-1),
+            )
+        });
         return motion::screen(col().key("located").w_full().pb(3.)).child(
             motion::press_only(line)
                 .child(lamp(s, th, thread))
@@ -661,7 +673,8 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                         .child(location(s, th, thread)),
                 )
                 .children(shelf_mark())
-                .child(menu_button),
+                .child(menu_button)
+                .children(highlight),
         );
     }
     // The right edge is shared by the time on either line.

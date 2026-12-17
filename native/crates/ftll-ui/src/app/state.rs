@@ -135,8 +135,9 @@ impl State {
         // Settings and providers: the commander's values, providers and tools.
         // Diagnostics already shows a failed check in the machine's card. A second
         // copy in the banner would move the whole page away from the pointer.
+        let branch_read = self.project_branch_reply(&update);
         let inline_failure = matches!(&update, Update::Failed { request, error, command }
-            if matches!(command, Some(Command::GitMessage { .. }))
+            if matches!(command, Some(Command::GitMessage { .. } | Command::GitWorktrees {machine: Some(_), ..}))
                 || self.image_read_failed(request, error.code)
                 || self.shows_check(request)
                 || self.shows_artifact_read(request)
@@ -269,7 +270,15 @@ impl State {
         let limit = crate::thread::recovery::observe(self, &update);
         self.chief_update(&update);
         let previous = swarms.then(|| self.store.hubs.chief.clone());
+        let projects_changed = matches!(&update, Update::Stream {
+            item: ftll_protocol::StreamItem::Event(record), ..
+        } if matches!(record.event, ftll_protocol::Event::ProjectAdded { .. } | ftll_protocol::Event::ProjectUpdated { .. }));
         self.store.apply(update);
+        if snapshot {
+            self.refresh_projects();
+        } else if projects_changed {
+            self.sync_projects();
+        }
         if swarms || queue {
             let previous = previous.unwrap_or_else(|| self.store.hubs.chief.clone());
             self.chief_sync(previous.as_ref(), queue);
@@ -280,7 +289,7 @@ impl State {
         if let Some(run) = finished {
             self.suggest_after(run);
         }
-        if pulls_failed || inline_failure || folder_failed || offered || title_failed {
+        if pulls_failed || branch_read || inline_failure || folder_failed || offered || title_failed {
             self.store.last_error = None;
         }
         let shell_changed =
@@ -435,6 +444,7 @@ impl State {
     }
 
     pub fn select(&mut self, thread: ThreadId) {
+        self.organize.index = None;
         if self.selected.as_ref() == Some(&thread) {
             return;
         }
@@ -448,6 +458,10 @@ impl State {
 
     /// Back: the thread opened before this one.
     pub fn go_back(&mut self) {
+        if self.projects_visible() {
+            self.organize.index = None;
+            return;
+        }
         while let Some(to) = self.sidebar.back.pop() {
             if self.store.shell.thread(&to).is_some() {
                 if let Some(here) = self.selected.clone() {
@@ -477,6 +491,7 @@ impl State {
     /// A search may open a message in the thread already selected behind another
     /// page. Reveal it without replacing its subscription or resetting its draft.
     pub(crate) fn show_thread_pane(&mut self) {
+        self.organize.index = None;
         self.git.overview = None;
         self.leave_chief();
         self.machines.open = false;
