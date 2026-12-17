@@ -152,6 +152,9 @@ pub enum Event {
     /// Left the queue: sent or removed.
     #[serde(rename = "queue.removed")]
     QueueRemoved { thread: ThreadId, id: QueuedId },
+    /// Thread slots. The queue entry is ready to start as soon as this machine has room.
+    #[serde(rename = "queue.waiting")]
+    QueueWaiting { thread: ThreadId, id: QueuedId },
     #[serde(rename = "queue.moved")]
     QueueMoved { thread: ThreadId, id: QueuedId, to: u32 },
     /// A sent message wasn't taken (the agent was busy with work of its own), so it waits again
@@ -286,6 +289,7 @@ impl Event {
             | Event::QueueAdded { thread, .. }
             | Event::QueueUpdated { thread, .. }
             | Event::QueueRemoved { thread, .. }
+            | Event::QueueWaiting { thread, .. }
             | Event::QueueMoved { thread, .. }
             | Event::QueueFailed { thread, .. }
             | Event::ThreadSessionStarted { thread, .. }
@@ -354,6 +358,7 @@ impl Event {
                 | Event::QueueAdded { .. }
                 | Event::QueueUpdated { .. }
                 | Event::QueueRemoved { .. }
+                | Event::QueueWaiting { .. }
                 | Event::QueueMoved { .. }
                 | Event::QueueFailed { .. }
                 | Event::ThreadSessionStarted { .. }

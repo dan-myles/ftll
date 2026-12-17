@@ -557,6 +557,7 @@ fn record(core: &mut Core, job: &Job, step: &Step, reply: Result<Reply, RpcError
             )?,
         },
         (Step::Stop(..), _) => return Ok(false), // Wait for the mirror to confirm the stop.
+        (Step::Send(_), Err(error)) if error.code == ErrorCode::NoThreadSlot => return Ok(false),
         (Step::Send(_), Err(error)) if error.code == ErrorCode::Expired => {
             finish(core, job, "partial", &error.message, now)?;
         }

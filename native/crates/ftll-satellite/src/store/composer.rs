@@ -116,7 +116,20 @@ pub(super) fn apply(tx: &Transaction<'_>, event: &Event) -> Result<()> {
             // Its outbox row, backend id and bytes go with its item.
             tx.execute("DELETE FROM item_keys WHERE item = ?1", [item.as_str()])?;
         }
-        Event::QueueFailed { id, message, .. } => update_queued(tx, id, |m| m.error = Some(message.clone()))?,
+        Event::QueueWaiting { id, .. } => {
+            tx.execute("INSERT INTO thread_slots (id) VALUES (?1)", [id.as_str()])?;
+            update_queued(tx, id, |m| {
+                m.waiting_for_slot = true;
+                m.error = None;
+            })?;
+        }
+        Event::QueueFailed { id, message, .. } => {
+            tx.execute("DELETE FROM thread_slots WHERE id = ?1", [id.as_str()])?;
+            update_queued(tx, id, |m| {
+                m.waiting_for_slot = false;
+                m.error = Some(message.clone());
+            })?;
+        }
         Event::ThreadSessionStarted { thread, ordinal } => {
             tx.execute(
                 "INSERT OR REPLACE INTO session_starts (thread, ordinal) VALUES (?1, ?2)",
@@ -904,6 +917,8 @@ mod tests {
 
     fn queued(id: &str) -> QueuedMessage {
         QueuedMessage {
+            waiting_for_slot: false,
+            command: None,
             error: None,
             returned: false,
             maybe_received: false,

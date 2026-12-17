@@ -161,6 +161,13 @@ pub const SATELLITE: Subject = Subject {
         PRIMARY KEY (project, hash)
     );
     ",
+        // 10: queue order is per thread. Slot tickets order ready starts across threads.
+        "
+    CREATE TABLE thread_slots (
+        ticket INTEGER PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE REFERENCES queue (id) ON DELETE CASCADE
+    );
+    ",
     ],
     // Legacy 1 had sessions; 3 added item keys; 4 added message refs.
     legacy: &[0, 1, 1, 2, 3],

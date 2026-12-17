@@ -122,6 +122,8 @@ mod tests {
 
     fn queued(id: &str) -> QueuedMessage {
         QueuedMessage {
+            waiting_for_slot: false,
+            command: None,
             id: id.into(),
             text: id.into(),
             attachments: Vec::new(),

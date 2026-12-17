@@ -550,6 +550,8 @@ pub fn queue(s: &mut State) {
     let view = s.store.threads.get_mut(&"t-sqlite".into()).expect("open made it");
     view.queue = vec![
         QueuedMessage {
+            waiting_for_slot: false,
+            command: None,
             id: "q1".into(),
             text: "Then add a test for a failed batch.".into(),
             attachments: Vec::new(),
@@ -559,6 +561,8 @@ pub fn queue(s: &mut State) {
             item: None,
         },
         QueuedMessage {
+            waiting_for_slot: false,
+            command: None,
             id: "q2".into(),
             text: "And document the migration.".into(),
             attachments: vec![AttachmentMeta {
@@ -834,6 +838,8 @@ pub fn queue_changes(s: &mut State) {
         })
     };
     let next = QueuedMessage {
+        waiting_for_slot: false,
+        command: None,
         id: "q3".into(),
         text: "Check the migration on an empty database.".into(),
         ..s.thread().unwrap().queue[0].clone()

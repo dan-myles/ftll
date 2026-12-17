@@ -124,6 +124,19 @@ exactly; `xcode>=16` compares versions. The construct shows each machine's label
 Capacity is labelled the same way: `build_slots` builds at once, and for devices the host's Simlock
 capacity (`simlock config get capacity`) as reported by its daemon.
 
+### Thread admission
+
+A satellite reads `threads.slots` from its machine settings. With no value or a value of zero,
+threads run without a cap. A positive value limits how many threads the satellite can start at
+once. A steer joins an active thread in its current slot. Lowering the cap leaves every running
+thread alone.
+
+When the machine is full, the satellite records the message, its place in line and its receipt
+together. The thread snapshot marks it `waiting_for_slot`. Freeing a slot, raising the cap or
+restarting the satellite gives the oldest ready thread the next turn. Removing the message
+cancels its wait. A Construct errand with a deadline stays in the Construct's errand table so it
+can still expire or pause before its first turn.
+
 ## 3. Builds
 
 ### 3.1 The tool

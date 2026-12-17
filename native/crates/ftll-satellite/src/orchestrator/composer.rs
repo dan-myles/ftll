@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use ftll_backend::{
     Backend, BackendError, Intent, MessageRef, Prompt, SessionConfig, SessionId, StartSession,
 };
-use ftll_protocol::composer::Delivery;
+use ftll_protocol::composer::{Delivery, QueuedCommand};
 use ftll_protocol::{
     Attachment, AttachmentMeta, Command, ErrorCode, Event, ItemStatus, Project, ProjectId, QueuedId,
     QueuedMessage, Reply, RequestId, RpcError, RunId, RunOutcome, RunStatus, Thread, ThreadId, TurnItem,
@@ -143,7 +143,7 @@ enum Admit {
     /// A queued message the user sends now: steered into a running run, or starting one.
     SendNow { request: RequestId, id: QueuedId },
     /// The queue's next message, sent only when the thread is idle.
-    Drain { id: QueuedId },
+    Drain { id: QueuedId, slot: bool },
 }
 
 /// What the daemon did with a message.
@@ -270,6 +270,128 @@ fn move_to_run(inner: &mut Inner, live: &Live, item: &TurnItemId, run: &RunId) -
         };
         inner.commit(live, batch)?;
     }
+    Ok(())
+}
+
+enum Work {
+    Command {
+        command: QueuedCommand,
+        queued: Option<QueuedId>,
+    },
+    Idle(RunId),
+    Candidate(RunId),
+}
+
+enum Recovery {
+    Obsolete,
+    Waiting,
+    Send { started: bool, run: RunId },
+}
+
+fn queue_command(
+    inner: &mut Inner,
+    live: &Live,
+    thread: ThreadId,
+    request: Option<RequestId>,
+    command: QueuedCommand,
+    queued: Option<QueuedId>,
+) -> Outcome {
+    let mut events = Vec::new();
+    let id = if let Some(id) = queued {
+        if inner.slots.waiting(&id) {
+            return Ok(Reply::MessageQueued { id });
+        }
+        id
+    } else {
+        let text = match &command {
+            QueuedCommand::Slash { name, arguments } => format!("/{name} {arguments}").trim_end().to_owned(),
+            QueuedCommand::Compact => "/compact".into(),
+        };
+        let id = queue::new_id();
+        events.push(Event::QueueAdded {
+            thread: thread.clone(),
+            message: QueuedMessage {
+                id: id.clone(),
+                text,
+                command: Some(command),
+                attachments: vec![],
+                returned: false,
+                item: None,
+                error: None,
+                maybe_received: false,
+                waiting_for_slot: false,
+            },
+        });
+        id
+    };
+    events.push(Event::QueueWaiting {
+        thread,
+        id: id.clone(),
+    });
+    let reply = Reply::MessageQueued { id };
+    inner.commit(
+        live,
+        Batch {
+            events,
+            receipt: request.map(|r| (r, reply.clone())),
+            ..Batch::default()
+        },
+    )?;
+    Ok(reply)
+}
+
+fn returned_message(item: TurnItem, maybe_received: bool) -> Option<QueuedMessage> {
+    let TurnItemBody::UserMessage { text, attachments } = item.body else {
+        return None;
+    };
+    Some(QueuedMessage {
+        id: queue::new_id(),
+        text,
+        attachments,
+        returned: true,
+        maybe_received,
+        item: Some(item.id),
+        error: None,
+        command: None,
+        waiting_for_slot: false,
+    })
+}
+
+fn defer_deliveries(
+    inner: &mut Inner,
+    live: &Live,
+    thread: &ThreadId,
+    items: impl DoubleEndedIterator<Item = TurnItemId>,
+    replay: bool,
+    retry: Option<RequestId>,
+) -> Result<(), RpcError> {
+    let mut events = Vec::new();
+    for id in items.rev() {
+        let message = inner
+            .store
+            .item(&id)
+            .map_err(internal)?
+            .and_then(|item| returned_message(item, replay))
+            .ok_or_else(|| not_found(format!("message {id}")))?;
+        events.push(Event::QueueReturned {
+            thread: thread.clone(),
+            message,
+        });
+    }
+    if let Some(Event::QueueReturned { message, .. }) = events.last() {
+        events.push(Event::QueueWaiting {
+            thread: thread.clone(),
+            id: message.id.clone(),
+        });
+    }
+    inner.commit(
+        live,
+        Batch {
+            events,
+            receipt: retry.map(|r| (r, Reply::Accepted)),
+            ..Batch::default()
+        },
+    )?;
     Ok(())
 }
 
@@ -421,6 +543,7 @@ impl<B: Backend> Orchestrator<B> {
 
     /// Takes the thread's gate, recovering its deliveries from before a restart first.
     async fn enter(&self, thread: &ThreadId) -> OwnedMutexGuard<()> {
+        self.watch_slots();
         let gate = self.composer.gates.enter(thread).await;
         let due = {
             let mut pending = locked(&self.composer.pending);
@@ -449,17 +572,8 @@ impl<B: Backend> Orchestrator<B> {
                     if maybe_received && let Some((row, _)) = inner.store.outbound(&item).map_err(internal)? {
                         doubtful.push((row.session, row.message));
                     }
-                    let TurnItemBody::UserMessage { text, attachments } = found.body else {
+                    let Some(message) = returned_message(found, maybe_received) else {
                         continue;
-                    };
-                    let message = QueuedMessage {
-                        id: queue::new_id(),
-                        text,
-                        attachments,
-                        error: None,
-                        returned: true,
-                        maybe_received,
-                        item: Some(item),
                     };
                     events.push(Event::QueueReturned {
                         thread: owner.clone(),
@@ -745,7 +859,14 @@ impl<B: Backend> Orchestrator<B> {
                 arguments,
             } => {
                 let _gate = self.enter(&thread).await;
-                self.run_slash_command(request, thread, name, arguments).await
+                self.run_command(
+                    Some(request),
+                    thread,
+                    QueuedCommand::Slash { name, arguments },
+                    None,
+                    None,
+                )
+                .await
             }
             Command::QueueSendNow { thread, id } => {
                 let _gate = self.enter(&thread).await;
@@ -757,6 +878,11 @@ impl<B: Backend> Orchestrator<B> {
                 let Some(queued) = found.filter(|q| q.thread == thread) else {
                     return Err(gone(&id));
                 };
+                if let Some(command) = queued.message.command {
+                    return self
+                        .run_command(Some(request), thread, command, Some(id), None)
+                        .await;
+                }
                 let linked = Linked::of(&queued)?;
                 let admitted = self
                     .admit(
@@ -804,6 +930,11 @@ impl<B: Backend> Orchestrator<B> {
                     .read(move |store| store.queued(&queued))
                     .await
                     .map_err(internal)?;
+                if found.as_ref().is_some_and(|q| q.message.command.is_some()) {
+                    return Err(conflict(
+                        "Remove the queued command and run it again to change it.",
+                    ));
+                }
                 if found.is_some_and(|q| q.message.maybe_received) {
                     // It goes with the id it may already have arrived with, so the backend would
                     // keep the first text.
@@ -894,8 +1025,21 @@ impl<B: Backend> Orchestrator<B> {
         let resume = self
             .with(move |inner, live| {
                 let queued = inner.store.queue(&owner).map_err(internal)?;
-                if !queued.iter().any(|m| m.id == id) {
+                let Some(entry) = queued.iter().find(|m| m.id == id) else {
                     return Err(gone(&id));
+                };
+                let mut events = events;
+                if entry.waiting_for_slot
+                    && queued.first() == Some(entry)
+                    && events.iter().any(|e| matches!(e, Event::QueueRemoved { .. }))
+                    && let Some(next) = queued.get(1)
+                    && !next.waiting_for_slot
+                    && next.error.is_none()
+                {
+                    events.push(Event::QueueWaiting {
+                        thread: owner.clone(),
+                        id: next.id.clone(),
+                    });
                 }
                 let batch = Batch {
                     events,
@@ -981,7 +1125,11 @@ impl<B: Backend> Orchestrator<B> {
                             ));
                         }
                         let waits = match delivery {
-                            Delivery::Queue => active.is_some() || draining(inner, &thread, &queued)?,
+                            Delivery::Queue => {
+                                active.is_some()
+                                    || queued.iter().any(|m| m.waiting_for_slot)
+                                    || draining(inner, &thread, &queued)?
+                            }
                             Delivery::Steer => false,
                             Delivery::FirstBefore { deadline } => {
                                 if now() >= *deadline {
@@ -999,8 +1147,17 @@ impl<B: Backend> Orchestrator<B> {
                                 false
                             }
                         };
-                        if waits {
+                        let slot = active.is_none() && !waits && inner.needs_slot(None);
+                        if slot && matches!(delivery, Delivery::FirstBefore { .. }) {
+                            return Err(RpcError::new(
+                                ErrorCode::NoThreadSlot,
+                                "Waiting for a free thread slot.",
+                            ));
+                        }
+                        if waits || slot {
                             let entry = QueuedMessage {
+                                waiting_for_slot: false,
+                                command: None,
                                 id: queue::new_id(),
                                 text: said,
                                 attachments: queued_metas,
@@ -1010,12 +1167,19 @@ impl<B: Backend> Orchestrator<B> {
                                 item: None,
                             };
                             let id = entry.id.clone();
+                            let mut events = vec![Event::QueueAdded {
+                                thread: thread.clone(),
+                                message: entry,
+                            }];
+                            if slot {
+                                events.push(Event::QueueWaiting {
+                                    thread,
+                                    id: id.clone(),
+                                });
+                            }
                             let batch = Batch {
                                 queued: Some((id.clone(), files)),
-                                events: vec![Event::QueueAdded {
-                                    thread,
-                                    message: entry,
-                                }],
+                                events,
                                 receipt: Some((request.clone(), Reply::MessageQueued { id: id.clone() })),
                                 ..Batch::default()
                             };
@@ -1030,8 +1194,12 @@ impl<B: Backend> Orchestrator<B> {
                         }
                         (Some(request.clone()), Some(id.clone()))
                     }
-                    Admit::Drain { id } => {
-                        if queued.first().map(|m| &m.id) != Some(id) {
+                    Admit::Drain { id, slot } => {
+                        if *slot {
+                            if !queued.iter().any(|m| &m.id == id && m.waiting_for_slot) {
+                                return Err(gone(id));
+                            }
+                        } else if queued.first().map(|m| &m.id) != Some(id) {
                             return Err(gone(id));
                         }
                         if active.is_some() {
@@ -1040,6 +1208,25 @@ impl<B: Backend> Orchestrator<B> {
                         (None, Some(id.clone()))
                     }
                 };
+                if active.is_none()
+                    && let Some(id) = &dequeue
+                    && inner.needs_slot(Some(id))
+                {
+                    if !queued.iter().any(|m| &m.id == id && m.waiting_for_slot) {
+                        inner.commit(
+                            live,
+                            Batch {
+                                events: vec![Event::QueueWaiting {
+                                    thread,
+                                    id: id.clone(),
+                                }],
+                                receipt: receipt.map(|r| (r, Reply::MessageQueued { id: id.clone() })),
+                                ..Batch::default()
+                            },
+                        )?;
+                    }
+                    return Ok((Admitted::Queued(id.clone()), None));
+                }
                 // A replay turned away by a busy backend can return through
                 // the queue. Keep the same ownership rule on that path.
                 let owner = if replay && active.is_none() {
@@ -1423,6 +1610,7 @@ impl<B: Backend> Orchestrator<B> {
         for thread in threads {
             let _gate = self.enter(&thread).await;
         }
+        self.watch_slots();
         // A queue whose last run completed was due to send its head when the satellite stopped (a message
         // can come back to it just as a run ends). Stop and failure still hold it.
         let queued: Vec<ThreadId> = std::mem::take(&mut *locked(&self.composer.queued))
@@ -1466,9 +1654,12 @@ impl<B: Backend> Orchestrator<B> {
             }
             return;
         }
+        let ids = Arc::new(rows.iter().map(|row| row.item.clone()).collect::<Vec<_>>());
         let mut rows = rows.into_iter();
         while let Some(row) = rows.next() {
             let check = row.clone();
+            let remaining = ids.clone();
+            let at = remaining.len() - rows.len() - 1;
             let _admitted = self.gate.admit().await;
             let ready = self
                 .with(move |inner, live| {
@@ -1476,17 +1667,26 @@ impl<B: Backend> Orchestrator<B> {
                     let session = inner.store.session(&check.thread).map_err(internal)?;
                     if !wanted || session.as_ref() != Some(&check.session) {
                         inner.store.delivered(&check.item).map_err(internal)?;
-                        return Ok(None);
+                        return Ok(Recovery::Obsolete);
                     }
                     if let Some(run) = inner.active.get(&check.thread) {
-                        return Ok(Some((false, run.clone())));
+                        return Ok(Recovery::Send {
+                            started: false,
+                            run: run.clone(),
+                        });
+                    }
+                    if inner.needs_slot(None) {
+                        let items = remaining[at..].iter().cloned();
+                        defer_deliveries(inner, live, &check.thread, items, true, None)?;
+                        return Ok(Recovery::Waiting);
                     }
                     let run = start_delivery(inner, live, &check, true, None)?;
-                    Ok::<_, RpcError>(Some((true, run)))
+                    Ok::<_, RpcError>(Recovery::Send { started: true, run })
                 })
                 .await;
             match ready {
-                Ok(Some((started, run))) => {
+                Ok(Recovery::Obsolete) => continue,
+                Ok(Recovery::Send { started, run }) => {
                     tracing::info!(item = %row.item, "sending again a message the backend may not have");
                     let item = row.item.clone();
                     let delivered = self.deliver(row, run.clone(), started, true).await;
@@ -1506,8 +1706,12 @@ impl<B: Backend> Orchestrator<B> {
                         break;
                     }
                 }
-                Ok(None) => {
-                    tracing::info!(item = %row.item, "dropped a delivery that was rewound or cleared")
+                Ok(Recovery::Waiting) => {
+                    self.take_back(&row.session, row.message).await;
+                    for pending in rows {
+                        self.take_back(&pending.session, pending.message).await;
+                    }
+                    break;
                 }
                 Err(error) => tracing::error!(%error, "could not recover a delivery"),
             }
@@ -1557,10 +1761,28 @@ impl<B: Backend> Orchestrator<B> {
                         "Retrying waits until the agent finishes; stop it or wait",
                     ));
                 }
-                let run = start_delivery(inner, live, &row, replay, Some(request))?;
+                let run = if inner.needs_slot(None) {
+                    defer_deliveries(
+                        inner,
+                        live,
+                        &row.thread,
+                        std::iter::once(row.item.clone()),
+                        replay,
+                        Some(request),
+                    )?;
+                    None
+                } else {
+                    Some(start_delivery(inner, live, &row, replay, Some(request))?)
+                };
                 Ok((row, replay, run))
             })
             .await?;
+        let Some(run) = run else {
+            if replay {
+                self.take_back(&row.session, row.message).await;
+            }
+            return Ok(Reply::Accepted);
+        };
         let (item, thread) = (row.item.clone(), row.thread.clone());
         if self.deliver(row, run, true, replay).await == Delivered::Busy {
             self.return_to_queue(&thread, vec![item], replay).await;
@@ -1631,25 +1853,41 @@ impl<B: Backend> Orchestrator<B> {
         }
     }
 
-    /// Starts a run whose first item is `body`, for work that isn't a message to rewind to.
-    pub(crate) async fn start_run(
+    pub(crate) async fn start_candidate(
         &self,
         request: RequestId,
         thread: &ThreadId,
         body: TurnItemBody,
-        idle_after: Option<RunId>,
-        candidate: Option<RunId>,
-    ) -> Result<(RunId, Reply), RpcError> {
+        run: RunId,
+    ) -> Outcome {
+        self.start_run(Some(request), thread, body, Work::Candidate(run))
+            .await
+    }
+
+    async fn start_run(
+        &self,
+        request: Option<RequestId>,
+        thread: &ThreadId,
+        body: TurnItemBody,
+        work: Work,
+    ) -> Outcome {
         let thread = thread.clone();
-        let idle_after = idle_after.map(|run| (run, self.settings.idle_delay()));
+        let delay = matches!(work, Work::Idle(_)).then(|| self.settings.idle_delay());
         self.with(move |inner, live| {
+            let dequeue = match &work {
+                Work::Command { queued, .. } => queued.clone(),
+                _ => None,
+            };
             if inner.active.contains_key(&thread) {
+                if request.is_none() {
+                    return Ok(Reply::Accepted);
+                }
                 return Err(conflict("this thread is already running; stop it or wait"));
             }
-            let idle = idle_after.is_some();
-            if let Some((after, delay)) = idle_after
-                && (!inner.idle.ready(&thread, &after, delay)
-                    || !inner.store.latest_completed(&thread, &after).map_err(internal)?
+            let idle = matches!(work, Work::Idle(_));
+            if let (Work::Idle(after), Some(delay)) = (&work, delay)
+                && (!inner.idle.ready(&thread, after, delay)
+                    || !inner.store.latest_completed(&thread, after).map_err(internal)?
                     || inner.store.has_pending_input(&thread).map_err(internal)?
                     || !inner.store.thread(&thread).map_err(internal)?.is_some_and(|t| {
                         t.status == ftll_protocol::ThreadStatus::Idle
@@ -1659,8 +1897,14 @@ impl<B: Backend> Orchestrator<B> {
             {
                 return Err(conflict("the thread is no longer idle"));
             }
+            if inner.needs_slot(dequeue.as_ref()) {
+                let Work::Command { command, queued: id } = work else {
+                    return Err(conflict("No thread slot is free."));
+                };
+                return queue_command(inner, live, thread, request, command, id);
+            }
             let mut run = threads::new_run(thread.clone(), now());
-            if let Some(id) = candidate {
+            if let Work::Candidate(id) = work {
                 run.id = id;
             }
             let item = TurnItem {
@@ -1682,22 +1926,30 @@ impl<B: Backend> Orchestrator<B> {
                 run: run.id.clone(),
                 item: item.id.clone(),
             };
+            let keys = if idle {
+                vec![(thread.clone(), super::idle::key(&run.id), item.id.clone())]
+            } else {
+                Vec::new()
+            };
+            let mut events = vec![
+                Event::RunStarted { run: run.clone() },
+                Event::ItemUpserted { item },
+            ];
+            if let Some(id) = dequeue {
+                events.push(Event::QueueRemoved {
+                    thread: thread.clone(),
+                    id,
+                });
+            }
             let batch = Batch {
-                keys: if idle {
-                    vec![(thread.clone(), super::idle::key(&run.id), item.id.clone())]
-                } else {
-                    Vec::new()
-                },
-                events: vec![
-                    Event::RunStarted { run: run.clone() },
-                    Event::ItemUpserted { item },
-                ],
-                receipt: Some((request, reply.clone())),
+                keys,
+                events,
+                receipt: request.map(|r| (r, reply.clone())),
                 ..Batch::default()
             };
             inner.commit(live, batch)?;
             inner.active.insert(thread, run.id.clone());
-            Ok((run.id, reply))
+            Ok(reply)
         })
         .await
     }
@@ -1708,69 +1960,77 @@ impl<B: Backend> Orchestrator<B> {
         thread: ThreadId,
         idle_after: Option<RunId>,
     ) -> Outcome {
+        self.run_command(Some(request), thread, QueuedCommand::Compact, None, idle_after)
+            .await
+    }
+
+    async fn run_command(
+        &self,
+        request: Option<RequestId>,
+        thread: ThreadId,
+        command: QueuedCommand,
+        queued: Option<QueuedId>,
+        idle_after: Option<RunId>,
+    ) -> Outcome {
         self.transfer.refuse(&thread)?;
         let session = self.session(&thread).await?;
         let backend = self.backend()?;
-        if !backend.capabilities().compact {
-            return Err(unsupported(backend.id(), "compact a conversation"));
-        }
-        let notice = if idle_after.is_some() {
-            TurnItemBody::Compaction {
-                reason: "idle".into(),
-                summary: None,
+        let body = match &command {
+            QueuedCommand::Compact => {
+                if !backend.capabilities().compact {
+                    return Err(unsupported(backend.id(), "compact a conversation"));
+                }
+                if idle_after.is_some() {
+                    TurnItemBody::Compaction {
+                        reason: "idle".into(),
+                        summary: None,
+                    }
+                } else {
+                    TurnItemBody::SystemNotice {
+                        message: "Compacting the conversation to free the context window.".into(),
+                    }
+                }
             }
-        } else {
-            TurnItemBody::SystemNotice {
-                message: "Compacting the conversation to free the context window.".into(),
+            QueuedCommand::Slash { name, arguments } => {
+                if !backend.capabilities().slash_commands {
+                    return Err(unsupported(backend.id(), "run slash commands"));
+                }
+                if name == "goal" && !backend.capabilities().persistent_goals {
+                    return Err(unsupported(backend.id(), "use persistent goals"));
+                }
+                TurnItemBody::UserMessage {
+                    text: format!("/{name} {arguments}").trim_end().to_owned(),
+                    attachments: Vec::new(),
+                }
             }
         };
         let admitted = self.gate.admit().await;
-        let (run, reply) = self.start_run(request, &thread, notice, idle_after, None).await?;
-        let compacted = match self.prepare_dispatch(&thread, &session).await {
-            Ok(()) => backend.compact(&session, &run).await,
-            Err(error) => Err(error),
+        let work = match idle_after {
+            Some(after) => Work::Idle(after),
+            None => Work::Command {
+                command: command.clone(),
+                queued,
+            },
         };
-        drop(admitted);
-        // Cancelled or in doubt: the backend reports how the run ends itself.
-        if let Err(error) = compacted
-            && !error.backend_ends_run()
-        {
-            self.fail_run(thread, run, backend_error(error).message).await;
-        }
-        Ok(reply)
-    }
-
-    async fn run_slash_command(
-        &self,
-        request: RequestId,
-        thread: ThreadId,
-        name: String,
-        arguments: String,
-    ) -> Outcome {
-        let session = self.session(&thread).await?;
-        let backend = self.backend()?;
-        if !backend.capabilities().slash_commands {
-            return Err(unsupported(backend.id(), "run slash commands"));
-        }
-        if name == "goal" && !backend.capabilities().persistent_goals {
-            return Err(unsupported(backend.id(), "use persistent goals"));
-        }
-        let body = TurnItemBody::UserMessage {
-            text: format!("/{name} {arguments}").trim_end().to_owned(),
-            attachments: Vec::new(),
+        let reply = self.start_run(request, &thread, body, work).await?;
+        let Reply::MessageSent { run, .. } = &reply else {
+            return Ok(reply);
         };
-        let admitted = self.gate.admit().await;
-        let (run, reply) = self.start_run(request, &thread, body, None, None).await?;
         let ran = match self.prepare_dispatch(&thread, &session).await {
-            Ok(()) => backend.run_command(&session, &run, &name, &arguments).await,
+            Ok(()) => match command {
+                QueuedCommand::Compact => backend.compact(&session, run).await,
+                QueuedCommand::Slash { name, arguments } => {
+                    backend.run_command(&session, run, &name, &arguments).await
+                }
+            },
             Err(error) => Err(error),
         };
         drop(admitted);
-        // Cancelled or in doubt: the backend reports how the run ends itself.
         if let Err(error) = ran
             && !error.backend_ends_run()
         {
-            self.fail_run(thread, run, backend_error(error).message).await;
+            self.fail_run(thread, run.clone(), backend_error(error).message)
+                .await;
         }
         Ok(reply)
     }
@@ -1912,31 +2172,57 @@ impl<B: Backend> Orchestrator<B> {
                 if inner.active.contains_key(&owner) {
                     return None;
                 }
-                let first = inner.store.queue(&owner).ok()?.into_iter().next()?;
+                let queue = inner.store.queue(&owner).ok()?;
+                if queue.iter().any(|m| m.waiting_for_slot) {
+                    return None;
+                }
+                let first = queue.into_iter().next()?;
                 if first.error.is_some() {
                     return None;
                 }
                 inner.store.queued(&first.id).ok().flatten()
             })
             .await;
-        let Some(queued) = head else { return };
+        if let Some(queued) = head {
+            self.drain_entry(thread, queued).await;
+        }
+    }
+
+    pub(super) async fn drain_slot(&self, thread: ThreadId, id: QueuedId) {
+        let _gate = self.enter(&thread).await;
+        let queued = self.read(move |store| store.queued(&id)).await;
+        match queued {
+            Ok(Some(entry)) if entry.message.waiting_for_slot => self.drain_entry(&thread, entry).await,
+            Err(error) => tracing::error!(%error, "could not read a waiting message"),
+            _ => {}
+        }
+    }
+
+    async fn drain_entry(&self, thread: &ThreadId, queued: Queued) {
         let id = queued.message.id.clone();
-        let admitted = match Linked::of(&queued) {
-            Ok(linked) => {
-                self.admit(
-                    thread,
-                    queued.message.text,
-                    queued.attachments,
-                    Admit::Drain { id: id.clone() },
-                    linked,
-                )
+        let slot = queued.message.waiting_for_slot;
+        let admitted = if let Some(command) = queued.message.command {
+            self.run_command(None, thread.clone(), command, Some(id.clone()), None)
                 .await
+                .map(drop)
+        } else {
+            match Linked::of(&queued) {
+                Ok(linked) => self
+                    .admit(
+                        thread,
+                        queued.message.text,
+                        queued.attachments,
+                        Admit::Drain { id: id.clone(), slot },
+                        linked,
+                    )
+                    .await
+                    .map(drop),
+                Err(error) => Err(error),
             }
-            Err(error) => Err(error),
         };
         match admitted {
             Ok(_) => {}
-            Err(error) if error.code == ErrorCode::BadRequest => {
+            Err(error) if slot || error.code == ErrorCode::BadRequest => {
                 let (thread, reason) = (thread.clone(), error.message);
                 let failed = self
                     .with(move |inner, live| {

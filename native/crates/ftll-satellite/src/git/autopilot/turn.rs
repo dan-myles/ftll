@@ -287,15 +287,9 @@ impl<B: Backend> Orchestrator<B> {
                 text: brief.clone(),
                 attachments: vec![],
             };
-            self.start_run(
-                RequestId(format!("{request}-turn")),
-                thread,
-                body,
-                None,
-                Some(run.clone()),
-            )
-            .await
-            .map_err(|_| Response::Busy)?;
+            self.start_candidate(RequestId(format!("{request}-turn")), thread, body, run.clone())
+                .await
+                .map_err(|_| Response::Busy)?;
             Ok(())
         }
         .await;

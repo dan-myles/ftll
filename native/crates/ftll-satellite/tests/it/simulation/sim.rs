@@ -408,7 +408,9 @@ impl Sim {
         *self.target.lock().unwrap() = Arc::downgrade(&shared);
         self.shared = shared;
         self.events = events;
+        let settings = self.orchestrator.settings.get();
         self.orchestrator = Orchestrator::new_inline(store, Some(Arc::new(backend))).unwrap();
+        self.orchestrator.settings.set(settings);
         // Check the restored projection before outbox replay can start another run.
         for run in interrupted {
             let thread = run.thread;
@@ -2375,6 +2377,7 @@ fn prompt_owners(items: &[TurnItem], prompts: &[String]) -> BTreeMap<TurnItemId,
 
 #[derive(Default)]
 struct Checker {
+    thread_slots: Option<usize>,
     after: u64,
     ends: BTreeMap<RunId, Vec<RunOutcome>>,
     /// Transcript: subagent cards already found closed too early.
@@ -2506,6 +2509,17 @@ impl Checker {
             match record.event {
                 Event::RunStarted { run } => {
                     self.threads.insert(run.id.clone(), run.thread.clone());
+                    if let Some(limit) = self.thread_slots {
+                        let busy = self
+                            .threads
+                            .iter()
+                            .filter_map(|(id, thread)| (!self.ends.contains_key(id)).then_some(thread))
+                            .collect::<BTreeSet<_>>();
+                        if busy.len() > limit {
+                            self.violations
+                                .push(format!("more than {limit} thread slots in use: {busy:?}"));
+                        }
+                    }
                     let n = self.name(&run.id.0);
                     // `FTLL_SIM_IDS` shows the run's id, as failures name it; off, a seed's trace is
                     // the same every time.
@@ -3040,4 +3054,31 @@ fn idle_compaction_waits_for_a_cached_turn_and_cannot_claim_it_twice() {
         let report = sim.finish().await;
         assert!(report.violations.is_empty(), "{:?}", report.violations);
     });
+}
+
+#[test]
+fn thread_slots_bound_concurrent_starts_and_outbox_recovery() {
+    use Action::*;
+    for limit in 1..SESSIONS {
+        super::runtime().block_on(async {
+            let mut sim = Sim::new(17, false);
+            lock(sim.world()).fixed_tools = Some(0);
+            sim.check.thread_slots = Some(limit);
+            let mut settings = sim.orchestrator.settings.get();
+            settings.values.insert("threads.slots".into(), limit.into());
+            sim.orchestrator.settings.set(settings);
+            for action in [Send(0), Send(1), Steer(2), Wait(100), Drain(100)] {
+                sim.act(action).await;
+            }
+            assert_eq!(sim.open_runs().await.len(), limit);
+            sim.act(Restart).await;
+            let report = sim.finish().await;
+            assert!(
+                report.violations.is_empty(),
+                "{:?}\n{:?}",
+                report.violations,
+                report.trace
+            );
+        });
+    }
 }

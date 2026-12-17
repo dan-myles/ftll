@@ -302,6 +302,7 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         | Event::QueueAdded { .. }
         | Event::QueueUpdated { .. }
         | Event::QueueRemoved { .. }
+        | Event::QueueWaiting { .. }
         | Event::QueueMoved { .. }
         | Event::QueueFailed { .. }
         | Event::ThreadSessionStarted { .. }

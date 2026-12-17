@@ -123,10 +123,22 @@ pub enum Delivery {
     FirstBefore { deadline: crate::Millis },
 }
 
-/// A message the daemon holds until the thread's run completes.
+/// A queued command must reach its own backend entry point, even after a restart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum QueuedCommand {
+    Compact,
+    Slash { name: String, arguments: String },
+}
+
+/// A message waiting for the thread or for a free slot on its machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedMessage {
     pub id: QueuedId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting_for_slot: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<QueuedCommand>,
     pub text: String,
     #[serde(default)]
     pub attachments: Vec<AttachmentMeta>,
@@ -348,8 +360,15 @@ impl ComposerState {
                 }
             }
             Event::QueueRemoved { id, .. } => self.queue.retain(|m| &m.id != id),
+            Event::QueueWaiting { id, .. } => {
+                if let Some(queued) = self.queue.iter_mut().find(|m| &m.id == id) {
+                    queued.waiting_for_slot = true;
+                    queued.error = None;
+                }
+            }
             Event::QueueFailed { id, message, .. } => {
                 if let Some(queued) = self.queue.iter_mut().find(|m| &m.id == id) {
+                    queued.waiting_for_slot = false;
                     queued.error = Some(message.clone());
                 }
             }
@@ -415,6 +434,7 @@ impl ComposerState {
                 | Event::ItemWithdrawn { .. }
                 | Event::QueueUpdated { .. }
                 | Event::QueueRemoved { .. }
+                | Event::QueueWaiting { .. }
                 | Event::QueueFailed { .. }
                 | Event::ThreadSessionStarted { .. }
                 | Event::DeliveryFailed { .. }

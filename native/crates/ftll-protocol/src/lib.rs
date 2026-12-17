@@ -337,7 +337,8 @@ use serde::{Deserialize, Serialize};
 /// 146: SSH adds can require an existing matching binary independently of service installation.
 /// 147: a visual render can explicitly retry a cached failure.
 /// 148: distinguish store and device mirror findings in machine diagnostics.
-pub const PROTOCOL_VERSION: u32 = 148;
+/// 149: queued messages can wait for a machine slot and retain a typed command.
+pub const PROTOCOL_VERSION: u32 = 149;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

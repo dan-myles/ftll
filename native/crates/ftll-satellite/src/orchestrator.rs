@@ -10,6 +10,7 @@
 
 mod activity;
 mod composer;
+mod slots;
 // Idle compaction (N3)
 mod idle;
 // Session import (N1)
@@ -51,6 +52,7 @@ pub(crate) struct Inner {
     /// The next item ordinal per thread, loaded from the store on first use.
     ordinals: HashMap<ThreadId, u64>,
     idle: idle::Timers,
+    slots: slots::Slots,
     activity: activity::Activity,
     /// Runs going but not active: a user's run whose message waits while the agent does work of
     /// its own (a run the backend started meanwhile), newest last. Each ends by name; when the
@@ -97,6 +99,7 @@ impl Inner {
         }
         if self.active.get(thread) == Some(run) {
             self.active.remove(thread);
+            self.slots.wake();
             self.keys.retain(|(t, _), _| t != thread);
             if let Some(waiting) = self.waiting.get_mut(thread)
                 && let Some(next) = waiting.pop()
@@ -128,6 +131,7 @@ impl Inner {
         }
         let records = self.store.append(batch).map_err(internal)?;
         for record in &records {
+            self.slots.observe(&record.event);
             self.idle.observe(&record.event);
             self.activity.observe(&record.event);
             // No subscribers is fine.
@@ -156,6 +160,7 @@ pub struct Orchestrator<B> {
     /// Requests running now, with the repeats waiting for their outcome.
     inflight: Waiters,
     composer: composer::Parts,
+    slot_watcher: std::sync::Once,
     /// Store work runs on the calling task instead of the blocking pool. Deterministic, for
     /// simulations; a real daemon must not block its async workers on SQLite.
     inline: bool,
@@ -382,6 +387,8 @@ impl<B: Backend> Orchestrator<B> {
         }
         let sessions = store.sessions()?.into_iter().map(|(t, s)| (s, t)).collect();
         let composer = composer::Parts::new(&store)?;
+        let settings = crate::settings::Live::default();
+        let slots = slots::Slots::load(&store, settings.slots.clone())?;
         // Thread transfer (H9)
         let transfer = crate::transfer::Transfers::load(&store)?;
         let log = store.log().clone();
@@ -398,6 +405,7 @@ impl<B: Backend> Orchestrator<B> {
                 interrupted: HashMap::new(),
                 active: HashMap::new(),
                 ordinals: HashMap::new(),
+                slots,
                 idle: idle::Timers::default(),
                 activity: activity::Activity::default(),
                 retitle: Vec::new(),
@@ -417,7 +425,8 @@ impl<B: Backend> Orchestrator<B> {
             gate: Arc::default(),
             hub: crate::hub::Hub::default(),
             // Settings and providers
-            settings: crate::settings::Live::default(),
+            settings,
+            slot_watcher: std::sync::Once::new(),
             composer,
             // Files panel
             files: crate::files::Files::default(),
@@ -442,6 +451,7 @@ impl<B: Backend> Orchestrator<B> {
     pub fn halt(&self) {
         let mut inner = lock(&self.inner);
         if let Ok(blank) = Store::open_in_memory() {
+            inner.slots.clear();
             inner.store = blank;
         }
         inner.sessions.clear();
@@ -573,8 +583,10 @@ impl<B: Backend> Orchestrator<B> {
             Ok(Some(outcome)) => outcome,
             Ok(None) => {
                 let outcome = self.execute(request.clone(), command).await;
-                // An internal failure may be transient, so a retry gets to run again.
-                if !matches!(&outcome, Err(error) if error.code == ErrorCode::Internal) {
+                // Transient failures leave no receipt. A deadline-bound brief is still
+                // in the Construct's errand table, ready to retry with the same id.
+                if !matches!(&outcome, Err(error) if matches!(error.code, ErrorCode::Internal | ErrorCode::NoThreadSlot))
+                {
                     let (id, saved) = (request.clone(), outcome.clone());
                     let stored = self
                         .with(move |inner, _| inner.store.save_receipt(&id, &saved))
@@ -1527,6 +1539,7 @@ fn apply_backend(
                 )?;
                 inner.own.insert(run.id.clone());
                 inner.active.insert(thread, run.id);
+                inner.slots.wake();
             }
             BackendEventKind::RequestRecovered { key } => {
                 let Some(run) =

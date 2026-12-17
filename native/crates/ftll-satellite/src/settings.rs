@@ -28,7 +28,10 @@ pub const PASSWORD_ACCOUNT: &str = "opencode-external-password";
 /// The settings as last applied, the server this machine's harness runs on, and the branch
 /// prefix it started with.
 #[derive(Default)]
-pub struct Live(RwLock<State>);
+pub struct Live {
+    state: RwLock<State>,
+    pub(crate) slots: tokio::sync::watch::Sender<Option<usize>>,
+}
 
 #[derive(Default)]
 struct State {
@@ -39,11 +42,11 @@ struct State {
 
 impl Live {
     fn read<T>(&self, f: impl FnOnce(&State) -> T) -> T {
-        f(&self.0.read().unwrap_or_else(PoisonError::into_inner))
+        f(&self.state.read().unwrap_or_else(PoisonError::into_inner))
     }
 
     fn write(&self, f: impl FnOnce(&mut State)) {
-        f(&mut self.0.write().unwrap_or_else(PoisonError::into_inner));
+        f(&mut self.state.write().unwrap_or_else(PoisonError::into_inner));
     }
 
     pub fn get(&self) -> MachineSettings {
@@ -51,7 +54,20 @@ impl Live {
     }
 
     pub fn set(&self, settings: MachineSettings) {
-        self.write(|state| state.settings = settings);
+        let limit = settings
+            .values
+            .get(ftll_protocol::fleet::THREAD_SLOTS)
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| *n > 0);
+        self.write(|state| {
+            state.settings = settings;
+            self.slots.send_if_modified(|current| {
+                let changed = *current != limit;
+                *current = limit;
+                changed
+            });
+        });
     }
 
     /// Where the harness runs, as it was started.

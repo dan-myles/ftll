@@ -4,6 +4,8 @@
 //! from before the restart recovers them first, under that thread's gate, whether or not the
 //! startup replay has reached the thread yet.
 
+mod thread_slots;
+
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -37,6 +39,7 @@ struct Mock {
     busy_once: AtomicBool,
     hold_next: AtomicBool,
     entered: Notify,
+    delivered: Notify,
     release: Notify,
     interrupts: AtomicUsize,
 }
@@ -63,6 +66,8 @@ impl Backend for Mock {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             steer: true,
+            slash_commands: true,
+            compact: true,
             rewind: true,
             ..Capabilities::default()
         }
@@ -106,6 +111,22 @@ impl Backend for Mock {
             prompt,
         };
         self.sent.lock().unwrap().push((session.clone(), sent));
+        self.delivered.notify_one();
+        Ok(())
+    }
+
+    async fn run_command(&self, session: &SessionId, _: &RunId, name: &str, args: &str) -> Result<()> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("{session} ran {name} {args}"));
+        self.delivered.notify_one();
+        Ok(())
+    }
+
+    async fn compact(&self, session: &SessionId, _: &RunId) -> Result<()> {
+        self.calls.lock().unwrap().push(format!("{session} compacted"));
+        self.delivered.notify_one();
         Ok(())
     }
 
@@ -141,8 +162,6 @@ impl Backend for Mock {
         configure,
         commands,
         usage_limits,
-        run_command,
-        compact,
         withdraw,
         delete_session,
         fork_session,
@@ -933,6 +952,8 @@ fn returned_at_stop_with(outcome: RunOutcome, maybe_received: bool) -> Setup {
         let mut store = Store::open(&dir.path().join("db")).unwrap();
         let run = store.running_runs().unwrap().remove(0);
         let message = ftll_protocol::QueuedMessage {
+            waiting_for_slot: false,
+            command: None,
             id: "que_back".into(),
             text: "pending-0".into(),
             attachments: Vec::new(),
@@ -1151,6 +1172,8 @@ fn earlier_then_returned() -> (Setup, TurnItemId) {
             ended_at: None,
         };
         let message = ftll_protocol::QueuedMessage {
+            waiting_for_slot: false,
+            command: None,
             id: "que_back".into(),
             text: "pending-0".into(),
             attachments: vec![ftll_protocol::AttachmentMeta {

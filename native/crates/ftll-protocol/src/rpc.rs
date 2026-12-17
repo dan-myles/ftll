@@ -235,6 +235,8 @@ pub enum ErrorCode {
     NotFound,
     /// The request conflicts with current state, such as sending while a run is going.
     Conflict,
+    /// A deadline-bound first turn stays with its sender until a slot opens.
+    NoThreadSlot,
     /// The backend doesn't do this.
     Unsupported,
     /// The agent backend failed or isn't running.

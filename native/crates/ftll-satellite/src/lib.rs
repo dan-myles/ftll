@@ -424,16 +424,6 @@ where
         doctor: config.doctor.clone(),
     };
     let orchestrator = Orchestrator::with_options(store, backend, options).map_err(std::io::Error::other)?;
-    tokio::spawn(orchestrator.clone().follow_backend(events));
-    tokio::spawn(orchestrator.clone().keep_shelves(SHELF_TICK));
-    // Resume at reset (U6): threads set to go on when their usage limit resets.
-    tokio::spawn(
-        orchestrator
-            .clone()
-            .keep_resumes(std::time::Duration::from_secs(15)),
-    );
-    tokio::spawn(orchestrator.clone().keep_titles());
-    tokio::spawn(orchestrator.clone().keep_idle());
     // git
     let default_prefix =
         std::env::var("FTLL_BRANCH_PREFIX").unwrap_or_else(|_| git::BRANCH_PREFIX.to_owned());
@@ -444,8 +434,6 @@ where
         ..git::Config::default()
     });
     tokio::spawn(orchestrator.clone().keep_checkpoints());
-    // Composer: messages admitted before a restart that the backend may not have.
-    tokio::spawn(orchestrator.clone().resume_outbox());
     // Scripts follow the log. Recover checkouts interrupted by a restart.
     tokio::spawn(orchestrator.clone().keep_scripts());
     orchestrator.recover_clones().await;
@@ -477,6 +465,18 @@ where
         orchestrator.settings.set_server(server);
     }
     settings::take(&orchestrator, &applier.settings().await, &default_prefix);
+    tokio::spawn(orchestrator.clone().follow_backend(events));
+    tokio::spawn(orchestrator.clone().keep_shelves(SHELF_TICK));
+    // Resume at reset (U6): threads set to go on when their usage limit resets.
+    tokio::spawn(
+        orchestrator
+            .clone()
+            .keep_resumes(std::time::Duration::from_secs(15)),
+    );
+    tokio::spawn(orchestrator.clone().keep_titles());
+    tokio::spawn(orchestrator.clone().keep_idle());
+    // Composer: messages admitted before a restart that the backend may not have.
+    tokio::spawn(orchestrator.clone().resume_outbox());
     // The first cleanup tick is immediate. Restore the saved rules before it runs.
     tokio::spawn(orchestrator.clone().keep_cleanup());
     // Baku (B1): an install that ends puts Baku's skill in the agents' config.

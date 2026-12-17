@@ -25,6 +25,8 @@ pub const MAX_BUILD_SLOTS: u32 = 16;
 /// machine. A machine that has none of them set yet takes its pairing's [`Duty`]s when it first
 /// registers.
 pub const THREADS: &str = "fleet.threads";
+/// Maximum number of threads admitted at once on a machine. Absent or zero means unlimited.
+pub const THREAD_SLOTS: &str = "threads.slots";
 /// Draining: no new thread, build or lease goes to the machine; what runs there finishes.
 pub const CORDON: &str = "fleet.cordon";
 pub const BUILD: &str = "fleet.build";
