@@ -104,6 +104,10 @@ pub struct Hello {
     /// The dialer's build, such as `ftll 0.1.0`, for logs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub software: Option<String>,
+    /// The machine a dialing satellite is: one paired as another is refused at once
+    /// ([`RefusalCode::Machine`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<MachineId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +146,8 @@ pub enum RefusalCode {
     Auth,
     /// The credential is good but a person must approve this device first.
     Pending,
+    /// The credential is good but was paired as another machine than the one dialing.
+    Machine,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,6 +210,7 @@ mod tests {
             auth: None,
             max_frame: MAX_FRAME,
             software: None,
+            machine: None,
         });
         let json = serde_json::to_string(&hello).unwrap();
         assert_eq!(

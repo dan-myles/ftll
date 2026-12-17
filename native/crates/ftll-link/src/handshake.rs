@@ -138,6 +138,7 @@ where
         auth: config.auth.clone(),
         max_frame: config.max_frame,
         software: config.software.clone(),
+        machine: config.machine.clone(),
     });
     write_handshake(writer, true, &hello).await?;
     read_preamble(reader).await?;

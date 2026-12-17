@@ -233,6 +233,7 @@ pub async fn run_stream<B: Backend>(server: Arc<Server<B>>, stream: Stream) -> R
 pub fn link_config<B: Backend>(server: &Server<B>) -> LinkConfig {
     let mut config = LinkConfig::new(Role::Satellite, server.machine.as_str());
     config.software = Some(ftll_link::build::software().into());
+    config.machine = Some(server.machine.clone());
     // The commander's snapshots never come this way, but its requests may be large: a message's
     // attachments travel inline in its command (composer).
     config.max_frame = u32::try_from(ftll_protocol::composer::MAX_FRAME_BYTES)

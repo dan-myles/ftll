@@ -438,7 +438,7 @@ impl Trust {
             ));
         }
         let now = (self.clock)();
-        match credential {
+        let identity = match credential {
             Credential::Local(token) => {
                 if origin == Origin::Remote {
                     return Err(Refusal::new(
@@ -479,7 +479,19 @@ impl Trust {
                     .devices
                     .ask(&token, hello.role, &name, now, &self.fingerprint(), key)
             }
+        }?;
+        if let (Some(paired), Some(dialing)) = (identity.machine(), &hello.machine)
+            && paired != dialing.as_str()
+        {
+            return Err(Refusal::new(
+                RefusalCode::Machine,
+                format!(
+                    "this satellite paired as {paired}, so it can't link as {dialing}; pair {dialing} with \
+                     `ftll pair` on the construct and `ftll join` there"
+                ),
+            ));
         }
+        Ok(identity)
     }
 
     /// Keeps `link` with its device until it ends, so a revocation can close it. Closes the link

@@ -177,6 +177,7 @@ pub async fn http(
         auth: Some(credential.to_auth()),
         max_frame: ftll_protocol::link::MAX_FRAME,
         software: None,
+        machine: None,
     };
     let trust = commander.trust().clone();
     let admitted = tokio::task::spawn_blocking(move || trust.admit_blocking(origin, secure, &hello)).await;

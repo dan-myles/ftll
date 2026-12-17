@@ -114,7 +114,9 @@ carries a credential: `local:` (the token in `~/.ftll/commander/local.token`, mo
 only from this machine), `token:` (a paired device), `code:` (a one-time pairing code with the
 token the device made) or `ask:` (wait for a person to approve). The construct stores only hashes.
 Clients carry `read`, `operate` or `admin` scopes, checked on every request; satellites may
-register only as the machine they paired as. In-memory links need nothing.
+register only as the machine they paired as: a satellite names its machine in `Hello`, one paired
+as another is refused at the handshake (`Machine`, protocol 153) and stops dialing, and registration
+checks the same again. In-memory links need nothing.
 
 Over iroh (the default for other machines, unit N1) a link is one QUIC connection dialed by the
 construct's Ed25519 key, ALPN `ftll/1`: the first stream carries the frames, and each lane is a QUIC

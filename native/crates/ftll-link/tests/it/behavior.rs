@@ -134,6 +134,7 @@ async fn another_protocol_version_is_refused() {
         auth: None,
         max_frame: MIN_FRAME,
         software: None,
+        machine: None,
     }))
     .await;
     match raw.handshake().await {

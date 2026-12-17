@@ -48,6 +48,7 @@ fn hello(role: Role, name: &str, auth: Option<String>) -> Hello {
         auth,
         max_frame: ftll_protocol::link::MAX_FRAME,
         software: None,
+        machine: None,
     }
 }
 
@@ -123,8 +124,26 @@ fn a_code_pairs_once_and_its_token_logs_in_after() {
     // Later links carry the token alone.
     assert_eq!(
         f.admit(Role::Satellite, "studio", Credential::Token(token.clone())),
+        Ok(admitted.clone())
+    );
+    // Naming the machine it dials as: the one it paired as, or refused for good.
+    let mut dialing = hello(
+        Role::Satellite,
+        "studio",
+        Some(Credential::Token(token.clone()).to_auth()),
+    );
+    dialing.machine = Some("studio".into());
+    assert_eq!(
+        f.trust.admit_blocking(Origin::Remote, true, &dialing),
         Ok(admitted)
     );
+    dialing.machine = Some("laptop".into());
+    let other = f
+        .trust
+        .admit_blocking(Origin::Remote, true, &dialing)
+        .unwrap_err();
+    assert_eq!(other.code, RefusalCode::Machine);
+    assert!(other.reason.contains("paired as studio"), "{}", other.reason);
     let wrong_role = f
         .admit(Role::Client, "studio", Credential::Token(token))
         .unwrap_err();
