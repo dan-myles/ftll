@@ -116,28 +116,16 @@ pub(super) fn rim(cx: &Ctx<'_>, node: &Node, g: &Geom, now: f32) -> El {
         );
     }
     let mut labels = Vec::new();
-    if let Some(Value::List(items)) = node.props.get("marks") {
-        for item in items.iter().take(24) {
-            let Value::Text(mark) = item else { continue };
-            let Some((at, label)) = mark.split_once(':') else {
-                continue;
-            };
-            let Ok(v) = at.trim_end_matches("deg").parse::<f32>() else {
-                continue;
-            };
-            let u = rim.share(v);
-            if !(0.0..=1.00001).contains(&u) {
-                continue;
-            }
-            shape = shape.line(
-                rim.point(u, 0.87),
-                rim.point(u, 1.09),
-                1.5,
-                LineCap::Round,
-                p.foreground,
-            );
-            labels.push((rim.point(u, 1.235), label, p.foreground));
-        }
+    let degrees = (node.kind == "dial").then_some(rim);
+    for (u, label) in marks(node, degrees) {
+        shape = shape.line(
+            rim.point(u, 0.87),
+            rim.point(u, 1.09),
+            1.5,
+            LineCap::Round,
+            p.foreground,
+        );
+        labels.push((rim.point(u, 1.235), label, p.foreground));
     }
     let [x, y] = rim.point(now, 1.12);
     shape = shape
@@ -175,4 +163,24 @@ pub(super) fn captions<'a>(
         );
     }
     face
+}
+
+pub(super) fn marks(node: &Node, degrees: Option<Rim>) -> impl Iterator<Item = (f32, &str)> {
+    let key = if degrees.is_some() { "marks" } else { "events" };
+    let items = match node.props.get(key) {
+        Some(Value::List(items)) => items.as_slice(),
+        _ => &[],
+    };
+    items.iter().take(24).filter_map(move |item| {
+        let Value::Text(mark) = item else { return None };
+        let (at, label) = mark.split_once(':')?;
+        let u = if let Some(rim) = degrees {
+            rim.share(at.trim_end_matches("deg").parse().ok()?)
+        } else if let Some(pct) = at.strip_suffix('%') {
+            pct.parse::<f32>().ok()? / 100.
+        } else {
+            at.parse().ok()?
+        };
+        (0.0..=1.00001).contains(&u).then_some((u.min(1.), label))
+    })
 }

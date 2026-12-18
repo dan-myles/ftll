@@ -256,6 +256,24 @@ pub const BLOCKS: &[Block] = &[
         size: (400.0, 400.0),
     },
     Block {
+        name: "timeline",
+        doc: "A horizontal timeline. Give angles and a square box for a rim.",
+        slots: &[],
+        props: &[
+            p("from", Kind::Angle, "start of the rim (-225deg)"),
+            p("to", Kind::Angle, "end of the rim (45deg)"),
+            p("now", Kind::Number, "progress from 0 to 1 (0)"),
+            p("ticks", Kind::Number, "intervals (60, up to 180)"),
+            p(
+                "events",
+                Kind::List,
+                "quoted share:label pairs, such as \"25%:Ship\"",
+            ),
+        ],
+        press: Press::None,
+        size: (520.0, 88.0),
+    },
+    Block {
         name: "say",
         doc: "A chip that sends its words to Iris as the person's message when pressed.",
         slots: &["words"],

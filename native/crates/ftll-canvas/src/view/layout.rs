@@ -193,7 +193,9 @@ fn place(
     let rect = [at[0] - ww * fx, at[1] - hh * fy, w, h];
     Geom {
         rect,
-        rim: (node.kind == "dial").then(|| Rim::new(node, rect)),
+        rim: (node.kind == "dial"
+            || node.kind == "timeline" && (node.props.contains_key("from") || node.props.contains_key("to")))
+        .then(|| Rim::new(node, rect)),
         curve: None,
     }
 }
