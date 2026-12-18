@@ -2,6 +2,32 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-17, run 4
+
+**Since run 3.** P6 merged (#157, one `text::sentence` for UI errors), P5 step 2 (#158, the commander
+on `ftll-blobs`), and the last lint reasons with `clippy::allow_attributes_without_reason` on (#159).
+Linux CI caught four `cfg_attr` suppressions that the macOS lint never expands; they got reasons
+before #159 merged.
+
+**Scope.** Main from `79fc72ec2` to `6a93c960f` (231 commits, about 114,000 lines). Deep area:
+`ftll-client`. From this run, a change goes straight to main after local checks.
+
+**Found.**
+- The guards held. Copied Rust fell from 0.76% to 0.46%, and `cargo machete` is clean.
+- 38 module copies of the two `RpcError` constructors, all now in files no branch is editing.
+- The six new "TODO"s are a test fixture's name (`TODO_ITEMS`), not notes.
+- `ftll-client`: clean. Its `connection.rs` is the biggest file (1,671 lines); its own `sentence`
+  words link errors and stays out of P6.
+
+**Fixed.** The 38 copies go for `RpcError::internal` and `RpcError::bad_request`, along with
+`release/fleet.rs`'s `bad(&str)`. Child modules that imported a parent's copy call the
+constructor too: 58 files in all. The satellite orchestrator's `internal` stays,
+since it also logs.
+
+**Guards.** Check 5 is now a ban (no module copy at all). Check 4's limit drops from 1% to 0.6%.
+
+**Research.** qntm, Ratchets (PATTERNS 5).
+
 ## 2026-12-16, run 3
 
 **Scope.** Main from `ef07e68fc` to `79fc72ec2` (about 75 commits and 37,000 lines: the fleet map,

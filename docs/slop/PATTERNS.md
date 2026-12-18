@@ -98,3 +98,11 @@ editing.
 and each run lowers it. New copies fail CI at once, without a sweep that collides with every open
 branch. The 1% copied-code check (PATTERNS 3) works the same way.
 
+**Addendum (2026-12-17).** [qntm's Ratchets](https://qntm.org/ratchet) has the count fail when it
+drops below the limit too, so whoever removes a use must lower the number. Took: a limit that
+matches reality. Check 5 became a ban once its count reached zero, and check 4's limit fell from 1%
+to 0.6% when the figure reached 0.46%. Left: failing automatically when below. A jscpd percentage
+moves with every unrelated change, so S1 lowers it by hand each run instead. qntm's own caveat
+holds: a ratchet stops new uses but does nothing to remove old ones, which is why each run also
+drains what's free.
+
