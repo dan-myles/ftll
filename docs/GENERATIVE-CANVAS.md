@@ -1,0 +1,553 @@
+# The generative canvas
+
+Construct mode is a conversation beside a canvas. The icon rail and the conversation with the
+Construct (Iris, below) stay where they are. Iris draws the rest of the window, as it talks, from
+a small catalog of house-style blocks: dither fields, particle strands, dials, slabs, graphs,
+figures, labels and the one decision the screen asks for.
+
+The Construct owns the canvas. Iris writes a compact line language inside a fenced block of its
+reply, the Construct compiles each finished line into a patch of a typed document, stores it and
+sends it to every connected app, and each app draws the document natively with Rune. Nothing on
+the canvas is code, nothing is HTML, and nothing on it acts without the person.
+
+Contents: [1 How it feels](#1-how-it-feels) · [2 The model](#2-the-model) ·
+[3 The language](#3-the-language) · [4 Blocks](#4-blocks) · [5 Actions](#5-actions-and-the-security-boundary) ·
+[6 Motion](#6-motion) · [7 Performance](#7-performance) · [8 Protocol, storage and sync](#8-protocol-storage-and-sync) ·
+[9 Iris's tools and skill](#9-iriss-tools-and-skill) · [10 What it replaces](#10-what-it-replaces) ·
+[11 Code map](#11-code-map) · [12 Decisions](#12-decisions)
+
+## 1. How it feels
+
+**Opening.** Dan presses ⌘0. The rail stays. The conversation sits on the left, 400 pt wide, as
+it always does. To its right is graphite with a faint dither drifting across it: the canvas Iris
+left last time, or, on a first open, the seeded "Today" composition (what runs, what waits on
+him, the fleet), drawn from live blocks.
+
+**Composing.** Dan asks "Can the west coast take any of this load?". Iris starts answering, and
+its reply carries a canvas block:
+
+````text
+Yes. I'd send one US feed west and keep Europe in Frankfurt.
+
+```canvas
+clear
+ground drift
+east = strand from=4%,62% to=100%,18% lanes=6 n=2400 flow=@machine:east.load
+west = strand from=east:42% to=100%,72% n=500 tone=copper enter=draw
+split = tag "1 feed west" at=east:42% tone=copper
+east.l = label "East · 7 → 6 feeds" "3,500 → 3,000 events/s" at=78%,34%
+west.l = label "West · 0 → 1 feed" "600/s available" at=74%,62%
+go = decide notice:route-west
+alt = say "Keep all 7 east"
+```
+````
+
+The first line clears the last composition: its nodes fade out where they stood. As soon as the
+`east` line ends, six silver strands draw in from the left and start to flow at the rate the east
+machine reports. The copper strand peels off at 42 % of the way along. Labels rise 8 pt into place
+as their lines land. Last come the two chips: "Route 1 US feed west", worded by the decision Iris
+filed in the queue, and the quiet "Keep all 7 east". The transcript shows Iris's words and a small
+"Drew on the canvas" marker where the block was.
+
+**Changing.** Dan asks "and if East drops to five?". Iris doesn't redraw; it moves what is there:
+
+```canvas
+east -> lanes=5 via=glide
+east.l -> "East · 7 → 5 feeds" "3,500 → 2,500 events/s"
+west -> n=900
+```
+
+The strands glide from six lanes to five on the house spring, the label's words swap in place,
+and the copper strand thickens. Nothing else moves.
+
+**Moving the chat.** Iris wants the whole width for a rollout timeline:
+
+```canvas
+chat right w=360
+rim = timeline from=-90deg to=200deg now=@run:t-412.progress at=8%,10% w=62% h=80%
+```
+
+The conversation glides to the right edge and narrows to 360 pt; the timeline grows in where it
+was. Dan drags the conversation back to the left. That choice is his: it holds on this device
+until he picks "Use Iris's layout" from the conversation's grip, and Iris's next `chat` line
+changes nothing he can see.
+
+**Clearing.** "Thanks, that's all." Iris writes `clear` and the canvas empties to its ground
+over 0.14 s. A still canvas draws nothing: no frames, no timers, until the next line arrives or a
+live block's value changes.
+
+**When a line is wrong.** Iris writes `west -> tone=amber`. Amber means only "waiting on you", so
+the line is refused and nothing changes. The rest of the block runs. Iris sees the refusal, with
+its line number and the reason, the next time it reads the canvas (`describe`) and in the result of
+its next tool call.
+
+## 2. The model
+
+```text
+  Iris's reply (streamed text)            ftll_canvas tool (describe, apply, clear)
+        │  ```canvas lines                        │  the same language
+        ▼                                         ▼
+  ┌────────────── Construct (ftll-commander/src/canvas) ──────────────┐
+  │ Stream: finds the fence, cuts finished lines (ftll-canvas::lang)  │
+  │ Compiler: line → ops, checked against the catalog and the doc     │
+  │ Store: one transaction per line: patch, document, source position │
+  └──────────────┬────────────────────────────────────────────────────┘
+                 │  SubscribeCanvas: snapshot, then patches
+                 ▼
+  ftll-client Store.canvas (Document, folded with Document::apply)
+                 │
+                 ▼
+  ftll-ui chief/canvas.rs ──▶ ftll-canvas::view(document, chat El, live data) ──▶ Rune
+```
+
+- **The document is the model and the wire format.** Iris never sends it; it sends lines. Apps
+  never see lines; they see the document and its patches.
+- **One writer.** Only the Construct writes a canvas, in one place (`canvas::write`), whoever asked:
+  a streamed line, a tool call, a person's Clear. Apps never write the document; the person's chat
+  placement is the app's own state (§5.4).
+- **One catalog.** `ftll-canvas::catalog` lists every block once: its name, its props with types
+  and defaults, its doc line and its drawer. The compiler, `describe`, the skill text and the
+  renderer all read that list. Adding a block is one file and one line there, and no protocol
+  change: the wire carries a block's kind and props generically (§8.1).
+
+### 2.1 Document
+
+A document is a flat list of nodes in paint order, the chat's layout, the ground and the
+definitions Iris made.
+
+| Part | What it is |
+| --- | --- |
+| `revision` | Counts every committed patch, from 0 for an empty canvas. |
+| `ground` | What lies under everything: `graphite` (flat), `drift` (a quiet dither that moves while the canvas does), `field` (a still dither), `none`. |
+| `chat` | Where Iris wants the conversation: docked left or right at a width, or floating at a point with a size. |
+| `nodes` | Each with a stable `id`, an optional `parent`, a block `kind`, positional `text`, `props`, an optional `act`, and the `rev` it last changed at. |
+| `defines` | The components Iris made with `define`, as source, so `describe` can show them. |
+| `notes` | The newest 32 refusals and warnings, each with its line and reason. |
+
+**Ids.** `[a-z][a-z0-9_-]{0,31}`, joined by dots: `east.l` is the child `l` of `east`. A child is
+placed, faded and removed with its parent. A path is at most 4 deep and 96 bytes. `chat` and
+`ground` are reserved words, not ids.
+
+**The chat is not a node anyone can write.** It is drawn by the app from its own conversation
+view; the document holds only Iris's wish for its place. It is always drawn above every
+generated node, is never transparent, and generated content can't take its pointer events.
+
+### 2.2 Layout
+
+The canvas is the window to the right of the rail. Iris doesn't know its size, so every place
+can be written relative to it:
+
+- `at=x,y`: the node's top-left corner (or the pin named by `pin=`), each coordinate in points
+  from the parent's top-left (`24`) or a share of the parent's size (`40%`). Top-level nodes'
+  parent is the canvas minus the chat when the chat is docked, or the whole canvas when it floats.
+- `w=` and `h=`: points or shares; each block has a default size.
+- `at=id:pin[+dx,dy]`: hang on another node. Pins are `tl t tr l c r bl b br` on its box, or a
+  share along its path for blocks that have one (a strand, a path, a timeline): `at=east:42%`.
+  An anchor must name a node created earlier, so layout is one forward pass over the list.
+- `pin=`: which point of this node sits at `at` (default `tl`; labels hung on paths default `c`).
+
+Layout is arithmetic over at most 400 nodes and never measures text: a text block wraps inside
+its width and clips at its height. Layout runs once per patch, not per frame.
+
+Narrow windows: below 900 pt of canvas, a docked chat keeps its width and the canvas behind it
+scales its shares to what's left; below 640 pt the chat takes the full width and the canvas
+shows behind it at 40 % opacity, still and unclickable.
+
+## 3. The language
+
+One statement per line. A statement is complete at its newline, and each complete line becomes
+one patch, committed and on its way to every app before the next line has finished arriving.
+
+### 3.1 Grammar
+
+```text
+line      := statement? comment?            comment := "#" any
+statement := create | set | animate | remove | pulse | chat | ground | clear
+           | define | end | use
+create    := path "=" kind arg*             # make or replace the node
+use       := path "=" name arg*             # an instance of a component
+set       := path arg+                      # change props; lands at once
+animate   := path "->" arg+                 # change props on a spring
+remove    := "-" path ("," path)*           # exit, then gone, with its children
+pulse     := "pulse" path                   # a one-shot emphasis
+chat      := "chat" ("left" | "right" | "float") arg*
+ground    := "ground" ("graphite" | "drift" | "field" | "none")
+clear     := "clear" ("keep" path ("," path)*)?
+define    := "define" name "(" param ("," param)* ")"   # body lines until "end"
+param     := name ("=" value)?
+arg       := string | key "=" value
+path      := id ("." id)*                   id := [a-z][a-z0-9_-]{0,31}
+value     := number unit? | number "%" | value "," value | word | string
+           | ref | binding | "{" expr "}" | "$" name
+number    := "-"? digits ("." digits)?      unit := "pt" | "ms" | "s" | "deg"
+string    := '"' (any but '"' and "\" | "\" any)* '"'
+ref       := path ":" (pin | number "%") ("+" number "," number)?
+binding   := "@" source ":" id ("." field)?   e.g. @machine:east.load, @run:t-412.progress
+```
+
+Positional strings are the block's text: `label "East · 7 feeds" "3,500 events/s"` sets its
+title and its second line. Anything a block's props don't name is refused for that line.
+
+### 3.2 Components
+
+```canvas
+define stat(name, value, note="")
+  .k = text $name style=label
+  .v = text $value style=figure at=0,20
+  .n = text $note style=caption at=0,48
+end
+cpu = stat name="CPU" value=@machine:forge.cpu at=70%,8%
+mem = stat name="Memory" value=@machine:forge.memory at=70%,24% note="of 64 GB"
+```
+
+Body lines start with `.`; `cpu = stat …` makes the group `cpu` with children `cpu.k`, `cpu.v`
+and `cpu.n`. `$name` is replaced by the argument's value, so a parameter can carry text, numbers,
+bindings and expressions. The Construct expands a component when it is used, so the document holds
+plain nodes and apps never see `define`. At most 32 components, 24 body lines each, one level of
+components inside a component, and 64 nodes per instance. Redefining a component changes later
+uses only.
+
+### 3.3 Expressions
+
+Braces hold a small expression for props that may move or vary per item:
+
+```canvas
+orbit = grains n=1800 x={.5 + .36*cos(t*.15 + i*.0035)} y={.5 + .36*sin(t*.15 + i*.0035)*.6} size={1 + 1.5*noise(i, t*.2)} tone=silver for=12s
+pull = strand from=10%,70% to=96%,30% wobble={sin(u*6.28 + t)*8} n=1200
+```
+
+| Has | |
+| --- | --- |
+| Numbers and operators | `+ - * / % ^`, comparisons, `a ? b : c`, parentheses |
+| Variables | `t` seconds since the node entered, `i` item index, `n` item count, `u` = i/n, `w` `h` the node's size, `$param`, `@binding` (its number) |
+| Functions | `sin cos tan abs min max clamp floor fract sqrt pow lerp mix step smooth noise(x[,y[,z]]) hash(x) ease(name, x)` with easings `in out inout spring` |
+
+It has no assignment, loops, strings, calls of its own, or way to read or write anything else.
+The Construct checks an expression when its line compiles (at most 256 bytes and 64 operations);
+each app compiles it once into a flat instruction list and runs it per item per frame inside a
+frame budget (§7). An expression that divides by zero or overflows gives 0.
+
+### 3.4 Errors stay local
+
+A line that doesn't parse, names an unknown block or prop, breaks a bound, refers to a node that
+doesn't exist, or uses a token reserved for something else (amber) is skipped: nothing of it is
+applied, the lines around it still run, and a note with its line number goes in the document's
+`notes`. An unfinished last line (the reply stopped mid-line) is dropped. A `define` whose body has
+a bad line keeps its good lines. A fence that never closes ends with the message.
+
+### 3.5 Where it runs
+
+Only the Construct's own conversation draws. In any other thread a ```canvas fence is ordinary
+text. In Iris's messages the app hides each canvas fence, including one still streaming, behind a
+"Drew on the canvas" marker; the text remains in the message, so search and the rotation brief
+still see it.
+
+## 4. Blocks
+
+Every block takes the common props: `at w h pin` (§2.2), `tone`, `alpha` (0..1), `enter exit via
+delay` (§6), `for while` for anything that moves continuously, and `label` (what a screen reader
+says; a text block's own words otherwise). Tones are tokens: `ink` `muted` `faint` `silver`
+`copper` `sage` `live` `fail` `ok`; amber (`signal`) is reserved for queue chips (§5). Type styles
+are tokens: `display title heading body label caption figure mono`.
+
+### 4.1 Primitives
+
+| Block | Positional | Props | Notes |
+| --- | --- | --- | --- |
+| `text` | words | `style` (body), `align` | Wraps in `w`, clips at `h`. |
+| `label` | title, second line | `style` | "Name · value" over a muted line, the studies' label. |
+| `tag` | words | | A small pill on a strand or a dial, in its tone. |
+| `rect` | | `r` corner (token: `key card sheet pill`), `fill`, `line` | |
+| `circle` | | `fill`, `line` | |
+| `line` | | `from to` (points or refs), `weight`, `dash` | |
+| `path` | | `d` (`M L Q C Z` in shares of the box), `fill`, `line`, `trim` | `trim` animates drawing. |
+| `image` | | `blob` (a blob id), `fit` | Bytes come over a lane, never inline. |
+| `group` | | | Places and fades its children together. |
+| `panel` | | `glass` (`frosted smoked solid`) | A frosted plate: what text sits on over a field. |
+
+### 4.2 Signature blocks
+
+| Block | Props | From the studies |
+| --- | --- | --- |
+| `field` | `mode` (`drift still`), `density`, `hole` (a rect kept clear for text) | The dither under everything; a GPU slot of the dither engine. |
+| `strand` | `from to bend` (points or refs), `lanes`, `spread`, `n` (grains), `flow` (number or binding: grains per second), `wobble` (expression) | The westbound strand: grains streaming along a curve. |
+| `grains` | `n`, `x y size alpha` (expressions over `i u t`), `tone` | Any particle field: orbits, piles, clouds. |
+| `dial` | `value` (0..1 or binding), `from to` (angles), `ticks`, `marks` (list of `angle:label`) | Turn the key, quiet hours. |
+| `timeline` | `from to` (angles for a rim, or omit for a line), `now`, `events` (list of `share:label`) | Back to the reset. |
+| `slabs` | `n`, `lift` (index lifted out), `depth`, `labels` | A shelf for the index. |
+| `graph` | `nodes` (list of `id:label`), `edges` (list of `a>b`), `layout` (`tree flow radial`) | Swarm trees, routes. |
+| `chart` | `spec` (an `ftll_chart` spec as JSON) or `series` + `kind` | Charts as VISUALS.md draws them. |
+| `spark` | `values` (list or binding), `n` | A small trend line. |
+| `metric` | name, value | `value` (number, string or binding), `unit`, `delta` | One figure in Geist Pixel. |
+
+### 4.3 Live blocks
+
+Any prop that takes a number or text can take a binding instead: `@machine:forge.load`. A
+binding names a source by its id and a field; the app fills it in from data it already holds and
+redraws only the blocks that use it when that data changes. Iris writes it once; the value keeps
+itself current.
+
+| Source | Id | Fields |
+| --- | --- | --- |
+| `thread` | thread id | `title status running waiting` |
+| `run` | thread id | `progress elapsed tokens` |
+| `swarm` | captain id | `name state running waiting` |
+| `machine` | machine id or name | `name online load cpu memory threads` |
+| `pr` | `project/number` | `state checks reviews` |
+| `build` | build id | `state progress` |
+| `queue` | `all` or an entry key | `waiting title` |
+| `usage` | `today` | `tokens budget share` |
+| `fleet` | `all` | `online offline running` |
+
+A binding that the app can't resolve (unknown id, a source this device can't read, data not
+loaded) shows as blank text, as 0 in a number and as an idle strand. It never asks the
+machine for anything.
+
+### 4.4 Defaults are the house style
+
+The shortest line is already in style: `x = strand from=0,60% to=100%,20%` draws 600 silver grains
+in four lanes with the house spread, enters by drawing along its path on `SETTLE`, and flows only
+while something drives it. Colours, type, corners, materials and springs come from `ftll-design`
+tokens; a line can choose among tokens and never give a raw colour, a font or a duration beyond
+`delay`. Fields under text get a hole or a panel, so words stay readable.
+
+## 5. Actions and the security boundary
+
+The canvas is drawn by an AI next to buttons, so the rule is structural: **document content is
+data, and the only things that cause an effect are the person's presses, mapped through one
+function in the app to one of three effects.**
+
+| Block | Line | What a press does |
+| --- | --- | --- |
+| `say` | `alt = say "Keep all 7 east"` | Sends exactly the words on the chip to Iris as the person's message. |
+| `decide` | `go = decide notice:route-west` | Answers that decision-queue entry with the option shown, through the Inbox's own `queue.answer`. |
+| `open` | `o = open "Open the iOS swarm" swarm:ios` | Opens that thread, swarm, machine, pull request or build in the app. |
+
+The rules, and where each is enforced:
+
+1. **No command in the document.** `canvas::Intent` has three variants (`Say`, `Decide { entry,
+   option }`, `Open { target }`) and no field that can carry a command, a URL, a path or a script.
+   An unknown intent kind decodes as inert. (Protocol type; wire test.)
+2. **A decision's words aren't Iris's.** A `decide` chip's label is read from the queue entry the
+   app holds (its options, its recommended one as the primary chip), never from the document.
+   When that entry isn't in this device's queue (answered, unknown, not visible), the chip shows
+   nothing and takes no press. An approval entry, or any entry with a command, detail or secret,
+   opens the Inbox's card instead of answering, so the person reads the same card the Inbox shows.
+   (ftll-canvas `act::resolve`; security test.)
+3. **What a `say` chip sends is what it shows.** The message is the chip's text, byte for byte.
+   (`act::resolve`; security test.)
+4. **Only a press acts.** Effects are made only inside a press handler (`on_press`, keyboard
+   activation). Applying a patch, binding a value, an expression or an animation finishing never
+   produces one (`Canvas::take` returns no effect type). A chip takes presses only after it has
+   been drawn unchanged for 400 ms, so a chip can't be slid under a pointer that is about to click.
+   (Types; arming in `act`.)
+5. **Bindings read nothing new.** The app resolves a binding only from its own client store,
+   which already holds just what this device's scopes allow; a binding never starts a request.
+   The Construct also refuses a binding to a source outside the chief's reach when the line
+   compiles. (`ftll-ui` `LiveData` over `ftll_client::Store`; security test.)
+6. **The person's own controls win.** The chat stays drawn above generated content and is never
+   covered or made unclickable. A `say` press goes through `canvas.act`, which re-reads the node
+   from the stored document at the revision the app showed, and refuses if it changed since.
+   (`ftll-commander/src/canvas`; security test.)
+
+Iris uses `decide` for anything that changes the fleet: it files the decision with its own tools
+(`ftll_chief` decisions, CHIEF.md §7.2), then draws the chip. A `say` chip is a quick reply, not
+an approval.
+
+### 5.4 The chat's place
+
+Iris's wish (`chat left|right|float …`) is in the document; the person's own drag or resize of the
+conversation's edge is the app's, per device. The app merges them when it draws: the person's
+placement wins until they choose "Use Iris's layout". The bounds live in one function
+(`ftll-canvas::chat::place`): width 320 pt to the smaller of 560 pt and 45 % of the canvas; height
+at least 60 % of the canvas or 420 pt; a floating chat stays fully inside the canvas; the rail is
+outside the canvas, so it can't be covered. Keyboard: ⌥⌘[ docks the conversation left.
+
+## 6. Motion
+
+Motion is declared; the app runs it on Rune's springs, keyed by node id, so a change mid-flight
+springs on from where it is drawn. Views name an intent, never a duration, as DESIGN.md §20 says.
+
+| Prop | Values | Default | Under Reduce Motion |
+| --- | --- | --- | --- |
+| `enter` | `rise fade grow draw none` | `rise` (8 pt, `ENTER`); `draw` for paths and strands | crossfade, no travel |
+| `exit` | `fade sink none` | `fade` (`EXIT`) | crossfade |
+| `via` (on `->`) | `glide snap settle` | `glide` (`GLIDE`) | lands at once |
+| `delay` | 0 to 2000 ms | 0 | ignored |
+| `stagger` (on a group or component use) | 0 to 200 ms per child | 0 | ignored |
+| `for` (anything moving) | 1 s to 30 s | 8 s | holds the pose at `t = 0` |
+| `while` | a binding that is true while it should move | none | holds |
+| `pulse` statement | | `PRESS` | a tone change only |
+
+- **Set or animate.** `east lanes=5` lands at once; `east -> lanes=5` springs. Text changes swap
+  their words in place (`motion::words`). Geometry, colour and opacity spring; counts that change
+  the number of grains add or remove grains at the ends of a strand, never re-deal them.
+- **Continuous motion rests.** A strand's flow, a field's drift and an expression over `t` run
+  while the node is visible, the window is visible, Reduce Motion is off, and either its `while`
+  binding is true or less than `for` has passed since it entered or last changed. Then it holds
+  its pose and asks for no frames. Live dither steps at 12 fps (`motion::LIVE_FPS`); grains run at
+  the display rate.
+- **Patches from the Construct animate.** The app marks a live patch as a beat (`Tx::animated`).
+  The snapshot a subscription starts with, and the patches it replays to catch up, land at once.
+
+## 7. Performance
+
+Budgets, each measured in a release build on the Construct Mac (M-series, 120 Hz). The numbers in
+§7.2 are from G1's vertical slice; `cargo run -p ftll-canvas --release --example budgets` prints
+them again.
+
+| Budget | Target | How it is met |
+| --- | --- | --- |
+| Apply a typical patch | < 1 ms | `Document::apply` finds nodes through an id index: O(ops). It never clones, lays out or shapes text. |
+| Compile a line on the Construct | < 1 ms | One pass, no allocation per token beyond the output. |
+| First paint of a fresh canvas | < 16 ms | Layout is one forward pass with no text measurement; each top-level node is a memo keyed by its `rev`, so a patch rebuilds only what changed. |
+| Thousands of grains at display rate | 8.3 ms frame at 120 Hz with 6,000 grains | One live canvas per moving block, repainted from a clock without rebuilding the view; expressions compiled once; a per-frame budget. |
+| At rest | 0 frames | No timer exists unless something moves (§6). |
+
+**Caps.** 400 nodes, 256 KiB of document, 48 KiB and 64 ops per patch, 8 KiB per line, 2,000
+characters per text, 6,000 grains per canvas and 4,000 per block, 64 operations per expression,
+32 components, 32 notes. A line that would pass a cap is refused, except grains: over the frame
+budget (2 ms of CPU for all expressions), each moving block's grain count is scaled down
+together, newest grains first, and restored when frames are short again.
+
+### 7.2 Measured
+
+Filled in by the slice: patch apply (p50, p99, ops), first paint, idle frames over 10 s, frame
+time with 6,000 grains, compile time per line, time from a line's last byte to its first drawn
+frame, and tokens per typical canvas in the language and in JSON.
+
+## 8. Protocol, storage and sync
+
+### 8.1 Wire types (`ftll-protocol/src/canvas.rs`, protocol 156)
+
+- `Document { revision, ground, chat: ChatPlace, nodes: Vec<Node>, defines: Vec<Define>, notes:
+  Vec<Note> }`, with `apply(&mut self, &Patch)` and `check()` (structural bounds) as methods, so the
+  Construct and the app fold patches the same way.
+- `Node { id, parent, kind: String, text: Vec<String>, props: BTreeMap<String, Value>, act:
+  Option<Intent>, rev }`. `kind` and prop names are strings: an app that doesn't know a block
+  draws nothing for it, and one that doesn't know a prop ignores it. Adding a block or a prop is
+  not a protocol change.
+- `Value`: `Num`, `Pt`, `Pct`, `Ms`, `Deg`, `Pair`, `Text`, `Word` (a token), `Ref { node, pin,
+  dx, dy }`, `Live(Binding)`, `Expr(String)`, `List`. Compact externally tagged JSON (`{"pct":
+  40}`).
+- `Binding { source: Source, id: String, field: String }`, where `Source` is a closed enum of the
+  sources in §4.3; an unknown source decodes as `Unknown` and resolves to nothing.
+- `Intent`: `Say`, `Decide { entry: String, option: Option<u32> }`, `Open { target: Target }`.
+- `Patch { conversation, base, revision, ops: Vec<Op>, origin: Origin }` with `Op`: `Put { node }`,
+  `Set { id, props, text, via }`, `Remove { ids }`, `Pulse { id }`, `Chat { place }`, `Ground {
+  ground }`, `Clear { keep }`, `Define { define }`, `Note { note }`. `Origin` is `Line { item, line
+  }`, `Tool`, or `Person`.
+- `Request::SubscribeCanvas { conversation, after: Option<u64> }` → `StreamItem::Canvas(Down)`,
+  where `Down` is `Snapshot(Document)` or `Patch { patch, replay: bool }`. A subscription starts
+  with a snapshot, or with the patches after `after` marked `replay` when the Construct still has
+  them, then live patches.
+- Commands (`canvas.*`): `canvas.act { conversation, node, revision }` (operate; a `say` press),
+  `canvas.clear { conversation }` (operate), `canvas.describe { conversation }` (read; the same
+  text Iris gets). A `decide` press is the existing `queue.answer`; an `open` press sends nothing.
+
+The conversation id is `chief` today: one canvas per Construct, carried across the chief thread's
+rotations (CHIEF.md §9). A later Construct with several conversations gives each its own id.
+
+### 8.2 Storage (`ftll-commander/src/canvas`, subject `canvas`)
+
+| Table | Holds |
+| --- | --- |
+| `canvas_log` | Every revision's patch: the source of truth. Kept back to the newest checkpoint, and at least the newest 256 per conversation for subscriptions that resume. |
+| `canvas` | One row per conversation: a checkpoint of the document as JSON at a revision, written every 32 revisions and when a message ends. Opening folds the log after it. |
+| `canvas_sources` | Per Iris message item: how many bytes of its text were consumed, the line number, whether inside a fence. |
+| `canvas_receipts` | Tool and command request ids and their outcomes, kept 7 days. |
+
+- **One transaction per line.** The patch and the message's source position are written
+  together (`Core::write`), then the canvas signal wakes the subscriptions. The document itself
+  lives in memory and is checkpointed, so a streamed line costs one small row, not a rewrite. A
+  Construct that dies mid-reply resumes the message from its stored position, so no line is
+  applied twice and none is skipped. A refused line is stored as a note with its position.
+- **The stream.** The Construct sees Iris's reply as its satellite's events arrive in the
+  mirror (`Core::ingest`), before any app does. For the chief's current thread only, the canvas
+  feeder hands each `item.text_appended` (and a whole `item.upserted` body, when a read-back
+  replaces one) to `ftll-canvas::lang::Stream`, which finds fences and cuts finished lines.
+- **Rotation.** The conversation keeps its canvas; only lines from the chief's current thread
+  are compiled. A late line from a rotated-away session is ignored.
+- **Idempotency.** A tool call or command under a request id applies once; a repeat gets the first
+  outcome. `canvas.act` carries the revision the person saw.
+
+### 8.3 Sync
+
+Every app with read scope subscribes while Construct mode is open (and keeps the subscription for
+a minute after, so returning is instant). Each patch is a few hundred bytes. The client folds it
+into `Store.canvas` with `Document::apply`; a patch whose `base` isn't the client's revision makes
+it resubscribe from its revision. Every connected app shows the same canvas within one link
+round trip of the Construct committing a line.
+
+## 9. Iris's tools and skill
+
+`ftll_canvas` is one MCP tool with an `action`, answered only for the chief's thread (resolved
+from the link, never from arguments):
+
+| Action | Does |
+| --- | --- |
+| `describe` | The catalog (every block with its props and defaults), the house rules, the components, the current canvas written back as language, and the latest notes. |
+| `apply` | Runs language source outside a reply: the same compiler, the same one-patch-per-line commits. Returns the new revision and any notes. |
+| `clear` | Empties the canvas (keeps nothing). |
+
+`chat`, `->` and the rest are statements of the language, so there is one way to draw. The skill
+is a Drive file the Construct seeds at first open, `skills/canvas.md`: the grammar, ten example
+compositions taken from the Paper studies, and the house rules:
+
+- One decision per screen: at most one `decide` chip, and at most one other chip beside it.
+- Draw what the conversation is about; clear what it has moved on from.
+- Text sits on ground or a panel, never over a moving field.
+- Copper or sage marks the one thing that changes; everything else is silver and ink.
+- Prefer moving what's there (`->`) to drawing it again.
+- Keep the conversation where the person put it.
+
+The chief's per-turn instruction block gets one line: draw by writing a ```canvas block, read
+`skills/canvas.md` first.
+
+## 10. What it replaces
+
+Construct mode was a thread view with an inspector (Today, Memory, Activity). It becomes the
+canvas:
+
+- **Today** becomes the seeded composition the Construct writes at first open, from live blocks,
+  and whatever Iris draws after.
+- **Memory** and **Activity** open as sheets from the conversation's header.
+- **Pause** and **Resume** stay in the header.
+- The sidebar's Construct card and ⌘0 open it as before. While it is open, the sidebar panel
+  folds away so the rail, the conversation and the canvas have the window, as in the studies.
+
+## 11. Code map
+
+| Where | What |
+| --- | --- |
+| `ftll-protocol/src/canvas.rs` | Wire types, bounds, `Document::apply`, `check` |
+| `ftll-canvas/src/catalog.rs`, `blocks/` | The one list of blocks: props, defaults, docs, drawers |
+| `ftll-canvas/src/lang/` | `Stream` (fences, lines), the parser, the compiler, components |
+| `ftll-canvas/src/expr.rs` | Expression compiler and evaluator |
+| `ftll-canvas/src/view/` (feature `view`) | Layout, motion, the chat's place, the clock, drawing |
+| `ftll-canvas/src/act.rs` | Presses to effects, arming |
+| `ftll-commander/src/canvas/` | Subject, writer, feeder, subscription, tool, commands |
+| `ftll-mcp/src/tools/canvas.rs` | The tool's spec |
+| `ftll-client` | `Topic::Canvas`, `Store.canvas` |
+| `ftll-ui/src/chief/canvas.rs` | The replacement screen, `LiveData`, presses to commands |
+
+`ftll-canvas` builds without Rune when its `view` feature is off: the Construct uses its language,
+catalog and checks, and never links the renderer.
+
+## 12. Decisions
+
+Made here (G1, 2026-12-18), on top of the settled direction:
+
+- **Generic props on the wire, typed intents and bindings.** Blocks evolve without protocol
+  bumps; the parts the security boundary rests on are closed types.
+- **The Construct compiles.** Apps never interpret agent text, so every app shows the same canvas
+  and the language can change without updating apps.
+- **One canvas per Construct**, carried across chief rotations, rather than one per chief thread.
+- **The person's chat placement is per device** and never written to the document.
+- **Continuous motion rests** after `for` (8 s by default, 30 s at most) unless a `while` binding
+  holds it on, so a canvas reaches zero frames even with Iris's ambient fields.
+- **Decision chips take their words from the queue**, and approvals open the Inbox card.
+- **Considered and set aside:** JSON as Iris's authoring format (about 3× the tokens, §7.2);
+  JSON Patch paths (break when siblings move); a typed block enum in the protocol (every new block
+  is a protocol bump); interpreting fences in each app (apps would disagree); one canvas per chief
+  thread (the screen would blank at every rotation).

@@ -332,6 +332,13 @@ Settings › Updates",
         "chief.resume",
         Excluded("pausing Construct is the person's control over it; an agent never pauses or resumes it"),
     ),
+    // The generative canvas (G1): Iris draws in its reply; `ftll_canvas` reads and applies.
+    ("canvas.describe", Action("canvas", "describe")),
+    ("canvas.clear", Action("canvas", "clear")),
+    (
+        "canvas.act",
+        Excluded("a chip press is the person's; an agent sends its own messages"),
+    ),
     // Issues agents file (I1): agents search and comment through `ftll_issue`; triage is a person's.
     (
         "feedback.cleanup",
@@ -416,6 +423,8 @@ pub const REQUESTS: &[(&str, Cover)] = &[
     ("subscribe_queue", Action("queue", "list")),
     // Board
     ("subscribe_board", Action("project_board", "list_tasks")),
+    // The generative canvas (G1)
+    ("subscribe_canvas", Action("canvas", "describe")),
     ("terminal_attach", Action("terminal", "open")),
     // Build hosts and device mirrors (F1)
     (

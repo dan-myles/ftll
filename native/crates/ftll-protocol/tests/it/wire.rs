@@ -90,6 +90,16 @@ fn every_request() -> Vec<Request> {
         Request::SubscribeBoard {
             view: BoardView::tasks("p1".into(), 20),
         },
+        // The generative canvas (G1)
+        Request::SubscribeCanvas {
+            conversation: "chief".into(),
+            after: Some(41),
+        },
+        Request::Command(Command::Canvas(ftll_protocol::canvas::Command::Act {
+            conversation: "chief".into(),
+            node: ftll_protocol::canvas::NodeId::parse("alt").unwrap(),
+            revision: 41,
+        })),
     ];
     for request in &all {
         match request {
@@ -115,7 +125,8 @@ fn every_request() -> Vec<Request> {
             | Request::SubscribeGrep { .. }
             | Request::SubscribeAutomations
             | Request::SubscribeQueue
-            | Request::SubscribeBoard { .. } => {}
+            | Request::SubscribeBoard { .. }
+            | Request::SubscribeCanvas { .. } => {}
         }
     }
     all

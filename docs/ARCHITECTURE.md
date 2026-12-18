@@ -87,6 +87,7 @@ which is how "the construct never runs a model" is enforced by the build.
 | `fleet` | Build and device hosts (F1, [FLEET.md](FLEET.md)): labels and their matching, each machine's roles from the `fleet.*` settings, builds, artifacts and device leases (protocol 92) |
 | `build` | Builds (F2, [FLEET.md](FLEET.md) §3): a build's `Spec` and its bounds, label requirements (`key`, `key=value`, `key>=version`) and their matching, and the `build.*` steps a construct sends the machine with a thread's code and the host (protocol 94) |
 | `files` | A workspace's files by `Scope` (a thread's checkout or a project's folder): `files.list`, `files.read` (text, image, or a refusal for binary and large files), `files.write` (only over the hash it was read with), `files.find` (fuzzy, from the machine's index), `files.editors` and `files.open` ("Open in" on the machine that has the file); content search as `subscribe_grep` with `StreamItem::Grep` batches |
+| `canvas` | The generative canvas ([GENERATIVE-CANVAS.md](GENERATIVE-CANVAS.md)): the `Document` Construct mode draws, its `Patch`es and `Document::apply`, `SubscribeCanvas` and `canvas.*`; blocks generic, intents and bindings closed (protocol 156) |
 
 A request id is chosen by the client and unique across reconnects. The daemon runs each command's
 request id once and stores its outcome, error or reply, so a command resent after a reconnect, even

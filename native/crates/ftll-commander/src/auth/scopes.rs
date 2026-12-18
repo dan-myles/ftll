@@ -41,7 +41,9 @@ pub fn required(request: &Request) -> Scope {
         // Board
         | Request::SubscribeBoard { .. }
         // The fleet map (V2)
-        | Request::SubscribeFlows => Scope::Read,
+        | Request::SubscribeFlows
+        // The generative canvas (G1)
+        | Request::SubscribeCanvas { .. } => Scope::Read,
         Request::BlobPut { .. } => Scope::Operate,
         // Only a commander asks a satellite for its log; no client may ask the commander.
         Request::SubscribeLog { .. } => Scope::Admin,
@@ -238,6 +240,9 @@ fn command_scope(command: &Command) -> Scope {
         // The Chief of Staff (C1): reading is reading; turning it on acts for the user.
         Command::Chief(command) if command.changes() => Scope::Operate,
         Command::Chief(_) => Scope::Read,
+        // The generative canvas (G1): a press or a clear acts for the person; describing reads.
+        Command::Canvas(command) if command.changes() => Scope::Operate,
+        Command::Canvas(_) => Scope::Read,
         // Build hosts and device mirrors (F1): releasing a device acts for the user; only a
         // commander sends `device.*`.
         // Setting Simlock up installs software on a machine: the admin's.
@@ -317,6 +322,8 @@ pub fn describe(request: &Request) -> String {
         Request::SubscribeBoard { .. } => "follow a Board".into(),
         // The fleet map (V2)
         Request::SubscribeFlows => "watch the fleet map".into(),
+        // The generative canvas (G1)
+        Request::SubscribeCanvas { .. } => "watch the Construct's canvas".into(),
         // terminal
         Request::TerminalList { .. } => "list terminals".into(),
         Request::TerminalAttach { .. } | Request::TerminalResize { .. } | Request::TerminalClose { .. } => {

@@ -507,6 +507,14 @@ impl<B: Backend> Server<B> {
                 ));
                 return;
             }
+            // The generative canvas (G1)
+            Request::SubscribeCanvas { .. } => {
+                let _ = incoming.fail(RpcError::new(
+                    ErrorCode::Unsupported,
+                    "a satellite has no canvas; its construct does",
+                ));
+                return;
+            }
             // The fleet map (V2)
             Request::SubscribeFlows => {
                 let _ = incoming.fail(RpcError::new(

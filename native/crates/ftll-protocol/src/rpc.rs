@@ -176,6 +176,15 @@ pub enum Request {
     /// What moves on each of the commander's links: [`StreamItem::Flows`] about every
     /// [`crate::flows::SAMPLE_MS`] while subscribed. A commander's only.
     SubscribeFlows,
+    // The generative canvas (G1)
+    /// A conversation's canvas: [`StreamItem::Canvas`] with a snapshot, or the patches after
+    /// `after` marked replay when the Construct still keeps them, then each live patch. Needs
+    /// `read`. A commander's only.
+    SubscribeCanvas {
+        conversation: crate::captain::CaptainId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<u64>,
+    },
 }
 
 /// The payload of every link notification a machine sends a client.
@@ -225,6 +234,10 @@ pub enum StreamItem {
     // The fleet map (V2)
     /// One sample of the commander's links ([`Request::SubscribeFlows`]). Not in the log.
     Flows(Box<crate::flows::Flows>),
+    // The generative canvas (G1)
+    /// A canvas snapshot or patch ([`Request::SubscribeCanvas`]). Not in the log: the canvas has
+    /// revisions of its own.
+    Canvas(Box<crate::canvas::Down>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

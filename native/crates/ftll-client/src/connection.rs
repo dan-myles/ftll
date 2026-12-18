@@ -1460,7 +1460,9 @@ impl Connection {
             | StreamItem::Queue(_)
             | StreamItem::Board(_)
             // The fleet map (V2): nor are link samples.
-            | StreamItem::Flows(_) => {
+            | StreamItem::Flows(_)
+            // The generative canvas (G1): it has revisions of its own.
+            | StreamItem::Canvas(_) => {
                 emit(&self.sink, Update::Stream { topic, item });
                 return;
             }

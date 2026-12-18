@@ -450,6 +450,9 @@ pub enum Command {
     // The Chief of Staff (C1)
     #[serde(untagged)]
     Chief(crate::chief::Command),
+    // The generative canvas (G1)
+    #[serde(untagged)]
+    Canvas(crate::canvas::Command),
     // Autopilot (AP1)
     #[serde(untagged)]
     Autopilot(crate::autopilot::Command),
@@ -511,6 +514,8 @@ impl Command {
                 // Board
                 | Command::Board(_)
                 | Command::Captain(_)
+                // The generative canvas (G1)
+                | Command::Canvas(_)
                 // Batches (H10)
                 | Command::Swarm(_)
                 | Command::Tool(_)
@@ -798,6 +803,9 @@ pub enum Reply {
     // The Chief of Staff (C1)
     #[serde(untagged)]
     Chief(crate::chief::Reply),
+    // The generative canvas (G1)
+    #[serde(untagged)]
+    Canvas(crate::canvas::Reply),
     // Autopilot (AP1)
     #[serde(untagged)]
     Autopilot(crate::autopilot::Reply),

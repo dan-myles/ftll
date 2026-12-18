@@ -33,6 +33,7 @@
 //! - [`visual`]: agents' visuals: what `ftll_visual` posts, and rendering it on the commander.
 //! - [`pulls`]: reviewing a project's pull requests through the user's `gh` on its machine.
 //! - [`issues`]: a project's issues, and the issue a thread works on.
+//! - [`canvas`]: the generative canvas the Construct's conversation draws, and its patches.
 //!
 //! Events carry a [`Seq`] from the daemon's log, so a client that reconnects asks for everything
 //! after the last one it saw instead of starting over.
@@ -43,6 +44,8 @@ pub mod backup;
 // Builds (F2)
 pub mod build;
 pub mod captain;
+// The generative canvas (G1)
+pub mod canvas;
 pub mod catalog;
 pub mod command;
 pub mod composer;
@@ -344,7 +347,8 @@ use serde::{Deserialize, Serialize};
 /// 153: a satellite names its machine in `Hello`, and one paired as another machine is refused.
 /// 154: a thread's backend session and its freezing for a move are events in its log.
 /// 155: list available thread logins and set a versioned pin against the thread's login revision.
-pub const PROTOCOL_VERSION: u32 = 155;
+/// 156: the generative canvas: `SubscribeCanvas`, its snapshot and patches, and `canvas.*`.
+pub const PROTOCOL_VERSION: u32 = 156;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

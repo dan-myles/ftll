@@ -2,4 +2,5 @@
 //! graph again. Add a module here, not a file under `tests/`.
 
 mod approvals;
+mod canvas;
 mod wire;

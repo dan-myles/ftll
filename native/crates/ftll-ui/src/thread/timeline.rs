@@ -242,6 +242,8 @@ impl Timeline {
                 | StreamItem::Board(_)
                 // The fleet map (V2): link samples have nothing to do with a transcript.
                 | StreamItem::Flows(_)
+                // The generative canvas (G1): nor does the canvas.
+                | StreamItem::Canvas(_)
         ) {
             return;
         }
@@ -259,7 +261,8 @@ impl Timeline {
             | StreamItem::Automations(_)
             | StreamItem::Queue(_)
             | StreamItem::Board(_)
-            | StreamItem::Flows(_) => {}
+            | StreamItem::Flows(_)
+            | StreamItem::Canvas(_) => {}
             StreamItem::Event(record) => match &record.event {
                 Event::ItemTextAppended { item, .. } => self.bump(item),
                 Event::ItemUpserted { item } => {
