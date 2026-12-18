@@ -20,6 +20,17 @@ pub struct Geom {
 }
 
 impl Geom {
+    /// A plain box with nothing drawn along it. New fields default here, so places built
+    /// elsewhere (the chip row) don't need to know them.
+    pub fn boxed(rect: [f32; 4]) -> Geom {
+        Geom {
+            rect,
+            curve: None,
+            rim: None,
+            graph: None,
+        }
+    }
+
     /// A point on it: a pin on its box, or a share along its curve.
     pub fn spot(&self, spot: Spot) -> [f32; 2] {
         let [x, y, w, h] = self.rect;
@@ -98,13 +109,7 @@ pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32
             } as f32;
             let w = words * 8.4 + 44.0;
             let y = work[1] + work[3] - CHIP_INSET - 36.0;
-            out.insert(
-                node.id.clone(),
-                Geom {
-                    rect: [row_x, y, 0.0, 36.0],
-                    curve: None,
-                },
-            );
+            out.insert(node.id.clone(), Geom::boxed([row_x, y, 0.0, 36.0]));
             row_x += w + 12.0;
             continue;
         }
