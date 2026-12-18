@@ -816,7 +816,6 @@ pub async fn deliver(commander: Arc<Commander>, machine: MachineId) {
             Sent::Answered(outcome) => {
                 let outcome = *outcome;
                 tracing::info!(%machine, request = %entry.request, ok = outcome.is_ok(), "delivered a queued command");
-                commander.before_delivery_record().await;
                 let request = entry.request.clone();
                 let done = commander
                     .with(move |inner| {

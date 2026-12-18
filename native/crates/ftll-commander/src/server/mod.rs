@@ -79,10 +79,6 @@ pub struct Commander {
     ingested: watch::Sender<u64>,
     /// One delivery of queued commands at a time per machine, so they go in order.
     deliveries: Mutex<HashMap<MachineId, Arc<tokio::sync::Mutex<()>>>>,
-    /// A test seam (feature `test-seams`, never in a build people run): while set, a delivery the
-    /// machine answered waits for a permit before it is recorded.
-    #[cfg(feature = "test-seams")]
-    record_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     /// `ftll up`'s own satellite, and whether it has linked since this commander started: until
     /// it has, a command for it waits for it to start instead of failing.
     home: Option<MachineId>,
@@ -235,8 +231,6 @@ impl Commander {
             links_changed: watch::channel(0).0,
             ingested: watch::channel(0).0,
             deliveries: Mutex::new(HashMap::new()),
-            #[cfg(feature = "test-seams")]
-            record_gate: Mutex::new(None),
             home,
             home_seen: AtomicBool::new(false),
             name,
@@ -597,29 +591,6 @@ impl Commander {
     #[doc(hidden)]
     pub fn delivery_lock(&self, machine: &MachineId) -> Arc<tokio::sync::Mutex<()>> {
         lock(&self.deliveries).entry(machine.clone()).or_default().clone()
-    }
-
-    /// Holds every answered delivery before it is recorded, one permit each, until the test adds
-    /// permits to the gate this returns.
-    #[cfg(feature = "test-seams")]
-    #[doc(hidden)]
-    pub fn hold_delivery_records(&self) -> Arc<tokio::sync::Semaphore> {
-        let gate = Arc::new(tokio::sync::Semaphore::new(0));
-        *lock(&self.record_gate) = Some(gate.clone());
-        gate
-    }
-
-    /// Waits at the gate [`Commander::hold_delivery_records`] set, if a test set one.
-    pub(crate) async fn before_delivery_record(&self) {
-        #[cfg(feature = "test-seams")]
-        {
-            let gate = lock(&self.record_gate).clone();
-            if let Some(gate) = gate
-                && let Ok(permit) = gate.acquire().await
-            {
-                permit.forget();
-            }
-        }
     }
 
     /// This side of every link: the commander, naming itself and its log.

@@ -366,12 +366,6 @@ pub fn coverage(conn: &rusqlite::Connection, project: &ProjectId) -> crate::Resu
         .unwrap_or((0, 0)))
 }
 
-/// [`coverage`], for checks.
-#[doc(hidden)]
-pub fn covered(core: &Core, project: &ProjectId) -> crate::Result<(i64, i64)> {
-    coverage(core.conn(), project)
-}
-
 /// Inputs not yet dreamt over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Waiting {

@@ -2519,19 +2519,3 @@ pub async fn set_clock(commander: &Commander, at: Option<Millis>) {
         })
         .await;
 }
-
-/// Every task's status, lease and review, and its open blockers, for checks.
-#[doc(hidden)]
-pub fn audit(core: &Core, project: &ProjectId) -> crate::Result<Vec<(Row, u32)>> {
-    let conn = core.conn();
-    let mut statement = conn.prepare(&format!("{ROW} WHERE project = ?1 ORDER BY seq"))?;
-    let rows: Vec<Row> = statement
-        .query_map([project.as_str()], row)?
-        .collect::<rusqlite::Result<_>>()?;
-    rows.into_iter()
-        .map(|r| {
-            let open = open_blockers(conn, project, r.seq, None)?;
-            Ok((r, open))
-        })
-        .collect()
-}
