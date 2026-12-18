@@ -48,11 +48,12 @@ pub(super) fn dial(cx: &Ctx<'_>, node: &Node, g: &Geom) -> El {
         .number(node.props.get("value"))
         .unwrap_or_default()
         .clamp(0.0, 1.0);
-    let [_, _, w, h] = g.rect;
+    let [left, top, w, h] = g.rect;
     let th = cx.theme;
     let p = brand::palette(th);
     let mut face = rim(cx, node, g, value);
-    if w.min(h) >= 80.0 {
+    // A metric or label pinned to the hub replaces the default percentage.
+    if w.min(h) >= 80.0 && !super::covered(&cx.holes, [left + w * 0.5, top + h * 0.5]) {
         let font = if w.min(h) < 160.0 {
             text::UI
         } else {
@@ -141,8 +142,11 @@ pub(super) fn captions<'a>(
     labels: impl IntoIterator<Item = ([f32; 2], &'a str, Color)>,
 ) -> El {
     let mut placed: Vec<(f32, f32, f32)> = Vec::new();
+    // A crowded graph still needs every anchor and edge. Share the more
+    // expensive text layout across the canvas, in the author's label order.
+    let budget = 600 / cx.index.len().max(1);
     for ([x, y], label, color) in labels {
-        if w < 50. || h < 20. {
+        if placed.len() >= budget || w < 50. || h < 20. {
             break;
         }
         let width = (label.chars().take(22).count() as f32 * 7.5 + 8.).min(w);
