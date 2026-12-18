@@ -183,7 +183,7 @@ pub fn tokens(line: &str) -> Result<Vec<Spanned>, String> {
                 i += 1;
                 while b
                     .get(i)
-                    .is_some_and(|c| c.is_ascii_alphanumeric() || b"_-.".contains(c))
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || b"_-./>".contains(c))
                 {
                     // `a->` is `a` then `->`.
                     if b[i] == b'-' && b.get(i + 1) == Some(&b'>') {
@@ -307,7 +307,29 @@ impl Cursor<'_> {
                             dy,
                         }
                     }
+                    // `go:b-24,0`: a pin with a negative offset reads as one word.
+                    Some(Tok::Word(rest))
+                        if rest.split_once('-').is_some_and(|(pin, dx)| {
+                            crate::catalog::PINS.contains(&pin) && dx.parse::<f32>().is_ok()
+                        }) && self.peek() == Some(&Tok::Comma) =>
+                    {
+                        let (pin, dx) = rest.split_once('-').unwrap_or_default();
+                        let dx = -dx.parse::<f32>().unwrap_or(0.0);
+                        self.at += 1;
+                        let dy = match self.next() {
+                            Some(Tok::Num(v, Unit::None | Unit::Pt)) => *v,
+                            _ => return Err("An offset is +dx,dy in points.".into()),
+                        };
+                        Raw::Ref {
+                            node: w,
+                            spot: Spot::Pin(pin.to_owned()),
+                            dx,
+                            dy,
+                        }
+                    }
                     Some(Tok::Word(rest)) => self.key(format!("{w}:{rest}")),
+                    // `api:"API schema"`: an item with its label.
+                    Some(Tok::Str(label)) => Raw::Key(format!("{w}:{label}")),
                     Some(Tok::Num(v, Unit::None)) => self.key(format!("{w}:{v}")),
                     _ => {
                         return Err(format!(

@@ -486,6 +486,21 @@ impl Scope<'_> {
             }
         }
         for (name, raw, _) in &args.named {
+            // A slot given by name: `metric "CPU" value=@machine:forge.cpu`.
+            if let Some(k) = block.slots.iter().position(|s| s == name)
+                && block.press == Press::None
+            {
+                while node.text.len() <= k {
+                    node.text.push(String::new());
+                }
+                match raw {
+                    Raw::Str(s) => node.text[k].clone_from(s),
+                    other => {
+                        node.props.insert(name.clone(), self.value(Kind::Text, other)?);
+                    }
+                }
+                continue;
+            }
             let Some(prop) = block.prop(name) else {
                 let own: Vec<&str> = block.props.iter().map(|p| p.name).collect();
                 return Err(format!(
@@ -553,6 +568,21 @@ impl Scope<'_> {
             }
         }
         for (name, raw, _) in &args.named {
+            if let Some(k) = block.slots.iter().position(|s| s == name)
+                && block.press == Press::None
+            {
+                let text = text.get_or_insert_with(|| node.text.clone());
+                while text.len() <= k {
+                    text.push(String::new());
+                }
+                match raw {
+                    Raw::Str(s) => text[k].clone_from(s),
+                    other => {
+                        props.insert(name.clone(), Some(self.value(Kind::Text, other)?));
+                    }
+                }
+                continue;
+            }
             if name == "via" {
                 via = Some(match raw {
                     Raw::Word(w) if w == "glide" => Via::Glide,
