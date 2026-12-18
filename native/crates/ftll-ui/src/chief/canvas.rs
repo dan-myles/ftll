@@ -3,6 +3,8 @@
 //! the rest is `ftll-canvas`. This file only connects the two: live data from the client store,
 //! presses into the commands the app already sends.
 
+mod live;
+
 use ftll_canvas::act::{Effect, EffectKind};
 use ftll_canvas::view::{Frame, Hold, Live};
 use ftll_protocol::canvas::{self as wire, Binding, Source};
@@ -16,6 +18,10 @@ use crate::theme::{Theme, size};
 /// never starts a request, so it can show nothing this device couldn't already read.
 pub(crate) struct LiveData<'a> {
     store: &'a ftll_client::Store,
+    today: Option<&'a ftll_protocol::chief::Today>,
+    sidebar: &'a crate::sidebar::Sidebar,
+    /// Shared by the spend figure and its spark for this frame.
+    costs: std::cell::RefCell<std::collections::HashMap<String, Option<Vec<f32>>>>,
     artifacts: &'a crate::hub::artifacts::ArtifactsUi,
 }
 
@@ -53,16 +59,12 @@ impl Live for LiveData<'_> {
                 })
             }
             Source::Machine => {
-                let fleet = store.fleet.as_ref()?;
-                let m = fleet
-                    .machines
-                    .iter()
-                    .find(|m| m.machine.id.as_str() == b.id || m.machine.name == b.id)?;
-                let load = m.machine.load.unwrap_or_default();
+                let m = self.machine(&b.id)?;
                 Some(match b.field.as_str() {
                     "online" => f32::from(m.machine.status == ftll_protocol::machine::MachineStatus::Online),
-                    "load" => load.running_runs as f32,
-                    "threads" => load.running_threads as f32,
+                    "queue" => return self.queued(m),
+                    "load" => m.machine.load?.running_runs as f32,
+                    "threads" => m.machine.load?.running_threads as f32,
                     _ => return None,
                 })
             }
@@ -92,21 +94,35 @@ impl Live for LiveData<'_> {
                     _ => None,
                 }
             }
-            _ => None,
+            _ => self.reading(b),
         }
+    }
+
+    fn series(&self, b: &Binding) -> Option<Vec<f32>> {
+        if b.source == Source::Swarm && b.field == "history" {
+            return self.costs(&b.id, |values| values.to_vec());
+        }
+        if b.source != Source::Machine || b.field != "load" {
+            return None;
+        }
+        let m = self.machine(&b.id)?;
+        if m.history.is_empty() {
+            return None;
+        }
+        let mut values: Vec<_> = m.history.iter().map(|v| *v as f32).collect();
+        if let Some(load) = m.machine.load {
+            values.push(load.running_runs as f32);
+        }
+        Some(values)
     }
 
     fn text(&self, b: &Binding) -> Option<String> {
         let store = self.store;
         match (b.source, b.field.as_str()) {
+            (Source::Usage, "tokens") if b.id == "today" => Some(self.today?.tokens.to_string()),
+            (Source::Usage, "budget") if b.id == "today" => Some(self.today?.budget.to_string()),
             (Source::Thread, "title") => Some(store.shell.thread(&b.id.as_str().into())?.title.clone()),
-            (Source::Machine, "name") => store
-                .fleet
-                .as_ref()?
-                .machines
-                .iter()
-                .find(|m| m.machine.id.as_str() == b.id)
-                .map(|m| m.machine.name.clone()),
+            (Source::Machine, "name") => Some(self.machine(&b.id)?.machine.name.clone()),
             (Source::Queue, "title") => store
                 .queue
                 .as_ref()?
@@ -114,7 +130,7 @@ impl Live for LiveData<'_> {
                 .iter()
                 .find(|e| e.key == b.id)
                 .map(|e| e.title.clone()),
-            _ => None,
+            _ => self.description(b),
         }
     }
 }
@@ -189,6 +205,9 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     let reduced = s.motion.reduced();
     let live = LiveData {
         store: &s.store,
+        today: s.chief.snapshot.as_ref().map(|s| &s.today),
+        sidebar: &s.sidebar,
+        costs: Default::default(),
         artifacts: &s.hub.artifacts,
     };
     let canvas = &mut s.chief.canvas;
@@ -219,6 +238,9 @@ pub(crate) fn view(s: &State, th: &Theme, window: (f32, f32), top: f32) -> El {
             size,
             live: &LiveData {
                 store: &s.store,
+                today: s.chief.snapshot.as_ref().map(|s| &s.today),
+                sidebar: &s.sidebar,
+                costs: Default::default(),
                 artifacts: &s.hub.artifacts,
             },
             queue: entries,
