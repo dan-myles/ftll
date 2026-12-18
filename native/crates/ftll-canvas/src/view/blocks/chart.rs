@@ -1,7 +1,7 @@
 use ftll_chart::{Axis, Kind, Series, Spec};
 use ftll_design::theme::{brand, text};
 use ftll_protocol::canvas::{Node, Value};
-use rune::{El, el};
+use rune::{El, canvas, el};
 
 use super::word;
 use crate::view::{Ctx, layout::Geom};
@@ -18,8 +18,19 @@ fn data(cx: &Ctx<'_>, node: &Node) -> Option<Spec> {
         }
         return serde_json::from_str(&raw).ok();
     }
-    let Value::List(data) = node.props.get("series")? else {
-        return None;
+    let bound;
+    let data = match node.props.get("series")? {
+        Value::List(data) => data,
+        Value::Live(binding) => {
+            let values = cx
+                .live
+                .series(binding)
+                .or_else(|| cx.live.number(binding).map(|v| vec![v]))?;
+            let start = values.len().saturating_sub(ftll_chart::spec::MAX_CATEGORIES);
+            bound = values.into_iter().skip(start).map(Value::Num).collect();
+            &bound
+        }
+        _ => return None,
     };
     let kind = match word(node, "kind") {
         Some("scatter") => Kind::Scatter,
@@ -115,7 +126,22 @@ pub(super) fn chart(cx: &Ctx<'_>, node: &Node, g: &Geom) -> El {
     if spec.height.is_none() {
         spec.height = Some((h - 64.).clamp(min, max));
     }
-    let plot = ftll_chart::layout(&spec, w.max(1.));
+    // Lay out a thumbnail at the chart's minimum height and scale it as
+    // a whole. Clipping its baseline would change what its bars mean.
+    let scale = (h / (spec.height.unwrap_or(min) + 64.)).clamp(0.01, 1.);
+    let plot = ftll_chart::layout(&spec, w.max(1.) / scale);
+    // At high density the tick labels alone can take a frame. Keep the
+    // complete plot and its scale, with marks and grid in one Rune canvas.
+    let drawings = cx.index.len().saturating_sub(cx.holes.len());
+    if scale < 1. || drawings > 48 || drawings * plot.marks.len() > 4000 {
+        return el().clip_rounded(0.).child(
+            canvas(crate::view::chart::marks(th, &plot, Some(spec.kind)))
+                .absolute(0., (h - plot.height * scale) * 0.5)
+                .size(plot.width, plot.height)
+                .origin(0., 0.)
+                .scale(scale),
+        );
+    }
     el().clip_rounded(0.)
         .center_y()
         .child(crate::view::chart::view(th, node.id.as_str(), &plot))

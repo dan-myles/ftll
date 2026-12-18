@@ -338,7 +338,7 @@ pub const BLOCKS: &[Block] = &[
             p(
                 "series",
                 Kind::List,
-                "numbers, bindings or quoted label:value pairs",
+                "numbers, quoted label:value pairs or a live series",
             ),
         ],
         press: Press::None,

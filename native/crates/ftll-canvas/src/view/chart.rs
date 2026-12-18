@@ -1,5 +1,6 @@
 //! Chart marks and labels shared by the conversation and the canvas.
 
+use ftll_chart::Kind;
 use ftll_chart::layout::{Align, DOT, Mark, Plot, RING, Seg, Tone};
 use ftll_chart::svg::legend_positions;
 use rune::{El, LineCap, Path, Shape, canvas, col, el, row};
@@ -43,9 +44,31 @@ fn circle(at: [f32; 2], r: f32) -> Vec<[f32; 2]> {
 
 /// The marks as one shape.
 pub fn shape(th: &Theme, plot: &Plot) -> Shape {
+    marks(th, plot, None)
+}
+
+/// The same data and scales, without tessellating every bar corner or dot.
+pub(super) fn marks(th: &Theme, plot: &Plot, compact: Option<Kind>) -> Shape {
     let mut shape = Shape::new();
     for mark in &plot.marks {
         shape = match mark {
+            Mark::Fill { path, tone, .. } if compact == Some(Kind::Bar) => {
+                let mut left = f32::INFINITY;
+                let mut top = f32::INFINITY;
+                let mut right = f32::NEG_INFINITY;
+                let mut bottom = f32::NEG_INFINITY;
+                for seg in path {
+                    let [x, y] = match *seg {
+                        Seg::Move(p) | Seg::Line(p) | Seg::Quad(_, p) => p,
+                        Seg::Close => continue,
+                    };
+                    left = left.min(x);
+                    top = top.min(y);
+                    right = right.max(x);
+                    bottom = bottom.max(y);
+                }
+                shape.rect([left, top, right - left, bottom - top], colour(th, *tone))
+            }
             Mark::Fill {
                 path: segs,
                 tone,
@@ -61,6 +84,12 @@ pub fn shape(th: &Theme, plot: &Plot) -> Shape {
                 // On the half point, so a 1 pt hairline lands on whole device pixels at 2x.
                 let (a, b) = ([a[0], a[1].round() + 0.5], [b[0], b[1].round() + 0.5]);
                 shape.line(a, b, 1.0, LineCap::Butt, colour(th, *tone))
+            }
+            Mark::Dot { at: [x, y], tone } if compact.is_some() => {
+                let rect = |r: f32| [x - r, y - r, r * 2., r * 2.];
+                shape
+                    .rounded_rect(rect(DOT + RING), DOT + RING, colour(th, Tone::Ground))
+                    .rounded_rect(rect(DOT), DOT, colour(th, *tone))
             }
             Mark::Dot { at, tone } => shape
                 .fill(circle(*at, DOT + RING), colour(th, Tone::Ground))
