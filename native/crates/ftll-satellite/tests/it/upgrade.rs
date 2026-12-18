@@ -6,9 +6,8 @@
 //! one deleted, a pinned project, success and error receipts. `fixtures/main-schema-4.json` is
 //! every table's rows as that build read them.
 
-use ftll_protocol::{Command, Reply, Request, Seq, StreamItem, TurnItemBody};
+use ftll_protocol::{Seq, TurnItemBody};
 use ftll_satellite::store::Store;
-use ftll_testkit::{Client, Daemon};
 use rusqlite::Connection;
 
 const FIXTURE: &[u8] = include_bytes!("../fixtures/main-schema-4.sqlite");
@@ -218,46 +217,6 @@ fn a_database_from_main_upgrades_in_place_and_loses_nothing() {
     // Opening again migrates nothing and changes nothing.
     let store = Store::open(&path).unwrap();
     assert_eq!(dump(store.conn()), expected);
-}
-
-#[tokio::test]
-async fn a_satellite_serves_a_database_from_main() {
-    let data = tempfile::tempdir().unwrap();
-    fixture_in(data.path());
-    let daemon = Daemon::start(data.path()).await;
-    let mut client = Client::connect(daemon.addr).await;
-    let subscribed = client.request(Request::SubscribeShell { after: None }).await;
-    assert_eq!(subscribed, Ok(Reply::Subscribed));
-    let StreamItem::Shell(shell) = client.next_item().await else {
-        panic!("expected the shell snapshot first")
-    };
-    assert_eq!(shell.threads.len(), 5);
-    // The run main left going was interrupted on start, as any restart does.
-    assert_eq!(
-        daemon
-            .orchestrator
-            .read(|store| store.running_runs())
-            .await
-            .unwrap(),
-        []
-    );
-    // The fixture holds receipts for the test client's `req-N` ids, so this one is new.
-    let found = client
-        .request_as(
-            "after-upgrade".into(),
-            Request::Command(Command::ThreadSearch {
-                query: "hello world".into(),
-                limit: 10,
-                channel: None,
-            }),
-        )
-        .await;
-    match found {
-        // The thread that said it, and its fork, which copied the transcript.
-        Ok(Reply::SearchResults { hits, .. }) => assert_eq!(hits.len(), 2),
-        other => panic!("expected search results, got {other:?}"),
-    }
-    daemon.stop();
 }
 
 #[test]

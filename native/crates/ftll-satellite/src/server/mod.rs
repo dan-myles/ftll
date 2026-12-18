@@ -751,7 +751,6 @@ impl<B: Backend> Server<B> {
                 return;
             }
         };
-        let running = crate::files::grep::Running::start(&self.orchestrator.files.greps);
         if incoming.reply(&Reply::Subscribed).is_err() {
             return;
         }
@@ -762,7 +761,6 @@ impl<B: Backend> Server<B> {
             self.orchestrator.files.limits().grep_budget,
             id.clone(),
             link.clone(),
-            running,
         ));
         subscriptions.insert(id, task.abort_handle());
     }

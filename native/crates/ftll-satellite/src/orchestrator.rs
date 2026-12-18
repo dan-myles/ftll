@@ -535,11 +535,6 @@ impl<B: Backend> Orchestrator<B> {
         self.live.subscribe()
     }
 
-    /// Live subscribers right now. Each open subscription holds one.
-    pub fn live_subscribers(&self) -> usize {
-        self.live.receiver_count()
-    }
-
     /// Runs `f` on the store, on the blocking pool.
     pub(crate) async fn with<T: Send + 'static>(
         &self,

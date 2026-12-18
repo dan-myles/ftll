@@ -60,16 +60,9 @@ pub struct Files {
     indexes: Mutex<HashMap<PathBuf, Arc<index::Index>>>,
     /// One lock per file being saved, so two saves of it check and write one at a time.
     saves: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
-    /// Content searches' workers, for tests.
-    pub greps: Arc<grep::Gauge>,
 }
 
 impl Files {
-    /// Changes the limits for indexes started and searches run after this.
-    pub fn set_limits(&self, limits: Limits) {
-        *lock(&self.limits) = limits;
-    }
-
     pub fn limits(&self) -> Limits {
         *lock(&self.limits)
     }

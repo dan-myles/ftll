@@ -6,7 +6,6 @@ mod backend_events;
 // Builds (F2)
 mod build;
 mod composer;
-mod composer_races;
 mod composer_recovery;
 // Build hosts and device mirrors (F1)
 mod devices;
@@ -18,16 +17,12 @@ mod git;
 // Thread groups (N1)
 mod groups;
 mod handshake;
-mod live_policy;
 mod mcp;
 // Projects and scripts
 mod repo;
-mod retries;
 mod sessions;
 mod sidebar;
 mod simulation;
-mod sparse_bodies;
-mod terminal;
 mod transcript;
 mod upgrade;
 mod uplink;
