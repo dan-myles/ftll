@@ -97,13 +97,6 @@ echo LoadState=not-found"#,
             only("plists", app.join("Contents/Info.plist").to_str().unwrap());
         }
     }
-
-    #[cfg(unix)]
-    pub fn opencode(&self, version: &str) -> PathBuf {
-        let path = self.home.join("opencode");
-        script(&path, &format!("echo 'opencode v{version}'"));
-        path
-    }
 }
 
 #[cfg(unix)]

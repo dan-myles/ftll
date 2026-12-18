@@ -33,9 +33,6 @@ zeroize.workspace = true
 
 [dev-dependencies]
 ftll-chart.workspace = true
-# Boat machines (V1): the e2e's stand-in provider, its key vault and hashes.
-ftll-provision.workspace = true
-ftll-secrets.workspace = true
 base64.workspace = true
 sha2.workspace = true
 ftll-release = { workspace = true, features = ["sign"] }
@@ -45,16 +42,12 @@ ftll-client.workspace = true
 ftll-store.workspace = true
 ftll-link.workspace = true
 ftll-testkit.workspace = true
-# Thread transfer (H9): the `ftll` this crate's tests start can stop a move at a step.
 ftll-commander = { workspace = true, features = ["test-seams"] }
 # Read an additional runtime ceiling from the disposable satellite's directory.
 ftll-satellite = { workspace = true, features = ["test-seams"] }
 serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-png.workspace = true
 
 [lints]
 workspace = true

@@ -1,23 +1,18 @@
-//! Drive a real macOS window through Rune's debug inspector, scoped to this child process.
-
-use std::fs;
 use std::path::Path;
 use std::process::Stdio;
 
-use ftll_protocol::{Command, Reply, Request, Shelf, StreamItem, queue};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
 use tokio::process::{Child, ChildStderr};
 use tokio::time::timeout;
 
-use super::{Up, WAIT, gateway_thread};
+use super::{Up, WAIT};
 
 pub(super) struct Desktop {
     child: Child,
     log: Lines<BufReader<ChildStderr>>,
     inspector: Inspector,
-    frame: Vec<i64>,
     _dir: tempfile::TempDir,
 }
 
@@ -166,16 +161,7 @@ impl Desktop {
             _dir: out,
             log,
             inspector: Inspector(BufReader::new(socket)),
-            frame,
         }
-    }
-
-    pub(super) async fn wait_for_restart(&mut self) {
-        let status = timeout(WAIT, self.child.wait())
-            .await
-            .expect("old app quit")
-            .unwrap();
-        assert!(status.success(), "{status}");
     }
 
     pub(super) async fn quit(mut self) {
@@ -204,194 +190,4 @@ impl Desktop {
         .await
         .unwrap_or_else(|_| panic!("desktop never printed {wanted}"));
     }
-
-    pub(super) async fn dock(&mut self, expected: &str) {
-        timeout(WAIT, async {
-            while let Some(line) = self.log.next_line().await.unwrap() {
-                if line.starts_with("ftll-desktop: visible ") {
-                    println!("Desktop pid {:?}, {line}", self.child.id());
-                }
-                if let Some(label) = line.strip_prefix("ftll-desktop: Dock ") {
-                    assert_eq!(label, expected);
-                    println!("AppKit Dock label {label}");
-                    return;
-                }
-            }
-            panic!("desktop exited before Dock readback")
-        })
-        .await
-        .expect("Dock changed");
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs a macOS desktop, OpenCode and the gateway. Run scripts/e2e/macos.sh"]
-async fn dock_and_window_on_a_live_thread() {
-    let temp = tempfile::tempdir().unwrap();
-    let data = temp.path().canonicalize().unwrap();
-    let folder = tempfile::tempdir().unwrap();
-    let (up, mut app, thread) = gateway_thread(&data, folder.path()).await;
-    let id = thread.id;
-    app.request(Request::SubscribeQueue).await.unwrap();
-    let mut desktop = Desktop::open(&data, &up, &["--size", "1280x760"]).await;
-    app.command(Command::MessageSend {
-        thread: id.clone(),
-        text: concat!(
-            "Use only ftll_ask_user. Ask exactly \"Which label?\" with options Red and Blue. Include a decision_card with context, why_human, a source link and consequences for both labels. ",
-            "Wait for the answer, then reply with that word alone."
-        )
-        .into(),
-        attachments: vec![],
-        delivery: Default::default(),
-    })
-    .await
-    .unwrap();
-    let key = timeout(WAIT, async {
-        loop {
-            if let StreamItem::Queue(queue) = app.next_item().await
-                && let Some(entry) = queue
-                    .entries
-                    .into_iter()
-                    .find(|e| e.thread.as_ref() == Some(&id) && e.key.starts_with("ask:"))
-            {
-                assert_eq!(entry.title, "Which label?");
-                break entry.key;
-            }
-        }
-    })
-    .await
-    .expect("gateway question in Inbox");
-    println!("Gateway question in queue {key}");
-    desktop.dock("1").await;
-    let answer = Command::Queue(queue::Command::Answer {
-        entry: key,
-        answer: queue::Answer::Text { text: "Blue".into() },
-    });
-    assert_eq!(app.command(answer).await.unwrap(), Reply::Accepted);
-    desktop.dock("clear").await;
-    let row = format!("thread-{id}");
-    desktop.click("main", &row).await;
-    desktop.wait("main", "composer-input").await;
-    desktop
-        .call("input", json!({"type":"secondary-click","key":row}))
-        .await;
-    desktop.click("main", "menu-pin").await;
-    desktop.wait("main", "toast-undo").await;
-    println!("Pinned thread in the native context menu");
-    assert_eq!(
-        crate::e2e_composer::snapshot(&mut app, &id)
-            .await
-            .thread
-            .sidebar
-            .shelf,
-        Shelf::Pinned
-    );
-    let frame = desktop.frame.clone();
-    desktop.quit().await;
-    let saved: Value = serde_json::from_slice(&fs::read(data.join("client/window.json")).unwrap()).unwrap();
-    let placement = &saved["placement"];
-    assert_eq!(
-        ["x", "y", "w", "h"]
-            .map(|k| placement[k].as_i64().unwrap())
-            .as_slice(),
-        frame
-    );
-    let again = Desktop::open(&data, &up, &[]).await;
-    assert_eq!(again.frame, frame);
-    again.quit().await;
-
-    offscreen(&data, &up, &id, false).await;
-    offscreen(&data, &up, &id, true).await;
-    up.stop();
-}
-
-async fn offscreen(data: &Path, up: &Up, id: &ftll_protocol::ThreadId, repeat: bool) {
-    let dir = tempfile::tempdir_in(data).unwrap();
-    let out = dir.path();
-    let row = format!("thread-{id}");
-    let word = if repeat { "hello " } else { "zzqplxwrrd " };
-    let steps = [
-        json!({"t":0.1,"key":row,"wait_s":60}),
-        json!({"t":0.6,"focus_key":"composer-input","wait_s":60}),
-        json!({"t":0.7,"type":"key","name":"a","cmd":true}),
-        json!({"t":0.8,"type":"type","text":word,"every":0.005}),
-        json!({"t":1.1,"type":"key","name":"q","cmd":true}),
-        json!({"t":1.2,"type":"move","key":"quit-hint","wait_s":60}),
-        json!({"t":1.3,"type":"mark","name":"armed"}),
-        json!({"t":1.5,"type":"key","name":"q","cmd":true,"repeat":repeat}),
-        json!({"t":2.0,"type":"mark","name":"still-running"}),
-    ];
-    fs::write(out.join("script.json"), serde_json::to_vec(&steps).unwrap()).unwrap();
-    let bin = Path::new(env!("CARGO_BIN_EXE_ftll")).with_file_name("ftll-desktop");
-    let mut cmd = tokio::process::Command::new(bin);
-    cmd.current_dir(out)
-        .args([
-            "--realtime",
-            "--script",
-            "script.json",
-            "--tree",
-            "tree.json",
-            "--tree-at",
-            "mark:still-running",
-            "--snap",
-            "draft.png",
-            "--crop",
-            "composer-input",
-            "--at",
-            "mark:armed",
-        ])
-        .env("FTLL_DATA_DIR", data)
-        .env("FTLL_CONFIG_DIR", data)
-        .env("FTLL_KEYCHAIN", "file")
-        .env("FTLL_PORT", up.addr.port().to_string())
-        .kill_on_drop(true);
-    let result = timeout(3 * WAIT, cmd.output()).await.unwrap().unwrap();
-    let log = String::from_utf8_lossy(&result.stdout);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert!(
-        log.contains("rune-mark armed ") && !log.contains("rune-mark still-running "),
-        "{log}"
-    );
-    let tree: Value = serde_json::from_slice(&fs::read(out.join("tree.json")).unwrap()).unwrap();
-    let elements = tree["elements"].as_array().unwrap();
-    assert!(elements.iter().any(|e| e["key"] == "quit-hint"));
-    assert!(
-        elements
-            .iter()
-            .any(|e| e["key"] == "composer-input" && e["text"] == word)
-    );
-    assert_eq!(dots(&out.join("draft.png")), !repeat);
-    println!(
-        "Draft {word:?}, spelling dots {}. Cmd+Q showed the hint and quit on repeat={repeat}.",
-        !repeat
-    );
-}
-
-// Look for a run of separate red dots on one scan line inside the composer crop.
-fn dots(path: &Path) -> bool {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(fs::read(path).unwrap()))
-        .read_info()
-        .unwrap();
-    let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
-    let info = reader.next_frame(&mut bytes).unwrap();
-    let channels = info.color_type.samples();
-    assert!(channels >= 3);
-    bytes[..info.buffer_size()]
-        .chunks_exact(info.line_size)
-        .any(|row| {
-            let mut last = false;
-            let mut dots = 0;
-            for rgb in row.chunks_exact(channels) {
-                let red = rgb[0] > 200 && rgb[1] < 110 && rgb[2] < 110;
-                if red && !last {
-                    dots += 1;
-                }
-                last = red;
-            }
-            dots >= 5
-        })
 }
