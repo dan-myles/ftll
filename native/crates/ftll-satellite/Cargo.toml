@@ -60,7 +60,6 @@ test-seams = []
 [dev-dependencies]
 # Its own tests build it with the seams.
 ftll-satellite = { path = ".", features = ["test-seams"] }
-ftll-client.workspace = true
 ftll-link.workspace = true
 ftll-testkit.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

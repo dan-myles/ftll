@@ -246,11 +246,6 @@ impl<B: Backend> Orchestrator<B> {
         if !already {
             self.park(thread.clone(), Some(branch)).await?;
         }
-        // Test seam: stop here, as a satellite killed between the two steps would.
-        #[cfg(feature = "test-seams")]
-        if self.git.halt_after_park.load(std::sync::atomic::Ordering::SeqCst) {
-            return Ok(false);
-        }
         let removed = git(&root, ["worktree", "remove", "--", workspace.path.as_str()])
             .deadline(run::WRITE)
             .output()

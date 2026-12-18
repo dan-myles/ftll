@@ -2562,7 +2562,6 @@ dependencies = [
  "cap-std",
  "ftll-backend",
  "ftll-blobs",
- "ftll-client",
  "ftll-keychain",
  "ftll-link",
  "ftll-mcp",

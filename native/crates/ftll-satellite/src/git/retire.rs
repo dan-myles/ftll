@@ -229,10 +229,6 @@ impl<B: Backend> Orchestrator<B> {
                 Some(serde_json::to_string(&branches).map_err(io)?),
             )
             .await?;
-            #[cfg(feature = "test-seams")]
-            if self.git.halt_after_park.load(std::sync::atomic::Ordering::SeqCst) {
-                return Ok(false);
-            }
         }
         if let Err(e) = fs::rename(&dirs.root, &dirs.retired).await {
             if explicit.is_none() {
