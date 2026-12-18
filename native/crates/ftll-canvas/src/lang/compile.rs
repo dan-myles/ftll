@@ -578,7 +578,11 @@ impl Scope<'_> {
         for (name, raw, _) in &args.named {
             // The queue entry an option or a whatif answers: a key, kept as the intent.
             if name == "entry" && block.press == Press::Decide {
-                entry = Some(key(raw)?);
+                // `entry=none` says there is no queue entry: the option says its title.
+                entry = match raw {
+                    Raw::Word(w) if w == "none" => None,
+                    raw => Some(key(raw)?),
+                };
                 continue;
             }
             // A slot given by name: `metric "CPU" value=@machine:forge.cpu`.

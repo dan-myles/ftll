@@ -109,6 +109,8 @@ pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32
     // Chips that say nowhere line up along the bottom of the work area, in order: the one
     // decision a screen asks for sits where the studies put it.
     let mut row_x = work[0] + CHIP_INSET;
+    // The bottom of what top-level blocks take so far, for blocks that say nowhere.
+    let mut flow_y = work[1] + CHIP_INSET - FLOW_GAP;
     for node in &doc.nodes {
         if matches!(node.kind.as_str(), "say" | "decide" | "open")
             && node.id.parent().is_none()
@@ -170,10 +172,62 @@ pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32
             );
             continue;
         }
-        let geom = place(node, parent, &out, live);
+        let mut geom = place(node, parent, &out, live);
+        // A top-level block that says nowhere flows below what is already placed, in reading
+        // order, rather than landing on the work area's corner over the title.
+        if node.id.parent().is_none() {
+            let unplaced = !node.props.contains_key("at")
+                && !matches!(
+                    node.kind.as_str(),
+                    "strand" | "field" | "grains" | "group" | "path" | "line"
+                );
+            if unplaced {
+                geom.rect[0] = work[0] + CHIP_INSET;
+                geom.rect[1] = flow_y + FLOW_GAP;
+            }
+            if geom.curve.is_none() {
+                flow_y = flow_y.max(geom.rect[1] + estimated_height(node, &geom));
+            }
+        }
         out.insert(node.id.clone(), geom);
     }
     out
+}
+
+/// The gap above a block flowed below the ones placed before it.
+const FLOW_GAP: f32 = 24.0;
+
+/// About how tall a block draws when its content decides: enough to flow the next one below it.
+fn estimated_height(node: &Node, g: &Geom) -> f32 {
+    if g.rect[3] > 0.0 {
+        return g.rect[3];
+    }
+    let chars: usize = node.text.iter().map(|t| t.chars().count()).sum();
+    let lines = |per_line: f32, width: f32| (chars as f32 * per_line / width.max(160.0)).ceil().max(1.0);
+    let width = if g.rect[2] > 0.0 { g.rect[2] } else { 420.0 };
+    match node.kind.as_str() {
+        "text" => {
+            let (per, lh) = match node.props.get("style") {
+                Some(Value::Word(w)) if w == "title" || w == "display" => (11.0, 30.0),
+                Some(Value::Word(w)) if w == "caption" || w == "label" => (7.0, 18.0),
+                _ => (8.5, 24.0),
+            };
+            lines(per, width) * lh
+        }
+        "label" => 46.0,
+        "metric" => 76.0,
+        "tag" => 30.0,
+        "deadline" => 18.0 + lines(8.0, width) * 22.0,
+        "waiting" | "calm" => 52.0,
+        "decided" => match node.props.get("items") {
+            Some(Value::List(items)) => items.len() as f32 * 20.0,
+            _ => 20.0,
+        },
+        "option" => 300.0,
+        "compare" => 36.0 + 340.0,
+        "whatif" => 200.0,
+        _ => 40.0,
+    }
 }
 
 /// The gap between a compare's columns.

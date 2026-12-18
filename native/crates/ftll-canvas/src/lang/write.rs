@@ -56,10 +56,17 @@ pub fn write(doc: &Document) -> String {
             }
         }
         match &node.act {
-            Some(Intent::Decide { entry, option }) => {
+            // A decide chip names its entry in its slot; an option or a whatif by `entry=`.
+            Some(Intent::Decide { entry, option }) if node.kind == "decide" => {
                 let _ = write!(out, " {entry}");
                 if let Some(o) = option {
                     let _ = write!(out, " option={o}");
+                }
+            }
+            Some(Intent::Decide { entry, option }) => {
+                let _ = write!(out, " entry={entry}");
+                if let Some(o) = option {
+                    let _ = write!(out, " pick={o}");
                 }
             }
             Some(Intent::Open { source, id }) => {
