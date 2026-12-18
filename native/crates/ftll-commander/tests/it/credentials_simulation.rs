@@ -72,6 +72,16 @@ struct Opencode {
 }
 
 impl Store for Opencode {
+    #[cfg(unix)]
+    fn revoke(&self, _: BTreeSet<String>) -> BoxFuture<'_, ()> {
+        panic!("no proxy runs in the credential store simulation")
+    }
+
+    #[cfg(unix)]
+    fn alias_models(&self) -> BoxFuture<'_, Result<BTreeSet<String>, String>> {
+        panic!("no aliases in the credential store simulation")
+    }
+
     fn op(&self, op: CredentialOp) -> BoxFuture<'_, Result<CredentialAnswer, String>> {
         let answer = match op {
             CredentialOp::List => Ok(CredentialAnswer::List(self.credentials.lock().unwrap().clone())),

@@ -125,6 +125,52 @@ impl Credentials {
             }
         }
         applier.set_aliases(providers).await.map_err(|e| e.message)?;
-        Ok(keep)
+        // OpenCode reloads its file asynchronously. A retry immediately
+        // after restoring a login must see the new provider.
+        let expected = gateway.routes().catalog();
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
+            loop {
+                tick.tick().await;
+                if self.store.alias_models().await? == expected {
+                    return Ok(keep);
+                }
+            }
+        })
+        .await
+        .map_err(|_| "OpenCode did not load the thread logins.")?
+    }
+}
+
+impl<B: ftll_backend::Backend> crate::Orchestrator<B> {
+    /// Stop only the runs using these aliases. Both the terminal event and
+    /// OpenCode's interrupt are conditional on the captured run ID.
+    pub(super) async fn revoke_logins(&self, aliases: BTreeSet<String>) {
+        let runs = self
+            .with(move |inner, _| {
+                let mut runs = Vec::new();
+                for (thread, active) in &inner.active {
+                    let Some(model) = inner.store.thread(thread).ok().flatten().and_then(|t| t.model) else {
+                        continue;
+                    };
+                    if super::provider_of(&model).is_some_and(|p| aliases.contains(p)) {
+                        let waiting = inner.waiting.get(thread).into_iter().flatten();
+                        for run in waiting.chain(std::iter::once(active)) {
+                            runs.push((thread.clone(), run.clone()));
+                        }
+                    }
+                }
+                runs
+            })
+            .await;
+        for (thread, run) in runs {
+            self.fail_run(thread.clone(), run.clone(), super::LOGIN_GONE.into())
+                .await;
+            if let (Ok(backend), Ok(session)) = (self.backend(), self.session(&thread).await)
+                && backend.interrupt(&session, &run).await.is_err()
+            {
+                tracing::warn!(%thread, "could not interrupt the revoked login's run");
+            }
+        }
     }
 }

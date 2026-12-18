@@ -538,10 +538,11 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
         },
         &file,
     );
-    let (sink, _events) = ftll_satellite::backends::channel();
+    let (sink, events) = ftll_satellite::backends::channel();
     let backend = Arc::new(OpenCode::start(&config, sink).await.unwrap());
     let oc = backend.client().unwrap();
     let orchestrator = Orchestrator::new(Store::open_in_memory().unwrap(), Some(backend)).unwrap();
+    let follow = tokio::spawn(orchestrator.clone().follow_backend(events));
     let applier = loadout::Applier::open(
         dir,
         Blobs::new(data.join("blobs")),
@@ -565,7 +566,7 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
     let mut a = login("acc_a", "old-login-canary");
     a.kind = Kind::Endpoint;
     a.active = true;
-    let apply = async |accounts: Vec<Wanted>| {
+    let push = async |accounts: Vec<Wanted>, endpoint: &Endpoint| {
         let endpoints = if accounts.is_empty() {
             Vec::new()
         } else {
@@ -581,6 +582,7 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
             .await
             .unwrap();
     };
+    let apply = async |accounts| push(accounts, &endpoint).await;
     let open = async || {
         credentials
             .open_gateway(
@@ -616,6 +618,7 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
             .status()
     };
     assert_eq!(ask(old).await, 401);
+    assert_eq!(ask(old).await, 401); // The refusal sticks without another upstream attempt.
     a.value = Value::key(STAND_IN_KEY);
     a.version += 1;
     apply(vec![a.clone()]).await;
@@ -659,6 +662,157 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
             format!("Bearer {STAND_IN_KEY}")
         ]
     );
+    // Restore the same alias on a server that holds a response open. Revoke
+    // it while the real session is generating, then retry on the restored key.
+    use ftll_protocol::{
+        Command, Event, Reply, RequestId, RunOutcome, ThreadStatus, TurnItemBody, composer::Delivery,
+    };
+    use tokio::io::AsyncReadExt;
+    let held = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut slow = endpoint.clone();
+    slow.base_url = format!("http://{}/v1", held.local_addr().unwrap());
+    a.version += 1;
+    push(vec![a.clone()], &slow).await;
+    let project_dir = tempfile::tempdir().unwrap();
+    let command = async |id: &str, command| orchestrator.handle(RequestId(id.into()), command).await.unwrap();
+    let Reply::Project { project } = command(
+        "project",
+        Command::ProjectAdd {
+            path: project_dir.path().to_str().unwrap().into(),
+        },
+    )
+    .await
+    else {
+        panic!("project")
+    };
+    let Reply::Thread { thread } = command(
+        "thread",
+        Command::ThreadCreate {
+            project: project.id,
+            title: Some("Revocation".into()),
+            model: Some(model.clone()),
+            workspace: Default::default(),
+        },
+    )
+    .await
+    else {
+        panic!("thread")
+    };
+    let send = async |id: &str| {
+        let Reply::MessageSent { run, .. } = command(
+            id,
+            Command::MessageSend {
+                thread: thread.id.clone(),
+                text: "Reply with pong".into(),
+                attachments: vec![],
+                delivery: Delivery::Queue,
+            },
+        )
+        .await
+        else {
+            panic!("send")
+        };
+        run
+    };
+    let mut live = orchestrator.live();
+    let run = timeout(wait, send("first")).await.unwrap();
+    // OpenCode may generate a title alongside the turn. Hold every request
+    // open until the thread itself has received a partial reply.
+    let mut streams = Vec::new();
+    timeout(wait, async {
+        loop {
+            tokio::select! {
+                socket = held.accept() => {
+                    let (socket, _) = socket.unwrap();
+                    streams.push(partial_reply(socket).await);
+                }
+                record = live.recv() => match record.unwrap().event {
+                    Event::ItemUpserted {item} if item.run.as_ref() == Some(&run) && matches!(&item.body, TurnItemBody::AssistantMessage {text,..} if text.contains("partial")) => break,
+                    Event::ItemTextAppended {thread: id, text, ..} if id == thread.id && text.contains("partial") => break,
+                    Event::RunFinished {run: id, outcome, ..} if id == run => panic!("early finish: {outcome:?}"),
+                    _ => {}
+                }
+            }
+        }
+    }).await.unwrap();
+    assert!(!streams.is_empty());
+    timeout(wait, apply(vec![])).await.unwrap();
+    for mut stream in streams {
+        assert_eq!(timeout(wait, stream.read(&mut [0])).await.unwrap().unwrap(), 0);
+    }
+    let id = thread.id.clone();
+    let view = orchestrator
+        .read(move |s| s.thread_snapshot(&id).unwrap().unwrap())
+        .await;
+    assert_eq!(view.thread.status, ThreadStatus::Failed);
+    assert!(view.items.iter().any(|i| i.run.as_ref() == Some(&run) &&
+        matches!(&i.body, TurnItemBody::Error {message} if message.contains("Restore it in Accounts, then retry"))));
+    a.version += 1;
+    apply(vec![a]).await;
+    let retry = timeout(wait, send("retry")).await.unwrap();
+    timeout(wait, async {
+        loop {
+            if let Event::RunFinished { run, outcome, .. } = live.recv().await.unwrap().event
+                && run == retry
+            {
+                assert_eq!(outcome, RunOutcome::Completed);
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let view = orchestrator
+        .read(move |s| s.thread_snapshot(&thread.id).unwrap().unwrap())
+        .await;
+    assert!(view.items.iter().any(|item| item.run.as_ref() == Some(&retry)
+        && matches!(&item.body, TurnItemBody::AssistantMessage {text, ..} if text.trim() == "pong")));
+    // The turn and OpenCode's background generation use the restored key.
+    assert_eq!(
+        &seen.lock().unwrap()[2..],
+        &[format!("Bearer {STAND_IN_KEY}"), format!("Bearer {STAND_IN_KEY}")]
+    );
+    follow.abort();
     credentials.forget_all().await.unwrap();
     assert!(!ftll_opencode::watchdog::group_alive(pid));
+}
+
+async fn partial_reply(socket: tokio::net::TcpStream) -> tokio::net::TcpStream {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let mut stream = BufReader::new(socket);
+    let mut size = None;
+    let mut auth = false;
+    loop {
+        let mut line = String::new();
+        assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+        if let Some(len) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            size = Some(len.trim().parse::<usize>().unwrap());
+        }
+        auth |= line
+            .trim()
+            .eq_ignore_ascii_case(&format!("authorization: Bearer {STAND_IN_KEY}"));
+    }
+    assert!(auth);
+    stream.read_exact(&mut vec![0; size.unwrap()]).await.unwrap();
+    let mut socket = stream.into_inner();
+    socket
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    for delta in [
+        json!({"role":"assistant"}),
+        json!({"content":"partial"}),
+        json!({"content":" reply"}),
+    ] {
+        let chunk = json!({"id":"c1","object":"chat.completion.chunk","created":1,"model":"stand-in",
+            "choices":[{"index":0,"delta":delta,"finish_reason":null}]});
+        socket
+            .write_all(format!("data: {chunk}\n\n").as_bytes())
+            .await
+            .unwrap();
+    }
+    socket
 }

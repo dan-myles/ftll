@@ -43,7 +43,7 @@ fn tag(id: &str) -> String {
     hash[..16].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn alias(id: &AccountId) -> String {
+pub(super) fn alias(id: &AccountId) -> String {
     format!("ftll-pin-{}", tag(id.as_str()))
 }
 

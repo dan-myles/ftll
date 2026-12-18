@@ -24,6 +24,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
@@ -38,6 +39,7 @@ struct Target {
     endpoint: Endpoint,
     key: Secret,
     relay: Relay,
+    revoked: watch::Sender<bool>,
 }
 
 impl Target {
@@ -67,6 +69,7 @@ impl Target {
             url,
             key,
             endpoint: endpoint.clone(),
+            revoked: watch::channel(false).0,
             relay: Relay {
                 account: account.id.clone(),
                 version: account.version,
@@ -179,19 +182,30 @@ impl Gateway {
             .clone()
     }
 
-    pub(super) fn restrict(&mut self, accounts: &[Wanted], endpoints: &BTreeMap<String, Endpoint>) {
+    pub(super) fn restrict(
+        &mut self,
+        accounts: &[Wanted],
+        endpoints: &BTreeMap<String, Endpoint>,
+    ) -> BTreeSet<String> {
+        let mut removed = BTreeSet::new();
         let mut live = self.state.live.write().unwrap_or_else(PoisonError::into_inner);
         live.targets.retain(|id, t| {
-            accounts.iter().any(|a| {
+            let keep = accounts.iter().any(|a| {
                 a.id == *id
                     && a.version == t.relay.version
                     && matches!(a.kind, ftll_protocol::credential::Kind::Endpoint)
                     && endpoints.get(&a.integration) == Some(&t.endpoint)
                     && a.value == Credential::key(t.key.expose())
-            })
+            });
+            if !keep {
+                t.revoked.send_replace(true);
+                removed.insert(super::aliases::alias(id));
+            }
+            keep
         });
         let Live { targets, routes } = &mut *live;
         Arc::make_mut(routes).retain(|id| targets.contains_key(id));
+        removed
     }
 
     pub(super) async fn reconcile(
@@ -283,7 +297,7 @@ async fn serve(listener: TcpListener, state: Arc<State>, side: Side) {
 
 fn rejected(status: StatusCode) -> Response<Body> {
     let message = if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-        "This thread's login is unavailable. Check Accounts and retry."
+        super::LOGIN_GONE
     } else {
         "The login proxy could not complete this request."
     };
@@ -316,21 +330,16 @@ impl State {
             .and_then(|s| s.strip_prefix("Bearer "))
             .filter(|t| is_token(t) && headers.next().is_none())
             .ok_or(denied)?;
-        let (routes, target) = {
+        {
             let live = self.live.read().unwrap_or_else(PoisonError::into_inner);
-            let target = match side {
-                Side::Ingress if !live.routes.accepts(token) => return Err(denied),
-                Side::Ingress => None,
-                Side::Egress => Some(
-                    live.targets
-                        .values()
-                        .find(|t| t.relay.token.expose() == token)
-                        .ok_or(denied)?
-                        .clone(),
-                ),
+            let valid = match side {
+                Side::Ingress => live.routes.accepts(token),
+                Side::Egress => live.targets.values().any(|t| t.relay.token.expose() == token),
             };
-            (live.routes.clone(), target)
-        };
+            if !valid {
+                return Err(denied);
+            }
+        }
         let bytes = timeout(
             Duration::from_secs(30),
             Limited::new(body, MAX_FRAME_BYTES).collect(),
@@ -342,45 +351,52 @@ impl State {
         let body: Value = serde_json::from_slice(&bytes).map_err(|_| StatusCode::BAD_REQUEST)?;
         let model = body["model"].as_str().ok_or(denied)?;
         let streaming = body["stream"] == true;
-        let (reply, secret) = match target {
-            None => {
-                self.live
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .routes
-                    .authorize(model, token)
-                    .ok_or(denied)?;
-                (
-                    self.running
-                        .forward(&routes, token, body)
-                        .await
-                        .map_err(|_| failed)?,
-                    routes.proxy_key().clone(),
-                )
-            }
-            Some(target) => {
-                let current = self
-                    .live
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .targets
-                    .get(&target.relay.account)
-                    .is_some_and(|live| Arc::ptr_eq(&target, live));
-                if !current || !target.endpoint.models.iter().any(|m| m.id == model) {
-                    return Err(denied);
+        // Subscribe under the same lock that authorizes the body. A rotation
+        // between the headers and body must invalidate this request too.
+        let (routes, target, mut revoked) = {
+            let live = self.live.read().unwrap_or_else(PoisonError::into_inner);
+            let target = match side {
+                Side::Ingress => {
+                    let (id, _) = live.routes.authorize(model, token).ok_or(denied)?;
+                    live.targets.get(id)
                 }
-                let response = self
+                Side::Egress => live.targets.values().find(|t| {
+                    t.relay.token.expose() == token && t.endpoint.models.iter().any(|m| m.id == model)
+                }),
+            }
+            .ok_or(denied)?;
+            (live.routes.clone(), target.clone(), target.revoked.subscribe())
+        };
+        let send = async {
+            match side {
+                Side::Ingress => self
+                    .running
+                    .forward(&routes, token, body)
+                    .await
+                    .map(|r| (r, routes.proxy_key().clone()))
+                    .map_err(|_| failed),
+                Side::Egress => self
                     .http
                     .post(target.url.clone())
                     .bearer_auth(target.key.expose())
                     .json(&body)
                     .send()
                     .await
-                    .map_err(|_| failed)?;
-                (response, target.key.clone())
+                    .map(|r| (r, target.key.clone()))
+                    .map_err(|_| failed),
             }
         };
+        let (reply, secret) = tokio::select! {
+            biased;
+            _ = revoked.wait_for(|v| *v) => return Err(denied),
+            result = send => result?,
+        };
         let status = reply.status();
+        if matches!(side, Side::Egress) && matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+        {
+            // Never retry this credential, even on another open connection.
+            target.revoked.send_replace(true);
+        }
         if !status.is_success() {
             return Err(if status.is_client_error() { status } else { failed });
         }
@@ -392,11 +408,16 @@ impl State {
         // Never release a partial line. An endpoint can echo its Authorization
         // across two HTTP chunks, even in a successful SSE response.
         let chunks = stream::try_unfold(
-            (reply, MAX_FRAME_BYTES, bytes::BytesMut::new(), secret),
-            |(mut reply, mut left, mut pending, secret)| async move {
+            (reply, MAX_FRAME_BYTES, bytes::BytesMut::new(), secret, revoked),
+            |(mut reply, mut left, mut pending, secret, mut revoked)| async move {
                 let error = || io::Error::other("incomplete login response");
                 loop {
-                    let end = match reply.chunk().await.map_err(|_| error())? {
+                    let chunk = tokio::select! {
+                        biased;
+                        _ = revoked.wait_for(|v| *v) => return Err(error()),
+                        chunk = reply.chunk() => chunk.map_err(|_| error())?,
+                    };
+                    let end = match chunk {
                         Some(bytes) => {
                             left = left.checked_sub(bytes.len()).ok_or_else(error)?;
                             let before = pending.len();
@@ -416,7 +437,7 @@ impl State {
                     {
                         return Err(error());
                     }
-                    return Ok(Some((Frame::data(data), (reply, left, pending, secret))));
+                    return Ok(Some((Frame::data(data), (reply, left, pending, secret, revoked))));
                 }
             },
         );

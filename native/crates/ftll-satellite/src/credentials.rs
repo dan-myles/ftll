@@ -58,11 +58,33 @@ fn rpc(code: ErrorCode, message: impl Into<String>) -> RpcError {
 
 /// The harness's credential store, as the satellite reaches it.
 pub trait Store: Send + Sync {
+    #[cfg(unix)]
+    fn revoke(&self, aliases: BTreeSet<String>) -> BoxFuture<'_, ()>;
+    #[cfg(unix)]
+    fn alias_models(&self) -> BoxFuture<'_, Result<BTreeSet<String>, String>>;
     fn op(&self, op: CredentialOp) -> BoxFuture<'_, Result<CredentialAnswer, String>>;
     fn sign_in(&self, step: SignInStep) -> BoxFuture<'_, Result<SignInOutcome, String>>;
 }
 
 impl<B: Backend> Store for crate::orchestrator::Orchestrator<B> {
+    #[cfg(unix)]
+    fn revoke(&self, aliases: BTreeSet<String>) -> BoxFuture<'_, ()> {
+        Box::pin(self.revoke_logins(aliases))
+    }
+
+    #[cfg(unix)]
+    fn alias_models(&self) -> BoxFuture<'_, Result<BTreeSet<String>, String>> {
+        Box::pin(async move {
+            let backend = self.backend().map_err(|error| error.message)?;
+            let listed = backend.providers().await.map_err(|e| e.to_string())?;
+            let mut models = BTreeSet::new();
+            for provider in listed.providers.iter().filter(|p| p.id.starts_with("ftll-pin-")) {
+                models.extend(provider.models.iter().map(|model| provider.model_ref(model)));
+            }
+            Ok(models)
+        })
+    }
+
     fn op(&self, op: CredentialOp) -> BoxFuture<'_, Result<CredentialAnswer, String>> {
         Box::pin(async move {
             let backend = self.backend().map_err(|error| error.message)?;
@@ -211,6 +233,8 @@ fn reads_as_auth(message: &str) -> bool {
     .any(|needle| message.contains(needle))
 }
 
+const LOGIN_GONE: &str = "This thread's login is unavailable. Restore it in Accounts, then retry.";
+
 impl Logins {
     fn state(&self) -> std::sync::MutexGuard<'_, LoginsState> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -234,6 +258,13 @@ impl Logins {
     pub fn explain(&self, model: Option<&str>, message: &str) -> Option<String> {
         let provider = model.and_then(provider_of)?;
         let state = self.state();
+        if provider.starts_with("ftll-pin-")
+            && (reads_as_auth(message)
+                || message.contains(LOGIN_GONE)
+                || message.contains("Model unavailable"))
+        {
+            return Some(LOGIN_GONE.into());
+        }
         let in_use = state.in_use.get(provider)?;
         if in_use.broken.is_none() && !reads_as_auth(message) {
             return None;
@@ -487,7 +518,10 @@ impl Credentials {
             // A failed or cancelled apply must not let a later launch restore an old key.
             known.usage_targets.retain(|_, endpoint| endpoint.is_none());
             if let Some(pins) = &mut known.pins {
-                pins.gateway.restrict(&accounts, &by_provider);
+                let removed = pins.gateway.restrict(&accounts, &by_provider);
+                if !removed.is_empty() {
+                    self.store.revoke(removed).await;
+                }
             }
         }
         if let Some(applier) = &self.applier {
@@ -715,7 +749,11 @@ impl Credentials {
     pub async fn forget_all(&self) -> Result<(), String> {
         let mut known = self.known.write().await;
         #[cfg(unix)]
-        if let Some(pins) = known.pins.take() {
+        if let Some(mut pins) = known.pins.take() {
+            let removed = pins.gateway.restrict(&[], &BTreeMap::new());
+            if !removed.is_empty() {
+                self.store.revoke(removed).await;
+            }
             let _ = pins.gateway.stop().await;
         }
         *known = Known::default();
