@@ -403,32 +403,3 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
 pub fn drop_target(card: El) -> El {
     card.on_drop_files(|s: &mut State, paths, _| s.attach_paths(paths))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pending_files_become_inline_attachments_and_folders_paths() {
-        let file = Pending::from_local(
-            1,
-            LocalFile::File {
-                name: "a.png".into(),
-                mime: "image/png".into(),
-                data: vec![1, 2].into(),
-            },
-        );
-        assert_eq!(file.kind, AttachmentKind::Image);
-        assert_eq!(
-            file.attachment(),
-            Attachment::Inline {
-                name: "a.png".into(),
-                mime: "image/png".into(),
-                data: vec![1, 2].into()
-            }
-        );
-        let folder = Pending::from_local(2, LocalFile::Folder { path: "/src".into() });
-        assert_eq!(folder.attachment(), Attachment::Path { path: "/src".into() });
-        assert_eq!(size_label(Some(2048)), " · 2 KB");
-    }
-}

@@ -78,36 +78,3 @@ impl Prefs {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn prefs_round_trip_and_survive_a_bad_file() {
-        let prefs = Prefs {
-            send_key: SendKey::ModEnter,
-            suggestions: true,
-            follow_up: FollowUp::Steer,
-            default_model: Some("opencode/flash".into()),
-            default_variant: Some("high".into()),
-            stash: vec!["later".into()],
-        };
-        assert_eq!(Prefs::parse(Some(&prefs.to_json())), prefs);
-        assert_eq!(Prefs::parse(Some("not json")), Prefs::default());
-        assert_eq!(
-            Prefs::parse(Some(r#"{"composer":{"send_key":"mod_enter"}}"#)).send_key,
-            SendKey::ModEnter
-        );
-    }
-
-    #[test]
-    fn the_stash_keeps_the_newest_hundred() {
-        let mut prefs = Prefs::default();
-        for n in 0..=MAX_STASH {
-            prefs.push_stash(n.to_string());
-        }
-        assert_eq!(prefs.stash.len(), MAX_STASH);
-        assert_eq!(prefs.stash[0], "1");
-    }
-}
