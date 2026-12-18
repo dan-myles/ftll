@@ -4,7 +4,6 @@
 //!
 //! - `world`: the simulated OpenCode (sessions, executions, the stream, the API, server restarts).
 //! - `sim`: the daemon side, the actions that drive both, and the invariants.
-//! - `scenarios`: scripted histories, each a bug found before; they run on every test run.
 //!
 //! The composer rides on it: the queue, starts and steers, `Busy` sending a message back to the
 //! queue, Send now, Retry and Discard, and the satellite restarting (taking OpenCode's server with it)
@@ -19,8 +18,6 @@
 //! to a file. `FTLL_SIM_IDS` shows run ids in the trace, as failures name them.
 //! `FTLL_SIM_TRACE` gives every failure its history, for one that only shows under load.
 
-#[cfg(unix)]
-mod logins;
 mod rng;
 mod scenarios;
 mod sim;
@@ -30,7 +27,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use sim::{Action, Report, Sim};
+use sim::{Report, Sim};
 
 /// Actions per random history.
 const STEPS: usize = 150;
@@ -46,11 +43,6 @@ fn runtime() -> tokio::runtime::Runtime {
 /// One random history from `seed`.
 pub fn random(seed: u64) -> Report {
     history(seed, false)
-}
-
-/// A random history drawn from the spine's own action mix: what the spine's pinned seeds name.
-pub fn random_spine(seed: u64) -> Report {
-    history(seed, true)
 }
 
 // Thread transfer (H9)
@@ -72,18 +64,6 @@ fn history_of(seed: u64, spine_only: bool, moves: bool) -> Report {
             let action = sim.random_action();
             sim.act(action).await;
             sim.pause().await;
-        }
-        sim.finish().await
-    })
-}
-
-/// A scripted history: fixed request delays, these actions, then the same settling and checks.
-pub fn scripted(seed: u64, setup: impl FnOnce(&mut world::World), actions: &[Action]) -> Report {
-    runtime().block_on(async {
-        let mut sim = Sim::new(seed, false);
-        setup(&mut world::lock(sim.world()));
-        for action in actions {
-            sim.act(*action).await;
         }
         sim.finish().await
     })

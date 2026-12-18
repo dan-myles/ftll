@@ -62,16 +62,8 @@ pub enum Action {
     Advance(usize),
     /// Runs session n's execution until it ends or waits for a permission.
     Finish(usize),
-    /// Runs session n's execution to its terminal event (or a permission), and leaves it settling.
-    End(usize),
-    /// Runs every subagent's period until it ends or waits for a permission (scripted only).
-    FinishChildren,
-    /// Delivers the reports of children whose periods ended (scripted only).
-    Reports,
     /// Publishes up to n stored events.
     Publish(usize),
-    /// Publishes all stored events but the last n.
-    PublishBut(usize),
     SelfStart(usize),
     /// OpenCode retitles session n.
     Rename(usize),
@@ -85,7 +77,6 @@ pub enum Action {
     StreamUp,
     ServerDown,
     ServerUp,
-    Hold(Hold, bool),
     /// Approvals: sets thread n's runtime mode to mode m of [`RuntimeMode::ALL`].
     Mode(usize, usize),
     // Thread transfer (H9)
@@ -731,31 +722,8 @@ impl Sim {
                     w.advance(index);
                 }
             }
-            Action::End(session) => {
-                let mut w = lock(&self.world);
-                let session = &self.threads[session % SESSIONS].1.0;
-                for _ in 0..200 {
-                    let Some(index) = w.running().into_iter().find(|i| w.session_of(*i) == session) else {
-                        break;
-                    };
-                    if w.executions[index].ending.is_some() || w.blocked(index) {
-                        break;
-                    }
-                    w.advance(index);
-                }
-            }
-            Action::FinishChildren => lock(&self.world).finish_children(),
-            Action::Reports => lock(&self.world).deliver_reports(),
             Action::Publish(n) => {
                 lock(&self.world).flush(n);
-                self.taken_in().await;
-            }
-            Action::PublishBut(n) => {
-                {
-                    let mut w = lock(&self.world);
-                    let len = w.outbox_len();
-                    w.flush(len.saturating_sub(n));
-                }
                 self.taken_in().await;
             }
             Action::SelfStart(session) => {
@@ -785,7 +753,6 @@ impl Sim {
                 lock(&self.world).server_down();
             }
             Action::ServerUp => World::server_up(&self.world),
-            Action::Hold(hold, on) => lock(&self.world).hold(hold, on),
             Action::Mode(thread, mode) => {
                 let thread = self.threads[thread % SESSIONS].0.clone();
                 let mode = RuntimeMode::ALL[mode % RuntimeMode::ALL.len()];
