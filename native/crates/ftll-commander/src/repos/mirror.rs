@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -95,8 +94,6 @@ pub struct Mirrors {
     repos: Mutex<HashMap<RepoKey, Arc<tokio::sync::Mutex<State>>>>,
     placements: Mutex<HashMap<RepoKey, Arc<tokio::sync::Mutex<()>>>>,
     slots: Semaphore,
-    /// Fetches sent to a host, for tests and the doctor.
-    asked: AtomicU64,
     /// For tests: the `upload-pack` a mirror runs on its upstream, to count what the host sees.
     upload_pack: Mutex<Option<String>>,
 }
@@ -113,7 +110,6 @@ impl Mirrors {
             repos: Mutex::default(),
             placements: Mutex::default(),
             slots: Semaphore::new(MAX_FETCHES),
-            asked: AtomicU64::new(0),
             upload_pack: Mutex::default(),
         }
     }
@@ -126,11 +122,6 @@ impl Mirrors {
             .join(host.replace(':', "_"))
             .join(owner)
             .join(format!("{repo}.git"))
-    }
-
-    /// Fetches the host asked for since this commander started.
-    pub fn asked(&self) -> u64 {
-        self.asked.load(Ordering::SeqCst)
     }
 
     #[doc(hidden)]
@@ -191,7 +182,6 @@ impl Mirrors {
             .acquire()
             .await
             .map_err(|_| "the construct is stopping".to_owned())?;
-        self.asked.fetch_add(1, Ordering::SeqCst);
         let upload_pack = lock(&self.upload_pack).clone();
         let started = ftll_store::now();
         match update(

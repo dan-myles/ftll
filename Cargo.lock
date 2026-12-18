@@ -2351,7 +2351,6 @@ dependencies = [
  "ftll-backend",
  "ftll-blobs",
  "ftll-client",
- "ftll-commander",
  "ftll-keychain",
  "ftll-link",
  "ftll-mcp",
