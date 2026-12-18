@@ -14,6 +14,25 @@ async fn events_relays_and_machine_notices_reach_their_own_destinations() {
     let relays = Relays::default();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     lock(&relays).insert("git".into(), tx);
+    // This feed's link is the machine's newest.
+    let (ours, theirs) = ftll_link::transport::memory::pair();
+    let accepting = tokio::spawn(async move {
+        let trusted = ftll_link::Trusted::roles([ftll_protocol::link::Role::Satellite]);
+        Link::accept(
+            theirs,
+            ftll_link::LinkConfig::new(ftll_protocol::link::Role::Commander, "hq"),
+            &trusted,
+        )
+        .await
+    });
+    let (link, _incoming, _) = Link::dial(
+        ours,
+        ftll_link::LinkConfig::new(ftll_protocol::link::Role::Satellite, "sat"),
+    )
+    .await
+    .unwrap();
+    let _accepted = accepting.await.unwrap().unwrap();
+    commander.add_link(&machine, crate::core::Generation(1), link);
     let mut batch = Vec::new();
     let mut load = None;
     let mut feed = Feeding {
@@ -93,6 +112,33 @@ async fn events_relays_and_machine_notices_reach_their_own_destinations() {
     }
     assert_eq!(batch, expected);
     assert_eq!(load, Some(reported));
+
+    // An older link of the same machine, still draining, can't put back what the newest replaced.
+    let (mut stale_batch, mut stale_load) = (Vec::new(), None);
+    let mut stale = Feeding {
+        generation: crate::core::Generation(0),
+        commander: &commander,
+        machine: &machine,
+        subscription: &subscription,
+        relays: &relays,
+        batch: &mut stale_batch,
+        load: &mut stale_load,
+    };
+    let down = UplinkNotice::Backend(BackendHealth {
+        id: "test".into(),
+        version: None,
+        healthy: false,
+        error: Some("from an older link".into()),
+        supported: Vec::new(),
+    });
+    stale.take(Inbound::Notify(Payload::json(&down).unwrap()));
+    assert!(
+        commander
+            .fleet()
+            .backend_of(&machine)
+            .is_some_and(|health| health.healthy),
+        "the newest link's health stands"
+    );
     let events = commander.read(|core| core.events().unwrap()).await;
     let applied = Event::Config(ftll_protocol::config::Event::Applied {
         machine,

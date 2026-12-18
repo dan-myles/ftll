@@ -180,14 +180,8 @@ async fn register(
     if let Err(error) = mirror::path(std::path::Path::new(""), &registration.log) {
         return Err(RpcError::new(ErrorCode::BadRequest, error.to_string()));
     }
-    // Fleet UI: its first sample and its backend as the link comes up.
     let (machine, runs) = (registration.machine.clone(), registration.load.running_runs);
-    if let Some(health) = registration.backend.clone() {
-        commander.fleet().backend(&machine, health);
-    }
-    // Build hosts and device mirrors (F1)
-    commander.fleet().labels(&machine, registration.labels.clone());
-    commander.fleet().load(&machine, runs, ftll_store::now());
+    let (backend, labels) = (registration.backend.clone(), registration.labels.clone());
     // Fleet roles (F1): what its pairing granted, narrowed by what it joined for.
     let granted = commander.trust().fleet_of(registration.machine.as_str());
     let duties = ftll_protocol::fleet::settle(granted.as_deref(), registration.fleet.as_deref());
@@ -211,6 +205,14 @@ async fn register(
             tracing::error!(%error, "could not register a satellite");
             RpcError::new(ErrorCode::Internal, error.to_string())
         })?;
+    // Fleet UI: its first sample and its backend, once this link is the machine's newest, so an
+    // older link's notice can't come after and put back what this one replaced.
+    if let Some(health) = backend {
+        commander.fleet().backend(&machine, health);
+    }
+    // Build hosts and device mirrors (F1)
+    commander.fleet().labels(&machine, labels);
+    commander.fleet().load(&machine, runs, ftll_store::now());
     if roled {
         commander.loadouts().changed();
         commander.fleet().touch();
@@ -374,13 +376,29 @@ impl Feeding<'_> {
             return;
         }
 
+        // The machine as it is now comes from its newest link only: an older one still draining
+        // would put back what the newer one replaced.
+        let current = || {
+            self.commander
+                .linked(self.machine)
+                .is_some_and(|linked| linked.generation == self.generation)
+        };
         match payload.decode::<UplinkNotice>() {
             Ok(UplinkNotice::Load(reported)) => *self.load = Some(reported),
-            Ok(UplinkNotice::Backend(health)) => self.commander.fleet().backend(self.machine, health),
+            Ok(UplinkNotice::Backend(health)) if current() => {
+                self.commander.fleet().backend(self.machine, health)
+            }
             // Build hosts and device mirrors (F1)
-            Ok(UplinkNotice::Labels { labels }) => self.commander.fleet().labels(self.machine, labels),
+            Ok(UplinkNotice::Labels { labels }) if current() => {
+                self.commander.fleet().labels(self.machine, labels)
+            }
             // Baku (B1)
-            Ok(UplinkNotice::Tools { tools }) => self.commander.fleet().tools(self.machine, tools),
+            Ok(UplinkNotice::Tools { tools }) if current() => {
+                self.commander.fleet().tools(self.machine, tools)
+            }
+            Ok(UplinkNotice::Backend(_) | UplinkNotice::Labels { .. } | UplinkNotice::Tools { .. }) => {
+                tracing::debug!(machine = %self.machine, "ignored an older link's notice");
+            }
             // A bundle that waited for OpenCode to go idle has now been taken.
             Ok(UplinkNotice::ConfigApplied { rev, hash, took }) => {
                 let (commander, machine) = (self.commander.clone(), self.machine.clone());
