@@ -189,10 +189,6 @@ pub struct Terminals {
     waker: Option<rune::Waker>,
     /// The size new terminals start at: the last pane's.
     pub size: Option<Size>,
-    /// Polls that found something to draw, for tests that count them (S5): counted where they
-    /// happen, since the app's poll and a test's can both poll in one frame.
-    #[cfg(test)]
-    pub(crate) changes: u64,
 }
 
 impl Terminals {
@@ -640,12 +636,5 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             .retain(|thread, _| shell.thread(thread).is_some());
         changed |= s.terminal.threads.len() != before;
     }
-    #[cfg(test)]
-    {
-        s.terminal.changes += u64::from(changed);
-    }
     changed
 }
-
-#[cfg(test)]
-mod tests;

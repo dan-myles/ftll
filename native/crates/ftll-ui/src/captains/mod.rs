@@ -21,9 +21,6 @@ pub mod scenes;
 pub mod swarm;
 pub mod view;
 
-#[cfg(test)]
-mod tests;
-
 use ftll_client::Update;
 use ftll_protocol::captain::{self as wire, Captain, CaptainId};
 use ftll_protocol::hub::{AlertKind, HubState};

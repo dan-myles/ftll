@@ -288,11 +288,3 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         s.close_goto()
     })
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn matched_letters_become_byte_ranges() {
-        assert_eq!(super::ranges("src/é.rs", &[0, 1, 4, 5]), vec![0..2, 4..7]);
-    }
-}

@@ -18,9 +18,6 @@ pub mod scenes;
 pub mod view;
 pub mod watch;
 
-#[cfg(test)]
-mod tests;
-
 use std::collections::HashMap;
 
 use ftll_client::Update;

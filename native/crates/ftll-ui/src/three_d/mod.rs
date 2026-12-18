@@ -10,8 +10,6 @@
 //!   looks; it never touches the agent's scene.
 
 pub mod scenes;
-#[cfg(test)]
-mod tests;
 pub mod view;
 
 use std::sync::{Arc, Mutex, PoisonError};

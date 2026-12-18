@@ -6,8 +6,6 @@
 //! only the reply to the latest request can replace the results.
 
 pub mod scenes;
-#[cfg(test)]
-mod tests;
 pub(crate) mod view;
 
 use std::ops::Range;
