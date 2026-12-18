@@ -361,11 +361,46 @@ pub(crate) fn waiting_on(cx: &Ctx<'_>, node: &Node) -> El {
 pub(crate) fn decided(cx: &Ctx<'_>, node: &Node) -> El {
     let th = cx.theme;
     let p = brand::palette(th);
-    col().gap(space::X1).children(
-        list(node, "items")
-            .into_iter()
-            .map(|item| text::line(th, item, text::CAPTION).color(p.muted_foreground)),
-    )
+    let items = list(node, "items");
+    // Keep the full trail in one paragraph on crowded canvases instead of building
+    // two text nodes and a row per entry.
+    if items.len() * cx.index.len() > 600 {
+        return text::para(th, items.join("\n"), text::UI)
+            .wrap_anywhere()
+            .color(p.muted_foreground);
+    }
+    // Both "14:52 kept ..." and "Yesterday: kept ..." have a short lead-in.
+    fn parts(item: &str) -> Option<(&str, &str)> {
+        item.split_once(' ').filter(|(lead, _)| {
+            let clock = lead.split_once(':').is_some_and(|(h, m)| {
+                (1..=2).contains(&h.len())
+                    && m.len() == 2
+                    && h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit())
+            });
+            clock || (lead.ends_with(':') && lead.chars().count() <= 12)
+        })
+    }
+    let timed = items.iter().any(|item| parts(item).is_some());
+    let latest = items.len().saturating_sub(1);
+    col()
+        .gap(space::X2)
+        .children(items.into_iter().enumerate().map(|(i, item)| {
+            let (when, what) = parts(&item).unwrap_or(("", &item));
+            let ink = if i == latest {
+                p.foreground
+            } else {
+                p.muted_foreground
+            };
+            row()
+                .gap(space::X3)
+                .children(timed.then(|| {
+                    text::para(th, when.trim_end_matches(':'), text::CAPTION)
+                        .w(76.)
+                        .wrap_anywhere()
+                        .color(p.muted_foreground)
+                }))
+                .child(text::para(th, what, text::UI).wrap_anywhere().shrink().color(ink))
+        }))
 }
 
 /// Nothing needs deciding: one calm line, and what would change that.
