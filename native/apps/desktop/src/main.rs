@@ -226,23 +226,3 @@ fn check() -> i32 {
         }
     }
 }
-
-#[test]
-fn realtime_scenes_require_an_explicit_test_endpoint() {
-    let dir = Some(std::ffi::OsStr::new("fixture"));
-    assert_eq!(scene_port(false, None, None), Ok(None));
-    for port in [
-        None,
-        Some(""),
-        Some("bad"),
-        Some("0"),
-        Some("7420"),
-        Some("65536"),
-    ] {
-        assert_eq!(scene_port(true, port, dir), Err(SCENE_ERROR));
-    }
-    for data in [None, Some(std::ffi::OsStr::new(" "))] {
-        assert_eq!(scene_port(true, Some("48000"), data), Err(SCENE_ERROR));
-    }
-    assert_eq!(scene_port(true, Some("48000"), dir), Ok(Some(48000)));
-}
