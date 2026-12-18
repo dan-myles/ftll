@@ -355,6 +355,18 @@ pub const BLOCKS: &[Block] = &[
         size: (180.0, 2.0),
     },
     Block {
+        name: "circle",
+        doc: "A circle centered in its box. Defaults to a silver outline.",
+        slots: &[],
+        props: &[
+            p("fill", Kind::Tone, "fill tone"),
+            p("line", Kind::Tone, "outline tone"),
+            p("weight", Kind::Number, "outline width in points (1.5)"),
+        ],
+        press: Press::None,
+        size: (80.0, 80.0),
+    },
+    Block {
         name: "say",
         doc: "A chip that sends its words to Iris as the person's message when pressed.",
         slots: &["words"],
