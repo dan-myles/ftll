@@ -69,6 +69,9 @@ pub enum Place {
     Onboarding,
     /// A static field clipped to the fleet map.
     Map,
+    // The generative canvas (G1)
+    /// A field the Construct's conversation drew on its canvas, which may fill it.
+    Canvas,
 }
 
 /// The trace name of an in-app slot, of an onboarding slot, and of a slot's text-safe hole.
@@ -76,6 +79,7 @@ pub const TRACE: &str = "dither";
 pub const TRACE_ONBOARDING: &str = "dither.onboarding";
 pub const TRACE_HOLE: &str = "dither.hole";
 pub const TRACE_MAP: &str = "dither.map";
+pub const TRACE_CANVAS: &str = "dither.canvas";
 pub const MAP_STAGE: &str = "fleet-map";
 
 /// One slot's full description. The view registers it each build; the compositor reads it.
@@ -317,6 +321,8 @@ pub mod id {
     // The fleet map (V2): the field behind it.
     pub const MAP: u32 = 500;
     pub const SAND: u32 = 501;
+    // The generative canvas (G1): its ground, then one per node.
+    pub const CANVAS: u32 = 600;
     pub const HOST: u32 = 1000;
 }
 
@@ -356,6 +362,8 @@ pub fn slot(th: &Theme, slot_id: u32, spec: Spec) -> El {
         (_, Place::Onboarding) => TRACE_ONBOARDING,
         (Mode::Field, Place::Map) if slot_id == id::MAP && !spec.live => TRACE_MAP,
         (_, Place::Map) => TRACE,
+        // The generative canvas (G1): the canvas audit, not the app's 10%, governs it.
+        (_, Place::Canvas) => TRACE_CANVAS,
     };
     let hole = (spec.hole[2] > 0.0 && spec.hole[3] > 0.0).then(|| {
         el().absolute(spec.hole[0], spec.hole[1])

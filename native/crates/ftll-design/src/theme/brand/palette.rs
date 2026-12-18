@@ -47,6 +47,13 @@ pub struct Palette {
     pub chart_3: Color,
     pub chart_4: Color,
     pub chart_5: Color,
+    // The generative canvas (G1): the studies' grain, and the two marks that draw the eye.
+    /// Grains and strands at rest.
+    pub silver: Color,
+    /// The one thing that changes on a canvas. Never "waiting on you"; that is `signal`.
+    pub copper: Color,
+    /// A second highlight, quieter than copper.
+    pub sage: Color,
 }
 
 pub(in crate::theme) static NIGHT: LazyLock<Palette> = LazyLock::new(|| resolve(true));
@@ -109,6 +116,9 @@ fn resolve(dark: bool) -> Palette {
         chart_3: pair("#8FB8FF", "#305DA5"),
         chart_4: destructive,
         chart_5: muted_foreground,
+        silver: pair("#B4B8BE", "#5D6168"),
+        copper: pair("#EFA27D", "#9C4A22"),
+        sage: pair("#BCD7AE", "#3D6B38"),
     }
 }
 
