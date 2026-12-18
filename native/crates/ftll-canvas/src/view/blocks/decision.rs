@@ -5,8 +5,8 @@
 use std::time::Instant;
 
 use ftll_design::theme::brand::{self, Palette};
-use ftll_design::theme::{Texture, dither, mix, motion, radius, space, text, wallpaper};
-use ftll_protocol::canvas::{Node, NodeId, Value};
+use ftll_design::theme::{Texture, dither, icon, mix, motion, radius, space, text, wallpaper};
+use ftll_protocol::canvas::{Document, Intent, Node, NodeId, Value};
 use rune::{El, Tx, col, el, row};
 
 use crate::act::{Chip, Effect};
@@ -380,19 +380,26 @@ pub(crate) fn deadline(cx: &Ctx<'_>, node: &Node) -> El {
 pub(crate) fn waiting_on(cx: &Ctx<'_>, node: &Node) -> El {
     let th = cx.theme;
     let p = brand::palette(th);
-    let what = match node.props.get("what") {
-        Some(Value::Live(b)) => cx
-            .live
-            .text(b)
-            .or_else(|| cx.live.number(b).map(crate::lang::format_num)),
-        _ => node.text.get(1).cloned(),
-    };
+    let who = super::slot(cx, node, 0);
+    let what = super::slot(cx, node, 1);
     row()
+        .center_y()
         .gap(space::X2)
-        .child(text::line(th, node.text.first().cloned().unwrap_or_default(), text::UI).color(p.foreground))
-        .children(what.filter(|w| !w.is_empty()).map(|what| {
-            text::line(th, format!("waiting on {what}"), text::CAPTION).color(p.muted_foreground)
-        }))
+        .child(ftll_design::parts::mark_in(ftll_design::Status::Waiting, p.sage))
+        .child(
+            col()
+                .shrink()
+                .child(
+                    text::para(th, who, text::UI_STRONG)
+                        .wrap_anywhere()
+                        .color(p.foreground),
+                )
+                .children((!what.is_empty()).then(|| {
+                    text::para(th, format!("Waiting on {what}"), text::CAPTION)
+                        .wrap_anywhere()
+                        .color(p.muted_foreground)
+                })),
+        )
 }
 
 /// Earlier decisions, newest last, each as written: when, what, why.
@@ -461,26 +468,68 @@ pub(crate) fn calm(cx: &Ctx<'_>, node: &Node) -> El {
         }))
 }
 
-/// A decision out of focus, waiting as a small tag; pressing brings it forward.
-pub(crate) fn waiting<S: 'static>(cx: &Ctx<'_>, node: &Node, on_local: fn(&mut S, Local)) -> El {
+/// Prefer the queue's question to a bare entry key or an untitled comparison.
+fn waiting_label(cx: &Ctx<'_>, doc: &Document, node: &Node) -> String {
+    let title = super::slot(cx, node, 0);
+    if node.kind != "decide" && !title.trim().is_empty() {
+        return title;
+    }
+    let choice = if node.kind == "compare" {
+        doc.nodes
+            .iter()
+            .find(|n| n.kind == "option" && n.id.parent().as_ref() == Some(&node.id))
+    } else {
+        Some(node)
+    };
+    if let Some(Intent::Decide { entry, .. }) = choice.and_then(|n| n.act.as_ref())
+        && let Some(item) = cx.queue.iter().find(|e| &e.key == entry)
+        && !item.title.trim().is_empty()
+    {
+        return item.title.clone();
+    }
+    if let Some(option) = choice.filter(|n| n.kind == "option") {
+        let name = super::slot(cx, option, 0);
+        if !name.is_empty() {
+            return name;
+        }
+    }
+    "Another decision".into()
+}
+
+/// A waiting tag brings its decision forward without selecting an answer.
+pub(crate) fn waiting<S: 'static>(
+    cx: &Ctx<'_>,
+    doc: &Document,
+    node: &Node,
+    on_local: fn(&mut S, Local),
+) -> El {
     let th = cx.theme;
     let p = brand::palette(th);
     let id = node.id.clone();
-    let label = node
-        .text
-        .first()
-        .cloned()
-        .unwrap_or_else(|| "Another decision".into());
-    row()
+    let label = waiting_label(cx, doc, node);
+    let tag = wallpaper::glass_panel(th, wallpaper::Glass::Frosted, row(), radius::pill(32.))
+        .key(format!("canvas.{id}.waiting"))
         .role("button")
         .label(format!("Bring forward: {label}"))
         .focusable(true)
         .hit()
-        .h(28.0)
+        .h(32.)
+        .max_w(264.)
         .px(space::X3)
+        .gap(space::X2)
         .center_y()
-        .radius(radius::pill(28.0))
-        .border(1.0, p.border)
-        .child(text::line(th, label, text::CAPTION).color(p.muted_foreground))
-        .on_press(move |s: &mut S| on_local(s, Local::Focus(id.clone())))
+        .hover_fill(mix(p.card, p.copper, 0.10))
+        .child(ftll_design::parts::mark(th, ftll_design::Status::Waiting))
+        .child(
+            text::clipped(th, label, text::CAPTION)
+                .shrink()
+                .color(p.foreground),
+        )
+        .child(icon::small(&icon::CHEVRON_RIGHT, p.muted_foreground))
+        .on_press(move |s: &mut S| on_local(s, Local::Focus(id.clone())));
+    if th.reduced_motion {
+        motion::replace(tag).instant_changes()
+    } else {
+        motion::press_only(motion::between(motion::moves(tag)))
+    }
 }

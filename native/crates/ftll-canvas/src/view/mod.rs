@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use ftll_design::theme::{Theme, brand, dither, motion};
+use ftll_design::theme::{Theme, brand, dither, motion, space};
 use ftll_protocol::canvas::{ARM_MS, Binding, Document, Ground, Node, NodeId, Op, Patch, Value, Via};
 use ftll_protocol::queue::Entry;
 use rune::{El, Transition, Tx, el};
@@ -475,27 +475,48 @@ impl Canvas {
                         || crate::act::chip(node, frame.queue).is_some_and(|chip| chip.primary))
             })
             .map(|n| &n.id);
-        // Waiting decisions line up from the top-right, clear of where Iris's words start.
-        let mut tag_right = work[0] + work[2] - 48.0;
+        // A long queue stays reachable by scrolling the tags in the top right.
+        if roots.len() > 1 {
+            let width = (work[2] * 0.55).max(220.).min((work[2] - space::X10).max(1.));
+            let tags = rune::row().gap(space::X2).center_y().children(
+                roots
+                    .iter()
+                    .filter(|n| Some(&n.id) != focused.as_ref())
+                    .map(|n| blocks::decision::waiting(&cx, doc, n, frame.on_local)),
+            );
+            stage = stage.child(
+                rune::row()
+                    .absolute(work[0] + work[2] - width - space::X5, work[1] + space::X4)
+                    .w(width)
+                    .paint_order(11)
+                    .child(rune::spacer())
+                    .child(
+                        rune::col()
+                            .key("canvas.waiting")
+                            .scroll_x()
+                            .shrink()
+                            .py(space::X1)
+                            .child(tags),
+                    ),
+            );
+        }
         for node in &doc.nodes {
             if node.kind == "group" {
                 continue;
             }
-            if let Some(root) = root_of(doc, node)
-                && Some(root) != focused.as_ref()
-            {
-                if *root == node.id {
-                    let tag = blocks::decision::waiting(&cx, node, frame.on_local);
-                    let width = node.text.first().map_or(16, |t| t.chars().count()) as f32 * 7.4 + 28.0;
-                    tag_right -= width;
-                    stage = stage.child(
-                        tag.absolute(tag_right, work[1] + 20.0)
-                            .key(format!("canvas.{}.waiting", node.id)),
-                    );
-                    tag_right -= 8.0;
-                }
+            let root = root_of(doc, node);
+            if root.is_some() && root != focused.as_ref() {
                 continue;
             }
+            // Bringing a choice forward must not replay Iris's entrance delay. Cut
+            // the old controls before the next ones rise so two answers never overlap.
+            let show = |e| {
+                if root.is_some() && roots.len() > 1 {
+                    motion::page(th, e)
+                } else {
+                    enter(th, node, e)
+                }
+            };
             let Some(g) = geoms.get(&node.id) else { continue };
             let seen = self.seen.get(&node.id);
             if matches!(node.kind.as_str(), "option" | "whatif") {
@@ -533,7 +554,7 @@ impl Canvas {
                     .absolute(g.rect[0], g.rect[1])
                     .key(format!("canvas.{}", node.id))
                     .paint_order(10);
-                stage = stage.child(enter(th, node, e));
+                stage = stage.child(show(e));
                 continue;
             }
             let moving = self.moving.contains(&node.id);
@@ -574,7 +595,7 @@ impl Canvas {
                 e = e.opacity(a.clamp(0.0, 1.0));
             }
             e = e.key(format!("canvas.{}", node.id));
-            e = enter(th, node, e);
+            e = show(e);
             if let Some(via) = seen.and_then(|s| s.via) {
                 e = e.motion(match via {
                     Via::Glide => motion::GLIDE,
