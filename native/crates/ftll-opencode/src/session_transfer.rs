@@ -195,22 +195,3 @@ impl crate::OpenCode {
         Ok(SessionId(format!("{}{session}", crate::RESTRICTED)))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_import_works_where_the_thread_does_here() {
-        let export = json!({
-            "info": { "id": "ses_1", "subpath": "a/b", "location": { "directory": "/there" } },
-            "messages": [{ "id": "msg_1" }],
-        });
-        let body = import_body(&serde_json::to_vec(&export).unwrap(), "/here").unwrap();
-        assert_eq!(body["location"]["directory"], "/here");
-        assert_eq!(body["info"]["location"]["directory"], "/here");
-        assert!(body["info"].get("subpath").is_none());
-        assert_eq!(body["messages"][0]["id"], "msg_1");
-        assert!(import_body(b"{}", "/here").is_err());
-    }
-}

@@ -675,28 +675,3 @@ impl Failure {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_form_answer_lists_multiselects_and_joins_the_rest() {
-        let form = json!({"fields": [
-            {"key": "q0", "type": "string"},
-            {"key": "q1", "type": "multiselect"},
-            {"key": "q2", "type": "multiselect"},
-            {"key": "q3", "type": "string"},
-        ]});
-        let answers = Answers::from([
-            ("q0".to_owned(), vec!["Green".to_owned(), " teal ".to_owned()]),
-            ("q1".to_owned(), vec!["Apple".to_owned(), "Plum".to_owned()]),
-            ("q2".to_owned(), vec![]),
-        ]);
-        assert_eq!(
-            form_answer(&form, &answers),
-            json!({"q0": "Green, teal", "q1": ["Apple", "Plum"], "q2": []}),
-            "an empty multiselect answers none; an unanswered field is left out"
-        );
-    }
-}

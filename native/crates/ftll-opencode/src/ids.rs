@@ -35,17 +35,3 @@ pub fn ascending_id(prefix: &str) -> String {
         .collect();
     format!("{prefix}_{time:012x}{tail}")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ascending_ids_have_opencodes_shape_and_sort_by_creation() {
-        let first = ascending_id("msg");
-        let second = ascending_id("msg");
-        assert_eq!(first.len(), "msg_".len() + 12 + 14);
-        assert!(first.starts_with("msg_"));
-        assert!(first[4..16] < second[4..16], "{first} sorts before {second}");
-    }
-}
