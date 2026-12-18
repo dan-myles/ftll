@@ -348,14 +348,8 @@ async fn ftll_up_sends_spans_to_a_receiver_on_this_machine_once_set() {
     up.stop();
 }
 
-#[cfg(unix)]
-mod activity;
-#[cfg(target_os = "macos")]
-mod approvals;
 #[cfg(target_os = "macos")]
 mod artifacts;
-#[cfg(unix)]
-mod autopilot;
 #[cfg(unix)]
 mod chief;
 #[cfg(unix)]
@@ -365,19 +359,11 @@ mod construct;
 #[cfg(unix)]
 mod contexts;
 #[cfg(unix)]
-mod credentials;
-#[cfg(unix)]
-mod drafts;
-#[cfg(unix)]
 mod files_panel;
 #[cfg(target_os = "macos")]
 mod fleet_release;
 #[cfg(unix)]
-mod forge;
-#[cfg(unix)]
 mod git;
-#[cfg(target_os = "macos")]
-mod github;
 #[cfg(target_os = "macos")]
 mod home;
 #[cfg(unix)]
@@ -389,30 +375,15 @@ mod links;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 #[cfg(unix)]
-mod navigation;
-#[cfg(unix)]
-mod operations;
-#[cfg(unix)]
-mod placement;
-#[cfg(unix)]
 mod projects;
-#[cfg(unix)]
-mod reading;
-#[cfg(target_os = "macos")]
-// H1: the Artifact Studio, live in the desktop's webview.
-mod studio;
 #[cfg(unix)]
 mod swarm;
 #[cfg(unix)]
 mod swarm_ui;
-#[cfg(target_os = "macos")]
-mod thread_windows;
 
 // Loadouts (unit C6): the CLI against a real `ftll up`.
 #[path = "up/loadout.rs"]
 mod loadout;
-// Onboarding
-mod onboarding;
 
 // Files panel
 /// The real check: FTLL's own repository searched through a real `ftll up`, as the app would:

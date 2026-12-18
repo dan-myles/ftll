@@ -32,7 +32,6 @@ tracing-subscriber.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-ftll-chart.workspace = true
 # Boat machines (V1): the e2e's stand-in provider, its key vault and hashes.
 ftll-provision.workspace = true
 ftll-secrets.workspace = true

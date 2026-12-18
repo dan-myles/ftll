@@ -2295,7 +2295,6 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "ftll-backend",
- "ftll-chart",
  "ftll-client",
  "ftll-commander",
  "ftll-keychain",

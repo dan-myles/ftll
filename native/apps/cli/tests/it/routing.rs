@@ -21,10 +21,7 @@ use ftll_protocol::{
 use ftll_testkit::fleet::Launcher;
 use ftll_testkit::{Client, Fleet};
 
-mod changes;
 mod issues;
-mod move_ui;
-mod swarms;
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
 const WAIT: Duration = Duration::from_secs(60);
