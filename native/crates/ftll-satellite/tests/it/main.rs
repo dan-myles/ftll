@@ -8,8 +8,6 @@ mod build;
 mod composer;
 mod composer_races;
 mod composer_recovery;
-// New and publish (N1)
-mod create;
 // Build hosts and device mirrors (F1)
 mod devices;
 mod e2e_sidebar;
@@ -22,7 +20,6 @@ mod groups;
 mod handshake;
 mod live_policy;
 mod mcp;
-mod peak_rss;
 // Projects and scripts
 mod repo;
 mod retries;

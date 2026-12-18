@@ -526,10 +526,6 @@ impl World {
         }
     }
 
-    pub fn outbox_len(&self) -> usize {
-        self.outbox.len()
-    }
-
     pub fn outbox_empty(&self) -> bool {
         self.outbox.is_empty()
     }
@@ -664,25 +660,6 @@ impl World {
     /// Periods occupying their sessions, settling ones included.
     pub fn running(&self) -> Vec<usize> {
         self.sessions.values().filter_map(|s| s.running).collect()
-    }
-
-    /// Whether execution `index` waits for a permission.
-    pub fn blocked(&self, index: usize) -> bool {
-        self.executions[index].blocked.is_some()
-    }
-
-    /// Runs every child session's period until it ends or waits for a permission.
-    pub fn finish_children(&mut self) {
-        for _ in 0..400 {
-            let Some(index) = self.running().into_iter().find(|i| {
-                self.executions[*i].child
-                    && !self.executions[*i].settled
-                    && self.executions[*i].blocked.is_none()
-            }) else {
-                return;
-            };
-            self.advance(index);
-        }
     }
 
     /// No child's report waits to reach its parent.
