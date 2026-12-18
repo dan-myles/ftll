@@ -750,6 +750,7 @@ impl Scope<'_> {
             (Kind::Text, Raw::Word(w)) if STYLES.contains(&w.as_str()) => Ok(Value::Word(w.clone())),
             (Kind::Text, Raw::Num(v, _)) => Ok(Value::Text(format_num(*v))),
             (Kind::List, Raw::List(items)) => items.iter().map(list_item).collect::<Result<_, _>>().map(Value::List),
+            (Kind::List, Raw::Live(text)) => Ok(Value::Live(expr::binding(text)?)),
             (Kind::List, other) => Ok(Value::List(vec![list_item(other)?])),
             (Kind::Bool, Raw::Word(w)) if w == "true" || w == "false" => Ok(Value::Bool(w == "true")),
             (Kind::Bool, _) => Err("Use true or false.".into()),
