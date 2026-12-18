@@ -23,13 +23,15 @@
 //!   `git worktree add`) and the import it finished.
 //! - **Release** (source, after the switch): removes the thread's worktree (its uncommitted work
 //!   is on the hidden ref, which stays) and deletes the thread here, its session included.
-//! - **Thaw** (source) and **Abandon** (destination) roll a failed move back.
+//! - **Thaw** (source) and **Abandon** (destination) roll a failed move back. A move's import and
+//!   abandon take turns here: an abandon waits for an import still running, then drops its copy,
+//!   and an import that arrives after its abandon is refused.
 
 mod group;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use base64::Engine;
@@ -123,6 +125,15 @@ fn hidden(transfer: &str, what: &str) -> String {
 pub struct Transfers {
     frozen: Mutex<HashMap<ThreadId, (String, MachineId)>>,
     blobs: OnceLock<PathBuf>,
+    // Threads across machines (A2)
+    /// One turn per move arriving here, which its import and its abandon take: an abandon waits
+    /// for an import still running (the construct gave up on it), then drops what it made.
+    turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Moves abandoned here since this process started. An import that comes after its abandon
+    /// (a request still in flight when the construct rolled back) is refused, not committed as a
+    /// copy no one would drop. A restart ends every request in flight, so memory is enough. One
+    /// short id per rolled back move.
+    abandoned: Mutex<HashSet<String>>,
 }
 
 impl Transfers {
@@ -140,7 +151,7 @@ impl Transfers {
         let frozen = rows.collect::<rusqlite::Result<_>>()?;
         Ok(Self {
             frozen: Mutex::new(frozen),
-            blobs: OnceLock::new(),
+            ..Self::default()
         })
     }
 
@@ -156,6 +167,10 @@ impl Transfers {
                 "This machine keeps no blobs, so threads can't move here or away.",
             )
         })
+    }
+
+    fn turn(&self, transfer: &str) -> Arc<tokio::sync::Mutex<()>> {
+        lock(&self.turns).entry(transfer.to_owned()).or_default().clone()
     }
 
     fn frozen_for(&self, thread: &ThreadId) -> Option<(String, MachineId)> {
@@ -798,6 +813,13 @@ impl<B: Backend> Orchestrator<B> {
         bundle: Option<BlobId>,
     ) -> Outcome {
         check_id(&transfer)?;
+        let turn = self.transfer.turn(&transfer);
+        let _turn = turn.lock().await;
+        if lock(&self.transfer.abandoned).contains(&transfer) {
+            return Err(conflict(
+                "This move was rolled back, so the thread stays where it was.",
+            ));
+        }
         let done = transfer.clone();
         let landed: Option<(String, Option<String>)> = self
             .read(move |store| {
@@ -1305,6 +1327,10 @@ impl<B: Backend> Orchestrator<B> {
 
     async fn abandon(&self, request: RequestId, transfer: String, thread: ThreadId) -> Outcome {
         check_id(&transfer)?;
+        // After any import of this move still running, and before any still to come.
+        let turn = self.transfer.turn(&transfer);
+        let _turn = turn.lock().await;
+        lock(&self.transfer.abandoned).insert(transfer.clone());
         let (done, id) = (transfer.clone(), thread.clone());
         let (ours, found) = self
             .read(move |store| -> crate::store::Result<_> {

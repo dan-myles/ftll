@@ -235,7 +235,8 @@ OpenChamber (MIT, read at `b49de194`, 2026-12-17) is a Node/Bun server that owns
 9. **"Moving" lives in three places** (`transfer_moves.step`, `transfer_out`, the satellite's
    `frozen` map) and `transfer_out` isn't in the log, so mirrors can't see it. Import takes no
    gate; an import still running past the construct's 120 s patience could commit after `abandon`
-   (*inferred*, `sat/transfer.rs:1316-1320`).
+   (*inferred*, `sat/transfer.rs:1316-1320`). The import race is fixed in round 4 (T1): import and
+   abandon take one turn per move.
 10. **Coverage gaps** listed in §1.8, especially the link and transfer faults.
 
 ## 4. Target model
@@ -294,7 +295,7 @@ ships alone. Status as of 2026-12-17.
 | F3 | D1: in-doubt swarm creates | duplicate threads | see the D1 commit |
 | D4 | "Paired as another machine" refused at the handshake (`RefusalCode::Machine`, protocol 153) | a satellite redialing forever | done, `a4f7ab7` |
 | D5 | Health restarts through the loadout gate: 15 s probe, restart once idle after 2 min silent, regardless after 5 min | a silent server never replaced | done, `3881ad8` |
-| T1 | Simulate the uplink, and moves in the mirror simulation. Read in round 3: the mirror simulation tells an event's origin by its thread id's prefix (`origin_of`), and its prefix, exactly-once relay and follower checks assume a thread stays on one log. Moves need the project attached on the destination, a `thread.imported` copy, the switch, the source's release, followers that take a new snapshot on the same subscription, and origin tracked per thread instead of per id. About a day, not a step | coverage | open, design above |
+| T1 | Moves, re-scoped on 2026-12-17 for the prototype phase (no new simulations or e2e). A move to a machine without the project's repository copies it there first, as a new thread does, and the app offers those machines; a destination takes a move's import and abandon in turn, and refuses an import that comes after its abandon; a moved thread deleted where it went no longer shows from its source's copy. The mirror and uplink simulations written for it are parked on a local branch, unpushed | a refused move to a cold machine, an orphan copy after a slow import, a deleted thread back in the sidebar | done, see round 4 |
 
 ## 6. Decisions
 
