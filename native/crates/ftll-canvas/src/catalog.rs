@@ -331,6 +331,17 @@ pub const BLOCKS: &[Block] = &[
         size: (520.0, 300.0),
     },
     Block {
+        name: "spark",
+        doc: "A trend over a list of numbers or recent changes to one live reading.",
+        slots: &[],
+        props: &[
+            p("values", Kind::List, "numbers or one live binding"),
+            p("n", Kind::Number, "most recent readings to keep (64, up to 256)"),
+        ],
+        press: Press::None,
+        size: (200.0, 56.0),
+    },
+    Block {
         name: "say",
         doc: "A chip that sends its words to Iris as the person's message when pressed.",
         slots: &["words"],

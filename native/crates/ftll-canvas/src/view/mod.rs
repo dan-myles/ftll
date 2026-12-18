@@ -95,6 +95,8 @@ pub struct Canvas {
     now: f64,
     /// Compiled expressions by node, prop and revision.
     programs: RefCell<Programs>,
+    /// Changes to scalar bindings, only for sparks currently on this canvas.
+    histories: RefCell<HashMap<NodeId, blocks::spark::History>>,
 }
 
 /// What the host gives a frame.
@@ -192,6 +194,16 @@ impl Canvas {
     /// snapshot, which lands at once).
     pub fn take(&mut self, doc: &Document, patch: Option<&Patch>, now: f64) {
         self.now = now;
+        let histories = self.histories.get_mut();
+        if let Some(patch) = patch {
+            for op in &patch.ops {
+                if let Op::Put { node } = op {
+                    histories.remove(&node.id);
+                }
+            }
+        } else {
+            histories.clear();
+        }
         let via_of = |id: &NodeId| {
             patch.and_then(|p| {
                 p.ops.iter().find_map(|op| match op {
@@ -227,6 +239,7 @@ impl Canvas {
         if self.seen.len() != doc.nodes.len() {
             let ids: HashSet<&NodeId> = doc.nodes.iter().map(|n| &n.id).collect();
             self.seen.retain(|id, _| ids.contains(id));
+            histories.retain(|id, _| ids.contains(id));
             self.programs.borrow_mut().retain(|(id, _), _| ids.contains(id));
         }
         self.clock.set(now);

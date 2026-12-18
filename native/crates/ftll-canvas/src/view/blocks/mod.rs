@@ -8,6 +8,7 @@ pub(super) mod dial;
 mod grains;
 pub(super) mod graph;
 mod slabs;
+pub(super) mod spark;
 mod strand;
 mod timeline;
 
@@ -187,6 +188,7 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
         "slabs" => slabs::slabs(cx, node, g),
         "graph" => graph::graph(cx, node, g)?,
         "chart" => chart::chart(cx, node, g),
+        "spark" => spark::spark(cx, node, g),
         "grains" => grains::grains(cx, node, g, m),
         _ => return None,
     };
