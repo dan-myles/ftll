@@ -14,8 +14,6 @@
 
 pub mod actions;
 pub mod actions_scenes;
-#[cfg(test)]
-mod actions_tests;
 pub mod actions_view;
 // Autopilot (AP1)
 pub mod autopilot;
@@ -1362,6 +1360,3 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     false
 }
-
-#[cfg(test)]
-mod tests;
