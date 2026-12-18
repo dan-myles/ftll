@@ -236,6 +236,33 @@ pub(super) fn view(
                     .fill(signal.alpha(crate::theme::tint::MATCH))
                     .border_sides([0., 0., 0., 2.], signal);
             }
+            // The generative canvas (G1): Iris's drawing goes to the canvas; the transcript keeps
+            // a marker where it was.
+            if s.chief_selected() && body.contains("```canvas") {
+                let parts = ftll_canvas::lang::parts(body);
+                let last = parts.len().saturating_sub(1);
+                return message
+                    .gap(crate::theme::space::X2)
+                    .children(parts.into_iter().enumerate().map(|(n, part)| {
+                        match part {
+                            ftll_canvas::lang::Part::Text(text) => {
+                                col().key(format!("part-{n}")).w_full().child(markdown::message(
+                                    s,
+                                    th,
+                                    item.id.as_str(),
+                                    text,
+                                    *streaming && n == last,
+                                    marks(s, item),
+                                ))
+                            }
+                            ftll_canvas::lang::Part::Drawing => {
+                                text::line(th, th.tr("Drew on the canvas"), text::CAPTION)
+                                    .key(format!("part-{n}"))
+                                    .color(th.ink3)
+                            }
+                        }
+                    }));
+            }
             message.child(markdown::message(
                 s,
                 th,
