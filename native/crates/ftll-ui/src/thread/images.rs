@@ -409,11 +409,6 @@ impl Images {
         })
     }
 
-    /// Sent images' bytes kept now.
-    pub fn sent_bytes(&self) -> usize {
-        self.sent.bytes.iter().map(|(_, b)| b.len()).sum()
-    }
-
     /// Blocks until every image started has decoded, for headless snapshots.
     pub fn wait(&self) {
         for thumb in self.thumbs.borrow().values() {

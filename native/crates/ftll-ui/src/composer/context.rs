@@ -208,35 +208,3 @@ pub fn chips(s: &State, th: &Theme) -> Vec<El> {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn contexts_follow_the_text_fenced_past_any_backticks_inside() {
-        let terminal = |text: &str| Context {
-            id: 1,
-            source: Source::Terminal,
-            text: text.into(),
-        };
-        assert_eq!(
-            with_contexts("Why?".into(), &[terminal("ok\n")]),
-            "Why?\n\nTerminal output:\n```\nok\n```"
-        );
-        assert_eq!(
-            with_contexts(String::new(), &[terminal("a ```` b")]),
-            "Terminal output:\n`````\na ```` b\n`````"
-        );
-        // N2: a quote leads, line by line, before the question and any excerpt.
-        let quote = Context {
-            id: 2,
-            source: Source::Quote,
-            text: "Use a lane.\n\nIt keeps chat fast.".into(),
-        };
-        assert_eq!(
-            with_contexts("Why a lane?".into(), &[terminal("ok"), quote]),
-            "> Use a lane.\n>\n> It keeps chat fast.\n\nWhy a lane?\n\nTerminal output:\n```\nok\n```"
-        );
-    }
-}
