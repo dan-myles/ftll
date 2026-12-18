@@ -213,8 +213,8 @@ pub fn today(core: &Core, now: Millis) -> crate::Result<Today> {
 const CANVAS_BRIEF: &str = "Draw first: start your reply with a ```canvas block whose first line is `clear`, \
 before any tool call or long thought, framing the decision from what you know (each line paints as it ends); refine \
 with `id -> prop=value` lines between tool calls, never ftll_canvas apply. Lines: `id = block \"words\" key=value`. \
-Blocks: text style=title|body; option \"Title\" \"why\" time= risk= waits= undo=undoable|costly|one-way \
-recommended entry=<queue key>; `cmp = compare` with its options as cmp.a, cmp.b; deadline \"If you do nothing\" \
+Blocks: text style=title|body; option \"Title\" \"why\" time=\"…\" risk=\"…\" waits=\"…\" \
+undo=undoable|costly|one-way recommended entry=<queue key> (quote every value with a space); `cmp = compare` with its options as cmp.a, cmp.b; deadline \"If you do nothing\" \
 \"outcome\" by=; calm; decide <key>. A decision's confirms are its only actions. describe has the rest.\n";
 
 /// A stable 64-bit hash (FNV-1a) of `text`, for request ids that name content.

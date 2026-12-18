@@ -195,7 +195,7 @@ pub fn tokens(line: &str) -> Result<Vec<Spanned>, String> {
             }
             _ => {
                 let ch = line[i..].chars().next().unwrap_or('?');
-                return Err(format!("`{ch}` has no meaning here."));
+                return Err(format!("`{ch}` has no meaning here. {QUOTE}"));
             }
         };
         out.push(Spanned { tok, at: (start, i) });
@@ -340,7 +340,7 @@ impl Cursor<'_> {
                 }
             }
             Some(Tok::Word(w)) => Raw::Word(w),
-            Some(other) => return Err(format!("A value can't start with {other:?}.")),
+            Some(other) => return Err(format!("A value can't start with {other:?}. {QUOTE}")),
             None => return Err("A value is missing.".into()),
         };
         Ok(raw)
@@ -381,3 +381,6 @@ impl Cursor<'_> {
         Ok((dx, dy))
     }
 }
+
+/// The usual cause of a stray character: a value with a space or an apostrophe left unquoted.
+const QUOTE: &str = "A value with spaces or an apostrophe goes in double quotes: waits=\"Sam's review\".";

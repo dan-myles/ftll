@@ -2,7 +2,8 @@
 //! dial it over loopback, and their agents call `ftll_thread`, `ftll_machine` and `ask_user` over
 //! each satellite's real MCP endpoint, naming their session the way OpenCode does.
 //!
-//! - A forged `thread` (or `project`) argument reaches nothing outside the caller's project.
+//! - A forged `thread` (or `project`) argument reaches nothing outside the caller's project, and
+//!   `list` and `search` stay inside it; only the Construct's own conversation reads construct-wide.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -259,6 +260,56 @@ async fn a_forged_thread_argument_reaches_nothing_outside_the_callers_project() 
     )
     .await;
     assert!(error && text.contains("you didn't launch"), "{text}");
+
+    // Listing and searching stay inside the caller's project, however wide it asks.
+    match app
+        .command(Command::ThreadRename {
+            thread: secret.id.clone(),
+            title: "Payroll export".into(),
+        })
+        .await
+    {
+        Ok(_) => {}
+        other => panic!("expected the rename, got {other:?}"),
+    }
+    let sees = async |app: &mut Client, caller: &Thread| {
+        let (listed, error) = agent(
+            app,
+            &commander,
+            caller,
+            "thread",
+            json!({ "action": "list", "scope": "all" }),
+        )
+        .await;
+        assert!(!error, "{listed}");
+        let (found, error) = agent(
+            app,
+            &commander,
+            caller,
+            "thread",
+            json!({ "action": "search", "query": "Payroll" }),
+        )
+        .await;
+        assert!(!error, "{found}");
+        (
+            listed.contains(secret.id.as_str()),
+            found.contains(secret.id.as_str()),
+        )
+    };
+    assert_eq!(
+        sees(&mut app, &lead).await,
+        (false, false),
+        "a thread's agent saw another project's thread"
+    );
+    // The Construct's own conversation (C1) reads construct-wide.
+    rusqlite::Connection::open(root.path().join("commander").join(ftll_commander::core::DATABASE))
+        .unwrap()
+        .execute(
+            "INSERT INTO captain_sessions (thread, captain, reason, at) VALUES (?1, ?2, 'test', 0)",
+            [lead.id.as_str(), ftll_protocol::chief::ID],
+        )
+        .unwrap();
+    assert_eq!(sees(&mut app, &lead).await, (true, true));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

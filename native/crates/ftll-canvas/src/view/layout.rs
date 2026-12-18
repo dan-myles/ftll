@@ -348,21 +348,22 @@ fn estimated_height(doc: &Document, node: &Node, g: &Geom, work: [f32; 4]) -> f3
 /// An option card at `width`: its heading, a line for each line its changes take, its undo row
 /// and its confirm (measured from the cards as drawn).
 fn option_height(node: &Node, width: f32) -> f32 {
-    let lines = |chars: usize, room: f32| (chars as f32 * 8.2 / room.max(80.0)).ceil().max(1.0);
+    let lines = |chars: usize, per: f32, room: f32| (chars as f32 * per / room.max(60.0)).ceil().max(1.0);
     let head = node
         .text
         .get(1)
         .or(node.text.first())
-        .map_or(1.0, |t| lines(t.chars().count(), width - 48.0));
+        .map_or(1.0, |t| lines(t.chars().count(), 7.6, width - 32.0));
+    // A change's value wraps in the column right of its label.
     let rows: f32 = catalog::DELTAS
         .iter()
         .filter_map(|k| match node.props.get(*k) {
-            Some(Value::Text(t)) => Some(lines(t.chars().count(), width - 130.0)),
+            Some(Value::Text(t)) => Some(lines(t.chars().count(), 7.0, width - 80.0)),
             Some(_) => Some(1.0),
             None => None,
         })
         .sum();
-    110.0 + 22.0 * head + 34.0 * rows
+    132.0 + 24.0 * (head + rows)
 }
 
 /// The gap between a compare's columns.

@@ -546,9 +546,17 @@ flaky) and the thread that made it, imported with its history. Sonnet 5.5, same 
 canvas line 1.6 s, last patch 24.2 s, 6 lines, none refused. Iris drew the frame first, read the
 repo between tool calls, then reworded the context with `b -> words=…` and added two options
 (wait, recommended, and ship staged) with time, risk and undo from what it read. It did not find
-the imported thread, so nothing was bound. Two options with no compare were one decision only
-after this round: before, the newer (riskier) one took focus and the recommended one became a
-tag.
+the imported thread: `ftll_thread`'s `list` and `search` kept a thread agent, the Construct's
+conversation included, to its own project. The Construct's conversation now lists (`scope=all`)
+and searches every project, reading only; other agents keep their project. After that, in three
+runs Iris found "Fix iOS checkout double charge" and used its facts (Sam's 9:00 review, the 10:00
+release, 8 of 10 test runs): first canvas line 3.1–3.5 s, last patch 18.7–27.1 s, 6 to 11 lines.
+The fullest drew a timeline to the review and the release, a compare of three options and a
+deadline, none refused. One run wrote `waits=Sam's review` unquoted and lost its recommended
+option to the refusal; the brief now shows quoted values and the refusal says to quote. Nothing
+was bound: the seeded thread is idle with no PR, run or filed decision to bind to. Two options
+with no compare were one decision only after this round: before, the newer (riskier) one took
+focus and the recommended one became a tag.
 
 The JSON side is the compact JSON of the ops each canvas compiles to, the least a JSON tool call
 would carry. A component's use counts once in the language and once per part in JSON, which is

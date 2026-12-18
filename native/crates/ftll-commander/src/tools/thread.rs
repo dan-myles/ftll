@@ -894,10 +894,28 @@ pub(crate) fn last_message(store: &ftll_store::Store, thread: &ThreadId) -> crat
     }))
 }
 
+/// Whether the caller is the Construct's own conversation (C1), which reads construct-wide.
+async fn chief(act: &Act) -> bool {
+    let Some(caller) = act.agent.thread() else {
+        return false;
+    };
+    let thread = caller.id().clone();
+    act.commander
+        .read(move |core| crate::chief::is_chief(core.conn(), &thread))
+        .await
+        .unwrap_or(false)
+}
+
 async fn list(act: &Act, scope: ListScope, limit: Option<u32>) -> Done {
     let limit = limit.unwrap_or(50).clamp(1, LIST_MAX) as usize;
     let waiter = act.agent.key();
-    let project = act.agent.thread().map(|caller| caller.project().clone());
+    // A thread's agent lists its own project; the Construct's conversation lists every project
+    // with `all` (reading only: changing a thread still needs `reach`'s Operate).
+    let wide = matches!(scope, ListScope::All) && chief(act).await;
+    let project = match wide {
+        true => None,
+        false => act.agent.thread().map(|caller| caller.project().clone()),
+    };
     let listed = act
         .commander
         .read(move |core| {
@@ -964,9 +982,11 @@ async fn search(act: &Act, search: Search) -> Done {
         Ok(other) => return failed(format!("thread.search answered {other:?}")),
         Err(error) => return refused(error),
     };
-    // A thread's agent finds only its own project's threads.
+    // A thread's agent finds only its own project's threads; the Construct's conversation finds
+    // any.
+    let chief = chief(act).await;
     let hits = match act.agent.thread() {
-        Some(caller) => {
+        Some(caller) if !chief => {
             let project = caller.project().clone();
             let ids: Vec<ThreadId> = hits.iter().map(|hit| hit.thread.clone()).collect();
             let projects: Vec<Option<ProjectId>> = act
@@ -988,7 +1008,7 @@ async fn search(act: &Act, search: Search) -> Done {
                 .map(|(hit, _)| hit)
                 .collect()
         }
-        None => hits,
+        _ => hits,
     };
     ToolResult::json(&json!({ "hits": hits })).into()
 }
