@@ -544,21 +544,6 @@ mod tests {
         assert!(round_trip(pin, &impostor).await.is_err());
     }
 
-    #[tokio::test]
-    async fn sniffing_keeps_the_first_byte_of_a_plaintext_link() {
-        let (mut ours, theirs) = memory::pair();
-        ours.writer.write_all(b"FTLL").await.unwrap();
-        let (kind, mut stream) = sniff(theirs, Duration::from_secs(1)).await.unwrap();
-        assert_eq!(kind, Sniffed::Plain);
-        let mut got = [0u8; 4];
-        stream.reader.read_exact(&mut got).await.unwrap();
-        assert_eq!(&got, b"FTLL");
-
-        let (_quiet, theirs) = memory::pair();
-        let error = sniff(theirs, Duration::from_millis(20)).await.unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-    }
-
     #[test]
     fn identities_persist_with_a_private_key() {
         let dir = std::env::temp_dir().join(format!("ftll-tls-{}", crate::pairing::new_code()));

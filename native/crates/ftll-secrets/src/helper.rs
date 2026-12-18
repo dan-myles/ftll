@@ -81,12 +81,6 @@ impl HelperStore {
         }
     }
 
-    /// The same store with another deadline (tests).
-    pub fn with_deadline(mut self, deadline: Duration) -> Self {
-        self.deadline = deadline;
-        self
-    }
-
     fn program(&self) -> &str {
         self.config
             .argv

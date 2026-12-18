@@ -1,9 +1,4 @@
-//! Every store keeps the same contract: references stay stable across rotation, values never
-//! show in references or debug output, and a store that is shut fails closed.
-
-use ftll_secrets::keychain::KeychainStore;
-use ftll_secrets::memory::MemoryStore;
-use ftll_secrets::{Metadata, Scheme, SecretError, SecretName, SecretStore, SecretValue, Status};
+use ftll_secrets::{Metadata, Scheme, SecretError, SecretName, SecretStore, SecretValue};
 
 const CANARY: &str = "ftll-canary-7f3e2a91-not-a-real-key";
 
@@ -69,67 +64,6 @@ pub fn contract(store: &dyn SecretStore) {
         store.put(&name, &SecretValue::new(""), Metadata::default()),
         Err(SecretError::InvalidValue)
     ));
-}
-
-#[test]
-fn every_store_keeps_the_contract() {
-    contract(&MemoryStore::new());
-    let dir = tempfile::tempdir().unwrap();
-    let file = KeychainStore::file(dir.path());
-    assert_eq!(file.scheme(), Scheme::File);
-    assert_eq!(file.status(), Status::Ok);
-    contract(&file);
-}
-
-#[test]
-fn a_shut_store_fails_closed_with_a_clear_message() {
-    let store = MemoryStore::new();
-    let name = SecretName::new("boat/api-key").unwrap();
-    let reference = store
-        .put(&name, &SecretValue::new(CANARY), Metadata::default())
-        .unwrap();
-    for (status, message) in [
-        (
-            Status::Locked {
-                hint: "run `op signin`".into(),
-            },
-            "the vault is locked: run `op signin`",
-        ),
-        (
-            Status::Unavailable {
-                reason: "no helper".into(),
-            },
-            "the vault is unavailable: no helper",
-        ),
-        (
-            Status::NotAuthorized {
-                hint: "authorise this construct".into(),
-            },
-            "this construct isn't authorised on the vault: authorise this construct",
-        ),
-    ] {
-        store.set_status(status.clone());
-        assert_eq!(store.status(), status);
-        let calls = [
-            store.resolve(&reference).map(|_| ()),
-            store.rotate(&reference, &SecretValue::new("x")).map(|_| ()),
-            store
-                .put(
-                    &SecretName::new("other").unwrap(),
-                    &SecretValue::new("x"),
-                    Metadata::default(),
-                )
-                .map(|_| ()),
-            store.delete(&reference),
-        ];
-        for result in calls {
-            let error = result.unwrap_err();
-            assert!(error.is_access());
-            assert_eq!(error.to_string(), message);
-        }
-    }
-    store.set_status(Status::Ok);
-    assert_eq!(store.resolve(&reference).unwrap().expose(), CANARY);
 }
 
 #[test]

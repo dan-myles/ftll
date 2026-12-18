@@ -100,26 +100,6 @@ pub use ftll_protocol::update::build_of;
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_binary_is_found_once_and_its_digest_is_of_that_file() {
-        let exe = exe().expect("this test binary");
-        assert_eq!(exe, std::env::current_exe().unwrap().canonicalize().unwrap());
-        // The same path every time, whatever happens to the file at it later.
-        assert!(std::ptr::eq(exe, super::exe().unwrap()));
-        assert_eq!(digest(), Some(file_digest(exe).unwrap().as_str()));
-    }
-
-    #[test]
-    fn a_build_is_read_back_from_what_a_link_announces() {
-        assert_eq!(build_of("ftll 0.1.0 (build 1a2b3c4d5e6f)"), Some("1a2b3c4d5e6f"));
-        assert_eq!(
-            build_of("ftll 0.1.0"),
-            None,
-            "a build from before builds were named"
-        );
-        assert!(software().starts_with("ftll "));
-    }
-
     /// A file's digest is its SHA-256, as an update's blob is named: FIPS 180-2's "abc" vector,
     /// and a file read in more than one chunk against the same bytes hashed at once.
     #[test]

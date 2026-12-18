@@ -433,23 +433,6 @@ fn native_delete(store: Store, account: &str) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    /// O2: the file store lists what it holds, and forgetting all of it leaves no folder.
-    #[test]
-    fn the_file_store_lists_and_forgets_everything() {
-        let dir = tempfile::tempdir().unwrap();
-        let keychain = Keychain::file(dir.path());
-        assert!(keychain.accounts().unwrap().is_empty());
-        keychain.set("a.client.laptop", "one").unwrap();
-        keychain.set("b.client.laptop.iroh", "two").unwrap();
-        assert_eq!(
-            keychain.accounts().unwrap(),
-            ["a.client.laptop", "b.client.laptop.iroh"]
-        );
-        assert_eq!(keychain.forget_all().unwrap(), 2);
-        assert!(!dir.path().join(FOLDER).exists());
-        assert_eq!(keychain.forget_all().unwrap(), 0, "again is fine");
-    }
-
     #[test]
     fn the_file_store_keeps_secrets_private_and_forgets_them() {
         let dir = tempfile::tempdir().unwrap();

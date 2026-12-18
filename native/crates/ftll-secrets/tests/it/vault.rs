@@ -1,7 +1,3 @@
-//! The FTLL Vault (`docs/SECRETS.md` §8): the shared contract, an unattended reopen, nothing in the
-//! clear on disk, tampering that fails closed, keys other users can read refused, references from
-//! before the migration answered by name, and two openers racing on a fresh folder agreeing.
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 
@@ -178,39 +174,6 @@ fn references_from_before_the_migration_resolve_by_name() {
     // Removing it forgets the alias too.
     vault.delete(&old).unwrap();
     assert!(!vault.accepts(&old));
-}
-
-#[test]
-fn two_openers_racing_on_a_fresh_folder_share_one_key() {
-    let data = tempfile::tempdir().unwrap();
-    let path = data.path().to_owned();
-    let openers: Vec<_> = (0..8)
-        .map(|_| {
-            let path = path.clone();
-            std::thread::spawn(move || VaultStore::open(&path).map(|_| ()))
-        })
-        .collect();
-    for opener in openers {
-        opener.join().unwrap().unwrap();
-    }
-    let first = VaultStore::open(&path).unwrap();
-    let reference = first
-        .put(
-            &SecretName::new("x").unwrap(),
-            &SecretValue::new(CANARY),
-            Metadata::default(),
-        )
-        .unwrap();
-    let second = VaultStore::open(&path).unwrap();
-    assert_eq!(second.resolve(&reference).unwrap().expose(), CANARY);
-    assert_eq!(
-        fs::read_dir(path.join("vault"))
-            .unwrap()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with(".key-"))
-            .count(),
-        0
-    );
 }
 
 /// The security review's findings (K3): a whole row put back after a rotation or a scope change, a

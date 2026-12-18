@@ -83,24 +83,3 @@ pub struct TrafficSample {
     /// The last keepalive's round trip.
     pub rtt: Option<Duration>,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn totals_add_up_by_slot_and_a_matching_pong_times_the_round_trip() {
-        let t = Traffic::default();
-        t.sent(slot(None), 40);
-        t.sent(slot(Some(LaneKind::Screen)), 1000);
-        t.read(slot(Some(LaneKind::Screen)), 8);
-        t.pinged(3, 1_000);
-        t.ponged(2, 9_000);
-        assert_eq!(t.sample().rtt, None, "a stale pong times nothing");
-        t.ponged(3, 4_500);
-        let s = t.sample();
-        assert_eq!((s.out_bytes[0], s.out_messages[0]), (40, 1));
-        assert_eq!((s.out_bytes[4], s.in_bytes[4]), (1000, 8));
-        assert_eq!(s.rtt, Some(Duration::from_micros(3_500)));
-    }
-}

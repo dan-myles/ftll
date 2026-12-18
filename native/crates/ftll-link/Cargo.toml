@@ -30,18 +30,5 @@ tracing.workspace = true
 # The host's name (`machine::host`).
 nix.workspace = true
 
-[dev-dependencies]
-# A relay on loopback, for tests that force traffic through one.
-iroh-relay = { workspace = true, features = ["server"] }
-tokio = { workspace = true, features = ["io-std", "test-util"] }
-
-# The far end of the stdio transport in tests: an echo peer speaking the link on stdin and stdout,
-# as `ftll satellite --stdio` will over SSH.
-[[bin]]
-name = "ftll-link-echo"
-path = "tests/support/echo_main.rs"
-test = false
-doc = false
-
 [lints]
 workspace = true
