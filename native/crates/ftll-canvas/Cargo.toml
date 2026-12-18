@@ -18,5 +18,9 @@ rune = { workspace = true, optional = true }
 ftll-chart = { workspace = true, optional = true }
 ftll-design = { workspace = true, optional = true }
 
+[dev-dependencies]
+# The live example drives a running Construct.
+ftll-client.workspace = true
+
 [lints]
 workspace = true

@@ -2286,6 +2286,7 @@ name = "ftll-canvas"
 version = "0.2.0"
 dependencies = [
  "ftll-chart",
+ "ftll-client",
  "ftll-design",
  "ftll-protocol",
  "rune",

@@ -524,3 +524,25 @@ ground drift
 quiet = calm \"Nothing needs you.\" \"I'll bring it here if forge's queue passes 10 or a review comes back.\" at=48,56 w=600
 fleet = strand from=0,80% to=100%,52% bend=55%,72% lanes=4 n=1200 spread=12 flow=@fleet:all.running
 ";
+
+/// Iris's own canvas from a live run (scripts/canvas-live.sh, 2026-12-18): the block it streamed
+/// in its reply to "Should I ship the iOS checkout fix tonight or wait?", verbatim.
+pub fn canvas_live(s: &mut State) {
+    today(s);
+    draw(s, LIVE);
+}
+
+const LIVE: &str = "\
+clear
+ground graphite
+chat left w=380
+title = text \"iOS checkout fix\" at=48,44 style=title w=420
+sub = text \"Fix is ready. Review finishes tomorrow morning. Two tests on this path are flaky.\" at=48,80 style=body w=460 tone=muted
+cmp = compare at=48,140 w=84%
+cmp.a = option \"Ship tonight\" \"Get the fix out before review lands\" time=\"tonight\" risk=\"Unreviewed change plus flaky tests on the same path\" undo=costly entry=none
+cmp.b = option \"Wait for review\" \"Ship after review and a clean test signal\" time=\"tomorrow morning\" risk=\"One-night delay\" undo=undoable recommended
+due = deadline \"If you do nothing\" \"The review lands tomorrow morning and you can ship with evidence\" by=\"tomorrow morning\"
+ask = text \"If you need it tonight, the safest middle path is to ship only with the flaky tests isolated or rerun green and a reviewer on call.\" at=48,430 style=caption w=560 tone=muted
+ship = say \"Ship the iOS checkout fix tonight anyway\"
+wait = say \"Wait for the review tomorrow morning\"
+";
