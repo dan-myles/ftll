@@ -2,7 +2,7 @@
 
 Status: built (I1, 2026-12-15): the `issues` subject, `feedback.*`, `ftll_issue` with scrubbing and
 dedup, the per-turn nudge (#75), the Issues screen (#79), and the swarm, hub, automation and Board
-links with a real gateway e2e (PR 3).
+links.
 
 The user, 2026-12-15: "we want this in our swarm implementation! a way to file issues!"
 
@@ -169,25 +169,3 @@ report the same problem again. The original report stays private.
 - `tools::chief::cleanup_decisions_respect_repository_settings_and_only_people_can_answer`
   checks repository boundaries, retries, agent refusal and stale decisions over live links.
 - `cargo test -p ftll-commander --lib feedback::` covers the scrubber's shapes, and what it keeps.
-- **Real** (`scripts/e2e/issues.sh`, `e2e_issues::`): `ftll construct` and a satellite with its
-  own `opencode serve`, on the user's gateway through BYOK.
-  - A worker runs a deliberately broken `check.sh` that prints a secret the construct keeps, and
-    files one issue with a workaround.
-  - A second worker joins it as a second report.
-  - The canary is in no reply and no issue row; the host and path stay.
-  - A person makes it a Board task.
-  - 2026-12-15, `claude-haiku-5-5`: one issue, two reports, the workaround, then task #1, in 29 s.
-    In that run the model wrote `[REDACTED]` over the key itself before calling the tool. FTLL's
-    own scrub of a known secret is proven by `tools::issues::agents_file_issues_that_dedupe_scrub_and_triage`.
-- `cargo test -p ftll-cli --test it up::cleanup::two_reports_one_reviewed_fix -- --ignored --nocapture`
-  uses OpenCode with the configured gateway, a disposable Git remote and a local fixture for
-  GitHub PR metadata. The test checks the pushed branch before it fast-forwards the remote.
-  It makes no public PR.
-  - On 2026-12-16 the run took 65.36 seconds. Two agents reported "Slow CI" at P2. Construct
-    grouped them into one P1 issue and asked once to activate cleanup. After approval, a third
-    agent removed a duplicate build in its own worktree. Only `check.sh` changed. The issue
-    stayed open until the merge reached the worker's PR mirror, then closed with the PR link.
-    A separate $20 monthly subscription stayed in the decision queue without a Board task.
-- `cargo test -p ftll-ui --lib feedback::`: the rail opens the screen; a stale list answer is
-  dropped; scope, status and sort filters; an issue's page; triage; a comment sent and cleared;
-  Open thread. Scenes: `fleet-issues`, `fleet-issues-page`, `fleet-issues-empty`.

@@ -48,8 +48,7 @@ form for coding agents; this page explains them. For colour, type, layout and mo
   virtual, and memo keys cover everything a subtree draws.
 - **Name things for what they are.** Comments say why, not what; a doc comment opens with what
   the item is or does, in a sentence.
-- **Tests**: see [CONTRIBUTING.md](CONTRIBUTING.md#test). Prefer a few tests at a high level,
-  never sleep, and keep simulation, race and crash tests.
+- **Tests** follow the [prototype policy](CONTRIBUTING.md#test).
 
 ## Writing
 

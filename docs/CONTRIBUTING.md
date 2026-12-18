@@ -84,67 +84,20 @@ and bundle discovery for both `ftll doctor` and the satellite's Diagnostics page
 
 ```sh
 cargo fmt --all
-scripts/check.sh                                # format, lint, build and test what changed
-scripts/check.sh --full                         # the same over the whole workspace
+scripts/check.sh                                # format, lint, build and test the workspace
 cargo test -p <crate> --test it <module>::      # one integration-test module
 ```
 
-Run `scripts/check.sh` before you call work done. It tests every crate the change can reach
-through the dependency graph ([CHECKS.md](CHECKS.md)). The hourly main check runs the full
-workspace locally on macOS.
+Run [the workspace checks](CHECKS.md) before you call work done.
 
 - **One integration-test binary per crate**: `tests/it/main.rs`, with a module per subject in
   `tests/it/<module>.rs`. Never add a file directly under `tests/`: each one is another binary
   that links the whole crate graph.
-- **A few high-value tests** over many tiny ones, at the highest level that's still fast and
-  deterministic. Simulation, race, crash and end-to-end tests stay.
+- During the prototype, test only protocol wire compatibility and versioning, security,
+  storage migrations and update safety.
 - **No sleeps.** Wait on an event or a condition, with a generous limit (60 s) only a real hang
   reaches.
-- **UI changes**: check them with `--snap` in dark and light, and test behaviour with
-  `rune::Runtime` (see the UI crate's tests). The design audits (contrast, alignment, nothing
-  drawn at rest) and the motion gate run in `cargo test`.
-
-### End to end
-
-These run real agents through `ftll up` against `opencode` on `PATH`.
-
-```sh
-scripts/e2e-first-session.sh                    # a real session from a fresh data folder
-scripts/e2e-approvals.sh                        # approvals, runtime modes and questions
-scripts/e2e-composer.sh                         # queue, steer, attachments, /clear, /compact, rewind
-scripts/e2e/two-satellites.sh                   # two real satellites behind one construct
-scripts/e2e/delegate.sh                         # an agent on one satellite starts a thread on another
-scripts/e2e/mcp.sh                              # Claude Code through `ftll mcp serve`
-```
-
-`scripts/e2e/` holds the rest, one script per subject.
-
-### Performance budgets
-
-Wall-clock budgets need optimised code and a quiet machine, so they're ignored in debug builds
-and run in release, one filter at a time:
-
-```sh
-cargo test --release -p ftll-design --test it design::streaming -- --nocapture   # a streaming thread's frame budget
-cargo test --release -p ftll-testkit --test it link_latency:: -- --nocapture     # chat p99 under 5 ms beside a 100 MB transfer
-cargo test --release -p ftll-commander --test it latency:: -- --nocapture        # the construct adds under 2 ms at p99
-cargo test --release -p ftll-ui --lib sidebar:: -- --nocapture                   # sidebar budgets
-cargo test --release -p ftll-ui --test it palette:: -- --nocapture               # palette budgets
-cargo test --release -p ftll-satellite --test it files::file_search_budget -- --nocapture  # ⌘P over 100,000 files
-```
-
-[DESIGN.md](DESIGN.md) §8 lists every budget and the latest measurements.
-
-### Simulations
-
-The deterministic simulations run 2,000 seeds in `cargo test`. Run the long ones in release
-(`FTLL_SIM_THREADS` caps the threads):
-
-```sh
-FTLL_SIM_SEEDS=50000 FTLL_SIM_THREADS=6 cargo test --release -p ftll-commander --test it mirror_simulation:: -- --nocapture
-FTLL_SIM_SEEDS=50000 FTLL_SIM_THREADS=6 cargo test --release -p ftll-commander --test it outbox_simulation:: -- --nocapture
-FTLL_SIM_SEEDS=50000 FTLL_SIM_THREADS=6 cargo test --release -p ftll-satellite --test it simulation:: -- --nocapture
-```
+- Check UI changes with `--snap` in dark and light.
 
 ## How it fits together
 
@@ -224,7 +177,7 @@ ftll/
 | `native/crates/ftll-otlp` | OpenTelemetry to a receiver on this machine, only when the user sets one |
 | `native/crates/ftll-testkit` | Test helpers: a scripted backend, a test client, a fleet in a process |
 | `web/` | The websites, in their own Bun workspace; see [web/AGENTS.md](../web/AGENTS.md) |
-| `scripts` | Bundling, end-to-end checks, snapshots and perf runs |
+| `scripts` | Checks, bundling, installation, releases and snapshots |
 | `docs` | Everything else; see [the index](README.md) |
 
 ## Changing FTLL
@@ -232,11 +185,9 @@ ftll/
 - **Branch from main** and keep each change to one subject. Maintainers push a checked
   commit directly from the worktree with `git push origin HEAD:refs/heads/main`.
   Use a normal fast-forward push. Contributors without push access can open a pull request.
-- **Check the exact code that lands.** Rebase on main, then run `scripts/check.sh`. It runs
-  the tests of every crate you changed and every crate that depends on it, and everything when
-  you touched shared config. If main advances, rebase and run it again. Never force-push main.
-- **Verify UI changes** with local dark and light snapshots, Runtime tests and a disposable
-  desktop run. Include the test results in the handoff. Keep screenshots local.
+- **Check the exact code that lands.** Rebase on main, then run `scripts/check.sh`.
+  If main advances, rebase and run it again. Never force-push main.
+- **Verify UI changes** with local dark and light snapshots. Keep screenshots local.
 - **A protocol change** bumps `PROTOCOL_VERSION` (STYLE.md has the rule).
 - **Commits**: a conventional subject (`feat(ui): …`, `fix(commander): …`) that says what
   changed for the user, in plain words.

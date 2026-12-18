@@ -18,7 +18,7 @@ wry.workspace = true
 workspace = true
 
 # One test binary, its own main: the probe needs AppKit's main thread and a login session, so it
-# runs only with FTLL_WEBVIEW_PROBE=1 (scripts/e2e/studio-probe.sh) and says it skipped otherwise.
+# runs only with FTLL_WEBVIEW_PROBE=1 and says it skipped otherwise.
 [[test]]
 name = "it"
 path = "tests/it/main.rs"

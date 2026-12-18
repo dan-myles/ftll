@@ -50,9 +50,6 @@ Other providers and OAuth logins have no pin route. OpenCode still refreshes OAu
 for the machine default. The restricted server copies the short-lived alias keys and
 removes them on revocation. It never gets OAuth refresh tokens.
 
-`scripts/e2e/cliproxy.sh` uses a local upstream. The checks cover request routing and
-credential isolation. They do not check hosted model availability or billing.
-
 ## Choosing a login
 
 Choose an account next to the model in an idle thread. The checkmark marks the
@@ -135,8 +132,7 @@ the release tarball. Ordinary Cargo builds skip the download. To build with a lo
 
 ## Delivery order
 
-Keep pinning unavailable until the backend can enforce it. Six backend commits, then two
-for the controls and rehearsal.
+Keep pinning unavailable until the backend can enforce it.
 
 1. Compile one route per account and model. Test duplicate routes, crossed credentials,
    unknown aliases, rejection and absence of upstream secrets with two concurrent routes.
@@ -152,6 +148,3 @@ for the controls and rehearsal.
    checkpoint. Simulate duplicate commands, gaps and reconnects. Assert one account per
    accepted message, no duplicate turn and no use after revocation.
 7. Add the manual picker, Subscriptions and the effective account on running threads.
-   Test with Runtime, both themes and Reduce Motion.
-8. Rehearse two concurrent pins on a disposable fleet, including a real child, title,
-   default switch, rejection, restart, revocation and recovery. Check upstream receipts.

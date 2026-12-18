@@ -69,27 +69,12 @@ screens and onboarding as scenes named `area/component/state`.
 cargo run -p ftll-design --bin ftll-gallery -- --scene-sizes
 cargo run -p ftll-design --bin ftll-gallery -- --snap out.png --scene screen/thread --scale 2 --at 2.5
 scripts/gallery-snaps.sh            # every scene, dark and light, variants, strips, contact sheets
-scripts/perf-native.sh              # the native frame budget, on a logged-in Mac
 ```
 
 Take stills with `--at 2.5`: `--settle` doesn't wait for the compositor's reveals. Release builds
 need the `tooling` feature for headless capture. In a window: `k` the palette, `a` the approval,
 `s` restarts the stream, `j` moves the decision ticks, `w` decodes the state label, `n` moves
 onboarding on (the hero's mark shrinks into the title row).
-
-## Tests
-
-`cargo test -p ftll-design` runs the design tests: the token-only source lint, the rendered-tree
-lint over every scene in both appearances, contrast on every ground, the streaming frame budget
-(release only: `cargo test --release -p ftll-design --test it design::streaming`), idle scenes
-drawing nothing, live dither stepping at 12 fps, reveals ending, no amber when nothing waits, the
-brand being the FTLL mark, ticks travelling, labels decoding, and the hero's mark moving into the
-title row. To hold another crate to the tokens:
-
-```rust
-let report = ftll_design::audit::source::lint_crate(Path::new(env!("CARGO_MANIFEST_DIR")), &[])?;
-assert!(report.violations.is_empty());
-```
 
 ## What a host owes
 

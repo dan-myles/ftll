@@ -146,11 +146,6 @@ results }`. All of these ride the existing construct-satellite link only.
   no lost login.
 - Runtime tests and snapshots (dark, light): Accounts page with several accounts and states, add key,
   sign-in in progress, needs-sign-in, onboarding step.
-- Real e2e: a custom OpenAI-compatible endpoint account added once on the construct, then a thread
-  on a second satellite (fleet test) answers through it with a small model. The coordinator supplies
-  the endpoint, key and model in a file (the user's gateway; a test convenience only, never shipped
-  or mentioned in product copy). A real OAuth sign-in captured and pushed to a second machine is
-  owed if it needs a person at the browser; say so.
 - PARITY: the "Providers, models, accounts" rows marked with evidence; COMMANDER §2.6 rewritten.
 
 ## 6. Not in this unit
@@ -228,9 +223,7 @@ activation, limits, removal, a sign-in handed up, a refused key, nothing queued,
 file, log line or reply; the refresh race; a crash before release; a revoked satellite).
 `credentials_simulation.rs` (the vault and three satellites, link losses, restarts, concurrent
 refreshes, broken logins, revokes; invariants above plus token lineage). `auth/tests.rs` (a `read`
-device lists but can't add or remove). `native/apps/cli/tests/it/e2e_two_satellites/accounts.rs` (a real
-fleet: an endpoint added once with `ftll accounts add-endpoint`, a thread on the second satellite
-answering through it).
+device lists but can't add or remove).
 
 ## Per-login usage
 

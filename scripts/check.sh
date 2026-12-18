@@ -1,166 +1,15 @@
 #!/usr/bin/env bash
-# The Rust checks: format, lint, build, test. docs/CHECKS.md explains them.
-#
-#   scripts/check.sh                 all four, for what changed since origin/main
-#   scripts/check.sh test            one step (fmt, lint, build or test), or several
-#   scripts/check.sh --full          the whole workspace, as the hourly check runs it
-#
-# "Changed" is every file that differs from the merge base with origin/main (FTLL_CHECK_BASE
-# overrides it), committed or not, plus untracked files. Build and lint always cover the whole
-# workspace: Cargo rebuilds only what changed. Test runs the crates scripts/affected.py selects.
+# Run all workspace checks, or name individual steps. See docs/CHECKS.md.
 set -euo pipefail
-
-# Cargo's test runner (see test below): start the binary in the background if its crate is
-# affected, with the environment and folder Cargo gave it, and record its output and exit code.
-if [[ ${1-} == --runner ]]; then
-  shift
-  if [[ $FTLL_CHECK_CRATES == *" $CARGO_PKG_NAME "* ]]; then
-    run="$FTLL_CHECK_RUNS/$CARGO_PKG_NAME $(basename "$1")"
-    (
-      code=0
-      "$@" < /dev/null > "$run.log" 2>&1 || code=$?
-      echo "$code" > "$run.exit"
-    ) &
-    echo "     started"
-  else
-    echo "     skipped: the change can't reach $CARGO_PKG_NAME"
-  fi
-  exit 0
-fi
-
 cd "$(git rev-parse --show-toplevel)"
-
-mode=changed
-steps=()
-for arg in "$@"; do
-  case $arg in
-    --full) mode=full ;;
-    --changed) mode=changed ;;
-    fmt | lint | build | test) steps+=("$arg") ;;
-    *) sed -n '2,10s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
-  esac
-done
-# In changed mode lint runs while the test binaries do.
-if ((${#steps[@]} == 0)); then
-  steps=(fmt lint build test)
-  [[ $mode == changed ]] && steps=(fmt build test lint)
-fi
-
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
 export RUST_TEST_THREADS=${RUST_TEST_THREADS:-4}
-
-changed=()
-if [[ $mode == changed ]]; then
-  base=${FTLL_CHECK_BASE:-$(git merge-base HEAD origin/main)}
-  while IFS= read -r path; do changed+=("$path"); done < <(
-    { git diff --name-only --no-renames "$base"; git ls-files --others --exclude-standard; } | sort -u
-  )
-  affected=$(printf '%s\n' "${changed[@]+"${changed[@]}"}" | python3 scripts/affected.py)
-  affected=$(echo $affected)
-  if [[ $affected == all* ]]; then
-    echo "check: ${affected#all } (running the full checks)"
-    mode=full
-  fi
-fi
 
 step() {
   local start=$SECONDS
   echo "== $*"
   "$@"
   echo "   $((SECONDS - start)) s"
-}
-
-fmt() {
-  if [[ $mode == full ]]; then
-    step cargo fmt --all --check
-    return
-  fi
-  local files=()
-  for path in "${changed[@]+"${changed[@]}"}"; do
-    [[ $path == *.rs && -f $path ]] && files+=("$path")
-  done
-  if ((${#files[@]})); then
-    step rustfmt --check --edition 2024 "${files[@]}"
-  else
-    echo "== fmt: no Rust file changed"
-  fi
-}
-
-lint() {
-  step scripts/slop-check.sh
-  step cargo machete
-  step cargo clippy --workspace --all-targets --locked -- -D warnings
-}
-
-build() {
-  step cargo build --workspace --all-targets --locked
-}
-
-runs=""
-test_began=0
-
-# Starts the tests. In changed mode the binaries run in the background and test_wait collects
-# them, so lint can run meanwhile.
-test_start() {
-  if [[ $mode == full ]]; then
-    step cargo test --workspace --locked --no-fail-fast
-    return
-  fi
-  if [[ -z $affected ]]; then
-    echo "== test: no crate affected"
-    return
-  fi
-  # One workspace build, so features unify as in --full (`cargo test -p` unifies them over the
-  # selected crates only, and rebuilds dependencies for every new selection). Cargo runs each test
-  # binary through this script as its runner, with the environment it always gives tests, and
-  # the runner skips the crates the change can't reach.
-  # Doctests run in --full only: the workspace has none that runs, and `cargo test --doc -p`
-  # would build the selected crates again with their own features.
-  # The runner starts the selected binaries side by side; this waits for every one of them.
-  local host
-  test_began=$SECONDS
-  host=$(rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_')
-  runs=$(mktemp -d -t ftll-check)
-  (
-    export FTLL_CHECK_CRATES=" $affected " FTLL_CHECK_RUNS=$runs
-    export "CARGO_TARGET_${host}_RUNNER=$PWD/scripts/check.sh --runner"
-    # Gates that walk every scene check a sample here, and all of them in --full (docs/CHECKS.md).
-    export FTLL_CHECK_TIER=fast
-    echo "== cargo test --workspace --locked --tests (affected crates, side by side)"
-    cargo test --workspace --locked --no-fail-fast --tests
-  )
-}
-
-test_wait() {
-  [[ -n $runs ]] || return 0
-  local failed=0 log
-  echo "== test results"
-  for log in "$runs"/*.log; do
-    [[ -e $log ]] || continue
-    while [[ ! -e ${log%.log}.exit ]]; do
-      if ((SECONDS - test_began > 3600)); then
-        echo "check: $(basename "$log" .log) still running after an hour" >&2
-        return 1
-      fi
-      sleep 0.1
-    done
-    if [[ $(< "${log%.log}.exit") == 0 ]]; then
-      echo "   ok   $(basename "$log" .log): $(grep -h '^test result' "$log" | tail -1)"
-    else
-      cat "$log"
-      echo "   FAILED $(basename "$log" .log)" >&2
-      failed=1
-    fi
-  done
-  echo "   $((SECONDS - test_began)) s"
-  rm -rf -- "$runs"
-  runs=""
-  return $failed
-}
-
-test() {
-  test_start
-  test_wait
 }
 
 # Incremental state is a cache that grows by about 2 GB per crate, target kind and feature set.
@@ -236,9 +85,25 @@ prune_deps() {
   echo "== deps: $((before / 1024 / 1024)) GB, now $(($(du -sk "$deps" | cut -f1) / 1024 / 1024)) GB"
 }
 
-for s in "${steps[@]}"; do
-  if [[ $s == test ]]; then test_start; else "$s"; fi
+if (( $# == 0 )); then
+  set -- fmt lint build test
+fi
+for check in "$@"; do
+  case $check in
+    fmt) step cargo fmt --all --check ;;
+    lint)
+      step scripts/slop-check.sh
+      step cargo machete
+      step cargo clippy --workspace --all-targets --locked -- -D warnings
+      ;;
+    build) step cargo build --workspace --all-targets --locked ;;
+    test) step cargo test --workspace --locked --no-fail-fast ;;
+    *) echo "usage: scripts/check.sh [fmt|lint|build|test] ..." >&2; exit 2 ;;
+  esac
 done
-test_wait
-prune
-prune_deps
+
+# Pruning uses BSD stat and asks Cargo for the outputs of all three build commands.
+if [[ $OSTYPE == darwin* && "$*" == "fmt lint build test" ]]; then
+  prune
+  prune_deps
+fi

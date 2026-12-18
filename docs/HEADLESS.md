@@ -4,9 +4,6 @@ The usual construct and satellites are always-on machines with no app: a Mac min
 build host. Each runs the one `ftll` binary and is set up from a terminal. The MacBook you work
 on is a client: it runs only the app (COMMANDER.md §1.6). Satellites are macOS and Linux only.
 
-`scripts/e2e/headless.sh` runs this whole page on one Mac, each machine in its own throwaway home,
-with a real turn on a real model.
-
 ## The construct
 
 ```sh

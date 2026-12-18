@@ -282,10 +282,6 @@ One protocol change for the model and the satellite steps, at main's number plus
 - No test talks to GitHub. A local bare repository stands in for the upstream (counting fetches
   with a `reference-transaction` or `pre-receive` hook and the server's log), and a fake GitHub API
   server serves REST and GraphQL with `etag`, 304 and a 429 with `retry-after`.
-- **The e2e:** a throwaway construct and two satellites. Add a repository; a thread on a satellite
-  that lacks it clones from the construct, and the upstream sees one fetch; a second thread on the
-  other satellite within the freshness window adds none; the agent commits and pushes, the branch
-  lands upstream through the construct, and no satellite holds a credential.
 - **Rate limit:** the fake API answers 429 with `retry-after`; FTLL waits that long, Settings says
   so, and no request is retried in a loop.
 
@@ -324,7 +320,7 @@ One protocol change for the model and the satellite steps, at main's number plus
    offers Make it a repo, with an optional origin. Settings, Source control and
    `ftll_project github_budget` read the construct’s last rate limit and retry time through
    `placement.github_budget` (protocol 116). Opening Settings sends nothing to GitHub.
-4. Managed git actions and the end-to-end test. The satellite asks over its existing link
+4. Managed git actions. The satellite asks over its existing link
    (`repos.create`, `repos.publish`, `repos.fetch`, `repos.forge`, `repos.pull_read`). The construct resolves the
    project and upstream. Manual and automatic pulls, PR worktrees and transfer recovery get
    objects from its mirror. Warm launches refresh existing mirrors in the background. The

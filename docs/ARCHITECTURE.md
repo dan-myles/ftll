@@ -183,9 +183,6 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
   between the two commits is finished when the construct next opens, before it serves anything.
 - **Threads** are served from the mirror in the satellite's seq space, also while it is offline;
   `ThreadSnapshot.log` names the log.
-- The deterministic mirror simulation (`native/crates/ftll-commander/tests/it/mirror_simulation.rs`, same knobs as
-  the satellite's) drops and re-links satellites, restarts and crashes the construct, wipes
-  satellites and follows threads and the shell through it all.
 
 ## Satellite
 
@@ -752,77 +749,8 @@ server offers the model.
 Reads have a deadline (connect 5 s, request 30 s, opening the stream 10 s including an error body,
 server start 30 s in all). Requests whose effect can land after FTLL stops waiting (a prompt, an
 interrupt, a withdrawal) have none past connecting: they answer, or their connection or server
-dies. It is tested against a captured real stream (`tests/fixtures`), a
-scripted server (`tests/it/stream.rs`), a stand-in server process (`tests/it/supervise.rs`), and the
-simulation below. The OpenAPI spec of the pinned OpenCode version is in
+dies. The OpenAPI spec of the pinned OpenCode version is in
 `native/crates/ftll-opencode/openapi/`.
-
-## Simulation
-
-`native/crates/ftll-satellite/tests/it/simulation` is the merge gate for the session and run lifecycle. A seeded,
-in-process OpenCode 2.4.6 (`world`, modelled on its source) drives the real orchestrator (with its
-store inline, `Orchestrator::new_inline`) and the OpenCode backend's session tasks
-(`OpenCode::with_api`) on a single-threaded runtime with a paused clock, so a seed is one exact
-history. The world has busy periods made of model steps, each with its own message, that write
-text, run tools and ask permission; a durable inbox whose prompts and notices are taken only where
-a step begins, with idempotent admission by id that wakes the session; a settling window after each
-terminal event; failed steps, and rejections that end a period; session-wide interrupts that
-resume pending prompts; asks made on their own; work it starts itself; durable sequence numbers
-and ephemeral events; idle markers; retitles; publish lag; request delays both ways; reads that
-answer after FTLL's deadline; stream drops; and server restarts that resume nothing but keep the
-inbox. Subagent calls run in steps of their own (input, progress naming a new or existing child,
-admitting the prompt, starting the child unless it runs, returning), up to two interleaved per
-period, joining a running child's period or starting the next; the child has its own sequence
-numbers and reports to its parent after each end, which wakes the parent. Tools run as shells
-whose output grows while they run. A random history is 150 actions: sends, Stops (current and
-stale), replays of earlier requests, approval answers, the daemon applying queued backend events
-at its own pace, and server-side progress and faults.
-
-After every action the daemon's new log is checked (a run ends at most once, no item loses what it
-had or moves to another run, and a thread the user titled stays theirs, showing their newest
-title). After everything settles, the outcome is checked against what the
-server did, period by period: each accepted prompt's run ends once; a period that took a prompt is
-that prompt's run, and its reply, tools and asks land there (one that asked before taking it is
-shown as OpenCode's run, and the prompt's run joins it); a period of OpenCode's own is one run, and
-no two periods share one; every run ends as its period did (completed, interrupted, failed, or
-failed with its server), and a run ends interrupted only if its period was interrupted or its
-prompt was withdrawn; finished tools keep their result however their period ended; an ask shows
-once, with the answer given; an ask made on its own and still pending is shown; nothing FTLL sent
-is left in an inbox; titles
-agree (a thread whose title is OpenCode's shows OpenCode's; OpenCode comes to show a title the user
-gave, written back, also when it retitled the session in a gap; the writes then stop, at most a
-dozen per user rename, OpenCode retitle or restart); replays answer as the original; idle tasks are evicted. Approvals adds to the world steps that start a subagent, which works in a session of its own, in
-the background, asks for its own tools, and may outlive its period; asks for commands or reads,
-some offering "always"; and runtime mode changes. The simulated server gets "once" for an "always
-allow", as FTLL's client sends it; a reject fails the tool with FTLL's feedback (the model goes on)
-and rejects the asks waiting from the same message, as OpenCode does. Its checks: every ask is
-either answered under the mode and grants it arrived under or shown as a card, never both and never
-neither; a card is answered only by the user or by a grant the user made that covers it, checked
-on its own rather than read from the card, so a mode change never lets a waiting ask run unasked;
-every card ends once and keeps its decision; no card still waits once its request is gone (its
-period, subagent or server); a subagent's ask is in no run.
-
-For subagents and shells: each call has one card (none only if a stop cut the call short and a gap
-took its events); a card never closes while the child period that took its prompt runs, or while
-a running child holds its prompt; once everything settles it is closed, with an end time,
-completed with the child's reply if that period completed, failed if it was stopped or died with
-its server; work shown under a call's card never moves to another call's; a child's completed
-period has its reply and finished tools, none lost (the simulated server never deletes a child, so
-no 404 excuses a loss), each under the card of a call it served (or that named the child while it
-ran) or that child's own shared "used more than once" card, and nothing is left under a stand-in; no
-shell reader is still reading once every period has ended, or 10 s after its server was replaced;
-the held bytes stay within their budget after every action. Settling waits until no request to the
-server is out and no child's report waits, so a slow read-back can't land after the checks.
-`FTLL_SIM_KEYS` adds backend keys and parents to a replayed seed's trace.
-
-`cargo test -p ftll-satellite --test it simulation::` runs seeds 0 to 1,999 (about 30 s with 18 threads) plus the scripted
-regressions in `scenarios.rs`, one per bug found. The eighth review's probes of the session task
-are kept as tests too: `native/crates/ftll-opencode/tests/it/probes.rs`, the timed-out interrupt in
-`tests/it/stream.rs`, and `native/crates/ftll-satellite/tests/it/sparse_bodies.rs`. `cargo test --release -p ftll-satellite
---test it simulation:: -- --ignored` runs 50,000 seeds (about 12 minutes in release with 18 threads). `FTLL_SIM_SEEDS`,
-`FTLL_SIM_FIRST` and `FTLL_SIM_SEED` widen it or replay one seed with its full history;
-`FTLL_SIM_THREADS` sets how many seeds run at once (a third of the cores by default). Add a
-scenario for every bug it finds.
 
 ## Test kit
 

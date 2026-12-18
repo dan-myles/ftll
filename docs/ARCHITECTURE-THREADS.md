@@ -145,22 +145,7 @@ The handoff-brief fallback starts a new session on every retry (`oc/session_tran
   `select!`, each with its own `Doing` and `IDLE`/`BACKOFF` constants. Captain says so at
   `captain/mod.rs:1028`.
 - **Subagents** are OpenCode child sessions routed to their root's task (`oc/routes.rs`), not FTLL
-  threads. That design is documented in ARCHITECTURE.md and covered by the simulation.
-
-### 1.8 Tests
-
-| Test | Drives | Seeds |
-| --- | --- | --- |
-| `ftll-satellite/tests/it/simulation/` | orchestrator + OpenCode backend vs a modelled OpenCode: sends, stops, gaps, server deaths, restarts, freeze and thaw | 2,000 (+500 with moves; 50,000 ignored) |
-| `composer_races.rs`, `composer_recovery*.rs`, `retries.rs`, `sessions.rs` | scripted races and crash points of the composer, slots and receipts | 9 + 29 + 5 + 5 cases |
-| `ftll-commander/tests/it/mirror_simulation.rs` | satellites dropping, re-linking, wiping; construct crashes | 2,000 |
-| `outbox_simulation.rs`, `swarm_simulation.rs`, `captain_simulation.rs` | outbox exactly-once, batches, captains | 2,000, 150, 300 |
-| `transfer.rs`, `recovery.rs` | two in-process moves, six construct crash cases | scripted |
-| `apps/cli/tests/it/` `fleet.rs`, `transfer.rs`, `signals.rs`, `e2e_move.rs` | real processes: kill and restart, SIGKILL mid-move, Ctrl-C, a real OpenCode move | scripted |
-
-Gaps: no simulation drives the link (reconnect, refusal, generations); the mirror simulation has
-no moves, pins or divergence; the satellite simulation has no `/clear`, fork, delete, relocate,
-export or import; the transfer driver has one crash point and no fault simulation.
+  threads. That design is documented in ARCHITECTURE.md.
 
 ## 2. OpenChamber, compared
 

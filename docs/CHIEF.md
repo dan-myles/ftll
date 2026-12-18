@@ -526,44 +526,7 @@ What is reuse (the captain machinery, §4) and what is new:
   wake to summarize them. Dismissing the facts in either place clears them in both.
 - **4b. Route ideas.** The three-project integration test checks two direct deliveries,
   one ambiguous assignment, a proposed swarm, Pause, retries and withdrawal. Rune tests
-  the path from Today to Activity and Undo. On macOS, run
-  `scripts/e2e/macos.sh up::construct::route_an_idea_and_review_the_brief` to open the
-  desktop, withdraw an idea, edit and discard a profile, pause and resume, then change a
-  decision in the brief. Set `FTLL_KEEP_UI_RUN` to an absolute directory to save each live UI tree.
-  The test clicks the center of Read three times and logs AppKit visibility and frame numbers.
-  It uses reduced motion so the path also works behind another window. Set `FTLL_BRIEF_MOTION=1`
-  with the window visible to check the animated transition.
-- **5. The real gateway e2e** (§15), with a first run after 1b.
-
-## 15. The real gateway test
-
-Run [`scripts/e2e/chief.sh`](../scripts/e2e/chief.sh) with OpenCode and the e2e gateway configured.
-The test starts `ftll up` on a free port with a temporary home, file keychain and three local
-repositories without remotes. OpenCode saves a disposable loopback token. Only the test process
-uses the gateway key.
-
-- Construct answers "What's running?" with `ftll_chief today`. That turn spends part of its
-  daily budget. A 21-item batch exceeds the item limit. Reserving 100,000 tokens for each of
-  20 items would exceed the remaining budget. Neither request starts work.
-- A fixture message carries hop 8 of 8. The next real `ftll_thread send` fails and the target
-  thread stays empty.
-- Two workers in the colors swarm return their item names. An errand in a separate scratch
-  project writes the answer to the harbor question in its Drive report.
-- The desktop composer sends a website idea. A different project's lead submits a ledger idea
-  over MCP. The test checks both deliveries by receipt. A third idea names both projects and
-  reaches neither. The Inbox asks which swarm should take it.
-- While paused, Construct holds the answer to a proposed merge and refuses a new errand.
-  Resume delivers the decline. After Do Not Disturb, the catch-up brief appears alongside
-  a pending decision with evidence, consequences and a diagram. The desktop clicks Approve.
-  The test checks that the empty fixture thread disappears and that Construct receives the
-  approval. Activity records each outcome once.
-- The test sets the nightly slot to the next UTC minute. It checks the finished dream against
-  the memory history, including the revision, the worker thread and the author.
-
-On 16 December 2026 the test passed in 78.99 seconds. The desktop approved the deletion of
-the empty thread. Construct received the approval and Activity recorded the deletion once.
-The scheduled dream read 24 inputs and revised four memory files. Its inputs included a
-fixture note about a date conversion shared by the website and ledger projects.
+  the path from Today to Activity and Undo.
 
 ## 16. Review
 
