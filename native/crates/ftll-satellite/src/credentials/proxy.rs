@@ -105,6 +105,8 @@ pub struct Running {
     http: Client,
     base: String,
     routes: Routes,
+    config: PathBuf,
+    port: NonZeroU16,
     pid: u32,
     stopped: watch::Sender<()>,
 }
@@ -118,21 +120,32 @@ impl Running {
         self.pid
     }
 
+    pub(super) fn alive(&self) -> bool {
+        !self.stopped.is_closed()
+    }
+
     pub async fn stopped(&self) {
         self.stopped.closed().await;
     }
 
     /// Authorize the actual outgoing body. Never retry a possibly billed request.
     pub async fn complete(&self, token: &str, body: &Value) -> io::Result<Response> {
-        if self.stopped.is_closed()
-            || body["model"]
-                .as_str()
-                .and_then(|model| self.routes.authorize(model, token))
-                .is_none()
-        {
-            return Err(io::Error::other("this model has no matching live login"));
-        }
-        let payload = serde_json::to_vec(body).map_err(io::Error::other)?;
+        self.forward(&self.routes, token, body.clone()).await
+    }
+
+    pub(super) async fn forward(
+        &self,
+        routes: &Routes,
+        token: &str,
+        mut body: Value,
+    ) -> io::Result<Response> {
+        let model = body["model"]
+            .as_str()
+            .and_then(|model| routes.dispatch(model, token))
+            .filter(|_| !self.stopped.is_closed())
+            .ok_or_else(|| io::Error::other("this model has no matching live login"))?;
+        body["model"] = Value::String(model);
+        let payload = serde_json::to_vec(&body).map_err(io::Error::other)?;
         if payload.len() > ftll_protocol::composer::MAX_FRAME_BYTES {
             return Err(io::Error::other("the prompt is too large"));
         }
@@ -146,9 +159,33 @@ impl Running {
             .map_err(|_| io::Error::other("the local proxy didn't answer"))
     }
 
-    async fn ready(&self) -> io::Result<()> {
+    pub(super) async fn reload(
+        &self,
+        routes: &Routes,
+        previous: &BTreeSet<String>,
+    ) -> io::Result<BTreeSet<String>> {
+        let path = self.config.clone();
+        let port = self.port;
+        let private = routes.private();
+        let expected = private.catalog();
+        if &expected == previous {
+            return Ok(expected);
+        }
+        tokio::task::spawn_blocking(move || {
+            let config = private.launch_config(port, true);
+            write_private(&path, config.expose().as_bytes())
+        })
+        .await
+        .map_err(io::Error::other)??;
+        timeout(READY, self.ready(&expected, previous))
+            .await
+            .map_err(|_| io::Error::other("CLIProxy didn't apply the new login list"))??;
+        Ok(expected)
+    }
+
+    async fn ready(&self, expected: &BTreeSet<String>, previous: &BTreeSet<String>) -> io::Result<()> {
         let url = format!("{}/models", self.base);
-        let expected = self.routes.catalog();
+
         let mut probes = tokio::time::interval(Duration::from_millis(100));
         probes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -183,10 +220,10 @@ impl Running {
                 .iter()
                 .filter_map(|entry| entry["id"].as_str().map(str::to_owned))
                 .collect();
-            if names.len() != list.len() || !names.is_subset(&expected) {
+            if names.len() != list.len() || names.difference(expected).any(|name| !previous.contains(name)) {
                 return Err(io::Error::other("CLIProxy offered unexpected models"));
             }
-            if names == expected {
+            if &names == expected {
                 return Ok(());
             }
         }
@@ -196,6 +233,7 @@ impl Running {
 struct Prepared {
     spec: Spec,
     port: TcpListener,
+    number: NonZeroU16,
     http: Client,
     base: String,
     routes: Routes,
@@ -209,13 +247,14 @@ fn prepare(data: &Path, binary: &Path, routes: &Routes) -> io::Result<(Home, Pre
     let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let number =
         NonZeroU16::new(port.local_addr()?.port()).ok_or_else(|| io::Error::other("no proxy port"))?;
-    let config = routes.launch_config(number, true);
+    let config = routes.private().launch_config(number, true);
     write_private(&home.path().join("config.yaml"), config.expose().as_bytes())?;
     Ok((
         home,
         Prepared {
             http,
             port,
+            number,
             routes,
             base: format!("https://127.0.0.1:{number}/v1"),
             spec: Spec {
@@ -303,6 +342,7 @@ async fn serve(
     let Prepared {
         spec,
         port,
+        number,
         http,
         base,
         routes,
@@ -342,10 +382,14 @@ async fn serve(
                     http,
                     base,
                     routes,
+                    config: home.join("config.yaml"),
+                    port: number,
                     pid,
                     stopped,
                 });
-                running.ready().await?;
+                running
+                    .ready(&running.routes.private().catalog(), &BTreeSet::new())
+                    .await?;
                 return Ok(running);
             }
         }

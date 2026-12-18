@@ -23,6 +23,8 @@ pub mod aliases;
 #[cfg(unix)]
 pub mod gateway;
 #[cfg(unix)]
+mod pins;
+#[cfg(unix)]
 pub mod proxy;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -138,6 +140,8 @@ struct Attempt {
 
 #[derive(Default)]
 struct Known {
+    #[cfg(unix)]
+    pins: Option<pins::Pins>,
     copies: BTreeMap<AccountId, Copy>,
     /// Only applied copies can answer. An endpoint is bound to its own account.
     usage_targets: BTreeMap<AccountId, Option<Endpoint>>,
@@ -478,6 +482,14 @@ impl Credentials {
         let mut known = self.known.write().await;
         // Endpoints first: a credential for a provider OpenCode doesn't know yet sits unused.
         let by_provider: BTreeMap<_, _> = endpoints.iter().map(|e| (e.id.clone(), e.clone())).collect();
+        #[cfg(unix)]
+        {
+            // A failed or cancelled apply must not let a later launch restore an old key.
+            known.usage_targets.retain(|_, endpoint| endpoint.is_none());
+            if let Some(pins) = &mut known.pins {
+                pins.gateway.restrict(&accounts, &by_provider);
+            }
+        }
         if let Some(applier) = &self.applier {
             applier.set_endpoints(endpoints).await?;
         }
@@ -614,6 +626,22 @@ impl Credentials {
                 applied: outcome,
             });
         }
+        #[cfg(unix)]
+        if let Some(mut pins) = known.pins.take() {
+            match self.update_pins(&mut pins, &next, &stored).await {
+                Ok(ids) => {
+                    keep.extend(ids);
+                    next.pins = Some(pins);
+                }
+                Err(_) => {
+                    tracing::warn!("could not refresh pinned logins");
+                    let _ = pins.gateway.stop().await;
+                    if let Some(applier) = &self.applier {
+                        let _ = applier.set_aliases(BTreeMap::new()).await;
+                    }
+                }
+            }
+        }
         // Every other FTLL copy goes: older versions, accounts removed or out of scope.
         for credential in stored.iter().filter(|c| managed(&c.id) && !keep.contains(&c.id)) {
             if let Err(error) = self
@@ -686,8 +714,20 @@ impl Credentials {
     /// Deletes every FTLL credential and endpoint on this machine.
     pub async fn forget_all(&self) -> Result<(), String> {
         let mut known = self.known.write().await;
-        let stored = self.list().await?;
+        #[cfg(unix)]
+        if let Some(pins) = known.pins.take() {
+            let _ = pins.gateway.stop().await;
+        }
+        *known = Known::default();
+        self.logins.set_in_use(BTreeMap::new());
         let mut failed = None;
+        #[cfg(unix)]
+        if let Some(applier) = &self.applier
+            && let Err(error) = applier.set_aliases(BTreeMap::new()).await
+        {
+            failed = Some(error.message);
+        }
+        let stored = self.list().await?;
         for credential in stored.iter().filter(|c| managed(&c.id)) {
             if let Err(error) = self
                 .run(CredentialOp::Delete {
@@ -703,7 +743,6 @@ impl Credentials {
         {
             failed = Some(error.message);
         }
-        *known = Known::default();
         match failed {
             None => {
                 tracing::warn!("forgot every account FTLL gave this machine");

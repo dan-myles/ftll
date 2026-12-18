@@ -24,13 +24,16 @@ struct Login {
     provider: String,
     models: BTreeMap<String, String>,
     ingress: Secret,
+    prefix: String,
     relay: Relay,
 }
 
 /// One immutable set of routes for a managed proxy process.
+#[derive(Clone)]
 pub struct Routes {
     logins: BTreeMap<String, Login>,
     proxy_key: Secret,
+    server_id: uuid::Uuid,
 }
 
 /// Hash only identifiers. The prefix must fit OpenCode provider IDs, and
@@ -86,6 +89,7 @@ impl Routes {
                     provider: account.integration.clone(),
                     models,
                     ingress: Secret::new(new_token()),
+                    prefix: format!("ftll-route-{}", uuid::Uuid::new_v4().simple()),
                     relay,
                 },
             );
@@ -96,6 +100,7 @@ impl Routes {
         Ok(Self {
             logins,
             proxy_key: Secret::new(new_token()),
+            server_id: uuid::Uuid::new_v4(),
         })
     }
 
@@ -110,7 +115,38 @@ impl Routes {
         Self {
             logins,
             proxy_key: Secret::new(new_token()),
+            server_id: uuid::Uuid::new_v4(),
         }
+    }
+
+    // Each revision has a distinct proxy prefix. A request already on its
+    // way to CLIProxy cannot pick up a new key during a hot reload.
+    #[cfg(unix)]
+    pub(super) fn private(&self) -> Self {
+        let mut routes = self.clone();
+        routes.logins = routes
+            .logins
+            .into_values()
+            .map(|login| (login.prefix.clone(), login))
+            .collect();
+        routes
+    }
+
+    #[cfg(unix)]
+    pub(super) fn dispatch(&self, model: &str, token: &str) -> Option<String> {
+        self.authorize(model, token)?;
+        let (name, id) = model.split_once('/')?;
+        Some(format!("{}/{id}", self.logins.get(name)?.prefix))
+    }
+
+    #[cfg(unix)]
+    pub(super) fn retain(&mut self, keep: impl Fn(&AccountId) -> bool) {
+        self.logins.retain(|_, l| keep(&l.relay.account));
+    }
+
+    #[cfg(unix)]
+    pub(super) fn extend(&mut self, other: Self) {
+        self.logins.extend(other.logins);
     }
 
     #[cfg(unix)]
@@ -205,7 +241,7 @@ impl Routes {
         Secret::new(
             json!({
                 "config-version":8,
-                "server":{"host":"127.0.0.1", "port":port, "server-id":uuid::Uuid::new_v4().to_string(),
+                "server":{"host":"127.0.0.1", "port":port, "server-id":self.server_id.to_string(),
                     "tls":{"enable":tls, "cert":"cert.pem", "key":"key.pem"},
                     "commercial-mode":true, "discovery":{"enabled":false}, "kv-store":{"disabled":true}},
                 "management":{"disable-control-panel":true, "disable-auto-update-panel":true},

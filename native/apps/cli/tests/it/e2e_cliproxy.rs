@@ -375,7 +375,7 @@ async fn only_the_owning_alias_can_send_through_both_listeners() {
     )
     .await
     .unwrap();
-    let routes = gateway.running().routes();
+    let routes = gateway.routes();
     let ma = routes.model(&a.id, a.version, MODEL).unwrap();
     let mb = routes.model(&b.id, b.version, MODEL).unwrap();
     let alias = ma.split_once('/').unwrap().0;
@@ -510,4 +510,155 @@ async fn only_the_owning_alias_can_send_through_both_listeners() {
     }
     scan(root);
     gateway.stop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs OpenCode and CLIProxyAPI v8.1.31. Run scripts/e2e/cliproxy.sh"]
+async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
+    use ftll_backend::{CredentialAnswer, CredentialOp};
+    use ftll_opencode::{OpenCode, ServerConfig, watchdog::Launch};
+    use ftll_protocol::{
+        MachineId,
+        credential::{Push, push_hash},
+    };
+    use ftll_satellite::{Orchestrator, credentials::Credentials, loadout, server::Blobs, store::Store};
+    use std::sync::Arc;
+    use tokio::time::timeout;
+    let home = tempfile::tempdir().unwrap();
+    let data = home.path();
+    let dir = data.join("opencode");
+    loadout::prepare(&dir, None).unwrap();
+    let file = dir.join(ftll_opencode::config::FILE);
+    let launch = Launch(vec![env!("CARGO_BIN_EXE_ftll").into(), "--watchdog".into()]);
+    let (config, _) = ftll_opencode::config::with_config_file(
+        ServerConfig {
+            watchdog: launch.clone(),
+            env: ftll_opencode::approvals::isolation(&dir),
+            ..Default::default()
+        },
+        &file,
+    );
+    let (sink, _events) = ftll_satellite::backends::channel();
+    let backend = Arc::new(OpenCode::start(&config, sink).await.unwrap());
+    let oc = backend.client().unwrap();
+    let orchestrator = Orchestrator::new(Store::open_in_memory().unwrap(), Some(backend)).unwrap();
+    let applier = loadout::Applier::open(
+        dir,
+        Blobs::new(data.join("blobs")),
+        None,
+        orchestrator.clone(),
+        orchestrator.gate.clone(),
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let credentials = Credentials::new(
+        MachineId("home".into()),
+        orchestrator.clone(),
+        Some(applier),
+        Default::default(),
+        orchestrator.logins.clone(),
+    );
+    let (base, seen) = stand_in(false).await;
+    let mut endpoint = endpoint();
+    endpoint.base_url = base;
+    let mut a = login("acc_a", "old-login-canary");
+    a.kind = Kind::Endpoint;
+    a.active = true;
+    let apply = async |accounts: Vec<Wanted>| {
+        let endpoints = if accounts.is_empty() {
+            Vec::new()
+        } else {
+            vec![endpoint.clone()]
+        };
+        credentials
+            .push(Push::Apply {
+                hash: push_hash(&accounts, &endpoints, &[]),
+                accounts,
+                endpoints,
+                release: vec![],
+            })
+            .await
+            .unwrap();
+    };
+    let open = async || {
+        credentials
+            .open_gateway(
+                std::env::var_os("CLIPROXY_BIN").unwrap().into(),
+                launch.clone(),
+                Default::default(),
+            )
+            .await
+            .unwrap()
+    };
+    let wait = Duration::from_secs(60);
+    apply(vec![a.clone()]).await;
+    let (pid, first) = timeout(wait, open()).await.unwrap();
+    let model = first.model(&a.id, a.version, MODEL).unwrap();
+    let alias = model.split_once('/').unwrap().0;
+    let old = first.credential(alias).unwrap();
+    let config: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let url = config["providers"][alias]["settings"]["baseURL"]
+        .as_str()
+        .unwrap();
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(wait)
+        .build()
+        .unwrap();
+    let ask = async |token: &Secret| {
+        http.post(format!("{url}/chat/completions"))
+            .bearer_auth(token.expose())
+            .json(&json!({"model":model,"stream":true,"messages":[{"role":"user","content":"ping"}]}))
+            .send()
+            .await
+            .unwrap()
+            .status()
+    };
+    assert_eq!(ask(old).await, 401);
+    a.value = Value::key(STAND_IN_KEY);
+    a.version += 1;
+    apply(vec![a.clone()]).await;
+    let (same, current) = open().await;
+    assert_eq!(pid, same);
+    assert_eq!(current.model(&a.id, a.version, MODEL).as_ref(), Some(&model));
+    assert!(current.model(&a.id, a.version - 1, MODEL).is_none());
+    assert_eq!(ask(old).await, 401);
+    let session = oc
+        .create_session(
+            data.to_str().unwrap(),
+            &ftll_backend::SessionConfig {
+                model: Some(model.clone()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let answer = timeout(wait, oc.generate(&session, "Reply with pong"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(answer.text.trim(), "pong");
+    apply(vec![]).await;
+    let (still, empty) = open().await;
+    assert_eq!(pid, still);
+    assert!(empty.credential(alias).is_none());
+    assert_eq!(ask(current.credential(alias).unwrap()).await, 401);
+    assert!(!std::fs::read_to_string(file).unwrap().contains(alias));
+    let CredentialAnswer::List(copies) = ftll_opencode::credentials::run(&oc, CredentialOp::List)
+        .await
+        .unwrap()
+    else {
+        panic!("credentials")
+    };
+    assert!(copies.is_empty());
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            "Bearer old-login-canary".to_owned(),
+            format!("Bearer {STAND_IN_KEY}")
+        ]
+    );
+    credentials.forget_all().await.unwrap();
+    assert!(!ftll_opencode::watchdog::group_alive(pid));
 }

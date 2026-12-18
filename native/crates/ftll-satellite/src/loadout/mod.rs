@@ -160,7 +160,13 @@ pub struct Applier {
     // BYOK (K1)
     /// The commander's custom endpoints, as providers in `opencode.json`; kept in
     /// [`ENDPOINTS`] (no keys) so OpenCode has them from its start.
-    endpoints: std::sync::RwLock<Vec<ftll_protocol::credential::Endpoint>>,
+    endpoints: std::sync::RwLock<Providers>,
+}
+
+#[derive(Default, Clone, PartialEq)]
+struct Providers {
+    endpoints: Vec<ftll_protocol::credential::Endpoint>,
+    aliases: BTreeMap<String, serde_json::Value>,
 }
 
 // BYOK (K1)
@@ -199,7 +205,10 @@ pub fn prepare(dir: &Path, user_file: Option<&Path>) -> std::io::Result<()> {
         &BTreeMap::new(),
         &deadbolt,
         // BYOK (K1)
-        &load_endpoints(dir),
+        &Providers {
+            endpoints: load_endpoints(dir),
+            ..Default::default()
+        },
     );
     files::write_atomic(&dir.join(FILE), json.as_bytes(), false)
 }
@@ -236,7 +245,7 @@ fn render_file(
     running: &BTreeMap<String, String>,
     deadbolt: &str,
     // BYOK (K1)
-    endpoints: &[ftll_protocol::credential::Endpoint],
+    providers: &Providers,
 ) -> String {
     let available = |secret: &SecretRef| {
         let variable = secret_variable(secret);
@@ -248,7 +257,10 @@ fn render_file(
     // Settings and providers: the commander's settings, over the loadouts'.
     ftll_opencode::config::apply_settings(&mut config, settings);
     // BYOK (K1)
-    ftll_opencode::config::apply_endpoints(&mut config, endpoints);
+    ftll_opencode::config::apply_endpoints(&mut config, &providers.endpoints);
+    for (name, entry) in &providers.aliases {
+        config["providers"][name] = entry.clone();
+    }
     // Baku (B1): Baku's own skill, for its Psychoscript reference, where agents have `ftll_3d`.
     if let Some(home) = crate::baku::home()
         && crate::baku::auto::usable()
@@ -278,7 +290,10 @@ impl Applier {
         std::fs::create_dir_all(&dir)?;
         let stored = files::load(&dir)?;
         // BYOK (K1)
-        let endpoints = std::sync::RwLock::new(load_endpoints(&dir));
+        let endpoints = std::sync::RwLock::new(Providers {
+            endpoints: load_endpoints(&dir),
+            ..Default::default()
+        });
         Ok(Arc::new(Self {
             dir,
             blobs,
@@ -565,11 +580,12 @@ impl Applier {
         self.endpoints
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .endpoints
             .iter()
             .any(|endpoint| endpoint.id == id)
     }
 
-    fn endpoints(&self) -> Vec<ftll_protocol::credential::Endpoint> {
+    fn endpoints(&self) -> Providers {
         self.endpoints
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -583,13 +599,30 @@ impl Applier {
         endpoints: Vec<ftll_protocol::credential::Endpoint>,
     ) -> Result<(), RpcError> {
         let state = self.state.lock().await;
-        if self.endpoints() == endpoints {
+        let providers = Providers {
+            endpoints,
+            aliases: self.endpoints().aliases,
+        };
+        self.write_providers(&state, providers).await
+    }
+
+    #[cfg(unix)]
+    pub(crate) async fn set_aliases(
+        &self,
+        aliases: BTreeMap<String, serde_json::Value>,
+    ) -> Result<(), RpcError> {
+        let state = self.state.lock().await;
+        let providers = Providers {
+            endpoints: self.endpoints().endpoints,
+            aliases,
+        };
+        self.write_providers(&state, providers).await
+    }
+
+    async fn write_providers(&self, state: &State, providers: Providers) -> Result<(), RpcError> {
+        if self.endpoints() == providers {
             return Ok(());
         }
-        *self
-            .endpoints
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = endpoints.clone();
         let (items, settings) = state
             .stored
             .as_ref()
@@ -603,9 +636,10 @@ impl Applier {
             &state.wanted,
             &state.running,
             &self.deadbolt().program(),
-            &endpoints,
+            &providers,
         );
         let dir = self.dir.clone();
+        let endpoints = providers.endpoints.clone();
         let kept = serde_json::to_vec_pretty(&endpoints).map_err(internal)?;
         tokio::task::spawn_blocking(move || {
             if endpoints.is_empty() {
@@ -621,7 +655,10 @@ impl Applier {
         .await
         .map_err(internal)?
         .map_err(|error| internal(format!("writing the endpoints: {error}")))?;
-        drop(state);
+        *self
+            .endpoints
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = providers;
         Ok(())
     }
 

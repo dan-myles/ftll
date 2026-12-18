@@ -5,7 +5,7 @@ use std::convert::Infallible;
 use std::io;
 use std::num::NonZeroU16;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -13,7 +13,7 @@ use ftll_backend::CredentialOp;
 use ftll_link::pairing::{is_token, new_token};
 use ftll_opencode::watchdog::Launch;
 use ftll_protocol::composer::MAX_FRAME_BYTES;
-use ftll_protocol::credential::{Endpoint, Secret, Value as Credential, Wanted};
+use ftll_protocol::credential::{AccountId, Endpoint, Secret, Value as Credential, Wanted};
 use futures_util::stream;
 use http_body_util::{BodyExt, Full, Limited, StreamBody, combinators::UnsyncBoxBody};
 use hyper::body::{Frame, Incoming};
@@ -35,7 +35,7 @@ const DEADLINE: Duration = Duration::from_secs(3600);
 
 struct Target {
     url: Url,
-    models: BTreeSet<String>,
+    endpoint: Endpoint,
     key: Secret,
     relay: Relay,
 }
@@ -66,7 +66,7 @@ impl Target {
         Ok(Self {
             url,
             key,
-            models: endpoint.models.iter().map(|m| m.id.clone()).collect(),
+            endpoint: endpoint.clone(),
             relay: Relay {
                 account: account.id.clone(),
                 version: account.version,
@@ -77,16 +77,24 @@ impl Target {
     }
 }
 
+#[derive(Clone)]
+struct Live {
+    routes: Arc<Routes>,
+    targets: BTreeMap<AccountId, Arc<Target>>,
+}
+
 struct State {
     running: Arc<Running>,
-    targets: Vec<Target>,
+    live: RwLock<Live>,
     http: Client,
 }
 
 /// Owns both listeners and every connection for this launch.
 pub struct Gateway {
     supervisor: Supervisor,
-    running: Arc<Running>,
+    state: Arc<State>,
+    published: BTreeSet<String>,
+    egress: NonZeroU16,
     ingress: NonZeroU16,
     servers: JoinSet<()>,
 }
@@ -131,31 +139,100 @@ impl Gateway {
         let supervisor = Supervisor::new(data, binary, watchdog, routes);
         let running = supervisor.running().await?;
         let state = Arc::new(State {
-            running: running.clone(),
-            targets,
+            live: RwLock::new(Live {
+                routes: Arc::new(running.routes().clone()),
+                targets: targets
+                    .into_iter()
+                    .map(|t| (t.relay.account.clone(), Arc::new(t)))
+                    .collect(),
+            }),
+            running,
             http,
         });
         let mut servers = JoinSet::new();
         servers.spawn(serve(input, state.clone(), Side::Ingress));
-        servers.spawn(serve(output, state, Side::Egress));
+        servers.spawn(serve(output, state.clone(), Side::Egress));
         Ok(Self {
             supervisor,
-            running,
+            published: state.running.routes().private().catalog(),
+            state,
+            egress,
             ingress,
             servers,
         })
     }
 
-    pub fn running(&self) -> &Running {
-        &self.running
+    pub(super) fn alive(&mut self) -> bool {
+        self.state.running.alive() && self.servers.try_join_next().is_none() && self.servers.len() == 2
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.state.running.pid()
+    }
+
+    pub fn routes(&self) -> Arc<Routes> {
+        self.state
+            .live
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .routes
+            .clone()
+    }
+
+    pub(super) fn restrict(&mut self, accounts: &[Wanted], endpoints: &BTreeMap<String, Endpoint>) {
+        let mut live = self.state.live.write().unwrap_or_else(PoisonError::into_inner);
+        live.targets.retain(|id, t| {
+            accounts.iter().any(|a| {
+                a.id == *id
+                    && a.version == t.relay.version
+                    && matches!(a.kind, ftll_protocol::credential::Kind::Endpoint)
+                    && endpoints.get(&a.integration) == Some(&t.endpoint)
+                    && a.value == Credential::key(t.key.expose())
+            })
+        });
+        let Live { targets, routes } = &mut *live;
+        Arc::make_mut(routes).retain(|id| targets.contains_key(id));
+    }
+
+    pub(super) async fn reconcile(
+        &mut self,
+        accounts: &[(&Wanted, &Endpoint)],
+        existing: &BTreeSet<String>,
+    ) -> io::Result<()> {
+        let mut next = self
+            .state
+            .live
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if accounts.len() > ftll_protocol::credential::MAX_ACCOUNTS {
+            return Err(io::Error::other("too many logins"));
+        }
+        next.targets
+            .retain(|id, _| accounts.iter().any(|(a, _)| a.id == *id));
+        Arc::make_mut(&mut next.routes).retain(|id| next.targets.contains_key(id));
+        for &(account, endpoint) in accounts {
+            if next.targets.contains_key(&account.id) {
+                continue;
+            }
+            let target = Target::new(account, endpoint, self.egress)?;
+            let route = Routes::compile([(account, endpoint, target.relay.clone())], existing)
+                .map_err(io::Error::other)?;
+            Arc::make_mut(&mut next.routes).extend(route);
+            next.targets.insert(account.id.clone(), Arc::new(target));
+        }
+        self.published = self.state.running.reload(&next.routes, &self.published).await?;
+        *self.state.live.write().unwrap_or_else(PoisonError::into_inner) = next;
+        Ok(())
     }
 
     pub fn providers(&self) -> BTreeMap<String, Value> {
-        self.running.routes().providers(self.ingress)
+        self.routes().providers(self.ingress)
     }
 
     pub fn credential(&self, alias: &str) -> Option<CredentialOp> {
-        let token = self.running.routes().credential(alias)?;
+        let routes = self.routes();
+        let token = routes.credential(alias)?;
         Some(CredentialOp::Create {
             id: format!("{alias}-{}", uuid::Uuid::new_v4()),
             integration: alias.to_owned(),
@@ -239,13 +316,21 @@ impl State {
             .and_then(|s| s.strip_prefix("Bearer "))
             .filter(|t| is_token(t) && headers.next().is_none())
             .ok_or(denied)?;
-        match side {
-            Side::Ingress if !self.running.routes().accepts(token) => return Err(denied),
-            Side::Egress if !self.targets.iter().any(|t| t.relay.token.expose() == token) => {
-                return Err(denied);
-            }
-            _ => (),
-        }
+        let (routes, target) = {
+            let live = self.live.read().unwrap_or_else(PoisonError::into_inner);
+            let target = match side {
+                Side::Ingress if !live.routes.accepts(token) => return Err(denied),
+                Side::Ingress => None,
+                Side::Egress => Some(
+                    live.targets
+                        .values()
+                        .find(|t| t.relay.token.expose() == token)
+                        .ok_or(denied)?
+                        .clone(),
+                ),
+            };
+            (live.routes.clone(), target)
+        };
         let bytes = timeout(
             Duration::from_secs(30),
             Limited::new(body, MAX_FRAME_BYTES).collect(),
@@ -256,20 +341,34 @@ impl State {
         .to_bytes();
         let body: Value = serde_json::from_slice(&bytes).map_err(|_| StatusCode::BAD_REQUEST)?;
         let model = body["model"].as_str().ok_or(denied)?;
-        let (reply, secret) = match side {
-            Side::Ingress => {
-                self.running.routes().authorize(model, token).ok_or(denied)?;
+        let streaming = body["stream"] == true;
+        let (reply, secret) = match target {
+            None => {
+                self.live
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .routes
+                    .authorize(model, token)
+                    .ok_or(denied)?;
                 (
-                    self.running.complete(token, &body).await.map_err(|_| failed)?,
-                    self.running.routes().proxy_key().clone(),
+                    self.running
+                        .forward(&routes, token, body)
+                        .await
+                        .map_err(|_| failed)?,
+                    routes.proxy_key().clone(),
                 )
             }
-            Side::Egress => {
-                let target = self
+            Some(target) => {
+                let current = self
+                    .live
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
                     .targets
-                    .iter()
-                    .find(|t| t.relay.token.expose() == token && t.models.contains(model))
-                    .ok_or(denied)?;
+                    .get(&target.relay.account)
+                    .is_some_and(|live| Arc::ptr_eq(&target, live));
+                if !current || !target.endpoint.models.iter().any(|m| m.id == model) {
+                    return Err(denied);
+                }
                 let response = self
                     .http
                     .post(target.url.clone())
@@ -285,7 +384,7 @@ impl State {
         if !status.is_success() {
             return Err(if status.is_client_error() { status } else { failed });
         }
-        let mime = if body["stream"] == true {
+        let mime = if streaming {
             "text/event-stream"
         } else {
             "application/json"
