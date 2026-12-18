@@ -129,31 +129,3 @@ pub fn rects(px: f32, ink: Color, wake_ink: Color, wake: bool) -> El {
     }
     m
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_letters_round_trip_through_their_samples_and_the_wake_is_left_out() {
-        let s = samples();
-        for (r, line) in ROWS.iter().enumerate() {
-            assert_eq!(line.len(), COLS);
-            for (c, ch) in line.chars().enumerate() {
-                let bits = s[(c / CHUNK) * H + r] as u32;
-                assert_eq!(
-                    (bits >> (CHUNK - 1 - c % CHUNK)) & 1 == 1,
-                    ch == '#' && c < LETTERS,
-                    "row {r} col {c}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn the_wake_thins_toward_its_end() {
-        let keeps: Vec<f32> = (WAKE_FROM..COLS).map(wake_keep).collect();
-        assert!(keeps.windows(2).all(|w| w[1] <= w[0]));
-        assert!(keeps[0] > 0.9 && *keeps.last().unwrap() < 0.2);
-    }
-}

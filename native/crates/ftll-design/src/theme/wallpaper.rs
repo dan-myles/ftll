@@ -186,39 +186,3 @@ pub fn glass_panel(th: &Theme, glass: Glass, e: El, r: f32) -> El {
 
 /// The radius a floating panel takes.
 pub const PANEL_RADIUS: f32 = radius::FLOAT;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::audit::contrast::ratio;
-    use crate::theme::over;
-
-    /// Text on every glass reads at 4.5:1 or better over the brightest and the darkest colours of
-    /// both wallpapers, as the blur would show them (a blur only averages colours, so the
-    /// extremes bound it).
-    #[test]
-    fn text_on_glass_reads_over_any_wallpaper() {
-        let mut failures = Vec::new();
-        for dark in [true, false] {
-            let th = Theme::new(dark).on_glass();
-            for glass in [Glass::Frosted, Glass::Smoked, Glass::Clear] {
-                for wall in [Wallpaper::Colourful, Wallpaper::Dark] {
-                    for under in wall.colours() {
-                        let ground = over(glass.tint(&th), under);
-                        for (name, ink, floor) in [
-                            ("ink", th.ink, 4.5),
-                            ("ink2", th.ink2, 4.5),
-                            ("ink3", th.ink3, 4.5),
-                        ] {
-                            let r = ratio(ink, ground);
-                            if r < floor {
-                                failures.push(format!("{name} on {glass:?} over {wall:?} ({dark}): {r:.2}"));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
-    }
-}

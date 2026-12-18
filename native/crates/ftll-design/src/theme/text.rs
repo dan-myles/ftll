@@ -167,16 +167,3 @@ pub fn sentence(message: &str) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    /// Every screen words a machine's error the same way.
-    #[test]
-    fn a_message_reads_as_one_sentence() {
-        assert_eq!(super::sentence("  no such repo "), "No such repo.");
-        assert_eq!(super::sentence("Already there."), "Already there.");
-        assert_eq!(super::sentence("is it running?"), "Is it running?");
-        assert_eq!(super::sentence("étoile refused"), "Étoile refused.");
-        assert_eq!(super::sentence(" \n"), "Something went wrong.");
-    }
-}

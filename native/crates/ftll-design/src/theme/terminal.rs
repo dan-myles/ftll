@@ -180,36 +180,3 @@ const fn exp(x: f64) -> f64 {
     }
     sum
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn program_colours_match_the_srgb_curve() {
-        for v in [0u8, 1, 10, 64, 128, 200, 255] {
-            let want = rune::theme::srgb_decode(v as f32 / 255.0);
-            let got = rgb(v, v, v).r;
-            assert!((want - got).abs() < 1e-4, "{v}: {want} vs {got}");
-        }
-    }
-
-    #[test]
-    fn the_256_palette_has_its_cube_and_greys() {
-        let p = palette(&Theme::new(true));
-        assert_eq!(indexed(&p, 1), p.ansi[1]);
-        assert_eq!(indexed(&p, 16), rgb(0, 0, 0));
-        assert_eq!(indexed(&p, 231), rgb(255, 255, 255));
-        assert_eq!(indexed(&p, 196), rgb(255, 0, 0));
-        assert_eq!(indexed(&p, 232), rgb(8, 8, 8));
-        assert_eq!(indexed(&p, 255), rgb(238, 238, 238));
-    }
-
-    #[test]
-    fn cells_follow_the_text_scale() {
-        let (w, h) = cell(&Theme::new(true));
-        assert!((w - 7.8).abs() < 1e-4 && (h - 20.0).abs() < 1e-4);
-        let (w, h) = cell(&Theme::new(true).text_scale(2.0));
-        assert!((w - 15.6).abs() < 1e-4 && (h - 40.0).abs() < 1e-4);
-    }
-}

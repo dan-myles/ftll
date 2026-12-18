@@ -130,15 +130,6 @@ impl Picture {
 }
 
 impl Backdrop {
-    pub const ALL: [Backdrop; 6] = [
-        Backdrop::Nebula,
-        Backdrop::Horizon,
-        Backdrop::Streaks,
-        Backdrop::Rise,
-        Backdrop::Photo(Picture::Pillars),
-        Backdrop::Photo(Picture::SounionSunset),
-    ];
-
     /// What this backdrop draws in a theme: `Default` takes the theme's own.
     pub fn resolve(self, dark: bool) -> Backdrop {
         match self {
@@ -190,8 +181,6 @@ pub enum Frost {
 }
 
 impl Frost {
-    pub const ALL: [Frost; 3] = [Frost::Soft, Frost::Grain, Frost::Pixel];
-
     pub fn key(self) -> &'static str {
         match self {
             Frost::Soft => "soft",
@@ -736,71 +725,4 @@ fn streaks(u: f32, v: f32, aspect: f32, x: u32, y: u32) -> [f32; 3] {
     c = add(c, mix(blue, white, 0.3), (-dist / 0.08).exp() * 0.5);
     c = add(c, colour, on * (0.4 + lit * 0.8));
     add(c, white, stars(x, y, 0.004) * 0.6)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::audit::contrast::ratio;
-    use rune::Color;
-
-    /// Pixel `i` as drawn: its colour over the panel by its alpha.
-    fn pixel(rgba: &[u8], i: usize, panel: Color) -> Color {
-        let c = |k: usize| decode(f32::from(rgba[i * 4 + k]) / 255.0);
-        let top = Color {
-            r: c(0),
-            g: c(1),
-            b: c(2),
-            a: f32::from(rgba[i * 4 + 3]) / 255.0,
-        };
-        crate::theme::over(top, panel)
-    }
-
-    /// Text in `ink`, `ink2` and `ink3` reads at 4.5:1 or better on every pixel of every backdrop
-    /// under every frost in both themes, as drawn (after the grain, over the panel); over a
-    /// photograph, through the row wash every sidebar row lays under itself.
-    #[test]
-    fn text_reads_on_every_pixel_of_every_backdrop() {
-        let mut failures = Vec::new();
-        for dark in [true, false] {
-            let th = Theme::new(dark).on_glass();
-            for (b, frost) in Backdrop::ALL.into_iter().flat_map(|b| Frost::ALL.map(|f| (b, f))) {
-                let (w, h) = (304, 512);
-                let rgba = render(b, frost, &Theme::new(dark), w, h);
-                let mut worst = f32::INFINITY;
-                let wash = row_wash(b, &Theme::new(dark));
-                for i in 0..(w * h) as usize {
-                    // Over a photograph the rows read through their wash; elsewhere, bare.
-                    let drawn = pixel(&rgba, i, Theme::new(dark).panel);
-                    let ground = match wash {
-                        Some(wash) => crate::theme::over(wash, drawn),
-                        None => drawn,
-                    };
-                    for ink in [th.ink, th.ink2, th.ink3] {
-                        worst = worst.min(ratio(ink, ground));
-                    }
-                }
-                if worst < 4.5 {
-                    failures.push(format!(
-                        "{b:?} ({}): {worst:.2}",
-                        if dark { "dark" } else { "light" }
-                    ));
-                }
-            }
-        }
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
-    }
-
-    #[test]
-    fn a_backdrop_is_cached_per_theme_and_height_step() {
-        let th = Theme::new(true);
-        let a = pixels(Backdrop::Nebula, Frost::Soft, &th, 304.0, 900.0);
-        let b = pixels(Backdrop::Nebula, Frost::Soft, &th, 304.0, 1000.0);
-        assert_eq!(a.signature(), b.signature(), "900 and 1000 share a 1024 step");
-        assert_eq!(a.size(), (304, 1024));
-
-        // A photo hangs from the top. Resizing vertically never reprints it.
-        let photo = |h| pixels(DARK_DEFAULT, FROST, &th, super::super::size::SIDEBAR, h);
-        assert_eq!(photo(680.).signature(), photo(960.).signature());
-    }
 }

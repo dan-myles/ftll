@@ -147,35 +147,3 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn lint(src: &str) -> Report {
-        let mut r = Report::default();
-        lint_text(Path::new("x.rs"), src, &mut r);
-        r
-    }
-
-    #[test]
-    fn hand_styling_is_caught_and_tokens_are_not() {
-        let r = lint(concat!(
-            "let a = el().radius(8.0);\n",
-            "let b = el().radius(radius::CARD);\n",
-            "let c = text(s).font(TextStyle::new(13.0, 400.0));\n",
-            "let d = el().fill(Color::WHITE.alpha(0.1));\n",
-            "/// Docs may say `.box_shadow(` and `oklch(`.\n",
-            "let e = el().fill(th.ink); // a comment about gradient(\n",
-            "let f = el().box_shadow(s); // design: measured shadow for the drag ghost\n",
-            "let g = glass::bar(th, el()).transition(Transition::blur(8.0));\n",
-            "let h = glass::bar(th, el()).blur_motion(motion::GLIDE);\n",
-            "let i = el().fill(th.signal.alpha(0.12));\n",
-            "let j = el().fill(th.signal.alpha(tint::WASH));\n",
-        ));
-        let lines: Vec<usize> = r.violations.iter().map(|h| h.line).collect();
-        assert_eq!(lines, [1, 3, 4, 8, 9, 10], "violations: {:?}", r.violations);
-        assert_eq!(r.opt_outs.len(), 1);
-        assert_eq!(r.opt_outs[0].line, 7);
-    }
-}

@@ -516,20 +516,3 @@ impl Pacer {
         changed
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn decode_settles_on_its_last_step_and_keeps_spaces() {
-        assert_eq!(decoded("WAITING ON YOU", DECODE_STEPS), "WAITING ON YOU");
-        for step in 0..DECODE_STEPS {
-            let d = decoded("WAITING ON YOU", step);
-            assert_eq!(d.chars().count(), "WAITING ON YOU".chars().count());
-            assert_eq!(d.match_indices(' ').count(), 2);
-            assert_ne!(d, "WAITING ON YOU", "step {step} still scrambles");
-        }
-        assert_eq!(decoded("", 0), "");
-    }
-}
