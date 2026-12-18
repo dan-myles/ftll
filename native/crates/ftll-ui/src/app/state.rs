@@ -143,6 +143,7 @@ impl State {
                 || self.shows_artifact_read(request)
                 || self.shows_visual_render(request)
                 || self.shows_account_listing(request)
+                || matches!(command, Some(Command::ThreadLogins { .. }))
                 || self.scripts.initializing(request));
         self.settings_update(&update);
         // Dogfood follow-ups (F3): the first account's model, once what it needs is here.
@@ -273,7 +274,11 @@ impl State {
         let projects_changed = matches!(&update, Update::Stream {
             item: ftll_protocol::StreamItem::Event(record), ..
         } if matches!(record.event, ftll_protocol::Event::ProjectAdded { .. } | ftll_protocol::Event::ProjectUpdated { .. }));
+        let refresh_logins = self.logins_update(&update);
         self.store.apply(update);
+        if refresh_logins {
+            self.refresh_thread_logins();
+        }
         if snapshot {
             self.refresh_projects();
         } else if projects_changed {

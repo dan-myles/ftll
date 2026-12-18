@@ -158,7 +158,7 @@ results }`. All of these ride the existing construct-satellite link only.
   travels sealed under the export's passphrase (`docs/COMMANDER.md` §7.2, P3).
 - Account choice stays manual. At a limit, choose another account or wait for the reset.
 - The construct stores agent secrets and provider keys in [FTLL Vault](SECRETS.md).
-- [Per-thread login](PER-THREAD-LOGIN.md) describes the planned manual override and its tests.
+- [Per-thread login](PER-THREAD-LOGIN.md) lists the supported keys and explains how to pin one.
 
 ## 7. As built (unit K1)
 
@@ -191,9 +191,9 @@ wasn't observed: no subscription was signed in on the test machine.
 3. `external` credentials (another tool's login, a cloud profile) are never captured: they point at
    something on that machine. `account.local` lists them as not importable.
 4. The active account is chosen everywhere or per machine, in the vault's own table with the
-   settings chain's precedence (machine, then everywhere, then the oldest). Per project isn't
-   built: OpenCode 2.4.6 keeps one active credential per provider for the whole server and has no
-   per-session choice, so two threads of different projects on one machine couldn't differ.
+   settings chain's precedence (machine, then everywhere, then the oldest). This sets the default.
+   For supported keys, use the account picker next to the thread's model to override it. A pin
+   stays on one version of the key until you change it or choose Machine default.
 5. Accounts write no events to the construct's log (rows and receipts only), so no value can reach
    the log or its mirrors by construction.
 6. A key is checked by one online machine listing models with it (Anthropic, OpenAI, OpenRouter,

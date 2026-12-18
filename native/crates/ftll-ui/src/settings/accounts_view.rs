@@ -167,8 +167,8 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             let heading = localized!(th, "Choosing an account", "Elegir una cuenta");
             let detail = localized!(
                 th,
-                "If you reach a usage limit, switch accounts or wait for the limit to reset.",
-                "Si alcanzas un límite de uso, cambia de cuenta o espera a que se restablezca."
+                "Subscriptions use the machine default. For supported API keys, choose an account next to the model in an idle thread. At a limit, switch accounts or wait for the reset.",
+                "Las suscripciones usan la cuenta del equipo. Si la clave de API es compatible, elige una cuenta junto al modelo cuando el hilo esté inactivo. Si alcanzas un límite, cambia de cuenta o espera a que se restablezca."
             );
             out.push(
                 col()

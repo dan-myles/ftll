@@ -1008,3 +1008,58 @@ pub fn delivery_retry(s: &mut State) {
         ),
     ]));
 }
+
+fn login_thread(s: &mut State, status: ThreadStatus) {
+    use ftll_protocol::credential::{AccountId, LoginChoice, Pin};
+    open(s, status);
+    let choices: Vec<_> = [("acc_work", "Work"), ("acc_personal", "Personal")]
+        .into_iter()
+        .map(|(id, label)| LoginChoice {
+            pin: Pin {
+                account: AccountId(id.into()),
+                version: 7,
+            },
+            label: label.into(),
+            active: id == "acc_work",
+        })
+        .collect();
+    let view = s
+        .store
+        .threads
+        .get_mut(&ftll_protocol::ThreadId::from("t-sqlite"))
+        .unwrap();
+    let mut chat = model("gpt-4.1", "GPT-4.1", &[], 1_048_576);
+    chat.provider = "openai".into();
+    chat.provider_name = "OpenAI".into();
+    chat.id = "openai/gpt-4.1".into();
+    view.thread.model = Some(chat.id.clone());
+    view.thread.variant = None;
+    s.composer
+        .models
+        .get_mut(&view.thread.project)
+        .unwrap()
+        .models
+        .insert(0, chat);
+    if status == ThreadStatus::Running {
+        view.runs[0].login = Some(choices[1].pin.clone());
+    } else {
+        view.thread.login.pin = Some(choices[1].pin.clone());
+        view.thread.login.revision = 3;
+    }
+    s.composer.logins.choices = choices;
+}
+
+pub fn logins(s: &mut State) {
+    login_thread(s, ThreadStatus::Idle);
+    s.open_logins();
+}
+
+pub fn login_running(s: &mut State) {
+    login_thread(s, ThreadStatus::Running);
+}
+
+pub fn login_missing(s: &mut State) {
+    login_thread(s, ThreadStatus::Idle);
+    s.composer.logins.choices.pop();
+    s.open_logins();
+}

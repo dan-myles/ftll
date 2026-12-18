@@ -371,7 +371,7 @@ impl State {
         let Some(thread) = self.selected.clone() else {
             return;
         };
-        if self.comparing_draft() {
+        if self.comparing_draft() || self.composer.logins.changing.is_some() {
             return;
         }
         if self.chief_selected() && self.chief_paused() {

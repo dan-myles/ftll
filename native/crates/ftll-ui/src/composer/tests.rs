@@ -1956,3 +1956,147 @@ fn project_and_model_mentions_are_text_without_switching_or_attaching_files() {
     assert_eq!(text, r#"Use @"/Users/you/src/website" model:opencode/big-pickle"#);
     assert!(attachments.is_empty());
 }
+
+#[test]
+fn thread_login_waits_for_confirmation_and_ignores_stale_choices() {
+    use ftll_protocol::credential::{Pin, Selection, ThreadLogin};
+    use ftll_protocol::{Event, EventRecord, Seq, StreamItem};
+    for reduced in [false, true] {
+        let (mut rt, recorder) = runtime(scenes::logins);
+        rt.set_system_reduced_motion(reduced);
+        rt.update(|s, _| s.composer.picker = None);
+        rt.frame(0.25);
+        let choices = rt.state.composer.logins.choices.clone();
+        let thread = ThreadId::from("t-sqlite");
+        let work = choices[0].pin.clone();
+        let reveal = |rt: &mut Runtime<State>| {
+            rt.click("login-chip");
+            rt.frame(0.25);
+            assert!(rt.find("login-acc_personal").is_some());
+        };
+        reveal(&mut rt);
+        press(&mut rt, Key::Escape, Mods::default());
+        assert!(rt.state.composer.picker.is_none());
+        assert_eq!(
+            recorder.commands(),
+            [Command::ThreadLogins {
+                thread: thread.clone()
+            }]
+        );
+        reveal(&mut rt);
+        press(&mut rt, Key::Up, Mods::default());
+        press(&mut rt, Key::Enter, Mods::default());
+        let (request, command) = recorder.last();
+        assert_eq!(
+            command,
+            Command::ThreadLoginSet {
+                thread: thread.clone(),
+                revision: 3,
+                selection: Selection::Pin(work.clone()),
+            }
+        );
+        rt.update(|s, _| {
+            s.apply(Update::Replied {
+                request,
+                reply: Reply::Accepted,
+            });
+            s.composer.set_draft("keep until confirmed");
+            s.submit(false);
+        });
+        assert_eq!(recorder.commands().len(), 3);
+        assert_eq!(
+            rt.state.current_thread().unwrap().login.pin.as_ref(),
+            Some(&choices[1].pin)
+        );
+        let changed = |seq, pin: Option<Pin>| Update::Stream {
+            topic: ftll_client::Topic::Thread(thread.clone()),
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(seq),
+                at: 0,
+                event: Event::ThreadLoginChanged {
+                    thread: thread.clone(),
+                    login: ThreadLogin {
+                        revision: seq - 6,
+                        pin,
+                    },
+                },
+            }),
+        };
+        rt.update(|s, _| s.apply(changed(10, Some(work.clone()))));
+        let (first, read) = recorder.last();
+        assert_eq!(
+            read,
+            Command::ThreadLogins {
+                thread: thread.clone()
+            }
+        );
+        rt.update(|s, _| s.load_thread_logins());
+        let latest = recorder.last().0;
+        let current = ThreadLogin {
+            revision: 4,
+            pin: Some(work.clone()),
+        };
+        rt.update(|s, _| {
+            s.apply(Update::Replied {
+                request: latest,
+                reply: Reply::ThreadLogins {
+                    current: current.clone(),
+                    choices,
+                },
+            });
+            s.apply(Update::Replied {
+                request: first,
+                reply: Reply::ThreadLogins {
+                    current,
+                    choices: Vec::new(),
+                },
+            });
+        });
+        rt.frame(0.25);
+        reveal(&mut rt);
+        rt.click("login-default");
+        rt.frame(0.25);
+        assert_eq!(
+            recorder.last().1,
+            Command::ThreadLoginSet {
+                thread: thread.clone(),
+                revision: 4,
+                selection: Selection::Default,
+            }
+        );
+        rt.update(|s, _| s.apply(changed(11, None)));
+        assert_eq!(rt.state.composer.draft.text, "keep until confirmed");
+        assert!(rt.state.current_thread().unwrap().login.pin.is_none());
+        let read = recorder.last().0;
+        rt.update(|s, _| {
+            let stale = s.composer.logins.choices.clone();
+            s.select("t-other".into());
+            s.apply(Update::Replied {
+                request: read,
+                reply: Reply::ThreadLogins {
+                    current: ThreadLogin {
+                        revision: 5,
+                        pin: None,
+                    },
+                    choices: stale,
+                },
+            });
+        });
+        assert!(rt.state.composer.logins.choices.is_empty());
+    }
+
+    let (mut rt, recorder) = runtime(scenes::login_running);
+    assert!(rt.find("login-chip").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Personal"))
+    );
+    rt.click("login-current");
+    assert!(
+        !recorder
+            .commands()
+            .iter()
+            .any(|c| matches!(c, Command::ThreadLoginSet { .. }))
+    );
+}

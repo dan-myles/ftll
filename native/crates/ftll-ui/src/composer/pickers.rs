@@ -20,6 +20,7 @@ use crate::theme::{self, Theme, glass, icon, motion, radius, size, space, text};
 pub enum Picker {
     Model { search: Box<TextEdit>, selected: usize },
     Effort { selected: usize },
+    Login { selected: usize },
 }
 
 /// Match every word anywhere in the name, id or provider, preserving list order.
@@ -184,6 +185,7 @@ impl State {
         match &self.composer.picker {
             Some(Picker::Model { .. }) => self.picker_models().len(),
             Some(Picker::Effort { .. }) => self.current_model().map_or(0, |m| m.variants.len() + 1),
+            Some(Picker::Login { .. }) => self.composer.logins.choices.len() + 1,
             None => 0,
         }
     }
@@ -210,6 +212,7 @@ impl State {
                 };
                 self.choose_effort(variant);
             }
+            Some(Picker::Login { .. }) => self.choose_thread_login(at),
             None => {}
         }
     }
@@ -223,7 +226,9 @@ fn picker_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         _ => return false,
     };
     let selected = match &mut s.composer.picker {
-        Some(Picker::Model { selected, .. } | Picker::Effort { selected }) => selected,
+        Some(Picker::Model { selected, .. } | Picker::Effort { selected } | Picker::Login { selected }) => {
+            selected
+        }
         None => return false,
     };
     match key.key {
@@ -248,7 +253,7 @@ fn picker_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// A chip that opens a picker: its words, then a chevron; the words end in an ellipsis before the
 /// chip pushes anything out.
-fn picker_chip(th: &Theme, key: &str, words: String, ink: rune::Color, open: bool) -> El {
+pub(super) fn picker_chip(th: &Theme, key: &str, words: String, ink: rune::Color, open: bool) -> El {
     let chip = motion::hover(
         row()
             .key(key.to_owned())
@@ -304,9 +309,15 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         (None, Some(id)) => name_of(id),
         (None, None) => th.tr("Default model").into(),
     };
+    let login = super::logins::chip(s, th);
     let width = s.composer.width.get();
     // A run adds the stop disc; the meter steps aside sooner.
-    let roomy = |at: f32| width <= 0.0 || width >= at + if s.running() { 40.0 } else { 0.0 };
+    let has_login = login.is_some();
+    let roomy = |at: f32| {
+        width <= 0.0
+            || width
+                >= at + if s.running() { 40.0 } else { 0.0 } + if has_login { size::PILL * 4. } else { 0. }
+    };
     let model_chip = picker_chip(
         th,
         "model-chip",
@@ -343,7 +354,8 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         .child(super::attachments::attach_button(th))
         // N2: dictation, through the host's speech.
         .children(crate::speech::dictate_button(s, th))
-        .child(model_chip);
+        .child(model_chip)
+        .children(login);
     if model.is_some_and(|m| !m.variants.is_empty()) && roomy(600.0) {
         let effort = thread
             .and_then(|t| t.variant.as_deref())
@@ -434,7 +446,11 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
 /// square stops it. What Return does is the disc's tooltip.
 fn send_buttons(s: &State, th: &Theme) -> El {
     let empty = s.composer.draft.text.trim().is_empty() && s.composer.attachments.is_empty();
-    let blocked = empty || input::too_long(s) || s.composer.reading() || s.comparing_draft();
+    let blocked = empty
+        || input::too_long(s)
+        || s.composer.reading()
+        || s.comparing_draft()
+        || s.composer.logins.changing.is_some();
     if s.composer.editing.is_some() {
         return theme::button(th, "send", th.tr("Save"), Tone::Primary)
             .disabled(empty)
@@ -469,7 +485,7 @@ fn send_buttons(s: &State, th: &Theme) -> El {
     )
 }
 
-fn option_row(
+pub(super) fn option_row(
     th: &Theme,
     key: String,
     selected: bool,
@@ -577,7 +593,7 @@ fn model_rows(th: &Theme, models: Vec<ModelInfo>, selected: usize, current: Opti
                         .key(format!("picker-provider-{}", model.provider))
                         .color(th.ink)
                         .shrink();
-                    let account = crate::settings::accounts::active_label(s, &model.provider);
+                    let account = s.model_login(&model.provider, &th);
                     option
                         .child(
                             col()
@@ -717,6 +733,11 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 "composer",
                 Some(glass::well(th, field.h(46.).px(6.), brand::RADIUS_FIELD)),
             )
+        }
+        Picker::Login { selected } => {
+            let (options, header) = super::logins::options(s, th, *selected, list)?;
+            list = options;
+            ("composer", Some(header))
         }
         Picker::Effort { selected } => {
             let model = s.current_model()?;

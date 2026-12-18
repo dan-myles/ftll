@@ -15,6 +15,7 @@ pub mod context;
 mod input;
 pub mod keys;
 pub mod limits;
+mod logins;
 mod mentions;
 mod pickers;
 mod popovers;
@@ -118,6 +119,7 @@ pub struct Composer {
     pub popover: Popover,
     suggestion: suggestion::Suggestion,
     pub picker: Option<Picker>,
+    logins: logins::Logins,
     compare: Option<Vec<String>>,
     /// A background send can have two replies, one for the send and one for the new thread.
     opening_after_send: Option<(RequestId, u64)>,
@@ -182,6 +184,7 @@ impl Composer {
         self.contexts.clear();
         self.popover = Popover::Closed;
         self.picker = None;
+        self.logins = Default::default();
         self.compare = None;
         self.recall = None;
         self.editing = None;

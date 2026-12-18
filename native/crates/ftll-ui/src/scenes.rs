@@ -919,6 +919,17 @@ pub const SCENES: &[Scene] = &[
     ("machines-versions", crate::machines::scenes::versions),
     ("machines-update", crate::machines::scenes::update),
     ("composer-models", crate::composer::scenes::models),
+    ("composer-logins", crate::composer::scenes::logins),
+    ("composer-logins-reduced", |s| {
+        crate::composer::scenes::logins(s);
+        s.settings.device.entries.push(ftll_protocol::settings::Entry {
+            key: "appearance.motion".into(),
+            level: Default::default(),
+            value: "reduced".into(),
+        });
+    }),
+    ("composer-login-running", crate::composer::scenes::login_running),
+    ("composer-login-missing", crate::composer::scenes::login_missing),
     ("composer-queue", crate::composer::scenes::queue),
     ("motion-queue-changes", crate::composer::scenes::queue_changes),
     ("motion-delivery", crate::composer::scenes::delivery_retry),

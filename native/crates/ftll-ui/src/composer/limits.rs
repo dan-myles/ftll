@@ -86,6 +86,10 @@ impl State {
     }
 
     fn current_limits(&self) -> Option<&UsageLimits> {
+        // Project meters belong to the machine login. A pin may use a different allowance.
+        if self.current_thread()?.login.pin.is_some() {
+            return None;
+        }
         let project = self.current_project()?;
         self.composer.limits.get(&project)?.limits.as_ref()
     }

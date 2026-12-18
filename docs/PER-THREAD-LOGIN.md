@@ -55,7 +55,13 @@ credential isolation. They do not check hosted model availability or billing.
 
 ## Choosing a login
 
-On a machine that supports thread logins, run `ftll accounts thread THREAD` to see
+Choose an account next to the model in an idle thread. The checkmark marks the
+thread's choice. **Machine default** follows changes in Accounts. Selecting a
+named login pins it, even if that account is the default today. During a run
+the composer shows the login recorded when the run started. Settings →
+Subscriptions lists subscription logins, which still follow the machine default.
+
+From the terminal, run `ftll accounts thread THREAD` to see
 the current choice and the Vault logins available for the thread's model. Append
 an account ID to pin that version or `default` to follow the machine again.
 Pinning requires a managed OpenCode server and a build with the bundled proxy.
