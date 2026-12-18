@@ -27,9 +27,13 @@ fn list(node: &Node, name: &str) -> Vec<String> {
     }
 }
 
-fn words(node: &Node, name: &str) -> Option<String> {
+fn words(cx: &Ctx<'_>, node: &Node, name: &str) -> Option<String> {
     match node.props.get(name) {
         Some(Value::Text(t) | Value::Word(t)) => Some(t.clone()),
+        Some(Value::Live(b)) => cx
+            .live
+            .text(b)
+            .or_else(|| cx.live.number(b).map(crate::lang::format_num)),
         _ => None,
     }
 }
@@ -45,42 +49,50 @@ pub(crate) fn chip_el(cx: &Ctx<'_>, shown: Chip, amber: bool) -> El {
         .label(shown.words.clone())
         .focusable(true)
         .hit()
-        .h(36.0)
-        .px(space::X5)
-        .center_y()
+        .min_h(36.0)
+        .shrink()
+        .px(space::X4)
+        .py(space::X2)
+        .center()
         .radius(radius::pill(36.0));
-    let base = if shown.primary {
-        base.fill(ink)
-            .child(text::line(th, shown.words, brand::geist(14., 560., 20.)).color(p.background))
+    let (base, colour) = if shown.primary {
+        (base.fill(ink), p.background)
     } else {
-        base.border(1.0, mix(p.border, p.foreground, 0.25))
-            .child(text::line(th, shown.words, brand::geist(14., 520., 20.)).color(p.foreground))
+        (base.border(1.0, mix(p.border, p.foreground, 0.25)), p.foreground)
     };
-    ftll_design::theme::motion::press(base)
+    // Keep the queue's entire answer visible even in a narrow comparison.
+    let answer = text::para(th, shown.words, brand::geist(14., 540., 20.))
+        .shrink()
+        .wrap_anywhere()
+        .align(rune::Align::Center)
+        .color(colour);
+    ftll_design::theme::motion::press(base.child(answer))
 }
 
-fn undo_line(cx: &Ctx<'_>, p: &Palette, undo: Option<String>) -> El {
-    let (label, ink) = match undo.as_deref() {
-        Some("undoable") => ("Undoable", p.live),
-        Some("costly") => ("Costly to undo", p.muted_foreground),
-        Some("one-way") => ("One way", p.destructive),
-        _ => ("", p.muted_foreground),
+fn delta(cx: &Ctx<'_>, p: &Palette, key: &str, value: String) -> El {
+    let label = match key {
+        "time" => "Time",
+        "cost" => "Cost",
+        "risk" => "Risk",
+        "waits" => "Waits",
+        "load" => "Load",
+        "data" => "Data",
+        _ => key,
     };
-    text::line(cx.theme, label, text::CAPTION).color(ink)
-}
-
-/// One `key:value` delta as a row: the key quiet, the change in ink.
-fn delta(cx: &Ctx<'_>, p: &Palette, item: &str) -> El {
-    let (key, value) = item.split_once(':').unwrap_or(("", item));
     row()
         .w_full()
-        .gap(space::X3)
+        .gap(space::X2)
         .child(
-            text::line(cx.theme, key.to_owned(), text::CAPTION)
+            text::line(cx.theme, label, text::CAPTION)
                 .color(p.muted_foreground)
-                .w(64.0),
+                .w(space::X12),
         )
-        .child(text::line(cx.theme, value.to_owned(), text::UI).color(p.foreground))
+        .child(
+            text::para(cx.theme, value, text::UI)
+                .shrink()
+                .wrap_anywhere()
+                .color(p.foreground),
+        )
 }
 
 /// An option card: its title, what it changes, whether it can be undone, why, and its confirm.
@@ -94,44 +106,52 @@ pub(crate) fn option<S: 'static>(
 ) -> El {
     let th = cx.theme;
     let p = brand::palette(th);
-    let recommended = matches!(node.props.get("recommended"), Some(Value::Bool(true)));
+    let undo = super::word(node, "undo");
+    let recommended =
+        matches!(node.props.get("recommended"), Some(Value::Bool(true))) && undo != Some("one-way");
+    let (reversal, ink) = match undo {
+        Some("undoable") => ("Can undo", p.muted_foreground),
+        Some("costly") => ("Costly to undo", p.muted_foreground),
+        Some("one-way") => ("Cannot undo", p.destructive),
+        _ => ("", p.muted_foreground),
+    };
+    let why = super::slot(cx, node, 1);
     let mut card = col()
         .w(width)
-        .gap(space::X2)
-        .padding(space::X5)
+        .gap(space::X3)
+        .padding(space::X4)
         .radius(brand::RADIUS_CARD)
-        .fill(p.card.alpha(0.94))
-        .border(
-            1.0,
-            if recommended {
-                p.copper.alpha(0.7)
-            } else {
-                p.border
-            },
+        .fill(p.card)
+        .border(1., if recommended { p.copper } else { p.border })
+        .child(
+            col()
+                .gap(space::X1)
+                .child(
+                    text::para(th, super::slot(cx, node, 0), brand::geist(16., 540., 24.))
+                        .wrap_anywhere()
+                        .color(p.foreground),
+                )
+                .children((!why.is_empty()).then(|| {
+                    text::para(th, why, text::UI)
+                        .wrap_anywhere()
+                        .color(p.muted_foreground)
+                })),
         )
         .child(
-            text::para(
-                th,
-                node.text.first().cloned().unwrap_or_default(),
-                brand::geist(16., 540., 24.),
-            )
-            .color(p.foreground),
+            col().gap(space::X1).children(
+                crate::catalog::DELTAS
+                    .iter()
+                    .filter_map(|key| words(cx, node, key).map(|value| delta(cx, p, key, value))),
+            ),
         )
-        .children(
-            crate::catalog::DELTAS
-                .iter()
-                .filter_map(|key| words(node, key).map(|value| delta(cx, p, &format!("{key}:{value}")))),
-        )
-        .child(undo_line(cx, p, words(node, "undo")))
-        .children(
-            node.text
-                .get(1)
-                .filter(|t| !t.is_empty())
-                .map(|why| text::para(th, why.clone(), text::CAPTION).color(p.muted_foreground)),
+        .child(
+            row()
+                .flex_wrap()
+                .gaps(space::X1, space::X2)
+                .justify_between()
+                .child(text::line(th, reversal, text::CAPTION).color(ink))
+                .children(recommended.then(|| text::line(th, "Iris's pick", text::CAPTION).color(p.copper))),
         );
-    if recommended {
-        card = card.child(text::line(th, "Iris recommends this", text::CAPTION).color(p.copper));
-    }
     if let Some(shown) = crate::act::chip(node, cx.queue) {
         let amber = matches!(node.act, Some(ftll_protocol::canvas::Intent::Decide { .. }));
         let (node, queue) = (node.clone(), cx.queue.to_vec());
@@ -140,7 +160,7 @@ pub(crate) fn option<S: 'static>(
                 on_effect(s, effect);
             }
         });
-        card = card.child(row().pt(space::X2).child(confirm));
+        card = card.child(confirm.w_full());
     }
     card
 }
@@ -283,7 +303,7 @@ pub(crate) fn deadline(cx: &Ctx<'_>, node: &Node) -> El {
     let p = brand::palette(th);
     let by = match node.props.get("by") {
         Some(Value::Live(b)) => cx.live.text(b),
-        _ => words(node, "by"),
+        _ => words(cx, node, "by"),
     };
     row()
         .gap(space::X3)
