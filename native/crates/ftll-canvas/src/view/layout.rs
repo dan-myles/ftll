@@ -16,6 +16,7 @@ pub struct Geom {
     /// A cubic curve for blocks drawn along one, in canvas points.
     pub curve: Option<[[f32; 2]; 4]>,
     rim: Option<Rim>,
+    pub ends: Option<[[f32; 2]; 2]>,
     pub graph: Option<Graph>,
 }
 
@@ -27,6 +28,7 @@ impl Geom {
             rect,
             curve: None,
             rim: None,
+            ends: None,
             graph: None,
         }
     }
@@ -37,6 +39,7 @@ impl Geom {
         match spot {
             Spot::Along(t) => match self.curve {
                 Some(c) => bezier(&c, t),
+                None if let Some([a, b]) = self.ends => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
                 None if let Some([dx, dy]) = self.graph.as_ref().and_then(|graph| graph.anchor(t)) => {
                     [x + dx, y + dy]
                 }
@@ -202,10 +205,8 @@ fn place(
         let (x0, x1) = xs.fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
         let (y0, y1) = ys.fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
         return Geom {
-            rect: [x0, y0, x1 - x0, y1 - y0],
             curve: Some(curve),
-            rim: None,
-            graph: None,
+            ..Geom::boxed([x0, y0, x1 - x0, y1 - y0])
         };
     }
     let w = len(node.props.get("w"), parent[2], live).unwrap_or(dw);
@@ -233,8 +234,23 @@ fn place(
     // Content-sized blocks hang from their pin by an estimate of one line.
     let hh = if h > 0.0 { h } else { 24.0 };
     let ww = if w > 0.0 { w } else { 120.0 };
-    let rect = [at[0] - ww * fx, at[1] - hh * fy, w, h];
+    let mut rect = [at[0] - ww * fx, at[1] - hh * fy, w, h];
+    let ends = if node.kind == "line" && (node.props.contains_key("from") || node.props.contains_key("to")) {
+        let [x, y, _, _] = rect;
+        let a = point(node.props.get("from"), parent, known, live).unwrap_or([x, y + h / 2.]);
+        let b = point(node.props.get("to"), parent, known, live).unwrap_or([x + w, y + h / 2.]);
+        rect = [
+            a[0].min(b[0]) - 1.,
+            a[1].min(b[1]) - 1.,
+            (a[0] - b[0]).abs() + 2.,
+            (a[1] - b[1]).abs() + 2.,
+        ];
+        Some([a, b])
+    } else {
+        None
+    };
     Geom {
+        ends,
         rect,
         rim: (node.kind == "dial"
             || node.kind == "timeline" && (node.props.contains_key("from") || node.props.contains_key("to")))

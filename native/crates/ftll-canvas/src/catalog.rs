@@ -342,6 +342,19 @@ pub const BLOCKS: &[Block] = &[
         size: (200.0, 56.0),
     },
     Block {
+        name: "line",
+        doc: "A straight connector between points or anchors. Without endpoints it spans its box.",
+        slots: &[],
+        props: &[
+            p("from", Kind::Point, "start"),
+            p("to", Kind::Point, "end"),
+            p("weight", Kind::Number, "stroke in points (1.5)"),
+            p("dash", Kind::Number, "dash length in points (0 for solid)"),
+        ],
+        press: Press::None,
+        size: (180.0, 2.0),
+    },
+    Block {
         name: "say",
         doc: "A chip that sends its words to Iris as the person's message when pressed.",
         slots: &["words"],

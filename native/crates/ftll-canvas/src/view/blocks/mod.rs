@@ -7,6 +7,7 @@ mod chips;
 pub(super) mod dial;
 mod grains;
 pub(super) mod graph;
+mod line;
 mod slabs;
 pub(super) mod spark;
 mod strand;
@@ -189,6 +190,7 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
         "graph" => graph::graph(cx, node, g)?,
         "chart" => chart::chart(cx, node, g),
         "spark" => spark::spark(cx, node, g),
+        "line" => line::line(cx, node, g),
         "grains" => grains::grains(cx, node, g, m),
         _ => return None,
     };
