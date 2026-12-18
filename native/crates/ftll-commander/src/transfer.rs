@@ -32,8 +32,8 @@ use ftll_protocol::lane::{BlobId, MAX_BLOB};
 use ftll_protocol::placement::{Delivery, MAX_TTL, Place};
 use ftll_protocol::transfer::{self, Command, Move, Reply as TransferReply, SHOWN_FOR, Step};
 use ftll_protocol::{
-    Command as MachineCommand, ErrorCode, Event, LogId, MachineId, Millis, Reply, RequestId, RpcError,
-    ThreadId,
+    Command as MachineCommand, ErrorCode, Event, LogId, MachineId, Millis, ProjectId, Reply, RequestId,
+    RpcError, Thread, ThreadId,
 };
 use ftll_store::Subject;
 use rusqlite::{OptionalExtension, params};
@@ -198,8 +198,25 @@ fn record(
     Ok(())
 }
 
+/// The projects `thread` needs a checkout of wherever it runs: each member of a grouped
+/// workspace, in layout order (its own project first), else its own project.
+fn needs(thread: &Thread) -> Vec<ProjectId> {
+    match thread
+        .workspace
+        .as_deref()
+        .filter(|ws| !ws.repositories.is_empty())
+    {
+        Some(ws) => ws
+            .repositories
+            .iter()
+            .map(|member| member.project.clone())
+            .collect(),
+        None => vec![thread.project.clone()],
+    }
+}
+
 /// Where `thread` is (its machine and log) if it may move to `to`: another machine, holding a
-/// checkout of its project (a repository's is made before this, by [`command`]).
+/// checkout of every project it needs (a repository's is made before this, by [`command`]).
 fn check(
     core: &Core,
     thread: &ThreadId,
@@ -222,13 +239,22 @@ fn check(
     let Some(store) = core.thread_store(thread)? else {
         return Ok(Err(no_thread()));
     };
-    let Some(project) = store.thread(thread)?.map(|t| t.project) else {
+    let Some(found) = store.thread(thread)? else {
         return Ok(Err(no_thread()));
     };
-    if !core.checkouts(&project)?.iter().any(|held| &held.machine == to) {
+    for project in needs(&found) {
+        if core.checkouts(&project)?.iter().any(|held| &held.machine == to) {
+            continue;
+        }
+        let what = match core.project(&project)? {
+            Some(member) if project != found.project => {
+                format!("{}, one of this thread's repositories", member.name)
+            }
+            _ => "this project".to_owned(),
+        };
         return Ok(Err(RpcError::new(
             ErrorCode::BadRequest,
-            format!("{to} has no checkout of this project. Add one there first."),
+            format!("{to} has no checkout of {what}. Add one there first."),
         )));
     }
     Ok(Ok((from, holder)))
@@ -413,20 +439,24 @@ pub async fn command(commander: &Arc<Commander>, id: RequestId, command: Command
         ));
     };
     // Repos, not folders (G1): a repository goes to a destination without a copy, cloned there
-    // first, as for a new thread. A folder project still needs a checkout there.
+    // first, as for a new thread; for a grouped thread, every member's. A folder project still
+    // needs a checkout there.
     if commander.is_online(&to) {
         let known = thread.clone();
-        let project = commander
+        let projects = commander
             .read(move |core| -> crate::Result<_> {
                 let Some(store) = core.thread_store(&known)? else {
-                    return Ok(None);
+                    return Ok(Vec::new());
                 };
-                Ok(store.thread(&known)?.map(|found| found.project))
+                Ok(store
+                    .thread(&known)?
+                    .map(|found| needs(&found))
+                    .unwrap_or_default())
             })
             .await
             .map_err(RpcError::internal)?;
-        if let Some(project) = project {
-            let on = Place::Machine { machine: to.clone() };
+        let on = Place::Machine { machine: to.clone() };
+        for project in projects {
             crate::repos::copy_for_thread(commander, &project, &on).await?;
         }
     }
