@@ -487,6 +487,11 @@ async fn clear_starts_a_fresh_session_in_the_same_thread() {
     );
     let after = daemon.backend.last_session();
     assert_ne!(before, after);
+    assert_eq!(
+        *daemon.backend.forgotten.lock().unwrap(),
+        [before],
+        "the cleared session is no longer kept up to date, the new one is"
+    );
     client
         .command(send(&thread, "hello again", Delivery::Queue))
         .await

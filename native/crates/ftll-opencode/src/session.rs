@@ -452,6 +452,9 @@ pub struct Shared {
     /// Known sessions not read since this process started: what happened while no daemon
     /// listened (a title changed, a period ended) is read back once their task starts.
     unread: Mutex<HashSet<SessionId>>,
+    /// Sessions no thread runs on any more: never kept up to date again, but still roots, so their
+    /// late events aren't taken for a subagent's.
+    forgotten: Mutex<HashSet<SessionId>>,
     options: Options,
     /// Session task wake-ups, for tests that check idle tasks stay asleep.
     wakeups: AtomicU64,
@@ -552,6 +555,7 @@ impl Shared {
             known: Mutex::default(),
             obligations: Mutex::default(),
             unread: Mutex::default(),
+            forgotten: Mutex::default(),
             options,
             wakeups: AtomicU64::new(0),
             held: HeldStore::default(),
@@ -657,6 +661,13 @@ impl Shared {
     /// Whether `session` is one this server's sessions are kept up to date for.
     pub fn knows(&self, session: &SessionId) -> bool {
         lock(&self.known).contains_key(session)
+    }
+
+    /// No thread runs on `session` any more: it isn't read back after a gap or a restart again.
+    pub fn forget(&self, session: &SessionId) {
+        lock(&self.known).remove(session);
+        lock(&self.unread).remove(session);
+        lock(&self.forgotten).insert(session.clone());
     }
 
     /// Keeps `session`'s task alive until the returned guard is dropped: something outside it
@@ -865,7 +876,8 @@ impl Shared {
 
     /// Whether `session` is one FTLL treats as top-level: it has had a task.
     fn is_root(&self, session: &str) -> bool {
-        lock(&self.known).contains_key(&SessionId(session.to_owned()))
+        let session = SessionId(session.to_owned());
+        lock(&self.known).contains_key(&session) || lock(&self.forgotten).contains(&session)
     }
 
     /// Removes `session`'s task if it is idle: nothing queued and nobody about to send. Called by
@@ -894,12 +906,14 @@ impl Shared {
             return false;
         }
         sessions.remove(session);
-        lock(&self.known).insert(session.clone(), mark);
+        self.remember(session, &mark);
         true
     }
 
     fn remember(&self, session: &SessionId, mark: &Mark) {
-        lock(&self.known).insert(session.clone(), mark.clone());
+        if !lock(&self.forgotten).contains(session) {
+            lock(&self.known).insert(session.clone(), mark.clone());
+        }
     }
 }
 

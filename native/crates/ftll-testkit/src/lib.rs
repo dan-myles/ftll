@@ -76,6 +76,8 @@ pub struct Scripted {
     pub interrupts: AtomicUsize,
     // Sidebar & thread management
     pub deleted: Mutex<Vec<SessionId>>,
+    /// Sessions the daemon said no thread runs on any more.
+    pub forgotten: Mutex<Vec<SessionId>>,
     pub forked: Mutex<Vec<(SessionId, ForkPoint)>>,
     pub titles: Mutex<Vec<(SessionId, String)>>,
     /// Deletes that remove the session and then fail, as a timed-out request does.
@@ -279,6 +281,7 @@ impl Scripted {
             sessions_started: AtomicUsize::new(0),
             interrupts: AtomicUsize::new(0),
             deleted: Mutex::default(),
+            forgotten: Mutex::default(),
             forked: Mutex::default(),
             titles: Mutex::default(),
             delete_timeouts: AtomicUsize::new(0),
@@ -1187,6 +1190,10 @@ impl Backend for Scripted {
     }
 
     // Sidebar & thread management
+
+    fn forget_session(&self, session: &SessionId) {
+        self.forgotten.lock().unwrap().push(session.clone());
+    }
 
     async fn delete_session(&self, session: &SessionId) -> Result<()> {
         let mut deleted = self.deleted.lock().unwrap();

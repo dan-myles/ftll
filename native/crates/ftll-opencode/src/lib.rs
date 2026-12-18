@@ -863,6 +863,26 @@ impl Backend for OpenCode {
         instance.running()?.delete_session(&session).await
     }
 
+    fn forget_session(&self, session: &SessionId) {
+        match session.0.strip_prefix(RESTRICTED) {
+            Some(id) => {
+                let Some(restricted) = &self.restricted else {
+                    return;
+                };
+                let id = SessionId(id.to_owned());
+                restricted
+                    .known
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .retain(|(known, _)| *known != id);
+                if let Some(instance) = restricted.instance.get() {
+                    instance.shared.forget(&id);
+                }
+            }
+            None => self.native.shared.forget(session),
+        }
+    }
+
     async fn fork_session(&self, session: &SessionId, at: ForkPoint) -> Result<Forked> {
         let restricted = session.0.starts_with(RESTRICTED);
         let (instance, session) = self.route(session).await?;
@@ -1108,6 +1128,51 @@ mod tests {
                 .iter()
                 .any(|(k, v)| k == "FTLL_SECRET_TOKEN" && v == "new"),
             "the next start takes the new secret"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_no_thread_runs_on_is_no_longer_kept() {
+        use ftll_backend::{Backend, SessionId};
+        let (sink, _events) = tokio::sync::mpsc::unbounded_channel();
+        let api = std::sync::Arc::new(crate::http::Client::new("http://127.0.0.1:1".into(), "x"));
+        let options = crate::session::Options {
+            wait_limit: std::time::Duration::from_secs(1),
+            evict_after: std::time::Duration::from_secs(1),
+            inbox: 8,
+        };
+        let (mut backend, native) = super::OpenCode::with_api(api, sink.clone(), options);
+        backend.restricted = Some(super::Restricted {
+            keys_pending: tokio::sync::Mutex::default(),
+            config: std::sync::Mutex::new(super::ServerConfig::default()),
+            events: sink,
+            instance: tokio::sync::OnceCell::new(),
+            known: std::sync::Mutex::default(),
+        });
+        let theirs = SessionId(format!("{}ses_c", super::RESTRICTED));
+        let (cleared, kept) = (SessionId("ses_a".into()), SessionId("ses_b".into()));
+        backend.know([
+            (cleared.clone(), None),
+            (kept.clone(), None),
+            (theirs.clone(), None),
+        ]);
+        backend.forget_session(&cleared);
+        backend.forget_session(&theirs);
+        assert!(
+            !native.knows(&cleared),
+            "a forgotten session leaves the known set"
+        );
+        assert!(native.knows(&kept), "the others stay");
+        assert!(
+            backend
+                .restricted
+                .as_ref()
+                .unwrap()
+                .known
+                .lock()
+                .unwrap()
+                .is_empty(),
+            "a forgotten restricted session isn't told to its server when it starts"
         );
     }
 

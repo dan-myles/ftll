@@ -279,6 +279,12 @@ impl Backend for Deferred {
         self.running()?.delete_session(session).await
     }
 
+    fn forget_session(&self, session: &SessionId) {
+        if let Some(opencode) = self.running.get() {
+            opencode.forget_session(session);
+        }
+    }
+
     async fn fork_session(&self, session: &SessionId, at: ForkPoint) -> Result<Forked> {
         self.running()?.fork_session(session, at).await
     }

@@ -584,6 +584,10 @@ pub trait Backend: Send + Sync + 'static {
     /// Delete the session and everything the backend keeps for it.
     fn delete_session(&self, session: &SessionId) -> impl Future<Output = Result<()>> + Send;
 
+    /// No thread runs on `session` any more (it was deleted, cleared or moved): stop keeping it up
+    /// to date. It may still exist in the backend.
+    fn forget_session(&self, _session: &SessionId) {}
+
     /// A new session with `session`'s history up to `at`. Fails rather than guess when the session
     /// holds messages `at` doesn't name.
     fn fork_session(&self, session: &SessionId, at: ForkPoint)

@@ -46,6 +46,8 @@ pub(crate) type Live = broadcast::Sender<EventRecord>;
 pub(crate) struct Inner {
     pub(crate) store: Store,
     pub(crate) sessions: HashMap<SessionId, ThreadId>,
+    /// Sessions that left `sessions` in this turn, for the backend to forget once it ends.
+    unbound: Vec<SessionId>,
     /// Open backend items of active threads. Late updates find closed items in the store.
     pub(crate) keys: HashMap<(ThreadId, String), Slot>,
     pub(crate) active: HashMap<ThreadId, RunId>,
@@ -124,15 +126,17 @@ impl Inner {
         // The session map follows the log, as the store's `sessions` rows do: one session per
         // thread, bound by `thread.session_bound`, gone with a relocated or deleted thread.
         if let Some(source) = relocated {
-            self.sessions.retain(|_, owner| *owner != source);
+            self.unbind(&source);
         }
         for record in &records {
             match &record.event {
                 Event::ThreadSessionBound { thread, session, .. } => {
-                    self.sessions.retain(|_, owner| owner != thread);
-                    self.sessions.insert(SessionId(session.clone()), thread.clone());
+                    let session = SessionId(session.clone());
+                    self.unbind(thread);
+                    self.unbound.retain(|gone| *gone != session);
+                    self.sessions.insert(session, thread.clone());
                 }
-                Event::ThreadDeleted { thread } => self.sessions.retain(|_, owner| owner != thread),
+                Event::ThreadDeleted { thread } => self.unbind(thread),
                 _ => {}
             }
             // The daemon can close a card without its backend key. A late update
@@ -149,6 +153,20 @@ impl Inner {
             let _ = live.send(record.clone());
         }
         Ok(records)
+    }
+
+    /// Drops `thread`'s sessions from the map, noting them for the backend to forget.
+    fn unbind(&mut self, thread: &ThreadId) {
+        let gone: Vec<SessionId> = self
+            .sessions
+            .iter()
+            .filter(|(_, owner)| *owner == thread)
+            .map(|(session, _)| session.clone())
+            .collect();
+        for session in gone {
+            self.sessions.remove(&session);
+            self.unbound.push(session);
+        }
     }
 
     /// Reserves the next ordinal in `thread`. A reservation a failed commit never used leaves a
@@ -407,6 +425,7 @@ impl<B: Backend> Orchestrator<B> {
             inner: Arc::new(Mutex::new(Inner {
                 store,
                 sessions,
+                unbound: Vec::new(),
                 keys: HashMap::new(),
                 waiting: HashMap::new(),
                 unsent: HashMap::new(),
@@ -505,12 +524,26 @@ impl<B: Backend> Orchestrator<B> {
         &self,
         f: impl FnOnce(&mut Inner, &Live) -> T + Send + 'static,
     ) -> T {
-        if self.inline {
-            return f(&mut lock(&self.inner), &self.live);
+        let (out, unbound) = if self.inline {
+            let mut inner = lock(&self.inner);
+            let out = f(&mut inner, &self.live);
+            (out, std::mem::take(&mut inner.unbound))
+        } else {
+            let inner = self.inner.clone();
+            let live = self.live.clone();
+            joined(tokio::task::spawn_blocking(move || {
+                let mut inner = lock(&inner);
+                let out = f(&mut inner, &live);
+                (out, std::mem::take(&mut inner.unbound))
+            }))
+            .await
+        };
+        if let Some(backend) = &self.backend {
+            for session in &unbound {
+                backend.forget_session(session);
+            }
         }
-        let inner = self.inner.clone();
-        let live = self.live.clone();
-        joined(tokio::task::spawn_blocking(move || f(&mut lock(&inner), &live))).await
+        out
     }
 
     pub async fn read<T: Send + 'static>(&self, f: impl FnOnce(&Store) -> T + Send + 'static) -> T {
