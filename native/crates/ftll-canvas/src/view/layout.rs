@@ -5,17 +5,18 @@ use std::collections::HashMap;
 
 use ftll_protocol::canvas::{Document, Node, NodeId, Pin, Spot, Value};
 
-use super::blocks::dial::Rim;
+use super::blocks::{dial::Rim, graph::Graph};
 use crate::catalog;
 
 /// A node's place.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Geom {
     /// `[x, y, w, h]`; `h` is 0 when its content decides.
     pub rect: [f32; 4],
     /// A cubic curve for blocks drawn along one, in canvas points.
     pub curve: Option<[[f32; 2]; 4]>,
     rim: Option<Rim>,
+    pub graph: Option<Graph>,
 }
 
 impl Geom {
@@ -25,6 +26,9 @@ impl Geom {
         match spot {
             Spot::Along(t) => match self.curve {
                 Some(c) => bezier(&c, t),
+                None if let Some([dx, dy]) = self.graph.as_ref().and_then(|graph| graph.anchor(t)) => {
+                    [x + dx, y + dy]
+                }
                 None => self.rim.map_or([x + w * t, y + h / 2.0], |rim| rim.point(t, 1.0)),
             },
             Spot::Pin(p) => {
@@ -108,8 +112,14 @@ fn point(
             parent[1] + len(Some(&p.1), parent[3], live).unwrap_or(0.0),
         ]),
         Value::Ref(r) => {
-            let g = known.get(&r.node)?;
-            let [x, y] = g.spot(r.spot);
+            let [x, y] = if let Some(g) = known.get(&r.node) {
+                g.spot(r.spot)
+            } else {
+                let g = known.get(&r.node.parent()?)?;
+                let (_, id) = r.node.as_str().rsplit_once('.')?;
+                let [dx, dy] = g.graph.as_ref()?.named(id)?;
+                [g.rect[0] + dx, g.rect[1] + dy]
+            };
             Some([x + r.dx, y + r.dy])
         }
         _ => None,
@@ -163,6 +173,7 @@ fn place(
             rect: [x0, y0, x1 - x0, y1 - y0],
             curve: Some(curve),
             rim: None,
+            graph: None,
         };
     }
     let w = len(node.props.get("w"), parent[2], live).unwrap_or(dw);
@@ -197,5 +208,6 @@ fn place(
             || node.kind == "timeline" && (node.props.contains_key("from") || node.props.contains_key("to")))
         .then(|| Rim::new(node, rect)),
         curve: None,
+        graph: (node.kind == "graph").then(|| Graph::new(node, w, h)),
     }
 }

@@ -295,6 +295,22 @@ pub const BLOCKS: &[Block] = &[
         size: (460.0, 440.0),
     },
     Block {
+        name: "graph",
+        doc: "A directed graph. Anchor at 0% through 100% by node order.",
+        slots: &[],
+        props: &[
+            p("nodes", Kind::List, "quoted id:label pairs (up to 64)"),
+            p("edges", Kind::List, "quoted a>b links (up to 128)"),
+            p(
+                "layout",
+                Kind::Word(&["tree", "flow", "radial"]),
+                "top down, across or around the center",
+            ),
+        ],
+        press: Press::None,
+        size: (560.0, 320.0),
+    },
+    Block {
         name: "say",
         doc: "A chip that sends its words to Iris as the person's message when pressed.",
         slots: &["words"],

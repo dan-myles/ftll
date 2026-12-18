@@ -5,6 +5,7 @@
 mod chips;
 pub(super) mod dial;
 mod grains;
+pub(super) mod graph;
 mod slabs;
 mod strand;
 mod timeline;
@@ -181,6 +182,7 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
         "dial" => dial::dial(cx, node, g),
         "timeline" => timeline::timeline(cx, node, g),
         "slabs" => slabs::slabs(cx, node, g),
+        "graph" => graph::graph(cx, node, g)?,
         "grains" => grains::grains(cx, node, g, m),
         _ => return None,
     };
