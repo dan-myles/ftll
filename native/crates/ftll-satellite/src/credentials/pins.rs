@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ftll_backend::{CredentialOp, StoredCredential};
 use ftll_opencode::watchdog::Launch;
-use ftll_protocol::credential::{Endpoint, Kind, Wanted};
+use ftll_protocol::credential::{Endpoint, Wanted};
 
 use super::aliases::Routes;
 use super::gateway::Gateway;
@@ -18,10 +18,9 @@ pub(super) struct Pins {
 
 impl Known {
     fn eligible(&self) -> Vec<(Wanted, &Endpoint)> {
-        self.usage_targets
+        self.pin_targets
             .iter()
-            .filter_map(|(id, endpoint)| {
-                let endpoint = endpoint.as_ref()?;
+            .filter_map(|(id, (kind, endpoint))| {
                 let copy = self.copies.get(id)?;
                 Some((
                     Wanted {
@@ -29,7 +28,7 @@ impl Known {
                         version: copy.version,
                         integration: copy.integration.clone(),
                         label: String::new(),
-                        kind: Kind::Endpoint,
+                        kind: *kind,
                         active: false,
                         value: copy.value.clone(),
                     },

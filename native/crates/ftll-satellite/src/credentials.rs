@@ -19,6 +19,8 @@
 //!
 //! Values are never logged: lines name accounts, versions and byte counts.
 
+#[cfg(unix)]
+mod adapters;
 pub mod aliases;
 #[cfg(unix)]
 pub mod gateway;
@@ -164,6 +166,8 @@ struct Attempt {
 struct Known {
     #[cfg(unix)]
     pins: Option<pins::Pins>,
+    #[cfg(unix)]
+    pin_targets: BTreeMap<AccountId, (Kind, Endpoint)>,
     copies: BTreeMap<AccountId, Copy>,
     /// Only applied copies can answer. An endpoint is bound to its own account.
     usage_targets: BTreeMap<AccountId, Option<Endpoint>>,
@@ -517,6 +521,7 @@ impl Credentials {
         {
             // A failed or cancelled apply must not let a later launch restore an old key.
             known.usage_targets.retain(|_, endpoint| endpoint.is_none());
+            known.pin_targets.clear();
             if let Some(pins) = &mut known.pins {
                 let removed = pins.gateway.restrict(&accounts, &by_provider);
                 if !removed.is_empty() {
@@ -642,6 +647,11 @@ impl Credentials {
                 }
             };
             if outcome == Applied::Applied {
+                #[cfg(unix)]
+                if let Some(endpoint) = adapters::target(wanted, &by_provider) {
+                    next.pin_targets
+                        .insert(wanted.id.clone(), (wanted.kind, endpoint));
+                }
                 match wanted.kind {
                     Kind::Endpoint => {
                         if let Some(endpoint) = by_provider.get(&wanted.integration) {

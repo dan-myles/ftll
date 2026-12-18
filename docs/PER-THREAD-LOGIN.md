@@ -34,6 +34,25 @@ In three fresh local runs both routes appeared after 77, 155 and 185 ms. CLIProx
 76.2 to 78.9 MiB RSS (`wait4`, macOS arm64). These short runs exclude the cost of the FTLL
 relay, real OAuth clients and a full loadout.
 
+## Which logins the relay accepts
+
+The relay accepts Vault endpoints that speak OpenAI Chat Completions over HTTPS or
+loopback HTTP. A built-in key uses a fixed destination. A custom endpoint with the
+same provider ID blocks the built-in route.
+
+| API key | Chat models |
+| --- | --- |
+| OpenAI | gpt-4.1, gpt-4.1-mini, gpt-4.1-nano, gpt-4o, gpt-4o-mini |
+| Groq | llama-3.1-8b-instant, llama-3.3-70b-versatile |
+| DeepSeek | deepseek-chat, deepseek-reasoner |
+
+Other providers and OAuth logins have no pin route. OpenCode still refreshes OAuth
+for the machine default. The restricted server copies the short-lived alias keys and
+removes them on revocation. It never gets OAuth refresh tokens.
+
+`scripts/e2e/cliproxy.sh` uses a local upstream. The checks cover request routing and
+credential isolation. They do not check hosted model availability or billing.
+
 ## Release and license
 
 CLIProxyAPI v8.1.31 ships under the [MIT license](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.31/LICENSE).

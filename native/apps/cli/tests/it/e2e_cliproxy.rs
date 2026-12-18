@@ -359,8 +359,14 @@ async fn only_the_owning_alias_can_send_through_both_listeners() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path();
     let (base, seen) = stand_in(false).await;
-    let a = login("acc_a", STAND_IN_KEY);
-    let b = login("acc_b", "second-account-canary");
+    let a = Wanted {
+        kind: Kind::Endpoint,
+        ..login("acc_a", STAND_IN_KEY)
+    };
+    let b = Wanted {
+        kind: Kind::Endpoint,
+        ..login("acc_b", "second-account-canary")
+    };
     let mut endpoint = endpoint();
     endpoint.base_url = base.clone();
     let redirect = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -516,7 +522,7 @@ async fn only_the_owning_alias_can_send_through_both_listeners() {
 #[tokio::test]
 #[ignore = "needs OpenCode and CLIProxyAPI v8.1.31. Run scripts/e2e/cliproxy.sh"]
 async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
-    use ftll_backend::{CredentialAnswer, CredentialOp};
+    use ftll_backend::{Backend, CredentialAnswer, CredentialOp, SessionConfig, StartSession};
     use ftll_opencode::{OpenCode, ServerConfig, watchdog::Launch};
     use ftll_protocol::{
         MachineId,
@@ -540,9 +546,21 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
         &file,
     );
     let (sink, events) = ftll_satellite::backends::channel();
-    let backend = Arc::new(OpenCode::start(&config, sink).await.unwrap());
+    let (restricted, _) = ftll_opencode::config::with_config_file(
+        ServerConfig {
+            watchdog: launch.clone(),
+            env: ftll_opencode::approvals::without_project_config(&dir),
+            ..Default::default()
+        },
+        &file,
+    );
+    let backend = Arc::new(
+        OpenCode::start_with_restricted(&config, restricted, sink)
+            .await
+            .unwrap(),
+    );
     let oc = backend.client().unwrap();
-    let orchestrator = Orchestrator::new(Store::open_in_memory().unwrap(), Some(backend)).unwrap();
+    let orchestrator = Orchestrator::new(Store::open_in_memory().unwrap(), Some(backend.clone())).unwrap();
     let follow = tokio::spawn(orchestrator.clone().follow_backend(events));
     let applier = loadout::Applier::open(
         dir,
@@ -745,7 +763,7 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
     assert!(view.items.iter().any(|i| i.run.as_ref() == Some(&run) &&
         matches!(&i.body, TurnItemBody::Error {message} if message.contains("Restore it in Accounts, then retry"))));
     a.version += 1;
-    apply(vec![a]).await;
+    apply(vec![a.clone()]).await;
     let retry = timeout(wait, send("retry")).await.unwrap();
     timeout(wait, async {
         loop {
@@ -769,8 +787,81 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
         &seen.lock().unwrap()[2..],
         &[format!("Bearer {STAND_IN_KEY}"), format!("Bearer {STAND_IN_KEY}")]
     );
+    let mut oauth = login("acc_oauth", "");
+    oauth.integration = "openai".into();
+    oauth.kind = Kind::Oauth;
+    oauth.value = Value(Secret::new(
+        json!({
+            "type":"oauth","methodID":"device","refresh":"refresh-canary","access":"access-canary","expires":1
+        })
+        .to_string(),
+    ));
+    let mut unsupported = login("acc_other", "not-a-chat-key");
+    unsupported.integration = "anthropic".into();
+    let mut api = login("acc_api", "chat-key-canary");
+    api.integration = "openai".into();
+    apply(vec![a.clone(), oauth.clone(), unsupported.clone(), api.clone()]).await;
+    let CredentialAnswer::List(installed) = backend.credentials(CredentialOp::List).await.unwrap() else {
+        panic!("primary server did not list credentials")
+    };
+    for account in [&oauth, &unsupported, &api] {
+        assert!(
+            installed
+                .iter()
+                .any(|c| c.id == account.id.local(account.version))
+        );
+    }
+    let (_, routes) = open().await;
+    assert_eq!(routes.providers(NonZeroU16::MIN).len(), 2);
+    assert!(routes.model(&api.id, api.version, "openai/gpt-4.1").is_some());
+    assert!(routes.model(&api.id, api.version, "openai/codex").is_none());
+    assert!(routes.model(&oauth.id, oauth.version, "openai/gpt-4.1").is_none());
+    assert!(
+        routes
+            .model(&unsupported.id, unsupported.version, "anthropic/claude")
+            .is_none()
+    );
+    let isolated = timeout(
+        wait,
+        backend.start_session(StartSession {
+            directory: project_dir.path().to_str().unwrap().into(),
+            config: SessionConfig {
+                model: Some(model.clone()),
+                ..Default::default()
+            },
+            project_config: false,
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(isolated.0.starts_with(ftll_opencode::RESTRICTED));
+    let (restricted, _) = backend.client_for(&isolated).await.unwrap();
+    let restricted_keys = async || {
+        let CredentialAnswer::List(keys) = ftll_opencode::credentials::run(&restricted, CredentialOp::List)
+            .await
+            .unwrap()
+        else {
+            panic!("restricted server did not list credentials")
+        };
+        keys
+    };
+    let keys = restricted_keys().await;
+    assert!(keys.iter().all(|k| k.value.info().unwrap().kind == Kind::Key));
+    assert!(
+        keys.iter()
+            .any(|k| k.integration == alias
+                && k.value == Value::key(routes.credential(alias).unwrap().expose()))
+    );
+    let answer = timeout(wait, backend.generate_text(&isolated, "Reply with pong", None))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(answer.text.trim(), "pong");
+    assert_eq!(&seen.lock().unwrap()[4..], &[format!("Bearer {STAND_IN_KEY}")]);
     follow.abort();
     credentials.forget_all().await.unwrap();
+    assert!(restricted_keys().await.is_empty());
     assert!(!ftll_opencode::watchdog::group_alive(pid));
 }
 

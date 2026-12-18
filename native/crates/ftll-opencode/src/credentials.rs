@@ -176,6 +176,19 @@ pub async fn run(client: &Client, op: CredentialOp) -> Result<CredentialAnswer> 
     }
 }
 
+fn managed_key(copy: &StoredCredential) -> bool {
+    AccountId::parse_local(&copy.id).is_some()
+        || copy.integration.strip_prefix("ftll-pin-").is_some_and(|suffix| {
+            suffix.len() == 32
+                && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+                && copy
+                    .id
+                    .strip_prefix(&copy.integration)
+                    .and_then(|rest| rest.strip_prefix('-'))
+                    .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
+        })
+}
+
 /// OpenCode 2.4.6 stores credentials in the session database. The server that
 /// ignores project config has a separate database. Give it only the selected
 /// FTLL API key for each provider. Local logins and refresh tokens stay put.
@@ -183,15 +196,11 @@ pub(crate) async fn sync_keys(native: &Client, restricted: &Client) -> Result<()
     let mut missing = list(native)
         .await?
         .into_iter()
-        .filter(|c| {
-            c.active
-                && AccountId::parse_local(&c.id).is_some()
-                && c.value.check().is_ok_and(|info| info.kind == Kind::Key)
-        })
+        .filter(|c| c.active && managed_key(c) && c.value.check().is_ok_and(|info| info.kind == Kind::Key))
         .map(|c| (c.id.clone(), c))
         .collect::<BTreeMap<_, _>>();
     for copy in list(restricted).await? {
-        if AccountId::parse_local(&copy.id).is_none() {
+        if !managed_key(&copy) {
             continue;
         }
         if let Some(key) = missing.get(&copy.id)

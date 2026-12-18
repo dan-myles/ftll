@@ -28,6 +28,7 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
+use super::adapters;
 use super::aliases::{Relay, Routes};
 use super::proxy::{Binary, Running, Supervisor};
 
@@ -45,26 +46,11 @@ struct Target {
 impl Target {
     fn new(account: &Wanted, endpoint: &Endpoint, port: NonZeroU16) -> io::Result<Self> {
         let invalid = || io::Error::other("invalid login endpoint or key");
-        let base = endpoint.base_url.trim_end_matches('/');
-        let url = Url::parse(&format!("{base}/chat/completions")).map_err(|_| invalid())?;
-        if !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || base.contains('\\')
-            || !(url.scheme() == "https"
-                || (url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))))
-        {
+        if !adapters::accepts(account, endpoint) {
             return Err(invalid());
         }
-        #[derive(serde::Deserialize)]
-        struct Key {
-            key: Secret,
-        }
-        let Key { key } = serde_json::from_str(account.value.expose()).map_err(|_| invalid())?;
-        if !key.expose().bytes().all(|b| b.is_ascii_graphic()) {
-            return Err(invalid());
-        }
+        let url = adapters::url(endpoint).ok_or_else(invalid)?;
+        let key = adapters::key(account).ok_or_else(invalid)?;
         Ok(Self {
             url,
             key,
@@ -193,8 +179,7 @@ impl Gateway {
             let keep = accounts.iter().any(|a| {
                 a.id == *id
                     && a.version == t.relay.version
-                    && matches!(a.kind, ftll_protocol::credential::Kind::Endpoint)
-                    && endpoints.get(&a.integration) == Some(&t.endpoint)
+                    && adapters::target(a, endpoints).as_ref() == Some(&t.endpoint)
                     && a.value == Credential::key(t.key.expose())
             });
             if !keep {
