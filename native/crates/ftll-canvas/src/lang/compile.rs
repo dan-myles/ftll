@@ -417,6 +417,34 @@ impl Scope<'_> {
         }
     }
 
+    /// A node, or one of a graph's items named under it (`tree.api`), for a reference to hang on.
+    fn anchor(&self, text: &str) -> Result<NodeId, String> {
+        let id = NodeId::parse(text)?;
+        if self.exists(&id) || self.item(&id) {
+            Ok(id)
+        } else {
+            Err(format!("There is no `{id}` on the canvas."))
+        }
+    }
+
+    /// Whether `id` is `graph.item`, an item of a graph on the canvas.
+    fn item(&self, id: &NodeId) -> bool {
+        let Some(parent) = id.parent() else {
+            return false;
+        };
+        let Some(graph) = self.doc.node(&parent).filter(|n| n.kind == "graph") else {
+            return false;
+        };
+        let name = &id.as_str()[parent.as_str().len() + 1..];
+        let Some(Value::List(items)) = graph.props.get("nodes") else {
+            return false;
+        };
+        items.iter().any(|item| match item {
+            Value::Text(t) | Value::Word(t) => t.split(':').next() == Some(name),
+            _ => false,
+        })
+    }
+
     fn node(&mut self, id: NodeId, block: &'static Block, args: &Args, line: &str) -> Result<Node, String> {
         if let Some(parent) = id.parent()
             && !self.exists(&parent)
@@ -646,7 +674,7 @@ impl Scope<'_> {
         }
         for (name, value) in &node.props {
             if let Value::Ref(r) = value
-                && (r.node == node.id || !self.exists(&r.node))
+                && (r.node == node.id || !(self.exists(&r.node) || self.item(&r.node)))
             {
                 return Err(format!(
                     "`{name}` hangs on `{}`, which isn't on the canvas yet.",
@@ -656,7 +684,7 @@ impl Scope<'_> {
             if let Value::Pair(pair) = value {
                 for v in [&pair.0, &pair.1] {
                     if let Value::Ref(r) = v
-                        && !self.exists(&r.node)
+                        && !(self.exists(&r.node) || self.item(&r.node))
                     {
                         return Err(format!(
                             "`{name}` hangs on `{}`, which isn't on the canvas yet.",
@@ -695,7 +723,7 @@ impl Scope<'_> {
                 self.value(Kind::Length, &xy[1])?,
             )))),
             (Kind::Point, Raw::Ref { node, spot, dx, dy }) => {
-                let node = self.existing(node)?;
+                let node = self.anchor(node)?;
                 let spot = match spot {
                     parse::Spot::Along(v) => Spot::Along(v.clamp(0.0, 1.0)),
                     parse::Spot::Pin(p) => Spot::Pin(pin(p)),
@@ -721,11 +749,22 @@ impl Scope<'_> {
             (Kind::Text, Raw::Str(s)) => Ok(Value::Text(s.clone())),
             (Kind::Text, Raw::Word(w)) if STYLES.contains(&w.as_str()) => Ok(Value::Word(w.clone())),
             (Kind::Text, Raw::Num(v, _)) => Ok(Value::Text(format_num(*v))),
-            (Kind::List, Raw::List(items)) => items.iter().map(|i| self.value(Kind::Text, i)).collect::<Result<_, _>>().map(Value::List),
-            (Kind::List, other) => Ok(Value::List(vec![self.value(Kind::Text, other)?])),
+            (Kind::List, Raw::List(items)) => items.iter().map(list_item).collect::<Result<_, _>>().map(Value::List),
+            (Kind::List, other) => Ok(Value::List(vec![list_item(other)?])),
             (Kind::Bool, Raw::Word(w)) if w == "true" || w == "false" => Ok(Value::Bool(w == "true")),
             (Kind::Bool, _) => Err("Use true or false.".into()),
             (_, other) => Err(format!("That value doesn't fit here: {other:?}.")),
+        }
+    }
+}
+
+/// One item of a list: `api:"API schema"`, `cap>api`, `0.4:Now`, a word, words or a number.
+fn list_item(raw: &Raw) -> Result<Value, String> {
+    match raw {
+        Raw::Str(s) | Raw::Word(s) | Raw::Key(s) => Ok(Value::Text(s.clone())),
+        Raw::Num(v, _) => Ok(Value::Num(*v)),
+        _ => {
+            Err("A list holds words, keys such as api:\"API schema\", edges such as a>b, or numbers.".into())
         }
     }
 }

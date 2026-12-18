@@ -219,7 +219,8 @@ fn is_zero(v: &f32) -> bool {
 }
 
 /// Where live data comes from. A closed list: a binding can name nothing else. An app that
-/// doesn't know a source resolves it to nothing.
+/// doesn't know a source resolves it to nothing, so a new source or field needs no protocol bump:
+/// only a Construct that knows it compiles a line naming it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
@@ -232,12 +233,14 @@ pub enum Source {
     Queue,
     Usage,
     Fleet,
+    /// A thread moving to another machine (H9), by thread id.
+    Move,
     #[serde(other)]
     Unknown,
 }
 
 impl Source {
-    pub const ALL: [Source; 9] = [
+    pub const ALL: [Source; 10] = [
         Source::Thread,
         Source::Run,
         Source::Swarm,
@@ -247,6 +250,7 @@ impl Source {
         Source::Queue,
         Source::Usage,
         Source::Fleet,
+        Source::Move,
     ];
 
     pub fn name(self) -> &'static str {
@@ -260,6 +264,7 @@ impl Source {
             Source::Queue => "queue",
             Source::Usage => "usage",
             Source::Fleet => "fleet",
+            Source::Move => "move",
             Source::Unknown => "unknown",
         }
     }
@@ -269,13 +274,17 @@ impl Source {
         match self {
             Source::Thread => &["title", "status", "running", "waiting"],
             Source::Run => &["progress", "elapsed", "tokens"],
-            Source::Swarm => &["name", "state", "running", "waiting"],
-            Source::Machine => &["name", "online", "load", "cpu", "memory", "threads"],
+            Source::Swarm => &["name", "state", "running", "waiting", "spend", "history"],
+            // `queue`: builds waiting on a build host. `disk`: share of its data volume used.
+            Source::Machine => &[
+                "name", "online", "load", "cpu", "memory", "disk", "threads", "queue",
+            ],
             Source::Pr => &["state", "checks", "reviews"],
             Source::Build => &["state", "progress"],
             Source::Queue => &["waiting", "title"],
             Source::Usage => &["tokens", "budget", "share"],
             Source::Fleet => &["online", "offline", "running"],
+            Source::Move => &["progress", "state"],
             Source::Unknown => &[],
         }
     }
