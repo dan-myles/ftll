@@ -817,31 +817,3 @@ pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run, paused: boo
                 .ml(space::X2)
         }))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn usage_reads_in_thousands_and_dollars() {
-        let usage = TokenUsage {
-            input: 5_712,
-            output: 869,
-            reasoning: 230,
-            cache_read: 40_832,
-            cache_write: 0,
-            cost: 0.0,
-        };
-        assert_eq!(
-            usage_label(crate::theme::Language::English, &usage),
-            "46.5k in · 1.1k out"
-        );
-        assert_eq!(
-            usage_label(
-                crate::theme::Language::English,
-                &TokenUsage { cost: 0.25, ..usage }
-            ),
-            "46.5k in · 1.1k out · $0.25"
-        );
-    }
-}

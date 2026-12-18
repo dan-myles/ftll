@@ -49,8 +49,6 @@ pub struct TranscriptState {
     pub outputs: super::output::Outputs,
     /// Bumped when anything rows draw beyond their items changes, so every row redraws.
     pub epoch: u64,
-    /// How many rows have been built rather than reused, to prove what a change costs.
-    pub row_builds: std::cell::Cell<u64>,
     /// N2: this window's part in math rendering, which wakes it when a formula is drawn.
     pub(crate) math: rune::Provided<super::markdown::Math>,
     /// N2: a selection has settled in the transcript, so the Quote toolbar shows over it.
@@ -76,7 +74,6 @@ impl Default for TranscriptState {
             images: Images::default(),
             outputs: super::output::Outputs::default(),
             epoch: 0,
-            row_builds: std::cell::Cell::new(0),
             math: rune::Provided::new(super::markdown::Math::default()),
             quoting: false,
             select_once: None,
