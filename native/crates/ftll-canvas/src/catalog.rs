@@ -367,6 +367,20 @@ pub const BLOCKS: &[Block] = &[
         size: (80.0, 80.0),
     },
     Block {
+        name: "path",
+        doc: "Draw a path in shares of the box. Use M L Q C Z and absolute coordinates.",
+        slots: &[],
+        props: &[
+            p("d", Kind::Text, "path data, up to 128 commands"),
+            p("line", Kind::Tone, "stroke tone (silver)"),
+            p("weight", Kind::Number, "stroke in points (2)"),
+            p("fill", Kind::Tone, "fill tone"),
+            p("trim", Kind::Number, "portion of the stroke to draw, 0..1"),
+        ],
+        press: Press::None,
+        size: (260.0, 140.0),
+    },
+    Block {
         name: "say",
         doc: "A chip that sends its words to Iris as the person's message when pressed.",
         slots: &["words"],

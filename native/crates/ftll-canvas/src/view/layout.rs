@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use ftll_protocol::canvas::{Document, Node, NodeId, Pin, Spot, Value};
 
-use super::blocks::{dial::Rim, graph::Graph};
+use super::blocks::{dial::Rim, graph::Graph, path::Trace};
 use crate::catalog;
 
 /// A node's place.
@@ -16,6 +16,7 @@ pub struct Geom {
     /// A cubic curve for blocks drawn along one, in canvas points.
     pub curve: Option<[[f32; 2]; 4]>,
     rim: Option<Rim>,
+    pub trace: Option<Trace>,
     pub ends: Option<[[f32; 2]; 2]>,
     pub graph: Option<Graph>,
 }
@@ -28,6 +29,7 @@ impl Geom {
             rect,
             curve: None,
             rim: None,
+            trace: None,
             ends: None,
             graph: None,
         }
@@ -39,6 +41,10 @@ impl Geom {
         match spot {
             Spot::Along(t) => match self.curve {
                 Some(c) => bezier(&c, t),
+                None if let Some(trace) = &self.trace => {
+                    let [dx, dy] = trace.anchor(t);
+                    [x + dx, y + dy]
+                }
                 None if let Some([a, b]) = self.ends => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
                 None if let Some([dx, dy]) = self.graph.as_ref().and_then(|graph| graph.anchor(t)) => {
                     [x + dx, y + dy]
@@ -256,6 +262,11 @@ fn place(
             || node.kind == "timeline" && (node.props.contains_key("from") || node.props.contains_key("to")))
         .then(|| Rim::new(node, rect)),
         curve: None,
+        trace: if node.kind == "path" {
+            Trace::new(node, w, h)
+        } else {
+            None
+        },
         graph: (node.kind == "graph").then(|| Graph::new(node, w, h)),
     }
 }

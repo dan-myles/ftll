@@ -295,6 +295,15 @@ impl Canvas {
                 number(n.props.get("flow")).unwrap_or(1.0) != 0.0
                     || (seen.fresh && age < blocks::DRAW_SECONDS)
             }
+            "path" => {
+                let draw = seen.fresh
+                    && age < blocks::DRAW_SECONDS
+                    && match n.props.get("enter") {
+                        Some(Value::Word(enter)) => enter == "draw",
+                        _ => true,
+                    };
+                draw || matches!(n.props.get("trim"), Some(Value::Expr(src)) if Program::compile(src).is_ok_and(|p| p.moves))
+            }
             "grains" => ["x", "y", "size", "fade"].iter().any(|p| match n.props.get(*p) {
                 Some(Value::Expr(src)) => Program::compile(src).is_ok_and(|p| p.moves),
                 _ => false,
@@ -544,8 +553,8 @@ fn enter(th: &Theme, node: &Node, e: El) -> El {
         (true, _) | (_, Some("fade")) => Transition::opacity(),
         (_, Some("none")) => return e,
         (_, Some("grow")) => Transition::scale(0.985).combined(Transition::opacity()),
-        // A strand draws itself in; its element only fades.
-        _ if node.kind == "strand" => Transition::opacity(),
+        // Paths and strands draw themselves in. Their elements only fade.
+        _ if matches!(node.kind.as_str(), "strand" | "path") => Transition::opacity(),
         _ => Transition::offset(0.0, motion::RISE).combined(Transition::opacity()),
     };
     e.transition(Transition::asymmetric(enter, exit))
