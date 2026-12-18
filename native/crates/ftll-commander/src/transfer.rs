@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use ftll_link::Link;
 use ftll_protocol::lane::{BlobId, MAX_BLOB};
-use ftll_protocol::placement::{Delivery, MAX_TTL};
+use ftll_protocol::placement::{Delivery, MAX_TTL, Place};
 use ftll_protocol::transfer::{self, Command, Move, Reply as TransferReply, SHOWN_FOR, Step};
 use ftll_protocol::{
     Command as MachineCommand, ErrorCode, Event, LogId, MachineId, Millis, Reply, RequestId, RpcError,
@@ -199,7 +199,7 @@ fn record(
 }
 
 /// Where `thread` is (its machine and log) if it may move to `to`: another machine, holding a
-/// checkout of its project.
+/// checkout of its project (a repository's is made before this, by [`command`]).
 fn check(
     core: &Core,
     thread: &ThreadId,
@@ -412,6 +412,24 @@ pub async fn command(commander: &Arc<Commander>, id: RequestId, command: Command
             "only a construct sends transfer.*, to its own satellites",
         ));
     };
+    // Repos, not folders (G1): a repository goes to a destination without a copy, cloned there
+    // first, as for a new thread. A folder project still needs a checkout there.
+    if commander.is_online(&to) {
+        let known = thread.clone();
+        let project = commander
+            .read(move |core| -> crate::Result<_> {
+                let Some(store) = core.thread_store(&known)? else {
+                    return Ok(None);
+                };
+                Ok(store.thread(&known)?.map(|found| found.project))
+            })
+            .await
+            .map_err(RpcError::internal)?;
+        if let Some(project) = project {
+            let on = Place::Machine { machine: to.clone() };
+            crate::repos::copy_for_thread(commander, &project, &on).await?;
+        }
+    }
     let (known, destination) = (thread.clone(), to.clone());
     let (from, _) = commander
         .read(move |core| check(core, &known, &destination))

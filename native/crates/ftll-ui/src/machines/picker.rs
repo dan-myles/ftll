@@ -35,7 +35,8 @@ pub fn machines(s: &State, project: &ProjectId) -> Vec<MachineId> {
     out
 }
 
-/// New threads can use a cold machine. Moving an existing thread still needs a checkout.
+/// Where a thread of `project` can go: machines with a checkout, then cold ones that can get a
+/// copy of its repository. New threads and moves both use it.
 pub(super) fn targets(s: &State, project: &ProjectId) -> Vec<MachineId> {
     use ftll_protocol::settings::{self, Level};
     let Some(fleet) = fleet(s) else { return Vec::new() };

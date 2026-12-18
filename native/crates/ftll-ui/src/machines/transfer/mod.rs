@@ -1,7 +1,8 @@
 //! Move a thread between machines and follow its progress above the composer.
 //!
-//! "Move to machine…" (the thread's menu, ⌘K) asks which machine, among the others holding a
-//! checkout of its project; offline ones are shown and can't be picked. The commander runs the
+//! "Move to machine…" (the thread's menu, ⌘K) asks which machine, among the others a new thread
+//! of its project could go to: those holding a checkout and, for a repository, those the
+//! commander can copy it to first; offline ones are shown and can't be picked. The commander runs the
 //! move; its progress comes in the fleet ([`ftll_protocol::machine::Fleet::moves`]), and a line
 //! at the end of the transcript follows it step by step: moving, moved (and whether the agent's
 //! session came along or starts from a brief), or why it couldn't and where the thread stayed.
@@ -28,16 +29,20 @@ pub struct Mover {
 }
 
 /// The machines `thread` could move to: the others holding a checkout of its project, in the
-/// project's order.
+/// project's order, then those the fleet says can take a copy of its repository.
 pub fn destinations(s: &State, thread: &ThreadId) -> Vec<MachineId> {
     let Some(found) = s.store.shell.thread(thread) else {
         return Vec::new();
     };
     let here = found.machine.clone();
-    super::picker::machines(s, &found.project)
-        .into_iter()
-        .filter(|m| Some(m) != here.as_ref())
-        .collect()
+    let mut out = super::picker::machines(s, &found.project);
+    for cold in super::picker::targets(s, &found.project) {
+        if !out.contains(&cold) {
+            out.push(cold);
+        }
+    }
+    out.retain(|m| Some(m) != here.as_ref());
+    out
 }
 
 /// `thread`'s latest move, as the commander last said.
