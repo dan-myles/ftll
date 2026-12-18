@@ -308,30 +308,34 @@ pub(crate) fn whatif<S: 'static>(
 pub(crate) fn deadline(cx: &Ctx<'_>, node: &Node) -> El {
     let th = cx.theme;
     let p = brand::palette(th);
-    let by = match node.props.get("by") {
-        Some(Value::Live(b)) => cx.live.text(b),
-        _ => words(cx, node, "by"),
-    };
-    row()
-        .gap(space::X3)
-        .center_y()
-        .child(el().w(8.0).h(8.0).radius(radius::pill(8.0)).fill(p.signal))
+    let title = super::slot(cx, node, 0);
+    let outcome = super::slot(cx, node, 1);
+    let by = words(cx, node, "by").filter(|v| !v.is_empty());
+    col()
+        .gap(space::X1)
         .child(
-            col()
-                .grow(1.0)
-                .shrink()
+            row()
+                .center_y()
+                .flex_wrap()
+                .gaps(space::X1, space::X2)
                 .child(
-                    text::line(th, node.text.first().cloned().unwrap_or_default(), text::CAPTION)
-                        .color(p.muted_foreground),
+                    text::para(th, title, text::CAPTION)
+                        .shrink()
+                        .color(if by.is_some() {
+                            p.muted_foreground
+                        } else {
+                            p.signal
+                        }),
                 )
                 .children(
-                    node.text
-                        .get(1)
-                        .filter(|t| !t.is_empty())
-                        .map(|outcome| text::para(th, outcome.clone(), text::UI).color(p.foreground)),
+                    by.map(|time| text::para(th, format!("by {time}"), text::UI_STRONG).color(p.signal)),
                 ),
         )
-        .children(by.map(|by| text::line(th, format!("by {by}"), text::CAPTION).color(p.signal)))
+        .children((!outcome.is_empty()).then(|| {
+            text::para(th, outcome, text::READ)
+                .wrap_anywhere()
+                .color(p.foreground)
+        }))
 }
 
 /// Who waits on the decision, and on what.
