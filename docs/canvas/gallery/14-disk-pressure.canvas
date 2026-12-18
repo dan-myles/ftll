@@ -1,9 +1,11 @@
 # Dan: "forge is at 94% disk. What can go?"
-# Iris: "41 GB of build cache from branches merged over a week ago. Worktrees with open threads stay."
+# Iris: "The build cache: 41 GB from branches merged over a week ago. Next builds take 6 minutes longer once. Worktrees with open threads stay."
 clear
 ground field
-disk = slabs n=5 lift=1 depth=12 labels="Worktrees · 112 GB","Build cache · 41 GB","OpenCode data · 18 GB","Models · 64 GB","System · 205 GB" at=46%,10% w=46% h=78%
-cut = label "Build cache · 41 GB" "Merged 8+ days ago" at=disk:l+-24,0 pin=r tone=copper
-full = label "Forge · 94% → 86% full" "Worktrees stay" at=8%,76%
-go = decide chief:prune-forge-cache
-alt = say "Keep the cache"
+disk = slabs n=5 lift=2 labels="Worktrees · 112 GB","Build cache · 41 GB","OpenCode data · 18 GB","Models · 64 GB","System · 205 GB" at=50%,8% w=44% h=80%
+full = metric "Forge disk" @machine:forge.disk unit="%" at=6%,10%
+cmp = compare at=6%,34% w=40%
+cmp.a = option "Clear the build cache" "Merged 8+ days ago" time="+6 min next build" undo=costly recommended entry=chief:forge-disk pick=0
+cmp.b = option "Move models to atlas" "64 GB over the link" time="35 min" undo=undoable entry=chief:forge-disk pick=1
+due = deadline "If you do nothing" "Builds fail at 100%" by="about 20:00" at=6%,84%
+go = decide chief:forge-disk

@@ -1,9 +1,11 @@
 # Dan: "Why hasn't the Web swarm shipped?"
-# Iris: "Two of its five tasks wait on API's schema change, which is still in review. The rest are done."
+# Iris: "Two of its five tasks wait on API's schema change, still in review. I'd ship the other three now; Settings and Auth follow."
 clear
 ground drift
-tree = graph nodes=cap:"Web",api:"API schema",docs:"Docs",pay:"Checkout",ui:"Settings UI",auth:"Auth flow" edges=cap>api,cap>docs,cap>pay,api>ui,api>auth layout=tree at=8%,8% w=72% h=60%
-why = label "API schema · in review" "Holds Settings UI and Auth flow" at=8%,76% tone=copper
-rv = metric "#418 reviews" value=@pr:ftll/418.reviews at=56%,76%
-go = open "Open #418" pr:ftll/418
-alt = say "Who can review it?"
+tree = graph nodes="cap:Web","api:API schema","docs:Docs","pay:Checkout","ui:Settings UI","auth:Auth flow" edges="cap>api","cap>docs","cap>pay","api>ui","api>auth" layout=tree at=6%,8% w=50% h=56%
+hold = tag "In review" at=tree:20% tone=copper
+cmp = compare at=60%,8% w=36%
+cmp.a = option "Ship the three ready" "Settings and Auth follow" time="today" waits="2 tasks" undo=undoable recommended entry=chief:web-split pick=0
+cmp.b = option "Wait for #418" @pr:ftll/418.reviews time="unknown" waits="all 5 tasks" undo=undoable entry=chief:web-split pick=1
+go = decide chief:web-split
+o = open "Open #418" "pr:ftll/418"

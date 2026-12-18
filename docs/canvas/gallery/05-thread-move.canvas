@@ -1,11 +1,13 @@
-# Dan: "Move the vault thread to atlas, I'm closing the laptop."
-# Iris: "Moving it: the repository first, then the session. It keeps running on atlas."
+# Dan: "I'm closing the laptop. What happens to the vault thread?"
+# Iris: "It stops with the laptop. I'd move it to atlas: two minutes, and it keeps running. Pausing keeps it here until you're back."
 clear
 ground drift
-mac = circle at=12%,42% w=64 h=64 line=silver
-mac.l = label "MacBook" "Closing" at=mac:b+0,16 pin=t tone=muted
-atl = circle at=82%,42% w=64 h=64 line=sage
-atl.l = label "Atlas" "Takes it from here" at=atl:b+0,16 pin=t
-hop = strand from=mac:r to=atl:l bend=50%,28% lanes=2 n=700 tone=copper while=@thread:th-vault.running
-st = metric "Vault thread" value=@thread:th-vault.status at=hop:50%+0,-48 pin=b
-go = open "Open the thread" thread:th-vault
+mac = rect at=12%,30% w=64 h=64 r=pill line=silver
+mac.l = label "MacBook" @thread:th-vault.status at=mac:b+0,16 pin=t
+atl = rect at=82%,30% w=64 h=64 r=pill line=sage
+atl.l = label "Atlas" "Load now" at=atl:b+0,16 pin=t
+hop = strand from=mac:r to=atl:l bend=50%,14% lanes=2 n=700 tone=copper alpha=.5
+cmp = compare at=12%,62% w=76%
+cmp.a = option "Move to atlas" "Keeps running" time="2 min" undo=undoable recommended entry=chief:vault-away pick=0
+cmp.b = option "Pause it" "Resumes when you're back" waits="the vault swarm" undo=undoable entry=chief:vault-away pick=1
+go = decide chief:vault-away

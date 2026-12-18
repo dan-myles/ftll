@@ -1,32 +1,38 @@
 # Canvas gallery
 
 Example canvases in the language of [GENERATIVE-CANVAS.md](../../GENERATIVE-CANVAS.md) §3, one
-real FTLL situation each. Iris never loads these; they check the parser and give snaps.
-Iris's skill, with four of these inline, is
+real FTLL situation each. Every one is a decision: the situation, the options with what they
+change and whether they can be undone, Iris's recommendation, and one confirm. Two have nothing
+to decide and show that in one calm line. Iris never loads these files; they are for checking the
+compiler and making snaps. Iris's skill, with three of these inline, is
 [`ftll-commander/src/canvas/skill.md`](../../../native/crates/ftll-commander/src/canvas/skill.md)
-(2,172 tokens).
+(2,053 tokens).
 
-Each file starts with `#` comments: what the person asked and what Iris answered in the chat.
+Each file starts with `#` comments: what Dan asked and what Iris answered in the chat.
 Everything after that is the canvas block. Tokens are counted with `o200k_base` and leave out the
-comments.
+comments. Run them all through the Construct's compiler with:
 
-| File | Situation | Figure | Tokens |
+```sh
+cargo run -p ftll-canvas --no-default-features --example gallery -- docs/canvas/gallery/*.canvas
+```
+
+| File | The decision | Shape | Tokens |
 | --- | --- | --- | --- |
-| [01-rollout-reset](01-rollout-reset.canvas) | A failed checkout reset a rollout | rim timeline, strands | 211 |
-| [02-rebalance-swarm](02-rebalance-swarm.canvas) | Spread a swarm across machines, then a follow-up | strands, `->` patch | 240 |
-| [03-review-queue](03-review-queue.canvas) | Which PR to review first | slabs, lifted | 168 |
-| [04-build-hosts](04-build-hosts.canvas) | iOS builds queue on the one Xcode host | `define`, dials | 195 |
-| [05-thread-move](05-thread-move.canvas) | A thread moves from the laptop to atlas | strand between nodes | 170 |
-| [06-usage-spend](06-usage-spend.canvas) | Usage and spend against today's budget | dial, spark | 169 |
-| [07-security-approval](07-security-approval.canvas) | A swarm asks to force-push | commit line, ghost | 226 |
-| [08-idle](08-idle.canvas) | An idle Construct | grains orbit | 133 |
-| [09-today](09-today.canvas) | The seeded Today | strand, metrics | 106 |
-| [10-swarm-tree](10-swarm-tree.canvas) | Why a swarm hasn't shipped | graph | 151 |
-| [11-machine-offline](11-machine-offline.canvas) | A machine went offline with threads on it | panel, strand | 190 |
-| [12-flaky-check](12-flaky-check.canvas) | Broken or flaky CI | bar chart | 149 |
-| [13-quiet-hours](13-quiet-hours.canvas) | Setting quiet hours | two dials | 118 |
-| [14-disk-pressure](14-disk-pressure.canvas) | A machine's disk is nearly full | slabs, lifted | 145 |
-| [15-release-order](15-release-order.canvas) | Ship Mobile before Desktop | labels moved with `->` | 164 |
-| [16-fleet](16-fleet.canvas) | Fleet overview | `define`, metrics, strands | 214 |
+| [01-rollout-reset](01-rollout-reset.canvas) | Resume a reset rollout or keep the wait | rim, `compare`, `waiting` | 204 |
+| [02-rebalance-swarm](02-rebalance-swarm.canvas) | How many threads to move off a pinned machine | strand `whatif`, `deadline` | 221 |
+| [03-review-queue](03-review-queue.canvas) | Review a PR yourself or send the review swarm first | slabs, `compare` | 213 |
+| [04-build-hosts](04-build-hosts.canvas) | Install a toolchain on a second build host | `define` dials, `compare` | 233 |
+| [05-thread-move](05-thread-move.canvas) | Move a thread off a closing laptop, or pause it | strand, `compare` | 216 |
+| [06-usage-spend](06-usage-spend.canvas) | Cap a swarm that will cross today's budget | dial, spark, `deadline` | 208 |
+| [07-security-approval](07-security-approval.canvas) | A swarm asks to force-push | ghost strand, one-way `option` | 207 |
+| [08-idle](08-idle.canvas) | Nothing to decide | grains, calm line | 148 |
+| [09-today](09-today.canvas) | The seeded Today: the next decision in focus | `waiting`, `decided` | 121 |
+| [10-swarm-tree](10-swarm-tree.canvas) | Ship the ready part of a swarm's work | graph, `compare` | 213 |
+| [11-machine-offline](11-machine-offline.canvas) | A machine dropped with threads on it | panel, strand, `deadline` | 270 |
+| [12-flaky-check](12-flaky-check.canvas) | Rerun, quarantine or merge past a flaky check | chart, three-way `compare` | 230 |
+| [13-quiet-hours](13-quiet-hours.canvas) | When quiet hours end | dial `whatif` | 173 |
+| [14-disk-pressure](14-disk-pressure.canvas) | What to clear on a nearly full disk | slabs, `compare`, `deadline` | 215 |
+| [15-release-order](15-release-order.canvas) | Ship Mobile before Desktop | labels `whatif` | 208 |
+| [16-fleet](16-fleet.canvas) | Nothing to decide, and what would change that | `define`, metrics, calm line | 223 |
 
-The median is 169 tokens; the longest is 240.
+The median is 213 tokens; the longest is 270.

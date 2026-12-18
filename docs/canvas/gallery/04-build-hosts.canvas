@@ -1,14 +1,15 @@
 # Dan: "Why are iOS builds queuing?"
-# Iris: "Only mini-2 has Xcode 26 and it's full. Studio could take two builds once it has the toolchain."
+# Iris: "Only mini-2 has Xcode 26, and it's full. I'd install it on studio: 25 minutes once, then two more slots."
 clear
 ground drift
-define host(name, load, note, ring=silver)
-  .d = dial value=$load from=-135deg to=135deg ticks=24 w=168 h=168 tone=$ring
-  .n = label $name $note at=0,184
+define host(name, load, ring=silver)
+  .d = dial value=$load ticks=24 w=150 h=150 tone=$ring
+  .n = text $name style=label at=0,160
 end
-m2 = host name="mini-2" load=@machine:mini-2.load note="Xcode 26 · 4 of 4 slots" ring=copper at=8%,24%
-st = host name="studio" load=@machine:studio.load note="No Xcode 26 yet" at=38%,24%
-fg = host name="forge" load=@machine:forge.load note="Linux builds only" at=68%,24%
-wait = metric "iOS builds waiting" value=3 at=8%,72%
-go = decide chief:xcode-on-studio
-alt = open "Open studio" machine:studio
+m2 = host name="mini-2 · Xcode 26" load=@machine:mini-2.load ring=copper at=6%,10%
+st = host name="studio" load=@machine:studio.load at=30%,10%
+q = metric "iOS builds waiting" @machine:mini-2.queue at=6%,50%
+cmp = compare at=56%,10% w=40%
+cmp.a = option "Xcode 26 on studio" "Two more iOS slots" time="25 min once" cost="40 GB" undo=costly recommended entry=chief:xcode-studio pick=0
+cmp.b = option "Wait for mini-2" "Queue clears itself" time="until 19:10" undo=undoable entry=chief:xcode-studio pick=1
+go = decide chief:xcode-studio

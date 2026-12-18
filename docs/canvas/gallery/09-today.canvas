@@ -1,8 +1,8 @@
-# Seeded at first open: what runs, what waits on Dan, the fleet.
+# Seeded at first open: the one decision in focus, what else waits, and what was decided.
 clear
 ground drift
-runs = strand from=0,66% to=100%,30% lanes=4 n=1600 flow=@fleet:all.running
-r = metric "Threads running" value=@fleet:all.running at=8%,12%
-w = metric "Waiting on you" value=@queue:all.waiting at=36%,12% tone=copper
-m = metric "Machines online" value=@fleet:all.online at=64%,12%
-q = say "What's waiting on me?"
+runs = strand from=0,70% to=100%,36% lanes=4 n=1600 flow=@fleet:all.running
+focus = label "Next for you" @queue:all.title style=title at=8%,14%
+more = waiting "Also waiting" @queue:all.waiting at=8%,30%
+log = decided items="9:12:Spread iOS to atlas, forge was pinned","Yesterday:Kept ten clean minutes for API" at=8%,78%
+show = say "Show me the next decision" primary

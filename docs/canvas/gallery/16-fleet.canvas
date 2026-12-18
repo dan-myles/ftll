@@ -1,14 +1,14 @@
 # Dan: "How's the fleet?"
-# Iris: "All four machines are up. Forge is doing most of the work."
+# Iris: "All four machines are up and nothing needs you. Forge is doing most of the work; I'll ask if it passes 90%."
 clear
 ground drift
 define mach(name, load, threads)
   .n = text $name style=heading
-  .l = metric "Load" value=$load unit="%" at=0,32
-  .t = metric "Threads" value=$threads at=120,32
+  .l = metric "Load" $load unit="%" at=0,32
   .f = strand from=0,112 to=100%,112 lanes=1 n=160 flow=$threads
 end
 forge = mach name="Forge" load=@machine:forge.load threads=@machine:forge.threads at=8%,10% w=38%
 atlas = mach name="Atlas" load=@machine:atlas.load threads=@machine:atlas.threads at=54%,10% w=38%
-mini = mach name="mini-2" load=@machine:mini-2.load threads=@machine:mini-2.threads at=8%,52% w=38%
-studio = mach name="Studio" load=@machine:studio.load threads=@machine:studio.threads at=54%,52% w=38%
+mini = mach name="mini-2" load=@machine:mini-2.load threads=@machine:mini-2.threads at=8%,46% w=38%
+studio = mach name="Studio" load=@machine:studio.load threads=@machine:studio.threads at=54%,46% w=38%
+calm = text "Nothing needs you. I'll ask if forge passes 90%." style=body at=8%,84%

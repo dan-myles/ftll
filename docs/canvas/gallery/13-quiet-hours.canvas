@@ -1,9 +1,8 @@
 # Dan: "Don't wake me before 8 unless prod breaks."
-# Iris: "Quiet hours 23:00 to 8:00. Prod alerts still ring; everything else waits for the morning digest."
+# Iris: "Quiet hours 23:00 to 8:00. Prod alerts still ring. Drag the end if you want an earlier start."
 clear
 ground drift
-day = dial value=0 from=-90deg to=270deg ticks=24 tone=faint at=22%,8% w=56% h=84%
-quiet = dial value=1 from=-105deg to=30deg tone=copper at=22%,8% w=56% h=84%
-ql = label "Quiet · 23:00 → 8:00" "Prod alerts still ring" at=day:c pin=c
+night = dial value=.375 from=-105deg to=255deg ticks=24 marks="-90:0:00","0:6:00","90:12:00","180:18:00" tone=copper at=24%,8% w=52% h=84%
+ql = label "Quiet · 23:00 → 8:00" "Prod alerts still ring" at=night:c pin=c
+until = whatif "Quiet until" on=night prop=value stops="0.333:7:00 · digest at 7:00","0.375:8:00 · digest at 8:00","0.417:9:00 · two swarms wait an hour" value=0.375 entry=chief:quiet-hours
 go = decide chief:quiet-hours
-alt = say "Make it 7:00"

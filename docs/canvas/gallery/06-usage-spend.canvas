@@ -1,11 +1,12 @@
 # Dan: "Are we on budget today?"
-# Iris: "64% used by four. Most of it is the Web swarm's review loop; capping it at 3 passes keeps you under."
+# Iris: "Not at this rate: the Web swarm's review loop crosses the budget around six. I'd cap it at 3 passes."
 clear
 ground drift
-day = dial value=@usage:today.share from=-135deg to=135deg ticks=48 at=8%,12% w=44% h=72%
-used = metric "Tokens today" value=@usage:today.tokens at=day:c pin=c
-web = label "Web swarm · 58% of today" "Review loop, 9 passes" at=60%,24% tone=copper
-trend = spark values=2,3,3,5,8,13,21 at=web:bl+0,16 w=220 h=40 tone=copper
-rest = label "Everything else · 42%" "Steady" at=60%,58% tone=muted
-go = decide chief:cap-web-review
-alt = say "Let it run"
+day = dial value=@usage:today.share ticks=48 at=6%,10% w=40% h=60%
+used = metric "Today" @usage:today.tokens at=day:c pin=c
+web = spark values=@swarm:web.history at=day:b+0,24 pin=t w=240 h=40 tone=copper
+due = deadline "If you do nothing" "Over budget around 18:00" by="18:00" at=6%,82%
+cmp = compare at=54%,10% w=42%
+cmp.a = option "Cap review at 3 passes" "Web lands with fewer nits" cost="-38%" risk="a missed nit" undo=undoable recommended entry=chief:cap-web pick=0
+cmp.b = option "Let it run" "Nine passes so far" cost="+22% over" undo=undoable entry=chief:cap-web pick=1
+go = decide chief:cap-web

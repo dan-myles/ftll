@@ -1,9 +1,11 @@
 # Dan: "Is #431 broken or flaky?"
-# Iris: "Flaky. relay::reconnect failed 4 of its last 20 runs on main too. A rerun is safe."
+# Iris: "Flaky. relay::reconnect failed 4 of its last 20 runs on main too. A rerun is cheapest; quarantining it hides a real race."
 clear
 ground drift
-runs = chart kind=bar series=0,0,1,0,0,0,1,0,0,0,0,1,0,0,0,0,0,1,0,0 at=8%,24% w=60% h=28% tone=muted
-cap = label "relay::reconnect on main" "4 of 20 runs failed" at=runs:bl+0,20
-ck = metric "Checks on #431" value=@pr:ftll/431.checks at=74%,24%
-go = decide chief:rerun-431
-alt = open "Open #431" pr:ftll/431
+runs = chart kind=bar series=0,0,1,0,0,0,1,0,0,0,0,1,0,0,0,0,0,1,0,0 at=6%,10% w=56% h=24% tone=muted
+cap = label "relay::reconnect on main" "4 of 20 runs failed" at=runs:bl+0,16
+cmp = compare at=6%,48% w=88%
+cmp.a = option "Rerun the checks" "Likely green" time="6 min" undo=undoable recommended entry=chief:pr-431 pick=0
+cmp.b = option "Quarantine the test" "Merges today" risk="hides a race" undo=costly entry=chief:pr-431 pick=1
+cmp.c = option "Merge as is" "Skips the check" risk="red main" undo=one-way entry=chief:pr-431 pick=2
+go = decide chief:pr-431

@@ -1,7 +1,7 @@
 # Construct mode opens; nothing waits.
-# Iris: "All quiet. Nothing is waiting on you."
+# Iris: "Nothing needs you."
 clear
 ground drift
 orbit = grains n=1400 x={.5 + .34*cos(t*.08 + i*.0045)} y={.5 + .34*sin(t*.08 + i*.0045)*.56} size={.8 + noise(i, t*.1)} tone=faint for=20s at=14%,8% w=72% h=84%
-on = metric "Machines online" value=@fleet:all.online at=50%,46% pin=c
-wait = metric "Waiting on you" value=@queue:all.waiting at=on:b+0,24 pin=t tone=muted
+calm = text "Nothing needs you." style=title align=center at=50%,44% pin=c w=480
+next = text "I'll ask when a swarm needs a decision or a machine drops." style=caption align=center at=calm:b+0,16 pin=t w=480 tone=muted
