@@ -283,17 +283,18 @@ ships alone. Status as of 2026-12-17.
 | P3 | Loadout and credential pushes through one `crate::push::follow`; SSH redial and title writes on `Retry` | 1 duplicated loop, 3 schedules | done, `0a677d9` |
 | P4 | `Core::place_pinned` for the three "pinned, else Auto" wrappers | 3 wrappers | done, `1d68d3b` |
 | P4b | `placement::takes_thread` for automatic and named placement, swarm `pick`, `copy_for_thread`, `captain::place_for` and errands | 3 copies of the role rule, 2 paths that skipped it | done, `d878416` |
-| P5 | One owner for the satellite's view of its harness: `Deferred`, `Restricted` and the loadout's `{running, wanted, restarting}` read one state the supervisor publishes. Reading `Shared` showed its fields each mean one thing (`connected` is the stream's), so the enum belongs in the satellite, not in `ftll-opencode` | 3 holders | open |
+| P5 | One harness view in the satellite. Read in round 3: `Deferred` (start config until started), `Restricted` (the restricted server's config after) and the loadout (secrets wanted and applied) hold different facts. The duplication is the health probe, run three times on three schedules (uplink 10 s within 3 s, the restart watch 15 s within 5 s, the doctor on demand). One probe publishing the latest health would serve all three, but the uplink probes the orchestrator's `Backend` while the restart watch asks the `Restarter`, and the construct's fleet tests read health from scripted backends through the uplink | 2 of 3 probes | deferred: design above, not worth forcing |
 | D2 | `thread.session_bound`, `thread.frozen`, `thread.thawed` events; `sessions` and `transfer_out` rows follow them; protocol 154 | 2 tables written outside the log | done, `f08c9d9` |
 | P6 | Satellite session map owned by `Inner::commit` (bind on `batch.session`, unbind on relocate and `ThreadDeleted`), the six hand-written updates gone; then the backend forgets unbound sessions | 6 writers | done, `c5ec2ad`; the backend forgetting unbound sessions is open |
 | P7 | Commander `crate::wake::run` for swarm, captain and hub | 3 copies of the loop | done, `b2ea202`; the scheduler's two inner loops are different and stay |
-| P8 | Construct registry owns online state and link generations; gate every notice | 3 copies of online | open |
+| P8 | Backend, labels and tools notices apply only from a machine's newest link; registration writes the fleet view after the core turn. Generations stay in the core, written in the same turn as status and the live link; beside the registry's status they'd change the wire's `Machine` | a stale link overwriting fresh health | done, see round 3 |
 | F1 | `Deferred::restart` takes the start lock; the restricted server's `restart` takes `keys_pending` | lost secrets | done, `3f6262d`, `aed9260` |
-| F2 | Executor restart after a crash waits its backoff | crash loop | open (no supervisor harness to test it) |
+| F2 | Executor restart after a stop once up waits, on `ftll_retry::Retry`; only a 60 s run starts the waits over | crash loop | done, see round 3 |
+| P6b | The backend forgets sessions no thread runs on (`Backend::forget_session`), from the satellite's session map | known set only grew | done, see round 3 |
 | F3 | D1: in-doubt swarm creates | duplicate threads | see the D1 commit |
 | D4 | "Paired as another machine" refused at the handshake (`RefusalCode::Machine`, protocol 153) | a satellite redialing forever | done, `a4f7ab7` |
 | D5 | Health restarts through the loadout gate: 15 s probe, restart once idle after 2 min silent, regardless after 5 min | a silent server never replaced | done, `3881ad8` |
-| T1 | Simulation: drive the uplink (drops, generations, refusals) and add moves to the mirror simulation | coverage | open |
+| T1 | Simulate the uplink, and moves in the mirror simulation. Read in round 3: the mirror simulation tells an event's origin by its thread id's prefix (`origin_of`), and its prefix, exactly-once relay and follower checks assume a thread stays on one log. Moves need the project attached on the destination, a `thread.imported` copy, the switch, the source's release, followers that take a new snapshot on the same subscription, and origin tracked per thread instead of per id. About a day, not a step | coverage | open, design above |
 
 ## 6. Decisions
 
