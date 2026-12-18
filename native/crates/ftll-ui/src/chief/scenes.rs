@@ -441,3 +441,16 @@ fn fleet(s: &mut State) {
         .collect();
     s.store.fleet = Some(fleet);
 }
+
+/// The grain budget: 6,000 grains moving at once, the most a canvas draws.
+pub fn canvas_grains(s: &mut State) {
+    today(s);
+    draw(s, GRAINS);
+}
+
+const GRAINS: &str = "\
+ground field
+orbit = grains n=4000 x={.5 + (.12 + .34*sqrt(hash(i)))*cos(i*2.39996 + t*.05)*(.8 + .4*noise(i*.01, t*.1))} y={.5 + (.12 + .34*sqrt(hash(i)))*sin(i*2.39996 + t*.05)*.62} size={.6 + 1.2*hash(i + 3)} fade={.15 + .7*hash(i + 7)} at=4%,6% w=88% h=88% for=30s
+core = grains n=2000 x={.5 + .2*cos(u*6.2832 + t*.2)*(.9 + .2*noise(i*.3))} y={.5 + .2*sin(u*6.2832 + t*.2)*.62*(.9 + .2*noise(i*.3, 2))} size={.9 + .8*hash(i)} fade={.5 + .5*hash(i + 1)} tone=copper at=4%,6% w=88% h=88% for=30s
+name = label \"Release horizon · 4 swarms\" \"Web and Mobile wait on the API's signing\" at=60,48
+";

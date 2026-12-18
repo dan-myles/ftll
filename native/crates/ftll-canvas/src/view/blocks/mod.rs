@@ -117,7 +117,9 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
         }
         "metric" => {
             let mut value = slot(cx, node, 1);
-            if let Some(Value::Text(unit)) = node.props.get("unit") {
+            if let Some(Value::Text(unit)) = node.props.get("unit")
+                && !value.is_empty()
+            {
                 value.push(' ');
                 value.push_str(unit);
             }

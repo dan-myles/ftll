@@ -134,6 +134,7 @@ pub const SCENES: &[Scene] = &[
     ("canvas", crate::chief::scenes::canvas),
     ("canvas-composed", crate::chief::scenes::canvas_composed),
     ("canvas-moved", crate::chief::scenes::canvas_moved),
+    ("canvas-grains", crate::chief::scenes::canvas_grains),
     ("swarms", crate::swarms::scenes::list),
     ("swarms-empty", crate::swarms::scenes::empty),
     ("swarms-no-repo", crate::swarms::scenes::no_repo),

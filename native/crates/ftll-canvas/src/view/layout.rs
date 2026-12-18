@@ -77,10 +77,37 @@ pub fn normal(c: &[[f32; 2]; 4], t: f32) -> [f32; 2] {
     [-dy / len, dx / len]
 }
 
+/// How far an unplaced chip row sits from the work area's left and bottom edges.
+const CHIP_INSET: f32 = 48.0;
+
 /// Every node's place, given the area top-level nodes sit in (`work`, in canvas points).
 pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32>) -> HashMap<NodeId, Geom> {
     let mut out: HashMap<NodeId, Geom> = HashMap::with_capacity(doc.nodes.len());
+    // Chips that say nowhere line up along the bottom of the work area, in order: the one
+    // decision a screen asks for sits where the studies put it.
+    let mut row_x = work[0] + CHIP_INSET;
     for node in &doc.nodes {
+        if matches!(node.kind.as_str(), "say" | "decide" | "open")
+            && node.id.parent().is_none()
+            && !node.props.contains_key("at")
+        {
+            // A decision's words come from the queue, which layout doesn't see.
+            let words = match node.kind.as_str() {
+                "decide" => 26,
+                _ => node.text.first().map_or(16, |t| t.chars().count()),
+            } as f32;
+            let w = words * 8.4 + 44.0;
+            let y = work[1] + work[3] - CHIP_INSET - 36.0;
+            out.insert(
+                node.id.clone(),
+                Geom {
+                    rect: [row_x, y, 0.0, 36.0],
+                    curve: None,
+                },
+            );
+            row_x += w + 12.0;
+            continue;
+        }
         let parent = node
             .id
             .parent()
