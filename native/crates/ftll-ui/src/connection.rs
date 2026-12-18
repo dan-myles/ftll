@@ -766,6 +766,8 @@ pub fn scene_relay(s: &mut State) {
 }
 
 pub fn scene_connecting(s: &mut State) {
+    // Scenes read the time from this clock, never the wall clock (tests/it/design.rs checks).
+    s.sidebar.clock = Some(crate::scenes::SCENE_EPOCH);
     s.machines.connector = Some(std::sync::Arc::new(crate::machines::scenes::ClientOf(
         crate::scenes::EXAMPLE_HOST.into(),
     )));

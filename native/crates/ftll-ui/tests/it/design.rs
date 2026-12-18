@@ -95,6 +95,19 @@ impl Drop for Scene {
     }
 }
 
+/// Scenes that show the app with no pinned clock on purpose: Settings' live minute timer runs only then.
+const UNPINNED: [&str; 1] = ["settings-updates-no-clock"];
+
+/// A scene reads the time from `sidebar.clock`. Left unset, the app reads the wall clock, and a
+/// label that changes on a wall-clock boundary in the middle of a check draws frames the gates
+/// count (ob-connect-asking's live dither: 40 to 68 frames in 2 s instead of 24 under load).
+fn pinned(scene: &str, state: &State) {
+    assert!(
+        state.sidebar.clock.is_some() || UNPINNED.contains(&scene),
+        "{scene} leaves sidebar.clock unset, so it reads the wall clock: set it in the scene's fixture"
+    );
+}
+
 fn open(scene: &str, dark: bool) -> Scene {
     let fonts = if scene.starts_with("terminal-") {
         drop(shared_fonts());
@@ -113,6 +126,7 @@ fn open(scene: &str, dark: bool) -> Scene {
         .1;
     let mut state = State::default();
     setter(&mut state);
+    pinned(scene, &state);
     let mut rt = Runtime::new(
         state,
         ftll_ui::view,
@@ -515,6 +529,7 @@ fn no_text_runs_under_the_docked_panel() {
         for width in [1180.0, 1440.0] {
             let mut state = State::default();
             setter(&mut state);
+            pinned(scene, &state);
             state.git.open = true;
             let mut rt = Runtime::new(
                 state,

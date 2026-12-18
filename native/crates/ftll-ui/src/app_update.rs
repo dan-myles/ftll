@@ -421,6 +421,8 @@ pub(crate) fn offer(s: &State, th: &Theme) -> Option<El> {
 }
 
 pub(crate) fn scene(s: &mut State) {
+    // Scenes read the time from this clock, never the wall clock (tests/it/design.rs checks).
+    s.sidebar.clock = Some(crate::scenes::SCENE_EPOCH);
     s.app_update.bundled = Some("91d0e6a2c5f8".into());
     s.apply(Update::Disconnected {
         reason: "Version mismatch".into(),

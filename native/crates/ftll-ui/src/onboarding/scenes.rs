@@ -76,6 +76,8 @@ pub const SCENES: &[crate::scenes::Scene] = &[
 ];
 
 fn base(s: &mut State, step: Step, settled: &[(Step, &str)]) {
+    // Scenes read the time from this clock, never the wall clock (tests/it/design.rs checks).
+    s.sidebar.clock = Some(crate::scenes::SCENE_EPOCH);
     s.appearance.look = crate::APP_LOOK;
     s.store.connection = Connection::Connected {
         machine: MachineId(MACHINE.into()),
