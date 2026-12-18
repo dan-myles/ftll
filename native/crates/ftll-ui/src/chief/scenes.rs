@@ -459,6 +459,7 @@ name = label \"Release horizon · 4 swarms\" \"Web and Mobile wait on the API's 
 /// strand's lanes to see each outcome Iris projected; only the confirm answers the queue.
 pub fn canvas_decision(s: &mut State) {
     today(s);
+    fleet(s);
     let entry = &mut s.store.queue.as_mut().unwrap().entries[0];
     entry.key = "chief:spread-ios".into();
     entry.title = "Move iOS threads from forge to atlas?".into();
@@ -486,6 +487,7 @@ due = deadline \"If you do nothing\" \"iOS builds queue past 18:00\" by=\"18:00\
 /// waits as a tag.
 pub fn canvas_compare(s: &mut State) {
     today(s);
+    fleet(s);
     let entry = &mut s.store.queue.as_mut().unwrap().entries[0];
     entry.key = "chief:pr-431".into();
     entry.title = "#431's relay check is flaky. What now?".into();
@@ -546,3 +548,13 @@ ask = text \"If you need it tonight, the safest middle path is to ship only with
 ship = say \"Ship the iOS checkout fix tonight anyway\"
 wait = say \"Wait for the review tomorrow morning\"
 ";
+
+/// Nothing needs Dan: G3's gallery 08, a calm line centred on the canvas.
+pub fn canvas_quiet(s: &mut State) {
+    today(s);
+    fleet(s);
+    draw(
+        s,
+        include_str!("../../../../../docs/canvas/gallery/08-idle.canvas"),
+    );
+}

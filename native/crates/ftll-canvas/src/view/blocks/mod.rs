@@ -91,14 +91,13 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
             let s = style(word(node, "style"), text::READ);
             let words = slot(cx, node, 0);
             let t = if g.rect[2] > 0.0 {
-                text::para(th, words, s)
+                text::para(th, words, s).align(centred(node))
             } else {
                 text::line(th, words, s)
             };
             t.color(ink)
         }
-        "label" => col()
-            .gap(2.0)
+        "label" => centre_items(node, col().gap(2.0))
             .child(
                 text::line(
                     th,
@@ -218,6 +217,24 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
         _ => return None,
     };
     Some(e)
+}
+
+/// How a block's words line up: centred when it hangs from a centre pin (t, c or b).
+pub(crate) fn centred(node: &Node) -> rune::Align {
+    if matches!(word(node, "pin"), Some("t" | "c" | "b")) {
+        rune::Align::Center
+    } else {
+        rune::Align::Start
+    }
+}
+
+/// `e` with its children centred across it when the block hangs from a centre pin.
+fn centre_items(node: &Node, e: El) -> El {
+    if centred(node) == rune::Align::Center {
+        e.items_center()
+    } else {
+        e
+    }
 }
 
 /// The box a block's words take, padded, for knocking grain out under them; `None` for blocks

@@ -343,6 +343,13 @@ fn place(
         _ => default_pin,
     };
     let (fx, fy) = pin_share(pin);
+    // Words centred on their pin need a width to centre in: estimate it from the longest line.
+    let w = if w == 0.0 && fx == 0.5 && matches!(node.kind.as_str(), "text" | "label") {
+        let longest = node.text.iter().map(|t| t.chars().count()).max().unwrap_or(0) as f32;
+        (longest * if node.kind == "label" { 8.6 } else { 9.0 }).min(parent[2])
+    } else {
+        w
+    };
     // Content-sized blocks hang from their pin by an estimate of one line.
     let hh = if h > 0.0 { h } else { 24.0 };
     let ww = if w > 0.0 { w } else { 120.0 };

@@ -446,11 +446,7 @@ pub(crate) fn calm(cx: &Ctx<'_>, node: &Node) -> El {
     let th = cx.theme;
     let p = brand::palette(th);
     let watch = super::slot(cx, node, 1);
-    let align = if super::word(node, "pin") == Some("c") {
-        rune::Align::Center
-    } else {
-        rune::Align::Start
-    };
+    let align = super::centred(node);
     col()
         .gap(space::X2)
         .child(
