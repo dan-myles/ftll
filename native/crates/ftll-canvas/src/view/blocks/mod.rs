@@ -8,6 +8,7 @@ mod circle;
 pub(super) mod dial;
 mod grains;
 pub(super) mod graph;
+mod image;
 mod line;
 pub(super) mod path;
 mod slabs;
@@ -195,6 +196,7 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
         "line" => line::line(cx, node, g),
         "circle" => circle::circle(cx, node, g),
         "path" => path::path(cx, node, g, m)?,
+        "image" => image::image(cx, node),
         "grains" => grains::grains(cx, node, g, m),
         _ => return None,
     };

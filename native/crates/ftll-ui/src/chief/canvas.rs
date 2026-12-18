@@ -14,11 +14,32 @@ use crate::theme::{Theme, size};
 
 /// What a binding reads, from what this device's link already holds and nothing else: a binding
 /// never starts a request, so it can show nothing this device couldn't already read.
-pub(crate) struct LiveData<'a>(pub &'a ftll_client::Store);
+pub(crate) struct LiveData<'a> {
+    store: &'a ftll_client::Store,
+    artifacts: &'a crate::hub::artifacts::ArtifactsUi,
+}
 
 impl Live for LiveData<'_> {
+    fn image(&self, id: &ftll_protocol::lane::BlobId) -> Option<rune::Image> {
+        use crate::hub::artifacts::Picture;
+        let key = self.artifacts.picture_key(false)?;
+        let open = self.artifacts.open.as_ref()?;
+        if key.dark.is_some()
+            || &open.version.blob != id
+            || !self.store.shell.projects.iter().any(|p| p.id == key.project)
+        {
+            return None;
+        }
+        match self.artifacts.picture(&key)? {
+            Picture::Shown { image, .. } if image.is_ready() && image.error().is_none() => {
+                Some(image.clone())
+            }
+            _ => None,
+        }
+    }
+
     fn number(&self, b: &Binding) -> Option<f32> {
-        let store = self.0;
+        let store = self.store;
         match b.source {
             Source::Thread => {
                 let thread = store.shell.thread(&b.id.as_str().into())?;
@@ -76,7 +97,7 @@ impl Live for LiveData<'_> {
     }
 
     fn text(&self, b: &Binding) -> Option<String> {
-        let store = self.0;
+        let store = self.store;
         match (b.source, b.field.as_str()) {
             (Source::Thread, "title") => Some(store.shell.thread(&b.id.as_str().into())?.title.clone()),
             (Source::Machine, "name") => store
@@ -162,7 +183,10 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         return false;
     };
     let reduced = s.motion.reduced();
-    let live = LiveData(&s.store);
+    let live = LiveData {
+        store: &s.store,
+        artifacts: &s.hub.artifacts,
+    };
     let canvas = &mut s.chief.canvas;
     canvas.poll(doc, now, &live, reduced, tx)
 }
@@ -189,7 +213,10 @@ pub(crate) fn view(s: &State, th: &Theme, window: (f32, f32), top: f32) -> El {
         Frame {
             theme: th,
             size,
-            live: &LiveData(&s.store),
+            live: &LiveData {
+                store: &s.store,
+                artifacts: &s.hub.artifacts,
+            },
             queue: entries,
             chat: crate::thread::view(s, th, chat_window),
             on_effect: State::canvas_effect,

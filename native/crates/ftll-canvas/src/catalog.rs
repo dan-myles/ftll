@@ -381,6 +381,21 @@ pub const BLOCKS: &[Block] = &[
         size: (260.0, 140.0),
     },
     Block {
+        name: "image",
+        doc: "An image already loaded from an artifact blob on this device.",
+        slots: &[],
+        props: &[
+            p("blob", Kind::Text, "quoted SHA-256 blob id"),
+            p(
+                "fit",
+                Kind::Word(&["contain", "cover", "stretch"]),
+                "contain the image, crop to cover or stretch",
+            ),
+        ],
+        press: Press::None,
+        size: (360.0, 240.0),
+    },
+    Block {
         name: "say",
         doc: "A chip that sends its words to Iris as the person's message when pressed.",
         slots: &["words"],

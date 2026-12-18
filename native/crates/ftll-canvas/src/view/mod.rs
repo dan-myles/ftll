@@ -30,6 +30,10 @@ use crate::expr::Program;
 pub trait Live {
     fn number(&self, binding: &Binding) -> Option<f32>;
     fn text(&self, binding: &Binding) -> Option<String>;
+    /// A decoded blob the host can already display. This must never start a fetch.
+    fn image(&self, _id: &ftll_protocol::lane::BlobId) -> Option<rune::Image> {
+        None
+    }
     /// A history, oldest first (a swarm's `history`, a spark over a bound number). None by default.
     fn series(&self, _binding: &Binding) -> Option<Vec<f32>> {
         None
