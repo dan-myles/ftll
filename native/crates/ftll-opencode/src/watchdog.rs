@@ -12,9 +12,16 @@
 //!
 //! No shell is involved, so it works the same whatever `/bin/sh` is. Signals go through
 //! `/bin/kill`, as this workspace allows no `unsafe`.
+//!
+//! D3: a daemon about to restart for an update can hand its server to the next one. It writes
+//! [`HOLD`] on the lifeline; the watchdog binds a loopback port and answers [`HELD`]. When that
+//! lifeline ends, it waits up to the asked time for a connection presenting the token, which is
+//! the lifeline from then on (and answers further holds). No connection in time stops the group
+//! as before; a [`UNHOLD`] before the end takes the hold back.
 
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -28,6 +35,17 @@ pub const SPEC_ENV: &str = "FTLL_OPENCODE_WATCHDOG";
 pub const PID_LINE: &str = "ftll-watchdog-pid ";
 /// How long a stopped group gets between TERM and KILL.
 pub const GRACE: Duration = Duration::from_secs(3);
+// D3
+/// `hold <seconds> <token>` on the lifeline: keep the server when the lifeline ends.
+pub const HOLD: &str = "hold";
+/// The answer to a hold: `held <port>`, the loopback port the next daemon connects to.
+pub const HELD: &str = "held ";
+/// Takes a hold back: the lifeline's end stops the server again.
+pub const UNHOLD: &str = "unhold";
+/// The answer to a connection that presented the token.
+pub const ADOPTED: &str = "ok";
+/// How long a connection gets to present its token.
+const TOKEN_WAIT: Duration = Duration::from_secs(2);
 
 /// What the watchdog runs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,7 +83,7 @@ impl Default for Launch {
 // OpenCode can use any provider's environment login before it serves integration.list.
 // Pass only the shell, locale, temporary directory and network settings tools need.
 // FTLL supplies the isolated XDG paths, config and tool secrets separately.
-const RUNTIME: &[&str] = &[
+pub(crate) const RUNTIME: &[&str] = &[
     "HOME",
     "PATH",
     "USER",
@@ -164,6 +182,105 @@ pub fn stop_group(group: u32, grace: Duration) {
 enum Woke {
     Lifeline,
     Exited(Option<i32>),
+    // D3
+    /// The lifeline ended under a hold: wait on `listener` for the next daemon.
+    Released(Hold),
+}
+
+// D3
+/// A hold taken: where the next daemon connects, the token it presents and how long it has.
+struct Hold {
+    listener: TcpListener,
+    token: String,
+    wait: Duration,
+}
+
+/// Reads a lifeline until it ends, answering holds on `answers`. Reports the end, and whether a
+/// hold stood then.
+fn follow(lifeline: impl BufRead, mut answers: impl Write, woke: &std::sync::mpsc::Sender<Woke>) {
+    let mut held = None;
+    for line in lifeline.split(b'\n') {
+        let Ok(line) = line else { break };
+        let line = String::from_utf8_lossy(&line);
+        let mut words = line.split_whitespace();
+        match (words.next(), words.next(), words.next()) {
+            (Some(HOLD), Some(secs), Some(token)) => {
+                let Ok(secs) = secs.parse::<u64>() else { continue };
+                let bound = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+                    .and_then(|listener| Ok((listener.local_addr()?.port(), listener)));
+                let said = match &bound {
+                    Ok((port, _)) => format!("{HELD}{port}"),
+                    Err(_) => "refused".to_owned(),
+                };
+                if writeln!(answers, "{said}").and_then(|()| answers.flush()).is_ok()
+                    && let Ok((_, listener)) = bound
+                {
+                    held = Some(Hold {
+                        listener,
+                        token: token.to_owned(),
+                        wait: Duration::from_secs(secs),
+                    });
+                }
+            }
+            (Some(UNHOLD), None, None) => held = None,
+            _ => {}
+        }
+    }
+    let _ = woke.send(held.map_or(Woke::Lifeline, Woke::Released));
+}
+
+/// Waits for the next daemon on a hold's port. The first connection that presents the token is
+/// the lifeline from then on; none within the hold's time ends it.
+fn adopt(hold: Hold, woke: std::sync::mpsc::Sender<Woke>) {
+    let deadline = Instant::now() + hold.wait;
+    if hold.listener.set_nonblocking(true).is_err() {
+        let _ = woke.send(Woke::Lifeline);
+        return;
+    }
+    while Instant::now() < deadline {
+        match hold.listener.accept() {
+            Ok((stream, _)) => {
+                if let Some(stream) = presented(stream, &hold.token)
+                    && let Ok(answers) = stream.try_clone()
+                {
+                    drop(hold.listener);
+                    follow(BufReader::new(stream), answers, &woke);
+                    return;
+                }
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    let _ = woke.send(Woke::Lifeline);
+}
+
+/// `stream`, if it sends `token` and a newline within [`TOKEN_WAIT`]; answered [`ADOPTED`].
+fn presented(stream: TcpStream, token: &str) -> Option<TcpStream> {
+    // Accepted sockets can inherit the listener's non-blocking mode.
+    stream.set_nonblocking(false).ok()?;
+    stream.set_read_timeout(Some(TOKEN_WAIT)).ok()?;
+    let mut line = Vec::new();
+    // Byte by byte, so nothing after the newline is taken from the lifeline that follows.
+    let mut byte = [0u8; 1];
+    while line.len() <= token.len() {
+        match (&stream).read(&mut byte) {
+            Ok(1) if byte[0] == b'\n' => break,
+            Ok(1) => line.push(byte[0]),
+            _ => return None,
+        }
+    }
+    let same = line.len() == token.len()
+        && line
+            .iter()
+            .zip(token.as_bytes())
+            .fold(0u8, |differ, (a, b)| differ | (a ^ b))
+            == 0;
+    if !same {
+        return None;
+    }
+    stream.set_read_timeout(None).ok()?;
+    writeln!(&stream, "{ADOPTED}").ok()?;
+    Some(stream)
 }
 
 /// The watchdog process, when this process was started as one (its [`SPEC_ENV`] is set). Returns
@@ -216,24 +333,77 @@ pub fn run() -> i32 {
     let (woke, wakes) = std::sync::mpsc::channel();
     let lifeline = woke.clone();
     std::thread::spawn(move || {
-        let mut stdin = std::io::stdin().lock();
-        let mut buffer = [0u8; 64];
-        while matches!(stdin.read(&mut buffer), Ok(n) if n > 0) {}
-        let _ = lifeline.send(Woke::Lifeline);
+        follow(std::io::stdin().lock(), std::io::stdout(), &lifeline);
     });
+    let exited = woke.clone();
     std::thread::spawn(move || {
         let code = server.wait().ok().and_then(|status| status.code());
-        let _ = woke.send(Woke::Exited(code));
+        let _ = exited.send(Woke::Exited(code));
     });
 
-    let first = wakes.recv().unwrap_or(Woke::Lifeline);
+    let first = loop {
+        match wakes.recv().unwrap_or(Woke::Lifeline) {
+            Woke::Released(hold) => {
+                let woke = woke.clone();
+                std::thread::spawn(move || adopt(hold, woke));
+            }
+            other => break other,
+        }
+    };
     stop_group(group, Duration::from_millis(spec.grace_ms));
     let code = match first {
         Woke::Exited(code) => code,
-        Woke::Lifeline => match wakes.recv() {
-            Ok(Woke::Exited(code)) => code,
-            _ => None,
+        _ => loop {
+            match wakes.recv() {
+                Ok(Woke::Exited(code)) => break code,
+                Ok(_) => {}
+                Err(_) => break None,
+            }
         },
     };
     code.unwrap_or(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// D3's wire between builds: an older watchdog keeps its server for a newer daemon that asks
+    /// in this form, and only a connection presenting the token takes it over.
+    #[test]
+    fn a_held_server_goes_only_to_the_connection_with_the_token() {
+        let token = "ab".repeat(32);
+        let (woke, wakes) = std::sync::mpsc::channel();
+        let mut answers = Vec::new();
+        let lifeline = format!("{HOLD} 60 {token}\n");
+        follow(lifeline.as_bytes(), &mut answers, &woke);
+        let said = String::from_utf8(answers).unwrap();
+        let port: u16 = said.trim().strip_prefix(HELD).unwrap().parse().unwrap();
+        let Ok(Woke::Released(hold)) = wakes.recv() else {
+            panic!("the lifeline's end released the hold")
+        };
+        std::thread::spawn(move || adopt(hold, woke));
+
+        let answer = |sent: &str| {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+            stream.write_all(sent.as_bytes()).unwrap();
+            let mut said = String::new();
+            let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut said);
+            (stream, said)
+        };
+        let (_, refused) = answer(&format!("{}\n", "cd".repeat(32)));
+        assert_eq!(refused, "", "a wrong token is hung up on");
+        let (adopter, taken) = answer(&format!("{token}\n"));
+        assert_eq!(taken.trim(), ADOPTED);
+        assert!(
+            wakes.try_recv().is_err(),
+            "the server is kept while the adopter's lifeline is open"
+        );
+        drop(adopter);
+        assert!(matches!(
+            wakes.recv_timeout(Duration::from_secs(60)),
+            Ok(Woke::Lifeline)
+        ));
+    }
 }

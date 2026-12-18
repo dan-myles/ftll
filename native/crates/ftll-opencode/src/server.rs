@@ -5,6 +5,11 @@
 //! Every way this process ends closes that pipe, SIGKILL included, and the watchdog then stops the
 //! server's whole process group. A pidfile records the server as a second line of defence: a daemon
 //! that starts and finds that very process still running stops its group first.
+//!
+//! D3: before a planned restart (an update) the daemon can [`Server::hold`] its server instead.
+//! The watchdog keeps it for the next daemon, and a handoff file beside the pidfile (0600) says
+//! how to reach it and what it was started with. The next daemon adopts it only if its own config
+//! is the same; anything else stops it as before ([`handoff`]).
 
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
@@ -12,8 +17,8 @@ use std::time::Duration;
 
 use ftll_backend::{BackendError, Result};
 use ftll_retry::Backoff;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::{Child, ChildStdin};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::process::Child;
 
 use crate::http::{Client, Deadlines};
 use crate::watchdog::{self, Launch, Spec};
@@ -22,6 +27,8 @@ use crate::watchdog::{self, Launch, Spec};
 pub const READY_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long one readiness probe may take before the next one goes out.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long a held server this daemon won't take gets to be gone, its grace included.
+const PLANNED_GONE: Duration = Duration::from_secs(10);
 
 /// How to start `opencode serve`.
 #[derive(Clone)]
@@ -84,16 +91,31 @@ impl Default for ServerConfig {
 }
 
 /// A running `opencode serve`, bound to loopback. Stopped when dropped.
-#[derive(Debug)]
 pub struct Server {
-    /// The watchdog. `None` once handed to a task that reaps it.
+    /// The watchdog, when this process started it. `None` once handed to a task that reaps it,
+    /// and for a server adopted from an earlier daemon.
     child: Option<Child>,
-    /// Held open for the watchdog; dropping it (or this process dying) stops the server.
-    lifeline: Option<ChildStdin>,
+    /// Held open for the watchdog; dropping it (or this process dying) stops the server. The
+    /// watchdog's stdin, or for an adopted server the loopback connection to its watchdog.
+    lifeline: Option<Box<dyn AsyncWrite + Send + Unpin>>,
+    // D3
+    /// The watchdog's answers: its stdout, or the read side of that connection, which ends when
+    /// the watchdog does.
+    answers: Option<Box<dyn AsyncBufRead + Send + Unpin>>,
     pid: Option<u32>,
     addr: SocketAddr,
     password: String,
     pidfile: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for Server {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Server")
+            .field("pid", &self.pid)
+            .field("addr", &self.addr)
+            .field("adopted", &self.child.is_none())
+            .finish_non_exhaustive()
+    }
 }
 
 /// 32 random bytes as hex. OpenCode 2 requires a password; FTLL makes one per process and keeps
@@ -129,7 +151,7 @@ fn command_line(pid: &str) -> Option<String> {
 
 /// The server a daemon records in its pidfile.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct Record {
+pub struct Record {
     pid: u32,
     port: u16,
     started: String,
@@ -253,21 +275,25 @@ impl Server {
             .map_err(|error| {
                 BackendError::Other(format!("could not start the opencode watchdog: {error}"))
             })?;
-        let lifeline = child.stdin.take();
-        let pid = match child.stdout.take() {
-            Some(stdout) => {
-                let mut lines = BufReader::new(stdout).lines();
-                let mut pid = None;
-                while let Some(line) = lines.next_line().await? {
-                    if let Some((_, found)) = line.split_once(watchdog::PID_LINE) {
-                        pid = found.trim().parse().ok();
-                        break;
-                    }
+        let lifeline = child
+            .stdin
+            .take()
+            .map(|stdin| Box::new(stdin) as Box<dyn AsyncWrite + Send + Unpin>);
+        let mut answers = child
+            .stdout
+            .take()
+            .map(|stdout| Box::new(BufReader::new(stdout)) as Box<dyn AsyncBufRead + Send + Unpin>);
+        let mut pid = None;
+        if let Some(answers) = answers.as_mut() {
+            let mut line = String::new();
+            while answers.read_line(&mut line).await? > 0 {
+                if let Some((_, found)) = line.split_once(watchdog::PID_LINE) {
+                    pid = found.trim().parse().ok();
+                    break;
                 }
-                pid
+                line.clear();
             }
-            None => None,
-        };
+        }
         let Some(pid) = pid else {
             return Err(BackendError::Other(format!(
                 "the watchdog could not start {}",
@@ -278,6 +304,7 @@ impl Server {
         let mut server = Self {
             child: Some(child),
             lifeline,
+            answers,
             pid,
             addr,
             password,
@@ -336,12 +363,19 @@ impl Server {
     }
 
     /// Waits until the server has exited and everything it left in its process group is gone,
-    /// however it ended. Reaps the watchdog, so nothing lingers as a zombie.
-    pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
-        match self.child.as_mut() {
-            Some(child) => child.wait().await,
-            None => Err(std::io::Error::other("the watchdog is gone")),
+    /// however it ended, and says how it ended. Reaps the watchdog, so nothing lingers as a
+    /// zombie. An adopted server's watchdog isn't this process's child: its connection ends.
+    pub async fn wait(&mut self) -> std::io::Result<String> {
+        if let Some(child) = self.child.as_mut() {
+            return child.wait().await.map(|status| status.to_string());
         }
+        let answers = self
+            .answers
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("the watchdog is gone"))?;
+        let mut rest = [0u8; 256];
+        while answers.read(&mut rest).await? > 0 {}
+        Ok("its watchdog ended".to_owned())
     }
 
     /// The `opencode serve` process itself (not its watchdog).
@@ -352,8 +386,147 @@ impl Server {
     // Loadouts
     /// Stops the server and waits, up to `limit`, until it and its process group are gone.
     pub async fn stop(mut self, limit: Duration) {
+        // D3: a hold taken earlier no longer stands.
+        if let Some(lifeline) = self.lifeline.as_mut() {
+            let _ = lifeline
+                .write_all(format!("{}\n", watchdog::UNHOLD).as_bytes())
+                .await;
+            let _ = lifeline.flush().await;
+        }
+        if let Some(pidfile) = &self.pidfile {
+            let _ = std::fs::remove_file(handoff::path(pidfile));
+        }
         self.lifeline.take();
         let _ = tokio::time::timeout(limit, self.wait()).await;
+    }
+
+    // D3
+    /// Asks the watchdog to keep this server for the next daemon, for up to `wait` after this
+    /// process ends, and writes the handoff file saying how to reach it: `base` and `full` are
+    /// the [`handoff::digest`]s of the config it runs, without and with its secrets.
+    pub async fn hold(&mut self, wait: Duration, base: String, full: String) -> Result<()> {
+        let pidfile = self
+            .pidfile
+            .clone()
+            .ok_or_else(|| BackendError::Other("a server with no pidfile can't be handed on".into()))?;
+        let port = self.addr.port();
+        let record = match self.pid {
+            Some(pid) => tokio::task::spawn_blocking(move || Record::of(pid, port))
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        }
+        .ok_or_else(|| BackendError::Other("can't tell which process opencode serve is".into()))?;
+        let token = generate_password()?;
+        let (lifeline, answers) = match (self.lifeline.as_mut(), self.answers.as_mut()) {
+            (Some(lifeline), Some(answers)) => (lifeline, answers),
+            _ => return Err(BackendError::Other("the watchdog is gone".into())),
+        };
+        let asked = format!("{} {} {token}\n", watchdog::HOLD, wait.as_secs());
+        lifeline.write_all(asked.as_bytes()).await?;
+        lifeline.flush().await?;
+        let mut said = String::new();
+        tokio::time::timeout(handoff::ANSWER_WAIT, answers.read_line(&mut said))
+            .await
+            .map_err(|_| BackendError::Other("the watchdog didn't answer the hold".into()))??;
+        let watchdog = said
+            .trim()
+            .strip_prefix(watchdog::HELD)
+            .and_then(|port| port.parse().ok())
+            .ok_or_else(|| BackendError::Other(format!("the watchdog refused the hold: {said:?}")))?;
+        let handoff = handoff::Handoff {
+            version: handoff::VERSION,
+            server: record,
+            password: self.password.clone(),
+            watchdog,
+            token,
+            base,
+            full,
+        };
+        tokio::task::spawn_blocking(move || handoff.write(&handoff::path(&pidfile)))
+            .await
+            .map_err(std::io::Error::other)??;
+        Ok(())
+    }
+
+    /// The server the handoff file beside `config`'s pidfile names, if an earlier daemon held it
+    /// for this one and it runs `config` but for its secrets. Returns it, its client and the
+    /// digest of the config it runs with its secrets. The file goes either way; a server it named
+    /// and this one can't take stops when its watchdog's wait ends, or at the next start's reap.
+    pub async fn adopt(config: &ServerConfig) -> Option<(Self, Client, String)> {
+        let pidfile = config.pidfile.as_ref()?;
+        let path = handoff::path(pidfile);
+        let read = tokio::fs::read(&path).await.ok()?;
+        let _ = tokio::fs::remove_file(&path).await;
+        match Self::take(config, pidfile, &read).await {
+            Ok(adopted) => {
+                tracing::info!(
+                    pid = adopted.0.pid,
+                    "adopted the opencode serve the previous satellite held"
+                );
+                Some(adopted)
+            }
+            Err(why) => {
+                tracing::info!(%why, "not adopting the held opencode serve; starting a new one");
+                None
+            }
+        }
+    }
+
+    async fn take(config: &ServerConfig, pidfile: &Path, read: &[u8]) -> Result<(Self, Client, String)> {
+        let handoff: handoff::Handoff =
+            serde_json::from_slice(read).map_err(|_| BackendError::Other("unreadable handoff".into()))?;
+        if handoff.version != handoff::VERSION {
+            return Err(BackendError::Other("a handoff from another FTLL".into()));
+        }
+        if handoff::digest(config, false).await != handoff.base {
+            return Err(BackendError::Other("its config changed".into()));
+        }
+        let record = handoff.server.clone();
+        if !tokio::task::spawn_blocking(move || record.still_ours())
+            .await
+            .unwrap_or(false)
+        {
+            return Err(BackendError::Other("it is no longer running".into()));
+        }
+        let mut stream = tokio::time::timeout(
+            handoff::ANSWER_WAIT,
+            tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, handoff.watchdog)),
+        )
+        .await
+        .map_err(|_| BackendError::Other("its watchdog didn't answer".into()))??;
+        stream
+            .write_all(format!("{}\n", handoff.token).as_bytes())
+            .await?;
+        let (read, write) = stream.into_split();
+        let mut answers = BufReader::new(read);
+        let mut said = String::new();
+        tokio::time::timeout(handoff::ANSWER_WAIT, answers.read_line(&mut said))
+            .await
+            .map_err(|_| BackendError::Other("its watchdog didn't take the token".into()))??;
+        if said.trim() != watchdog::ADOPTED {
+            return Err(BackendError::Other("its watchdog didn't take the token".into()));
+        }
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, handoff.server.port));
+        let server = Self {
+            child: None,
+            lifeline: Some(Box::new(write)),
+            answers: Some(Box::new(answers)),
+            pid: Some(handoff.server.pid),
+            addr,
+            password: handoff.password,
+            pidfile: Some(pidfile.to_owned()),
+        };
+        let client = Client::with_deadlines(server.base_url(), &server.password, config.deadlines);
+        match tokio::time::timeout(handoff::ANSWER_WAIT, client.version()).await {
+            Ok(Ok(_)) => Ok((server, client, handoff.full)),
+            _ => {
+                // Ending the connection makes its watchdog stop it; wait until it has.
+                server.stop(PLANNED_GONE).await;
+                Err(BackendError::Other("it didn't answer".into()))
+            }
+        }
     }
 }
 
@@ -368,6 +541,10 @@ impl Drop for Server {
         }
         if let Some(pidfile) = &self.pidfile {
             let _ = std::fs::remove_file(pidfile);
+            // D3: a hold this process took no longer stands once it lets the server go.
+            let _ = std::fs::remove_file(handoff::path(pidfile));
         }
     }
 }
+
+pub mod handoff;

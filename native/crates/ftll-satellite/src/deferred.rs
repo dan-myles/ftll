@@ -151,6 +151,15 @@ impl crate::loadout::Restarter for Deferred {
         })
     }
 
+    fn hold(&self) -> BoxFuture<'_, std::result::Result<(), String>> {
+        Box::pin(async move {
+            match self.running.get() {
+                Some(opencode) => crate::loadout::Restarter::hold(opencode.as_ref()).await,
+                None => Err(self.why()),
+            }
+        })
+    }
+
     fn answers(&self) -> BoxFuture<'_, bool> {
         Box::pin(async move {
             match self.running.get() {

@@ -58,6 +58,8 @@ pub mod files;
 // Build hosts and device mirrors (F1)
 pub mod fleet;
 pub mod git;
+// D3
+pub mod handoff;
 pub mod hub;
 pub mod layout;
 pub mod loadout;
@@ -143,10 +145,13 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
     baku::init(&config.data_dir);
     // Self-update (U6): the build this satellite announces, found beside starting up (Q2).
     ftll_link::build::warm();
+    // D3: the endpoints a previous satellite held its OpenCode server with, bound again.
+    let previous = handoff::take(&config.data_dir).await;
     // Agent tools: the endpoint is bound first, so OpenCode starts configured with it.
-    let (tools, endpoint) = ftll_mcp::http::bind().await?;
+    let (tools, endpoint) = ftll_mcp::http::bind_again(previous.as_ref().map(|p| &p.tools)).await?;
     // Executor: so is the tunnel, which both servers find through their environment.
-    let (executor, executor_endpoint) = ftll_mcp::http::bind().await?;
+    let (executor, executor_endpoint) =
+        ftll_mcp::http::bind_again(previous.as_ref().map(|p| &p.executor)).await?;
     let opencode_home = config.data_dir.join(config::OPENCODE_HOME);
     std::fs::create_dir_all(opencode_home.join("config").join("opencode"))?;
     if !opencode_home.join("config.json").exists() {
@@ -220,9 +225,18 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
         Some((url, _)) => ftll_protocol::provider::Server::External { url: url.clone() },
         None => ftll_protocol::provider::Server::Managed,
     };
+    let handoff = handoff::Handoff {
+        data_dir: config.data_dir.clone(),
+        endpoints: handoff::Endpoints {
+            tools: endpoint.clone(),
+            executor: executor_endpoint.clone(),
+        },
+        restarter: restarter.clone(),
+    };
     let setup = Setup {
         home,
         user_file,
+        handoff: Some(handoff),
         restarter: restarter.clone(),
         harness: harness.clone(),
         executor: Some((executor, executor_endpoint)),
@@ -271,6 +285,9 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
 struct Setup {
     home: Option<update::Home>,
     user_file: Option<std::path::PathBuf>,
+    // D3
+    /// What a planned exit hands the next satellite.
+    handoff: Option<handoff::Handoff>,
     restarter: loadout::RestarterSlot,
     // Onboarding
     harness: doctor::HarnessSlot,
@@ -551,7 +568,7 @@ where
             .with_doctor(Arc::new(checkup))
             .with_credentials(credentials)
             // Self-update (U6)
-            .with_update(update::Updater::new(config.data_dir.clone()))
+            .with_update(update::Updater::holding(config.data_dir.clone(), setup.handoff))
             // Build hosts and device mirrors (F1)
             .with_simlock(Some(devices::Source::Data(config.data_dir.clone())))
             // Fleet roles (F1): what it joined for, which its registration carries.

@@ -77,12 +77,18 @@ const STABLE: Duration = Duration::from_secs(60);
 /// How long a planned restart waits for the old server to be gone.
 const PLANNED_STOP: Duration = Duration::from_secs(10);
 
-// Loadouts
-/// A change to the start-up config, and who waits for the restarted server.
-type Restart = (
-    Box<dyn FnOnce(&mut ServerConfig) + Send>,
-    oneshot::Sender<Result<()>>,
-);
+/// What a server's supervisor is asked to do, and who waits for it to be done.
+enum Planned {
+    // Loadouts
+    /// Restart with the start-up config changed.
+    Restart(
+        Box<dyn FnOnce(&mut ServerConfig) + Send>,
+        oneshot::Sender<Result<()>>,
+    ),
+    // D3
+    /// Keep the server for the next daemon after this one ends.
+    Hold(oneshot::Sender<Result<()>>),
+}
 
 /// The OpenCode [`Backend`]. Dropping it stops the event streams and the servers.
 ///
@@ -116,7 +122,7 @@ struct Instance {
     tasks: Vec<JoinHandle<()>>,
     // Loadouts
     /// Planned restarts for its supervisor; `None` for a server something else runs.
-    restarts: Option<tokio::sync::mpsc::UnboundedSender<Restart>>,
+    restarts: Option<tokio::sync::mpsc::UnboundedSender<Planned>>,
     // S4
     /// This process started its server, which dies with it: whatever ran on it before (under a
     /// daemon that died) died by the time this one started.
@@ -125,14 +131,38 @@ struct Instance {
 
 impl Instance {
     async fn start(config: &ServerConfig, events: EventSink) -> Result<Self> {
-        let (server, client) = Server::start(config).await?;
+        // D3: the server an earlier daemon held for this one, if it runs this config.
+        let (server, client, adopted) = match Server::adopt(config).await {
+            Some((server, client, full)) => (server, client, Some(full)),
+            None => {
+                let (server, client) = Server::start(config).await?;
+                (server, client, None)
+            }
+        };
+        // A server adopted may have run work under the daemon before; its sessions are read back.
+        let own = adopted.is_none();
         let mut instance = Self::attach(client, events).await?;
         let (restarts, planned) = tokio::sync::mpsc::unbounded_channel();
-        let supervise = supervise(server, config.clone(), instance.shared.clone(), planned);
+        let supervise = supervise(server, config.clone(), adopted, instance.shared.clone(), planned);
         instance.tasks.push(tokio::spawn(supervise));
         instance.restarts = Some(restarts);
-        instance.own = true;
+        instance.own = own;
         Ok(instance)
+    }
+
+    // D3
+    /// Asks this server's supervisor to keep it for the next daemon.
+    async fn hold(&self) -> Result<()> {
+        let restarts = self.restarts.as_ref().ok_or_else(|| {
+            BackendError::Other("FTLL doesn't run this OpenCode, so it can't hand it on".into())
+        })?;
+        let (done, answer) = oneshot::channel();
+        restarts
+            .send(Planned::Hold(done))
+            .map_err(|_| BackendError::NotRunning("opencode"))?;
+        answer
+            .await
+            .unwrap_or_else(|_| Err(BackendError::Other("the OpenCode supervisor stopped".into())))
     }
 
     // Loadouts
@@ -143,7 +173,7 @@ impl Instance {
         })?;
         let (done, answer) = oneshot::channel();
         restarts
-            .send((change, done))
+            .send(Planned::Restart(change, done))
             .map_err(|_| BackendError::NotRunning("opencode"))?;
         answer
             .await
@@ -478,6 +508,14 @@ impl OpenCode {
         Ok(())
     }
 
+    // D3
+    /// Keeps the native server running for the next daemon, which adopts it if it starts the same
+    /// way within [`server::handoff::HOLD_FOR`]. Call just before a planned exit, while nothing
+    /// runs; the server for projects run without their config stops with this process.
+    pub async fn hold(&self) -> Result<()> {
+        self.native.hold().await
+    }
+
     /// The server `session` lives on, and its id there.
     async fn route(&self, session: &SessionId) -> Result<(&Instance, SessionId)> {
         match session.0.strip_prefix(RESTRICTED) {
@@ -490,11 +528,16 @@ impl OpenCode {
 /// Waits on the server for as long as the backend lives. When it is gone (and everything in its
 /// process group with it), the runs it was executing fail and a new server starts, with backoff
 /// that grows while servers keep dying soon after starting.
+///
+/// D3: `adopted` is the digest, secrets included, of the config an adopted server runs. Until it
+/// is replaced, a planned restart to that same config keeps it: the new daemon starts without the
+/// secrets, and its construct pushes the same ones again.
 async fn supervise(
     mut server: Server,
     mut config: ServerConfig,
+    mut adopted: Option<String>,
     shared: Arc<Shared>,
-    mut planned: tokio::sync::mpsc::UnboundedReceiver<Restart>,
+    mut planned: tokio::sync::mpsc::UnboundedReceiver<Planned>,
 ) {
     let mut restarts = Retry::new(config.restart);
     let mut started = tokio::time::Instant::now();
@@ -509,16 +552,43 @@ async fn supervise(
                 tracing::warn!("restarting opencode serve to settle a Stop it never answered");
                 shared.server_down("OpenCode restarted to settle a Stop it never answered.").await;
                 server.stop(PLANNED_STOP).await;
+                adopted = None;
                 server = start_until_up(&config, &shared, &mut restarts, Wait::AfterFailure).await;
                 started = tokio::time::Instant::now();
                 continue;
             }
             restart = planned.recv(), if open => {
-                let Some((change, done)) = restart else {
-                    open = false;
-                    continue;
+                let (change, done) = match restart {
+                    Some(Planned::Restart(change, done)) => (change, done),
+                    // D3
+                    Some(Planned::Hold(done)) => {
+                        let base = server::handoff::digest(&config, false).await;
+                        let full = match &adopted {
+                            Some(full) => full.clone(),
+                            None => server::handoff::digest(&config, true).await,
+                        };
+                        let held = server.hold(server::handoff::HOLD_FOR, base, full).await;
+                        if let Err(error) = &held {
+                            tracing::warn!(%error, "couldn't hold opencode serve for the next satellite");
+                        }
+                        let _ = done.send(held);
+                        continue;
+                    }
+                    None => {
+                        open = false;
+                        continue;
+                    }
                 };
                 change(&mut config);
+                // D3: the adopted server already runs this config.
+                if let Some(full) = &adopted
+                    && server::handoff::digest(&config, true).await == *full
+                {
+                    tracing::info!("the adopted opencode serve already runs this config");
+                    let _ = done.send(Ok(()));
+                    continue;
+                }
+                adopted = None;
                 tracing::info!("restarting opencode serve to take new config");
                 shared.server_down("OpenCode restarted to take new config.").await;
                 server.stop(PLANNED_STOP).await;
@@ -541,9 +611,10 @@ async fn supervise(
             }
         };
         let status = match exited {
-            Ok(status) => status.to_string(),
+            Ok(status) => status,
             Err(error) => error.to_string(),
         };
+        adopted = None;
         let message = format!("OpenCode stopped unexpectedly ({status}); FTLL is restarting it.");
         tracing::error!(%status, "opencode serve exited; restarting it");
         shared.server_down(&message).await;

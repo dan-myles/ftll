@@ -89,6 +89,9 @@ pub struct Updater {
     exe: Option<PathBuf>,
     /// An update is under way: fetched, installed or restarting. One at a time.
     busy: std::sync::atomic::AtomicBool,
+    // D3
+    /// What this satellite hands the new build as it stops.
+    handoff: Option<crate::handoff::Handoff>,
 }
 
 /// This machine's one update under way, from [`Updater::begin`]. Fetching, installing and
@@ -127,6 +130,12 @@ impl Updater {
     }
 
     pub fn new(data_dir: PathBuf) -> Arc<Self> {
+        Self::holding(data_dir, None)
+    }
+
+    // D3
+    /// As [`Updater::new`], handing `handoff` to the new build as this one stops.
+    pub fn holding(data_dir: PathBuf, handoff: Option<crate::handoff::Handoff>) -> Arc<Self> {
         let exe = std::env::current_exe().and_then(|exe| exe.canonicalize());
         if let Err(error) = &exe {
             tracing::warn!(%error, "can't tell which binary this process runs; it won't update itself");
@@ -135,6 +144,7 @@ impl Updater {
             data_dir,
             exe: exe.ok(),
             busy: Default::default(),
+            handoff,
         })
     }
 
@@ -145,6 +155,7 @@ impl Updater {
             data_dir,
             exe: Some(exe),
             busy: Default::default(),
+            handoff: None,
         })
     }
 
@@ -211,14 +222,25 @@ impl Updater {
             )
         })?;
         let updater = self.clone();
-        tokio::task::spawn_blocking(move || {
+        let handover = tokio::task::spawn_blocking(move || {
             install_at(&exe, &from, &expected)
                 .map_err(|error| RpcError::internal(format!("installing the new build: {error}")))?;
             updater.restart(&busy)?;
             Ok((busy, closed))
         })
         .await
-        .map_err(RpcError::internal)?
+        .map_err(RpcError::internal)??;
+        self.hand_off().await;
+        Ok(handover)
+    }
+
+    // D3
+    /// Holds what the new build takes over. The new build waits for this process to exit, so it
+    /// finds the hold in place.
+    async fn hand_off(&self) {
+        if let Some(handoff) = &self.handoff {
+            handoff.hold().await;
+        }
     }
 
     /// Starts the watchdog on the new build; the caller answers, then ends this process. The
@@ -477,6 +499,9 @@ impl Updater {
         .await
         .map_err(RpcError::internal)?;
         tracing::info!(version = %release.version, ok = result.is_ok(), "took the construct's release");
+        if result.is_ok() {
+            self.hand_off().await;
+        }
         result
     }
 }

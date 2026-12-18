@@ -97,6 +97,12 @@ pub trait Restarter: Send + Sync {
     /// Whether the backend answers within [`PROBE_WAIT`]. One that isn't running yet, or is
     /// being restarted by its own supervisor, counts as answering.
     fn answers(&self) -> BoxFuture<'_, bool>;
+
+    // D3
+    /// Keeps the backend's server running for the next satellite, just before a planned exit.
+    fn hold(&self) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async { Err("this backend can't be handed on".to_owned()) })
+    }
 }
 
 impl Restarter for ftll_opencode::OpenCode {
@@ -107,6 +113,14 @@ impl Restarter for ftll_opencode::OpenCode {
             })
             .await
             .map_err(|error| error.to_string())
+        })
+    }
+
+    fn hold(&self) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            ftll_opencode::OpenCode::hold(self)
+                .await
+                .map_err(|error| error.to_string())
         })
     }
 

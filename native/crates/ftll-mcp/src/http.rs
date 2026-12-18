@@ -36,7 +36,7 @@ pub const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_CONNECTIONS: usize = 64;
 
 /// Where the server is and the token that opens it.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Endpoint {
     /// `http://127.0.0.1:<port>/mcp`.
     pub url: String,
@@ -57,6 +57,25 @@ impl Endpoint {
     pub fn authorization(&self) -> String {
         format!("Bearer {}", self.token)
     }
+}
+
+// D3
+/// `previous` bound again, its port and token kept, so an agent harness an earlier process held
+/// for this one still reaches it. As [`bind`] when there is none or its port is taken.
+pub async fn bind_again(previous: Option<&Endpoint>) -> std::io::Result<(TcpListener, Endpoint)> {
+    if let Some(previous) = previous
+        && previous.token.len() == 64
+        && previous.token.bytes().all(|b| b.is_ascii_hexdigit())
+        && let Some(port) = previous
+            .url
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|rest| rest.strip_suffix(PATH))
+            .and_then(|port| port.parse::<u16>().ok())
+        && let Ok(listener) = TcpListener::bind(("127.0.0.1", port)).await
+    {
+        return Ok((listener, previous.clone()));
+    }
+    bind().await
 }
 
 /// A listener on a free loopback port and the endpoint it will serve, with a fresh token. Bound
