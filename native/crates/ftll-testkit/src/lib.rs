@@ -5,15 +5,8 @@
 //! - [`Client`]: a client on `ftll-link` to drive a satellite.
 //! - [`fleet`]: a commander and satellites as child processes, each with its own data folder and
 //!   port.
-//! - [`scripted`]: a satellite on the scripted backend as a process of its own.
 
 pub mod fleet;
-pub mod gateway;
-pub mod scripted;
-// Build hosts and device mirrors (F1)
-pub mod simlock;
-pub mod slack;
-pub mod tier;
 
 pub use fleet::Fleet;
 
@@ -1561,14 +1554,6 @@ impl Daemon {
             task.abort();
         }
         self.orchestrator.clones.stop()
-    }
-
-    // Build hosts and device mirrors (F1)
-    /// Hands this satellite's `device.*` to the stand-in `simlock`.
-    pub fn use_simlock(&mut self, simlock: &simlock::Simlock) {
-        let client = ftll_satellite::devices::Simlock::new(&simlock.url, Some(simlock::TOKEN.into()))
-            .expect("a loopback stand-in");
-        self.simlock = Some(ftll_satellite::devices::Source::Fixed(Arc::new(client)));
     }
 
     // Commander

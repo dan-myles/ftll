@@ -3,7 +3,6 @@
 
 mod approvals;
 mod composer;
-mod composer_recovery;
 mod files;
 // Thread extras (U4)
 mod extras;

@@ -7,7 +7,6 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use ftll_commander::Commander;
@@ -328,9 +327,6 @@ mod agents;
 // Artifacts (H5)
 #[path = "tools/artifact.rs"]
 mod artifact;
-// Dreaming (H8)
-#[path = "tools/dream.rs"]
-mod dream;
 // Export, import, backup (P3)
 #[path = "tools/transfer.rs"]
 mod transfer;

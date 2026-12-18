@@ -2273,7 +2273,9 @@ version = "0.2.0"
 dependencies = [
  "ftll-link",
  "ftll-protocol",
+ "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "tracing",
  "uuid",
@@ -2458,6 +2460,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
@@ -2517,9 +2520,11 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
  "zeroize",
 ]
@@ -2639,15 +2644,9 @@ dependencies = [
  "ftll-mcp",
  "ftll-protocol",
  "ftll-satellite",
- "ftll-video",
- "futures-util",
- "http-body-util",
- "hyper",
- "hyper-util",
  "reqwest",
  "serde_json",
  "tokio",
- "tokio-websockets",
 ]
 
 [[package]]

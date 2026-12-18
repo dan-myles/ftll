@@ -134,15 +134,6 @@ impl Cache {
     }
 }
 
-/// The list built from scratch for the state now, whatever is cached: for tests that hold a kept
-/// index to a rebuild.
-#[cfg(test)]
-pub(crate) fn built_fresh(s: &State) -> Index {
-    let mut built = build(s, 0, None);
-    built.heights = heights(s, &built.items);
-    built
-}
-
 /// What decides the list's rows: everything but selection, hover, drags and overlays. O(1) in the
 /// number of threads: the shell's changes count moves with every change that may move a row.
 pub fn structure(s: &State) -> u64 {

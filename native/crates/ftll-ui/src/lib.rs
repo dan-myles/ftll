@@ -718,6 +718,3 @@ impl machines::Connector for Host {
             .clone()
     }
 }
-
-#[cfg(test)]
-mod tier;

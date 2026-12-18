@@ -183,3 +183,58 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     }
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
+
+#[cfg(test)]
+mod tests {
+    use std::future::Future;
+    use std::pin::Pin;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::{Call, ToolResult};
+
+    struct Echo;
+
+    impl Host for Echo {
+        fn call(&self, call: Call) -> Pin<Box<dyn Future<Output = ToolResult> + Send + '_>> {
+            Box::pin(async move { ToolResult::ok(format!("{:?}", call.session)) })
+        }
+    }
+
+    async fn started() -> Endpoint {
+        let (listener, endpoint) = bind().await.unwrap();
+        let token = endpoint.token.clone();
+        tokio::spawn(serve(listener, token, Registry::with_defaults(), Arc::new(Echo)));
+        endpoint
+    }
+
+    async fn post(endpoint: &Endpoint, auth: Option<&str>, body: String) -> reqwest::Response {
+        let mut request = reqwest::Client::new()
+            .post(&endpoint.url)
+            .header("content-type", "application/json")
+            .body(body);
+        if let Some(auth) = auth {
+            request = request.header("authorization", auth);
+        }
+        request.send().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn without_the_token_nothing_runs() {
+        let endpoint = started().await;
+        let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string();
+        assert_eq!(post(&endpoint, None, call.clone()).await.status(), 401);
+        assert_eq!(
+            post(&endpoint, Some("Bearer not-the-token"), call).await.status(),
+            401
+        );
+        let get = reqwest::Client::new()
+            .get(&endpoint.url)
+            .header("authorization", endpoint.authorization())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(get.status(), 405);
+    }
+}

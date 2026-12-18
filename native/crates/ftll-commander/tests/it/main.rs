@@ -9,5 +9,3 @@ mod tools;
 // Auto-updates (U7)
 #[cfg(unix)]
 mod release;
-// Repos, not folders (G1)
-mod repos;

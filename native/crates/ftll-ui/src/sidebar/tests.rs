@@ -2,10 +2,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use ftll_client::{Outbox, Topic, Update};
-use ftll_protocol::{
-    Command, Project, RequestId, Seq, Shelf, ShellSnapshot, StreamItem, Thread, ThreadId, ThreadStatus,
-};
+use ftll_client::Outbox;
+use ftll_protocol::{Command, RequestId, ThreadId};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::app::{self, State};
@@ -77,71 +75,6 @@ fn press(rt: &mut Runtime<State>, key: &str) {
 fn key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
     rt.key(KeyEvent { key, mods });
     frame(rt);
-}
-
-pub(crate) fn big_shell(threads: usize) -> State {
-    let mut s = State::default();
-    let projects: Vec<Project> = (0..10)
-        .map(|i| Project {
-            trust: Default::default(),
-            id: format!("p{i}").as_str().into(),
-            name: format!("project-{i}"),
-            path: format!("/src/project-{i}"),
-            created_at: 0,
-            sidebar: Default::default(),
-            checkouts: Vec::new(),
-            git: None,
-            remote: None,
-            repo: None,
-        })
-        .collect();
-    let statuses = [
-        ThreadStatus::Idle,
-        ThreadStatus::Running,
-        ThreadStatus::NeedsApproval,
-        ThreadStatus::Failed,
-    ];
-    let threads: Vec<Thread> = (0..threads)
-        .map(|i| Thread {
-            group: None,
-            runtime_mode: Default::default(),
-            grants: Vec::new(),
-            project_config: true,
-            id: format!("t{i}").as_str().into(),
-            project: format!("p{}", i % 10).as_str().into(),
-            title: format!("Thread number {i} with a reasonably long title"),
-            backend: "opencode".into(),
-            model: None,
-            variant: None,
-            status: statuses[i % statuses.len()],
-            created_at: 0,
-            updated_at: i64::try_from(i).unwrap(),
-            workspace: None,
-            pr: None,
-            issue: None,
-            sidebar: ftll_protocol::ThreadSidebar {
-                shelf: if i % 7 == 0 { Shelf::Pinned } else { Shelf::Active },
-                unread: i % 3 == 0,
-                ..ftll_protocol::ThreadSidebar::default()
-            },
-            machine: None,
-            resume_at: None,
-            login: Default::default(),
-            activity: None,
-            forked_from: None,
-        })
-        .collect();
-    s.apply(Update::Stream {
-        topic: Topic::Shell,
-        item: StreamItem::Shell(ShellSnapshot {
-            default_runtime_mode: Default::default(),
-            agents: Vec::new(),
-            seq: Seq(1),
-            projects,
-            threads,
-        }),
-    });
-    s
 }
 
 #[test]

@@ -90,13 +90,6 @@ pub(crate) async fn online(commander: &Commander, id: &str) {
     .await;
 }
 
-pub(crate) async fn offline(commander: &Commander, id: &str) {
-    until(&format!("{id} offline"), async || {
-        (status(commander, id).await == Some(MachineStatus::Offline)).then_some(())
-    })
-    .await;
-}
-
 pub(crate) async fn add(
     client: &mut Client,
     path: &Path,

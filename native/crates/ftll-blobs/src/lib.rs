@@ -407,3 +407,62 @@ pub fn hex(bytes: &[u8]) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    /// No name from a link reaches the filesystem outside the store. A request names its blob as a
+    /// [`BlobId`](ftll_protocol::lane::BlobId), which only 64 lowercase hex digits decode to, so a
+    /// request carrying anything else fails to decode before the store sees it; and every path
+    /// the store builds is a direct child of its folder.
+    #[test]
+    fn no_name_from_a_link_reaches_the_filesystem_outside_the_store() {
+        let requests = |blob: &str| {
+            let ticket = serde_json::json!({"lane": 5, "kind": "blob", "size": 3, "route": "link"});
+            [
+                serde_json::json!({"kind": "blob_get", "blob": blob}),
+                serde_json::json!({"kind": "blob_put", "blob": blob, "size": 3, "ticket": ticket}),
+            ]
+        };
+        let good = "0f".repeat(32);
+        for request in requests(&good) {
+            assert!(
+                serde_json::from_value::<ftll_protocol::Request>(request.clone()).is_ok(),
+                "a valid name decodes: {request}"
+            );
+        }
+        let hex63 = "a".repeat(63);
+        let hostile = [
+            "../../etc/passwd".to_owned(),
+            "/etc/passwd".to_owned(),
+            "..".to_owned(),
+            ".".to_owned(),
+            String::new(),
+            "tmp".to_owned(),
+            format!("../{}", "a".repeat(61)),
+            format!("{hex63}/"),
+            format!("{hex63}\\"),
+            format!("{hex63}\0"),
+            "A".repeat(64),
+            "a".repeat(65),
+            hex63,
+        ];
+        for name in &hostile {
+            for request in requests(name) {
+                assert!(
+                    serde_json::from_value::<ftll_protocol::Request>(request.clone()).is_err(),
+                    "a request naming {name:?} must not decode: {request}"
+                );
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let blobs = super::Blobs::new(dir.path().to_owned());
+        let blob = ftll_protocol::lane::BlobId::parse(&good).unwrap();
+        let path = blobs.path(&blob);
+        assert_eq!(path.parent(), Some(dir.path()));
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some(good.as_str())
+        );
+    }
+}

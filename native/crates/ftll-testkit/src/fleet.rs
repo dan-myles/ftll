@@ -4,10 +4,8 @@
 //! in the test's own process. Only a crate that builds the `ftll` binary knows where it is
 //! (`env!("CARGO_BIN_EXE_ftll")`), so the caller passes its path.
 //!
-//! Satellites run `ftll satellite --no-opencode` by default. A test that needs runs gives the fleet
-//! a [`Launcher::Scripted`]: the test binary itself, which plays a satellite on the scripted
-//! backend when started that way ([`crate::scripted`]). With [`Fleet::with_commander`], every
-//! satellite dials the fleet's `ftll commander`.
+//! Satellites run `ftll satellite --no-opencode`. With [`Fleet::with_commander`], every satellite
+//! dials the fleet's `ftll commander`.
 //!
 //! Every client speaks `ftll-link`, as the app does.
 //!
@@ -55,23 +53,9 @@ pub enum Launcher {
         binary: PathBuf,
         env: Vec<(OsString, OsString)>,
     },
-    /// `program args…` with the satellite's flags in [`crate::scripted::ENV`]: a test binary
-    /// whose [`crate::scripted::satellite_entry`] runs a satellite on the scripted backend.
-    Scripted { program: PathBuf, args: Vec<OsString> },
 }
 
 impl Launcher {
-    /// This test binary, as a scripted satellite. `entry` names the test that calls
-    /// [`crate::scripted::satellite_entry`].
-    pub fn this_test_binary(entry: &str) -> Self {
-        Launcher::Scripted {
-            program: std::env::current_exe().expect("the test binary's path"),
-            args: ["--exact", entry, "--nocapture", "--test-threads=1"]
-                .map(OsString::from)
-                .into(),
-        }
-    }
-
     fn command(&self, flags: &[OsString]) -> Command {
         match self {
             Launcher::Ftll(binary) | Launcher::Isolated { binary, .. } => {
@@ -80,13 +64,6 @@ impl Launcher {
                     command.env_clear().envs(env.iter().cloned());
                 }
                 command.arg("satellite").args(flags).arg("--no-opencode");
-                command
-            }
-            Launcher::Scripted { program, args } => {
-                let mut command = Command::new(program);
-                command
-                    .args(args)
-                    .env(crate::scripted::ENV, crate::scripted::join(flags));
                 command
             }
         }
