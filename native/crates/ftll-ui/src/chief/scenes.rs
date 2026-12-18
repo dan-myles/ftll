@@ -364,7 +364,11 @@ fn draw(s: &mut State, source: &str) {
         let ops = match compiler.line(doc, line) {
             Outcome::Ops(ops) => ops,
             Outcome::Nothing => continue,
-            Outcome::Refused(why) => panic!("scene line {} refused: {why}", n + 1),
+            // Refused as the Construct would refuse it: the line draws nothing.
+            Outcome::Refused(why) => {
+                eprintln!("scene line {} refused: {why}", n + 1);
+                continue;
+            }
         };
         let patch = Patch {
             conversation: ftll_protocol::canvas::CHIEF.into(),
@@ -528,7 +532,8 @@ fleet = strand from=0,80% to=100%,52% bend=55%,72% lanes=4 n=1200 spread=12 flow
 ";
 
 /// Iris's own canvas from a live run (scripts/canvas-live.sh, 2026-12-18): the block it streamed
-/// in its reply to "Should I ship the iOS checkout fix tonight or wait?", verbatim.
+/// in its reply to "Should I ship the iOS checkout fix tonight or wait?", verbatim. Its two `say`
+/// chips repeat the options' confirms, so the compiler now refuses them and they draw nothing.
 pub fn canvas_live(s: &mut State) {
     today(s);
     draw(s, LIVE);
@@ -548,6 +553,23 @@ ask = text \"If you need it tonight, the safest middle path is to ship only with
 ship = say \"Ship the iOS checkout fix tonight anyway\"
 wait = say \"Wait for the review tomorrow morning\"
 ";
+
+/// Iris has been asked and is working, nothing of its reply drawn yet: the working layer moves
+/// over the Today composition with what Iris is doing.
+pub fn canvas_working(s: &mut State) {
+    canvas(s);
+    if let Some(thread) = s
+        .store
+        .shell
+        .threads
+        .iter_mut()
+        .find(|t| t.id.as_str() == "chief-chat")
+    {
+        thread.status = ThreadStatus::Running;
+        thread.activity = Some("Reading forge's queue".into());
+    }
+    s.chief.canvas_run = s.store.canvas.as_ref().map(|d| d.revision);
+}
 
 /// Nothing needs Dan: G3's gallery 08, a calm line centred on the canvas.
 pub fn canvas_quiet(s: &mut State) {

@@ -623,6 +623,19 @@ impl Scope<'_> {
             Press::Say if node.text.first().is_none_or(|t| t.trim().is_empty()) => {
                 return Err("A `say` chip needs its words: say \"Keep all 7 east\".".into());
             }
+            // A decision's confirms are its only actions: a chip beside it would say the same.
+            Press::Say
+                if self
+                    .doc
+                    .nodes
+                    .iter()
+                    .any(|n| catalog::DECISIONS.contains(&n.kind.as_str())) =>
+            {
+                return Err(
+                    "A decision is on the canvas: its confirms are the only actions. Say the rest in the chat."
+                        .into(),
+                );
+            }
             Press::Say => node.act = Some(Intent::Say),
             Press::Decide => {
                 decision(&mut node, entry)?;

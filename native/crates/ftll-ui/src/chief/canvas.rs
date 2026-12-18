@@ -196,6 +196,9 @@ pub(crate) fn patch_of(update: &ftll_client::Update) -> Option<Option<wire::Patc
 /// Moving blocks move while Construct mode shows; a still canvas asks for nothing.
 pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     s.chief.canvas_now = now;
+    let was = working(s).is_some();
+    track_run(s);
+    let shows = working(s).is_some();
     if !s.chief_visible() {
         return false;
     }
@@ -210,8 +213,36 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         costs: Default::default(),
         artifacts: &s.hub.artifacts,
     };
+    let working = working(s).is_some();
     let canvas = &mut s.chief.canvas;
-    canvas.poll(doc, now, &live, reduced, tx)
+    canvas.poll(doc, now, &live, reduced, working, tx) || was != shows
+}
+
+/// What Iris is doing while its thread runs and nothing of this reply is on the canvas yet.
+fn working(s: &State) -> Option<String> {
+    let thread = s.chief_thread()?;
+    let thread = s.store.shell.thread(thread)?;
+    if thread.status != ThreadStatus::Running {
+        return None;
+    }
+    let doc = s.store.canvas.as_ref()?;
+    (s.chief.canvas_run == Some(doc.revision))
+        .then(|| thread.activity.clone().unwrap_or_else(|| "Thinking".into()))
+}
+
+/// Notes the canvas revision when Iris's thread starts a run, so the working layer shows only
+/// until that run draws.
+pub(crate) fn track_run(s: &mut State) {
+    let running = s
+        .chief_thread()
+        .and_then(|t| s.store.shell.thread(t))
+        .is_some_and(|t| t.status == ThreadStatus::Running);
+    let revision = s.store.canvas.as_ref().map(|d| d.revision);
+    match (running, s.chief.canvas_run) {
+        (true, None) => s.chief.canvas_run = revision,
+        (false, Some(_)) => s.chief.canvas_run = None,
+        _ => {}
+    }
 }
 
 /// The screen: the canvas filling Construct mode, with the chief's conversation as its chat.
@@ -248,6 +279,7 @@ pub(crate) fn view(s: &State, th: &Theme, window: (f32, f32), top: f32) -> El {
             on_effect: State::canvas_effect,
             on_hold: State::canvas_hold,
             on_local: State::canvas_local,
+            working: working(s),
         },
     )
 }

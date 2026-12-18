@@ -129,6 +129,9 @@ pub struct Frame<'a, S> {
     pub on_hold: fn(&mut S, Option<Hold>),
     /// A [`Local`] change: the host hands it to [`Canvas::local`].
     pub on_local: fn(&mut S, Local),
+    /// What Iris is doing before its reply's first canvas line ("Calling a tool"): the canvas
+    /// shows it moving, so the person sees work start within a second. `None` once Iris draws.
+    pub working: Option<String>,
 }
 
 /// How a node moves on this frame.
@@ -286,8 +289,21 @@ impl Canvas {
 
     /// Keeps moving blocks moving while they should. True when the set of moving blocks changed,
     /// so the host rebuilds the view once to paint their rest.
-    pub fn poll(&mut self, doc: &Document, now: f64, live: &dyn Live, reduced: bool, tx: &mut Tx) -> bool {
+    pub fn poll(
+        &mut self,
+        doc: &Document,
+        now: f64,
+        live: &dyn Live,
+        reduced: bool,
+        working: bool,
+        tx: &mut Tx,
+    ) -> bool {
         self.now = now;
+        // The working layer moves while Iris works and nothing of this reply is drawn yet.
+        if working && !reduced {
+            self.clock.set(now);
+            tx.wake_after(Duration::ZERO);
+        }
         let moving: HashSet<NodeId> = if reduced {
             HashSet::new()
         } else {
@@ -443,6 +459,9 @@ impl Canvas {
                 .h(ch),
             ),
         };
+        if let Some(activity) = &frame.working {
+            stage = stage.child(working(th, &self.clock, work, activity));
+        }
         let now = self.now;
         // One decision in focus: the one the person brought forward, else the one Iris marked
         // `focus`, else the newest. The others wait as tags along the top.
@@ -677,6 +696,50 @@ impl Canvas {
             .child(grip)
     }
 }
+
+/// Iris at work before its first line: a quiet band of grain drifting along the bottom of the
+/// work area, and what it is doing in words. Its own drawing, not Iris's.
+fn working(th: &Theme, clock: &Clock, work: [f32; 4], activity: &str) -> El {
+    use crate::expr::hash;
+    let p = brand::palette(th);
+    let ink = p.silver;
+    let time = clock.clone();
+    let [x0, y0, w, h] = work;
+    let band = rune::canvas_with_live(clock.rev(), move |_size, _scale, mut shape: rune::Shape| {
+        let t = time.get() as f32;
+        for i in 0..WORKING_GRAINS {
+            let k = i as f32;
+            let speed = 0.015 + 0.03 * hash(k, 1.0, 0.0);
+            let x = x0 + ((hash(k, 0.0, 0.0) + t * speed).fract()) * w;
+            let lane = hash(k, 2.0, 0.0);
+            let y = y0 + h * (0.72 + 0.16 * lane) + (t * 0.6 + k).sin() * 6.0;
+            let size = 0.8 + 1.0 * hash(k, 3.0, 0.0);
+            shape = shape.rect([x, y, size, size], ink.alpha(0.25 + 0.5 * hash(k, 4.0, 0.0)));
+        }
+        shape
+    })
+    .absolute(0.0, 0.0)
+    .w(x0 + w)
+    .h(y0 + h);
+    let words = ftll_design::theme::text::line(
+        th,
+        format!("Iris · {activity}"),
+        ftll_design::theme::text::CAPTION,
+    )
+    .color(p.muted_foreground)
+    .key(format!("canvas.working.{activity}"));
+    el().key("canvas.working")
+        .absolute(0.0, 0.0)
+        .w(x0 + w)
+        .h(y0 + h)
+        .transition(Transition::opacity())
+        .transition_motion(motion::ENTER, motion::EXIT)
+        .child(band)
+        .child(motion::words(th, words).absolute(x0 + 48.0, y0 + h - 64.0))
+}
+
+/// Grains in the working layer.
+const WORKING_GRAINS: u32 = 700;
 
 /// The decision `node` belongs to: itself or its outermost ancestor that is a decision.
 fn root_of<'a>(doc: &'a Document, node: &'a Node) -> Option<&'a NodeId> {

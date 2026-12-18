@@ -53,6 +53,8 @@ pub struct Ui {
     // The generative canvas (G1)
     canvas: ftll_canvas::view::Canvas,
     canvas_now: f64,
+    /// The canvas revision when Iris's thread started its current run (G1's working layer).
+    canvas_run: Option<u64>,
 }
 
 struct Edit {

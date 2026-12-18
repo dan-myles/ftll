@@ -208,6 +208,15 @@ pub fn today(core: &Core, now: Millis) -> crate::Result<Today> {
 }
 
 /// The hub stream announces placement, rotation, pauses and new revisions.
+/// How Iris draws, in its per-turn instructions so it can start drawing at once (G1): the canvas
+/// first, from what it already knows, then refined as tools return. The rest is in `describe`.
+const CANVAS_BRIEF: &str = "Draw first: open your reply with a ```canvas block, before any tool call, framing the \
+decision from what you know (each line paints as it ends); refine with `id -> prop=value` lines between tool calls, \
+never ftll_canvas apply. Lines: `id = block \"words\" key=value`. Blocks: text style=title|body; option \"Title\" \
+\"why\" time= risk= waits= undo=undoable|costly|one-way recommended entry=<queue key>; compare (cmp.a, cmp.b); \
+deadline \"If you do nothing\" \"outcome\" by=; calm; decide <key>. A decision's confirms are its only actions. \
+describe has the rest.\n";
+
 /// A stable 64-bit hash (FNV-1a) of `text`, for request ids that name content.
 fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
@@ -502,9 +511,9 @@ pub fn block(core: &Core, row: &crate::captain::Row) -> crate::Result<String> {
          Include diagrams for architectural tradeoffs. For an outward act also supply question and options labelled Approve and Decline. \
          Your Drive (captain_drive): AGENTS.md is \
          your laws (a person's), NOTES.md your working ledger. \
-         The canvas beside your conversation is yours: draw what the conversation is about in a ```canvas block, \
-         which paints line by line as you write it (never ftll_canvas apply in a reply); call ftll_canvas describe first for its language and what is on it.\n",
+         The canvas beside your conversation is where Dan decides.\n",
     );
+    text.push_str(CANVAS_BRIEF);
     text.push_str("Today: ");
     if today.running.is_empty() {
         text.push_str("nothing running");
