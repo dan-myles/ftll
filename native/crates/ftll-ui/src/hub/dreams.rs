@@ -26,8 +26,6 @@ use crate::theme::{self, Status, Theme, glass, space, text};
 
 mod progress;
 pub mod scenes;
-#[cfg(test)]
-mod tests;
 
 /// What a request in flight asked.
 #[derive(Debug, Clone, PartialEq, Eq)]

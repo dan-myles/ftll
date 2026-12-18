@@ -13,9 +13,9 @@ use crate::app::State;
 // Sidebar & thread management
 mod sidebar;
 pub(crate) mod states;
-pub use sidebar::statuses as sidebar_statuses;
 #[cfg(test)]
-pub(crate) use sidebar::{filtered as sidebar_filtered, grouped as sidebar_grouped};
+pub(crate) use sidebar::grouped as sidebar_grouped;
+pub use sidebar::statuses as sidebar_statuses;
 // Design hill-climb: the benchmark scene, judged at `hill::WINDOW`.
 pub mod hill;
 // Motion (A1): scripted beats, the dream and the batch.

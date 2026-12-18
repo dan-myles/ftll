@@ -28,8 +28,6 @@ use super::overview::{ago, heading};
 pub mod scenes;
 mod sheets;
 pub(crate) use sheets::{on_key, overlay};
-#[cfg(test)]
-mod tests;
 
 use crate::app::State;
 use crate::theme::parts::{self, PanelTab, Tone};

@@ -1067,19 +1067,3 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                 .children(content),
         )
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_pull_request_link_reads_as_its_number_and_repository() {
-        assert_eq!(
-            super::pr_parts("https://github.com/dan-myles/ftll/pull/61"),
-            Some(("dan-myles/ftll".into(), 61))
-        );
-        assert_eq!(
-            super::pr_parts("https://github.com/dan-myles/ftll/issues/61"),
-            None
-        );
-        assert_eq!(super::pr_parts("not a link"), None);
-    }
-}

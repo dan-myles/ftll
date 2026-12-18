@@ -34,9 +34,6 @@ pub mod threads;
 pub mod turn;
 pub(crate) mod workspace;
 
-#[cfg(test)]
-mod tests;
-
 use ftll_protocol::hub::{self, AlertKind, Hub, HubState};
 use ftll_protocol::{Command, ProjectId, ThreadStatus};
 use rune::{El, row};

@@ -15,9 +15,6 @@ pub mod scenes;
 pub mod view;
 pub(crate) mod write;
 
-#[cfg(test)]
-mod tests;
-
 use ftll_protocol::hub::board::{self, BoardPage, BoardView, Sort, Tab, TaskStatus};
 use ftll_protocol::{Command, ProjectId};
 

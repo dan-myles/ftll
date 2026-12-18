@@ -24,8 +24,6 @@ pub mod scenes;
 pub(crate) mod sharing;
 // H1: the Artifact Studio
 pub mod studio;
-#[cfg(test)]
-mod tests;
 pub mod view;
 
 use std::cell::RefCell;

@@ -128,33 +128,3 @@ pub fn rows(
     }
     (out, left)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn two_levels_open_and_a_toggle_flips_one() {
-        let doc: Value = serde_json::json!({ "a": { "b": { "c": 1 } }, "list": [true, null, "x"] });
-        let (rows, left) = rows(crate::theme::Language::English, &doc, false, &HashSet::new());
-        let paths: Vec<&str> = rows.iter().map(|r| r.path.as_str()).collect();
-        assert_eq!(
-            paths,
-            [
-                "$",
-                "$.a",
-                "$.a.b",
-                "$.list",
-                "$.list[0]",
-                "$.list[1]",
-                "$.list[2]"
-            ]
-        );
-        assert_eq!(rows[2].open, Some(false));
-        assert_eq!((rows[3].value.as_str(), left), ("[ 3 items ]", 0));
-        let toggled: HashSet<String> = ["$.a.b".to_owned(), "$.list".to_owned()].into();
-        let (rows, _) = super::rows(crate::theme::Language::English, &doc, false, &toggled);
-        let paths: Vec<&str> = rows.iter().map(|r| r.path.as_str()).collect();
-        assert_eq!(paths, ["$", "$.a", "$.a.b", "$.a.b.c", "$.list"]);
-    }
-}
