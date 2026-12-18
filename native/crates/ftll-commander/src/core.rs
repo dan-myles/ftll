@@ -802,8 +802,13 @@ impl Core {
         let mut threads = Vec::new();
         for (log, mirror) in &self.mirrors {
             let mut held = mirror.store()?.threads()?;
-            // Thread transfer (H9): one copy of a thread two logs hold, the directory's.
-            held.retain(|thread| self.directory.get(&thread.id).is_none_or(|holder| holder == log));
+            // Thread transfer (H9): one copy of a thread two logs hold, the directory's. A moved
+            // thread deleted where it went is in no directory; the copy its source has until it
+            // releases it (or forever, if the source was wiped) isn't the thread.
+            held.retain(|thread| match self.directory.get(&thread.id) {
+                Some(holder) => holder == log,
+                None => self.pins.get(&thread.id).is_none_or(|pinned| pinned == log),
+            });
             for thread in &mut held {
                 self.decorate_thread(log, thread);
             }
