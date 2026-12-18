@@ -187,5 +187,7 @@ with the incremental state, so the prune frees old hashes, not those.
 - The design gates hold the process's font set while a scene is open, and the 3D fixtures wait
   for their decodes, and lay out every fallback face before the first scene opens (a fallback
   loaded mid-check re-measured other scenes' text). Still open with 6 test threads: the live
-  dither count runs over (66 to 68 frames in 2 s, 4 of 20 checks), because glyph `uv` moves in the
-  process's shared atlas and the live fingerprint counts it. So the fast tier stays at 4 threads.
+  dither count in `ob-connect-asking` runs over (40 to 68 frames in 2 s, up to 16 of 20 checks
+  under load). A trace shows a text transition starting mid-window, not the glyph atlas: the scene
+  leaves `sidebar.clock` unset, so `sidebar.now()` reads the wall clock, and a wall-clock boundary
+  that falls inside the live window changes a label. So the fast tier stays at 4 threads.
