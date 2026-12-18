@@ -246,6 +246,18 @@ impl CommanderApply {
             .map_err(|error| error.to_string())
     }
 
+    // D3
+    /// Holds the home satellite's agent server for the new build. Blocking: `apply`
+    /// runs off the async workers, inside the runtime.
+    fn hold(&self) {
+        let Some(home) = self.home.as_ref().and_then(|home| home.get()) else {
+            return;
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.block_on(home.hold());
+        }
+    }
+
     /// The FTLL service that runs this binary, if one does.
     fn service(exe: &Path) -> Option<String> {
         crate::service::installed_labels()
@@ -295,6 +307,7 @@ impl ftll_commander::release::Apply for CommanderApply {
         if let Some(label) = Self::service(&exe) {
             // The service manager stops this process on restart, so the restart and any rollback
             // run from a helper outside it.
+            self.hold();
             return spawn_helper(&self.dir, &label, new, version);
         }
         // No service file protects this restart. Pass the locked descriptor as the
@@ -338,6 +351,7 @@ impl ftll_commander::release::Apply for CommanderApply {
             return Err(format!("starting the update's watchdog: {error}"));
         }
         let _ = std::fs::remove_file(self.dir.join(READY));
+        self.hold();
         tracing::info!(%version, "updated; the watchdog starts the new build");
         std::process::exit(0);
     }

@@ -150,6 +150,8 @@ impl<B: Backend> Server<B> {
 
     pub(crate) fn update_admission(&self) -> crate::update::Admission {
         crate::update::Admission::new(&self.orchestrator, self.builds.as_ref().map(|b| b.host.clone()))
+            // D3: a construct's own update hands this satellite's agent server on too.
+            .with_handoff(self.update.as_ref().and_then(|update| update.handoff.clone()))
     }
 
     // Builds (F2)

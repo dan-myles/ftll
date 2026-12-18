@@ -40,6 +40,8 @@ pub struct Admission {
     gate: Arc<crate::loadout::Gate>,
     runs: Arc<dyn crate::loadout::Runs>,
     host: Option<Arc<crate::build::host::Host>>,
+    // D3
+    handoff: Option<Arc<crate::handoff::Handoff>>,
 }
 
 impl Admission {
@@ -51,6 +53,22 @@ impl Admission {
             gate: orchestrator.gate.clone(),
             runs: orchestrator.clone(),
             host,
+            handoff: None,
+        }
+    }
+
+    // D3
+    /// Hands `handoff` on when [`Admission::hold`] is called.
+    pub fn with_handoff(mut self, handoff: Option<Arc<crate::handoff::Handoff>>) -> Self {
+        self.handoff = handoff;
+        self
+    }
+
+    /// Holds this satellite's agent server for the build that replaces this process. Call once
+    /// idle, just before the process ends.
+    pub async fn hold(&self) {
+        if let Some(handoff) = &self.handoff {
+            handoff.hold().await;
         }
     }
 
@@ -91,7 +109,7 @@ pub struct Updater {
     busy: std::sync::atomic::AtomicBool,
     // D3
     /// What this satellite hands the new build as it stops.
-    handoff: Option<crate::handoff::Handoff>,
+    pub handoff: Option<Arc<crate::handoff::Handoff>>,
 }
 
 /// This machine's one update under way, from [`Updater::begin`]. Fetching, installing and
@@ -135,7 +153,7 @@ impl Updater {
 
     // D3
     /// As [`Updater::new`], handing `handoff` to the new build as this one stops.
-    pub fn holding(data_dir: PathBuf, handoff: Option<crate::handoff::Handoff>) -> Arc<Self> {
+    pub fn holding(data_dir: PathBuf, handoff: Option<Arc<crate::handoff::Handoff>>) -> Arc<Self> {
         let exe = std::env::current_exe().and_then(|exe| exe.canonicalize());
         if let Err(error) = &exe {
             tracing::warn!(%error, "can't tell which binary this process runs; it won't update itself");

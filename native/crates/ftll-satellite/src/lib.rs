@@ -236,7 +236,7 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
     let setup = Setup {
         home,
         user_file,
-        handoff: Some(handoff),
+        handoff: Some(Arc::new(handoff)),
         restarter: restarter.clone(),
         harness: harness.clone(),
         executor: Some((executor, executor_endpoint)),
@@ -287,7 +287,7 @@ struct Setup {
     user_file: Option<std::path::PathBuf>,
     // D3
     /// What a planned exit hands the next satellite.
-    handoff: Option<handoff::Handoff>,
+    handoff: Option<Arc<handoff::Handoff>>,
     restarter: loadout::RestarterSlot,
     // Onboarding
     harness: doctor::HarnessSlot,
