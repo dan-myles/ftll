@@ -407,22 +407,24 @@ pub(crate) fn decided(cx: &Ctx<'_>, node: &Node) -> El {
 pub(crate) fn calm(cx: &Ctx<'_>, node: &Node) -> El {
     let th = cx.theme;
     let p = brand::palette(th);
+    let watch = super::slot(cx, node, 1);
+    let align = if super::word(node, "pin") == Some("c") {
+        rune::Align::Center
+    } else {
+        rune::Align::Start
+    };
     col()
-        .gap(space::X1)
+        .gap(space::X2)
         .child(
-            text::para(
-                th,
-                node.text.first().cloned().unwrap_or_default(),
-                brand::geist(20., 460., 28.),
-            )
-            .color(p.foreground),
+            text::para(th, super::slot(cx, node, 0), text::SHEET_TITLE)
+                .align(align)
+                .color(p.foreground),
         )
-        .children(
-            node.text
-                .get(1)
-                .filter(|t| !t.is_empty())
-                .map(|watch| text::para(th, watch.clone(), text::CAPTION).color(p.muted_foreground)),
-        )
+        .children((!watch.is_empty()).then(|| {
+            text::para(th, watch, text::READ)
+                .align(align)
+                .color(p.muted_foreground)
+        }))
 }
 
 /// A decision out of focus, waiting as a small tag; pressing brings it forward.

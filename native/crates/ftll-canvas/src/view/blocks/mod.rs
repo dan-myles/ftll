@@ -230,7 +230,16 @@ pub fn words_box(node: &Node, g: &Geom) -> Option<[f32; 4]> {
         "metric" => (longest.max(6.0) * 12.0, 76.0),
         "tag" => (longest * 8.0 + 36.0, 30.0),
         "say" | "decide" | "open" => (longest * 8.4 + 44.0, 36.0),
-        "calm" | "deadline" | "waiting" => (longest * 9.0, 52.0),
+        "calm" => {
+            let watch = node.text.get(1).is_some_and(|s| !s.is_empty()) || node.props.contains_key("watch");
+            let extra = if watch {
+                space::X2 + text::READ.line_height
+            } else {
+                0.
+            };
+            (longest * 9., text::SHEET_TITLE.line_height + extra)
+        }
+        "deadline" | "waiting" => (longest * 9.0, 52.0),
         "decided" => (360.0, 80.0),
         _ => return None,
     };
