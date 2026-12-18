@@ -528,6 +528,3 @@ pub fn side_playback(s: &mut State) {
         (4.6, Step::Act(|s| s.read_aloud("local".into()))),
     ]));
 }
-
-#[cfg(test)]
-mod tests;

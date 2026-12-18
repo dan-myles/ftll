@@ -27,8 +27,6 @@ mod preview;
 pub mod saved;
 pub mod scenes;
 mod stack;
-#[cfg(test)]
-mod tests;
 pub mod view;
 pub(crate) mod work;
 

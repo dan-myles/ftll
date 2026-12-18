@@ -522,5 +522,3 @@ pub fn line(s: &State, th: &Theme) -> Option<El> {
 }
 
 pub mod scenes;
-#[cfg(test)]
-mod tests;

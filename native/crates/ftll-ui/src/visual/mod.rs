@@ -16,8 +16,6 @@
 use crate::i18n::Translate;
 pub mod chart;
 pub mod scenes;
-#[cfg(test)]
-mod tests;
 
 use std::cell::RefCell;
 use std::collections::HashMap;

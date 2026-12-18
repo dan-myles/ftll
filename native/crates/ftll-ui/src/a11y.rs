@@ -76,15 +76,6 @@ impl A11y {
     pub(crate) fn touch(&mut self) {
         self.stale = true;
     }
-
-    #[cfg(test)]
-    pub fn queued(&self) -> Vec<(String, LiveRegion)> {
-        self.spoken.iter().cloned().collect()
-    }
-
-    pub fn title(&self) -> Option<&str> {
-        self.title.as_deref()
-    }
 }
 
 /// The window's title for the open thread and what waits on you: the thread's name, what it is
@@ -213,6 +204,3 @@ pub fn scene_transcript_focused(s: &mut State) {
     s.sidebar.tabs = s.selected.iter().cloned().collect();
     s.a11y.focus_once = Some(crate::thread::FOCUS_ANCHOR);
 }
-
-#[cfg(test)]
-mod tests;

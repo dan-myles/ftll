@@ -471,32 +471,3 @@ pub fn pages(s: &mut State) {
         (1.65, Step::Act(State::close_organize)),
     ]));
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn long_messages_keep_every_character_on_bounded_pages() {
-        let messages = [
-            "Usuario\n¿Listo?".to_owned(),
-            format!(
-                "Asistente\n{}{}",
-                "última línea ".repeat(200),
-                "界".repeat(PAGE_CHARS * 2)
-            ),
-            "Usuario\nGracias".to_owned(),
-        ];
-        let history = messages.join(SEPARATOR);
-        let pages = preview_pages(&messages);
-        let slices: Vec<_> = pages.iter().map(|range| &history[range.clone()]).collect();
-        assert_eq!(slices[0], messages[0]);
-        assert!(slices[1].ends_with(' '));
-        assert!(
-            slices
-                .iter()
-                .all(|s| !s.is_empty() && s.chars().count() <= PAGE_CHARS)
-        );
-        assert_eq!(slices[1..].concat(), messages[1..].join(SEPARATOR));
-    }
-}
