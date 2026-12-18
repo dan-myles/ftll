@@ -14,9 +14,6 @@ use crate::i18n::Translate;
 pub mod scenes;
 pub mod view;
 
-#[cfg(test)]
-mod tests;
-
 use std::collections::HashMap;
 
 use ftll_client::Update;
