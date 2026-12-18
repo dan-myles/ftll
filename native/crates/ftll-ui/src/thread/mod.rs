@@ -1135,7 +1135,6 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
     );
     memo(key.clone(), version, || {
         rune_kit::math::collect(key, || {
-            s.transcript.row_builds.set(s.transcript.row_builds.get() + 1);
             let (content, depth) = match *row_ {
                 Row::Item { index, depth } => (items::view(s, th, view, index, recovery), depth),
                 Row::Tool { index, depth, .. } => (tools::call(s, th, &view.items[index]), depth),

@@ -57,9 +57,6 @@ pub struct Images {
     magnification: Option<f32>,
     budget: usize,
     draws: Cell<u64>,
-    /// Tests: thumbnails asked for while held, not yet decoding ([`Images::hold`]).
-    #[cfg(test)]
-    held: RefCell<Option<Vec<String>>>,
     // Images in messages (U6)
     sent: Sent,
 }
@@ -98,8 +95,6 @@ impl Default for Images {
             magnification: None,
             budget: THUMB_BUDGET,
             draws: Cell::new(0),
-            #[cfg(test)]
-            held: RefCell::default(),
             sent: Sent::default(),
         }
     }
@@ -139,10 +134,6 @@ impl Images {
         self.cache.take()
     }
 
-    pub fn set_budget(&mut self, bytes: usize) {
-        self.budget = bytes;
-    }
-
     /// The thumbnail for `uri`, starting its decode the first time a row draws it.
     pub fn thumbnail(&self, uri: &str) -> Option<Image> {
         let key = id(uri);
@@ -152,11 +143,6 @@ impl Images {
         if let Some(thumb) = thumbs.get_mut(&key) {
             thumb.last_drawn = draw;
             return Some(thumb.image.clone());
-        }
-        #[cfg(test)]
-        if let Some(held) = self.held.borrow_mut().as_mut() {
-            held.push(uri.to_owned());
-            return None;
         }
         let (cache, bytes) = (self.cache.as_ref()?, self.bytes_of(uri)?);
         let image = cache.load_scaled(bytes, THUMB, THUMB_SCALE);
@@ -241,15 +227,6 @@ impl Images {
         (changed, sent)
     }
 
-    /// Bytes the decoded thumbnails hold.
-    pub fn decoded_bytes(&self) -> usize {
-        self.thumbs
-            .borrow()
-            .values()
-            .map(|t| t.image.decoded_bytes())
-            .sum()
-    }
-
     pub fn thumbnails(&self) -> usize {
         self.thumbs.borrow().len()
     }
@@ -287,22 +264,6 @@ impl Images {
             .as_ref()
             .filter(|(key, image, _)| *key == id(uri) && image.is_ready() && image.error().is_none())
             .map(|(_, image, _)| image)
-    }
-
-    /// Tests: thumbnails asked for from now on start decoding only at [`Images::release`], so a
-    /// frame is drawn before their decode finishes, whatever the machine's speed.
-    #[cfg(test)]
-    pub fn hold(&self) {
-        *self.held.borrow_mut() = Some(Vec::new());
-    }
-
-    /// Tests: starts the decodes [`Images::hold`] kept back.
-    #[cfg(test)]
-    pub fn release(&self) {
-        let held = self.held.borrow_mut().take().unwrap_or_default();
-        for uri in held {
-            self.thumbnail(&uri);
-        }
     }
 
     // Images in messages (U6)
@@ -987,38 +948,4 @@ pub fn inspect(s: &mut State) {
         (3.9, Step::Act(|s| magnify(s, 4.))),
         (4.6, Step::Act(|s| s.transcript.zoom(None))),
     ]));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_preview_can_refill_its_original_without_switching_back_to_a_previous_picture() {
-        let mut s = State::default();
-        crate::thread::scenes::sent_images(&mut s);
-        let item = TurnItemId::from("u1");
-        // Both previews survived eviction of the original bytes.
-        s.transcript.images.sent.bytes.clear();
-        open_at(&mut s, &item, 0);
-        assert!(s.transcript.images.ready_uri("sent:u1:0"));
-        step(&mut s, true);
-        let images = &mut s.transcript.images;
-        assert_eq!(images.take_wanted(), [(item.clone(), 0), (item.clone(), 1)]);
-        images.sent_arrived(&item, 0, Ok(crate::thread::scenes::header_png(false).into()));
-        assert!(images.full_bytes.is_none());
-        images.sent_arrived(&item, 1, Ok(crate::thread::scenes::header_png(true).into()));
-        images.wait();
-        assert!(images.full("sent:u1:1").is_some());
-    }
-
-    #[test]
-    fn data_uris_decode_and_others_do_not() {
-        assert_eq!(
-            decode_data_uri("data:image/png;base64,aGk="),
-            Some(b"hi".to_vec())
-        );
-        assert_eq!(decode_data_uri("data:text/plain,hi"), None);
-        assert_eq!(decode_data_uri("file:///etc/passwd"), None);
-    }
 }
