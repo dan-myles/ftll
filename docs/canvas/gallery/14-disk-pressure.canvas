@@ -1,0 +1,9 @@
+# Dan: "forge is at 94% disk. What can go?"
+# Iris: "41 GB of build cache from branches merged over a week ago. Worktrees with open threads stay."
+clear
+ground field
+disk = slabs n=5 lift=1 depth=12 labels="Worktrees · 112 GB","Build cache · 41 GB","OpenCode data · 18 GB","Models · 64 GB","System · 205 GB" at=46%,10% w=46% h=78%
+cut = label "Build cache · 41 GB" "Merged 8+ days ago" at=disk:l+-24,0 pin=r tone=copper
+full = label "Forge · 94% → 86% full" "Worktrees stay" at=8%,76%
+go = decide chief:prune-forge-cache
+alt = say "Keep the cache"

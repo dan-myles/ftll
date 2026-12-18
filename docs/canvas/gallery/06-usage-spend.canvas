@@ -1,0 +1,11 @@
+# Dan: "Are we on budget today?"
+# Iris: "64% used by four. Most of it is the Web swarm's review loop; capping it at 3 passes keeps you under."
+clear
+ground drift
+day = dial value=@usage:today.share from=-135deg to=135deg ticks=48 at=8%,12% w=44% h=72%
+used = metric "Tokens today" value=@usage:today.tokens at=day:c pin=c
+web = label "Web swarm · 58% of today" "Review loop, 9 passes" at=60%,24% tone=copper
+trend = spark values=2,3,3,5,8,13,21 at=web:bl+0,16 w=220 h=40 tone=copper
+rest = label "Everything else · 42%" "Steady" at=60%,58% tone=muted
+go = decide chief:cap-web-review
+alt = say "Let it run"

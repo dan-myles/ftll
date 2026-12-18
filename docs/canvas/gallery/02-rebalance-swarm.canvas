@@ -1,0 +1,17 @@
+# Dan: "Forge is pinned. Can we spread the iOS swarm out?"
+# Iris: "Send 3 of its 7 threads to atlas, which is idling at 20%. Builds stay on forge."
+clear
+ground drift
+forge = strand from=4%,40% to=100%,26% lanes=7 n=2100 flow=@machine:forge.load
+atlas = strand from=forge:38% to=100%,72% lanes=3 n=600 tone=copper delay=200ms
+split = tag "3 threads" at=forge:38% tone=copper
+forge.l = label "Forge · 7 → 4 threads" "Load 92% → 58%" at=forge:88%+0,-40
+atlas.l = label "Atlas · 0 → 3 threads" "Idle at 20%" at=atlas:80%+0,28
+cpu = metric "Forge CPU" value=@machine:forge.cpu unit="%" at=6%,76%
+go = decide chief:spread-ios
+alt = say "Keep them on forge"
+# Dan: "And if only two move?"
+atlas -> lanes=2 n=400
+split -> "2 threads"
+forge.l -> "Forge · 7 → 5 threads" "Load 92% → 66%"
+atlas.l -> "Atlas · 0 → 2 threads" "Idle at 20%"

@@ -1,0 +1,14 @@
+# The vault swarm asks to run `git push --force origin release/0.3`.
+# Iris: "The vault swarm wants to force-push release/0.3. That rewrites two commits from this morning. I'd refuse."
+clear
+ground graphite
+main = line from=8%,46% to=62%,46% weight=2 tone=silver
+lost = line from=62%,46% to=90%,46% weight=2 dash=6 tone=copper
+c1 = circle at=20%,46% w=12 h=12 pin=c fill=silver
+c2 = circle at=40%,46% w=12 h=12 pin=c fill=silver
+c3 = circle at=72%,46% w=12 h=12 pin=c line=copper
+c4 = circle at=86%,46% w=12 h=12 pin=c line=copper
+br = label "release/0.3 · 4 commits" "2 would be rewritten" at=8%,30%
+who = label "Pushed 9:12 and 9:40" "Not in the swarm's branch" at=c3:b+0,20 pin=t tone=copper
+ok = decide approval:th-vault:ap-7
+alt = say "Ask the swarm why"

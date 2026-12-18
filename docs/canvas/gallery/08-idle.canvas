@@ -1,0 +1,7 @@
+# Construct mode opens; nothing waits.
+# Iris: "All quiet. Nothing is waiting on you."
+clear
+ground drift
+orbit = grains n=1400 x={.5 + .34*cos(t*.08 + i*.0045)} y={.5 + .34*sin(t*.08 + i*.0045)*.56} size={.8 + noise(i, t*.1)} tone=faint for=20s at=14%,8% w=72% h=84%
+on = metric "Machines online" value=@fleet:all.online at=50%,46% pin=c
+wait = metric "Waiting on you" value=@queue:all.waiting at=on:b+0,24 pin=t tone=muted

@@ -1,0 +1,13 @@
+# Dan: "Why did the iOS rollout restart?"
+# Iris: "A checkout timed out at 3:43 and reset your ten-minute wait. I'd resume at 3:53 if API stays clean."
+clear
+ground drift
+rim = timeline from=-120deg to=200deg now=@run:th-ios.progress at=6%,8% w=64% h=84%
+said = label "3:00 · You" "Give API ten clean minutes" at=rim:0%+0,24 tone=muted
+fail = label "3:43 · API" "One checkout failed" at=rim:62% tone=copper
+now = label "3:50 · Now" "7 clean minutes" at=rim:78% tone=copper
+web = strand from=rim:84% to=100%,50% n=900 flow=@swarm:web.running
+mob = strand from=rim:86% to=100%,74% n=900 flow=@swarm:mobile.running
+held = label "Web and Mobile" "Rollout held" at=web:70%+0,-32
+keep = decide chief:keep-ten-minutes
+go = say "Resume now"

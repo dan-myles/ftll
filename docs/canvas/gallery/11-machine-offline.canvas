@@ -1,0 +1,12 @@
+# Iris, unprompted: "Studio went offline six minutes ago with three threads on it. Its last heartbeat says the disk filled."
+clear
+ground field
+st = circle at=20%,40% w=80 h=80 line=fail
+st.l = label "Studio · offline" "Disk full at 14:02" at=st:b+0,16 pin=t tone=fail
+up = metric "Studio online" value=@machine:studio.online at=st:t+0,-24 pin=b
+pan = panel glass=frosted at=58%,30% w=34% h=34%
+pan.l = label "Atlas · can take 3" "Load now" at=24,24
+pan.v = metric "Load" value=@machine:atlas.load unit="%" at=24,84
+mv = strand from=st:r to=pan:l n=420 lanes=3 tone=copper alpha=.6
+go = decide chief:move-studio-threads
+alt = open "Open studio" machine:studio

@@ -1,0 +1,9 @@
+# Dan: "Is #431 broken or flaky?"
+# Iris: "Flaky. relay::reconnect failed 4 of its last 20 runs on main too. A rerun is safe."
+clear
+ground drift
+runs = chart kind=bar series=0,0,1,0,0,0,1,0,0,0,0,1,0,0,0,0,0,1,0,0 at=8%,24% w=60% h=28% tone=muted
+cap = label "relay::reconnect on main" "4 of 20 runs failed" at=runs:bl+0,20
+ck = metric "Checks on #431" value=@pr:ftll/431.checks at=74%,24%
+go = decide chief:rerun-431
+alt = open "Open #431" pr:ftll/431

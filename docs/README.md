@@ -22,6 +22,7 @@
 - [MCP.md](MCP.md): FTLL's own tools for agents
 - [VISUALS.md](VISUALS.md): charts, pictures and artifacts in chat
 - [GENERATIVE-CANVAS.md](GENERATIVE-CANVAS.md): Construct mode's canvas, the language Iris draws it in, and its sync
+- [canvas/gallery](canvas/gallery/README.md): example canvases in that language, one FTLL situation each
 - [opencode-tools.md](opencode-tools.md): OpenCode's tools and FTLL's permission policy
 - [web/DEPLOY.md](web/DEPLOY.md): the website on Vercel and ftll.io's DNS, with Alchemy
 

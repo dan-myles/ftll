@@ -1,0 +1,11 @@
+# Dan: "Move the vault thread to atlas, I'm closing the laptop."
+# Iris: "Moving it: the repository first, then the session. It keeps running on atlas."
+clear
+ground drift
+mac = circle at=12%,42% w=64 h=64 line=silver
+mac.l = label "MacBook" "Closing" at=mac:b+0,16 pin=t tone=muted
+atl = circle at=82%,42% w=64 h=64 line=sage
+atl.l = label "Atlas" "Takes it from here" at=atl:b+0,16 pin=t
+hop = strand from=mac:r to=atl:l bend=50%,28% lanes=2 n=700 tone=copper while=@thread:th-vault.running
+st = metric "Vault thread" value=@thread:th-vault.status at=hop:50%+0,-48 pin=b
+go = open "Open the thread" thread:th-vault

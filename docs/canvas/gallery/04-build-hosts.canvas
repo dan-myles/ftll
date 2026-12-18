@@ -1,0 +1,14 @@
+# Dan: "Why are iOS builds queuing?"
+# Iris: "Only mini-2 has Xcode 26 and it's full. Studio could take two builds once it has the toolchain."
+clear
+ground drift
+define host(name, load, note, ring=silver)
+  .d = dial value=$load from=-135deg to=135deg ticks=24 w=168 h=168 tone=$ring
+  .n = label $name $note at=0,184
+end
+m2 = host name="mini-2" load=@machine:mini-2.load note="Xcode 26 · 4 of 4 slots" ring=copper at=8%,24%
+st = host name="studio" load=@machine:studio.load note="No Xcode 26 yet" at=38%,24%
+fg = host name="forge" load=@machine:forge.load note="Linux builds only" at=68%,24%
+wait = metric "iOS builds waiting" value=3 at=8%,72%
+go = decide chief:xcode-on-studio
+alt = open "Open studio" machine:studio

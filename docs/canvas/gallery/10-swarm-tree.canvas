@@ -1,0 +1,9 @@
+# Dan: "Why hasn't the Web swarm shipped?"
+# Iris: "Two of its five tasks wait on API's schema change, which is still in review. The rest are done."
+clear
+ground drift
+tree = graph nodes=cap:"Web",api:"API schema",docs:"Docs",pay:"Checkout",ui:"Settings UI",auth:"Auth flow" edges=cap>api,cap>docs,cap>pay,api>ui,api>auth layout=tree at=8%,8% w=72% h=60%
+why = label "API schema · in review" "Holds Settings UI and Auth flow" at=8%,76% tone=copper
+rv = metric "#418 reviews" value=@pr:ftll/418.reviews at=56%,76%
+go = open "Open #418" pr:ftll/418
+alt = say "Who can review it?"

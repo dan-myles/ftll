@@ -1,0 +1,12 @@
+# Dan: "Can Mobile ship before Desktop?"
+# Iris: "Yes, one place forward. API signs first, then Mobile; Desktop ships 25 minutes later, at 18:40."
+clear
+ground drift
+rail = line from=8%,16% to=8%,84% tone=faint
+api = label "API · 17:30" "Signs first" at=12%,18%
+dsk = label "Desktop · 18:15" "After API" at=12%,42%
+mob = label "Mobile · 18:40" "After Desktop" at=12%,66% tone=copper
+mob -> "Mobile · 17:55" "After API" at=12%,42% via=settle delay=700ms
+dsk -> "Desktop · 18:40" "25 minutes later" at=12%,66% delay=700ms
+go = decide chief:mobile-first
+alt = say "Keep the order"
