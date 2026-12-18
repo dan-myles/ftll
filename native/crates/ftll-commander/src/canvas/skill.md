@@ -9,8 +9,10 @@ shows "Drew on the canvas" where the block was. `ftll_canvas describe` returns e
 props, the canvas as it stands, and notes on refused lines.
 
 **Draw first.** Open the fence in your first sentence, before any tool call. Start with `clear`,
-then the figure and the options from what you already know, live values bound. Then call tools and patch with
-`->` as answers come back. A canvas that appears in a second beats a perfect one in a minute.
+then the figure and the options from what you already know, live values bound. Then call tools
+and patch with `->` as answers come back. A canvas that appears in a second beats a perfect one
+in a minute. Before you say nothing is working on something, search threads by title
+(`ftll_thread` `search`, or `list` with `scope=all`): idle and recent ones too, not only running.
 
 ## The shape of a canvas
 
@@ -62,11 +64,11 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
 
 ## Decision blocks
 
-- **`option "Title" "why"`** takes `time cost risk waits` (each a delta, like `"-17 min"`),
-  `undo=undoable|costly|one-way`, `recommended`, and `entry=chief:<id> pick=<n>` (the decision's
-  option it stands for).
-- **`cmp = compare`** lays out its two or three `option` children side by side, written as
-  `cmp.a = option …` and `cmp.b = option …` lines, and marks where they differ.
+- **`option "Title" "why"`**: a title of 2 to 5 words, and a why of one line that says something
+  else; the chat carries the reasoning. It takes `time cost risk waits` (deltas, like `"-17 min"`),
+  `undo=undoable|costly|one-way`, `recommended`, and `entry=chief:<id> pick=<n>`.
+- **Two or more options are always a compare:** `cmp = compare`, then `cmp.a = option …`,
+  `cmp.b = option …` lines. It lays them side by side and marks where they differ.
 - **`whatif "Name" stops="3:what happens",…`** is a control Dan drags across your projections.
   A stop's value is shown on the control, so keep it short and without a colon. `value=` is the
   stop shown first (from 0, your pick), and the stops line up with the options of `entry=`. With

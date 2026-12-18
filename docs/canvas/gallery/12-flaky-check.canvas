@@ -8,4 +8,4 @@ cmp = compare focus w=88%
 cmp.a = option "Rerun the checks" "Likely green" time="6 min" undo=undoable recommended entry=chief:pr-431 pick=0
 cmp.b = option "Quarantine the test" "Merges today" risk="hides a race" undo=costly entry=chief:pr-431 pick=1
 cmp.c = option "Merge as is" "Skips the check" risk="red main" undo=one-way entry=chief:pr-431 pick=2
-disk = option "Clear forge's build cache" time="+6 min once" undo=costly entry=chief:forge-disk pick=0
+disk = option "Clear forge's build cache" "Branches merged last week" time="+6 min once" undo=costly entry=chief:forge-disk pick=0
