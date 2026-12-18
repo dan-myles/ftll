@@ -31,7 +31,7 @@ cargo run -p ftll-canvas --no-default-features --example gallery -- docs/canvas/
 | [10-swarm-tree](10-swarm-tree.canvas) | Ship the ready part of a swarm's work | graph, `compare` | 206 |
 | [11-machine-offline](11-machine-offline.canvas) | A machine dropped with threads on it | panel, strand, `deadline` | 262 |
 | [12-flaky-check](12-flaky-check.canvas) | Rerun, quarantine or merge past a flaky check | timeline, three-way `compare`, a waiting tag | 227 |
-| [13-quiet-hours](13-quiet-hours.canvas) | When quiet hours end | dial, `whatif` | 150 |
+| [13-quiet-hours](13-quiet-hours.canvas) | When quiet hours end | dial, `whatif` | 154 |
 | [14-disk-pressure](14-disk-pressure.canvas) | What to clear on a nearly full disk | slabs, `compare`, `deadline` | 204 |
 | [15-release-order](15-release-order.canvas) | Ship Mobile before Desktop | labels `whatif` | 194 |
 | [16-fleet](16-fleet.canvas) | Nothing to decide, and what would change that | `define`, metrics, `calm` | 220 |

@@ -257,10 +257,15 @@ pub const BLOCKS: &[Block] = &[
     },
     Block {
         name: "dial",
-        doc: "A graduated rim with a pointer and a percentage in the center. Angles run clockwise from the right.",
+        doc: "A graduated rim with a pointer. Angles run clockwise from the right.",
         slots: &[],
         props: &[
             p("value", Kind::Number, "progress from 0 to 1 (0)"),
+            p(
+                "readout",
+                Kind::Word(&["percent", "off"]),
+                "center percentage when a value is available, or off for a clock",
+            ),
             p("from", Kind::Angle, "start (-225deg)"),
             p("to", Kind::Angle, "end (45deg)"),
             p("ticks", Kind::Number, "intervals (60, up to 180)"),

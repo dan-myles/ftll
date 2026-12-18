@@ -44,16 +44,17 @@ impl Rim {
 }
 
 pub(super) fn dial(cx: &Ctx<'_>, node: &Node, g: &Geom) -> El {
-    let value = cx
-        .number(node.props.get("value"))
-        .unwrap_or_default()
-        .clamp(0.0, 1.0);
+    let value = cx.number(node.props.get("value")).map(|n| n.clamp(0.0, 1.0));
     let [left, top, w, h] = g.rect;
     let th = cx.theme;
     let p = brand::palette(th);
-    let mut face = rim(cx, node, g, value);
+    let mut face = rim(cx, node, g, value.unwrap_or_default());
     // A metric or label pinned to the hub replaces the default percentage.
-    if w.min(h) >= 80.0 && !super::covered(&cx.holes, [left + w * 0.5, top + h * 0.5]) {
+    if let Some(value) = value
+        && word(node, "readout") != Some("off")
+        && w.min(h) >= 80.0
+        && !super::covered(&cx.holes, [left + w * 0.5, top + h * 0.5])
+    {
         let font = if w.min(h) < 160.0 {
             text::UI
         } else {
