@@ -20,6 +20,7 @@ use std::sync::Weak;
 use std::time::Duration;
 
 use ftll_protocol::executor::{PACKAGE, PINNED};
+use ftll_retry::{Backoff, Retry};
 use tokio::process::Command;
 use tokio::sync::watch;
 
@@ -31,8 +32,13 @@ const READY: Duration = Duration::from_secs(120);
 const GRACE: Duration = Duration::from_secs(10);
 /// How often an adopted Executor is checked.
 const CHECK: Duration = Duration::from_secs(10);
-/// The longest wait before starting again.
-const MAX_BACKOFF: Duration = Duration::from_secs(60);
+/// The waits before starting again after a failed start or a stop.
+const RESTART: Backoff = Backoff {
+    first: Duration::from_secs(1),
+    max: Duration::from_secs(60),
+};
+/// An Executor that ran this long before it stopped starts the waits over.
+const STABLE: Duration = Duration::from_secs(60);
 /// How long `npm install` and the first download may take.
 const INSTALL: Duration = Duration::from_secs(15 * 60);
 
@@ -244,7 +250,7 @@ async fn supervise(
     mut stopping: watch::Receiver<bool>,
 ) {
     let http = reqwest::Client::new();
-    let mut backoff = Duration::from_secs(1);
+    let mut restarts = Retry::new(RESTART);
     loop {
         if *stopping.borrow() {
             return;
@@ -314,9 +320,8 @@ async fn supervise(
                 }
                 tokio::select! {
                     _ = stopping.changed() => return,
-                    () = tokio::time::sleep(backoff) => {}
+                    () = tokio::time::sleep(wait_after(&mut restarts, None)) => {}
                 }
-                backoff = (backoff * 2).min(MAX_BACKOFF);
                 continue;
             }
         };
@@ -341,6 +346,7 @@ async fn supervise(
             exited = child.wait() => Some(Err(exited)),
             ready = ready => Some(Ok(ready)),
         };
+        let mut ran = None;
         match outcome {
             None => {
                 stop(&mut child, &mut running).await;
@@ -371,7 +377,7 @@ async fn supervise(
                 }
             }
             Some(Ok(Some((credential, version)))) => {
-                backoff = Duration::from_secs(1);
+                let up = tokio::time::Instant::now();
                 tracing::info!(%url, %version, "Executor is running");
                 if !tell(
                     &executor,
@@ -400,17 +406,26 @@ async fn supervise(
                         if !tell(&executor, generation, Update::Starting(detail)) {
                             return;
                         }
-                        continue;
+                        ran = Some(up.elapsed());
                     }
                 }
             }
         }
         tokio::select! {
             _ = stopping.changed() => return,
-            () = tokio::time::sleep(backoff) => {}
+            () = tokio::time::sleep(wait_after(&mut restarts, ran)) => {}
         }
-        backoff = (backoff * 2).min(MAX_BACKOFF);
     }
+}
+
+/// The wait before starting Executor again, after a start that failed (`ran` is `None`) or one
+/// that ran for `ran` and stopped. Only one that stayed up [`STABLE`] starts the waits over, so an
+/// Executor that dies as soon as it is up is started less and less often, never in a loop.
+fn wait_after(restarts: &mut Retry, ran: Option<Duration>) -> Duration {
+    if ran.is_some_and(|ran| ran >= STABLE) {
+        restarts.reset();
+    }
+    restarts.next_wait()
 }
 
 /// Makes Executor's folders and opens its log, on the blocking pool.
@@ -466,4 +481,33 @@ async fn stop(child: &mut tokio::process::Child, running: &mut Running) {
 pub fn free_port() -> std::io::Result<u16> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
     Ok(listener.local_addr()?.port())
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::*;
+
+    #[test]
+    fn an_executor_that_dies_once_up_is_started_less_and_less_often() {
+        let mut restarts = Retry::new(RESTART);
+        let quick = Some(Duration::from_secs(2));
+        let waits: Vec<u64> = (0..8)
+            .map(|_| wait_after(&mut restarts, quick).as_secs())
+            .collect();
+        assert_eq!(
+            waits,
+            [1, 2, 4, 8, 16, 32, 60, 60],
+            "a quick death after a good start waits, and longer each time"
+        );
+        assert_eq!(
+            wait_after(&mut restarts, None),
+            Duration::from_secs(60),
+            "so does a failed start"
+        );
+        assert_eq!(
+            wait_after(&mut restarts, Some(STABLE)),
+            Duration::from_secs(1),
+            "one that stayed up starts the waits over"
+        );
+    }
 }
