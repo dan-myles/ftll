@@ -12,7 +12,7 @@ use ftll_protocol::git::{DIRTY_WORKTREE, Workspace, WorkspaceChoice, WorktreeInf
 use ftll_protocol::{ErrorCode, Project, Reply, RequestId, RpcError, Thread, ThreadId, ThreadStatus};
 
 use super::run::{self, git};
-use super::{bad, conflict, git_error, parse};
+use super::{conflict, git_error, parse};
 use crate::orchestrator::{Orchestrator, internal, not_found};
 use crate::store::Outcome;
 
@@ -73,7 +73,7 @@ pub async fn resolve(thread: &Thread, project: &Project) -> Result<Target, RpcEr
         });
     };
     if !workspace.repositories.is_empty() {
-        return Err(bad(
+        return Err(RpcError::bad_request(
             "This action needs one repository. Use Git in the member folder.",
         ));
     }
@@ -91,7 +91,7 @@ pub async fn resolve(thread: &Thread, project: &Project) -> Result<Target, RpcEr
         .map_err(|_| gone(&workspace.path))?;
     // A symlink swapped in since the thread was made would point git somewhere else.
     if dir != Path::new(&workspace.path) {
-        return Err(bad(format!(
+        return Err(RpcError::bad_request(format!(
             "{} no longer resolves to itself; FTLL won't run git there",
             workspace.path
         )));
@@ -100,7 +100,7 @@ pub async fn resolve(thread: &Thread, project: &Project) -> Result<Target, RpcEr
     match (&common, &project_common) {
         (Some(a), Some(b)) if a == b => {}
         _ => {
-            return Err(bad(format!(
+            return Err(RpcError::bad_request(format!(
                 "{} is no longer a worktree of {}",
                 workspace.path, project.name
             )));
@@ -143,13 +143,13 @@ fn tag(request: &RequestId) -> String {
 /// Refuses a branch or ref name git wouldn't take, or that could read as an option.
 pub(crate) async fn check_branch(dir: &Path, name: &str) -> Result<(), RpcError> {
     if name.is_empty() || name.starts_with('-') || name.len() > 200 {
-        return Err(bad(format!("“{name}” is not a branch name")));
+        return Err(RpcError::bad_request(format!("“{name}” is not a branch name")));
     }
     git(dir, ["check-ref-format", "--branch", name])
         .output()
         .await
         .map(|_| ())
-        .map_err(|_| bad(format!("“{name}” is not a branch name")))
+        .map_err(|_| RpcError::bad_request(format!("“{name}” is not a branch name")))
 }
 
 async fn has_ref(dir: &Path, full: &str) -> bool {
@@ -195,13 +195,15 @@ pub async fn prepare(
     })?;
     let common = common_dir(&root)
         .await?
-        .ok_or_else(|| bad(format!("{} is not a git repository", project.name)))?;
+        .ok_or_else(|| RpcError::bad_request(format!("{} is not a git repository", project.name)))?;
     let held = lock.repo_lock(&common).lock_owned().await;
     let mut pr = None;
     let workspace = match choice {
         WorkspaceChoice::Local => None,
         WorkspaceChoice::Repositories { .. } => {
-            return Err(bad("Use the project layout to create grouped worktrees"));
+            return Err(RpcError::bad_request(
+                "Use the project layout to create grouped worktrees",
+            ));
         }
         WorkspaceChoice::Worktree { path } => {
             let wanted = canonical(Path::new(path))
@@ -211,7 +213,9 @@ pub async fn prepare(
             let found = listed
                 .iter()
                 .find(|w| Path::new(&w.path) == wanted)
-                .ok_or_else(|| bad(format!("{path} is not a worktree of {}", project.name)))?;
+                .ok_or_else(|| {
+                    RpcError::bad_request(format!("{path} is not a worktree of {}", project.name))
+                })?;
             (!found.main).then(|| Workspace {
                 path: wanted.to_string_lossy().into_owned(),
                 worktree: true,
@@ -593,7 +597,9 @@ impl<B: Backend> Orchestrator<B> {
             .map_err(internal)?
             .ok_or_else(|| not_found(format!("thread {thread}")))?;
         let Some(workspace) = thread.workspace.clone() else {
-            return Err(bad("This thread works in its project's folder, not a worktree"));
+            return Err(RpcError::bad_request(
+                "This thread works in its project's folder, not a worktree",
+            ));
         };
         if let Some(other) = others.first() {
             return Err(conflict(format!("“{}” also works in this worktree", other.title)));
@@ -612,7 +618,10 @@ impl<B: Backend> Orchestrator<B> {
             )
         })?;
         let Some(common) = common_dir(&root).await? else {
-            return Err(bad(format!("{} is not a git repository", project.name)));
+            return Err(RpcError::bad_request(format!(
+                "{} is not a git repository",
+                project.name
+            )));
         };
         let repo = self.git.repo_lock(&common);
         let _held = repo.lock().await;
@@ -627,7 +636,7 @@ impl<B: Backend> Orchestrator<B> {
         }
         let listed = list(&project, None).await?;
         if !listed.iter().any(|w| !w.main && Path::new(&w.path) == path) {
-            return Err(bad(format!(
+            return Err(RpcError::bad_request(format!(
                 "{} is not a worktree of {}",
                 workspace.path, project.name
             )));

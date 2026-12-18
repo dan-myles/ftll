@@ -13,7 +13,6 @@ use std::sync::Arc;
 use ftll_protocol::config::{self, Catalogued, Effective, Expect, Item, McpRef, McpServer, Reply};
 use ftll_protocol::{ErrorCode, RequestId, RpcError};
 
-use super::internal;
 use super::store::{self, McpRow, Row};
 use crate::Commander;
 use crate::core::Core;
@@ -99,12 +98,12 @@ pub fn entry_named(core: &Core, name: &str) -> crate::Result<Option<Catalogued>>
 
 pub(crate) fn list_reply(core: &Core) -> Result<Reply, RpcError> {
     Ok(Reply::McpServers {
-        servers: entries(core).map_err(internal)?,
+        servers: entries(core).map_err(RpcError::internal)?,
     })
 }
 
 pub(crate) fn get_reply(core: &Core, name: &str) -> Result<Reply, RpcError> {
-    match entry_named(core, name).map_err(internal)? {
+    match entry_named(core, name).map_err(RpcError::internal)? {
         Some(entry) => Ok(Reply::McpServer {
             entry: Box::new(entry),
         }),
@@ -117,14 +116,16 @@ pub(crate) fn get_reply(core: &Core, name: &str) -> Result<Reply, RpcError> {
 
 /// Every catalog entry, from the commander.
 pub async fn list(commander: &Commander) -> Result<Vec<Catalogued>, RpcError> {
-    commander.read(|core| entries(core).map_err(internal)).await
+    commander
+        .read(|core| entries(core).map_err(RpcError::internal))
+        .await
 }
 
 /// One catalog entry, from the commander.
 pub async fn get(commander: &Commander, name: &str) -> Result<Option<Catalogued>, RpcError> {
     let name = name.to_owned();
     commander
-        .read(move |core| entry_named(core, &name).map_err(internal))
+        .read(move |core| entry_named(core, &name).map_err(RpcError::internal))
         .await
 }
 
@@ -159,6 +160,6 @@ pub async fn delete(
 fn unwrap(reply: Result<ftll_protocol::Reply, RpcError>) -> Result<config::Reply, RpcError> {
     match reply? {
         ftll_protocol::Reply::Config(reply) => Ok(reply),
-        other => Err(internal(format!("a config command answered {other:?}"))),
+        other => Err(RpcError::internal(format!("a config command answered {other:?}"))),
     }
 }

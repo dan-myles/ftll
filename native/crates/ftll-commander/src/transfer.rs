@@ -77,10 +77,6 @@ fn random_hex() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -420,7 +416,7 @@ pub async fn command(commander: &Arc<Commander>, id: RequestId, command: Command
     let (from, _) = commander
         .read(move |core| check(core, &known, &destination))
         .await
-        .map_err(internal)??;
+        .map_err(RpcError::internal)??;
     for machine in [&from, &to] {
         if !commander.is_online(machine) {
             return Err(RpcError::new(
@@ -442,7 +438,7 @@ pub async fn command(commander: &Arc<Commander>, id: RequestId, command: Command
             )
         })
         .await
-        .map_err(internal)??;
+        .map_err(RpcError::internal)??;
     commander.fleet().touch();
     if started || !current.step.is_over() {
         tokio::spawn(drive(commander.clone(), thread));

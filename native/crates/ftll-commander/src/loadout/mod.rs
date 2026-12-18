@@ -37,14 +37,6 @@ use crate::core::Core;
 use seal::Sealer;
 pub use store::CONFIG;
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 /// Loadouts' live state beside the core: the blob store skills live in, the secrets key once
 /// loaded, a signal bumped after every change, and machines a sync asked to rewrite.
 pub struct Loadouts {
@@ -135,9 +127,9 @@ impl Loadouts {
                 let account = self.account.clone();
                 tokio::task::spawn_blocking(move || Sealer::load(&keychain, &account))
                     .await
-                    .map_err(internal)?
+                    .map_err(RpcError::internal)?
                     .map(Arc::new)
-                    .map_err(|error| internal(format!("the secrets key: {error}")))
+                    .map_err(|error| RpcError::internal(format!("the secrets key: {error}")))
             })
             .await
             .cloned()
@@ -153,7 +145,9 @@ pub async fn command(
     use config::Command as C;
     let reply = match command {
         C::Apply { .. } => {
-            return Err(bad("only a construct sends config.apply, to its own satellites"));
+            return Err(RpcError::bad_request(
+                "only a construct sends config.apply, to its own satellites",
+            ));
         }
         C::LoadoutList => commander.read(list).await?,
         C::LoadoutGet { name } => commander.read(move |core| get(core, &name)).await?,
@@ -172,12 +166,14 @@ pub async fn command(
         C::Sync { machine } => sync(commander, machine).await?,
         C::SecretSet { name, value } => {
             if !is_secret_name(&name) {
-                return Err(bad(format!(
+                return Err(RpcError::bad_request(format!(
                     "{name:?} can't name a secret: use letters, digits and '_', starting with a letter or '_'"
                 )));
             }
             if value.expose().is_empty() || value.expose().len() > MAX_SECRET {
-                return Err(bad(format!("a secret's value is 1 to {MAX_SECRET} bytes")));
+                return Err(RpcError::bad_request(format!(
+                    "a secret's value is 1 to {MAX_SECRET} bytes"
+                )));
             }
             change(
                 commander,
@@ -301,14 +297,14 @@ async fn change(commander: &Arc<Commander>, id: RequestId, change: Change) -> Re
     let (reply, committed) = commander
         .with(move |inner| -> Result<(Reply, bool), RpcError> {
             let core = &mut inner.core;
-            if let Some(reply) = store::receipt(core.conn(), &id).map_err(internal)? {
+            if let Some(reply) = store::receipt(core.conn(), &id).map_err(RpcError::internal)? {
                 return Ok((reply, false));
             }
-            let current = store::rev(core.conn()).map_err(internal)?;
+            let current = store::rev(core.conn()).map_err(RpcError::internal)?;
             let next = Rev(current.0 + 1);
             let now = ftll_store::now();
             let Some(planned) = plan_change(core, &blobs, change, next, now)? else {
-                let tx = core.conn().unchecked_transaction().map_err(internal)?;
+                let tx = core.conn().unchecked_transaction().map_err(RpcError::internal)?;
                 store::save_receipt(
                     &tx,
                     &id,
@@ -318,8 +314,8 @@ async fn change(commander: &Arc<Commander>, id: RequestId, change: Change) -> Re
                     },
                     now,
                 )
-                .map_err(internal)?;
-                tx.commit().map_err(internal)?;
+                .map_err(RpcError::internal)?;
+                tx.commit().map_err(RpcError::internal)?;
                 return Ok((
                     Reply::Changed {
                         rev: current,
@@ -339,7 +335,7 @@ async fn change(commander: &Arc<Commander>, id: RequestId, change: Change) -> Re
                 store::record_revision(tx, next, &describe, now)?;
                 store::save_receipt(tx, &id, &receipt, now)
             })
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
             Ok((reply, true))
         })
         .await?;
@@ -367,14 +363,14 @@ fn plan_change(
     now: ftll_protocol::Millis,
 ) -> Result<Option<Planned>, RpcError> {
     let conn = core.conn();
-    let rows = store::loadouts(conn).map_err(internal)?;
-    let assignments = store::assignments(conn).map_err(internal)?;
+    let rows = store::loadouts(conn).map_err(RpcError::internal)?;
+    let assignments = store::assignments(conn).map_err(RpcError::internal)?;
     match change {
         Change::Put { loadout, expect } => {
-            loadout.validate().map_err(bad)?;
+            loadout.validate().map_err(RpcError::bad_request)?;
             // Executor: the built-in loadout is FTLL's.
             if loadout.name == crate::executor::BUILTIN {
-                return Err(bad(format!(
+                return Err(RpcError::bad_request(format!(
                     "{} is built in; make your own loadout that extends it instead",
                     loadout.name
                 )));
@@ -408,18 +404,20 @@ fn plan_change(
                 return Ok(None);
             }
             if existing.is_none() && rows.len() >= MAX_LOADOUTS {
-                return Err(bad(format!("a construct keeps at most {MAX_LOADOUTS} loadouts")));
+                return Err(RpcError::bad_request(format!(
+                    "a construct keeps at most {MAX_LOADOUTS} loadouts"
+                )));
             }
             let mut catalog = store::catalog(&rows);
             catalog.insert(loadout.name.clone(), loadout.clone());
-            resolve::check(&catalog).map_err(bad)?;
+            resolve::check(&catalog).map_err(RpcError::bad_request)?;
             // MCP catalog: a reference must name an entry, so a typo fails here, not on machines.
-            let entries = store::mcp(conn).map_err(internal)?;
+            let entries = store::mcp(conn).map_err(RpcError::internal)?;
             for item in &loadout.items {
                 if let Item::McpRef(reference) = item
                     && !entries.contains_key(&reference.name)
                 {
-                    return Err(bad(format!(
+                    return Err(RpcError::bad_request(format!(
                         "mcp:{} names no MCP server in the catalog; add it with config.mcp_put first",
                         reference.name
                     )));
@@ -429,7 +427,7 @@ fn plan_change(
                 if let Item::Skill(skill) = item {
                     for file in &skill.files {
                         if !blobs.has(&file.blob) {
-                            return Err(bad(format!(
+                            return Err(RpcError::bad_request(format!(
                                 "skill:{}: {} ({}) isn't on the construct yet; store it with blob.put first",
                                 skill.name, file.path, file.blob
                             )));
@@ -447,7 +445,9 @@ fn plan_change(
         }
         Change::Delete { name } => {
             if name == crate::executor::BUILTIN && !rows.contains_key(&name) {
-                return Err(bad(format!("{name} is built in; unassign it instead")));
+                return Err(RpcError::bad_request(format!(
+                    "{name} is built in; unassign it instead"
+                )));
             }
             if !rows.contains_key(&name) {
                 return Err(RpcError::new(
@@ -519,9 +519,11 @@ fn plan_change(
             }))
         }
         Change::SecretSet { name, value, write } => {
-            let secrets = store::secrets(conn).map_err(internal)?;
+            let secrets = store::secrets(conn).map_err(RpcError::internal)?;
             if !secrets.contains_key(&name) && secrets.len() >= MAX_SECRETS {
-                return Err(bad(format!("a construct keeps at most {MAX_SECRETS} secrets")));
+                return Err(RpcError::bad_request(format!(
+                    "a construct keeps at most {MAX_SECRETS} secrets"
+                )));
             }
             use crate::secrets::delivery;
             let reference = match write {
@@ -587,8 +589,10 @@ fn plan_change(
         }
         // MCP catalog
         Change::McpPut { server, expect } => {
-            Item::Mcp(server.clone()).validate().map_err(bad)?;
-            let entries = store::mcp(conn).map_err(internal)?;
+            Item::Mcp(server.clone())
+                .validate()
+                .map_err(RpcError::bad_request)?;
+            let entries = store::mcp(conn).map_err(RpcError::internal)?;
             let existing = entries.get(&server.name);
             match (expect, existing) {
                 (Expect::New, Some(_)) => {
@@ -618,7 +622,7 @@ fn plan_change(
                 return Ok(None);
             }
             if existing.is_none() && entries.len() >= mcp::MAX_ENTRIES {
-                return Err(bad(format!(
+                return Err(RpcError::bad_request(format!(
                     "the catalog holds at most {} MCP servers",
                     mcp::MAX_ENTRIES
                 )));
@@ -632,7 +636,7 @@ fn plan_change(
             }))
         }
         Change::McpDelete { name } => {
-            if !store::mcp(conn).map_err(internal)?.contains_key(&name) {
+            if !store::mcp(conn).map_err(RpcError::internal)?.contains_key(&name) {
                 return Err(RpcError::new(
                     ErrorCode::NotFound,
                     format!("the catalog has no mcp:{name}"),
@@ -664,7 +668,7 @@ fn plan_change(
 fn check_target(core: &Core, scope: &Scope) -> Result<(), RpcError> {
     match scope {
         Scope::Global => Ok(()),
-        Scope::Project { project } => match core.project(project).map_err(internal)? {
+        Scope::Project { project } => match core.project(project).map_err(RpcError::internal)? {
             Some(_) => Ok(()),
             None => Err(RpcError::new(
                 ErrorCode::NotFound,
@@ -695,8 +699,8 @@ fn assigned_to(assignments: &[Assignment], name: &str) -> Vec<Scope> {
 }
 
 fn list(core: &Core) -> Result<Reply, RpcError> {
-    let rows = store::with_builtins(store::loadouts(core.conn()).map_err(internal)?);
-    let assignments = store::assignments(core.conn()).map_err(internal)?;
+    let rows = store::with_builtins(store::loadouts(core.conn()).map_err(RpcError::internal)?);
+    let assignments = store::assignments(core.conn()).map_err(RpcError::internal)?;
     let loadouts = rows
         .values()
         .map(|row| Summary {
@@ -720,11 +724,11 @@ fn count<'a>(items: impl Iterator<Item = &'a Item>) -> BTreeMap<Kind, u32> {
 }
 
 fn get(core: &Core, name: &str) -> Result<Reply, RpcError> {
-    let rows = store::with_builtins(store::loadouts(core.conn()).map_err(internal)?);
+    let rows = store::with_builtins(store::loadouts(core.conn()).map_err(RpcError::internal)?);
     let row = rows
         .get(name)
         .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("there is no loadout {name}")))?;
-    let assignments = store::assignments(core.conn()).map_err(internal)?;
+    let assignments = store::assignments(core.conn()).map_err(RpcError::internal)?;
     Ok(Reply::Loadout {
         saved: Box::new(Saved {
             loadout: row.loadout.clone(),
@@ -752,14 +756,14 @@ fn resolve_for(
     project: Option<&ProjectId>,
 ) -> Result<Effective, RpcError> {
     let conn = core.conn();
-    let rows = store::loadouts(conn).map_err(internal)?;
+    let rows = store::loadouts(conn).map_err(RpcError::internal)?;
     let projects: BTreeSet<ProjectId> = match (machine, project) {
         (_, Some(project)) => BTreeSet::from([project.clone()]),
-        (Some(machine), None) => projects_on(core, machine).map_err(internal)?,
+        (Some(machine), None) => projects_on(core, machine).map_err(RpcError::internal)?,
         (None, None) => BTreeSet::new(),
     };
     let applying: Vec<Assignment> = store::assignments(conn)
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .into_iter()
         .filter(|assignment| match &assignment.scope {
             Scope::Global => true,
@@ -767,11 +771,11 @@ fn resolve_for(
             Scope::Machine { machine: on } => machine == Some(on),
         })
         .collect();
-    let mut effective = resolve::effective(&applying, &store::catalog(&rows)).map_err(internal)?;
+    let mut effective = resolve::effective(&applying, &store::catalog(&rows)).map_err(RpcError::internal)?;
     // MCP catalog: references become the catalog's definitions.
-    let entries = store::mcp(conn).map_err(internal)?;
+    let entries = store::mcp(conn).map_err(RpcError::internal)?;
     mcp::expand_effective(&mut effective, &entries);
-    let secrets = store::secrets(conn).map_err(internal)?;
+    let secrets = store::secrets(conn).map_err(RpcError::internal)?;
     effective.missing_secrets = effective
         .items
         .iter()
@@ -821,7 +825,7 @@ pub struct Plan {
 
 pub fn plan(core: &Core, machine: &MachineId) -> Result<Plan, RpcError> {
     let effective = resolve_for(core, Some(machine), None)?;
-    let versions = store::secrets(core.conn()).map_err(internal)?;
+    let versions = store::secrets(core.conn()).map_err(RpcError::internal)?;
     // Settings and providers
     let settings = crate::settings::for_machine(core, machine)?;
     let mut secrets: BTreeSet<String> = effective
@@ -845,9 +849,9 @@ pub fn plan(core: &Core, machine: &MachineId) -> Result<Plan, RpcError> {
     } else {
         serde_json::to_vec(&serde_json::json!({ "items": items, "secrets": used, "settings": settings }))
     }
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     Ok(Plan {
-        rev: store::rev(core.conn()).map_err(internal)?,
+        rev: store::rev(core.conn()).map_err(RpcError::internal)?,
         hash: crate::blobs::hex(&Sha256::digest(&canonical)),
         effective,
         secrets,
@@ -891,7 +895,7 @@ pub(crate) fn machine_states(core: &Core) -> Result<Vec<MachineState>, RpcError>
 }
 
 fn status(core: &Core) -> Result<Reply, RpcError> {
-    let applied = store::applied(core.conn()).map_err(internal)?;
+    let applied = store::applied(core.conn()).map_err(RpcError::internal)?;
     let mut machines = Vec::new();
     for machine in core.machines() {
         let plan = plan(core, &machine.id)?;
@@ -938,16 +942,16 @@ fn status(core: &Core) -> Result<Reply, RpcError> {
         });
     }
     Ok(Reply::Status {
-        rev: store::rev(core.conn()).map_err(internal)?,
+        rev: store::rev(core.conn()).map_err(RpcError::internal)?,
         machines,
     })
 }
 
 fn secret_list(core: &Core) -> Result<Reply, RpcError> {
-    let rows = store::loadouts(core.conn()).map_err(internal)?;
-    let entries = store::mcp(core.conn()).map_err(internal)?;
+    let rows = store::loadouts(core.conn()).map_err(RpcError::internal)?;
+    let entries = store::mcp(core.conn()).map_err(RpcError::internal)?;
     let secrets = store::secrets(core.conn())
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .into_iter()
         .map(|(name, row)| SecretInfo {
             used_by: rows

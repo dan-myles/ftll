@@ -8,7 +8,7 @@ use ftll_protocol::{ErrorCode, Reply, RpcError};
 use ftll_release::Version;
 use serde::{Deserialize, Serialize};
 
-use super::{Commander, Phase, current, internal, wire};
+use super::{Commander, Phase, current, wire};
 
 const HISTORY: usize = 32;
 
@@ -101,7 +101,7 @@ impl Rollout {
         self.rows
             .iter_mut()
             .find(|row| row.participant.target == *target)
-            .ok_or_else(|| bad("This machine isn't in the update."))
+            .ok_or_else(|| RpcError::bad_request("This machine isn't in the update."))
     }
 
     fn construct(&mut self) -> &mut Row {
@@ -202,28 +202,24 @@ impl Rollout {
     }
 }
 
-fn bad(reason: &str) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, reason)
-}
-
 /// Keep a single journal beside the verified downloads. Unlike the event log it
 /// must never travel with a backup restored onto another installation.
 pub(super) async fn load(commander: &Commander) -> Result<Option<Rollout>, RpcError> {
     let path = super::folder(commander).await.join("fleet.json");
     match tokio::fs::read(path).await {
         Ok(bytes) => {
-            let mut rollout: Rollout = serde_json::from_slice(&bytes).map_err(internal)?;
+            let mut rollout: Rollout = serde_json::from_slice(&bytes).map_err(RpcError::internal)?;
             if !matches!(
                 rollout.rows.first().map(|r| &r.participant.target),
                 Some(Target::Construct)
             ) {
-                return Err(internal("missing Construct in update journal"));
+                return Err(RpcError::internal("missing Construct in update journal"));
             }
             rollout.recover();
             Ok(Some(rollout))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(internal(e)),
+        Err(e) => Err(RpcError::internal(e)),
     }
 }
 
@@ -231,22 +227,24 @@ pub(super) async fn save(commander: &Commander, rollout: &Rollout) -> Result<(),
     let dir = super::folder(commander).await;
     let snapshot = rollout.clone();
     tokio::task::spawn_blocking(move || {
-        std::fs::create_dir_all(&dir).map_err(internal)?;
-        let mut staged = tempfile::NamedTempFile::new_in(&dir).map_err(internal)?;
-        serde_json::to_writer(&mut staged, &snapshot).map_err(internal)?;
-        staged.as_file().sync_all().map_err(internal)?;
-        staged.persist(dir.join("fleet.json")).map_err(internal)?;
+        std::fs::create_dir_all(&dir).map_err(RpcError::internal)?;
+        let mut staged = tempfile::NamedTempFile::new_in(&dir).map_err(RpcError::internal)?;
+        serde_json::to_writer(&mut staged, &snapshot).map_err(RpcError::internal)?;
+        staged.as_file().sync_all().map_err(RpcError::internal)?;
+        staged
+            .persist(dir.join("fleet.json"))
+            .map_err(RpcError::internal)?;
         Ok::<_, RpcError>(())
     })
     .await
-    .map_err(internal)??;
+    .map_err(RpcError::internal)??;
     commander.releases().state().rollout = Some(rollout.clone());
     Ok(())
 }
 
 async fn begin(commander: &Arc<Commander>, version: &str) -> Result<(), RpcError> {
     let live = commander.releases();
-    let selected = Version::parse(version).map_err(|_| bad("Invalid release version."))?;
+    let selected = Version::parse(version).map_err(|_| RpcError::bad_request("Invalid release version."))?;
     let status = super::status(commander).await;
     if let Some(rollout) = &status.fleet {
         if rollout.version == version {
@@ -262,21 +260,23 @@ async fn begin(commander: &Arc<Commander>, version: &str) -> Result<(), RpcError
                 .iter()
                 .any(|p| matches!(p.progress, Progress::Downloading { .. } | Progress::Restarting))
         {
-            return Err(bad("An update is still in progress."));
+            return Err(RpcError::bad_request("An update is still in progress."));
         }
     }
     if selected != current() {
         if !selected.cmp_precedence(&current()).is_gt()
             || !status.available.is_some_and(|a| a.version == version)
         {
-            return Err(bad("The available release changed. Check for updates again."));
+            return Err(RpcError::bad_request(
+                "The available release changed. Check for updates again.",
+            ));
         }
         if let Some(reason) = status.unsupported {
             return Err(RpcError::new(ErrorCode::Unsupported, reason));
         }
     }
     if matches!(status.phase, Phase::Applying { .. }) {
-        return Err(bad("The Construct is already restarting."));
+        return Err(RpcError::bad_request("The Construct is already restarting."));
     }
     let mut rows = vec![Row::new(
         Target::Construct,
@@ -326,7 +326,7 @@ pub(crate) async fn command(commander: &Arc<Commander>, command: Command) -> Res
                 .rollout
                 .clone()
                 .filter(|r| r.version.to_string() == version)
-                .ok_or_else(|| bad("This update is no longer active."))?;
+                .ok_or_else(|| RpcError::bad_request("This update is no longer active."))?;
             let row = rollout.find(&target)?;
             let Some(attempt) = retry else {
                 return Ok(Reply::Release(wire::Reply::Logs {
@@ -350,10 +350,10 @@ pub(crate) async fn command(commander: &Arc<Commander>, command: Command) -> Res
                 }
                 live.wake.notify_one();
             } else if attempt >= row.participant.attempt {
-                return Err(bad("Only a failed update can be retried."));
+                return Err(RpcError::bad_request("Only a failed update can be retried."));
             }
         }
-        _ => return Err(bad("Not a fleet update.")),
+        _ => return Err(RpcError::bad_request("Not a fleet update.")),
     }
     Ok(Reply::Release(wire::Reply::Status {
         status: Box::new(super::status(commander).await),

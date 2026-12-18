@@ -6,9 +6,7 @@ use ftll_protocol::hub::InboxKind;
 use ftll_protocol::queue::{self, Answer, Entry, Kind};
 use ftll_protocol::{Event, autopilot as ap};
 
-use super::{
-    Binding, Connection, Core, Job, Millis, RpcError, State, audit, blocked, changed, conflict, internal,
-};
+use super::{Binding, Connection, Core, Job, Millis, RpcError, State, audit, blocked, changed, conflict};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -239,7 +237,7 @@ pub(super) fn reviewed(
 ) -> Result<(super::RepoKey, String, String), RpcError> {
     let expired = || conflict("This candidate has expired. Wait for a fresh check.");
     let job = super::job(core.conn(), thread)
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .ok_or_else(expired)?;
     let d = job
         .decisions
@@ -250,7 +248,7 @@ pub(super) fn reviewed(
     let view = job.view.as_ref().ok_or_else(expired)?;
     if Binding::resolve(core, thread)? != job.binding
         || super::delivery::confirmed(core.conn(), &job)
-            .map_err(internal)?
+            .map_err(RpcError::internal)?
             .is_none_or(|l| l.epoch != review.epoch)
     {
         return Err(expired());
@@ -277,10 +275,10 @@ pub(crate) fn answer(
             |r| r.get(0),
         )
         .optional()
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     let mut job: Job =
         serde_json::from_str(&json.ok_or_else(|| conflict("This decision is no longer open"))?)
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
     let d = job
         .decisions
         .iter()
@@ -296,7 +294,7 @@ pub(crate) fn answer(
         Answer::Dismiss => (),
         Answer::Text { text } if text == HOLD => (),
         _ if allow || matches!(answer, Answer::Text { text } if text == &entry.options[1]) => {
-            if blocked(conn).map_err(internal)? || (!start && job.paused) {
+            if blocked(conn).map_err(RpcError::internal)? || (!start && job.paused) {
                 return Err(conflict("Resume Autopilot and the Construct first"));
             }
             if Binding::resolve(core, &job.binding.thread)? != job.binding {
@@ -304,7 +302,7 @@ pub(crate) fn answer(
             }
             if start {
                 if super::job(conn, &job.binding.thread)
-                    .map_err(internal)?
+                    .map_err(RpcError::internal)?
                     .is_some_and(|j| j.binding != job.binding)
                 {
                     return Err(conflict("This thread already owns a different pull request"));
@@ -312,7 +310,7 @@ pub(crate) fn answer(
                 job.start(now);
             } else {
                 let mut repeat = None;
-                let lease = super::delivery::confirmed(conn, &job).map_err(internal)?;
+                let lease = super::delivery::confirmed(conn, &job).map_err(RpcError::internal)?;
                 if let Some(review) = job.reviews.get_mut(&d.cause) {
                     if !job.active || lease.is_none_or(|lease| lease.epoch != review.epoch) {
                         return Err(conflict("This candidate has expired. Wait for a fresh check."));
@@ -369,7 +367,7 @@ pub(crate) fn answer(
             now,
         )
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     changed(core);
     Ok(crate::queue::Answered::Here {
         question: false,

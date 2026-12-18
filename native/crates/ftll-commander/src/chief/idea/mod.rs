@@ -13,7 +13,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
 use self::routing::{Lead, Route};
-use super::{guard, internal};
+use super::guard;
 use crate::core::Core;
 use crate::queue::{Answered, claim_in};
 use crate::tools::agent::{Act, Agent, AgentTool};
@@ -112,14 +112,14 @@ fn submit(
     let existing = conn.query_row(
         "SELECT id FROM chief_ideas WHERE author = ?2 AND (request = ?1 OR (text = ?3 AND at >= ?4 AND state IN ('waiting','routed','planning'))) ORDER BY request = ?1 DESC, id DESC LIMIT 1",
         params![request.as_str(),author,text,now-600_000], |r| r.get::<_,i64>(0)
-    ).optional().map_err(internal)?;
+    ).optional().map_err(RpcError::internal)?;
     if let Some(id) = existing {
         return Ok(id);
     }
-    if super::project(conn).map_err(internal)?.is_none() {
+    if super::project(conn).map_err(RpcError::internal)?.is_none() {
         return Err(conflict("Open Construct once before submitting ideas."));
     }
-    if guard::paused(conn).map_err(internal)?.is_some() {
+    if guard::paused(conn).map_err(RpcError::internal)?.is_some() {
         return Err(conflict(
             "Construct is paused. Resume it before submitting an idea.",
         ));
@@ -130,11 +130,12 @@ fn submit(
             params![author, now - 60_000],
             |r| r.get(0),
         )
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     if recent >= 20 {
         return Err(conflict("Construct accepts 20 ideas a minute from each caller."));
     }
-    let route = routing::route(core, text, hint, agent.thread().map(|c| c.project())).map_err(internal)?;
+    let route =
+        routing::route(core, text, hint, agent.thread().map(|c| c.project())).map_err(RpcError::internal)?;
     let mut id = 0;
     core.write(Vec::new(), |tx| {
         let choices = match &route { Route::Direct(_) => "[]".into(), Route::Ask(leads) => serde_json::to_string(leads)? };
@@ -146,7 +147,7 @@ fn submit(
             Route::Ask(_) => guard::audit(tx, request, "idea.ask", Some(text), "Waiting for your choice", now)?,
         }
         Ok(())
-    }).map_err(internal)?;
+    }).map_err(RpcError::internal)?;
     core.hub_signal().bump();
     core.queue_signal().bump();
     Ok(id)
@@ -341,7 +342,7 @@ pub fn answer(
 ) -> Result<Answered, RpcError> {
     let id = rest.parse::<i64>().map_err(|_| conflict("Invalid idea."))?;
     let ask = pending(core.conn(), Some(id))
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .pop()
         .ok_or_else(|| conflict("This idea was already answered."))?;
     let label = match answer {
@@ -355,11 +356,11 @@ pub fn answer(
         .position(|o| o.label == label)
         .ok_or_else(|| conflict("Pick one of the offered swarms."))?;
     let lead = ask.leads.get(index);
-    if label != SKIP && guard::paused(core.conn()).map_err(internal)?.is_some() {
+    if label != SKIP && guard::paused(core.conn()).map_err(RpcError::internal)?.is_some() {
         return Err(conflict("Resume Construct before assigning this idea."));
     }
     if let Some(lead) = lead
-        && !lead.active(core).map_err(internal)?
+        && !lead.active(core).map_err(RpcError::internal)?
     {
         return Err(conflict(
             "That swarm is no longer accepting ideas. Choose another one.",
@@ -410,7 +411,7 @@ pub fn answer(
             now,
         )
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     Ok(Answered::Here {
         question: false,
         hub: true,
@@ -424,7 +425,7 @@ pub fn undo(core: &mut Core, request: RequestId, id: u64) -> Result<(), RpcError
             Ok((r.get(0)?, r.get(1)?))
         })
         .optional()
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     let Some((state, lead)) = row else {
         return Err(conflict("Unknown idea."));
     };
@@ -434,7 +435,7 @@ pub fn undo(core: &mut Core, request: RequestId, id: u64) -> Result<(), RpcError
     let Some(lead) = lead.filter(|_| state == "routed") else {
         return Err(conflict("This idea was not sent."));
     };
-    let lead: Lead = serde_json::from_str(&lead).map_err(internal)?;
+    let lead: Lead = serde_json::from_str(&lead).map_err(RpcError::internal)?;
     let now = core.now();
     core.write(Vec::new(), |tx| {
         let sql = if lead.captain.is_some() {
@@ -467,7 +468,7 @@ pub fn undo(core: &mut Core, request: RequestId, id: u64) -> Result<(), RpcError
             now,
         )
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     core.hub_signal().bump();
     Ok(())
 }

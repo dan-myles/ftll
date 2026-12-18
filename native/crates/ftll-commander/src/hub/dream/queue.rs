@@ -20,10 +20,6 @@ use crate::hub::memory::{self, Signed};
 pub const KEEP: &str = "Keep them";
 pub const DISMISS: &str = "Dismiss them";
 
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 fn plural(n: usize, one: &str) -> String {
     if n == 1 {
         format!("1 {one}")
@@ -91,8 +87,10 @@ pub fn answer(
     answer: &Answer,
     now: Millis,
 ) -> Result<String, RpcError> {
-    let (project, run) = rest.rsplit_once(':').ok_or_else(|| bad("no such entry"))?;
-    let run: u64 = run.parse().map_err(|_| bad("no such entry"))?;
+    let (project, run) = rest
+        .rsplit_once(':')
+        .ok_or_else(|| RpcError::bad_request("no such entry"))?;
+    let run: u64 = run.parse().map_err(|_| RpcError::bad_request("no such entry"))?;
     let project = ProjectId(project.to_owned());
     let found = super::load(core.conn(), run)
         .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?
@@ -102,7 +100,11 @@ pub fn answer(
         Answer::Text { text } if text == KEEP => Some(true),
         Answer::Text { text } if text == DISMISS => Some(false),
         Answer::Dismiss => None,
-        _ => return Err(bad(format!("answer {KEEP} or {DISMISS}, or dismiss it"))),
+        _ => {
+            return Err(RpcError::bad_request(format!(
+                "answer {KEEP} or {DISMISS}, or dismiss it"
+            )));
+        }
     };
     if let Some(keep) = keep {
         let habits = memory::habits(core.conn(), &project).map_err(RpcError::internal)?;

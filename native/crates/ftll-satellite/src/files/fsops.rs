@@ -21,10 +21,6 @@ use sha2::{Digest, Sha256};
 /// How much of a file's start decides whether it is binary.
 const SNIFF: usize = 8 * 1024;
 
-pub(crate) fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 /// What an I/O error means to the client.
 pub(crate) fn io_error(path: &str, error: &std::io::Error) -> RpcError {
     use std::io::ErrorKind as K;
@@ -43,11 +39,13 @@ pub(crate) fn io_error(path: &str, error: &std::io::Error) -> RpcError {
 /// component (git's own files are git's), `/`-separated. Confinement itself is the capability's.
 pub(crate) fn relative(path: &str) -> Result<PathBuf, RpcError> {
     if path.contains('\0') {
-        return Err(bad("a path may not contain NUL"));
+        return Err(RpcError::bad_request("a path may not contain NUL"));
     }
     let trimmed = path.trim_matches('/');
     if path.starts_with('/') && !trimmed.is_empty() || Path::new(path).is_absolute() {
-        return Err(bad(format!("{path} is not relative to the folder")));
+        return Err(RpcError::bad_request(format!(
+            "{path} is not relative to the folder"
+        )));
     }
     let relative = PathBuf::from(if trimmed.is_empty() { "." } else { trimmed });
     for component in relative.components() {
@@ -59,7 +57,9 @@ pub(crate) fn relative(path: &str) -> Result<PathBuf, RpcError> {
                 ));
             }
             Component::Prefix(_) | Component::RootDir => {
-                return Err(bad(format!("{path} is not relative to the folder")));
+                return Err(RpcError::bad_request(format!(
+                    "{path} is not relative to the folder"
+                )));
             }
             _ => {}
         }
@@ -81,7 +81,7 @@ pub(crate) fn open_root(root: &Path) -> Result<Dir, RpcError> {
 /// Check all names at one path together, with a byte budget across the checkout.
 pub fn missing(root: &Path, paths: &[Citation]) -> Result<files::Reply, RpcError> {
     if paths.len() > files::MAX_EXIST {
-        return Err(bad(format!(
+        return Err(RpcError::bad_request(format!(
             "ask about at most {} citations at once",
             files::MAX_EXIST
         )));
@@ -92,7 +92,7 @@ pub fn missing(root: &Path, paths: &[Citation]) -> Result<files::Reply, RpcError
         if let Citation::Symbol { name, .. } = citation
             && (name.is_empty() || name.len() > files::MAX_QUERY)
         {
-            return Err(bad("expected a short identifier"));
+            return Err(RpcError::bad_request("expected a short identifier"));
         }
         grouped.entry(citation.path()).or_default().push(index);
     }
@@ -308,7 +308,7 @@ pub fn read(root: &Path, path: &str) -> Result<FileContent, RpcError> {
     // The handle's own metadata: what was opened, not what the path names now.
     let meta = file.metadata().map_err(|e| io_error(path, &e))?;
     if !meta.is_file() {
-        return Err(bad(format!("{path} is not a file")));
+        return Err(RpcError::bad_request(format!("{path} is not a file")));
     }
     let size = meta.len();
     let content = |hash: String, body: Body| FileContent {
@@ -371,20 +371,20 @@ pub const STALE: &str =
 /// Saves `text` over `path` if its bytes still hash to `base`. Callers hold the path's write lock.
 pub fn write(root: &Path, path: &str, text: &str, base: &str) -> Result<(String, u64), RpcError> {
     if text.len() > MAX_SAVE {
-        return Err(bad(format!(
+        return Err(RpcError::bad_request(format!(
             "this edit is over the {} KB that can be saved here",
             MAX_SAVE / 1024
         )));
     }
     let rel = relative(path)?;
     if rel == Path::new(".") {
-        return Err(bad("name a file to save"));
+        return Err(RpcError::bad_request("name a file to save"));
     }
     let dir = open_root(root)?;
     let file = dir.open(&rel).map_err(|e| io_error(path, &e))?.into_std();
     let meta = file.metadata().map_err(|e| io_error(path, &e))?;
     if !meta.is_file() {
-        return Err(bad(format!("{path} is not a file")));
+        return Err(RpcError::bad_request(format!("{path} is not a file")));
     }
     if meta.len() > MAX_TEXT {
         return Err(RpcError::new(ErrorCode::Conflict, STALE));
@@ -410,7 +410,7 @@ pub fn write(root: &Path, path: &str, text: &str, base: &str) -> Result<(String,
         let name = rel
             .file_name()
             .and_then(|n| n.to_str())
-            .ok_or_else(|| bad(format!("{path} has no file name")))?;
+            .ok_or_else(|| RpcError::bad_request(format!("{path} has no file name")))?;
         let parent = rel.parent().unwrap_or(Path::new(""));
         let temp = parent.join(format!(".{name}.ftll-{}", uuid::Uuid::new_v4().simple()));
         let written = (|| -> std::io::Result<()> {

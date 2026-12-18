@@ -9,7 +9,7 @@ use ftll_protocol::{ErrorCode, Millis, ProjectId, RequestId, RpcError};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
-use super::{guard, id, internal, wire};
+use super::{guard, id, wire};
 use crate::captain::drive;
 use crate::core::Core;
 use crate::hub::{dream, memory::Refused};
@@ -215,7 +215,7 @@ pub fn decide(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     let (path, words, previous) =
         row.ok_or_else(|| RpcError::new(ErrorCode::NotFound, "Unknown proposal."))?;
     let decision = if revision.is_some() {
@@ -257,7 +257,8 @@ pub fn decide(
             record,
         )?;
     } else {
-        core.write(Vec::new(), |tx| record(tx)).map_err(internal)?;
+        core.write(Vec::new(), |tx| record(tx))
+            .map_err(RpcError::internal)?;
         core.hub_signal().bump();
     }
     Ok(())

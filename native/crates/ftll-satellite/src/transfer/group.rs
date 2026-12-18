@@ -165,31 +165,34 @@ impl<B: Backend> Orchestrator<B> {
         file: &Path,
         transfer: &str,
     ) -> Result<Workspace, RpcError> {
-        let ws = thread.workspace.as_deref().ok_or_else(|| bad("Missing layout"))?;
+        let ws = thread
+            .workspace
+            .as_deref()
+            .ok_or_else(|| RpcError::bad_request("Missing layout"))?;
         let layout = &ws.repositories;
         if layout.is_empty() || layout.len() != group.parts.len() || group.history.len() > MAX_HISTORY {
-            return Err(bad("Incomplete repository set"));
+            return Err(RpcError::bad_request("Incomplete repository set"));
         }
         let projects = self.projects_for(&owner.id, layout).await?;
         let mut source = fs::File::open(file).await.map_err(io)?;
         let mut left = source.metadata().await.map_err(io)?.len();
         if left > MAX_BLOB {
-            return Err(bad("This move exceeds the blob limit"));
+            return Err(RpcError::bad_request("This move exceeds the blob limit"));
         }
         let valid = |oid: &str| matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit());
         for (part, n) in &group.parts {
             if *n == 0 || *n > left || !valid(&part.head) || part.edits.as_deref().is_some_and(|s| !valid(s))
             {
-                return Err(bad("Invalid Git bundle manifest"));
+                return Err(RpcError::bad_request("Invalid Git bundle manifest"));
             }
             left -= n;
         }
         if left != 0 {
-            return Err(bad("Unexpected bytes in Git bundles"));
+            return Err(RpcError::bad_request("Unexpected bytes in Git bundles"));
         }
         let parent = file
             .parent()
-            .ok_or_else(|| bad("Missing transfer directory"))?
+            .ok_or_else(|| RpcError::bad_request("Missing transfer directory"))?
             .to_owned();
         let staging = Staging::new(parent).await?;
         let mut bases = Vec::new();
@@ -202,7 +205,7 @@ impl<B: Backend> Orchestrator<B> {
                 .map_err(io)?
                 != *n
             {
-                return Err(bad("Incomplete bundle"));
+                return Err(RpcError::bad_request("Incomplete bundle"));
             }
             output.sync_all().await.map_err(io)?;
             drop(output);
@@ -254,7 +257,7 @@ impl<B: Backend> Orchestrator<B> {
         let arrived = prepared
             .workspace
             .as_ref()
-            .ok_or_else(|| bad("Missing imported worktrees"))?;
+            .ok_or_else(|| RpcError::bad_request("Missing imported worktrees"))?;
         let set: Set = self.group_targets(&thread.id, &owner.id, arrived).await?;
         for (i, target) in set.members.iter().enumerate() {
             let part = &group.parts[i].0;
@@ -306,7 +309,9 @@ impl<B: Backend> Orchestrator<B> {
         };
         let (layout, branch, _): (Vec<ftll_protocol::git::Repository>, String, Vec<String>) =
             serde_json::from_slice(&bytes).map_err(io)?;
-        let owner = layout.first().ok_or_else(|| bad("Missing repository owner"))?;
+        let owner = layout
+            .first()
+            .ok_or_else(|| RpcError::bad_request("Missing repository owner"))?;
         let projects = self.projects_for(&owner.project, &layout).await?;
         let root = home.join(&tag);
         let ws = Workspace {
@@ -320,7 +325,7 @@ impl<B: Backend> Orchestrator<B> {
             commons.push(
                 workspace::common_dir(Path::new(&p.path))
                     .await?
-                    .ok_or_else(|| bad("Missing imported repository"))?,
+                    .ok_or_else(|| RpcError::bad_request("Missing imported repository"))?,
             );
         }
         let _held = crate::git::group::lock_all(&self.git, commons.iter().map(PathBuf::as_path)).await;

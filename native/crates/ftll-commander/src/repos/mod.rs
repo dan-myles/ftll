@@ -107,10 +107,6 @@ use ftll_protocol::placement::{Delivery, Place};
 use ftll_protocol::repos::RepoKey;
 use ftll_protocol::{Command as MachineCommand, ErrorCode, MachineId, ProjectId, Reply, RequestId, RpcError};
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn request(what: &str) -> RequestId {
     RequestId(format!("repos-{what}-{}", crate::build::random_suffix()))
 }
@@ -124,7 +120,7 @@ pub(super) async fn checkout(
     let project = commander
         .read(move |core| core.project(&id))
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .filter(|p| !p.sidebar.scratch && p.checkouts.iter().any(|c| &c.machine == machine))
         .ok_or_else(|| RpcError::new(ErrorCode::Forbidden, "No checkout of this project here"))?;
     match (project.repo, project.remote) {
@@ -159,7 +155,7 @@ pub async fn add(
     let existing = commander
         .read(move |core| core.projects())
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .into_iter()
         .find(|p| p.repo.as_ref() == Some(&wanted) && !p.sidebar.scratch);
     if let Some(project) = &existing
@@ -178,7 +174,7 @@ pub async fn add(
             project: existing.map(|project| project.id),
         };
         let Step::Clone { mut job } = carry::ask(commander, &machine, prepare).await? else {
-            return Err(internal("Expected a reserved checkout"));
+            return Err(RpcError::internal("Expected a reserved checkout"));
         };
         job.machine = Some(machine.clone());
         if !job.state.ended() {
@@ -251,7 +247,7 @@ pub async fn copy_for_thread(
     let Some(project) = commander
         .read(move |core| core.project(&id))
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
     else {
         return Ok(());
     };
@@ -267,7 +263,7 @@ pub async fn copy_for_thread(
     let Some(project) = commander
         .read(move |core| core.project(&id))
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
     else {
         return Ok(());
     };

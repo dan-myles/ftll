@@ -17,7 +17,7 @@ use super::forge::{
     Comment, ForgeError, Gh, Login, OUTPUT, Outcome, Review, Rollup, checks_of, login, millis, remarks_of,
     review_of, state_of, summarize,
 };
-use super::{bad, parse, pr::forge_error};
+use super::{parse, pr::forge_error};
 use crate::orchestrator::{Orchestrator, internal, not_found};
 
 /// What `gh pr list` is asked for.
@@ -515,10 +515,10 @@ impl<B: Backend> Orchestrator<B> {
                 limit,
             } => {
                 if captain.is_some() {
-                    return Err(bad("Only the construct can filter by swarm."));
+                    return Err(RpcError::bad_request("Only the construct can filter by swarm."));
                 }
                 if !query_ok(&query) {
-                    return Err(bad(format!(
+                    return Err(RpcError::bad_request(format!(
                         "A search is at most {MAX_QUERY} characters on one line"
                     )));
                 }
@@ -549,7 +549,7 @@ impl<B: Backend> Orchestrator<B> {
             } => self.review_guide(&source, project, number, thread, head).await?,
             Command::Act { number, act, .. } => {
                 if let Some(why) = act.invalid() {
-                    return Err(bad(why));
+                    return Err(RpcError::bad_request(why));
                 }
                 let source::Source::Local { forge, .. } = source else {
                     return Err(RpcError::new(

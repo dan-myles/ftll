@@ -11,7 +11,6 @@ use rusqlite::{OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex as Turn;
 
-use super::internal;
 use crate::Commander;
 
 pub(crate) const SUBJECT: Subject = Subject {
@@ -55,7 +54,8 @@ pub(super) async fn once(
         .turn((key.clone(), number))
         .lock_owned()
         .await;
-    let intent: [u8; 32] = Sha256::digest(serde_json::to_vec(&(key, command)).map_err(internal)?).into();
+    let intent: [u8; 32] =
+        Sha256::digest(serde_json::to_vec(&(key, command)).map_err(RpcError::internal)?).into();
     let id = request.clone();
     let kept = commander
         .with(move |inner| {
@@ -68,7 +68,7 @@ pub(super) async fn once(
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             if let Some((before, outcome)) = existing {
                 if before != intent {
                     return Err(RpcError::new(
@@ -82,15 +82,17 @@ pub(super) async fn once(
                         "GitHub may have applied this change. Refresh before trying again.",
                     )
                 })?;
-                return serde_json::from_str::<Outcome>(&json).map(Some).map_err(internal);
+                return serde_json::from_str::<Outcome>(&json)
+                    .map(Some)
+                    .map_err(RpcError::internal);
             }
             db.execute("DELETE FROM forge_edits WHERE at < ?1", [now - 30 * 86_400_000])
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             db.execute(
                 "INSERT INTO forge_edits(request,intent,at) VALUES(?1,?2,?3)",
                 params![id.as_str(), intent, now],
             )
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
             Ok(None)
         })
         .await?;
@@ -104,7 +106,7 @@ pub(super) async fn once(
         _ => send.await,
     };
     *last = Some((intent, answer.clone()));
-    let json = serde_json::to_string(&answer).map_err(internal)?;
+    let json = serde_json::to_string(&answer).map_err(RpcError::internal)?;
     commander
         .with(move |inner| {
             inner.core.conn().execute(
@@ -113,7 +115,7 @@ pub(super) async fn once(
             )
         })
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     answer
 }
 

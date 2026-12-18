@@ -651,14 +651,6 @@ fn digest(core: &Core, bucket: Millis, interval: Millis) -> crate::Result<Option
 
 // Answers
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 /// What an answer the core took means for the commander around it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answered {
@@ -680,12 +672,15 @@ pub struct Route {
 /// Answers entry `key` with `answer`, under the core's lock. The first answer wins.
 pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result<Answered, RpcError> {
     if key.len() > 512 {
-        return Err(bad("no such entry"));
+        return Err(RpcError::bad_request("no such entry"));
     }
     if let Answer::Text { text } = &answer
         && (text.trim().is_empty() || text.len() > queue::MAX_ANSWER)
     {
-        return Err(bad(format!("an answer is 1 to {} bytes", queue::MAX_ANSWER)));
+        return Err(RpcError::bad_request(format!(
+            "an answer is 1 to {} bytes",
+            queue::MAX_ANSWER
+        )));
     }
     let answer = match answer {
         Answer::Text { text } => Answer::Text {
@@ -693,7 +688,7 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
         },
         other => other,
     };
-    let held = claim(core.conn(), key).map_err(internal)?;
+    let held = claim(core.conn(), key).map_err(RpcError::internal)?;
     let attempt = match &held {
         Some(claim) if claim.answer == answer && claim.state != "failed" => return Ok(Answered::Again),
         Some(claim) if claim.state != "failed" => {
@@ -705,7 +700,9 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
         Some(claim) => claim.attempt + 1,
         None => 0,
     };
-    let (kind, rest) = key.split_once(':').ok_or_else(|| bad("no such entry"))?;
+    let (kind, rest) = key
+        .split_once(':')
+        .ok_or_else(|| RpcError::bad_request("no such entry"))?;
     match kind {
         "notice" => crate::hub::outbox::answer(core, key, &NoticeId(rest.to_owned()), answer, now),
         // Autopilot (AP1)
@@ -719,29 +716,31 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
             let text = match &answer {
                 Answer::Text { text } => text,
                 Answer::Dismiss => &dismissed,
-                _ => return Err(bad("an agent's question takes words")),
+                _ => return Err(RpcError::bad_request("an agent's question takes words")),
             };
             let id = ftll_protocol::tool::QuestionId(rest.to_owned());
             let title = crate::tools::ask::text_of(core, &id)
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "no such question"))?;
             crate::tools::ask::answer(core, &id, text.clone())?;
-            record(core, key, &title, &answer, 0, "done", None, now).map_err(internal)?;
+            record(core, key, &title, &answer, 0, "done", None, now).map_err(RpcError::internal)?;
             Ok(Answered::Here {
                 question: true,
                 hub: false,
             })
         }
         "approval" | "input" => {
-            let (thread, request) = rest.split_once(':').ok_or_else(|| bad("no such entry"))?;
+            let (thread, request) = rest
+                .split_once(':')
+                .ok_or_else(|| RpcError::bad_request("no such entry"))?;
             let (thread, request) = (ThreadId(thread.to_owned()), ApprovalId(request.to_owned()));
             let store = core
                 .thread_store(&thread)
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "no such thread"))?;
             let item = store
                 .request_item(&thread, &request)
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .filter(|item| item.status == ItemStatus::Running)
                 .ok_or_else(|| {
                     RpcError::new(
@@ -751,13 +750,14 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
                 })?;
             let (title, command) = route(&thread, &item, &answer)?;
             let route = Route { thread, command };
-            record(core, key, &title, &answer, attempt, "sending", Some(&route), now).map_err(internal)?;
+            record(core, key, &title, &answer, attempt, "sending", Some(&route), now)
+                .map_err(RpcError::internal)?;
             Ok(Answered::Routed)
         }
         // Artifacts (H5): words reply to the comment, a dismissal resolves it.
         "artifact" => {
             let title = crate::hub::artifact::queue_answer(core, key, rest, &answer, now)?;
-            record(core, key, &title, &answer, 0, "done", None, now).map_err(internal)?;
+            record(core, key, &title, &answer, 0, "done", None, now).map_err(RpcError::internal)?;
             Ok(Answered::Here {
                 question: false,
                 hub: true,
@@ -774,7 +774,9 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
             let mut hub = false;
             if let (Some(("breaker", tail)), Answer::Text { text }) = (rest.split_once(':'), &answer) {
                 if text != RESUME {
-                    return Err(bad("this alert's answer is Resume, or dismiss it"));
+                    return Err(RpcError::bad_request(
+                        "this alert's answer is Resume, or dismiss it",
+                    ));
                 }
                 let project = tail.rsplit_once(':').map_or(tail, |(project, _)| project);
                 let reset = ftll_protocol::hub::Command::Reset {
@@ -783,13 +785,13 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
                 crate::hub::apply(core, &RequestId(format!("queue/{key}")), reset, now)?;
                 hub = true;
             }
-            record(core, key, title, &answer, 0, "done", None, now).map_err(internal)?;
+            record(core, key, title, &answer, 0, "done", None, now).map_err(RpcError::internal)?;
             Ok(Answered::Here { question: false, hub })
         }
         // Board: carried back to its Board, as the user.
         "board" => {
             let title = crate::hub::board::queue::answer(core, key, rest, &answer)?;
-            record(core, key, &title, &answer, 0, "done", None, now).map_err(internal)?;
+            record(core, key, &title, &answer, 0, "done", None, now).map_err(RpcError::internal)?;
             Ok(Answered::Here {
                 question: false,
                 hub: true,
@@ -798,13 +800,13 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
         // Dreaming (H8): kept or dismissed as the user.
         "dream" => {
             let title = crate::hub::dream::queue::answer(core, key, rest, &answer, now)?;
-            record(core, key, &title, &answer, 0, "done", None, now).map_err(internal)?;
+            record(core, key, &title, &answer, 0, "done", None, now).map_err(RpcError::internal)?;
             Ok(Answered::Here {
                 question: false,
                 hub: true,
             })
         }
-        _ => Err(bad("no such entry")),
+        _ => Err(RpcError::bad_request("no such entry")),
     }
 }
 
@@ -821,7 +823,7 @@ fn route(thread: &ThreadId, item: &TurnItem, answer: &Answer) -> Result<(String,
             Answer::Approval { decision },
         ) => {
             if *decision == ApprovalDecision::Always && always.is_empty() {
-                return Err(bad("this request can't be always allowed"));
+                return Err(RpcError::bad_request("this request can't be always allowed"));
             }
             let TurnItemBody::ApprovalRequest { resources, .. } = &item.body else {
                 unreachable!("matched above")
@@ -835,7 +837,9 @@ fn route(thread: &ThreadId, item: &TurnItem, answer: &Answer) -> Result<(String,
                 },
             ))
         }
-        (TurnItemBody::ApprovalRequest { .. }, _) => Err(bad("an approval takes allow or deny")),
+        (TurnItemBody::ApprovalRequest { .. }, _) => {
+            Err(RpcError::bad_request("an approval takes allow or deny"))
+        }
         (
             TurnItemBody::UserInputRequest {
                 request,
@@ -849,10 +853,12 @@ fn route(thread: &ThreadId, item: &TurnItem, answer: &Answer) -> Result<(String,
                 Answer::Dismiss => None,
                 Answer::Text { text } => {
                     let [question] = questions.as_slice() else {
-                        return Err(bad("this one has several questions: answer each"));
+                        return Err(RpcError::bad_request(
+                            "this one has several questions: answer each",
+                        ));
                     };
                     if question.multiple {
-                        return Err(bad("this one takes several picks: answer each"));
+                        return Err(RpcError::bad_request("this one takes several picks: answer each"));
                     }
                     let value = match question
                         .options
@@ -861,17 +867,19 @@ fn route(thread: &ThreadId, item: &TurnItem, answer: &Answer) -> Result<(String,
                     {
                         Some(option) => option.value.clone(),
                         None if question.custom => text.clone(),
-                        None => return Err(bad("pick one of its options")),
+                        None => return Err(RpcError::bad_request("pick one of its options")),
                     };
                     Some(BTreeMap::from([(question.key.clone(), vec![value])]))
                 }
                 Answer::Answers { answers } => {
                     if answers.keys().any(|key| !questions.iter().any(|q| q.key == *key)) {
-                        return Err(bad("those answers name questions it didn't ask"));
+                        return Err(RpcError::bad_request(
+                            "those answers name questions it didn't ask",
+                        ));
                     }
                     Some(answers.clone())
                 }
-                Answer::Approval { .. } => return Err(bad("a question takes words")),
+                Answer::Approval { .. } => return Err(RpcError::bad_request("a question takes words")),
             };
             let named = questions
                 .first()
@@ -886,7 +894,7 @@ fn route(thread: &ThreadId, item: &TurnItem, answer: &Answer) -> Result<(String,
                 },
             ))
         }
-        _ => Err(bad("no such entry")),
+        _ => Err(RpcError::bad_request("no such entry")),
     }
 }
 
@@ -952,12 +960,14 @@ pub fn pause(core: &mut Core, until: Option<Millis>, now: Millis) -> Result<(), 
     if let Some(until) = until
         && (until <= now || until - now > MAX_PAUSE)
     {
-        return Err(bad("do not disturb lasts from a minute to a week"));
+        return Err(RpcError::bad_request(
+            "do not disturb lasts from a minute to a week",
+        ));
     }
-    let from: Option<Millis> = state(core.conn(), key::DND_FROM).map_err(internal)?;
-    let on = dnd_until(core, now).map_err(internal)?.is_some();
+    let from: Option<Millis> = state(core.conn(), key::DND_FROM).map_err(RpcError::internal)?;
+    let on = dnd_until(core, now).map_err(RpcError::internal)?.is_some();
     let brief = match (until, from) {
-        (None, Some(from)) if on => Some(make_brief(core, from, now, true).map_err(internal)?),
+        (None, Some(from)) if on => Some(make_brief(core, from, now, true).map_err(RpcError::internal)?),
         _ => None,
     };
     let start = match until {
@@ -975,7 +985,7 @@ pub fn pause(core: &mut Core, until: Option<Millis>, now: Millis) -> Result<(), 
         }
         Ok(())
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     Ok(())
 }
 
@@ -1392,7 +1402,7 @@ pub async fn command(commander: &Arc<Commander>, command: queue::Command) -> Res
             let changed = commander
                 .with(move |inner| seen(&mut inner.core, ftll_store::now()))
                 .await
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             if changed {
                 commander.hub_signal().bump();
                 commander.queue_signal().bump();
@@ -1402,7 +1412,7 @@ pub async fn command(commander: &Arc<Commander>, command: queue::Command) -> Res
             if commander
                 .with(move |inner| dismiss_brief(&mut inner.core))
                 .await
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
             {
                 commander.queue_signal().bump();
             }
@@ -1416,14 +1426,14 @@ fn payload(id: &RequestId, queue: Queue) -> Result<Payload, RpcError> {
         subscription: id.clone(),
         item: StreamItem::Queue(Box::new(queue)),
     })
-    .map_err(internal)
+    .map_err(RpcError::internal)
 }
 
 async fn read_queue(commander: &Commander) -> Result<(Queue, Option<Millis>), RpcError> {
     let (mut queue, next) = commander
         .read(|core| snapshot(core, ftll_store::now()))
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     if queue.entries.iter().any(|e| e.secret_name.is_some()) {
         queue.one_password_available = crate::tools::ask::private::op_program().await.is_some();
     }

@@ -1,5 +1,5 @@
 //! Write a guide from GitHub's patch. An explicit model keeps unrelated chat history out.
-use super::{Orchestrator, Reply, bad, internal, not_found};
+use super::{Orchestrator, Reply, internal, not_found};
 use crate::git::actions::WRITING;
 use crate::orchestrator::backend_error;
 use ftll_backend::Backend;
@@ -38,7 +38,7 @@ impl<B: Backend> Orchestrator<B> {
                 .map_err(|_| RpcError::new(ErrorCode::Backend, "Reading the project’s models timed out."))?
                 .map_err(backend_error)?
                 .default
-                .ok_or_else(|| bad("Choose a text model or a thread model first."))?,
+                .ok_or_else(|| RpcError::bad_request("Choose a text model or a thread model first."))?,
         };
         let (page, (patch, cut)) = tokio::try_join!(source.page(&dir, number), source.diff(&dir, number))?;
         if page.head_oid != head || page.row.number != number || head.is_empty() {
@@ -63,7 +63,9 @@ impl<B: Backend> Orchestrator<B> {
             paths.push(&file.path);
         }
         if excerpts.is_empty() {
-            return Err(bad("No text changes are available for a guide."));
+            return Err(RpcError::bad_request(
+                "No text changes are available for a guide.",
+            ));
         }
         let context = serde_json::json!({
             "title":page.row.title,"base":page.row.base,

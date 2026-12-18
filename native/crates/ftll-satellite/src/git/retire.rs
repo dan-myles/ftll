@@ -11,7 +11,7 @@ use tokio::fs;
 use super::group::{directories, group_home, lock_all, verify};
 use super::run::{self, git};
 use super::workspace::{busy, common_dir};
-use super::{bad, conflict, git_error};
+use super::{conflict, git_error};
 use crate::orchestrator::{Orchestrator, internal};
 
 fn io(e: impl std::fmt::Display) -> RpcError {
@@ -43,7 +43,9 @@ pub(crate) async fn managed(ws: &Workspace) -> Result<(), RpcError> {
 async fn repair(project: &Project, path: &Path, common: &Path) -> Result<(), RpcError> {
     if fs::canonicalize(path).await.map_err(io)? != path || common_dir(path).await?.as_deref() != Some(common)
     {
-        return Err(bad("Unexpected repository at a parked worktree"));
+        return Err(RpcError::bad_request(
+            "Unexpected repository at a parked worktree",
+        ));
     }
     git(
         Path::new(&project.path),
@@ -103,18 +105,20 @@ impl<B: Backend> Orchestrator<B> {
         let tag = root
             .file_name()
             .and_then(|s| s.to_str())
-            .ok_or_else(|| bad("Invalid group folder"))?;
+            .ok_or_else(|| RpcError::bad_request("Invalid group folder"))?;
         if root.parent() != Some(&home) || tag.len() != 64 || !tag.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return Err(bad("This thread does not own that worktree root"));
+            return Err(RpcError::bad_request(
+                "This thread does not own that worktree root",
+            ));
         }
         let projects = self.projects_for(&thread.project, &ws.repositories).await?;
         let mut commons = Vec::new();
         for project in &projects {
             let dir = common_dir(Path::new(&project.path))
                 .await?
-                .ok_or_else(|| bad("Missing repository"))?;
+                .ok_or_else(|| RpcError::bad_request("Missing repository"))?;
             if commons.contains(&dir) {
-                return Err(bad("Two projects use the same repository"));
+                return Err(RpcError::bad_request("Two projects use the same repository"));
             }
             commons.push(dir);
         }
@@ -262,7 +266,7 @@ impl<B: Backend> Orchestrator<B> {
         let branches: Vec<String> =
             serde_json::from_str(ws.parked.as_deref().unwrap_or_default()).map_err(io)?;
         if branches.len() != ws.repositories.len() {
-            return Err(bad("Incomplete branch set"));
+            return Err(RpcError::bad_request("Incomplete branch set"));
         }
         finish_retirement(ws, &dirs.retired, &dirs.projects, &dirs.commons).await?;
         if !fs::try_exists(&dirs.root).await.map_err(io)? {
@@ -283,7 +287,10 @@ impl<B: Backend> Orchestrator<B> {
             }
             for (i, member) in ws.repositories.iter().enumerate() {
                 let path = dirs.opening.join(&member.folder);
-                let home = dirs.root.parent().ok_or_else(|| bad("Missing worktree root"))?;
+                let home = dirs
+                    .root
+                    .parent()
+                    .ok_or_else(|| RpcError::bad_request("Missing worktree root"))?;
                 directories(home, path.parent().unwrap().strip_prefix(home).map_err(io)?).await?;
                 if !fs::try_exists(&path).await.map_err(io)? {
                     git(

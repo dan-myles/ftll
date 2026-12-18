@@ -559,7 +559,10 @@ impl Trust {
     /// Every device, pending first, then by name.
     pub fn list(&self) -> Result<Vec<Device>, RpcError> {
         let state = lock(&self.state);
-        let mut devices = state.devices.list(&self.fingerprint()).map_err(internal)?;
+        let mut devices = state
+            .devices
+            .list(&self.fingerprint())
+            .map_err(RpcError::internal)?;
         for device in &mut devices {
             device.links = Self::live(&state, &device.id);
         }
@@ -613,7 +616,9 @@ impl Trust {
         fleet: Option<Vec<ftll_protocol::fleet::Duty>>,
     ) -> Result<Pairing, RpcError> {
         if fleet.is_some() && role != Role::Satellite {
-            return Err(bad("roles are for a satellite's pairing, not a client's"));
+            return Err(RpcError::bad_request(
+                "roles are for a satellite's pairing, not a client's",
+            ));
         }
         let iroh = match transport {
             None => {
@@ -629,7 +634,11 @@ impl Trust {
                 true
             }
             Some("tcp") => false,
-            Some(other) => return Err(bad(format!("a pairing link is over iroh or tcp, not {other:?}"))),
+            Some(other) => {
+                return Err(RpcError::bad_request(format!(
+                    "a pairing link is over iroh or tcp, not {other:?}"
+                )));
+            }
         };
         let scopes = match role {
             Role::Client => scopes::normalize(if scopes.is_empty() {
@@ -639,11 +648,11 @@ impl Trust {
             }),
             Role::Satellite if scopes.is_empty() => Vec::new(),
             Role::Satellite => {
-                return Err(bad(
+                return Err(RpcError::bad_request(
                     "satellites have one fixed set of abilities; scopes are for clients",
                 ));
             }
-            Role::Commander => return Err(bad("a fleet has only one construct")),
+            Role::Commander => return Err(RpcError::bad_request("a fleet has only one construct")),
         };
         if let Some(scope) = scopes.iter().find(|scope| !issuer.has(**scope)) {
             return Err(RpcError::new(
@@ -653,7 +662,9 @@ impl Trust {
         }
         let ttl = Duration::from_secs(u64::from(ttl_secs.unwrap_or(devices::DEFAULT_TTL_SECS)));
         if ttl.is_zero() || ttl > devices::MAX_TTL {
-            return Err(bad("a pairing link lasts between 1 second and 1 day"));
+            return Err(RpcError::bad_request(
+                "a pairing link lasts between 1 second and 1 day",
+            ));
         }
         let iroh_target = if iroh { self.iroh_advertised() } else { None };
         let advertised = lock(&self.advertised).clone();
@@ -673,7 +684,7 @@ impl Trust {
         if let Some(host) = host {
             if let Some(endpoint) = &mut endpoint {
                 *endpoint = Endpoint::parse(&format!("{host}:{}", endpoint.port))
-                    .map_err(|error| bad(error.to_string()))?;
+                    .map_err(|error| RpcError::bad_request(error.to_string()))?;
             }
             if let Some(target) = &mut iroh_target {
                 // The direct address and the relay's host both become `host`.
@@ -681,7 +692,9 @@ impl Trust {
                     .trim_start_matches('[')
                     .trim_end_matches(']')
                     .parse()
-                    .map_err(|_| bad(format!("over iroh --host takes an IP address, not {host:?}")))?;
+                    .map_err(|_| {
+                        RpcError::bad_request(format!("over iroh --host takes an IP address, not {host:?}"))
+                    })?;
                 for addr in &mut target.addrs {
                     addr.set_ip(ip);
                 }
@@ -694,7 +707,9 @@ impl Trust {
                     };
                     let moved = format!("{}://{shown}:{port}", url.scheme())
                         .parse()
-                        .map_err(|error| bad(format!("{host:?} can't be a relay's host: {error}")))?;
+                        .map_err(|error| {
+                            RpcError::bad_request(format!("{host:?} can't be a relay's host: {error}"))
+                        })?;
                     target.relay = pairing::RelayHint::Commander(moved);
                 }
             }
@@ -709,7 +724,7 @@ impl Trust {
                 .issue(role, &scopes, now, expires, fleet.as_deref())
                 .map_err(|error| match error {
                     devices::Error::Refused(message) => RpcError::new(ErrorCode::Conflict, message),
-                    other => internal(other),
+                    other => RpcError::internal(other),
                 })?
         };
         let (link, fingerprint) = match (iroh_target, endpoint) {
@@ -815,19 +830,11 @@ fn device_name(name: &str) -> Result<String, Refusal> {
     Ok(name.to_owned())
 }
 
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn rpc(error: devices::Error) -> RpcError {
     match error {
         devices::Error::NotFound(message) => RpcError::new(ErrorCode::NotFound, message),
         devices::Error::Refused(message) => RpcError::new(ErrorCode::Conflict, message),
-        other => internal(other),
+        other => RpcError::internal(other),
     }
 }
 
@@ -942,7 +949,7 @@ pub async fn command(
         ),
     })
     .await;
-    outcome.unwrap_or_else(|error| Some(Err(internal(error))))
+    outcome.unwrap_or_else(|error| Some(Err(RpcError::internal(error))))
 }
 
 #[cfg(test)]

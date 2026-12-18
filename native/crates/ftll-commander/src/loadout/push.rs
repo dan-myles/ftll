@@ -85,7 +85,7 @@ async fn push(
         .read(move |core| {
             let plan = plan(core, &wanted)?;
             let applied = store::applied(core.conn())
-                .map_err(super::internal)?
+                .map_err(RpcError::internal)?
                 .remove(&wanted)
                 .unwrap_or_default();
             Ok::<_, RpcError>((plan, applied))
@@ -110,7 +110,7 @@ async fn push(
     let bundle = match commander
         .read(move |core| {
             if !core.is_current(&wanted, generation)
-                || store::rev(core.conn()).map_err(super::internal)? != plan.rev
+                || store::rev(core.conn()).map_err(RpcError::internal)? != plan.rev
             {
                 return Err(RpcError::new(
                     ftll_protocol::ErrorCode::Conflict,

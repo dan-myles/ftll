@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use super::{
-    bad, conflict, git_error,
+    conflict, git_error,
     group::Set,
     ops,
     run::{self, git},
@@ -19,7 +19,7 @@ fn validate(paths: &[String]) -> Result<(), RpcError> {
         || paths.len() > MAX_RESTORE_FILES
         || paths.iter().map(String::len).sum::<usize>() > 96 * 1024
     {
-        return Err(bad(
+        return Err(RpcError::bad_request(
             "Choose between 1 and 1,000 files with at most 96 KiB of paths",
         ));
     }
@@ -28,7 +28,9 @@ fn validate(paths: &[String]) -> Result<(), RpcError> {
         .any(|p| p.contains('\0') || p.split('/').any(|c| matches!(c, "" | "." | "..")))
         || paths.iter().collect::<HashSet<_>>().len() != paths.len()
     {
-        return Err(bad("Choose each file once, relative to the repository"));
+        return Err(RpcError::bad_request(
+            "Choose each file once, relative to the repository",
+        ));
     }
     Ok(())
 }
@@ -102,7 +104,9 @@ pub(super) async fn restore(
     validate(paths)?;
     let known: HashSet<_> = plan.files.iter().map(|f| f.path.as_str()).collect();
     if !paths.iter().all(|p| known.contains(p.as_str())) {
-        return Err(bad("Choose files from the current restore plan"));
+        return Err(RpcError::bad_request(
+            "Choose files from the current restore plan",
+        ));
     }
     let mut current = set.decode(&plan.now)?;
     let before = set.decode(to)?;

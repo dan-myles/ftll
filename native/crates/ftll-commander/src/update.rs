@@ -16,17 +16,15 @@ use ftll_protocol::{Command as MachineCommand, ErrorCode, MachineId, Reply, Requ
 use crate::Commander;
 use crate::server::router::forward;
 
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 /// `update.*` from an app.
 pub async fn command(commander: &Arc<Commander>, id: RequestId, command: Command) -> Result<Reply, RpcError> {
     match command {
         Command::Machine { machine } => update_machine(commander, id, machine).await,
-        Command::Apply { .. } => Err(bad("only a construct sends update.apply, to its own satellites")),
+        Command::Apply { .. } => Err(RpcError::bad_request(
+            "only a construct sends update.apply, to its own satellites",
+        )),
         // Auto-updates (U7)
-        Command::Release { .. } => Err(bad(
+        Command::Release { .. } => Err(RpcError::bad_request(
             "only a construct sends update.release, to its own satellites",
         )),
         Command::Fleet { .. } | Command::Retry { .. } | Command::Logs { .. } => {

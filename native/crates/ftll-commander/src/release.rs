@@ -146,10 +146,6 @@ pub fn current() -> Version {
     Version::parse(ftll_link::build::version()).expect("the workspace version is semver")
 }
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 /// `updates.channel`, `updates.auto` and `updates.window`.
 async fn policy(commander: &Commander) -> (Channel, bool, String) {
     commander
@@ -354,14 +350,14 @@ async fn running(commander: &Commander, machine: Option<&MachineId>) -> Result<B
         .read(move |core| {
             let threads = core
                 .shell_snapshot()
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .threads
                 .iter()
                 .filter(|thread| thread.status == ThreadStatus::Running)
                 .filter(|thread| machine.is_none() || thread.machine == machine)
                 .count() as u32;
             let builds = crate::build::busy(core)
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .into_iter()
                 .filter(|(id, _)| machine.as_ref().is_none_or(|m| m == id))
                 .map(|(_, count)| count)
@@ -610,9 +606,9 @@ async fn follow(commander: &Arc<Commander>) {
                     .await
                     .map_err(|error| match error {
                         ftll_link::LinkError::Remote(error) => error,
-                        other => internal(other),
+                        other => RpcError::internal(other),
                     }),
-                None => Err(internal("The machine disconnected before the update.")),
+                None => Err(RpcError::internal("The machine disconnected before the update.")),
             };
             let live = commander.releases();
             let mut state = live.state();
@@ -758,7 +754,7 @@ pub async fn command(commander: &Arc<Commander>, command: Command) -> Result<Rep
             live.wake.notify_one();
         }
         Command::Status => {}
-        _ => return Err(internal("not an auto-update command")),
+        _ => return Err(RpcError::internal("not an auto-update command")),
     }
     Ok(Reply::Release(wire::Reply::Status {
         status: Box::new(status(commander).await),

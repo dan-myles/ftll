@@ -30,7 +30,7 @@ use tokio::sync::Notify;
 use super::forge::{Detail, ForgeError, Outcome, Remark, selector};
 #[cfg(feature = "test-seams")]
 use super::forge::{Forge, Gh};
-use super::{bad, ops};
+use super::ops;
 use crate::orchestrator::{Orchestrator, internal, not_found};
 use crate::store::prs::Row;
 use crate::store::{Batch, now};
@@ -428,7 +428,9 @@ impl<B: Backend> Orchestrator<B> {
                             .map_err(internal)?
                             .is_some())
                 {
-                    return Err(bad("The pull request link changed during discovery"));
+                    return Err(RpcError::bad_request(
+                        "The pull request link changed during discovery",
+                    ));
                 }
                 let same = current.as_ref().is_some_and(|c| c.number == detail.number);
                 let pr = detail.thread_pr(same && current.as_ref().is_some_and(|c| c.watch));
@@ -475,8 +477,9 @@ impl<B: Backend> Orchestrator<B> {
     pub(crate) async fn pr_command(&self, command: Command) -> crate::store::Outcome {
         match command {
             Command::GitPrLink { thread, pr } => {
-                let selector = selector(&pr)
-                    .ok_or_else(|| bad(format!("“{pr}” is not a pull request number or URL")))?;
+                let selector = selector(&pr).ok_or_else(|| {
+                    RpcError::bad_request(format!("“{pr}” is not a pull request number or URL"))
+                })?;
                 let target = self.git_target(&thread).await?;
                 let detail = self
                     .git
@@ -538,7 +541,7 @@ impl<B: Backend> Orchestrator<B> {
                         ));
                     };
                     if watch && super::autopilot::bound(&inner.store, &id)? {
-                        return Err(bad("Turn off Autopilot before starting Watch"));
+                        return Err(RpcError::bad_request("Turn off Autopilot before starting Watch"));
                     }
                     if pr.watch == watch {
                         return Ok(());
@@ -584,8 +587,8 @@ impl<B: Backend> Orchestrator<B> {
     }
 
     async fn pr_resolve(&self, project: ProjectId, pr: String) -> crate::store::Outcome {
-        let selector =
-            selector(&pr).ok_or_else(|| bad(format!("“{pr}” is not a pull request number or URL")))?;
+        let selector = selector(&pr)
+            .ok_or_else(|| RpcError::bad_request(format!("“{pr}” is not a pull request number or URL")))?;
         let found = self
             .read(move |store| store.project(&project))
             .await

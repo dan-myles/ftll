@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 use super::{
     edits,
     github::{GitHub, Graph},
-    internal,
 };
 use crate::Commander;
 
@@ -342,7 +341,7 @@ pub(crate) async fn repository(
     let Some(project) = commander
         .read(move |core| core.project(&id))
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
     else {
         return Err(RpcError::new(
             ErrorCode::NotFound,

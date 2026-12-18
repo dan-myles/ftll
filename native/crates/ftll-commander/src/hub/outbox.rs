@@ -125,10 +125,6 @@ pub enum Sent {
     Repeat(NoticeId),
 }
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 pub(crate) fn load(conn: &rusqlite::Connection, id: &NoticeId) -> crate::Result<Option<Notice>> {
     let json: Option<String> = conn
         .query_row(
@@ -151,13 +147,17 @@ pub fn notify(
     now: Millis,
 ) -> Result<Sent, RpcError> {
     let conn = core.conn();
-    if let Some(known) = load(conn, &id).map_err(internal)? {
+    if let Some(known) = load(conn, &id).map_err(RpcError::internal)? {
         return Ok(Sent::New(known.id));
     }
-    let leads = crate::hub::pm_project(conn, thread).map_err(internal)?;
-    let chief = crate::chief::is_chief(conn, thread).map_err(internal)?
-        && crate::chief::project(conn).map_err(internal)?.as_ref() == Some(project);
-    if chief && crate::chief::guard::paused(conn).map_err(internal)?.is_some() {
+    let leads = crate::hub::pm_project(conn, thread).map_err(RpcError::internal)?;
+    let chief = crate::chief::is_chief(conn, thread).map_err(RpcError::internal)?
+        && crate::chief::project(conn).map_err(RpcError::internal)?.as_ref() == Some(project);
+    if chief
+        && crate::chief::guard::paused(conn)
+            .map_err(RpcError::internal)?
+            .is_some()
+    {
         return Err(RpcError::new(ErrorCode::Conflict, "Construct is paused."));
     }
     if !chief && leads.as_ref() != Some(project) {
@@ -176,7 +176,9 @@ pub fn notify(
             .map_err(|e| RpcError::new(ErrorCode::BadRequest, e.text))?;
     }
     let dedupe = ask.dedupe.clone().unwrap_or_else(|| ask.title.to_lowercase());
-    let window = crate::queue::policy(core).map_err(internal)?.dedupe_ms();
+    let window = crate::queue::policy(core)
+        .map_err(RpcError::internal)?
+        .dedupe_ms();
     if window > 0 {
         let held: Option<String> = core
             .conn()
@@ -187,11 +189,11 @@ pub fn notify(
                 |r| r.get(0),
             )
             .optional()
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
         if let Some(json) = held {
-            let mut notice: Notice = serde_json::from_str(&json).map_err(internal)?;
+            let mut notice: Notice = serde_json::from_str(&json).map_err(RpcError::internal)?;
             notice.repeats += 1;
-            let json = serde_json::to_string(&notice).map_err(internal)?;
+            let json = serde_json::to_string(&notice).map_err(RpcError::internal)?;
             let id = notice.id.clone();
             core.write(Vec::new(), move |tx| {
                 tx.execute(
@@ -200,7 +202,7 @@ pub fn notify(
                 )?;
                 Ok(())
             })
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
             return Ok(Sent::Repeat(notice.id));
         }
     }
@@ -211,7 +213,7 @@ pub fn notify(
             [project.as_str()],
             |r| r.get(0),
         )
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     if ask.level().queued() && open >= crate::queue::MAX_OPEN_NOTICES {
         return Err(RpcError::new(
             ErrorCode::Conflict,
@@ -259,7 +261,7 @@ pub fn notify(
         }
         Ok(())
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     tracing::info!(notice = %id, %project, "a swarm notified the user");
     Ok(Sent::New(id))
 }
@@ -292,7 +294,7 @@ pub fn answer(
     now: Millis,
 ) -> Result<Answered, RpcError> {
     let mut notice = load(core.conn(), id)
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("no notice {id}")))?;
     let words = match &answer {
         Answer::Text { text } => {
@@ -320,8 +322,8 @@ pub fn answer(
     }
     notice.answer = Some(words.clone());
     notice.answered_at = Some(now);
-    let json = serde_json::to_string(&notice).map_err(internal)?;
-    let answer_json = serde_json::to_string(&answer).map_err(internal)?;
+    let json = serde_json::to_string(&notice).map_err(RpcError::internal)?;
+    let answer_json = serde_json::to_string(&answer).map_err(RpcError::internal)?;
     let summary = match &answer {
         Answer::Dismiss => format!("The user dismissed \"{}\"", notice.title),
         _ => format!("The user answered \"{}\": {words}", notice.title),
@@ -375,7 +377,7 @@ pub fn answer(
         }
         crate::queue::claim_in(tx, &key, &title, &answer_json, 0, "done", None, now)
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     Ok(Answered::Here {
         question: false,
         hub: true,

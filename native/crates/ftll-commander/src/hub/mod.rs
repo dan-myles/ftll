@@ -609,10 +609,6 @@ pub fn snapshot(core: &Core, now: Millis) -> crate::Result<Hubs> {
 
 // Commands
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 /// A command's rows, written in the transaction that appends its events.
 type Write = Box<dyn FnOnce(&rusqlite::Transaction<'_>) -> crate::Result<()>>;
 
@@ -676,19 +672,19 @@ fn apply_inner(
             return reorder(core, projects, now);
         }
     };
-    if core.project(&project).map_err(internal)?.is_none() {
+    if core.project(&project).map_err(RpcError::internal)?.is_none() {
         return Err(RpcError::new(
             ErrorCode::NotFound,
             format!("no such project {project}"),
         ));
     }
-    let held = load(core.conn(), &project).map_err(internal)?;
+    let held = load(core.conn(), &project).map_err(RpcError::internal)?;
     let activate = !cleanup
         && matches!(
             command,
             hub::Command::Enable { .. } | hub::Command::Wake { .. } | hub::Command::Configure { .. }
         )
-        && crate::feedback::cleanup::quiet(core.conn(), &project).map_err(internal)?;
+        && crate::feedback::cleanup::quiet(core.conn(), &project).map_err(RpcError::internal)?;
     let refused = |message: &str| RpcError::new(ErrorCode::BadRequest, message.to_owned());
     let mut events = Vec::new();
     let write: Write = match command {
@@ -715,11 +711,11 @@ fn apply_inner(
             if events.is_empty() && !activate {
                 return Ok(());
             }
-            let json = serde_json::to_string(&settings).map_err(internal)?;
+            let json = serde_json::to_string(&settings).map_err(RpcError::internal)?;
             let project = project.clone();
             // The first hub on: the feeders start at every mirror's end.
             let none_on = rows(core.conn())
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .iter()
                 .all(|row| !row.enabled);
             let ends: Vec<(ftll_protocol::LogId, ftll_protocol::Seq)> = if none_on {
@@ -753,7 +749,7 @@ fn apply_inner(
                     [request.as_str()],
                     |r| r.get::<_, bool>(0),
                 )
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
             {
                 return Ok(());
             }
@@ -765,7 +761,7 @@ fn apply_inner(
                 return core
                     .write(Vec::new(), |tx| remember_pause(tx, &request, now))
                     .map(|_| ())
-                    .map_err(internal);
+                    .map_err(RpcError::internal);
             }
             if row.pause_revision != expected_revision {
                 return Err(RpcError::new(
@@ -831,7 +827,7 @@ fn apply_inner(
                 project: project.clone(),
                 settings: settings.clone(),
             });
-            let json = serde_json::to_string(&settings).map_err(internal)?;
+            let json = serde_json::to_string(&settings).map_err(RpcError::internal)?;
             let project = project.clone();
             // Hub finish (H11): a model picked for the orchestrator is its session's from now on,
             // so a fresh session after rotation starts on it too.
@@ -910,7 +906,7 @@ fn apply_inner(
         }
         Ok(())
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     core.hub_signal().bump();
     Ok(())
 }
@@ -925,7 +921,7 @@ fn reorder(core: &mut Core, projects: Vec<ProjectId>, now: Millis) -> Result<(),
             format!("at most {} swarms at once", hub::MAX_REORDER),
         ));
     }
-    let held = rows(core.conn()).map_err(internal)?;
+    let held = rows(core.conn()).map_err(RpcError::internal)?;
     let mut order: Vec<ProjectId> = Vec::new();
     for project in &projects {
         if held.iter().any(|row| &row.project == project) && !order.contains(project) {
@@ -954,7 +950,7 @@ fn reorder(core: &mut Core, projects: Vec<ProjectId>, now: Millis) -> Result<(),
         }
         Ok(())
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     core.hub_signal().bump();
     Ok(())
 }
@@ -978,7 +974,7 @@ fn payload(id: &RequestId, hubs: Hubs) -> Result<Payload, RpcError> {
         subscription: id.clone(),
         item: StreamItem::Hub(Box::new(hubs)),
     })
-    .map_err(internal)
+    .map_err(RpcError::internal)
 }
 
 /// The hubs now, read once per change and shared by every client watching them ([`Shared`]).
@@ -996,7 +992,7 @@ pub async fn read_hubs(commander: &Commander) -> Result<Hubs, RpcError> {
     let hubs = commander
         .read(|core| snapshot(core, ftll_store::now()))
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     shared.reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     *last = Some((version, std::time::Instant::now(), Arc::new(hubs.clone())));
     Ok(hubs)

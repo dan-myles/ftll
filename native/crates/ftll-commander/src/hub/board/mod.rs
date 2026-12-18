@@ -313,14 +313,6 @@ pub struct Outcome {
 
 type Answer = Result<Outcome, RpcError>;
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message.into())
-}
-
 fn conflict(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::Conflict, message.into())
 }
@@ -507,17 +499,19 @@ pub fn task(conn: &rusqlite::Connection, project: &ProjectId, row: &Row) -> crat
 fn check_title(title: &str) -> Result<String, RpcError> {
     let title = title.trim();
     if title.is_empty() {
-        return Err(bad("a task needs a title"));
+        return Err(RpcError::bad_request("a task needs a title"));
     }
     if title.chars().count() > MAX_TITLE {
-        return Err(bad(format!("a title is at most {MAX_TITLE} characters")));
+        return Err(RpcError::bad_request(format!(
+            "a title is at most {MAX_TITLE} characters"
+        )));
     }
     Ok(title.to_owned())
 }
 
 fn check_body(what: &str, body: &str) -> Result<(), RpcError> {
     if body.len() > MAX_BODY {
-        return Err(bad(format!(
+        return Err(RpcError::bad_request(format!(
             "the {what} is {} bytes; the most is {MAX_BODY}",
             body.len()
         )));
@@ -534,10 +528,12 @@ fn check_labels(labels: &[String]) -> Result<Vec<String>, RpcError> {
     out.sort();
     out.dedup();
     if out.len() > MAX_LABELS {
-        return Err(bad(format!("a task has at most {MAX_LABELS} labels")));
+        return Err(RpcError::bad_request(format!(
+            "a task has at most {MAX_LABELS} labels"
+        )));
     }
     if let Some(long) = out.iter().find(|l| l.chars().count() > MAX_LABEL) {
-        return Err(bad(format!(
+        return Err(RpcError::bad_request(format!(
             "label {long:?} is longer than {MAX_LABEL} characters"
         )));
     }
@@ -553,20 +549,20 @@ fn check_artifacts(slugs: &[String]) -> Result<Vec<String>, RpcError> {
     out.sort();
     out.dedup();
     if out.len() > wire::MAX_TASK_ARTIFACTS {
-        return Err(bad(format!(
+        return Err(RpcError::bad_request(format!(
             "a task links at most {} artifacts",
             wire::MAX_TASK_ARTIFACTS
         )));
     }
     for slug in &out {
-        ftll_protocol::hub::artifact::check_slug(slug).map_err(bad)?;
+        ftll_protocol::hub::artifact::check_slug(slug).map_err(RpcError::bad_request)?;
     }
     Ok(out)
 }
 
 fn check_priority(priority: Option<u8>) -> Result<Option<u8>, RpcError> {
     match priority {
-        Some(p) if p > 3 => Err(bad("priority is 0 (urgent) to 3 (low)")),
+        Some(p) if p > 3 => Err(RpcError::bad_request("priority is 0 (urgent) to 3 (low)")),
         other => Ok(other),
     }
 }
@@ -586,13 +582,15 @@ fn check_deps(
     out.sort_unstable();
     out.dedup();
     if out.len() > MAX_DEPS {
-        return Err(bad(format!("a task depends on at most {MAX_DEPS} others")));
+        return Err(RpcError::bad_request(format!(
+            "a task depends on at most {MAX_DEPS} others"
+        )));
     }
     for on in &out {
         if Some(*on) == seq {
-            return Err(bad("a task can't depend on itself"));
+            return Err(RpcError::bad_request("a task can't depend on itself"));
         }
-        if load(conn, project, *on).map_err(internal)?.is_none() {
+        if load(conn, project, *on).map_err(RpcError::internal)?.is_none() {
             return Err(missing(*on));
         }
     }
@@ -603,12 +601,12 @@ fn check_deps(
         let mut stack = out.clone();
         while let Some(at) = stack.pop() {
             if at == seq {
-                return Err(bad(format!(
+                return Err(RpcError::bad_request(format!(
                     "that would make #{seq} depend on itself through others"
                 )));
             }
             if seen.insert(at) {
-                stack.extend(deps(conn, project, at).map_err(internal)?);
+                stack.extend(deps(conn, project, at).map_err(RpcError::internal)?);
             }
         }
     }
@@ -625,7 +623,7 @@ fn check_channel(channel: Option<&str>) -> Result<String, RpcError> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
-        return Err(bad(format!(
+        return Err(RpcError::bad_request(format!(
             "a channel is a short name of letters, digits, - and _ (at most {MAX_CHANNEL})"
         )));
     }
@@ -760,17 +758,17 @@ pub fn receipt(conn: &rusqlite::Connection, request: &RequestId) -> crate::Resul
 /// Applies `op` to `project`'s Board for `who`, once per `request`, on the commander's clock.
 pub fn apply(core: &mut Core, request: &RequestId, who: &Who, project: &ProjectId, op: Op) -> Answer {
     let now = core.now();
-    if let Some(kept) = receipt(core.conn(), request).map_err(internal)? {
+    if let Some(kept) = receipt(core.conn(), request).map_err(RpcError::internal)? {
         return kept;
     }
-    if core.project(project).map_err(internal)?.is_none() {
+    if core.project(project).map_err(RpcError::internal)?.is_none() {
         return Err(RpcError::new(
             ErrorCode::NotFound,
             format!("no such project {project}"),
         ));
     }
-    expire(core, now).map_err(internal)?;
-    let decided = decide(core, who, project, op, now).map_err(internal)?;
+    expire(core, now).map_err(RpcError::internal)?;
+    let decided = decide(core, who, project, op, now).map_err(RpcError::internal)?;
     commit(core, request, who, project, decided, now)
 }
 
@@ -784,7 +782,7 @@ pub(crate) fn issue_task(
 ) -> Result<u64, RpcError> {
     let request = RequestId(format!("feedback-task/{issue}"));
     // A commander upgraded between I1's separate writes can already have the Board receipt.
-    if let Some(kept) = receipt(core.conn(), &request).map_err(internal)? {
+    if let Some(kept) = receipt(core.conn(), &request).map_err(RpcError::internal)? {
         let task = kept?
             .task
             .ok_or_else(|| conflict("the Board didn't make the task"))?
@@ -796,12 +794,12 @@ pub(crate) fn issue_task(
             )?;
             Ok(())
         })
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
         return Ok(task);
     }
     let now = core.now();
     let who = if automatic { Who::Commander } else { Who::User };
-    let mut decided = decide(core, &who, project, op, now).map_err(internal)?;
+    let mut decided = decide(core, &who, project, op, now).map_err(RpcError::internal)?;
     let task = decided
         .answer
         .as_ref()
@@ -843,7 +841,7 @@ fn commit(
     } = decided;
     let conn = core.conn();
     let hub = crate::hub::load(conn, project)
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .filter(|row| row.enabled);
     // The orchestrator's own moves don't wake it.
     let by_pm = hub.as_ref().zip(who.thread()).is_some_and(|(hub, thread)| {
@@ -856,11 +854,11 @@ fn commit(
     };
     let actor = who.thread().cloned();
     let fires = crate::scheduler::fire::board(conn, project, actor.as_ref(), &effects.moves, request, now)
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     let mut events: Vec<Event> = effects.events.into_iter().map(Event::Board).collect();
     events.extend(fires.events);
     let notices = effects.notices;
-    let kept = serde_json::to_string(&answer).map_err(internal)?;
+    let kept = serde_json::to_string(&answer).map_err(RpcError::internal)?;
     let (project_w, request_w) = (project.clone(), request.clone());
     let fired = !fires.inserts.is_empty();
     let sender = actor.clone();
@@ -892,7 +890,7 @@ fn commit(
         tx.execute("DELETE FROM board_notices WHERE state != 'pending' AND at < ?1", [now - KEEP])?;
         Ok(())
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     core.board_signal().bump();
     // The hub's snapshot and the decision queue carry what on its Board waits on the user.
     core.hub_signal().bump();
@@ -1222,7 +1220,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                 title,
             } = who
             else {
-                refuse!(bad("only an agent claims tasks"));
+                refuse!(RpcError::bad_request("only an agent claims tasks"));
             };
             let reserved: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM issues WHERE task_project = ?1 AND task_seq = ?2
@@ -1384,7 +1382,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
             }
             for (what, text) in [("branch", &branch), ("head", &head), ("pr", &pr)] {
                 if text.as_ref().is_some_and(|t| t.len() > 500) {
-                    refuse!(bad(format!("the {what} is too long")));
+                    refuse!(RpcError::bad_request(format!("the {what} is too long")));
                 }
             }
             let reviewed = branch.is_some() || head.is_some() || pr.is_some();
@@ -1718,7 +1716,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                 Err(e) => refuse!(e),
             };
             if body.trim().is_empty() {
-                refuse!(bad("a post needs a body"));
+                refuse!(RpcError::bad_request("a post needs a body"));
             }
             let posts: i64 = conn.query_row(
                 "SELECT count(*) FROM board_posts WHERE project = ?1",
@@ -1740,12 +1738,14 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
             named.sort();
             named.dedup();
             if named.len() > MAX_MENTIONS {
-                refuse!(bad(format!("a post mentions at most {MAX_MENTIONS} threads")));
+                refuse!(RpcError::bad_request(format!(
+                    "a post mentions at most {MAX_MENTIONS} threads"
+                )));
             }
             for thread in &named {
                 let known = crate::hub::mirrored(core, thread).is_some_and(|t| &t.project == project);
                 if !known {
-                    refuse!(bad(format!(
+                    refuse!(RpcError::bad_request(format!(
                         "there is no thread {thread} in this project to mention"
                     )));
                 }

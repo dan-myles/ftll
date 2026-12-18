@@ -31,10 +31,6 @@ pub const BROKEN: &str = "update-broken";
 /// How long the commander's binary may take to arrive.
 const FETCH: Duration = Duration::from_secs(600);
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 /// The in-process satellite publishes its gate once its runs and builds are ready.
 /// A Construct must hold off while its home satellite is still starting.
 pub type Home = Arc<std::sync::OnceLock<Admission>>;
@@ -156,7 +152,7 @@ impl Updater {
     fn exe(&self) -> Result<PathBuf, RpcError> {
         self.exe
             .clone()
-            .ok_or_else(|| internal("can't tell which binary this process runs"))
+            .ok_or_else(|| RpcError::internal("can't tell which binary this process runs"))
     }
 
     /// Marks this process as registered: a watchdog waiting on it is done.
@@ -198,9 +194,13 @@ impl Updater {
                     format!("the construct's binary is {offered} bytes, not {size}"),
                 ));
             }
-            Ok(other) => return Err(internal(format!("the construct answered with {other:?}"))),
+            Ok(other) => {
+                return Err(RpcError::internal(format!(
+                    "the construct answered with {other:?}"
+                )));
+            }
             Err(ftll_link::LinkError::Remote(error)) => return Err(error),
-            Err(error) => return Err(internal(error)),
+            Err(error) => return Err(RpcError::internal(error)),
         };
         blobs.fetch(link, &ticket, blob, size).await?;
         let (from, expected) = (blobs.path(blob), blob.as_str().to_owned());
@@ -213,12 +213,12 @@ impl Updater {
         let updater = self.clone();
         tokio::task::spawn_blocking(move || {
             install_at(&exe, &from, &expected)
-                .map_err(|error| internal(format!("installing the new build: {error}")))?;
+                .map_err(|error| RpcError::internal(format!("installing the new build: {error}")))?;
             updater.restart(&busy)?;
             Ok((busy, closed))
         })
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
     }
 
     /// Starts the watchdog on the new build; the caller answers, then ends this process. The
@@ -261,7 +261,7 @@ impl Updater {
             .create(true)
             .append(true)
             .open(self.data_dir.join(LOG))
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
         let mut watch = std::process::Command::new(watchdog_of(&exe));
         watch
             .arg("update-watch")
@@ -276,7 +276,7 @@ impl Updater {
             .arg("--")
             .args(std::env::args_os().skip(1))
             .stdin(std::process::Stdio::null())
-            .stdout(log.try_clone().map_err(internal)?)
+            .stdout(log.try_clone().map_err(RpcError::internal)?)
             .stderr(log);
         #[cfg(unix)]
         {
@@ -284,7 +284,7 @@ impl Updater {
             // Its own process group: it outlives this process and whatever started it.
             watch.process_group(0);
         }
-        watch.spawn().map_err(internal)?;
+        watch.spawn().map_err(RpcError::internal)?;
         tracing::info!("updating: the watchdog takes over; this build stops");
         Ok(())
     }
@@ -415,7 +415,8 @@ impl Updater {
             None => ftll_release::Source::github(),
         };
         let release = source.release(&tag).await.map_err(&refused)?;
-        let current = ftll_release::Version::parse(ftll_link::build::version()).map_err(internal)?;
+        let current =
+            ftll_release::Version::parse(ftll_link::build::version()).map_err(RpcError::internal)?;
         if release.tag != tag || release.version != wanted {
             return Err(RpcError::new(
                 ErrorCode::BadRequest,
@@ -461,7 +462,7 @@ impl Updater {
         let result = tokio::task::spawn_blocking(move || {
             let result = (|| {
                 let (new, closed) = staged?;
-                std::fs::write(&pending, wanted.to_string()).map_err(internal)?;
+                std::fs::write(&pending, wanted.to_string()).map_err(RpcError::internal)?;
                 let installed = ftll_release::install::Swap::put(&target, &new)
                     .map_err(refused)
                     .and_then(|_| updater.restart(&busy));
@@ -474,7 +475,7 @@ impl Updater {
             result.map(|closed| (busy, closed))
         })
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
         tracing::info!(version = %release.version, ok = result.is_ok(), "took the construct's release");
         result
     }

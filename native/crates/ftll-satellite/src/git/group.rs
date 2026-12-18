@@ -15,7 +15,7 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::run::git;
 use super::workspace::{Target, common_dir};
-use super::{Git, bad, conflict, git_error};
+use super::{Git, conflict, git_error};
 use crate::orchestrator::{Orchestrator, internal, not_found};
 
 pub(crate) struct Set {
@@ -48,7 +48,7 @@ impl Set {
     /// in a grouped row so neither a reorder nor an unrelated tree can match.
     pub fn encode(&self, trees: &[String]) -> Result<String, RpcError> {
         if trees.len() != self.members.len() || trees.is_empty() {
-            return Err(bad("Incomplete checkpoint"));
+            return Err(RpcError::bad_request("Incomplete checkpoint"));
         }
         if trees.len() == 1 {
             return Ok(trees[0].clone());
@@ -59,7 +59,7 @@ impl Set {
             .zip(trees)
             .map(|(member, tree)| (&member.project, self.folder(member), tree))
             .collect();
-        serde_json::to_string(&parts).map_err(|e| bad(e.to_string()))
+        serde_json::to_string(&parts).map_err(|e| RpcError::bad_request(e.to_string()))
     }
 
     pub fn decode(&self, value: &str) -> Result<Vec<String>, RpcError> {
@@ -161,7 +161,7 @@ impl<B: Backend> Orchestrator<B> {
         owner: &ProjectId,
         layout: &[Repository],
     ) -> Result<Vec<Project>, RpcError> {
-        check_layout(owner, layout).map_err(bad)?;
+        check_layout(owner, layout).map_err(RpcError::bad_request)?;
         let ids: Vec<_> = layout.iter().map(|r| r.project.clone()).collect();
         self.read(move |store| {
             ids.into_iter()
@@ -208,13 +208,13 @@ impl<B: Backend> Orchestrator<B> {
         let projects = self.projects_for(owner, &ws.repositories).await?;
         let root = PathBuf::from(&ws.path);
         if root.parent() != Some(group_home(&self.git).await?.as_path()) {
-            return Err(bad("The thread is outside the worktree folder"));
+            return Err(RpcError::bad_request("The thread is outside the worktree folder"));
         }
         let mut members = Vec::new();
         for (project, layout) in projects.into_iter().zip(&ws.repositories) {
-            let common = common_dir(Path::new(&project.path))
-                .await?
-                .ok_or_else(|| bad(format!("{} is no longer a repository", project.name)))?;
+            let common = common_dir(Path::new(&project.path)).await?.ok_or_else(|| {
+                RpcError::bad_request(format!("{} is no longer a repository", project.name))
+            })?;
             if members.iter().any(|m: &Target| m.common == common) {
                 return Err(conflict("Two projects now refer to the same repository"));
             }
@@ -243,7 +243,7 @@ pub(crate) async fn directories(root: &Path, relative: &Path) -> Result<PathBuf,
     let mut dir = root.to_owned();
     for component in relative.components() {
         let std::path::Component::Normal(part) = component else {
-            return Err(bad("A worktree folder must be relative"));
+            return Err(RpcError::bad_request("A worktree folder must be relative"));
         };
         dir.push(part);
         match fs::create_dir(&dir).await {
@@ -273,7 +273,7 @@ pub(crate) async fn group_home(state: &Git) -> Result<PathBuf, RpcError> {
     let parent = state
         .config()
         .worktrees
-        .ok_or_else(|| bad("This machine has no folder for worktrees"))?;
+        .ok_or_else(|| RpcError::bad_request("This machine has no folder for worktrees"))?;
     fs::create_dir_all(&parent).await.map_err(io)?;
     directories(&fs::canonicalize(parent).await.map_err(io)?, Path::new(".groups")).await
 }
@@ -291,7 +291,7 @@ impl<B: Backend> Orchestrator<B> {
             choice,
             WorkspaceChoice::Local | WorkspaceChoice::NewWorktree { base: None }
         ) {
-            return Err(bad(
+            return Err(RpcError::bad_request(
                 "A grouped thread starts from each project's current commit. Open one repository to choose a branch, worktree or pull request.",
             ));
         }
@@ -305,9 +305,9 @@ impl<B: Backend> Orchestrator<B> {
                 .map_err(git_error)?;
             let common = common_dir(dir)
                 .await?
-                .ok_or_else(|| bad("A member is not a Git checkout"))?;
+                .ok_or_else(|| RpcError::bad_request("A member is not a Git checkout"))?;
             if Path::new(top.trim_end_matches('\n')) != dir || commons.contains(&common) {
-                return Err(bad("Choose distinct Git repository roots"));
+                return Err(RpcError::bad_request("Choose distinct Git repository roots"));
             }
             commons.push(common);
         }
@@ -328,7 +328,7 @@ impl<B: Backend> Orchestrator<B> {
         }
         if let Some(imported) = imported {
             if imported.len() != heads.len() {
-                return Err(bad("Incomplete imported heads"));
+                return Err(RpcError::bad_request("Incomplete imported heads"));
             }
             heads.clone_from_slice(imported);
         }
@@ -388,7 +388,7 @@ impl<B: Backend> Orchestrator<B> {
                 }
                 let path = path
                     .to_str()
-                    .ok_or_else(|| bad("Worktree folder must be UTF-8"))?;
+                    .ok_or_else(|| RpcError::bad_request("Worktree folder must be UTF-8"))?;
                 let existing = git(dir, ["rev-parse", "--verify", &format!("refs/heads/{branch}")])
                     .output()
                     .await;

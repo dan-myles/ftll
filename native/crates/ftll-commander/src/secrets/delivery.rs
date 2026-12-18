@@ -10,10 +10,6 @@ use ftll_secrets::{
 use rusqlite::{OptionalExtension, params};
 use std::collections::BTreeMap;
 
-pub(super) fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn missing(name: &str) -> RpcError {
     RpcError::new(
         ErrorCode::NotFound,
@@ -32,7 +28,7 @@ fn vault(core: &Core) -> Result<&VaultStore, RpcError> {
     core.vault
         .get_or_init(|| VaultStore::open(core.dir()).map_err(|error| error.to_string()))
         .as_ref()
-        .map_err(internal)
+        .map_err(RpcError::internal)
 }
 
 fn key(name: &str) -> Result<SecretName, RpcError> {
@@ -57,9 +53,9 @@ fn current(core: &Core, name: &str) -> Result<(SecretRef, Scope, SecretValue), R
             |row| row.get(0),
         )
         .optional()
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     let held: SecretRef =
-        serde_json::from_str(&held.ok_or_else(|| missing(name.as_str()))?).map_err(internal)?;
+        serde_json::from_str(&held.ok_or_else(|| missing(name.as_str()))?).map_err(RpcError::internal)?;
     let row = vault(core)?.scoped(&name).map_err(super::refused)?;
     if row.0.version != held.version || !row.0.same_secret(&held) {
         return Err(RpcError::new(
@@ -89,7 +85,7 @@ fn check_agent_name(core: &Core, name: &str) -> Result<(), RpcError> {
             [name],
             |row| row.get::<_, bool>(0),
         )
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     if reserved {
         return Err(RpcError::new(
             ErrorCode::Conflict,
@@ -176,14 +172,14 @@ pub(crate) fn save(
 /// Return only the references owned by this loadout. A legacy clash has no claim on the
 /// other vault entry, and an unrelated helper with the same name must survive.
 pub(crate) fn remove(core: &Core, name: &str) -> Result<Vec<SecretRef>, RpcError> {
-    let rows = store::secrets(core.conn()).map_err(internal)?;
+    let rows = store::secrets(core.conn()).map_err(RpcError::internal)?;
     let row = rows.get(name).ok_or_else(|| missing(name))?;
     if !row.sealed.is_empty() {
         return Ok(Vec::new());
     }
     let vault = vault(core)?;
     let owned: Vec<_> = super::references(core.conn())
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .into_iter()
         .filter(|old| old.name.as_str() == name && vault.accepts(old))
         .collect();
@@ -229,7 +225,7 @@ pub(crate) fn revision(core: &Core, name: &str) -> Result<Option<u64>, RpcError>
             |row| row.get(0),
         )
         .optional()
-        .map_err(internal)
+        .map_err(RpcError::internal)
 }
 
 pub(super) async fn policy(commander: &Commander, name: String) -> Result<Reply, RpcError> {
@@ -243,13 +239,15 @@ pub(super) async fn policy(commander: &Commander, name: String) -> Result<Reply,
             let mut stmt = core
                 .conn()
                 .prepare("SELECT details FROM secret_uses WHERE name = ?1 ORDER BY id DESC LIMIT 100")
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             let rows = stmt
                 .query_map([&name], |row| row.get::<_, String>(0))
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             let mut recent = Vec::new();
             for row in rows {
-                recent.push(serde_json::from_str(&row.map_err(internal)?).map_err(internal)?);
+                recent.push(
+                    serde_json::from_str(&row.map_err(RpcError::internal)?).map_err(RpcError::internal)?,
+                );
             }
             let revision = revision(core, &name)?;
             Ok(Reply::Secret(secret::Reply::Policy {
@@ -278,17 +276,17 @@ pub(super) fn agent(
         .mirror_store(log)
         .ok_or_else(forbidden)?
         .thread(thread)
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .ok_or_else(forbidden)?;
-    let kind = if crate::chief::is_chief(core.conn(), &thread.id).map_err(internal)? {
+    let kind = if crate::chief::is_chief(core.conn(), &thread.id).map_err(RpcError::internal)? {
         "commander"
     } else if crate::captain::captain_of(core.conn(), &thread.id)
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .is_some()
     {
         "captain"
     } else if crate::hub::load(core.conn(), &thread.project)
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .is_some_and(|hub| hub.pm.as_ref() == Some(&thread.id))
     {
         "pm"
@@ -316,7 +314,7 @@ fn allows(scope: &Scope, who: &Use) -> bool {
 }
 
 fn audit(conn: &rusqlite::Connection, name: &str, who: &Use) -> Result<(), RpcError> {
-    append_use(conn, name, who).map_err(internal)
+    append_use(conn, name, who).map_err(RpcError::internal)
 }
 
 fn append_use(conn: &rusqlite::Connection, name: &str, who: &Use) -> rusqlite::Result<()> {
@@ -411,7 +409,7 @@ pub(crate) fn loadout(core: &Core, name: &str, machine: &MachineId) -> Result<Op
 /// The issue scrubber must cover loadouts even when the operator selected a separate helper.
 pub(crate) fn values(core: &Core) -> Result<Vec<zeroize::Zeroizing<String>>, RpcError> {
     store::secrets(core.conn())
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .into_keys()
         .map(|name| {
             current(core, &name).map(|(_, _, value)| zeroize::Zeroizing::new(value.expose().to_owned()))
@@ -421,7 +419,7 @@ pub(crate) fn values(core: &Core) -> Result<Vec<zeroize::Zeroizing<String>>, Rpc
 
 pub(super) fn list(core: &Core, who: &Use) -> Result<BTreeMap<String, secret::Scope>, RpcError> {
     let mut out = BTreeMap::new();
-    for (name, row) in store::secrets(core.conn()).map_err(internal)? {
+    for (name, row) in store::secrets(core.conn()).map_err(RpcError::internal)? {
         if !row.sealed.is_empty() {
             continue;
         }
@@ -466,13 +464,13 @@ pub(super) fn dispatch(
     if env.is_empty() {
         return Err(RpcError::new(ErrorCode::BadRequest, "Name at least one secret."));
     }
-    let tx = core.conn().unchecked_transaction().map_err(internal)?;
+    let tx = core.conn().unchecked_transaction().map_err(RpcError::internal)?;
     if tx
         .execute(
             "INSERT OR IGNORE INTO secret_dispatch(request, at) VALUES (?1, ?2)",
             params![request, who.at],
         )
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         == 0
     {
         return Err(RpcError::new(
@@ -483,14 +481,14 @@ pub(super) fn dispatch(
     for name in names {
         audit(&tx, name, &who)?;
     }
-    tx.commit().map_err(internal)?;
+    tx.commit().map_err(RpcError::internal)?;
     Ok(env)
 }
 
 pub(crate) fn build(core: &Core, machine: &MachineId, id: &str) -> Result<Environment, RpcError> {
     use ftll_protocol::fleet::BuildState;
     let row = crate::build::queue::get(core.conn(), id)
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .ok_or_else(forbidden)?;
     let build = row.build;
     if build.host.as_ref() != Some(machine)
@@ -527,18 +525,18 @@ pub(crate) async fn migrate(commander: &Commander) {
     };
     let result = commander
         .read(move |core| -> Result<(), RpcError> {
-            for (name, row) in store::secrets(core.conn()).map_err(internal)? {
+            for (name, row) in store::secrets(core.conn()).map_err(RpcError::internal)? {
                 if row.sealed.is_empty() {
                     continue;
                 }
                 let migrated = (|| -> Result<(), RpcError> {
-                    let value = zeroize::Zeroizing::new(sealer.open(&name, &row.sealed).map_err(internal)?);
+                    let value = zeroize::Zeroizing::new(sealer.open(&name, &row.sealed).map_err(RpcError::internal)?);
                     let Some(reference) = save(core, &name, &value, true)? else {
                         return Ok(());
                     };
-                    let tx = core.conn().unchecked_transaction().map_err(internal)?;
-                    store::put_secret(&tx, &reference, row.updated_at).map_err(internal)?;
-                    tx.commit().map_err(internal)
+                    let tx = core.conn().unchecked_transaction().map_err(RpcError::internal)?;
+                    store::put_secret(&tx, &reference, row.updated_at).map_err(RpcError::internal)?;
+                    tx.commit().map_err(RpcError::internal)
                 })();
                 if migrated.is_err() {
                     tracing::warn!(%name, "Could not migrate a loadout secret. Set it again, using a new name if a private key already uses this one.");

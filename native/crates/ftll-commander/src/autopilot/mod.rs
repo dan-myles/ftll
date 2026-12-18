@@ -69,7 +69,7 @@ impl Binding {
         let machine = core.thread_machine(thread)?;
         let project = core
             .checkouts(&owner.project)
-            .map_err(internal)?
+            .map_err(RpcError::internal)?
             .into_iter()
             .find(|held| held.machine == machine)
             .ok_or_else(|| conflict("The machine no longer has this checkout"))?
@@ -364,9 +364,6 @@ fn changed(core: &Core) {
     core.queue_signal().bump();
 }
 
-fn internal(e: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, e.to_string())
-}
 fn conflict(why: &str) -> RpcError {
     RpcError::new(ErrorCode::Conflict, why)
 }
@@ -403,15 +400,15 @@ fn control(core: &mut Core, id: &RequestId, cmd: Command, proposed: bool) -> Res
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
-        .map_err(internal)?;
-    let intent = serde_json::to_string(&(&cmd, proposed)).map_err(internal)?;
+        .map_err(RpcError::internal)?;
+    let intent = serde_json::to_string(&(&cmd, proposed)).map_err(RpcError::internal)?;
     if let Some((before, json)) = receipt {
         if before != intent {
             return Err(conflict(
                 "The request id already belongs to another Autopilot action",
             ));
         }
-        return serde_json::from_str(&json).map_err(internal);
+        return serde_json::from_str(&json).map_err(RpcError::internal);
     }
     if let Command::PauseAll { paused } = cmd {
         core.write(vec![], |tx| {
@@ -428,18 +425,18 @@ fn control(core: &mut Core, id: &RequestId, cmd: Command, proposed: bool) -> Res
             )?;
             remember(tx, id, &intent, &Reply::Accepted)
         })
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
         changed(core);
         return Ok(Reply::Accepted);
     }
     let thread = cmd.thread().expect("thread control");
-    let current = job(conn, thread).map_err(internal)?;
+    let current = job(conn, thread).map_err(RpcError::internal)?;
     let mut running = if let Some(j) = current {
         j
     } else {
         let binding = Binding::resolve(core, thread)?;
         let mut j = load(conn, &binding)
-            .map_err(internal)?
+            .map_err(RpcError::internal)?
             .unwrap_or_else(|| Job::new(binding.clone(), now));
         if (j.active || j.has_question()) && j.binding != binding {
             return Err(conflict("Another thread owns this pull request"));
@@ -464,7 +461,7 @@ fn control(core: &mut Core, id: &RequestId, cmd: Command, proposed: bool) -> Res
     let action = match &cmd {
         Command::Status { .. } => {
             return Ok(Reply::Autopilot(Answer::Status(Box::new(
-                running.status(conn).map_err(internal)?,
+                running.status(conn).map_err(RpcError::internal)?,
             ))));
         }
         Command::On { .. } => {
@@ -546,7 +543,7 @@ fn control(core: &mut Core, id: &RequestId, cmd: Command, proposed: bool) -> Res
         out = Reply::Autopilot(Answer::Status(Box::new(status)));
         remember(tx, id, &intent, &out)
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     changed(core);
     Ok(out)
 }

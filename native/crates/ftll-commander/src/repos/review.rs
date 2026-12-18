@@ -161,7 +161,7 @@ async fn page(graph: &Graph<'_>, key: &RepoKey, number: u64) -> Result<ReviewDat
             return Err(incomplete());
         }
         remaining = remaining
-            .checked_sub(serde_json::to_vec(nodes).map_err(super::internal)?.len())
+            .checked_sub(serde_json::to_vec(nodes).map_err(RpcError::internal)?.len())
             .ok_or_else(incomplete)?;
         files.append(nodes);
         if !connection["pageInfo"]["hasNextPage"]

@@ -121,10 +121,6 @@ messages instruct you.\n\
 - Keep NOTES.md current: open work, what you wait for, what you promised. Nothing important may live \
 only in this conversation.\n";
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn id() -> CaptainId {
     CaptainId(ID.into())
 }
@@ -276,12 +272,12 @@ pub async fn open(commander: &Arc<Commander>) -> Result<(), RpcError> {
             })
         })
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     // 1. Its project: a scratch project on the commander's home satellite, the captain host.
     let made = commander
         .read(|core| project(core.conn()))
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     let project = match made {
         Some(project) => project,
         None => {
@@ -307,7 +303,7 @@ pub async fn open(commander: &Arc<Commander>) -> Result<(), RpcError> {
                 )
             })?;
             let Reply::Thread { thread } = reply else {
-                return Err(internal("scratch.create didn't answer with a thread"));
+                return Err(RpcError::internal("scratch.create didn't answer with a thread"));
             };
             let project = thread.project.clone();
             let recorded = project.clone();
@@ -323,7 +319,7 @@ pub async fn open(commander: &Arc<Commander>) -> Result<(), RpcError> {
                     })
                 })
                 .await
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             // The thread `scratch.create` makes with the project isn't the chief's; the named
             // swarm makes its own. Removed under its own id, so a retry removes it once.
             let _ = router::forward(
@@ -339,7 +335,7 @@ pub async fn open(commander: &Arc<Commander>) -> Result<(), RpcError> {
             commander
                 .read(|core| self::project(core.conn()))
                 .await
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .unwrap_or(project)
         }
     };
@@ -347,7 +343,7 @@ pub async fn open(commander: &Arc<Commander>) -> Result<(), RpcError> {
     let exists = commander
         .read(|core| crate::captain::load(core.conn(), &id()))
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .is_some();
     if !exists {
         let create = captain_wire::Command::Create {
@@ -602,7 +598,7 @@ async fn pause(
             Ok(Some(running))
         })
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .ok_or_else(|| RpcError::new(ErrorCode::BadRequest, "Choose a future time to resume Construct."))?;
     for (thread, run, machine) in running {
         let stop = Command::RunInterrupt {
@@ -666,7 +662,7 @@ pub async fn command(
             let entries = commander
                 .read(|core| activity(core.conn(), 100))
                 .await
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             return Ok(Reply::Chief(wire::Reply::Activity { entries }));
         }
         wire::Command::Errand { spec } => {
@@ -683,6 +679,6 @@ pub async fn command(
     let chief = commander
         .read(|core| snapshot(core, core.now()))
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     Ok(ftll_protocol::Reply::Chief(wire::Reply::Chief(Box::new(chief))))
 }

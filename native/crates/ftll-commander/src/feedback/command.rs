@@ -8,16 +8,12 @@ use ftll_protocol::{ErrorCode, RequestId, RpcError};
 use super::{Op, Outcome, Who, apply};
 use crate::Commander;
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 /// The issue `seq` in full, as a reply.
 async fn detail(commander: &Commander, seq: u64) -> Result<ftll_protocol::Reply, RpcError> {
     let found = commander
         .read(move |core| super::issue(core.conn(), seq))
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     found
         .map(|issue| ftll_protocol::Reply::Feedback(Reply::Issue(Box::new(issue))))
         .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("there is no issue #{seq}")))
@@ -36,7 +32,7 @@ pub async fn command(
             let page = commander
                 .read(move |core| super::page(core.conn(), &query))
                 .await
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             return Ok(ftll_protocol::Reply::Feedback(Reply::Page(Box::new(page))));
         }
         Command::Get { seq } => return detail(commander, seq).await,
@@ -91,9 +87,9 @@ pub(super) fn make_task(
     automatic: bool,
 ) -> Result<u64, RpcError> {
     let issue = super::issue(core.conn(), seq)
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("there is no issue #{seq}")))?;
-    if core.project(project).map_err(internal)?.is_none() {
+    if core.project(project).map_err(RpcError::internal)?.is_none() {
         return Err(RpcError::new(ErrorCode::NotFound, "Unknown project."));
     }
     if &issue.summary.project != project

@@ -10,7 +10,7 @@ use ftll_protocol::credential::{
 use ftll_protocol::{ErrorCode, MachineId, Millis, RequestId, RpcError};
 
 use super::store::{self, Row};
-use super::{accounts_in, bad, internal, not_found, wrap};
+use super::{accounts_in, not_found, wrap};
 use crate::core::Core;
 
 /// A change to one account.
@@ -58,7 +58,7 @@ fn view(
 pub(crate) fn check_scope(core: &Core, scope: &Scope) -> Result<(), RpcError> {
     if let Scope::Machines { machines } = scope {
         if machines.is_empty() || machines.len() > MAX_MACHINES {
-            return Err(bad(format!(
+            return Err(RpcError::bad_request(format!(
                 "an account goes to every machine, or to 1 to {MAX_MACHINES} of them"
             )));
         }
@@ -81,12 +81,14 @@ pub fn add(
     row: Row,
     online: &[MachineId],
 ) -> Result<(ftll_protocol::Reply, bool), RpcError> {
-    if let Some(reply) = store::receipt(core.conn(), request).map_err(internal)? {
+    if let Some(reply) = store::receipt(core.conn(), request).map_err(RpcError::internal)? {
         return Ok((reply, false));
     }
-    let rows = store::accounts(core.conn()).map_err(internal)?;
+    let rows = store::accounts(core.conn()).map_err(RpcError::internal)?;
     if rows.len() >= MAX_ACCOUNTS {
-        return Err(bad(format!("a construct keeps at most {MAX_ACCOUNTS} accounts")));
+        return Err(RpcError::bad_request(format!(
+            "a construct keeps at most {MAX_ACCOUNTS} accounts"
+        )));
     }
     if let Some(endpoint) = &row.endpoint
         && let Some(other) = rows
@@ -113,7 +115,7 @@ pub fn add(
         reply = Some(answer);
         Ok(())
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     tracing::info!(account = %account, integration = %row.integration, "account added");
     Ok((reply.unwrap_or(ftll_protocol::Reply::Accepted), true))
 }
@@ -127,10 +129,10 @@ pub fn change(
     online: &[MachineId],
     now: Millis,
 ) -> Result<(ftll_protocol::Reply, bool), RpcError> {
-    if let Some(reply) = store::receipt(core.conn(), request).map_err(internal)? {
+    if let Some(reply) = store::receipt(core.conn(), request).map_err(RpcError::internal)? {
         return Ok((reply, false));
     }
-    let rows = store::accounts(core.conn()).map_err(internal)?;
+    let rows = store::accounts(core.conn()).map_err(RpcError::internal)?;
     let row = rows.get(account).ok_or_else(|| not_found(account))?.clone();
     let machines = known(core);
     type Write = Box<dyn FnOnce(&rusqlite::Connection) -> crate::Result<()>>;
@@ -139,13 +141,16 @@ pub fn change(
             if let Where::Machine { machine } = &on
                 && !row.scope.includes(machine)
             {
-                return Err(bad(format!("{} isn't given to {machine}", row.label)));
+                return Err(RpcError::bad_request(format!(
+                    "{} isn't given to {machine}",
+                    row.label
+                )));
             }
             let machine = match on {
                 Where::Everywhere => None,
                 Where::Machine { machine } => Some(machine),
             };
-            let current = store::active(core.conn()).map_err(internal)?;
+            let current = store::active(core.conn()).map_err(RpcError::internal)?;
             if current.get(&(row.integration.clone(), machine.clone())) == Some(&row.id) {
                 None
             } else {
@@ -193,7 +198,7 @@ pub fn change(
         reply = Some(answer);
         Ok(())
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     Ok((reply.unwrap_or(ftll_protocol::Reply::Accepted), true))
 }
 
@@ -218,9 +223,9 @@ pub struct Capture {
 /// Keeps a login a machine handed up. Returns the account, its version, and whether anything
 /// was written.
 pub fn capture(core: &mut Core, capture: Capture, now: Millis) -> Result<(AccountId, u64, bool), RpcError> {
-    let rows = store::accounts(core.conn()).map_err(internal)?;
+    let rows = store::accounts(core.conn()).map_err(RpcError::internal)?;
     if let Some(existing) =
-        store::released_to(core.conn(), &capture.machine, &capture.origin).map_err(internal)?
+        store::released_to(core.conn(), &capture.machine, &capture.origin).map_err(RpcError::internal)?
         && let Some(row) = rows.get(&existing)
     {
         return Ok((existing, row.version, false));
@@ -241,7 +246,7 @@ pub fn capture(core: &mut Core, capture: Capture, now: Millis) -> Result<(Accoun
         Some(id) => {
             let mut row = rows.get(id).cloned().ok_or_else(|| not_found(id))?;
             if row.integration != integration {
-                return Err(bad(format!(
+                return Err(RpcError::bad_request(format!(
                     "{} is a {} account, and this sign-in was to {integration}",
                     row.label, row.integration
                 )));
@@ -256,7 +261,9 @@ pub fn capture(core: &mut Core, capture: Capture, now: Millis) -> Result<(Accoun
         }
         None => {
             if rows.len() >= MAX_ACCOUNTS {
-                return Err(bad(format!("a construct keeps at most {MAX_ACCOUNTS} accounts")));
+                return Err(RpcError::bad_request(format!(
+                    "a construct keeps at most {MAX_ACCOUNTS} accounts"
+                )));
             }
             if scope != Scope::All {
                 check_scope(core, &scope)?;
@@ -289,7 +296,7 @@ pub fn capture(core: &mut Core, capture: Capture, now: Millis) -> Result<(Accoun
         // The login stays on its machine until its copy is in, then goes.
         store::add_release(tx, &machine, &origin, &row.id, now)
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     tracing::info!(account = %row.id, %machine, version = row.version, "kept a login a machine handed up");
     Ok((row.id, row.version, true))
 }
@@ -305,7 +312,7 @@ pub fn rotate(
     info: &Info,
     now: Millis,
 ) -> Result<(ftll_protocol::Reply, bool), RpcError> {
-    let rows = store::accounts(core.conn()).map_err(internal)?;
+    let rows = store::accounts(core.conn()).map_err(RpcError::internal)?;
     let Some(row) = rows.get(id) else {
         return Err(not_found(id));
     };
@@ -337,7 +344,7 @@ pub fn rotate(
         // The machine that refreshed it holds this version already.
         store::set_machine(tx, id, machine, version, &Applied::Applied, now)
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     tracing::info!(account = %id, %machine, version, "took a refreshed login");
     Ok((wrap(Reply::Rotation { taken: true, version }), true))
 }
@@ -352,7 +359,7 @@ pub fn broken(
     reason: &str,
     now: Millis,
 ) -> Result<bool, RpcError> {
-    let rows = store::accounts(core.conn()).map_err(internal)?;
+    let rows = store::accounts(core.conn()).map_err(RpcError::internal)?;
     let Some(row) = rows.get(id) else {
         return Ok(false);
     };
@@ -362,7 +369,7 @@ pub fn broken(
     let failed = Applied::Failed {
         reason: reason.chars().take(500).collect(),
     };
-    let mut copies = store::machines(core.conn()).map_err(internal)?;
+    let mut copies = store::machines(core.conn()).map_err(RpcError::internal)?;
     copies.insert((id.clone(), machine.clone()), (version, failed.clone()));
     let mut next = row.clone();
     if let Some(state) = broken_state(row, &copies) {
@@ -372,7 +379,7 @@ pub fn broken(
         store::set_machine(tx, id, machine, version, &failed, now)?;
         store::put(tx, &next)
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     tracing::warn!(account = %id, %machine, "a machine says this login is broken");
     Ok(true)
 }
@@ -385,7 +392,7 @@ pub fn used(
     used: &[(AccountId, Millis)],
     now: Millis,
 ) -> Result<(), RpcError> {
-    let rows = store::accounts(core.conn()).map_err(internal)?;
+    let rows = store::accounts(core.conn()).map_err(RpcError::internal)?;
     let used: Vec<(&AccountId, Millis)> = used
         .iter()
         .filter(|(id, _)| rows.get(id).is_some_and(|row| row.scope.includes(machine)))
@@ -400,7 +407,7 @@ pub fn used(
         }
         Ok(())
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     Ok(())
 }
 

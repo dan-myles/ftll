@@ -12,7 +12,7 @@ use ftll_protocol::{
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
-use super::{guard, internal};
+use super::guard;
 use crate::captain::{self, drive, wake};
 use crate::core::Core;
 use crate::server::{Commander, router};
@@ -91,7 +91,7 @@ pub async fn start(
                     },
                 )
                 .optional()
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
             {
                 return existing;
             }
@@ -112,17 +112,17 @@ pub async fn start(
                     |r| r.get::<_, String>(0),
                 )
                 .optional()
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
             {
                 conn.execute(
                     "INSERT INTO chief_errand_requests (request, errand) VALUES (?1, ?2)",
                     params![request.as_str(), existing],
                 )
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
                 return Ok(existing);
             }
             let parent = captain::load(conn, &super::id())
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .and_then(|row| row.thread)
                 .ok_or_else(|| {
                     RpcError::new(
@@ -139,10 +139,10 @@ pub async fn start(
                     [],
                     |r| r.get(0),
                 )
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             let check = if active >= SLOTS {
                 Err("Construct already has two errands in progress. Wait for one to finish.".to_owned())
-            } else if drive::summary(conn, &super::id()).map_err(internal)?.files as usize + active
+            } else if drive::summary(conn, &super::id()).map_err(RpcError::internal)?.files as usize + active
                 >= ftll_protocol::captain::MAX_FILES
             {
                 Err("Construct's Drive has no room for another errand result.".to_owned())
@@ -165,7 +165,7 @@ pub async fn start(
                         now,
                     )
                 })
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
                 return Err(RpcError::new(ErrorCode::Conflict, why));
             }
             core.write(Vec::new(), |tx| {
@@ -184,7 +184,7 @@ pub async fn start(
                 guard::reserve(tx, &key(&id, "reserve"), launch, now)?;
                 guard::audit(tx, &request, "chief.errand", Some(&id), "accepted", now)
             })
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
             core.hub_signal().bump();
             Ok(id)
         })

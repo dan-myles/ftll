@@ -123,10 +123,6 @@ const DAY: Millis = 24 * 60 * MINUTE;
 /// The title of every dream's worker thread.
 pub const TITLE: &str = "Dream";
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn count(value: i64) -> u32 {
     u32::try_from(value).unwrap_or_default()
 }
@@ -159,7 +155,7 @@ pub fn configure(core: &mut Core, project: &ProjectId, config: &Config, now: Mil
     if let Some(zone) = &config.timezone {
         crate::scheduler::schedule::zone(zone).map_err(|e| RpcError::new(ErrorCode::BadRequest, e))?;
     }
-    let json = serde_json::to_string(config).map_err(internal)?;
+    let json = serde_json::to_string(config).map_err(RpcError::internal)?;
     let project = project.clone();
     core.write(Vec::new(), move |tx| {
         tx.execute(
@@ -169,7 +165,7 @@ pub fn configure(core: &mut Core, project: &ProjectId, config: &Config, now: Mil
         )?;
         Ok(())
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     Ok(())
 }
 
@@ -548,19 +544,19 @@ pub fn claim(
             r.get(0)
         })
         .optional()
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     if let Some(id) = known {
         return Ok((u64::try_from(id).unwrap_or_default(), false));
     }
-    let settings = if chief::owns(conn, project).map_err(internal)? {
+    let settings = if chief::owns(conn, project).map_err(RpcError::internal)? {
         crate::chief::guard::check(core, crate::chief::guard::Launch::Threads(1), now)
             .map_err(|e| RpcError::new(ErrorCode::Conflict, e))?;
         crate::captain::load(conn, &ftll_protocol::captain::CaptainId(crate::chief::ID.into()))
-            .map_err(internal)?
+            .map_err(RpcError::internal)?
             .map(|row| row.settings)
     } else {
         super::load(conn, project)
-            .map_err(internal)?
+            .map_err(RpcError::internal)?
             .filter(|h| h.enabled)
             .map(|h| h.settings)
     };
@@ -570,14 +566,14 @@ pub fn claim(
             "This project's swarm is off. Start it to dream over its memory.",
         ));
     };
-    if live(conn, project).map_err(internal)?.is_some() {
+    if live(conn, project).map_err(RpcError::internal)?.is_some() {
         return Err(RpcError::new(
             ErrorCode::Conflict,
             "A dream is running already. It ends by itself; wait for it.",
         ));
     }
-    let config = config(conn, project).map_err(internal)?;
-    let (journal, activity) = coverage(conn, project).map_err(internal)?;
+    let config = config(conn, project).map_err(RpcError::internal)?;
+    let (journal, activity) = coverage(conn, project).map_err(RpcError::internal)?;
     let machine = place(core, &settings, project).ok();
     let model = config.model.clone().or(settings.model);
     let cap_at = now + Millis::from(config.cap_minutes) * MINUTE;
@@ -611,7 +607,7 @@ pub fn claim(
         }
         Ok(())
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     tracing::info!(%project, run = id, trigger = trigger.name(), "a swarm started dreaming");
     core.hub_signal().bump();
     core.scheduler_signal().bump();
@@ -1055,11 +1051,11 @@ enum Ending<'a> {
 /// Stop the run the person saw, even if their click arrives after a new one started.
 pub fn stop(core: &mut Core, project: &ProjectId, id: u64, now: Millis) -> Result<(), RpcError> {
     let run = load(core.conn(), id)
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .filter(|r| &r.project == project)
         .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "No such dream in this project."))?;
     if run.state.live() {
-        end_with(core, &run, RunState::Partial, Ending::Stopped, &[], now).map_err(internal)?;
+        end_with(core, &run, RunState::Partial, Ending::Stopped, &[], now).map_err(RpcError::internal)?;
         core.scheduler_signal().bump();
     }
     Ok(())
@@ -1590,7 +1586,7 @@ pub fn revert(
     now: Millis,
 ) -> Result<Vec<(String, u64)>, RpcError> {
     let found = load(core.conn(), run)
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .filter(|r| &r.project == project)
         .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("There is no dream {run} here.")))?;
     if found.state.live() {
@@ -1608,7 +1604,7 @@ pub fn revert(
             "SELECT path, min(revision), max(revision) FROM memory_revisions
               WHERE project = ?1 AND thread = ?2 AND actor = 'dream' GROUP BY path ORDER BY min(id)",
         )
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     let edits: Vec<(String, u64, u64)> = statement
         .query_map(params![project.as_str(), thread.as_str()], |r| {
             Ok((
@@ -1617,9 +1613,9 @@ pub fn revert(
                 u64::try_from(r.get::<_, i64>(2)?).unwrap_or_default(),
             ))
         })
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .collect::<rusqlite::Result<_>>()
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     drop(statement);
     let note = revert_note(run);
     let mut todo = Vec::new();
@@ -1699,7 +1695,7 @@ pub fn revert(
         }
         Ok(())
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     core.hub_signal().bump();
     Ok(done)
 }

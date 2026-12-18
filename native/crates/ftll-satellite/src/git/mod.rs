@@ -262,10 +262,6 @@ pub(crate) fn conflict(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::Conflict, message)
 }
 
-pub(crate) fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 impl<B: Backend> Orchestrator<B> {
     /// Runs a `git.*` command.
     pub(crate) async fn git_command(&self, request: ftll_protocol::RequestId, command: Command) -> Outcome {

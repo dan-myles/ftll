@@ -202,33 +202,35 @@ pub async fn launch(act: &Act, arguments: &Value) -> Done {
         .commander
         .with(move |inner| {
             let now = inner.core.now();
-            let n = launch.planned().map_err(super::bad)?.len();
+            let n = launch.planned().map_err(RpcError::bad_request)?.len();
             let core = &mut inner.core;
             // Membership can change while the call waits for policy checks.
             if let Some(caller) = caller {
                 let conn = core.conn();
                 let still_owns = if chief {
-                    crate::chief::is_chief(conn, caller.id()).map_err(super::internal)?
+                    crate::chief::is_chief(conn, caller.id()).map_err(RpcError::internal)?
                 } else if launch.owner == Owner::Project {
                     crate::hub::pm_project(conn, caller.id())
-                        .map_err(super::internal)?
+                        .map_err(RpcError::internal)?
                         .as_ref()
                         == Some(&launch.project)
                 } else {
-                    let part = crate::captain::part(conn, caller.id()).map_err(super::internal)?;
+                    let part = crate::captain::part(conn, caller.id()).map_err(RpcError::internal)?;
                     belongs(&launch.owner, part.as_ref())
                 };
                 if !still_owns {
-                    return Err(super::bad("The caller no longer belongs to this swarm."));
+                    return Err(RpcError::bad_request(
+                        "The caller no longer belongs to this swarm.",
+                    ));
                 }
             }
             if chief {
                 let budget = crate::chief::guard::Launch::Batch { items: n as u32 };
                 if super::load(core.conn(), &launch.batch)
-                    .map_err(super::internal)?
+                    .map_err(RpcError::internal)?
                     .is_none()
                 {
-                    crate::chief::guard::check(core, budget, now).map_err(super::bad)?;
+                    crate::chief::guard::check(core, budget, now).map_err(RpcError::bad_request)?;
                 }
                 super::launch_with(core, launch, &by, now, |tx| {
                     crate::chief::guard::reserve(tx, &request, budget, now)
@@ -275,10 +277,10 @@ fn check_access(core: &Core, batch: &BatchId, caller: Option<&Caller>) -> Result
     let Some(caller) = caller else { return Ok(()) };
     let conn = core.conn();
     let row = super::load(conn, batch)
-        .map_err(super::internal)?
+        .map_err(RpcError::internal)?
         .ok_or_else(|| super::not_found(batch))?;
     let cross = super::items(conn, batch)
-        .map_err(super::internal)?
+        .map_err(RpcError::internal)?
         .iter()
         .any(|item| &item.project != caller.project());
     if &row.project != caller.project()
@@ -286,7 +288,7 @@ fn check_access(core: &Core, batch: &BatchId, caller: Option<&Caller>) -> Result
             && !belongs(
                 &row.owner,
                 crate::captain::part(conn, caller.id())
-                    .map_err(super::internal)?
+                    .map_err(RpcError::internal)?
                     .as_ref(),
             ))
     {

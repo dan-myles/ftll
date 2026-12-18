@@ -40,10 +40,6 @@ pub const BUILTIN: &str = "executor";
 /// How long a request waits for a managed Executor that is starting.
 const STARTING_WAIT: Duration = Duration::from_secs(30);
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 /// The built-in loadout: the one `executor` MCP server, reached through each satellite's tunnel.
 pub fn builtin() -> Loadout {
     Loadout {
@@ -466,7 +462,7 @@ pub async fn command(
                         .map(|_| ())
                 })
                 .await
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             apply(commander, mode).await;
         }
         Command::Install => {
@@ -478,7 +474,7 @@ pub async fn command(
             commander
                 .with(move |inner| inner.core.write(vec![event], |_| Ok(())).map(|_| ()))
                 .await
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             let mode = executor.live().mode.clone();
             apply(commander, mode).await;
         }

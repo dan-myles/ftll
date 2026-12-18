@@ -39,23 +39,23 @@ if [ -n "$hits" ]; then
     echo "$hits" >&2
 fi
 
-# 4. Copied code stays rare: exact copies of 8 lines or more stay under 1% of the Rust outside tests,
-#    scenes, the gallery and translations (0.74% on 2026-12-15). Extract a copy only when the copies
+# 4. Copied code stays rare: exact copies of 8 lines or more stay under 0.6% of the Rust outside
+#    tests, scenes, the gallery and translations (0.74% on 2026-12-15, 0.46% on 2026-12-17). S1 lowers
+#    the limit as the figure falls. Extract a copy only when the copies
 #    are the same; one that needs a mode parameter is the wrong abstraction (docs/slop PATTERNS 3).
 if command -v bunx >/dev/null 2>&1; then jscpd="bunx jscpd@5.4.3"; else jscpd="npx --yes jscpd@5.4.3"; fi
-if ! $jscpd --min-tokens 70 --min-lines 8 --format rust --threshold 1 --reporters threshold --silent \
+if ! $jscpd --min-tokens 70 --min-lines 8 --format rust --threshold 0.6 --reporters threshold --silent \
     --ignore '**/tests/**,**/tests.rs,**/scenes.rs,**/scenes/**,**/gallery/**,**/i18n/**' native >&2; then
-    fail "More than 1% of the Rust is copied; run jscpd with --reporters console to see where:"
+    fail "More than 0.6% of the Rust is copied; run jscpd with --reporters console to see where:"
 fi
 
 # 5. RpcError's constructors, not a module's own copy: modules each defined
-#    `fn internal(error) -> RpcError` and `fn bad(message) -> RpcError` (60 copies on 2026-12-16).
-#    Use `RpcError::internal` and `RpcError::bad_request`. A ratchet: the copies left (in files
-#    other branches were editing) may only go down; lower the number as they go.
-copies=$(git grep -nE 'fn (internal\(error: impl std::fmt::Display\) -> RpcError|bad\(message: impl Into<String>\) -> RpcError)' -- '*.rs' | wc -l | tr -d ' ')
-if [ "$copies" -gt 39 ]; then
-    fail "A module defines its own RpcError constructor ($copies copies, 39 allowed); use RpcError::internal or RpcError::bad_request:"
-    git grep -nE 'fn (internal\(error: impl std::fmt::Display\) -> RpcError|bad\(message: impl Into<String>\) -> RpcError)' -- '*.rs' >&2
+#    `fn internal(error) -> RpcError` and `fn bad(message) -> RpcError` (60 copies on 2026-12-16,
+#    none since 2026-12-17). Use `RpcError::internal` and `RpcError::bad_request`.
+copies=$(git grep -nE 'fn (internal\(error: impl std::fmt::Display\) -> RpcError|bad\(message: impl Into<String>\) -> RpcError)' -- '*.rs')
+if [ -n "$copies" ]; then
+    fail "A module defines its own RpcError constructor; use RpcError::internal or RpcError::bad_request:"
+    echo "$copies" >&2
 fi
 
 exit $failed

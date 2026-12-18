@@ -36,10 +36,6 @@ pub const HOME_BOOT: Duration = Duration::from_secs(60);
 /// How long a reply naming a new thread or project waits for the mirror to have it.
 const MIRROR_WAIT: Duration = Duration::from_secs(5);
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn unreachable(machine: &MachineId) -> RpcError {
     RpcError::new(ErrorCode::Unreachable, format!("{machine} is offline."))
 }
@@ -65,11 +61,13 @@ async fn send(
     let _create = commander.repos().creates.forwarding(machine, id, command);
     let payload = match Payload::json(&ClientRequest::new(id.clone(), Request::Command(command.clone()))) {
         Ok(payload) => payload,
-        Err(error) => return Sent::Answered(Box::new(Err(internal(error)))),
+        Err(error) => return Sent::Answered(Box::new(Err(RpcError::internal(error)))),
     };
     loop {
         match link.request_raw(payload.clone(), FORWARD_WAIT).await {
-            Ok(reply) => return Sent::Answered(Box::new(reply.decode::<Reply>().map_err(internal))),
+            Ok(reply) => {
+                return Sent::Answered(Box::new(reply.decode::<Reply>().map_err(RpcError::internal)));
+            }
             Err(LinkError::Remote(error)) => return Sent::Answered(Box::new(Err(error))),
             Err(LinkError::Timeout(_)) if !link.is_closed() => continue,
             Err(LinkError::Overloaded(_)) if !link.is_closed() => {
@@ -162,7 +160,7 @@ async fn answer(
                 .await
                 .map_err(|error| match error {
                     crate::Error::NoMachine(_) => RpcError::new(ErrorCode::NotFound, error.to_string()),
-                    error => internal(error),
+                    error => RpcError::internal(error),
                 })?;
             if renamed {
                 commander.fleet().touch();
@@ -201,7 +199,7 @@ async fn answer(
                         .map(|rows| rows.iter().any(|row| row.machine == host))
                 })
                 .await
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             if !held {
                 return Err(RpcError::new(
                     ErrorCode::NotFound,
@@ -224,7 +222,10 @@ async fn answer(
             "Choose a machine or a thread for worktrees.",
         )),
         Command::ProjectList => Ok(Reply::Projects {
-            projects: commander.read(|core| core.projects()).await.map_err(internal)?,
+            projects: commander
+                .read(|core| core.projects())
+                .await
+                .map_err(RpcError::internal)?,
         }),
         Command::ThreadSearch {
             query,
@@ -452,13 +453,13 @@ async fn routed(
                         }
                         let owner = core.thread_machine(&thread)?;
                         if crate::hub::pm_project(core.conn(), &thread)
-                            .map_err(internal)?
+                            .map_err(RpcError::internal)?
                             .is_some()
                             || crate::captain::captain_of(core.conn(), &thread)
-                                .map_err(internal)?
+                                .map_err(RpcError::internal)?
                                 .is_some()
                             || crate::hub::worker_project(core.conn(), &thread)
-                                .map_err(internal)?
+                                .map_err(RpcError::internal)?
                                 .is_some()
                         {
                             return Err(RpcError::new(
@@ -530,7 +531,7 @@ pub(crate) async fn batch_thread(
         on,
     }) = command
     else {
-        return Err(internal("expected a batch thread"));
+        return Err(RpcError::internal("expected a batch thread"));
     };
     let command = Command::ThreadCreate {
         project,
@@ -550,7 +551,7 @@ async fn thread_create(
     single_repository: bool,
 ) -> Result<Reply, RpcError> {
     let (Command::ThreadCreate { project, .. } | Command::ThreadImport { project, .. }) = &command else {
-        return Err(internal("not a thread.create"));
+        return Err(RpcError::internal("not a thread.create"));
     };
     let (project, on) = (project.clone(), on.clone());
     // Repos, not folders (G1): a repository goes to the machine placement wants, cloned there
@@ -590,7 +591,7 @@ async fn project_add(
             if commander
                 .read(move |core| core.project(&known))
                 .await
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .is_none()
             {
                 return Err(RpcError::new(
@@ -678,7 +679,7 @@ async fn each_machine(
     delivery: Delivery,
 ) -> Result<Reply, RpcError> {
     let Command::ThreadReorder { .. } = &command else {
-        return Err(internal("only thread.reorder names several threads"));
+        return Err(RpcError::internal("only thread.reorder names several threads"));
     };
     let wanted = threads.clone();
     let machines: Vec<Result<MachineId, RpcError>> = commander
@@ -726,7 +727,7 @@ pub async fn forward(
     if let Some(state) = commander
         .read(move |core| core.outbox_state(&known))
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
     {
         return state.answer();
     }
@@ -781,7 +782,7 @@ async fn queue(
     let state = commander
         .with(move |inner| inner.core.outbox_queue(&id, &target, &command, expires_at, now))
         .await
-        .map_err(internal)??;
+        .map_err(RpcError::internal)??;
     tracing::info!(%machine, "queued a command until the machine is back");
     // It may have come back since it was found offline: deliver now if so.
     if commander.is_online(machine) {
@@ -898,7 +899,7 @@ pub(crate) async fn settle(
             let merged = commander
                 .read(move |core| core.project(&id))
                 .await
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             Ok(Reply::Project {
                 project: merged.unwrap_or(project),
             })
@@ -945,7 +946,7 @@ async fn search(
         crate::search::search(&sources, &searched, limit, ticket.as_ref())
     })
     .await
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     Ok(Reply::SearchResults {
         query,
         hits: found.hits,
@@ -988,7 +989,7 @@ async fn remirror(commander: &Arc<Commander>, machine: MachineId) -> Result<Repl
             Ok::<_, crate::Error>(true)
         })
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     if !started {
         return Err(RpcError::new(
             ErrorCode::Conflict,

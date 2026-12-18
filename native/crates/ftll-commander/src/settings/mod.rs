@@ -28,14 +28,6 @@ pub use store::SETTINGS;
 /// One MCP assignment at a time: each reads a loadout and writes it back.
 static ASSIGNING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 fn wrap(reply: Reply) -> ftll_protocol::Reply {
     ftll_protocol::Reply::Settings(reply)
 }
@@ -55,7 +47,7 @@ pub async fn command(
             values: commander
                 .read(|core| store::load(core.conn()))
                 .await
-                .map_err(internal)?,
+                .map_err(RpcError::internal)?,
         })),
         Command::Set {
             key,
@@ -78,14 +70,14 @@ async fn set(
     value: Option<serde_json::Value>,
     expect: Option<u64>,
 ) -> Result<ftll_protocol::Reply, RpcError> {
-    settings::check_set(&key, &level, value.as_ref()).map_err(bad)?;
+    settings::check_set(&key, &level, value.as_ref()).map_err(RpcError::bad_request)?;
     let (values, committed) = commander
         .with(move |inner| -> Result<(Values, bool), RpcError> {
             let core = &mut inner.core;
-            if let Some(values) = store::receipt(core.conn(), &id).map_err(internal)? {
+            if let Some(values) = store::receipt(core.conn(), &id).map_err(RpcError::internal)? {
                 return Ok((values, false));
             }
-            let mut values = store::load(core.conn()).map_err(internal)?;
+            let mut values = store::load(core.conn()).map_err(RpcError::internal)?;
             if let Some(expect) = expect
                 && expect != values.rev
             {
@@ -99,7 +91,7 @@ async fn set(
             }
             if value.is_some() && values.get(&key, &level).is_none() && values.len() >= settings::MAX_ENTRIES
             {
-                return Err(bad(format!(
+                return Err(RpcError::bad_request(format!(
                     "a construct keeps at most {} values",
                     settings::MAX_ENTRIES
                 )));
@@ -107,9 +99,11 @@ async fn set(
             if key == settings::REPOSITORIES
                 && let Some(value) = &value
             {
-                let members = settings::repositories(value).map_err(bad)?;
-                if !members.is_empty() && core.together(&members).map_err(internal)?.is_empty() {
-                    return Err(bad("Register every repository on at least one common machine"));
+                let members = settings::repositories(value).map_err(RpcError::bad_request)?;
+                if !members.is_empty() && core.together(&members).map_err(RpcError::internal)?.is_empty() {
+                    return Err(RpcError::bad_request(
+                        "Register every repository on at least one common machine",
+                    ));
                 }
             }
             let next = values.rev + 1;
@@ -121,7 +115,7 @@ async fn set(
                 store::put(tx, &key, &level, value.as_ref(), next)?;
                 store::save_receipt(tx, &id, &receipt, now)
             })
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
             // Apply in commit order so a delayed save cannot turn export back on after a reset.
             if update_export {
                 apply_otlp(&values, core.dir());
@@ -201,13 +195,13 @@ fn apply_otlp(values: &Values, dir: &std::path::Path) {
 
 /// The settings `machine` runs with: its values, and overrides for the projects it holds.
 pub fn for_machine(core: &Core, machine: &MachineId) -> Result<MachineSettings, RpcError> {
-    let values = store::load(core.conn()).map_err(internal)?;
+    let values = store::load(core.conn()).map_err(RpcError::internal)?;
     if values.is_empty() {
         return Ok(MachineSettings::default());
     }
     let projects: Vec<ProjectId> = core
         .projects()
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .into_iter()
         .filter(|project| {
             project
@@ -243,8 +237,8 @@ pub(crate) fn layout(
     ) else {
         return Ok(Vec::new());
     };
-    let layout = settings::repositories(value).map_err(bad)?;
-    ftll_protocol::git::check_layout(project, &layout).map_err(bad)?;
+    let layout = settings::repositories(value).map_err(RpcError::bad_request)?;
+    ftll_protocol::git::check_layout(project, &layout).map_err(RpcError::bad_request)?;
     Ok(layout)
 }
 
@@ -271,7 +265,7 @@ pub async fn thread_create(
     let values = commander
         .read(|core| store::load(core.conn()))
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     *model = model.take().or_else(|| {
         let resolved = values.resolve("models.default", Some(machine), Some(project));
         let pinned = match resolved.from {
@@ -292,7 +286,7 @@ pub async fn thread_create(
             .as_array()
             .is_some_and(|list| list.iter().any(|p| p.as_str() == Some(provider)));
         if off {
-            return Err(bad(format!(
+            return Err(RpcError::bad_request(format!(
                 "the provider {provider} is turned off for this project in Settings; pick another model"
             )));
         }
@@ -304,14 +298,14 @@ pub async fn thread_create(
     match &mut command {
         Command::ThreadCreate { workspace, .. } => {
             if matches!(workspace, WorkspaceChoice::Repositories { .. }) {
-                return Err(bad("Choose repositories in project settings"));
+                return Err(RpcError::bad_request("Choose repositories in project settings"));
             }
             if !members.is_empty() {
                 if !matches!(
                     workspace,
                     WorkspaceChoice::Local | WorkspaceChoice::NewWorktree { base: None }
                 ) {
-                    return Err(bad(
+                    return Err(RpcError::bad_request(
                         "Open an individual repository to choose a branch, worktree or pull request",
                     ));
                 }
@@ -352,8 +346,8 @@ fn level_of(scope: &Scope) -> Level {
 
 /// Where the settings' own loadouts assign each catalog entry.
 fn assignments(core: &Core) -> Result<Assignments, RpcError> {
-    let rows = crate::loadout::store::loadouts(core.conn()).map_err(internal)?;
-    let assigned = crate::loadout::store::assignments(core.conn()).map_err(internal)?;
+    let rows = crate::loadout::store::loadouts(core.conn()).map_err(RpcError::internal)?;
+    let assigned = crate::loadout::store::assignments(core.conn()).map_err(RpcError::internal)?;
     let mut out = Assignments::new();
     for assignment in assigned {
         let level = level_of(&assignment.scope);
@@ -389,8 +383,8 @@ async fn assign(
         let (name, server) = (name.clone(), server.clone());
         commander
             .read(move |core| -> Result<_, RpcError> {
-                let rows = crate::loadout::store::loadouts(core.conn()).map_err(internal)?;
-                let entry = crate::loadout::mcp::entry_named(core, &server).map_err(internal)?;
+                let rows = crate::loadout::store::loadouts(core.conn()).map_err(RpcError::internal)?;
+                let entry = crate::loadout::mcp::entry_named(core, &server).map_err(RpcError::internal)?;
                 Ok((
                     rows.get(&name).map(|row| (row.loadout.clone(), row.revision)),
                     entry,
@@ -445,7 +439,7 @@ pub async fn provider(
     id: RequestId,
     command: ftll_protocol::provider::Command,
 ) -> Result<ftll_protocol::Reply, RpcError> {
-    command.validate().map_err(bad)?;
+    command.validate().map_err(RpcError::bad_request)?;
     let machine = match command.machine().cloned() {
         Some(machine) => machine,
         None => commander.read(|core| core.home_machine()).await?,

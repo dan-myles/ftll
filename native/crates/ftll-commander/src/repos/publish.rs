@@ -10,7 +10,7 @@ use ftll_protocol::repos::{Publish, RepoKey};
 use ftll_protocol::{Command, ErrorCode, MachineId, Reply, RequestId, RpcError, ThreadId};
 use serde_json::{Value, json};
 
-use super::{carry, github::GitHub, internal};
+use super::{carry, github::GitHub};
 use crate::Commander;
 
 type Key = (MachineId, RequestId, ThreadId);
@@ -125,12 +125,12 @@ pub(crate) async fn run(
     if let (Some(text), Some(base)) = (pr, step.base.as_deref()) {
         let mirrors = &commander.repos().mirrors;
         // A folder opened on an already-pushed branch may have no mirror yet.
-        mirrors.fetch(&key, &url).await.map_err(internal)?;
+        mirrors.fetch(&key, &url).await.map_err(RpcError::internal)?;
         let _held = mirrors.state(&key).lock_owned().await;
         let head = format!("refs/heads/{}", step.branch);
         let oid = super::mirror::git(&mirrors.path(&key), &["rev-parse", "--verify", &head])
             .await
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
         if oid.trim() != step.commit {
             return Err(RpcError::new(
                 ErrorCode::Conflict,
@@ -209,7 +209,7 @@ pub async fn pull_request(
             json!({"owner": owner, "repo": name, "branch": branch, "ref": format!("refs/heads/{branch}")}),
         )
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     let repo = &found["data"]["repository"];
     let id = repo["id"].as_str().ok_or_else(|| github_error(&found))?;
     if repo["ref"]["target"]["oid"].as_str() != Some(commit) {
@@ -231,7 +231,7 @@ pub async fn pull_request(
         created = github.graphql(CREATE, json!({"input": {
             "repositoryId": id, "headRefName": branch, "baseRefName": base, "title": text.title.trim(),
             "body": text.body.trim(), "draft": text.draft,
-        }})).await.map_err(internal)?;
+        }})).await.map_err(RpcError::internal)?;
         created
             .pointer("/data/createPullRequest/pullRequest")
             .filter(|pr| pr.is_object())

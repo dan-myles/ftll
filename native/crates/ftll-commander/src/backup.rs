@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use ftll_protocol::backup::{self as wire, Backup, Command, Reason, Reply, Status};
-use ftll_protocol::{ErrorCode, Millis, RequestId, RpcError};
+use ftll_protocol::{Millis, RequestId, RpcError};
 use serde::{Deserialize, Serialize};
 
 use crate::Commander;
@@ -53,10 +53,6 @@ const FIRST_LOOK: Duration = Duration::from_secs(10 * 60);
 const LOOK_EVERY: Duration = Duration::from_secs(60 * 60);
 /// `backup.now` requests remembered, so a resent one answers again instead of taking another.
 const REMEMBERED: usize = 32;
-
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
 
 // Moving
 
@@ -511,8 +507,8 @@ pub async fn status(commander: &Commander) -> Result<Status, RpcError> {
     let listed = dir.clone();
     let backups = tokio::task::spawn_blocking(move || list(&listed))
         .await
-        .map_err(internal)?
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?
+        .map_err(RpcError::internal)?;
     Ok(Status {
         folder: folder(&dir).display().to_string(),
         backups,
@@ -564,7 +560,7 @@ pub async fn now(commander: &Commander, reason: Reason) -> Result<bool, RpcError
                 tracing::warn!(%error, "a backup failed");
                 let said = plain_failure(&error);
                 state.error = Some(said.clone());
-                Err(internal(said))
+                Err(RpcError::internal(said))
             }
         }
     };
@@ -618,8 +614,8 @@ pub async fn command(
             Ok::<_, io::Error>(archive)
         })
         .await
-        .map_err(internal)?
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?
+        .map_err(RpcError::internal)?;
         return Ok(ftll_protocol::Reply::Backup(Reply::Exported { archive }));
     }
     if command == Command::Now {

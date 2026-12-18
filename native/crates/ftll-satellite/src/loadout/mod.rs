@@ -59,10 +59,6 @@ const SILENT_FORCED: Duration = Duration::from_secs(5 * 60);
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 /// Where new runs are admitted. A restart closes it; runs admitted before then hold it open only
 /// while they are being started.
 #[derive(Debug, Default)]
@@ -398,7 +394,7 @@ impl Applier {
             Ok::<_, String>((values, Some(note)))
         })
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .map_err(|error| RpcError::new(ErrorCode::Backend, error))
     }
 
@@ -477,8 +473,8 @@ impl Applier {
                 files::write(&dir, old.as_ref(), wanted_files, next, force)
             })
             .await
-            .map_err(internal)?
-            .map_err(|error| internal(format!("writing the config folder: {error}")))?;
+            .map_err(RpcError::internal)?
+            .map_err(|error| RpcError::internal(format!("writing the config folder: {error}")))?;
             tracing::info!(rev = %stored.rev, files = stored.files.len(), "config applied");
             state.stored = Some(stored);
         }
@@ -640,7 +636,7 @@ impl Applier {
         );
         let dir = self.dir.clone();
         let endpoints = providers.endpoints.clone();
-        let kept = serde_json::to_vec_pretty(&endpoints).map_err(internal)?;
+        let kept = serde_json::to_vec_pretty(&endpoints).map_err(RpcError::internal)?;
         tokio::task::spawn_blocking(move || {
             if endpoints.is_empty() {
                 match std::fs::remove_file(dir.join(ENDPOINTS)) {
@@ -653,8 +649,8 @@ impl Applier {
             files::write_atomic(&dir.join(FILE), json.as_bytes(), false)
         })
         .await
-        .map_err(internal)?
-        .map_err(|error| internal(format!("writing the endpoints: {error}")))?;
+        .map_err(RpcError::internal)?
+        .map_err(|error| RpcError::internal(format!("writing the endpoints: {error}")))?;
         *self
             .endpoints
             .write()
@@ -729,11 +725,11 @@ impl Applier {
                             }
                             self.blobs.fetch(link, &ticket, &file.blob, size).await
                         }
-                        Ok(other) => Err(internal(format!(
+                        Ok(other) => Err(RpcError::internal(format!(
                             "the construct answered config.blob with {other:?}"
                         ))),
                         Err(LinkError::Remote(error)) => Err(error),
-                        Err(error) => Err(internal(error)),
+                        Err(error) => Err(RpcError::internal(error)),
                     }
                 };
                 fetched.await.map_err(|error| {

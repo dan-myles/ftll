@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use super::run::{self, GitError, git};
 use super::workspace::{Target, check_branch};
-use super::{bad, conflict, git_error, parse};
+use super::{conflict, git_error, parse};
 use crate::orchestrator::Orchestrator;
 
 pub use ftll_protocol::git::DIRTY_SWITCH;
@@ -244,7 +244,9 @@ pub async fn create_branch(
     };
     if let Some(from) = from {
         if from.starts_with('-') {
-            return Err(bad(format!("“{from}” is not a branch or commit")));
+            return Err(RpcError::bad_request(format!(
+                "“{from}” is not a branch or commit"
+            )));
         }
         if !stay && tracked_changes(dir).await? > 0 {
             return Err(conflict(DIRTY_SWITCH));
@@ -364,7 +366,7 @@ async fn comparison(dir: &Path, kind: &DiffKind) -> Result<(String, String, Stri
         }
         DiffKind::Commit { sha } => {
             if sha.len() < 4 || sha.len() > 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(bad(format!("“{sha}” is not a commit id")));
+                return Err(RpcError::bad_request(format!("“{sha}” is not a commit id")));
             }
             let commit = rev(dir, &format!("{sha}^{{commit}}"))
                 .await
@@ -386,7 +388,7 @@ pub(crate) async fn diff<B: Backend>(
     kind: DiffKind,
 ) -> Result<Diff, RpcError> {
     if set.members.len() > 1 && matches!(kind, DiffKind::Commit { .. }) {
-        return Err(bad("A commit belongs to one repository"));
+        return Err(RpcError::bad_request("A commit belongs to one repository"));
     }
     let turn = if let DiffKind::Turn { run } = &kind {
         let (before, after) = super::checkpoint::turn(orchestrator, set, run).await?;

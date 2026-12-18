@@ -47,10 +47,6 @@ fn now() -> i64 {
     ftll_store::now()
 }
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn refused(error: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::BadRequest, error.to_string())
 }
@@ -548,7 +544,7 @@ fn wire_guard(guard: &Guard) -> wire::Guard {
 }
 
 fn rented(ledger: &Ledger, intent: &Intent, at: i64) -> Result<wire::Rented, RpcError> {
-    let spend = ledger.machine_spent(intent, at).map_err(internal)?;
+    let spend = ledger.machine_spent(intent, at).map_err(RpcError::internal)?;
     Ok(wire::Rented {
         id: intent.id.clone(),
         provider: intent.provider.clone(),
@@ -589,12 +585,12 @@ async fn status(commander: &Arc<Commander>, orphans: Vec<String>) -> Result<Repl
     let store = commander.secrets();
     let vault = tokio::task::spawn_blocking(move || store.status())
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     let ledger = provision.ledger.lock().unwrap_or_else(|e| e.into_inner());
     let at = now();
-    let connected = ledger.connected(BOAT).map_err(internal)?;
-    let guard = ledger.guard(BOAT).map_err(internal)?;
-    let spent = ledger.spent(at).map_err(internal)?;
+    let connected = ledger.connected(BOAT).map_err(RpcError::internal)?;
+    let guard = ledger.guard(BOAT).map_err(RpcError::internal)?;
+    let spent = ledger.spent(at).map_err(RpcError::internal)?;
     let provider = wire::Provider {
         name: BOAT.into(),
         connected: connected.is_some(),
@@ -608,7 +604,7 @@ async fn status(commander: &Arc<Commander>, orphans: Vec<String>) -> Result<Repl
     };
     let machines = ledger
         .live()
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .iter()
         .take(wire::MAX_LISTED)
         .map(|intent| rented(&ledger, intent, at))
@@ -624,7 +620,7 @@ fn one(provision: &Provision, id: &str) -> Result<wire::Rented, RpcError> {
     let ledger = provision.ledger.lock().unwrap_or_else(|e| e.into_inner());
     let intent = ledger
         .get(id)
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("no rented machine {id}")))?;
     rented(&ledger, &intent, now())
 }
@@ -679,7 +675,7 @@ pub async fn command(
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .set_guard(BOAT, &guard)
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             {
                 let orphans = provision.orphans();
                 status(commander, orphans).await?
@@ -720,7 +716,7 @@ pub async fn command(
             let (intent, created) =
                 tokio::task::spawn_blocking(move || driver.record_once(&request, &request_id.0))
                     .await
-                    .map_err(internal)?
+                    .map_err(RpcError::internal)?
                     .map_err(refused)?;
             if created {
                 spawn_run(parts.driver.clone(), intent.id.clone());

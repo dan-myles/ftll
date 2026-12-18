@@ -109,10 +109,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message.into())
-}
-
 fn now() -> Millis {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -335,7 +331,7 @@ pub async fn command(commander: &Arc<Commander>, command: Command) -> Result<ftl
                 .visuals()
                 .render_request(&source, theme(dark), width, retry)
                 .await
-                .map_err(bad)?;
+                .map_err(RpcError::bad_request)?;
             Reply::Rendered {
                 blob: rendered.blob,
                 width: rendered.width,
@@ -350,7 +346,7 @@ pub async fn command(commander: &Arc<Commander>, command: Command) -> Result<ftl
                 .visuals()
                 .open(&source, theme(dark), &base)
                 .await
-                .map_err(bad)?;
+                .map_err(RpcError::bad_request)?;
             Reply::Link { url, expires }
         }
     };

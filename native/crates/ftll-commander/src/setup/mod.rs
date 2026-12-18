@@ -21,14 +21,6 @@ pub use store::SETUP;
 /// One import at a time: two would race for the same loadout's revision.
 static IMPORTING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 fn wrap(reply: Reply) -> ftll_protocol::Reply {
     ftll_protocol::Reply::Setup(reply)
 }
@@ -40,7 +32,7 @@ pub async fn command(
     command: Command,
     delivery: Delivery,
 ) -> Result<ftll_protocol::Reply, RpcError> {
-    command.validate().map_err(bad)?;
+    command.validate().map_err(RpcError::bad_request)?;
     match command {
         Command::State => Ok(wrap(Reply::Progress {
             progress: progress(commander).await?,
@@ -50,7 +42,7 @@ pub async fn command(
             commander
                 .with(move |inner| store::save(inner.core.conn(), &kept, ftll_store::now()))
                 .await
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             Ok(wrap(Reply::Progress {
                 progress: self::progress(commander).await?,
             }))
@@ -86,7 +78,7 @@ async fn progress(commander: &Arc<Commander>) -> Result<Progress, RpcError> {
             })
         })
         .await
-        .map_err(|error: crate::Error| internal(error))
+        .map_err(|error: crate::Error| RpcError::internal(error))
 }
 
 /// Dogfood follow-ups (F3): the FTLL folder holding the commander's own (`dir`), with the home
@@ -174,7 +166,7 @@ async fn scan(
         (shown, scanned)
     })
     .await
-    .map_err(internal)
+    .map_err(RpcError::internal)
 }
 
 // Dogfood follow-ups (F3): a relaunch doesn't read every setup again when none changed.
@@ -272,7 +264,7 @@ async fn scan_shown(
         let (home, sources) = (home.clone(), sources.clone());
         tokio::task::spawn_blocking(move || stamps(&home, &sources))
             .await
-            .map_err(internal)?
+            .map_err(RpcError::internal)?
     };
     if let Some((then, shown)) = SHOWN.lock().unwrap_or_else(|e| e.into_inner()).get(&key)
         && *then == now
@@ -325,7 +317,7 @@ async fn import_apply(
     let _one = IMPORTING.lock().await;
     let wanted: BTreeSet<String> = items.into_iter().collect();
     if wanted.is_empty() {
-        return Err(bad("name at least one item to import"));
+        return Err(RpcError::bad_request("name at least one item to import"));
     }
     // Read again: the files may have changed since the user looked, and only what is still
     // there and still chosen is copied.
@@ -348,7 +340,7 @@ async fn import_apply(
     };
     let applied = import::apply(&here, &found, setup::LOADOUT, true)
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     import::Sink::call(
         &here,
         config::Command::Assign {
@@ -359,7 +351,7 @@ async fn import_apply(
         },
     )
     .await
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     Ok(wrap(Reply::Imported {
         imported: setup::Imported {
             loadout: setup::LOADOUT.into(),

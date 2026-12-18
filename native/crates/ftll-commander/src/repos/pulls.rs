@@ -63,7 +63,7 @@ pub async fn read(
     {
         Ok(value) => value,
         Err(Error::Limited { .. }) => return Ok(PullRead::Limited),
-        Err(error) => return Err(super::internal(error)),
+        Err(error) => return Err(RpcError::internal(error)),
     };
     if let Some(error) = response.pointer("/errors/0/message").and_then(Value::as_str) {
         return Err(RpcError::new(ErrorCode::Conflict, error));

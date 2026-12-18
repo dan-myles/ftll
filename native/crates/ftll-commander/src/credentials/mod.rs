@@ -45,14 +45,6 @@ const ASK_WAIT: Duration = Duration::from_secs(60);
 /// The most sign-ins waiting to be captured.
 const MAX_SIGN_INS: usize = 64;
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 fn not_found(id: &AccountId) -> RpcError {
     RpcError::new(ErrorCode::NotFound, format!("there is no account {id}"))
 }
@@ -68,7 +60,7 @@ fn aad(id: &AccountId) -> String {
 
 /// `value` sealed for account `id`.
 pub fn seal(sealer: &Sealer, id: &AccountId, value: &Value) -> Result<Vec<u8>, RpcError> {
-    sealer.seal(&aad(id), value.expose()).map_err(internal)
+    sealer.seal(&aad(id), value.expose()).map_err(RpcError::internal)
 }
 
 /// The value of `row`.
@@ -77,7 +69,7 @@ pub fn open(sealer: &Sealer, row: &Row) -> Result<Value, RpcError> {
         .open(&aad(&row.id), &row.sealed)
         .map(|text| Value(Secret::new(text)))
         .map_err(|_| {
-            internal(format!(
+            RpcError::internal(format!(
                 "the account {} can't be opened with this construct's key",
                 row.id
             ))
@@ -140,11 +132,11 @@ pub async fn command(
 ) -> Result<ftll_protocol::Reply, RpcError> {
     // Never queued: a key must not wait in the outbox, and every answer is about now.
     if !delivery.is_now() {
-        return Err(bad(
+        return Err(RpcError::bad_request(
             "accounts change only while the construct is reachable; this is never queued",
         ));
     }
-    command.validate().map_err(bad)?;
+    command.validate().map_err(RpcError::bad_request)?;
     match command {
         Command::List => {
             let now = ftll_store::now();
@@ -203,7 +195,7 @@ pub async fn command(
                 let found = commander
                     .read(move |core| store::accounts(core.conn()).map(|rows| rows.contains_key(&wanted)))
                     .await
-                    .map_err(internal)?;
+                    .map_err(RpcError::internal)?;
                 if !found {
                     return Err(not_found(account));
                 }
@@ -243,7 +235,9 @@ pub async fn command(
         } => {
             let reply = ask(commander, &machine, Push::Export { ids: credentials }, ASK_WAIT).await?;
             let ftll_protocol::Reply::Account(Reply::Exported { captured }) = reply else {
-                return Err(internal("the machine answered an export with something else"));
+                return Err(RpcError::internal(
+                    "the machine answered an export with something else",
+                ));
             };
             let mut kept = Vec::new();
             for one in captured {
@@ -315,9 +309,9 @@ pub(crate) fn accounts_in(
     online: &[MachineId],
     now: Millis,
 ) -> Result<Vec<Account>, RpcError> {
-    let rows = store::accounts(conn).map_err(internal)?;
-    let active = store::active(conn).map_err(internal)?;
-    let copies = store::machines(conn).map_err(internal)?;
+    let rows = store::accounts(conn).map_err(RpcError::internal)?;
+    let active = store::active(conn).map_err(RpcError::internal)?;
+    let copies = store::machines(conn).map_err(RpcError::internal)?;
     let mut out = Vec::new();
     for row in rows.values() {
         let on: Vec<OnMachine> = machines
@@ -486,11 +480,11 @@ async fn add(
     if let Some(reply) = commander
         .read(move |core| store::receipt(core.conn(), &receipt))
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
     {
         return Ok(reply);
     }
-    value.check().map_err(bad)?;
+    value.check().map_err(RpcError::bad_request)?;
     let checked = match checker(commander, &scope).await {
         Some(machine) => {
             let push = Push::Check {
@@ -513,7 +507,7 @@ async fn add(
         },
     };
     match &checked {
-        Check::Rejected { reason } => return Err(bad(reason.clone())),
+        Check::Rejected { reason } => return Err(RpcError::bad_request(reason.clone())),
         Check::Accepted { models } => {
             if let Some(endpoint) = &mut endpoint
                 && endpoint.models.is_empty()
@@ -535,7 +529,7 @@ async fn add(
         .as_ref()
         .is_some_and(|endpoint| endpoint.models.is_empty())
     {
-        return Err(bad(
+        return Err(RpcError::bad_request(
             "the endpoint didn't list its models; name the models it serves",
         ));
     }
@@ -582,7 +576,7 @@ async fn capture(
     label: Option<String>,
     replace: Option<AccountId>,
 ) -> Result<(AccountId, u64), RpcError> {
-    let info = captured.value.check().map_err(bad)?;
+    let info = captured.value.check().map_err(RpcError::bad_request)?;
     let account = replace.clone().unwrap_or_else(new_id);
     let sealer = commander.loadouts().sealer().await?;
     let sealed = seal(&sealer, &account, &captured.value)?;
@@ -693,7 +687,7 @@ async fn rotated(
     base_version: u64,
     value: Value,
 ) -> Result<ftll_protocol::Reply, RpcError> {
-    let info = value.check().map_err(bad)?;
+    let info = value.check().map_err(RpcError::bad_request)?;
     let sealer = commander.loadouts().sealer().await?;
     let sealed = seal(&sealer, &id, &value)?;
     drop(value);

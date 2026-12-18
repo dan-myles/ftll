@@ -12,7 +12,7 @@ use ftll_store::Subject;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
-use super::{carry, github::Graph, internal};
+use super::{carry, github::Graph};
 use crate::Commander;
 
 pub(crate) const SUBJECT: Subject = Subject {
@@ -136,7 +136,7 @@ async fn accounts(graph: &Graph<'_>) -> Result<(String, Vec<String>), RpcError> 
 pub(crate) async fn owners(c: &Commander, project: ProjectId) -> Result<Reply, RpcError> {
     if c.read(move |core| core.project(&project))
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .is_none_or(|p| p.sidebar.scratch)
     {
         return Err(refused());
@@ -180,7 +180,7 @@ async fn receipt(c: &Commander, key: &Key, repo: &RepoKey, private: bool) -> Res
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
         match stored {
             None => Ok(None),
             Some((name, visibility, id)) if name == wanted && visibility == private => Ok(Some(id)),
@@ -212,7 +212,7 @@ pub(crate) async fn run(
     let found = c
         .read(move |core| core.project(&project))
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .filter(|p| !p.sidebar.scratch)
         .ok_or_else(refused)?;
     let checkout = found
@@ -286,7 +286,7 @@ pub(crate) async fn run(
             )
         })
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     }
     *pending.state.lock().unwrap_or_else(PoisonError::into_inner) = State::Created(repo.clone());
     Ok(repo)

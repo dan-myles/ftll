@@ -133,14 +133,6 @@ pub const MAX_ANSWER: usize = 16 * 1024;
 /// The most bytes of a collected report.
 pub const MAX_REPORT: usize = 256 * 1024;
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 fn not_found(batch: &BatchId) -> RpcError {
     RpcError::new(ErrorCode::NotFound, format!("no such batch {batch}"))
 }
@@ -381,8 +373,12 @@ pub fn launched_by_user() -> String {
 
 /// Checks a launch against what the commander holds: its project, its swarm, its machines.
 fn check_launch(core: &Core, launch: &wire::Launch) -> Result<Vec<wire::Planned>, RpcError> {
-    let planned = launch.planned().map_err(bad)?;
-    if core.project(&launch.project).map_err(internal)?.is_none() {
+    let planned = launch.planned().map_err(RpcError::bad_request)?;
+    if core
+        .project(&launch.project)
+        .map_err(RpcError::internal)?
+        .is_none()
+    {
         return Err(RpcError::new(
             ErrorCode::NotFound,
             format!("no such project {}", launch.project),
@@ -392,14 +388,16 @@ fn check_launch(core: &Core, launch: &wire::Launch) -> Result<Vec<wire::Planned>
     let mut runs_on = RunsOn::Any;
     match &launch.owner {
         Owner::Named { captain } => {
-            let Some(found) = crate::captain::load(core.conn(), captain).map_err(internal)? else {
+            let Some(found) = crate::captain::load(core.conn(), captain).map_err(RpcError::internal)? else {
                 return Err(RpcError::new(
                     ErrorCode::NotFound,
                     format!("no such swarm {captain}"),
                 ));
             };
             if found.project != launch.project {
-                return Err(bad("the batch owner must match the swarm’s home project"));
+                return Err(RpcError::bad_request(
+                    "the batch owner must match the swarm’s home project",
+                ));
             }
             attached = found.repositories;
             runs_on = found.runs_on;
@@ -412,7 +410,7 @@ fn check_launch(core: &Core, launch: &wire::Launch) -> Result<Vec<wire::Planned>
         }
         Owner::Project => {
             let on = crate::hub::load(core.conn(), &launch.project)
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .is_some_and(|hub| hub.enabled);
             if !on {
                 return Err(RpcError::new(
@@ -430,19 +428,21 @@ fn check_launch(core: &Core, launch: &wire::Launch) -> Result<Vec<wire::Planned>
         }
         if item.project != launch.project {
             if !attached.contains(&item.project) {
-                return Err(bad(
+                return Err(RpcError::bad_request(
                     "an item names a repository that is not attached to this swarm",
                 ));
             }
-            let target = core.project(&item.project).map_err(internal)?;
+            let target = core.project(&item.project).map_err(RpcError::internal)?;
             if target.is_none_or(|p| p.sidebar.archived || p.sidebar.scratch || p.git == Some(false)) {
-                return Err(bad("an attached repository is unavailable for new threads"));
+                return Err(RpcError::bad_request(
+                    "an attached repository is unavailable for new threads",
+                ));
             }
         }
         if let Some(machines) = &allowed {
-            let held = core.checkouts(&item.project).map_err(internal)?;
+            let held = core.checkouts(&item.project).map_err(RpcError::internal)?;
             if !held.iter().any(|h| machines.contains(&h.machine)) {
-                return Err(bad(format!(
+                return Err(RpcError::bad_request(format!(
                     "no machine allowed by both the swarm and the batch holds a checkout of {}",
                     item.project
                 )));
@@ -466,8 +466,8 @@ pub(crate) fn launch_with(
     now: Millis,
     assigned: impl FnOnce(&rusqlite::Connection) -> crate::Result<()>,
 ) -> Result<(), RpcError> {
-    wire::check_id(&launch.batch).map_err(bad)?;
-    let spec = serde_json::to_string(&launch).map_err(internal)?;
+    wire::check_id(&launch.batch).map_err(RpcError::bad_request)?;
+    let spec = serde_json::to_string(&launch).map_err(RpcError::internal)?;
     let kept: Option<String> = core
         .conn()
         .query_row(
@@ -476,7 +476,7 @@ pub(crate) fn launch_with(
             |r| r.get(0),
         )
         .optional()
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     if let Some(kept) = kept {
         return if kept == spec {
             Ok(())
@@ -495,10 +495,10 @@ pub(crate) fn launch_with(
         title: launch.title.trim().to_owned(),
         items: planned.len() as u32,
     });
-    let owner = serde_json::to_string(&launch.owner).map_err(internal)?;
-    let placement = serde_json::to_string(&launch.placement).map_err(internal)?;
-    let collect = serde_json::to_string(&launch.collect).map_err(internal)?;
-    let models = serde_json::to_string(&launch.models).map_err(internal)?;
+    let owner = serde_json::to_string(&launch.owner).map_err(RpcError::internal)?;
+    let placement = serde_json::to_string(&launch.placement).map_err(RpcError::internal)?;
+    let collect = serde_json::to_string(&launch.collect).map_err(RpcError::internal)?;
+    let models = serde_json::to_string(&launch.models).map_err(RpcError::internal)?;
     let by = by.to_owned();
     let id = launch.batch.clone();
     core.write(vec![event], move |tx| {
@@ -540,7 +540,7 @@ pub(crate) fn launch_with(
         }
         assigned(tx)
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     tracing::info!(batch = %id, "a batch was launched");
     core.hub_signal().bump();
     Ok(())
@@ -549,7 +549,7 @@ pub(crate) fn launch_with(
 /// Cancels `batch` under the core's lock: what hasn't settled is canceled (its runs are stopped by
 /// the next plan), and the batch settles. A batch already settled is left as it is.
 pub fn cancel(core: &mut Core, batch: &BatchId, now: Millis) -> Result<(), RpcError> {
-    let Some(found) = load(core.conn(), batch).map_err(internal)? else {
+    let Some(found) = load(core.conn(), batch).map_err(RpcError::internal)? else {
         return Err(not_found(batch));
     };
     if found.state != BatchState::Running {
@@ -577,8 +577,8 @@ pub fn cancel(core: &mut Core, batch: &BatchId, now: Millis) -> Result<(), RpcEr
             Ok(())
         },
     )
-    .map_err(internal)?;
-    plan::settle(core, batch, now).map_err(internal)?;
+    .map_err(RpcError::internal)?;
+    plan::settle(core, batch, now).map_err(RpcError::internal)?;
     core.hub_signal().bump();
     Ok(())
 }
@@ -592,12 +592,12 @@ pub fn report(conn: &rusqlite::Connection, batch: &BatchId) -> Result<String, Rp
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     let Some((state, report, collect)) = found else {
         return Err(not_found(batch));
     };
     // Issues agents file (I1): what its threads ran into, on the side of their work.
-    let issues = crate::feedback::filed_by_batch(conn, batch.as_str()).map_err(internal)?;
+    let issues = crate::feedback::filed_by_batch(conn, batch.as_str()).map_err(RpcError::internal)?;
     let filed = match issues.as_slice() {
         [] => String::new(),
         list => format!(
@@ -614,7 +614,9 @@ pub fn report(conn: &rusqlite::Connection, batch: &BatchId) -> Result<String, Rp
             ErrorCode::Conflict,
             "this batch is still running: its report is collected when every item settles",
         )),
-        None if collect.contains("none") => Err(bad("this batch was launched with collect: none")),
+        None if collect.contains("none") => Err(RpcError::bad_request(
+            "this batch was launched with collect: none",
+        )),
         None => Err(RpcError::new(ErrorCode::NotFound, "this batch has no report")),
     }
 }

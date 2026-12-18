@@ -18,7 +18,7 @@ use ftll_protocol::{ErrorCode, Reply, RpcError, ThreadId};
 use super::forge::NewPr;
 use super::run::git;
 use super::workspace::Target;
-use super::{bad, conflict, git_error, ops};
+use super::{conflict, git_error, ops};
 use crate::orchestrator::{Orchestrator, draft_error};
 use crate::store::Outcome;
 
@@ -155,13 +155,13 @@ fn one_line(text: &str) -> String {
 /// Checks a message the user sends: a first line, nothing over the limits, no NULs.
 fn check_text(what: &str, head: &str, body: &str) -> Result<(), RpcError> {
     if head.trim().is_empty() {
-        return Err(bad(format!("The {what} needs a first line")));
+        return Err(RpcError::bad_request(format!("The {what} needs a first line")));
     }
     if head.len() > MAX_SUBJECT || body.len() > MAX_BODY {
-        return Err(bad(format!("The {what} is too long")));
+        return Err(RpcError::bad_request(format!("The {what} is too long")));
     }
     if head.contains('\0') || body.contains('\0') {
-        return Err(bad(format!("The {what} has a NUL character")));
+        return Err(RpcError::bad_request(format!("The {what} has a NUL character")));
     }
     Ok(())
 }
@@ -375,17 +375,19 @@ impl<B: Backend> Orchestrator<B> {
         review: Review,
     ) -> Outcome {
         if review.paths.is_some() && !action.commits() {
-            return Err(bad("File selection requires a commit"));
+            return Err(RpcError::bad_request("File selection requires a commit"));
         }
         if review.reviewed.is_some() && action != GitAction::Push {
-            return Err(bad("A push preview only applies to a push of existing commits"));
+            return Err(RpcError::bad_request(
+                "A push preview only applies to a push of existing commits",
+            ));
         }
         let commit = match (action.commits(), commit) {
             (true, Some(message)) => {
                 check_text("commit message", &message.subject, &message.body)?;
                 Some(message)
             }
-            (true, None) => return Err(bad("A commit needs a message")),
+            (true, None) => return Err(RpcError::bad_request("A commit needs a message")),
             (false, _) => None,
         };
         let pr = match (action.opens_pr(), pr) {
@@ -393,7 +395,7 @@ impl<B: Backend> Orchestrator<B> {
                 check_text("pull request", &text.title, &text.body)?;
                 Some(text)
             }
-            (true, None) => return Err(bad("A pull request needs a title")),
+            (true, None) => return Err(RpcError::bad_request("A pull request needs a title")),
             (false, _) => None,
         };
         let target = self.git_target(&thread).await?;
@@ -476,7 +478,7 @@ impl<B: Backend> Orchestrator<B> {
             let (remote, branch, tracked) = push_target(&status)?;
             if let Some(base) = pr.as_ref().and_then(|text| text.base.as_deref()) {
                 if !ftll_protocol::repos::branch_ok(base) || base == branch {
-                    return Err(bad("Choose a different, valid base branch"));
+                    return Err(RpcError::bad_request("Choose a different, valid base branch"));
                 }
                 let reference = format!("refs/remotes/{remote}/{base}");
                 git(dir, ["show-ref", "--verify", "--quiet", &reference])

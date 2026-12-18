@@ -28,14 +28,10 @@ pub struct Blobs {
     dir: PathBuf,
 }
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn from_link(error: LinkError) -> RpcError {
     match error {
         LinkError::Remote(error) => error,
-        other => internal(other),
+        other => RpcError::internal(other),
     }
 }
 
@@ -150,12 +146,14 @@ impl Blobs {
             .map_err(|_| RpcError::new(ErrorCode::Unreachable, "the machine didn't answer in time"))?
             .map_err(from_link)?;
         let Reply::Blob { ticket, size: sent } = reply else {
-            return Err(internal(
+            return Err(RpcError::internal(
                 "the machine answered a blob request with something else",
             ));
         };
         if sent != size {
-            return Err(internal(format!("blob {blob} is {sent} bytes, not {size}")));
+            return Err(RpcError::internal(format!(
+                "blob {blob} is {sent} bytes, not {size}"
+            )));
         }
         let lane = link.accept_lane(&ticket).await.map_err(from_link)?;
         tokio::time::timeout(wait, self.take(lane, blob, size))
@@ -165,7 +163,9 @@ impl Blobs {
 
     /// Sends `blob` from this store to the machine on `link`.
     pub async fn push_to(&self, link: &Link, blob: &BlobId, size: u64) -> Result<(), RpcError> {
-        let file = tokio::fs::File::open(self.path(blob)).await.map_err(internal)?;
+        let file = tokio::fs::File::open(self.path(blob))
+            .await
+            .map_err(RpcError::internal)?;
         let (ticket, pending) = link.open_lane(LaneKind::Blob, Some(size)).map_err(from_link)?;
         let request = ClientRequest::new(
             RequestId(format!("blob-{}", uuid::Uuid::new_v4().simple())),
@@ -208,14 +208,14 @@ impl Blobs {
                     return;
                 }
                 Err(error) => {
-                    let _ = request.fail(internal(error));
+                    let _ = request.fail(RpcError::internal(error));
                     return;
                 }
             };
             let size = match file.metadata().await {
                 Ok(metadata) => metadata.len(),
                 Err(error) => {
-                    let _ = request.fail(internal(error));
+                    let _ = request.fail(RpcError::internal(error));
                     return;
                 }
             };
@@ -274,13 +274,15 @@ impl Blobs {
         // Nothing goes back to the client on this lane.
         tx.finish().map_err(from_link)?;
         let staging = self.dir.join("tmp");
-        tokio::fs::create_dir_all(&staging).await.map_err(internal)?;
+        tokio::fs::create_dir_all(&staging)
+            .await
+            .map_err(RpcError::internal)?;
         let temp = Staged(Some(self.staging(blob.as_str())));
         let path = temp.0.clone().expect("staged");
         write_verified(&mut rx, &path, blob, size).await?;
         tokio::fs::rename(&path, self.path(blob))
             .await
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
         temp.keep();
         Ok(())
     }
@@ -335,7 +337,7 @@ async fn write_verified(
     blob: &BlobId,
     size: u64,
 ) -> Result<(), RpcError> {
-    let mut file = tokio::fs::File::create(temp).await.map_err(internal)?;
+    let mut file = tokio::fs::File::create(temp).await.map_err(RpcError::internal)?;
     let mut hasher = Sha256::new();
     let mut received = 0u64;
     while let Some(chunk) = rx.recv().await.map_err(from_link)? {
@@ -347,7 +349,7 @@ async fn write_verified(
             ));
         }
         hasher.update(&chunk);
-        file.write_all(&chunk).await.map_err(internal)?;
+        file.write_all(&chunk).await.map_err(RpcError::internal)?;
     }
     if received != size {
         return Err(RpcError::new(
@@ -362,8 +364,8 @@ async fn write_verified(
             format!("the bytes hash to {digest}, not {blob}"),
         ));
     }
-    file.flush().await.map_err(internal)?;
-    file.sync_all().await.map_err(internal)?;
+    file.flush().await.map_err(RpcError::internal)?;
+    file.sync_all().await.map_err(RpcError::internal)?;
     Ok(())
 }
 

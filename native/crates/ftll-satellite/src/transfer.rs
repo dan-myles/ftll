@@ -88,10 +88,6 @@ fn conflict(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::Conflict, message)
 }
 
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 fn io(error: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Internal, error.to_string())
 }
@@ -114,7 +110,7 @@ fn check_id(transfer: &str) -> Result<(), RpcError> {
     if ok {
         Ok(())
     } else {
-        Err(bad(format!("“{transfer}” is not a move id")))
+        Err(RpcError::bad_request(format!("“{transfer}” is not a move id")))
     }
 }
 
@@ -405,7 +401,7 @@ async fn read_blob(dir: &Path, blob: &BlobId) -> Result<Vec<u8>, RpcError> {
         .map_err(|_| RpcError::new(ErrorCode::NotFound, format!("no blob {blob} here")))?
         .len();
     if size > MAX_BLOB {
-        return Err(bad("the move's manifest is too large"));
+        return Err(RpcError::bad_request("the move's manifest is too large"));
     }
     tokio::fs::read(&path).await.map_err(io)
 }
@@ -781,7 +777,7 @@ impl<B: Backend> Orchestrator<B> {
         };
         let bytes = serde_json::to_vec(&manifest).map_err(io)?;
         if bytes.len() as u64 > MAX_BLOB {
-            return Err(bad("This thread is too large to move."));
+            return Err(RpcError::bad_request("This thread is too large to move."));
         }
         let (manifest, manifest_size) = store_bytes(&blobs, bytes).await?;
         let reply = TransferReply::Exported {
@@ -833,9 +829,11 @@ impl<B: Backend> Orchestrator<B> {
         let blobs = self.transfer.blobs()?.to_owned();
         let bytes = read_blob(&blobs, &manifest).await?;
         let manifest: Manifest = serde_json::from_slice(&bytes)
-            .map_err(|e| bad(format!("the move's manifest can't be read: {e}")))?;
+            .map_err(|e| RpcError::bad_request(format!("the move's manifest can't be read: {e}")))?;
         if manifest.version != VERSION || manifest.transfer != transfer {
-            return Err(bad("the manifest is for another move or another FTLL"));
+            return Err(RpcError::bad_request(
+                "the manifest is for another move or another FTLL",
+            ));
         }
         // A move cannot install a mode the destination would refuse on a new thread.
         crate::approvals::managed::check(self.options.max_runtime_mode, manifest.thread.runtime_mode)?;
@@ -862,7 +860,9 @@ impl<B: Backend> Orchestrator<B> {
             .as_deref()
             .is_some_and(|w| !w.repositories.is_empty());
         if grouped != manifest.group.is_some() || (grouped && manifest.git.is_some()) {
-            return Err(bad("The move does not match its repository layout"));
+            return Err(RpcError::bad_request(
+                "The move does not match its repository layout",
+            ));
         }
         let project_config = if grouped {
             false
@@ -871,7 +871,9 @@ impl<B: Backend> Orchestrator<B> {
                 .await?
         };
         let workspace = if let Some(group) = &manifest.group {
-            let blob = bundle.as_ref().ok_or_else(|| bad("Missing repository bundles"))?;
+            let blob = bundle
+                .as_ref()
+                .ok_or_else(|| RpcError::bad_request("Missing repository bundles"))?;
             Some(
                 self.import_group(
                     &project,
@@ -896,7 +898,11 @@ impl<B: Backend> Orchestrator<B> {
                         repositories: Vec::new(),
                     })
                 }
-                (Some(_), None) => return Err(bad("the move has no bundle for the thread's files")),
+                (Some(_), None) => {
+                    return Err(RpcError::bad_request(
+                        "the move has no bundle for the thread's files",
+                    ));
+                }
                 (None, _) => None,
             }
         };
@@ -907,7 +913,7 @@ impl<B: Backend> Orchestrator<B> {
             (Some(export), true) => Some(
                 base64::engine::general_purpose::STANDARD
                     .decode(export)
-                    .map_err(|e| bad(format!("the session export can't be read: {e}")))?,
+                    .map_err(|e| RpcError::bad_request(format!("the session export can't be read: {e}")))?,
             ),
             _ => None,
         };
@@ -1025,7 +1031,7 @@ impl<B: Backend> Orchestrator<B> {
             )
         })?;
         let common = workspace::common_dir(&root).await?.ok_or_else(|| {
-            bad(format!(
+            RpcError::bad_request(format!(
                 "{} isn't a git repository on the machine it moves to",
                 project.name
             ))

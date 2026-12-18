@@ -12,7 +12,7 @@ use ftll_protocol::{ErrorCode, Event, Reply as AnyReply, RpcError};
 use serde::Deserialize;
 
 use super::forge::{ForgeError, Gh, Login, login, millis};
-use super::{bad, pr::forge_error};
+use super::pr::forge_error;
 use crate::orchestrator::{Orchestrator, internal, not_found};
 use crate::store::Batch;
 
@@ -282,7 +282,7 @@ impl<B: Backend> Orchestrator<B> {
                 limit,
             } => {
                 if query.len() > MAX_QUERY || query.chars().any(char::is_control) {
-                    return Err(bad(format!(
+                    return Err(RpcError::bad_request(format!(
                         "A search is at most {MAX_QUERY} characters on one line"
                     )));
                 }
@@ -303,7 +303,7 @@ impl<B: Backend> Orchestrator<B> {
             }
             Command::Act { project, number, act } => {
                 if let Some(why) = act.invalid() {
-                    return Err(bad(why));
+                    return Err(RpcError::bad_request(why));
                 }
                 let dir = self.pulls_dir(project).await?;
                 let (forge, _) = self.issue_forge(&dir).await?;
