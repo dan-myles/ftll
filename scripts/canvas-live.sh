@@ -35,5 +35,23 @@ for _ in $(seq 120); do
   kill -0 "$up" || { cat "$root/up.log"; exit 1; }
   sleep 0.5
 done
-FTLL_LIVE_ENDPOINT="$GATEWAY_URL" FTLL_LIVE_KEY="$key" FTLL_LIVE_MODEL="$GATEWAY_MODEL" \
+# With FTLL_LIVE_SEED=1: a repo with a fix in flight on a branch, added as a project by the
+# driver with the thread that made it.
+seed=()
+if [[ -n ${FTLL_LIVE_SEED:-} ]]; then
+  shop="$root/shop-ios"
+  mkdir -p "$shop/Checkout" "$shop/Tests"
+  git() { command git -C "$shop" -c user.name=Sam -c user.email=sam@example.com "$@"; }
+  git init -q -b main
+  printf 'final class CheckoutViewController {\n  func payTapped() { payments.charge(cart) }\n}\n' >"$shop/Checkout/CheckoutViewController.swift"
+  printf 'final class CheckoutTests { func testPayTwice() {} }\n' >"$shop/Tests/CheckoutTests.swift"
+  git add -A && git commit -qm "Checkout"
+  git switch -qc fix/checkout-double-charge
+  printf 'final class CheckoutViewController {\n  func payTapped() {\n    payButton.isEnabled = false\n    payments.charge(cart, idempotencyKey: cart.id) { _ in self.payButton.isEnabled = true }\n  }\n}\n' >"$shop/Checkout/CheckoutViewController.swift"
+  printf 'final class CheckoutTests {\n  // Flaky: the mock answers before the button disables, 2 of 10 runs.\n  func testPayTwice() {}\n}\n' >"$shop/Tests/CheckoutTests.swift"
+  git commit -qam "Fix double charge on a second Pay tap"
+  unset -f git
+  seed=(FTLL_LIVE_SEED="$shop")
+fi
+env ${seed[@]+"${seed[@]}"} FTLL_LIVE_ENDPOINT="$GATEWAY_URL" FTLL_LIVE_KEY="$key" FTLL_LIVE_MODEL="$GATEWAY_MODEL" \
   "$target/debug/examples/live" "127.0.0.1:$port" "$out" "$question"

@@ -105,6 +105,16 @@ pub struct Canvas {
     programs: RefCell<Programs>,
     /// Changes to scalar bindings, only for sparks currently on this canvas.
     histories: RefCell<HashMap<NodeId, blocks::spark::History>>,
+    meter: Meter,
+}
+
+/// How often the canvas asked for frames of its own: [`Canvas::poll`] calls, and those that
+/// asked for another frame (a moving block or the working layer). Rune's frame meter counts
+/// only its own animations, so a canvas at rest is checked here: `wakes` stays put.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Meter {
+    pub polls: u64,
+    pub wakes: u64,
 }
 
 /// What the person does on the canvas that stays on this device until they commit: the step a
@@ -279,6 +289,10 @@ impl Canvas {
         }
     }
 
+    pub fn meter(&self) -> Meter {
+        self.meter
+    }
+
     pub fn hold(&self) -> Option<Hold> {
         self.hold
     }
@@ -300,10 +314,8 @@ impl Canvas {
     ) -> bool {
         self.now = now;
         // The working layer moves while Iris works and nothing of this reply is drawn yet.
-        if working && !reduced {
-            self.clock.set(now);
-            tx.wake_after(Duration::ZERO);
-        }
+        self.meter.polls += 1;
+        let working = working && !reduced;
         let moving: HashSet<NodeId> = if reduced {
             HashSet::new()
         } else {
@@ -313,7 +325,8 @@ impl Canvas {
                 .map(|n| n.id.clone())
                 .collect()
         };
-        if !moving.is_empty() {
+        if working || !moving.is_empty() {
+            self.meter.wakes += 1;
             self.clock.set(now);
             tx.wake_after(Duration::ZERO);
         }
@@ -338,9 +351,13 @@ impl Canvas {
             _ => None,
         };
         let animated = match n.kind.as_str() {
+            // A strand flows by default; one bound to a value nobody reports rests.
             "strand" => {
-                number(n.props.get("flow")).unwrap_or(1.0) != 0.0
-                    || (seen.fresh && age < blocks::DRAW_SECONDS)
+                let flow = match n.props.get("flow") {
+                    None => 1.0,
+                    flow => number(flow).unwrap_or(0.0),
+                };
+                flow != 0.0 || (seen.fresh && age < blocks::DRAW_SECONDS)
             }
             "path" => {
                 let draw = seen.fresh
@@ -751,7 +768,26 @@ fn root_of<'a>(doc: &'a Document, node: &'a Node) -> Option<&'a NodeId> {
         }
         at = n.id.parent().and_then(|p| doc.node(&p));
     }
-    root
+    // Options side by side with no compare are one decision: the first of the run stands for
+    // them, so they are in focus together and the recommended one is never hidden behind a
+    // tag by a riskier one drawn after it.
+    let id = root?;
+    let first = doc.node(id).filter(|n| loose_option(n)).and_then(|_| {
+        let at = doc.nodes.iter().position(|n| &n.id == id)?;
+        doc.nodes[..at]
+            .iter()
+            .rev()
+            .filter(|n| n.id.parent().is_none() && crate::catalog::DECISIONS.contains(&n.kind.as_str()))
+            .take_while(|n| loose_option(n))
+            .last()
+            .map(|n| &n.id)
+    });
+    Some(first.unwrap_or(id))
+}
+
+/// A top-level option outside any compare.
+pub(crate) fn loose_option(node: &Node) -> bool {
+    node.kind == "option" && node.id.parent().is_none()
 }
 
 impl Canvas {

@@ -215,7 +215,29 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     };
     let working = working(s).is_some();
     let canvas = &mut s.chief.canvas;
-    canvas.poll(doc, now, &live, reduced, working, tx) || was != shows
+    let rebuild = canvas.poll(doc, now, &live, reduced, working, tx) || was != shows;
+    meter(s, now);
+    rebuild
+}
+
+/// With `FTLL_CANVAS_METER` set, once a second: how many polls asked the canvas for a frame of
+/// its own. A canvas with nothing moving asks for none (docs/GENERATIVE-CANVAS.md §7.2).
+fn meter(s: &mut State, now: f64) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("FTLL_CANVAS_METER").is_some()) {
+        return;
+    }
+    let meter = s.chief.canvas.meter();
+    let (at, last) = *s.chief.canvas_meter.get_or_insert((now, meter));
+    if now - at >= 1.0 {
+        eprintln!(
+            "canvas meter: {:.1} s, {} polls, {} asked for a frame",
+            now,
+            meter.polls - last.polls,
+            meter.wakes - last.wakes
+        );
+        s.chief.canvas_meter = Some((now, meter));
+    }
 }
 
 /// What Iris is doing while its thread runs and nothing of this reply is on the canvas yet.

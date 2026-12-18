@@ -114,6 +114,8 @@ pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32
     // What top-level blocks take so far, about: a block placed by share onto one of them moves
     // down below it, so words never land on words when the window is narrower than Iris thought.
     let mut taken: Vec<[f32; 4]> = Vec::new();
+    // The last block flowed, when it was a loose option: the next one may stand beside it.
+    let mut beside: Option<[f32; 4]> = None;
     for node in &doc.nodes {
         if matches!(node.kind.as_str(), "say" | "decide" | "open")
             && node.id.parent().is_none()
@@ -183,18 +185,44 @@ pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32
                 node.kind.as_str(),
                 "strand" | "field" | "grains" | "group" | "path" | "line"
             );
-            if !ground && !node.props.contains_key("at") {
+            let flowed = !ground && !node.props.contains_key("at");
+            if flowed {
                 geom.rect[0] = work[0] + CHIP_INSET;
                 geom.rect[1] = flow_y + FLOW_GAP;
+                // Loose options one after another stand side by side, like a compare's.
+                if super::loose_option(node)
+                    && let Some(prev) = beside
+                    && prev[0] + prev[2] + COLUMN_GAP + geom.rect[2] <= work[0] + work[2]
+                {
+                    geom.rect[0] = prev[0] + prev[2] + COLUMN_GAP;
+                    geom.rect[1] = prev[1];
+                }
             }
-            // Placed by share (`at=6%,70%`), not hung on another block on purpose.
-            if !ground && matches!(node.props.get("at"), Some(Value::Pair(_))) {
-                let h = estimated_height(node, &geom);
+            // A strand that peels off another: where it leaves is what a drag on it previews, so
+            // no block lands on that point.
+            if node.kind == "strand"
+                && matches!(node.props.get("from"), Some(Value::Ref(_)))
+                && let Some(curve) = geom.curve
+            {
+                let [x, y] = curve[0];
+                taken.push([
+                    x - SPLIT_CLEAR,
+                    y - SPLIT_CLEAR,
+                    2.0 * SPLIT_CLEAR,
+                    2.0 * SPLIT_CLEAR,
+                ]);
+            }
+            // Placed by share (`at=6%,70%`), not hung on another block on purpose, or flowed.
+            if flowed || (!ground && matches!(node.props.get("at"), Some(Value::Pair(_)))) {
+                let h = estimated_height(doc, node, &geom, work);
                 let w = estimated_width(node, &geom);
                 clear_of(&taken, &mut geom, [w, h], work);
             }
+            if !ground {
+                beside = (flowed && super::loose_option(node)).then_some(geom.rect);
+            }
             if !ground && geom.curve.is_none() {
-                let h = estimated_height(node, &geom);
+                let h = estimated_height(doc, node, &geom, work);
                 taken.push([geom.rect[0], geom.rect[1], estimated_width(node, &geom), h]);
                 flow_y = flow_y.max(geom.rect[1] + h);
             }
@@ -203,6 +231,9 @@ pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32
     }
     out
 }
+
+/// How far around the point a strand peels off another no block lands.
+const SPLIT_CLEAR: f32 = 64.0;
 
 /// Moves `geom` off any block in `taken` it would land on: below it, or beside it or above it
 /// when below leaves the work area. Left where it was when nowhere is clear.
@@ -268,7 +299,7 @@ fn estimated_width(node: &Node, g: &Geom) -> f32 {
 }
 
 /// About how tall a block draws when its content decides: enough to flow the next one below it.
-fn estimated_height(node: &Node, g: &Geom) -> f32 {
+fn estimated_height(doc: &Document, node: &Node, g: &Geom, work: [f32; 4]) -> f32 {
     if g.rect[3] > 0.0 {
         return g.rect[3];
     }
@@ -285,7 +316,7 @@ fn estimated_height(node: &Node, g: &Geom) -> f32 {
             lines(per, width) * lh
         }
         "label" => 46.0,
-        "metric" => 76.0,
+        "metric" => 62.0,
         "tag" => 30.0,
         "deadline" => 18.0 + lines(8.0, width) * 22.0,
         "waiting" | "calm" => 52.0,
@@ -293,21 +324,45 @@ fn estimated_height(node: &Node, g: &Geom) -> f32 {
             Some(Value::List(items)) => items.len() as f32 * 20.0,
             _ => 20.0,
         },
-        // Its head, a row a change it names, and its confirm.
-        "option" => {
-            let rows = catalog::DELTAS
-                .iter()
-                .filter(|k| node.props.contains_key(**k))
-                .count();
-            150.0 + 34.0 * rows as f32
-        }
+        "option" => option_height(node, width),
+        // Its title, and its tallest card at the width its columns get.
         "compare" => {
             let title = node.text.first().is_some_and(|s| !s.is_empty()) || node.props.contains_key("title");
-            if title { 36.0 + 240.0 } else { 240.0 }
+            let cards: Vec<&Node> = doc
+                .nodes
+                .iter()
+                .filter(|n| n.id.parent().as_ref() == Some(&node.id))
+                .collect();
+            let n = cards.len().max(1) as f32;
+            let width = if g.rect[2] > 0.0 { g.rect[2] } else { work[2] * 0.8 };
+            let col = (width - COLUMN_GAP * (n - 1.0)) / n;
+            let tallest = cards.iter().map(|c| option_height(c, col)).fold(0.0, f32::max);
+            let title = if title { 36.0 } else { 0.0 };
+            title + tallest.max(140.0)
         }
         "whatif" => 200.0,
         _ => 40.0,
     }
+}
+
+/// An option card at `width`: its heading, a line for each line its changes take, its undo row
+/// and its confirm (measured from the cards as drawn).
+fn option_height(node: &Node, width: f32) -> f32 {
+    let lines = |chars: usize, room: f32| (chars as f32 * 8.2 / room.max(80.0)).ceil().max(1.0);
+    let head = node
+        .text
+        .get(1)
+        .or(node.text.first())
+        .map_or(1.0, |t| lines(t.chars().count(), width - 48.0));
+    let rows: f32 = catalog::DELTAS
+        .iter()
+        .filter_map(|k| match node.props.get(*k) {
+            Some(Value::Text(t)) => Some(lines(t.chars().count(), width - 130.0)),
+            Some(_) => Some(1.0),
+            None => None,
+        })
+        .sum();
+    110.0 + 22.0 * head + 34.0 * rows
 }
 
 /// The gap between a compare's columns.

@@ -505,7 +505,7 @@ docs/canvas/gallery` prints the first four.
 | Apply a typical patch (one node's prop) on a 200-node canvas | p50 under 0.0001 ms, p99 0.0001 ms (10,000 runs) |
 | A streamed line, from the delta that finished it to its patch applied | p50 0.0011 ms, p99 0.013 ms |
 | First paint of Construct mode with a composed canvas (the whole window, chat included) | 9.1 to 13.0 ms over six runs (`canvas-composed`, 2,279 instances); one cold first run of the session took 117 ms |
-| Frames at rest | 0 by construction: the canvas asks for frames only while a block moves, which ends `for` after it entered (8 s by default) unless a `while` binding holds it. Rune's headless meter counted no unforced frames over 20 s in each scene, the same as Construct mode without a canvas, but it doesn't see repaints the canvas asks for from its poll, so this is not a measurement of them |
+| Frames at rest | 0, measured: the canvas's own meter (`FTLL_CANVAS_METER=1`, polls that asked for another frame, once a second) over 12 s. Today, decision and calm ask for every frame while their strands flow and none from 8 s on (`for`); compare asks for none at all; the working layer asks while Iris's run lasts. A strand bound to a value nobody reports rests. Rune's own meter can't see these requests |
 | Frame time with 6,000 grains moving (`canvas-grains`, 6,505 instances) | CPU mean 1.2 ms, p99 1.85 to 1.97 ms over three runs; first paint 10.1, 11.7 and 18.3 ms (one of three over 16 ms) |
 | Tokens: the language against the same canvases as JSON ops | 1,966 against 7,020: 3.6× fewer (seven canvases; Opus 5.5's tokenizer through `count_tokens`) |
 | Tokens before the first line paints | 1 to 3 for the first statement, after the fence's 3 |
@@ -539,6 +539,16 @@ underneath and overwrote its `wait` metric), it shows `compare`'s options as `cm
 lines (Iris copied `compare (ship, wait)` from it), `text=` rewords a block's first slot, and in
 a patch a bare word sets a flag or is refused rather than replacing an option's title
 (`cmp.b -> recommended` once retitled it "recommended").
+
+**Seeded run** (`FTLL_LIVE_SEED=1`): the throwaway fleet holds a `shop-ios` repo with the fix on
+`fix/checkout-double-charge` (a disabled Pay button and an idempotency key, and a test marked
+flaky) and the thread that made it, imported with its history. Sonnet 5.5, same question: first
+canvas line 1.6 s, last patch 24.2 s, 6 lines, none refused. Iris drew the frame first, read the
+repo between tool calls, then reworded the context with `b -> words=…` and added two options
+(wait, recommended, and ship staged) with time, risk and undo from what it read. It did not find
+the imported thread, so nothing was bound. Two options with no compare were one decision only
+after this round: before, the newer (riskier) one took focus and the recommended one became a
+tag.
 
 The JSON side is the compact JSON of the ops each canvas compiles to, the least a JSON tool call
 would carry. A component's use counts once in the language and once per part in JSON, which is

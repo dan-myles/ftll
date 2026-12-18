@@ -55,6 +55,8 @@ pub struct Ui {
     canvas_now: f64,
     /// The canvas revision when Iris's thread started its current run (G1's working layer).
     canvas_run: Option<u64>,
+    /// When the canvas meter last printed, and its counts then (`FTLL_CANVAS_METER`).
+    canvas_meter: Option<(f64, ftll_canvas::view::Meter)>,
 }
 
 struct Edit {

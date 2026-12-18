@@ -201,6 +201,63 @@ fn main() {
             variant: None,
         });
     }
+    // A fleet with something real in flight: the repo at FTLL_LIVE_SEED as a project, and the
+    // thread that made its fix, imported with its history, so Iris has a change to find and bind.
+    if let Ok(repo) = std::env::var("FTLL_LIVE_SEED") {
+        use ftll_protocol::transcript::{Message, Role};
+        let reply = |what: &str, doc: &mut Document| loop {
+            match next(what).1 {
+                Update::Replied { reply, .. } if !matches!(reply, ftll_protocol::Reply::Accepted) => {
+                    return reply;
+                }
+                Update::Failed { error, .. } => panic!("{what} was refused: {}", error.message),
+                Update::Stream {
+                    item: StreamItem::Canvas(down),
+                    ..
+                } => fold(doc, *down),
+                _ => {}
+            }
+        };
+        client.send(Command::ProjectAdd { path: repo });
+        let ftll_protocol::Reply::Project { project } = reply("the project", &mut doc) else {
+            panic!("project.add answers with the project");
+        };
+        let say = |role, text: &str| Message {
+            role,
+            text: text.into(),
+        };
+        client.send(Command::ThreadImport {
+            project: project.id.clone(),
+            model: None,
+            messages: vec![
+                say(
+                    Role::User,
+                    "Customers on iOS are charged twice when they tap Pay twice quickly. Fix it on \
+                     a branch and tell me how sure you are.",
+                ),
+                say(
+                    Role::Assistant,
+                    "Fixed on branch fix/checkout-double-charge (one commit, 2 files): the Pay \
+                     button now disables itself until the payment call returns, and the payment \
+                     request carries an idempotency key, so a second tap can't charge again. \
+                     CheckoutTests.testPayTwice passes 8 of 10 runs on the simulator; the 2 \
+                     failures are a timing race in the test's mock, not the app. Sam is reviewing \
+                     and said the review will be done tomorrow by 9:00. The next App Store release \
+                     goes out tomorrow at 10:00. Support logged 14 double charges this week.",
+                ),
+            ],
+            repositories: None,
+        });
+        let ftll_protocol::Reply::Thread { thread: fix } = reply("the imported thread", &mut doc) else {
+            panic!("thread.import answers with the thread");
+        };
+        // Its title, as the agent's would read after a first run.
+        client.send(Command::ThreadRename {
+            thread: fix.id.clone(),
+            title: "Fix iOS checkout double charge".into(),
+        });
+        eprintln!("seeded {} with thread {}", project.id, fix.id);
+    }
     let asked = Instant::now();
     client.send(Command::MessageSend {
         thread: thread.clone(),
