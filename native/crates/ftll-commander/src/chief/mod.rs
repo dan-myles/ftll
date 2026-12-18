@@ -208,6 +208,11 @@ pub fn today(core: &Core, now: Millis) -> crate::Result<Today> {
 }
 
 /// The hub stream announces placement, rotation, pauses and new revisions.
+/// The chief's thread now, cheaply: the conversation the canvas follows.
+pub(crate) fn thread(core: &Core) -> crate::Result<Option<ThreadId>> {
+    Ok(crate::captain::load(core.conn(), &id())?.and_then(|r| r.thread))
+}
+
 pub fn presence(core: &Core) -> crate::Result<Option<wire::Presence>> {
     let conn = core.conn();
     let row = crate::captain::load(conn, &id())?;
@@ -469,7 +474,9 @@ pub fn block(core: &Core, row: &crate::captain::Row) -> crate::Result<String> {
          For every decision, use decision_card with context, why_human, linked evidence and a consequence per option. \
          Include diagrams for architectural tradeoffs. For an outward act also supply question and options labelled Approve and Decline. \
          Your Drive (captain_drive): AGENTS.md is \
-         your laws (a person's), NOTES.md your working ledger.\n",
+         your laws (a person's), NOTES.md your working ledger. \
+         The canvas beside your conversation is yours: draw what the conversation is about in a ```canvas block, \
+         which paints line by line; call ftll_canvas describe first for its language and what is on it.\n",
     );
     text.push_str("Today: ");
     if today.running.is_empty() {

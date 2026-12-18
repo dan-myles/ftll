@@ -14,6 +14,8 @@ ftll-keychain.workspace = true
 ftll-secrets.workspace = true
 ftll-link.workspace = true
 ftll-mcp.workspace = true
+# G1: the canvas language and checks, without its renderer.
+ftll-canvas.workspace = true
 ftll-otlp.workspace = true
 ftll-protocol.workspace = true
 # Boat machines (V1)

@@ -209,12 +209,8 @@ async fn handle(
         // The fleet map (V2)
         Request::SubscribeFlows => crate::flows::subscribe(commander, identity, incoming, link, &id).await,
         // The generative canvas (G1)
-        Request::SubscribeCanvas { .. } => {
-            let _ = incoming.fail(RpcError::new(
-                ErrorCode::Unsupported,
-                "this Construct can't draw a canvas yet; update it",
-            ));
-            return;
+        Request::SubscribeCanvas { conversation, after } => {
+            crate::canvas::subscribe(commander, incoming, link, &id, conversation.0, after).await
         }
     };
     if let Some(task) = started {

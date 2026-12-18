@@ -25,6 +25,8 @@ pub mod board;
 pub mod hub;
 // The Chief of Staff (C1): `ftll_chief`.
 pub mod chief;
+// The generative canvas (G1)
+pub mod canvas;
 pub mod commander;
 pub mod decision;
 // Issues agents file (I1): `ftll_issue`.
@@ -72,6 +74,8 @@ pub fn defaults() -> Vec<ToolSpec> {
         issue::SPEC,
         // The Chief of Staff (C1): listed to every thread, answered only for the chief's.
         chief::SPEC,
+        // The generative canvas (G1)
+        canvas::SPEC,
         commander::SPEC,
     ];
     tools.extend(
@@ -106,6 +110,8 @@ pub const THREADS_ONLY: &[&str] = &[
     issue::NAME,
     // The Chief of Staff (C1)
     chief::NAME,
+    // The generative canvas (G1)
+    canvas::NAME,
 ];
 
 /// Every tool an agent outside FTLL gets (`ftll mcp`, the commander's `/mcp`, `ftll call`).

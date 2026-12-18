@@ -49,6 +49,8 @@ pub mod build;
 // Named swarms (H7)
 pub mod captain;
 pub mod catalog;
+// The generative canvas (G1)
+pub mod canvas;
 pub mod config;
 pub mod core;
 // BYOK (K1)
@@ -142,6 +144,9 @@ pub enum Error {
     /// The link is no longer the one feeding this mirror: a newer link of the machine took over.
     #[error("a newer link feeds this mirror")]
     Superseded,
+    // The generative canvas (G1)
+    #[error("canvas: {0}")]
+    Canvas(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

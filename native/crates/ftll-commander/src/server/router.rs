@@ -376,10 +376,7 @@ async fn answer(
         // The Chief of Staff (C1)
         Command::Chief(command) => crate::chief::command(commander, id, command).await,
         // The generative canvas (G1)
-        Command::Canvas(_) => Err(RpcError::new(
-            ErrorCode::Unsupported,
-            "this Construct can't draw a canvas yet; update it",
-        )),
+        Command::Canvas(command) => crate::canvas::command(commander, id, command).await,
         Command::Credentials(_) => Err(RpcError::new(
             ErrorCode::BadRequest,
             "only a construct sends credentials.*, to its own satellites",

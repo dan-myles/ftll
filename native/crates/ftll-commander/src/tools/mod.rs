@@ -272,6 +272,8 @@ impl Registry {
             .add(Arc::new(crate::feedback::tool::IssueTool))
             // The Chief of Staff (C1): `ftll_chief`.
             .add(Arc::new(crate::chief::tool::ChiefTool))
+            // The generative canvas (G1)
+            .add(Arc::new(crate::canvas::tool::CanvasTool))
             .add_agent(Arc::new(crate::chief::idea::Tool));
         registry
     }

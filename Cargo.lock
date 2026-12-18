@@ -2360,6 +2360,7 @@ dependencies = [
  "base64 0.22.1",
  "ftll-backend",
  "ftll-blobs",
+ "ftll-canvas",
  "ftll-client",
  "ftll-keychain",
  "ftll-link",

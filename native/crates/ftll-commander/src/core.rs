@@ -104,6 +104,9 @@ pub struct Core {
     // Board
     /// Bumped when a Board may look different.
     board: crate::hub::Signal,
+    // The generative canvas (G1)
+    /// The canvases in memory and their subscribers' signal.
+    pub(crate) canvas: crate::canvas::Canvases,
 }
 
 /// One satellite link's turn, from its registration to its end.
@@ -184,6 +187,8 @@ impl Core {
                 &crate::autopilot::SUBJECT,
                 // The Chief of Staff (C1)
                 &crate::chief::CHIEF,
+                // The generative canvas (G1)
+                &crate::canvas::CANVAS,
             ],
         )?;
         let registry = Registry::load(store.conn())?;
@@ -254,6 +259,7 @@ impl Core {
             queue: crate::hub::Signal::default(),
             // Board
             board: crate::hub::Signal::default(),
+            canvas: crate::canvas::Canvases::default(),
         };
         core.recover()?;
         if !recovered.is_empty() {
@@ -745,6 +751,11 @@ impl Core {
             Err(error) => {
                 tracing::error!(%log, %error, "could not feed the named swarms; the next batch tries again")
             }
+        }
+        // The generative canvas (G1): Iris's canvas lines, as they stream. One that fails is
+        // read again from its stored position when its message next streams.
+        if let Err(error) = crate::canvas::feed(self, log, &mirrored) {
+            tracing::error!(%log, %error, "could not draw Iris's canvas lines");
         }
         // Automations: event triggers and cancel-on-event keys. One that fails is read again by
         // the scheduler's next plan.
