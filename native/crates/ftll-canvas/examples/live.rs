@@ -108,6 +108,13 @@ fn main() {
             continue;
         }
         match &update {
+            Update::Stream {
+                item: StreamItem::Thread(snapshot),
+                ..
+            } => eprintln!(
+                "the thread runs {:?} (variant {:?})",
+                snapshot.thread.model, snapshot.thread.variant
+            ),
             Update::Stream { topic, item } => eprintln!("stream {topic:?}: {}", kind(item)),
             other => eprintln!("{}", format!("{other:?}").chars().take(160).collect::<String>()),
         }
@@ -126,6 +133,74 @@ fn main() {
         thread: thread.clone(),
         mode: ftll_protocol::RuntimeMode::FullAccess,
     });
+    // The model to ask: the gateway as an OpenAI-compatible endpoint account, the way a person
+    // brings their own key, and the Construct's thread on its model. Without it the thread runs
+    // on OpenCode's free fallback model.
+    if let (Ok(url), Ok(key), Ok(model)) = (
+        std::env::var("FTLL_LIVE_ENDPOINT"),
+        std::env::var("FTLL_LIVE_KEY"),
+        std::env::var("FTLL_LIVE_MODEL"),
+    ) {
+        use ftll_protocol::credential::{self, Applied, Endpoint, EndpointModel, Scope, Secret};
+        client.send(Command::Account(credential::Command::AddEndpoint {
+            endpoint: Endpoint {
+                id: "gateway".into(),
+                name: "Gateway".into(),
+                base_url: url,
+                models: vec![EndpointModel {
+                    id: model.clone(),
+                    name: String::new(),
+                }],
+            },
+            key: Secret::new(key),
+            scope: Scope::All,
+        }));
+        // Until every machine's OpenCode has the account.
+        loop {
+            let (_, update) = next("the endpoint account");
+            let accounts = match update {
+                Update::Replied {
+                    reply: ftll_protocol::Reply::Account(credential::Reply::Account { account }),
+                    ..
+                } => vec![*account],
+                Update::Replied {
+                    reply: ftll_protocol::Reply::Account(credential::Reply::Accounts { accounts }),
+                    ..
+                } => accounts,
+                Update::Failed { error, .. } => panic!("the endpoint was refused: {}", error.message),
+                Update::Stream {
+                    item: StreamItem::Canvas(down),
+                    ..
+                } => {
+                    fold(&mut doc, *down);
+                    continue;
+                }
+                _ => continue,
+            };
+            let Some(account) = accounts.iter().find(|a| a.integration == "gateway") else {
+                continue;
+            };
+            if let Some(failed) = account.machines.iter().find_map(|m| match &m.applied {
+                Applied::Failed { reason } => Some(reason.clone()),
+                _ => None,
+            }) {
+                panic!("a machine couldn't take the endpoint: {failed}");
+            }
+            if !account.machines.is_empty() && account.machines.iter().all(|m| m.applied == Applied::Applied)
+            {
+                break;
+            }
+            // Pushed but not applied yet: ask again shortly (a live run, not a test).
+            std::thread::sleep(Duration::from_millis(250));
+            client.send(Command::Account(credential::Command::List));
+        }
+        eprintln!("the gateway endpoint is on every machine");
+        client.send(Command::ThreadConfigure {
+            thread: thread.clone(),
+            model: Some(format!("gateway/{model}")),
+            variant: None,
+        });
+    }
     let asked = Instant::now();
     client.send(Command::MessageSend {
         thread: thread.clone(),
@@ -138,6 +213,8 @@ fn main() {
     let mut finished: BTreeMap<(TurnItemId, u32), Instant> = BTreeMap::new();
     let mut painted: BTreeMap<(TurnItemId, u32), Instant> = BTreeMap::new();
     let mut first_text: Option<Instant> = None;
+    // When the run starts: the canvas shows Iris working from here (its working layer).
+    let mut working: Option<Instant> = None;
     let mut refused = 0usize;
     let mut tool_patches = 0usize;
     loop {
@@ -154,11 +231,14 @@ fn main() {
                     eprintln!(
                         "{:>7.1}s {}",
                         at.duration_since(asked).as_secs_f64(),
-                        format!("{e:?}").chars().take(140).collect::<String>()
+                        format!("{e:?}").chars().take(900).collect::<String>()
                     );
                     if matches!(e, Event::RunFinished { thread: t, .. } if *t == thread) {
                         break;
                     }
+                }
+                Event::RunStarted { ref run } if run.thread == thread => {
+                    working.get_or_insert(at);
                 }
                 Event::ItemTextAppended {
                     thread: t,
@@ -256,6 +336,7 @@ fn main() {
         "refused_lines": refused,
         "patches_from_the_tool": tool_patches,
         "line_to_patch_ms": { "p50": pct(0.5), "p99": pct(0.99), "max": gaps.last() },
+        "asked_to_working_ms": ms(working),
         "asked_to_first_text_ms": ms(first_text),
         "asked_to_first_canvas_line_ms": ms(first_line),
         "asked_to_first_patch_ms": ms(first_paint),

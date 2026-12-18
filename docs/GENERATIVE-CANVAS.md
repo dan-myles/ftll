@@ -510,25 +510,35 @@ docs/canvas/gallery` prints the first four.
 | Tokens: the language against the same canvases as JSON ops | 1,966 against 7,020: 3.6× fewer (seven canvases; Opus 5.5's tokenizer through `count_tokens`) |
 | Tokens before the first line paints | 1 to 3 for the first statement, after the fence's 3 |
 
-**Live run** (`scripts/canvas-live.sh`, 2026-12-18): a throwaway `ftll up` whose OpenCode
-reached Claude Sonnet 5.5 through Dan's gateway, asked in Construct mode "The iOS checkout fix is
-ready, but its review won't finish until tomorrow morning and two tests on that path are flaky.
-Should I ship it tonight or wait?". Iris streamed a 12-line canvas block in its reply (a compare
-of the two options with deltas and undo, a deadline, a middle path, two chips); the scene
-`canvas-live` replays it verbatim.
+**Live runs** (`scripts/canvas-live.sh`, 2026-12-18): a throwaway `ftll up`, the gateway added
+as an OpenAI-compatible endpoint account (the BYOK path), the Construct's thread on its model,
+asked in Construct mode "Should I ship the iOS checkout fix tonight or wait?". Times run from
+sending the question.
 
-| What | Result |
-| --- | --- |
-| Lines streamed, patched, refused | 12, 12, 0 |
-| From the delta that finished a line to its patch at the app | p50 0.43 ms, max 0.52 ms |
-| From the question to the first canvas line | 55.4 s (Iris reasoned and called tools first) |
-| From the first canvas line to its patch at the app | 0.4 ms; the app paints it on its next frame |
-| Tokens of the block, language against the same canvas as JSON | 394 against 1,010 (2.6×) |
+| Model | Working layer | First text | First canvas line | Last patch | Lines, refused | Drew |
+| --- | --- | --- | --- | --- | --- | --- |
+| Sonnet 5.5 | 13 ms | 3.6 s | 3.6 s | 13.3 s | 4, 1 | title and context; no options (the fix isn't in the fleet) |
+| Sonnet 5.5 | 76 ms | 5.3 s | 5.3 s | 15.3 s | 9, 0 | title, context, compare of two options, verdict |
+| Sonnet 5.5 | 93 ms | 2.4 s | 2.4 s | 3.1 s | 3, 0 | title and context |
+| Haiku 5.5 | 11 ms | 4.2 s | 13.2 s | 15.6 s | 9, 3 | options and a compare, with syntax slips; it reasons first |
+| Haiku 5.5 | 25 ms | 5.2 s | none | none | 0, 0 | answered in the chat only |
 
-In a second live run Iris drafted the block in its reasoning and drew it with `apply` after its
-answer, so nothing painted while it wrote. `apply`'s answer now says to draw in the reply, the
-tool's description and the chief's instructions say so too, and `describe` lists every live
-source's fields (Iris had avoided bindings because it couldn't see them).
+The line to patch time is p50 0.45 ms, max 0.71 ms in every run. Sonnet opens the fence with its
+first tokens, before any tool call, then patches the block as tools answer. Haiku reasons before
+writing, draws later and makes more mistakes, so it is not the faster model here.
+
+The earlier runs (55.4 s to the first line, and 15 to 47 s on 2026-12-18 before the endpoint)
+ran on OpenCode's free fallback model, not Sonnet. FTLL's OpenCode starts with a cleared
+environment and its own config, so the script's provider config never reached it, and a thread
+with no model of its own fell back to `opencode/big-pickle`. That model reasons at length before
+drawing. Its 12-line block from the first run is the scene `canvas-live`; the block took 394
+tokens in the language against 1,010 as JSON ops (2.6×).
+
+What the runs fixed: the brief says to start the block with `clear` (one run left the Today seed
+underneath and overwrote its `wait` metric), it shows `compare`'s options as `cmp.a`/`cmp.b`
+lines (Iris copied `compare (ship, wait)` from it), `text=` rewords a block's first slot, and in
+a patch a bare word sets a flag or is refused rather than replacing an option's title
+(`cmp.b -> recommended` once retitled it "recommended").
 
 The JSON side is the compact JSON of the ops each canvas compiles to, the least a JSON tool call
 would carry. A component's use counts once in the language and once per part in JSON, which is

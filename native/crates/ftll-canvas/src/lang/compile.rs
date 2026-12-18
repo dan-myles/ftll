@@ -586,7 +586,7 @@ impl Scope<'_> {
                 continue;
             }
             // A slot given by name: `metric "CPU" value=@machine:forge.cpu`.
-            if let Some(k) = block.slots.iter().position(|s| s == name)
+            if let Some(k) = slot_named(block, name)
                 && block.press == Press::None
             {
                 while node.text.len() <= k {
@@ -661,8 +661,25 @@ impl Scope<'_> {
         let mut via = via;
         let mut props = BTreeMap::new();
         let mut text: Option<Vec<String>> = None;
-        for (k, (raw, _)) in args.positional.iter().enumerate() {
-            let Some(name) = block.slots.get(k) else {
+        let mut k = 0;
+        for (raw, _) in &args.positional {
+            // A flag: `cmp.b -> recommended`.
+            if let Raw::Word(w) = raw
+                && block.prop(w).is_some_and(|p| p.kind == Kind::Bool)
+            {
+                props.insert(w.clone(), Some(Value::Bool(true)));
+                continue;
+            }
+            // A bare word is never new words for the block: it would replace a title Dan read.
+            if let Raw::Word(w) = raw {
+                return Err(format!(
+                    "`{w}` isn't a prop of `{}`. New words go in quotes: `{id} -> \"…\"`.",
+                    block.name
+                ));
+            }
+            let slot = k;
+            k += 1;
+            let Some(name) = block.slots.get(slot) else {
                 return Err(format!("`{}` takes {} values.", block.name, block.slots.len()));
             };
             match raw {
@@ -674,7 +691,7 @@ impl Scope<'_> {
             }
         }
         for (name, raw, _) in &args.named {
-            if let Some(k) = block.slots.iter().position(|s| s == name)
+            if let Some(k) = slot_named(block, name)
                 && block.press == Press::None
             {
                 let text = text.get_or_insert_with(|| node.text.clone());
@@ -879,4 +896,14 @@ pub fn format_num(v: f32) -> String {
         let s = format!("{v:.3}");
         s.trim_end_matches('0').trim_end_matches('.').to_owned()
     }
+}
+
+/// The slot `name` sets: one of the block's own, or `text` for its first (`ctx -> text="…"`
+/// rewords a text block, whose slot is `words`).
+fn slot_named(block: &catalog::Block, name: &str) -> Option<usize> {
+    block
+        .slots
+        .iter()
+        .position(|s| *s == name)
+        .or_else(|| (name == "text" && block.prop("text").is_none() && !block.slots.is_empty()).then_some(0))
 }

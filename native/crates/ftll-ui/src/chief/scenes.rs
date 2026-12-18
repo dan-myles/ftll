@@ -531,8 +531,9 @@ quiet = calm \"Nothing needs you.\" \"I'll bring it here if forge's queue passes
 fleet = strand from=0,80% to=100%,52% bend=55%,72% lanes=4 n=1200 spread=12 flow=@fleet:all.running
 ";
 
-/// Iris's own canvas from a live run (scripts/canvas-live.sh, 2026-12-18): the block it streamed
-/// in its reply to "Should I ship the iOS checkout fix tonight or wait?", verbatim. Its two `say`
+/// Iris's own canvas from a live run (scripts/canvas-live.sh, 2026-12-18, on OpenCode's fallback
+/// model): the block it streamed in its reply to "Should I ship the iOS checkout fix tonight or
+/// wait?", verbatim. Its two `say`
 /// chips repeat the options' confirms, so the compiler now refuses them and they draw nothing.
 pub fn canvas_live(s: &mut State) {
     today(s);
