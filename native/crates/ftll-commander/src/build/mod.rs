@@ -291,18 +291,6 @@ pub async fn run(commander: Weak<Commander>) {
     }
 }
 
-/// For tests: marks build `id` cancelling here without sending its host a stop, as a cancel
-/// whose one stop was lost to an overloaded or relinking host. Its driver must still stop it.
-#[doc(hidden)]
-pub async fn cancel_without_stop(commander: &Arc<Commander>, id: &str) -> crate::Result<()> {
-    let id = id.to_owned();
-    commander
-        .with(move |inner| queue::cancel(&mut inner.core, &id, None).map(|_| ()))
-        .await?;
-    commander.builds().touch();
-    Ok(())
-}
-
 /// The done builds the fleet shows beside the open ones.
 pub const RECENT: usize = 50;
 

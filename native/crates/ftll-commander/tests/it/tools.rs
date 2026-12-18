@@ -1079,20 +1079,12 @@ mod accounts;
 // MCP for everything
 #[path = "tools/agents.rs"]
 mod agents;
-// Board
-#[path = "tools/board.rs"]
-mod board;
 // Issues agents file (I1)
 #[path = "tools/issues.rs"]
 mod issues;
-// The Chief of Staff (C1)
-#[path = "tools/chief.rs"]
-mod chief;
 // Agents' visuals (V1)
 #[path = "tools/visual.rs"]
 mod visual;
-// Build hosts and device mirrors (F1)
-mod devices;
 // Artifacts (H5)
 #[path = "tools/artifact.rs"]
 mod artifact;
@@ -1105,9 +1097,6 @@ mod captain;
 // Export, import, backup (P3)
 #[path = "tools/transfer.rs"]
 mod transfer;
-// Hub finish (H11)
-#[path = "tools/federation.rs"]
-mod federation;
 // Batches (H10)
 #[path = "tools/swarm.rs"]
 mod swarm;

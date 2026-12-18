@@ -848,18 +848,6 @@ pub async fn subscribe(
     Some(task.abort_handle())
 }
 
-/// Makes the commander's clock say `at` (`None`: the system's again) and plans at once: how a test
-/// injects time into the running scheduler.
-#[doc(hidden)]
-pub async fn set_clock(commander: &Commander, at: Option<Millis>) {
-    commander
-        .with(move |inner| {
-            inner.core.set_clock(at);
-            inner.core.scheduler_signal().bump();
-        })
-        .await;
-}
-
 // The driver
 
 #[derive(Default)]

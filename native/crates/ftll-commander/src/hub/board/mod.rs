@@ -2506,20 +2506,6 @@ pub async fn run(commander: Weak<Commander>) {
     }
 }
 
-// Seams for tests and the simulation.
-
-/// Makes the commander's clock say `at` (`None`: the system's again) and wakes the Board's
-/// driver: how a test moves leases' time.
-#[doc(hidden)]
-pub async fn set_clock(commander: &Commander, at: Option<Millis>) {
-    commander
-        .with(move |inner| {
-            inner.core.set_clock(at);
-            inner.core.board_signal().bump();
-        })
-        .await;
-}
-
 /// Every task's status, lease and review, and its open blockers, for checks.
 #[doc(hidden)]
 pub fn audit(core: &Core, project: &ProjectId) -> crate::Result<Vec<(Row, u32)>> {

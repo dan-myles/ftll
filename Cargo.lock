@@ -2364,7 +2364,6 @@ dependencies = [
  "ftll-secrets",
  "ftll-store",
  "ftll-testkit",
- "ftll-video",
  "ftll-visual",
  "futures-util",
  "getrandom 0.3.4",

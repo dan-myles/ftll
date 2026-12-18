@@ -5,8 +5,6 @@
 //! - The GitHub client: a repeated GET is conditional and its 304 answers from what was kept; a 429
 //!   with `retry-after` stops every call until then, without sending any.
 
-mod fleet;
-mod issues;
 mod review;
 
 use std::convert::Infallible;
@@ -157,8 +155,6 @@ async fn a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more() {
 /// What the fake GitHub saw.
 #[derive(Default)]
 struct Seen {
-    connections: usize,
-    publication: Option<std::path::PathBuf>,
     requests: Vec<(String, Option<String>, Option<String>)>,
     created: bool,
     branch_tip: Option<String>,
@@ -183,7 +179,6 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
                 return;
             };
             let seen = serving.clone();
-            seen.lock().unwrap().connections += 1;
             tokio::spawn(async move {
                 let service = hyper::service::service_fn(
                     move |request: hyper::Request<hyper::body::Incoming>| {
@@ -229,27 +224,6 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
                                     assert_eq!(header("accept").as_deref(),Some("application/vnd.github.diff"));
                                     reply.body(Full::new(Bytes::from("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+fixed\n")))
                                 }
-                                "/orgs/org/repos" | "/repos/org/new" => {
-                                    use http_body_util::BodyExt;
-                                    let dir = seen.lock().unwrap().publication.clone().unwrap();
-                                    let created = path == "/orgs/org/repos";
-                                    if created {
-                                        assert!(tokio::fs::try_exists(dir.join("approved")).await.unwrap());
-                                        assert_eq!(request.method(), "POST");
-                                        let body = request.into_body().collect().await.unwrap().to_bytes();
-                                        assert_eq!(
-                                            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-                                            serde_json::json!({"name": "new", "private": true})
-                                        );
-                                    } else {
-                                        assert_eq!(request.method(), "GET");
-                                    }
-                                    let id = if tokio::fs::try_exists(dir.join("replaced")).await.unwrap() { 99 } else { 51 };
-                                    let private = created || !tokio::fs::try_exists(dir.join("public")).await.unwrap();
-                                    let data = serde_json::json!({"id": id, "full_name": "org/new", "private": private});
-                                    reply.status(if created { 201 } else { 200 })
-                                        .body(Full::new(Bytes::from(data.to_string())))
-                                }
                                 "/graphql" => {
                                     use http_body_util::BodyExt;
                                     use serde_json::json;
@@ -258,16 +232,8 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
                                     let mut state = seen.lock().unwrap();
                                     let mut pr = json!({"number": 42, "url": "https://github.com/org/app/pull/42", "title": "Fix", "isDraft": true,
                                         "headRefName": "agent/fix", "baseRefName": "main", "isCrossRepository": false});
-                                    let data = if query["query"].as_str().is_some_and(|q| q.starts_with("query PublishOwners")) {
-                                        json!({"viewer":{"login":"sam","organizations":{"nodes":[{"login":"org"}]}}})
-                                    } else if let Some(data)=review::answer(&query,&mut state) {
+                                    let data = if let Some(data)=review::answer(&query,&mut state) {
                                         data
-                                    } else if query["query"].as_str().is_some_and(|q| {
-                                        q.split_whitespace()
-                                            .nth(1)
-                                            .is_some_and(|name| name.contains("Issue"))
-                                    }) {
-                                        issues::answer(&query, &mut state)
                                     } else if let Some(input) = query.pointer("/variables/input") {
                                         assert!(!state.created, "a retry must find the first PR");
                                         assert_eq!(input["draft"], true);

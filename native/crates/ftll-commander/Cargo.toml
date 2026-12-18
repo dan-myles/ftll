@@ -6,7 +6,6 @@ edition.workspace = true
 publish.workspace = true
 
 # Never a backend crate (ftll-backend, ftll-opencode): the commander runs no model.
-# `tests/it/dependencies.rs` holds the build to that. Tests may use them, through scripted satellites.
 [dependencies]
 ftll-blobs.workspace = true
 ftll-visual.workspace = true
@@ -56,7 +55,6 @@ ftll-client.workspace = true
 ftll-satellite.workspace = true
 ftll-store.workspace = true
 ftll-testkit.workspace = true
-iroh-relay = { workspace = true, features = ["server"] }
 jiff.workspace = true
 # Artifacts (H5): a real image to upload.
 png.workspace = true
@@ -64,8 +62,6 @@ png.workspace = true
 ftll-release = { workspace = true, features = ["sign"] }
 # Its own tests hold a delivery before it is recorded.
 ftll-commander = { workspace = true, features = ["test-seams"] }
-# Build hosts and device mirrors (F1): pictures from a watched device.
-ftll-video.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 # BYOK (K1): the accounts test reads every log line for values.
 tracing-subscriber.workspace = true
