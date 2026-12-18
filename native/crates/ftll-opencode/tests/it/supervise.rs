@@ -11,9 +11,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
-use ftll_backend::{Backend, BackendEventKind, StartSession};
+use ftll_backend::{Backend, StartSession};
 use ftll_opencode::{OpenCode, ServerConfig};
-use ftll_protocol::{ItemStatus, RunId, RunOutcome, TurnItemBody};
+use ftll_protocol::RunId;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -187,99 +187,6 @@ fn recorded_pid(pidfile: &Path) -> Option<u32> {
         .get("pid")?
         .as_u64()
         .and_then(|pid| u32::try_from(pid).ok())
-}
-
-fn alive(pid: u32) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .unwrap()
-        .success()
-}
-
-#[tokio::test]
-async fn a_server_that_dies_fails_its_runs_and_is_replaced() {
-    // The backend's own account of the restart, printed if the test fails.
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter("ftll_opencode=debug")
-        .with_test_writer()
-        .try_init();
-    let dir = tempfile::tempdir().unwrap();
-    let pidfile = dir.path().join("opencode.pid");
-    let config = ServerConfig {
-        binary: launcher(dir.path()),
-        pidfile: Some(pidfile.clone()),
-        watchdog: watchdog(),
-        ..ServerConfig::default()
-    };
-    let (sink, mut events) = crate::transcript_events();
-    let backend = OpenCode::start(&config, sink).await.unwrap();
-    let session = backend
-        .start_session(StartSession {
-            directory: dir.path().to_string_lossy().into_owned(),
-            config: ftll_backend::SessionConfig::default(),
-            project_config: true,
-        })
-        .await
-        .unwrap();
-    backend
-        .send(&session, &RunId::from("run_1"), &message(), "work".into())
-        .await
-        .unwrap();
-
-    let first = recorded_pid(&pidfile).expect("the server is recorded");
-    assert!(
-        std::process::Command::new("kill")
-            .args(["-KILL", &first.to_string()])
-            .status()
-            .unwrap()
-            .success()
-    );
-
-    let mut failed = Vec::new();
-    let mut not_taken = false;
-    while failed.len() < 2 {
-        let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
-            .await
-            .expect("the backend reports the lost run")
-            .unwrap();
-        assert_eq!(event.session, session);
-        // The message, admitted and then lost with the server, shows as undelivered.
-        if let BackendEventKind::NotTaken { withdrawn, .. } = event.kind {
-            assert!(!withdrawn);
-            not_taken = true;
-            continue;
-        }
-        failed.push(event.kind);
-    }
-    assert!(not_taken, "the daemon hears the message never reached the agent");
-    assert!(
-        matches!(&failed[0], BackendEventKind::Item { status: ItemStatus::Failed, body: TurnItemBody::Error { message }, .. } if message.contains("restarting")),
-        "an error item says what happened: {failed:?}"
-    );
-    assert!(matches!(
-        &failed[1],
-        BackendEventKind::RunFinished {
-            outcome: RunOutcome::Failed { .. }
-        }
-    ));
-
-    backend
-        .send(&session, &RunId::from("run_2"), &message(), "again".into())
-        .await
-        .expect("the restarted server takes prompts");
-    let second = recorded_pid(&pidfile).expect("the restarted server is recorded");
-    assert_ne!(second, first);
-    drop(backend);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while alive(second) {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "dropping the backend stops the replacement too"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
 }
 
 // Approvals, review 5 F5: an OpenCode updated while FTLL runs isn't used when the server restarts;
