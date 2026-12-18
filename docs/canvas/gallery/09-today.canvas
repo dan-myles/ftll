@@ -1,8 +1,8 @@
 # Seeded at first open: the one decision in focus, what else waits, and what was decided.
 clear
 ground drift
-runs = strand from=0,70% to=100%,36% lanes=4 n=1600 flow=@fleet:all.running
+runs = strand from=0,70% to=100%,36% lanes=4 n=1600 flow={.015 + .01*@fleet:all.running}
 focus = label "Next for you" @queue:all.title style=title at=8%,14%
-more = waiting "Also waiting" @queue:all.waiting at=8%,30%
-log = decided items="Yesterday: kept ten clean minutes for API","9:12: spread iOS to atlas, forge was pinned" at=8%,78%
+more = waiting "Also waiting" @queue:all.waiting
+log = decided items="Yesterday: kept ten clean minutes for API","9:12: spread iOS to atlas, forge was pinned"
 show = say "Show me the next decision" primary

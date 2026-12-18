@@ -4,4 +4,4 @@ clear
 ground drift
 night = dial value=.375 readout=off from=-105deg to=255deg ticks=24 marks="-90:0:00","0:6:00","90:12:00","180:18:00" tone=copper at=14%,30% w=46% h=66%
 ql = label "Quiet · 23:00 → 8:00" "Prod alerts still ring" at=night:r+32,0 pin=l
-until = whatif "Quiet until" stops="7:Digest at 7:00","8:Digest at 8:00","9:Two swarms wait an hour" value=1 entry=chief:quiet-hours at=6%,8%
+until = whatif "Quiet until" stops="7:Digest at 7:00","8:Digest at 8:00","9:Two swarms wait an hour" value=1 entry=chief:quiet-hours

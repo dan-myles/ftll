@@ -6,9 +6,9 @@ define host(name, load, ring=silver)
   .d = dial value=$load ticks=24 w=150 h=150 tone=$ring
   .n = text $name style=label at=0,160
 end
-m2 = host name="mini-2 · Xcode 26" load=@machine:mini-2.load ring=copper at=6%,10%
-st = host name="studio" load=@machine:studio.load at=30%,10%
+m2 = host name="mini-2 · Xcode 26" load=@machine:mini-2.cpu ring=copper at=6%,10%
+st = host name="studio" load=@machine:studio.cpu at=30%,10%
 q = metric "iOS builds waiting" @machine:mini-2.queue at=6%,50%
-cmp = compare at=56%,10% w=40%
+cmp = compare w=40%
 cmp.a = option "Xcode 26 on studio" "Two more iOS slots" time="25 min once" cost="40 GB" undo=costly recommended entry=chief:xcode-studio pick=0
 cmp.b = option "Wait for mini-2" "Queue clears itself" time="until 19:10" undo=undoable entry=chief:xcode-studio pick=1

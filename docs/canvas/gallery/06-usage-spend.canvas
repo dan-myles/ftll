@@ -5,7 +5,7 @@ ground drift
 day = dial value=@usage:today.share ticks=48 at=6%,10% w=40% h=60%
 used = metric "Today" @usage:today.tokens at=day:c pin=c
 web = spark values=@swarm:web.history at=day:b+0,24 pin=t w=240 h=40 tone=copper
-due = deadline "If you do nothing" "Over budget around 18:00" by="18:00" at=6%,82%
-cmp = compare at=54%,10% w=42%
+due = deadline "If you do nothing" "Over budget around 18:00" by="18:00"
+cmp = compare w=42%
 cmp.a = option "Cap review at 3 passes" "Web lands with fewer nits" cost="-38%" risk="a missed nit" undo=undoable recommended entry=chief:cap-web pick=0
 cmp.b = option "Let it run" "Nine passes so far" cost="+22% over" undo=undoable entry=chief:cap-web pick=1

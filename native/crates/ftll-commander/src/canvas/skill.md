@@ -8,8 +8,8 @@ Write a ```canvas block in your reply. Each line paints the moment it ends, and 
 shows "Drew on the canvas" where the block was. `ftll_canvas describe` returns every block's
 props, the canvas as it stands, and notes on refused lines.
 
-**Draw first.** Open the fence in your first sentence, before any tool call: `clear`, the figure
-and the options from what you already know, live values bound. Then call tools and patch with
+**Draw first.** Open the fence in your first sentence, before any tool call. Start with `clear`,
+then the figure and the options from what you already know, live values bound. Then call tools and patch with
 `->` as answers come back. A canvas that appears in a second beats a perfect one in a minute.
 
 ## The shape of a canvas
@@ -33,7 +33,8 @@ and the options from what you already know, live values bound. Then call tools a
 - **Say what happens if he does nothing** (`deadline`) when time matters.
 - **Nothing to decide:** `calm "Nothing needs you." "what would change that"`. Don't draw a
   dashboard for its own sake.
-- **Change, don't redraw:** `->` on the ids already there; `clear` only for a new subject.
+- **Change, don't redraw:** `->` on the ids already there (`ctx -> "new words"`); `clear` only for a
+  new subject.
 
 ## Language
 
@@ -46,7 +47,8 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
 ```
 
 - **Values:** `24` pt, `40%` of the parent, `x,y`, `-90deg`, `300ms`, `"words"`, bare tokens,
-  `@source:id.field`, `{expr}`, `$param`. List items are quoted when they hold a colon:
+  `@source:id.field`, `{expr}`, `$param`. Quote any value with a space (`waits="support coverage"`).
+  List items are quoted when they hold a colon:
   `events="25%:Ship"`.
 - **Ids:** a dotted id (`east.l`) is a child that moves and fades with its parent.
 - **Place** with `at=x,y w= h=`, or hang a node on another with `at=id:pin`
@@ -54,7 +56,8 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
   (`+-24,8` to go left). Anchor only to lines above.
 - **Bind, don't copy:** a binding works as a prop or as a block's text (`metric "Load"
   @machine:forge.load`). It can read thread, run, swarm, machine, pr, build, queue, usage and
-  fleet; `describe` lists their fields.
+  fleet; `describe` gives each field's unit. Only a share (0-1) takes `unit="%"`: `load` is a count
+  of running runs.
 - **Expressions** use `t i n u w h`, arithmetic, `?:`, `sin cos noise lerp clamp smooth ease`.
 
 ## Decision blocks
@@ -62,8 +65,8 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
 - **`option "Title" "why"`** takes `time cost risk waits` (each a delta, like `"-17 min"`),
   `undo=undoable|costly|one-way`, `recommended`, and `entry=chief:<id> pick=<n>` (the decision's
   option it stands for).
-- **`compare`** lays out the two or three `option` children you give it side by side and marks
-  where they differ.
+- **`cmp = compare`** lays out its two or three `option` children side by side, written as
+  `cmp.a = option …` and `cmp.b = option …` lines, and marks where they differ.
 - **`whatif "Name" stops="3:what happens",…`** is a control Dan drags across your projections.
   A stop's value is shown on the control, so keep it short and without a colon. `value=` is the
   stop shown first (from 0, your pick), and the stops line up with the options of `entry=`. With
@@ -75,9 +78,9 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
 
 ## Composition
 
-- **One focal area, no gaps:** the figure across the top (`at=6%,6% w=88% h=36%`), the options
-  right under it (`compare at=6%,44% w=88%`, or `30%` under a thin line), the deadline right under
-  the cards. No title: the chat says it.
+- **One focal area, no gaps:** place the figure across the top (`at=6%,6% w=88% h=36%`), then
+  leave `at=` off the compare, whatif, deadline and waiting: they flow under it at the house
+  spacing. To pin one, hang it on a block (`at=checks:bl+0,32`), never a share. No title.
 - **Words on the figure** are `label` ("Name · value" over a muted line) or `tag` (a pill), hung
   on what they name with `at=id:pin` or `at=id:42%`. `metric` is one bound figure; `spark` a trend.
 - `grains` draw your own particle figures, `panel` goes under text over a field, `rect r=pill`
@@ -102,8 +105,8 @@ Nothing on the canvas acts by itself, and a press is Dan's:
   named by `entry=` in that decision's own words. File it with `ftll_chief` after you draw and
   add `entry=` with `->`; until then an option's confirm sends its title as Dan's reply.
   Anything that changes the fleet goes through a filed decision. An approval opens the Inbox card.
-- `more = say "Show me the flaky tests"` sends exactly those words as Dan's message: a follow-up
-  question, never an option or an approval.
+- `more = say "Show me the flaky tests"` sends exactly those words as Dan's message. Only on a canvas
+  with no decision: beside one, it is refused.
 - `o = open "Open #412" "pr:ftll/412"` opens a thread, swarm, machine, PR or build.
 
 A drawn chip has done nothing yet. A refused line is skipped and the rest runs; `describe` lists
@@ -116,25 +119,25 @@ Pull the strand to choose; its confirm commits:
 ```canvas
 clear
 ground drift
-forge = strand from=4%,40% to=100%,26% lanes=7 n=2100 flow=@machine:forge.load
+forge = strand from=4%,40% to=100%,26% lanes=7 n=2100 flow={.02 + .01*@machine:forge.load}
 atlas = strand from=forge:38% to=100%,72% lanes=3 n=600 tone=copper delay=200ms
-load = metric "Forge load" @machine:forge.load unit="%" at=forge:88%+0,-24 pin=b
-pull = whatif "Threads to atlas" on=atlas prop=lanes stops="1:Forge 84%, atlas 30%","2:Forge 66%, atlas 41%","3:Forge 58%, atlas 52%" value=2 entry=chief:spread-ios at=6%,66%
-due = deadline "If you do nothing" "iOS builds queue past 18:00" by="18:00" at=56%,70%
+load = metric "Forge runs" @machine:forge.load at=forge:88%+0,-24 pin=b
+pull = whatif "Threads to atlas" on=atlas prop=lanes stops="1:Forge 84%, atlas 30%","2:Forge 66%, atlas 41%","3:Forge 58%, atlas 52%" value=2 entry=chief:spread-ios
+due = deadline "If you do nothing" "iOS builds queue past 18:00" by="18:00"
 ```
 
-Three ways forward under a rim of time; the deadline sits under the options:
+Three ways forward under a line of time; the cards and deadline flow under it:
 
 ```canvas
 clear
 ground drift
 rim = timeline events="0%:Now","45%:Review lands 9:00","90%:Release 10:00" at=6%,8% w=88%
 checks = metric "#431 checks" @pr:ftll/431.checks at=rim:bl+0,28
-cmp = compare focus at=6%,30% w=88%
+cmp = compare focus w=88%
 cmp.a = option "Wait for review" "Ships with evidence" time="tomorrow 9:00" undo=undoable recommended
 cmp.b = option "Ship with a reviewer on call" "Flaky tests rerun green first" time="tonight +40 min" undo=costly
 cmp.c = option "Ship tonight as is" "Unreviewed, on a flaky path" risk="checkout breaks" undo=costly
-due = deadline "If you do nothing" "It ships with tomorrow's release" by="10:00" at=6%,60%
+due = deadline "If you do nothing" "It ships with tomorrow's release" by="10:00"
 ```
 
 Nothing to decide:

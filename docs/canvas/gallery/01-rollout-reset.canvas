@@ -4,7 +4,7 @@ clear
 ground drift
 rim = timeline from=-120deg to=200deg now=.78 events="0%:3:00 · You","62%:3:43 · Checkout failed","78%:Now" at=4%,8% w=48% h=84%
 fail = tag "Reset" at=rim:62% tone=copper
-cmp = compare at=56%,12% w=40%
+cmp = compare w=40%
 cmp.a = option "Keep ten minutes" "What you asked at 3:00" time="+3 min" risk="none" undo=undoable recommended entry=chief:ios-resume pick=0
 cmp.b = option "Resume now" "7 clean minutes so far" time="-3 min" risk="another reset" undo=undoable entry=chief:ios-resume pick=1
-held = waiting "Web and Mobile" @swarm:web.waiting at=56%,78%
+held = waiting "Web and Mobile" @swarm:web.waiting

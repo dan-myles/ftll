@@ -10,6 +10,6 @@ c2 = circle at=44%,36% w=14 h=14 pin=c fill=silver
 c3 = circle at=70%,36% w=14 h=14 pin=c line=copper
 c4 = circle at=86%,36% w=14 h=14 pin=c line=copper
 gone = label "9:12 and 9:40" "Not in the swarm's branch" at=c3:b+0,16 tone=copper
-cmp = compare at=8%,56% w=84%
+cmp = compare w=84%
 cmp.a = option "Refuse, ask to rebase" "Keeps this morning's commits" time="+5 min" undo=undoable recommended entry=approval:th-vault:ap-7 pick=0
 cmp.b = option "Allow the force-push" "Two commits are lost" risk="lost work" undo=one-way entry=approval:th-vault:ap-7 pick=1

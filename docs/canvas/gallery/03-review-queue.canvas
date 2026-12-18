@@ -4,7 +4,7 @@ clear
 ground field
 q = slabs n=6 lift=1 labels="#412 Auth refresh","#409 Canvas fonts","#405 Relay retry","#401 Install docs","#398 Vault rotation","#391 Boat limits" at=52%,10% w=42% h=76%
 top = label "#412 · Auth refresh" @pr:ftll/412.checks at=q:tl+-24,8 pin=tr tone=copper
-cmp = compare at=6%,40% w=42%
+cmp = compare w=42%
 cmp.a = option "I'll review it" "+84 −12, one file" time="12 min" waits="iOS, Web until then" undo=undoable recommended entry=chief:review-412 pick=0
 cmp.b = option "Review swarm first" "A first pass, then you" time="+40 min" cost="$2" undo=undoable entry=chief:review-412 pick=1
 o = open "Open #412" "pr:ftll/412"

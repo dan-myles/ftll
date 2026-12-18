@@ -480,11 +480,11 @@ pub fn canvas_decision(s: &mut State) {
 const DECISION: &str = "\
 clear
 ground drift
-forge = strand from=4%,40% to=100%,26% lanes=7 n=2100 flow=@machine:forge.load
+forge = strand from=4%,40% to=100%,26% lanes=7 n=2100 flow={.02 + .01*@machine:forge.load}
 atlas = strand from=forge:38% to=100%,72% lanes=3 n=600 tone=copper delay=200ms
-load = metric \"Running on forge\" @machine:forge.load at=forge:88%+0,-24 pin=b
-pull = whatif \"Threads to atlas\" on=atlas prop=lanes stops=\"1:Forge 84%, atlas 30%\",\"2:Forge 66%, atlas 41%\",\"3:Forge 58%, atlas 52%\" value=2 entry=chief:spread-ios at=6%,66%
-due = deadline \"If you do nothing\" \"iOS builds queue past 18:00\" by=\"18:00\" at=56%,70%
+load = metric \"Forge runs\" @machine:forge.load at=forge:88%+0,-24 pin=b
+pull = whatif \"Threads to atlas\" on=atlas prop=lanes stops=\"1:Forge 84%, atlas 30%\",\"2:Forge 66%, atlas 41%\",\"3:Forge 58%, atlas 52%\" value=2 entry=chief:spread-ios
+due = deadline \"If you do nothing\" \"iOS builds queue past 18:00\" by=\"18:00\"
 ";
 
 /// Three options side by side for a flaky check, the recommendation in focus; a second decision
@@ -510,7 +510,7 @@ clear
 ground drift
 runs = timeline ticks=20 now=1 events=\"15%:failed\",\"35%:failed\",\"60%:failed\",\"90%:failed\" at=6%,16% w=88%
 cap = label \"relay::reconnect on main\" \"Failed 4 of its last 20 runs\" at=6%,6%
-cmp = compare focus at=6%,34% w=88%
+cmp = compare focus w=88%
 cmp.a = option \"Rerun the checks\" \"Likely green\" time=\"6 min\" undo=undoable recommended entry=chief:pr-431 pick=0
 cmp.b = option \"Quarantine the test\" \"Merges today\" risk=\"hides a race\" undo=costly entry=chief:pr-431 pick=1
 cmp.c = option \"Merge as is\" \"Skips the check\" risk=\"red main\" undo=one-way entry=chief:pr-431 pick=2
