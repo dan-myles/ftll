@@ -21,6 +21,8 @@
 
 pub mod aliases;
 #[cfg(unix)]
+pub mod gateway;
+#[cfg(unix)]
 pub mod proxy;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

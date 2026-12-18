@@ -138,6 +138,11 @@ impl Routes {
         Some(&self.logins.get(provider)?.ingress)
     }
 
+    #[cfg(unix)]
+    pub(super) fn accepts(&self, token: &str) -> bool {
+        self.logins.values().any(|l| l.ingress.expose() == token)
+    }
+
     /// Check both the model prefix and its bearer before forwarding a call.
     pub fn authorize(&self, model: &str, token: &str) -> Option<(&AccountId, u64)> {
         let (name, id) = model.split_once('/')?;

@@ -3,4 +3,5 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ ${CLIPROXY_BIN:-} == /* && -x $CLIPROXY_BIN ]] || { echo "Set CLIPROXY_BIN to the CLIProxyAPI executable." >&2; exit 2; }
+command -v opencode >/dev/null
 exec cargo test -p ftll-cli --test it e2e_cliproxy:: -- --include-ignored --nocapture

@@ -349,3 +349,165 @@ async fn the_proxy_dies_with_its_owner_and_the_next_launch_cleans_up() {
     timeout(limit, fresh.stop()).await.unwrap().unwrap();
     assert_eq!(std::fs::read_dir(root).unwrap().count(), 0);
 }
+
+#[tokio::test]
+#[ignore = "needs OpenCode and CLIProxyAPI v8.1.31. Run scripts/e2e/cliproxy.sh"]
+async fn only_the_owning_alias_can_send_through_both_listeners() {
+    use ftll_opencode::{Server, ServerConfig, watchdog::Launch};
+    use ftll_satellite::credentials::gateway::Gateway;
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let (base, seen) = stand_in(false).await;
+    let a = login("acc_a", STAND_IN_KEY);
+    let b = login("acc_b", "second-account-canary");
+    let mut endpoint = endpoint();
+    endpoint.base_url = base.clone();
+    let redirect = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut other = endpoint.clone();
+    other.base_url = format!("http://{}/v1", redirect.local_addr().unwrap());
+    let launch = Launch(vec![env!("CARGO_BIN_EXE_ftll").into(), "--watchdog".into()]);
+    let gateway = Gateway::start(
+        root.to_owned(),
+        std::env::var_os("CLIPROXY_BIN").unwrap().into(),
+        launch.clone(),
+        &[(&a, &endpoint), (&b, &other)],
+        &Default::default(),
+    )
+    .await
+    .unwrap();
+    let routes = gateway.running().routes();
+    let ma = routes.model(&a.id, a.version, MODEL).unwrap();
+    let mb = routes.model(&b.id, b.version, MODEL).unwrap();
+    let alias = ma.split_once('/').unwrap().0;
+    let token = routes.credential(alias).unwrap().expose();
+    let providers = gateway.providers();
+    let url = providers[alias]["settings"]["baseURL"].as_str().unwrap();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .unwrap();
+    let ask = |model: &str| {
+        client
+            .post(format!("{url}/chat/completions"))
+            .json(&json!({"model":model,"stream":true,"messages":[{"role":"user","content":"ping"}]}))
+    };
+    for request in [
+        ask(&ma),
+        ask(&mb).bearer_auth(token),
+        ask(&ma).bearer_auth(routes.proxy_key().expose()),
+        ask(&ma).bearer_auth(token).bearer_auth(token),
+    ] {
+        assert_eq!(request.send().await.unwrap().status(), 401);
+    }
+    assert_eq!(
+        client
+            .get(format!("{url}/models"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    let proxy_config: serde_json::Value =
+        serde_json::from_str(routes.config(NonZeroU16::MIN).expose()).unwrap();
+    let group = &proxy_config["api-keys"]["openai-compatibility"][0];
+    let exit = group["base-url"].as_str().unwrap();
+    for (auth, model) in [
+        (token, "stand-in"),
+        (group["keys"][0]["api-key"].as_str().unwrap(), "other"),
+    ] {
+        assert_eq!(
+            client
+                .post(format!("{exit}/chat/completions"))
+                .bearer_auth(auth)
+                .json(&json!({"model":model}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+    }
+    let bounce = async {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (mut socket, _) = redirect.accept().await.unwrap();
+        let mut lines = BufReader::new(&mut socket).lines();
+        assert_eq!(
+            lines.next_line().await.unwrap().unwrap(),
+            "POST /v1/chat/completions HTTP/1.1"
+        );
+        let mut auth = false;
+        while let Some(line) = lines.next_line().await.unwrap() {
+            if line.is_empty() {
+                break;
+            }
+            assert!(!line.to_ascii_lowercase().starts_with("x-forwarded-host:"));
+            auth |= line.eq_ignore_ascii_case("authorization: Bearer second-account-canary");
+        }
+        assert!(auth);
+        socket.write_all(format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {base}/chat/completions\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+    };
+    let key_b = routes.credential(mb.split_once('/').unwrap().0).unwrap();
+    let request = ask(&mb)
+        .header("x-forwarded-host", "example.invalid")
+        .bearer_auth(key_b.expose())
+        .send();
+    let (reply, ()) = tokio::time::timeout(Duration::from_secs(60), async { tokio::join!(request, bounce) })
+        .await
+        .unwrap();
+    assert!(!reply.unwrap().status().is_success());
+    assert!(seen.lock().unwrap().is_empty());
+
+    let config = root.join("config.json");
+    std::fs::write(&config, json!({"providers":providers}).to_string()).unwrap();
+    let mut env = ftll_opencode::approvals::isolation(root);
+    env.push(("OPENCODE_CONFIG".into(), config.into()));
+    let (server, oc) = Server::start(&ServerConfig {
+        env,
+        watchdog: launch,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    ftll_opencode::credentials::run(&oc, gateway.credential(alias).unwrap())
+        .await
+        .unwrap();
+    let session = oc
+        .create_session(
+            root.to_str().unwrap(),
+            &ftll_backend::SessionConfig {
+                model: Some(ma),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let answer = tokio::time::timeout(Duration::from_secs(60), oc.generate(&session, "Reply with pong"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(answer.text.trim(), "pong");
+    assert_eq!(*seen.lock().unwrap(), [format!("Bearer {STAND_IN_KEY}")]);
+    server.stop(Duration::from_secs(60)).await;
+    fn scan(dir: &std::path::Path) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                scan(&entry.path());
+            } else if entry.file_type().unwrap().is_file() && entry.file_name() != "cli-proxy-api" {
+                let data = std::fs::read(entry.path()).unwrap();
+                for canary in [STAND_IN_KEY, "second-account-canary"] {
+                    assert!(
+                        !data.windows(canary.len()).any(|w| w == canary.as_bytes()),
+                        "secret in {:?}",
+                        entry.path()
+                    );
+                }
+            }
+        }
+    }
+    scan(root);
+    gateway.stop().await.unwrap();
+}
