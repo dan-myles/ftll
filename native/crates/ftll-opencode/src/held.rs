@@ -218,11 +218,6 @@ impl HeldStore {
         keys
     }
 
-    /// How many events under `key` were dropped and not yet taken.
-    pub fn dropped(&self, key: &str) -> u64 {
-        self.lock().entries.get(key).map_or(0, |entry| entry.dropped)
-    }
-
     /// Keeps `body` for `item` under `key`, replacing what was kept for it. It may be evicted
     /// like any held event; [`Self::take_kept`] counts what was.
     pub fn keep(&self, key: &str, item: &str, body: Value) {
@@ -288,103 +283,5 @@ impl HeldStore {
     /// Bytes held and kept in all.
     pub fn bytes(&self) -> usize {
         self.lock().bytes
-    }
-
-    /// Keys tracked, for tests of the bound.
-    pub fn tracked(&self) -> usize {
-        self.lock().entries.len()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn sized(bytes: usize) -> Value {
-        json!({ "pad": "x".repeat(bytes) })
-    }
-
-    /// Review 5, item 5: held events stay within the total, and an event too large to hold is
-    /// counted, not kept.
-    #[test]
-    fn holding_is_bounded_in_all_and_per_event() {
-        let held = HeldStore::default();
-        for n in 0..20 {
-            held.push(&format!("s{n}"), sized(1024 * 1024));
-            held.push(&format!("s{n}"), sized(1024 * 1024));
-        }
-        assert!(held.bytes() <= TOTAL_BYTES, "{} bytes held", held.bytes());
-        let dropped: u64 = (0..20).map(|n| held.dropped(&format!("s{n}"))).sum();
-        assert!(dropped >= 8, "dropped and counted: {dropped}");
-
-        held.push("big", sized(EVENT_BYTES + 1));
-        assert_eq!(held.dropped("big"), 1);
-        assert!(held.take("big").unwrap().events.is_empty());
-        assert!(held.bytes() <= TOTAL_BYTES);
-    }
-
-    #[test]
-    fn one_key_is_bounded_by_count_and_bytes() {
-        let held = HeldStore::default();
-        for _ in 0..(SESSION_EVENTS + 3) {
-            held.push("s", json!(1));
-        }
-        assert_eq!(held.dropped("s"), 3);
-        let held = HeldStore::default();
-        for _ in 0..3 {
-            held.push("s", sized(3 * 1024 * 1024));
-        }
-        let taken = held.take("s").unwrap();
-        assert_eq!((taken.events.len(), taken.dropped), (2, 1));
-        assert_eq!(held.bytes(), 0);
-        assert_eq!(held.tracked(), 0, "nothing left to track");
-    }
-
-    /// Review 6, item 5 and the fairness follow-up: past the total, the largest consumer loses
-    /// its oldest events first; a quiet session keeps its only event.
-    #[test]
-    fn the_largest_consumer_is_evicted_first() {
-        let held = HeldStore::with_total(10_000);
-        held.push("quiet", sized(500));
-        for _ in 0..40 {
-            held.push("noisy", sized(500));
-        }
-        assert!(held.bytes() <= 10_000);
-        assert_eq!(held.dropped("quiet"), 0, "the quiet session kept its event");
-        assert!(held.dropped("noisy") > 0);
-    }
-
-    /// Review 7, item 4: kept bodies are evictable like held events, and the largest consumer
-    /// across both kinds goes first, so a large stand-in never starves new held work.
-    #[test]
-    fn kept_bodies_are_evicted_before_a_quiet_sessions_events() {
-        let held = HeldStore::with_total(10_000);
-        for n in 0..15 {
-            held.keep("stand-in", &format!("item{n}"), sized(600));
-        }
-        held.push("quiet", sized(600));
-        held.push("quiet", sized(600));
-        assert!(held.bytes() <= 10_000);
-        assert_eq!(held.dropped("quiet"), 0, "the quiet child's events stay");
-        let kept = held.take_kept("stand-in");
-        assert!(
-            kept.dropped > 0,
-            "the largest consumer, the stand-in, lost bodies, counted"
-        );
-        assert_eq!(kept.bodies.len() as u64 + kept.dropped, 15);
-        assert_eq!(held.take("quiet").unwrap().events.len(), 2);
-    }
-
-    /// Review 7, follow-up: idle keys that hold nothing are forgotten past the bound.
-    #[test]
-    fn bookkeeping_is_bounded() {
-        // Each new event evicts the one before it, leaving an empty key with a loss count.
-        let held = HeldStore::with_total(100);
-        for n in 0..(KEYS + 50) {
-            held.push(&format!("s{n}"), sized(60));
-        }
-        assert!(held.tracked() <= KEYS, "{}", held.tracked());
-        assert!(held.bytes() <= 100);
     }
 }

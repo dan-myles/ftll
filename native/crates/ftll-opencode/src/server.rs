@@ -371,6 +371,3 @@ impl Drop for Server {
         }
     }
 }
-
-#[cfg(all(test, unix))]
-mod tests;

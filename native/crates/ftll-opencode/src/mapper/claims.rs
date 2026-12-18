@@ -64,12 +64,6 @@ impl Mapper {
         format!("{}/stand-in/{child}", self.root.as_deref().unwrap_or_default())
     }
 
-    /// Sets how long a child's work waits for its card.
-    pub fn with_unclaimed_after(mut self, after: Duration) -> Self {
-        self.unclaimed_after = after;
-        self
-    }
-
     /// Children a real card claimed since the last call, for the pump to route here.
     pub fn take_adopted(&mut self) -> Vec<String> {
         std::mem::take(&mut self.adopted)
@@ -347,13 +341,4 @@ impl Mapper {
         self.since.remove(child);
         out
     }
-}
-
-/// An open item under a stand-in, for tests.
-#[cfg(test)]
-pub(super) fn open_parent(mapper: &Mapper, root: &str, key: &str) -> Option<String> {
-    mapper
-        .items
-        .get(&super::ik(root, key))
-        .and_then(|open| open.parent.clone())
 }

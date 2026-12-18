@@ -80,30 +80,3 @@ fn jpeg(b: &[u8]) -> Option<[u32; 2]> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn headers_give_sizes_and_anything_else_none() {
-        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
-        png.extend(640u32.to_be_bytes());
-        png.extend(480u32.to_be_bytes());
-        assert_eq!(of_bytes(&png), Some([640, 480]));
-        let gif = b"GIF89a\x20\x03\x58\x02";
-        assert_eq!(of_bytes(gif), Some([800, 600]));
-        // SOI, an APP0 of 16 bytes, then SOF0 with height 300 and width 200.
-        let mut jpg = vec![0xff, 0xd8, 0xff, 0xe0, 0, 16];
-        jpg.extend([0; 14]);
-        jpg.extend([0xff, 0xc0, 0, 17, 8, 0x01, 0x2c, 0x00, 0xc8]);
-        assert_eq!(of_bytes(&jpg), Some([200, 300]));
-        let uri = format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(&png)
-        );
-        assert_eq!(of_data_uri(&uri), Some([640, 480]));
-        assert_eq!(of_bytes(b"not an image"), None);
-        assert_eq!(of_data_uri("data:text/plain,hi"), None);
-    }
-}

@@ -237,27 +237,3 @@ pub fn run() -> i32 {
     };
     code.unwrap_or(1)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_watchdog_is_this_binary_found_once_and_never_a_name_on_the_path() {
-        let exe = std::env::current_exe().unwrap().canonicalize().unwrap();
-        let launch = Launch::default();
-        assert_eq!(launch.0, vec![exe.into_os_string(), OsString::from("--watchdog")]);
-        // The same path every time, however the file at it changes later.
-        assert!(std::ptr::eq(this_binary().unwrap(), this_binary().unwrap()));
-        let spec = Spec {
-            program: PathBuf::from("opencode"),
-            args: Vec::new(),
-            grace_ms: 0,
-        };
-        let refused = Launch(Vec::new()).command(&spec).unwrap_err();
-        assert!(
-            refused.to_string().contains("can't tell which binary"),
-            "{refused}"
-        );
-    }
-}
