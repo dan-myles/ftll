@@ -1,0 +1,528 @@
+//! Drawing a document with Rune: the app's side of the canvas.
+//!
+//! The host keeps one [`Canvas`] per conversation. It calls [`Canvas::take`] after each patch it
+//! applies, [`Canvas::poll`] each frame, and [`Canvas::view`] to build the screen with its own
+//! conversation view as the chat. A still canvas asks for no frames.
+
+mod blocks;
+mod chat;
+mod layout;
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use ftll_design::theme::{Theme, brand, dither, motion};
+use ftll_protocol::canvas::{ARM_MS, Binding, Document, Ground, Node, NodeId, Op, Patch, Value, Via};
+use ftll_protocol::queue::Entry;
+use rune::{El, Transition, Tx, el};
+
+pub use chat::{Hold, place as chat_place};
+
+use crate::act::Effect;
+use crate::expr::Program;
+
+/// Live data the host fills bindings from: only what its own link already holds.
+pub trait Live {
+    fn number(&self, binding: &Binding) -> Option<f32>;
+    fn text(&self, binding: &Binding) -> Option<String>;
+}
+
+/// No live data: every binding reads blank.
+pub struct NoLive;
+
+impl Live for NoLive {
+    fn number(&self, _: &Binding) -> Option<f32> {
+        None
+    }
+    fn text(&self, _: &Binding) -> Option<String> {
+        None
+    }
+}
+
+/// The clock moving blocks paint at: setting it repaints their canvases alone.
+#[derive(Debug, Clone, Default)]
+pub struct Clock {
+    rev: rune::LiveRev,
+    secs: Arc<AtomicU64>,
+}
+
+impl Clock {
+    fn set(&self, secs: f64) {
+        self.secs.store(secs.to_bits(), Ordering::Release);
+        self.rev.bump();
+    }
+
+    fn get(&self) -> f64 {
+        f64::from_bits(self.secs.load(Ordering::Acquire))
+    }
+
+    fn rev(&self) -> &rune::LiveRev {
+        &self.rev
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Seen {
+    rev: u64,
+    /// App time it entered or last changed.
+    since: f64,
+    /// Wall time of the same, for arming chips.
+    at: Instant,
+    via: Option<Via>,
+    /// Whether its first drawing should play its entrance.
+    fresh: bool,
+}
+
+/// Compiled expressions by node and prop, with the node revision they were compiled at.
+type Programs = HashMap<(NodeId, String), (u64, Option<Rc<Program>>)>;
+
+/// One conversation's canvas on this device.
+#[derive(Default)]
+pub struct Canvas {
+    clock: Clock,
+    seen: HashMap<NodeId, Seen>,
+    hold: Option<Hold>,
+    moving: HashSet<NodeId>,
+    now: f64,
+    /// Compiled expressions by node, prop and revision.
+    programs: RefCell<Programs>,
+}
+
+/// What the host gives a frame.
+pub struct Frame<'a, S> {
+    pub theme: &'a Theme,
+    /// The canvas, right of the rail, in points.
+    pub size: [f32; 2],
+    pub live: &'a dyn Live,
+    /// The decision queue as this device has it.
+    pub queue: &'a [Entry],
+    /// The conversation, drawn where the chat goes.
+    pub chat: El,
+    pub on_effect: fn(&mut S, Effect),
+    pub on_hold: fn(&mut S, Option<Hold>),
+}
+
+/// How a node moves on this frame.
+pub(crate) struct Motion {
+    pub since: f64,
+    pub entering: bool,
+    pub moving: bool,
+    /// `t` for a node that holds still.
+    pub rest_t: f32,
+}
+
+pub(crate) struct Ctx<'a> {
+    pub theme: &'a Theme,
+    pub live: &'a dyn Live,
+    pub queue: &'a [Entry],
+    pub clock: &'a Clock,
+    pub size: [f32; 2],
+    /// How much of each block's grains fit the frame budget, 0..1.
+    pub scale: f32,
+    canvas: &'a Canvas,
+    index: HashMap<&'a NodeId, usize>,
+}
+
+impl Ctx<'_> {
+    pub fn number(&self, v: Option<&Value>) -> Option<f32> {
+        match v? {
+            Value::Num(n) | Value::Pt(n) => Some(*n),
+            Value::Pct(p) => Some(p / 100.0),
+            Value::Ms(ms) => Some(*ms),
+            Value::Live(b) => self.live.number(b),
+            Value::Expr(src) => {
+                let p = Program::compile(src).ok()?;
+                Some(p.eval(&crate::expr::Vars::default(), &self.values(&p.bindings)))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn values(&self, bindings: &[Binding]) -> Vec<f32> {
+        bindings
+            .iter()
+            .map(|b| self.live.number(b).unwrap_or(0.0))
+            .collect()
+    }
+
+    pub fn program(&self, node: &Node, prop: &str) -> Option<Rc<Program>> {
+        let Value::Expr(src) = node.props.get(prop)? else {
+            return None;
+        };
+        let key = (node.id.clone(), prop.to_owned());
+        let mut cache = self.canvas.programs.borrow_mut();
+        if let Some((rev, p)) = cache.get(&key)
+            && *rev == node.rev
+        {
+            return p.clone();
+        }
+        let p = Program::compile(src).ok().map(Rc::new);
+        cache.insert(key, (node.rev, p.clone()));
+        p
+    }
+
+    pub fn seed(&self, node: &Node) -> f32 {
+        crate::expr::hash(self.slot_id(node) as f32, 0.0, 0.0) * 100.0
+    }
+
+    pub fn slot_id(&self, node: &Node) -> u32 {
+        dither::id::CANVAS + 1 + self.index.get(&node.id).copied().unwrap_or(0) as u32
+    }
+}
+
+/// The CPU budget for every moving block's expressions on one frame, in instructions.
+const FRAME_BUDGET: usize = 400_000;
+/// How long a block moves on its own when it says nothing, and at most.
+const MOVE_FOR: f32 = 8.0;
+
+impl Canvas {
+    /// Notes what `doc` changed, after the host applied a patch (`patch`, or `None` for a
+    /// snapshot, which lands at once).
+    pub fn take(&mut self, doc: &Document, patch: Option<&Patch>, now: f64) {
+        self.now = now;
+        let via_of = |id: &NodeId| {
+            patch.and_then(|p| {
+                p.ops.iter().find_map(|op| match op {
+                    Op::Set { id: i, via, .. } if i == id => *via,
+                    _ => None,
+                })
+            })
+        };
+        for node in &doc.nodes {
+            match self.seen.get_mut(&node.id) {
+                Some(seen) if seen.rev == node.rev => {}
+                Some(seen) => {
+                    seen.rev = node.rev;
+                    seen.since = now;
+                    seen.at = Instant::now();
+                    seen.via = via_of(&node.id);
+                    seen.fresh = false;
+                }
+                None => {
+                    self.seen.insert(
+                        node.id.clone(),
+                        Seen {
+                            rev: node.rev,
+                            since: now,
+                            at: Instant::now(),
+                            via: None,
+                            fresh: patch.is_some(),
+                        },
+                    );
+                }
+            }
+        }
+        if self.seen.len() != doc.nodes.len() {
+            let ids: HashSet<&NodeId> = doc.nodes.iter().map(|n| &n.id).collect();
+            self.seen.retain(|id, _| ids.contains(id));
+            self.programs.borrow_mut().retain(|(id, _), _| ids.contains(id));
+        }
+        self.clock.set(now);
+    }
+
+    pub fn hold(&self) -> Option<Hold> {
+        self.hold
+    }
+
+    pub fn set_hold(&mut self, hold: Option<Hold>) {
+        self.hold = hold;
+    }
+
+    /// Keeps moving blocks moving while they should. True when the set of moving blocks changed,
+    /// so the host rebuilds the view once to paint their rest.
+    pub fn poll(&mut self, doc: &Document, now: f64, live: &dyn Live, reduced: bool, tx: &mut Tx) -> bool {
+        self.now = now;
+        let moving: HashSet<NodeId> = if reduced {
+            HashSet::new()
+        } else {
+            doc.nodes
+                .iter()
+                .filter(|n| self.moves(n, now, live))
+                .map(|n| n.id.clone())
+                .collect()
+        };
+        if !moving.is_empty() {
+            self.clock.set(now);
+            tx.wake_after(Duration::ZERO);
+        }
+        let changed = moving != self.moving;
+        self.moving = moving;
+        changed
+    }
+
+    fn moves(&self, n: &Node, now: f64, live: &dyn Live) -> bool {
+        let Some(seen) = self.seen.get(&n.id) else {
+            return false;
+        };
+        let age = (now - seen.since) as f32;
+        let number = |v: Option<&Value>| match v {
+            Some(Value::Num(x)) => Some(*x),
+            Some(Value::Live(b)) => live.number(b),
+            Some(Value::Expr(src)) => {
+                let p = Program::compile(src).ok()?;
+                let values: Vec<f32> = p.bindings.iter().map(|b| live.number(b).unwrap_or(0.0)).collect();
+                Some(p.eval(&crate::expr::Vars::default(), &values))
+            }
+            _ => None,
+        };
+        let animated = match n.kind.as_str() {
+            "strand" => {
+                number(n.props.get("flow")).unwrap_or(0.08) != 0.0
+                    || (seen.fresh && age < blocks::DRAW_SECONDS)
+            }
+            "grains" => ["x", "y", "size", "fade"].iter().any(|p| match n.props.get(*p) {
+                Some(Value::Expr(src)) => Program::compile(src).is_ok_and(|p| p.moves),
+                _ => false,
+            }),
+            _ => false,
+        };
+        if !animated {
+            return false;
+        }
+        if let Some(v) = n.props.get("while") {
+            return number(Some(v)).unwrap_or(0.0) != 0.0;
+        }
+        let limit = match n.props.get("for") {
+            Some(Value::Ms(ms)) => (ms / 1000.0).clamp(1.0, 30.0),
+            _ => MOVE_FOR,
+        };
+        age < limit
+    }
+
+    /// Whether anything on the canvas moves now.
+    pub fn moving(&self) -> bool {
+        !self.moving.is_empty()
+    }
+
+    /// The canvas, with `frame.chat` where the conversation goes.
+    pub fn view<S: 'static>(&self, doc: &Document, frame: Frame<'_, S>) -> El {
+        let th = frame.theme;
+        let [cw, ch] = frame.size;
+        let (chat_rect, docked) = chat::place(doc.chat, self.hold, frame.size);
+        let work = if docked && chat_rect[2] < cw {
+            let left = chat_rect[0] < 1.0;
+            let x = if left { chat_rect[2] } else { 0.0 };
+            [x, 0.0, cw - chat_rect[2], ch]
+        } else {
+            [0.0, 0.0, cw, ch]
+        };
+        let cost: usize = doc
+            .nodes
+            .iter()
+            .filter(|n| self.moving.contains(&n.id))
+            .map(|n| {
+                let k = ["x", "y", "size", "fade", "wobble"]
+                    .iter()
+                    .filter_map(|p| match n.props.get(*p) {
+                        Some(Value::Expr(src)) => Some(src.len() / 3 + 1),
+                        _ => None,
+                    })
+                    .sum::<usize>()
+                    + 8;
+                let count = match n.props.get("n") {
+                    Some(Value::Num(v)) => *v as usize,
+                    _ => 600,
+                };
+                k * count
+            })
+            .sum();
+        let cx = Ctx {
+            theme: th,
+            live: frame.live,
+            queue: frame.queue,
+            clock: &self.clock,
+            size: frame.size,
+            scale: if cost > FRAME_BUDGET {
+                FRAME_BUDGET as f32 / cost as f32
+            } else {
+                1.0
+            },
+            canvas: self,
+            index: doc.nodes.iter().enumerate().map(|(i, n)| (&n.id, i)).collect(),
+        };
+        let live = |v: &Value| match v {
+            Value::Live(b) => frame.live.number(b),
+            _ => None,
+        };
+        let geoms = layout::solve(doc, work, &live);
+        let p = brand::palette(th);
+        let mut stage = el()
+            .key("canvas")
+            .w(cw)
+            .h(ch)
+            .clip_rounded(0.0)
+            .fill(p.background);
+        stage = match doc.ground {
+            Ground::None => stage,
+            Ground::Graphite => stage,
+            Ground::Drift | Ground::Field => stage.child(
+                dither::slot(
+                    th,
+                    dither::id::CANVAS,
+                    dither::Spec::drift(th, 7.0, false, 0)
+                        .place(dither::Place::Canvas)
+                        .intensity(0.2)
+                        .hole(chat_rect),
+                )
+                .absolute(0.0, 0.0)
+                .w(cw)
+                .h(ch),
+            ),
+        };
+        let now = self.now;
+        for node in &doc.nodes {
+            if node.kind == "group" {
+                continue;
+            }
+            let Some(g) = geoms.get(&node.id) else { continue };
+            let seen = self.seen.get(&node.id);
+            let moving = self.moving.contains(&node.id);
+            let since = seen.map_or(now, |s| s.since);
+            let limit = match node.props.get("for") {
+                Some(Value::Ms(ms)) => (ms / 1000.0).clamp(1.0, 30.0),
+                _ => MOVE_FOR,
+            };
+            let m = Motion {
+                since,
+                entering: seen.is_some_and(|s| s.fresh) && !th.reduced_motion,
+                moving,
+                rest_t: if th.reduced_motion {
+                    0.0
+                } else {
+                    ((now - since) as f32).clamp(0.0, limit)
+                },
+            };
+            let Some(e) = blocks::draw(&cx, node, g, &m) else {
+                continue;
+            };
+            let mut e = if node.kind == "strand" {
+                e
+            } else {
+                let [x, y, w, h] = g.rect;
+                let mut e = e.absolute(x, y);
+                if w > 0.0 {
+                    e = e.w(w);
+                }
+                if h > 0.0 {
+                    e = e.h(h);
+                }
+                e
+            };
+            if let Some(Value::Num(a)) = node.props.get("alpha") {
+                e = e.opacity(a.clamp(0.0, 1.0));
+            }
+            e = e.key(format!("canvas.{}", node.id));
+            e = enter(th, node, e);
+            if let Some(via) = seen.and_then(|s| s.via) {
+                e = e.motion(match via {
+                    Via::Glide => motion::GLIDE,
+                    Via::Snap => motion::SNAP,
+                    Via::Settle => motion::SETTLE,
+                });
+            }
+            if let Some(intent) = &node.act {
+                let _ = intent;
+                let node = node.clone();
+                let revision = doc.revision;
+                let queue = frame.queue.to_vec();
+                let armed_at =
+                    seen.map_or_else(Instant::now, |s| s.at) + Duration::from_millis(u64::from(ARM_MS));
+                let on_effect = frame.on_effect;
+                e = e.paint_order(10).on_press(move |s: &mut S| {
+                    if let Some(effect) =
+                        crate::act::press(&node, revision, &queue, Instant::now() >= armed_at)
+                    {
+                        on_effect(s, effect);
+                    }
+                });
+            }
+            stage = stage.child(e);
+        }
+        stage.child(self.chat(th, frame.chat, chat_rect, docked, frame.on_hold))
+    }
+
+    fn chat<S: 'static>(
+        &self,
+        th: &Theme,
+        chat: El,
+        rect: [f32; 4],
+        docked: bool,
+        on_hold: fn(&mut S, Option<Hold>),
+    ) -> El {
+        let p = brand::palette(th);
+        let [x, y, w, h] = rect;
+        let left = x < 1.0;
+        let grip_x = if left { w - 4.0 } else { 0.0 };
+        let side = if left {
+            ftll_protocol::canvas::Side::Left
+        } else {
+            ftll_protocol::canvas::Side::Right
+        };
+        let grip = el()
+            .key("canvas.chat.grip")
+            .role("separator")
+            .label("Conversation width")
+            .absolute(grip_x, 0.0)
+            .w(8.0)
+            .h(h)
+            .hit()
+            .cursor(rune::Cursor::ResizeColumn)
+            .on_drag(move |s: &mut S, d: &mut rune::Drag, _tx: &mut Tx| {
+                let width = if left { w + d.dx } else { w - d.dx };
+                if d.clicks >= 2 {
+                    on_hold(s, None);
+                } else {
+                    on_hold(s, Some(Hold { side, width }));
+                }
+            });
+        let body = el().w(w).h(h).child(chat.w(w).h(h));
+        let panel = if docked {
+            body.fill(p.background.alpha(0.86))
+        } else {
+            ftll_design::theme::wallpaper::glass_panel(
+                th,
+                ftll_design::theme::wallpaper::Glass::Frosted,
+                body,
+                brand::RADIUS_SHEET,
+            )
+        };
+        panel
+            .key("canvas.chat")
+            .absolute(x, y)
+            .paint_order(20)
+            .motion(motion::GLIDE)
+            .child(grip)
+    }
+}
+
+/// A node's entrance and exit, from its `enter` and `exit` props and the house springs.
+fn enter(th: &Theme, node: &Node, e: El) -> El {
+    let word = |name: &str| match node.props.get(name) {
+        Some(Value::Word(w)) => Some(w.as_str()),
+        _ => None,
+    };
+    let delay = match node.props.get("delay") {
+        Some(Value::Ms(ms)) if !th.reduced_motion => ms / 1000.0,
+        _ => 0.0,
+    };
+    let exit = match word("exit") {
+        Some("none") => Transition::opacity(),
+        Some("sink") => Transition::offset(0.0, motion::RISE).combined(Transition::opacity()),
+        _ => Transition::opacity(),
+    };
+    let enter = match (th.reduced_motion, word("enter")) {
+        (true, _) | (_, Some("fade")) => Transition::opacity(),
+        (_, Some("none")) => return e,
+        (_, Some("grow")) => Transition::scale(0.985).combined(Transition::opacity()),
+        // A strand draws itself in; its element only fades.
+        _ if node.kind == "strand" => Transition::opacity(),
+        _ => Transition::offset(0.0, motion::RISE).combined(Transition::opacity()),
+    };
+    e.transition(Transition::asymmetric(enter, exit))
+        .transition_motion(motion::SETTLE, motion::EXIT)
+        .enter_delay(delay)
+}

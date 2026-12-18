@@ -21,6 +21,7 @@ members = [
     "native/crates/ftll-mcp",
     "native/crates/ftll-visual",
     "native/crates/ftll-chart",
+    "native/crates/ftll-canvas",
     "native/crates/ftll-otlp",
     "native/crates/ftll-webview",
     "native/crates/ftll-video",
@@ -53,6 +54,8 @@ ftll-secrets = { path = "native/crates/ftll-secrets" }
 ftll-mcp = { path = "native/crates/ftll-mcp" }
 ftll-visual = { path = "native/crates/ftll-visual" }
 ftll-chart = { path = "native/crates/ftll-chart" }
+# G1: the generative canvas. The Construct takes it without `view`.
+ftll-canvas = { path = "native/crates/ftll-canvas", default-features = false }
 ftll-otlp = { path = "native/crates/ftll-otlp" }
 # H1: the Artifact Studio's system webview, linked by the desktop host only.
 ftll-webview = { path = "native/crates/ftll-webview" }

@@ -2282,6 +2282,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ftll-canvas"
+version = "0.2.0"
+dependencies = [
+ "ftll-design",
+ "ftll-protocol",
+ "rune",
+ "serde_json",
+]
+
+[[package]]
 name = "ftll-chart"
 version = "0.2.0"
 dependencies = [
@@ -2657,6 +2667,7 @@ dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
  "bytes",
+ "ftll-canvas",
  "ftll-chart",
  "ftll-client",
  "ftll-design",

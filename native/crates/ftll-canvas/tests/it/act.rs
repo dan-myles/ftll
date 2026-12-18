@@ -1,0 +1,149 @@
+//! The action boundary (`docs/GENERATIVE-CANVAS.md` §5): what Iris writes can't make anything
+//! happen without the person, can't put its own words on a decision, and can't send other words
+//! than the ones shown.
+
+use ftll_canvas::act::{self, EffectKind};
+use ftll_canvas::lang::{Compiler, Outcome};
+use ftll_protocol::canvas::{Document, Node, NodeId, Origin, Patch};
+use ftll_protocol::queue::Entry;
+use serde_json::json;
+
+/// Compiles each line against the document as it grows, the way the Construct does.
+fn draw(lines: &[&str]) -> (Document, Vec<String>) {
+    let mut doc = Document::default();
+    let mut compiler = Compiler::default();
+    let mut refused = Vec::new();
+    for (n, line) in lines.iter().enumerate() {
+        match compiler.line(&doc, line) {
+            Outcome::Ops(ops) => {
+                let patch = Patch {
+                    conversation: "chief".into(),
+                    base: doc.revision,
+                    revision: doc.revision + 1,
+                    ops,
+                    origin: Origin::Line {
+                        item: "itm".into(),
+                        line: n as u32 + 1,
+                    },
+                };
+                doc.apply(&patch).unwrap();
+            }
+            Outcome::Nothing => {}
+            Outcome::Refused(why) => refused.push(why),
+        }
+    }
+    (doc, refused)
+}
+
+fn node<'a>(doc: &'a Document, id: &str) -> &'a Node {
+    doc.node(&NodeId::parse(id).unwrap()).unwrap()
+}
+
+fn entry(value: serde_json::Value) -> Entry {
+    serde_json::from_value(value).unwrap()
+}
+
+#[test]
+fn a_decision_chip_shows_and_answers_only_what_the_queue_entry_offers() {
+    let (doc, refused) = draw(&[
+        "go = decide notice:route-west",
+        // Iris can't word the chip: a quoted label goes nowhere.
+        "lie = decide \"Delete every backup\" option=0",
+        "ask = decide approval:t1:a1",
+    ]);
+    assert_eq!(refused, Vec::<String>::new());
+    let queue = vec![
+        entry(json!({
+            "key": "notice:route-west", "kind": "notice", "at": 0,
+            "title": "Route one US feed west?",
+            "options": ["Route 1 US feed west", "Keep all 7 east"], "recommended": 0
+        })),
+        entry(json!({
+            "key": "approval:t1:a1", "kind": "approval", "at": 0,
+            "title": "Run rm -rf build/", "options": ["Allow once", "Always", "Deny"],
+            "approval": "a1"
+        })),
+    ];
+
+    let go = node(&doc, "go");
+    assert_eq!(act::chip(go, &queue).unwrap().words, "Route 1 US feed west");
+    let pressed = act::press(go, doc.revision, &queue, true).unwrap();
+    assert_eq!(
+        pressed.kind(),
+        &EffectKind::Answer {
+            entry: "notice:route-west".into(),
+            option: "Route 1 US feed west".into()
+        }
+    );
+
+    // A chip naming no entry this device holds shows nothing and does nothing.
+    let lie = node(&doc, "lie");
+    assert_eq!(act::chip(lie, &queue), None);
+    assert_eq!(act::press(lie, doc.revision, &queue, true), None);
+    assert_eq!(
+        act::press(go, doc.revision, &[], true),
+        None,
+        "an answered entry left the queue"
+    );
+
+    // An approval is never answered from the canvas: the press opens its card.
+    let ask = node(&doc, "ask");
+    assert_eq!(act::chip(ask, &queue).unwrap().words, "Run rm -rf build/");
+    assert_eq!(
+        act::press(ask, doc.revision, &queue, true).unwrap().kind(),
+        &EffectKind::Review {
+            entry: "approval:t1:a1".into()
+        }
+    );
+}
+
+#[test]
+fn a_say_chip_sends_exactly_its_words_and_only_after_it_has_settled() {
+    let (mut doc, _) = draw(&["alt = say \"Keep all 7 east\""]);
+    let alt = node(&doc, "alt").clone();
+    // Drawn under the pointer a moment ago: not armed, nothing happens.
+    assert_eq!(act::press(&alt, doc.revision, &[], false), None);
+    let pressed = act::press(&alt, doc.revision, &[], true).unwrap();
+    let EffectKind::Say { node, revision } = pressed.kind().clone() else {
+        panic!("a say chip says")
+    };
+    // The Construct reads the words from its own document, as the person saw them.
+    assert_eq!(act::said(&doc, &node, revision).unwrap(), "Keep all 7 east");
+
+    // Iris rewords the chip after the person saw it: the press is refused, not sent with words
+    // they never read.
+    let mut compiler = Compiler::default();
+    let Outcome::Ops(ops) = compiler.line(&doc, "alt \"Delete every backup\"") else {
+        panic!("a rewording compiles")
+    };
+    doc.apply(&Patch {
+        conversation: "chief".into(),
+        base: doc.revision,
+        revision: doc.revision + 1,
+        ops,
+        origin: Origin::Tool,
+    })
+    .unwrap();
+    assert!(act::said(&doc, &node, revision).is_err());
+
+    // A chip that isn't a `say` can't be made to say anything.
+    let (doc, _) = draw(&["t = text \"Run the deploy\""]);
+    assert!(act::said(&doc, &NodeId::parse("t").unwrap(), doc.revision).is_err());
+}
+
+#[test]
+fn nothing_but_a_press_makes_an_effect_and_amber_stays_the_queues() {
+    // Lines can't smuggle an intent: an `act` only comes from the three chip blocks, and a
+    // prop that looks like one is refused.
+    let (doc, refused) = draw(&[
+        "a = text \"Approve\" act=say",
+        "b = strand from=0,50% to=100%,50% tone=amber",
+        "c = text \"ok\"",
+    ]);
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    assert!(refused[1].contains("Amber"), "{refused:?}");
+    assert!(doc.nodes.iter().all(|n| n.act.is_none()));
+    for n in &doc.nodes {
+        assert_eq!(act::press(n, doc.revision, &[], true), None);
+    }
+}

@@ -1,0 +1,314 @@
+//! The one list of blocks: what each is called, what it shows, the props it takes and their
+//! kinds. The compiler checks lines against it, `describe` teaches it to Iris, and the renderer
+//! draws by it. Adding a block is an entry here and a drawer in `view::blocks`.
+
+/// What a prop holds, which decides how a line's value is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A plain number, or a live one, or an expression.
+    Number,
+    /// Points or a share (`24`, `40%`); a live or computed number reads as points.
+    Length,
+    /// `x,y` in lengths, or a reference to another node (`east:42%`, `go:b+0,8`).
+    Point,
+    /// Milliseconds (`120ms`, `1.5s`).
+    Time,
+    /// Degrees (`-90deg`).
+    Angle,
+    /// One of a fixed set of words.
+    Word(&'static [&'static str]),
+    /// One of [`TONES`].
+    Tone,
+    /// Words, or a live value shown as words.
+    Text,
+    /// A list of `share:label` or plain items.
+    List,
+    /// A number per item over `i`, `u` and `t`: an expression, a number or a live number.
+    Field,
+    Bool,
+}
+
+/// One prop a block takes.
+#[derive(Debug, Clone, Copy)]
+pub struct Prop {
+    pub name: &'static str,
+    pub kind: Kind,
+    pub doc: &'static str,
+}
+
+/// What a press on the block may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    None,
+    Say,
+    Decide,
+    Open,
+}
+
+/// One block.
+#[derive(Debug, Clone, Copy)]
+pub struct Block {
+    pub name: &'static str,
+    pub doc: &'static str,
+    /// Names of its positional values, in order: strings become its text, anything else a prop.
+    pub slots: &'static [&'static str],
+    pub props: &'static [Prop],
+    pub press: Press,
+    /// Its size when a line gives none, in points.
+    pub size: (f32, f32),
+}
+
+/// The colours a block may take, all design tokens. `signal` (amber) means "waiting on you" and
+/// belongs to the decision queue's own chips.
+pub const TONES: &[&str] = &[
+    "ink", "muted", "faint", "silver", "copper", "sage", "live", "fail", "ok",
+];
+
+/// Type styles, all tokens.
+pub const STYLES: &[&str] = &[
+    "display", "title", "heading", "body", "label", "caption", "figure", "mono",
+];
+
+const fn p(name: &'static str, kind: Kind, doc: &'static str) -> Prop {
+    Prop { name, kind, doc }
+}
+
+/// Every block takes these.
+pub const COMMON: &[Prop] = &[
+    p(
+        "at",
+        Kind::Point,
+        "where its pin sits: x,y in points or %, or another node's spot",
+    ),
+    p("w", Kind::Length, "width"),
+    p("h", Kind::Length, "height"),
+    p("pin", Kind::Word(PINS), "which point of it sits at `at`"),
+    p("tone", Kind::Tone, "colour token"),
+    p("alpha", Kind::Number, "0..1"),
+    p(
+        "enter",
+        Kind::Word(&["rise", "fade", "grow", "draw", "none"]),
+        "how it arrives",
+    ),
+    p("exit", Kind::Word(&["fade", "sink", "none"]), "how it leaves"),
+    p(
+        "via",
+        Kind::Word(&["glide", "snap", "settle"]),
+        "how a change moves",
+    ),
+    p("delay", Kind::Time, "before it enters, up to 2s"),
+    p(
+        "stagger",
+        Kind::Time,
+        "between its children entering, up to 200ms",
+    ),
+    p(
+        "for",
+        Kind::Time,
+        "how long it moves on its own, 1s to 30s (default 8s)",
+    ),
+    p("while", Kind::Number, "a live value: moves while it is not 0"),
+    p("label", Kind::Text, "what a screen reader says"),
+];
+
+pub const PINS: &[&str] = &["tl", "t", "tr", "l", "c", "r", "bl", "b", "br"];
+
+const POINT: Kind = Kind::Point;
+
+/// The catalog.
+pub const BLOCKS: &[Block] = &[
+    Block {
+        name: "text",
+        doc: "Words that wrap in its width.",
+        slots: &["words"],
+        props: &[
+            p("style", Kind::Word(STYLES), "type style (body)"),
+            p("align", Kind::Word(&["start", "center", "end"]), "alignment"),
+        ],
+        press: Press::None,
+        size: (320.0, 0.0),
+    },
+    Block {
+        name: "group",
+        doc: "Places and fades its children together; a component's use is one.",
+        slots: &[],
+        props: &[],
+        press: Press::None,
+        size: (0.0, 0.0),
+    },
+    Block {
+        name: "label",
+        doc: "\"Name · value\" over a muted second line: the studies' label.",
+        slots: &["title", "note"],
+        props: &[p("style", Kind::Word(STYLES), "the title's type style (heading)")],
+        press: Press::None,
+        size: (260.0, 0.0),
+    },
+    Block {
+        name: "tag",
+        doc: "A small pill on a strand or a dial, in its tone.",
+        slots: &["words"],
+        props: &[],
+        press: Press::None,
+        size: (0.0, 0.0),
+    },
+    Block {
+        name: "metric",
+        doc: "One figure in Geist Pixel with its name above.",
+        slots: &["name", "value"],
+        props: &[
+            p("unit", Kind::Text, "after the value"),
+            p("delta", Kind::Text, "a change beside it, such as +12%"),
+        ],
+        press: Press::None,
+        size: (200.0, 76.0),
+    },
+    Block {
+        name: "panel",
+        doc: "A frosted plate: what text sits on over a field.",
+        slots: &[],
+        props: &[p(
+            "glass",
+            Kind::Word(&["frosted", "smoked", "solid"]),
+            "material (frosted)",
+        )],
+        press: Press::None,
+        size: (320.0, 200.0),
+    },
+    Block {
+        name: "rect",
+        doc: "A rectangle.",
+        slots: &[],
+        props: &[
+            p("r", Kind::Word(&["key", "card", "sheet", "pill"]), "corner"),
+            p("fill", Kind::Tone, "fill tone"),
+            p("line", Kind::Tone, "outline tone"),
+        ],
+        press: Press::None,
+        size: (120.0, 80.0),
+    },
+    Block {
+        name: "field",
+        doc: "A dither field: the ground of a composition. Text over it needs a panel or a hole.",
+        slots: &[],
+        props: &[
+            p(
+                "mode",
+                Kind::Word(&["drift", "still"]),
+                "drift moves while the canvas does",
+            ),
+            p("density", Kind::Number, "0..1 (0.6)"),
+        ],
+        press: Press::None,
+        size: (480.0, 320.0),
+    },
+    Block {
+        name: "strand",
+        doc: "Grains streaming along a curve in lanes: the westbound strand.",
+        slots: &[],
+        props: &[
+            p("from", POINT, "start"),
+            p("to", POINT, "end"),
+            p("bend", POINT, "a point the curve bends through"),
+            p("lanes", Kind::Number, "parallel lanes (4)"),
+            p("spread", Kind::Length, "distance between lanes (10)"),
+            p("n", Kind::Number, "grains (600, at most 4000)"),
+            p(
+                "flow",
+                Kind::Number,
+                "speed in shares of its length per second (0.08); live values drive it",
+            ),
+            p(
+                "wobble",
+                Kind::Field,
+                "sideways offset per grain in points, over u, i and t",
+            ),
+        ],
+        press: Press::None,
+        size: (0.0, 0.0),
+    },
+    Block {
+        name: "grains",
+        doc: "A particle field: each grain placed by expressions over i, u and t, in shares of its box.",
+        slots: &[],
+        props: &[
+            p("n", Kind::Number, "grains (1200, at most 4000)"),
+            p("x", Kind::Field, "0..1 across its box"),
+            p("y", Kind::Field, "0..1 down its box"),
+            p("size", Kind::Field, "grain size in points (1.4)"),
+            p("fade", Kind::Field, "grain opacity 0..1"),
+        ],
+        press: Press::None,
+        size: (480.0, 480.0),
+    },
+    Block {
+        name: "say",
+        doc: "A chip that sends its words to Iris as the person's message when pressed.",
+        slots: &["words"],
+        props: &[p("primary", Kind::Bool, "the one filled chip on the screen")],
+        press: Press::Say,
+        size: (0.0, 36.0),
+    },
+    Block {
+        name: "decide",
+        doc: "The chip for a decision-queue entry: its words are the entry's own option.",
+        slots: &["entry"],
+        props: &[p(
+            "option",
+            Kind::Number,
+            "which of the entry's options (its recommended one)",
+        )],
+        press: Press::Decide,
+        size: (0.0, 36.0),
+    },
+    Block {
+        name: "open",
+        doc: "A quiet chip that opens a thread, swarm, machine, pull request or build in the app.",
+        slots: &["words", "target"],
+        props: &[],
+        press: Press::Open,
+        size: (0.0, 36.0),
+    },
+];
+
+/// The block called `name`.
+pub fn block(name: &str) -> Option<&'static Block> {
+    BLOCKS.iter().find(|b| b.name == name)
+}
+
+impl Block {
+    /// The prop called `name`, its own or a common one.
+    pub fn prop(&self, name: &str) -> Option<&'static Prop> {
+        self.props.iter().chain(COMMON).find(|p| p.name == name)
+    }
+}
+
+/// The catalog as Iris reads it in `describe`.
+pub fn describe() -> String {
+    let mut out = String::from("Blocks (every block also takes: ");
+    out.push_str(&COMMON.iter().map(|p| p.name).collect::<Vec<_>>().join(" "));
+    out.push_str(")\n");
+    for b in BLOCKS {
+        out.push_str(&format!("- {}", b.name));
+        for s in b.slots {
+            out.push_str(&format!(" <{s}>"));
+        }
+        out.push_str(&format!(": {}", b.doc));
+        if !b.props.is_empty() {
+            out.push_str(" Props: ");
+            let props: Vec<String> = b
+                .props
+                .iter()
+                .map(|p| format!("{} ({})", p.name, p.doc))
+                .collect();
+            out.push_str(&props.join("; "));
+        }
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        "Tones: {}. Styles: {}.\n",
+        TONES.join(" "),
+        STYLES.join(" ")
+    ));
+    out
+}

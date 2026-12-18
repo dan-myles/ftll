@@ -1,0 +1,21 @@
+[package]
+name = "ftll-canvas"
+description = "The generative canvas: its language, its catalog of blocks, expressions, presses, and (with `view`) its native renderer"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Without `view` it is pure (no Rune): the Construct compiles the language and checks documents
+# with it. The app turns `view` on to draw.
+[features]
+default = ["view"]
+view = ["dep:rune", "dep:ftll-design"]
+
+[dependencies]
+ftll-protocol.workspace = true
+serde_json.workspace = true
+rune = { workspace = true, optional = true }
+ftll-design = { workspace = true, optional = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,194 @@
+//! Places: one forward pass over the nodes in order, resolving `at`, `w`, `h`, `pin` and
+//! references into rectangles and curves in canvas points. Text is never measured.
+
+use std::collections::HashMap;
+
+use ftll_protocol::canvas::{Document, Node, NodeId, Pin, Spot, Value};
+
+use crate::catalog;
+
+/// A node's place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Geom {
+    /// `[x, y, w, h]`; `h` is 0 when its content decides.
+    pub rect: [f32; 4],
+    /// A cubic curve for blocks drawn along one, in canvas points.
+    pub curve: Option<[[f32; 2]; 4]>,
+}
+
+impl Geom {
+    /// A point on it: a pin on its box, or a share along its curve.
+    pub fn spot(&self, spot: Spot) -> [f32; 2] {
+        let [x, y, w, h] = self.rect;
+        match spot {
+            Spot::Along(t) => match self.curve {
+                Some(c) => bezier(&c, t),
+                None => [x + w * t, y + h / 2.0],
+            },
+            Spot::Pin(p) => {
+                let (fx, fy) = pin_share(p);
+                [x + w * fx, y + h * fy]
+            }
+        }
+    }
+}
+
+pub fn pin_share(p: Pin) -> (f32, f32) {
+    match p {
+        Pin::Tl => (0.0, 0.0),
+        Pin::T => (0.5, 0.0),
+        Pin::Tr => (1.0, 0.0),
+        Pin::L => (0.0, 0.5),
+        Pin::C => (0.5, 0.5),
+        Pin::R => (1.0, 0.5),
+        Pin::Bl => (0.0, 1.0),
+        Pin::B => (0.5, 1.0),
+        Pin::Br => (1.0, 1.0),
+    }
+}
+
+pub fn bezier(c: &[[f32; 2]; 4], t: f32) -> [f32; 2] {
+    let t = t.clamp(0.0, 1.0);
+    let u = 1.0 - t;
+    let (a, b, cc, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+    [
+        a * c[0][0] + b * c[1][0] + cc * c[2][0] + d * c[3][0],
+        a * c[0][1] + b * c[1][1] + cc * c[2][1] + d * c[3][1],
+    ]
+}
+
+/// The unit normal of the curve at `t`.
+pub fn normal(c: &[[f32; 2]; 4], t: f32) -> [f32; 2] {
+    let t = t.clamp(0.0, 1.0);
+    let u = 1.0 - t;
+    let dx = 3.0 * u * u * (c[1][0] - c[0][0])
+        + 6.0 * u * t * (c[2][0] - c[1][0])
+        + 3.0 * t * t * (c[3][0] - c[2][0]);
+    let dy = 3.0 * u * u * (c[1][1] - c[0][1])
+        + 6.0 * u * t * (c[2][1] - c[1][1])
+        + 3.0 * t * t * (c[3][1] - c[2][1]);
+    let len = (dx * dx + dy * dy).sqrt().max(1e-4);
+    [-dy / len, dx / len]
+}
+
+/// Every node's place, given the area top-level nodes sit in (`work`, in canvas points).
+pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32>) -> HashMap<NodeId, Geom> {
+    let mut out: HashMap<NodeId, Geom> = HashMap::with_capacity(doc.nodes.len());
+    for node in &doc.nodes {
+        let parent = node
+            .id
+            .parent()
+            .and_then(|p| out.get(&p).map(|g| g.rect))
+            .unwrap_or(work);
+        let geom = place(node, parent, &out, live);
+        out.insert(node.id.clone(), geom);
+    }
+    out
+}
+
+fn len(v: Option<&Value>, of: f32, live: &dyn Fn(&Value) -> Option<f32>) -> Option<f32> {
+    match v? {
+        Value::Pt(p) | Value::Num(p) => Some(*p),
+        Value::Pct(p) => Some(p / 100.0 * of),
+        other => live(other),
+    }
+}
+
+fn point(
+    v: Option<&Value>,
+    parent: [f32; 4],
+    known: &HashMap<NodeId, Geom>,
+    live: &dyn Fn(&Value) -> Option<f32>,
+) -> Option<[f32; 2]> {
+    match v? {
+        Value::Pair(p) => Some([
+            parent[0] + len(Some(&p.0), parent[2], live).unwrap_or(0.0),
+            parent[1] + len(Some(&p.1), parent[3], live).unwrap_or(0.0),
+        ]),
+        Value::Ref(r) => {
+            let g = known.get(&r.node)?;
+            let [x, y] = g.spot(r.spot);
+            Some([x + r.dx, y + r.dy])
+        }
+        _ => None,
+    }
+}
+
+fn place(
+    node: &Node,
+    parent: [f32; 4],
+    known: &HashMap<NodeId, Geom>,
+    live: &dyn Fn(&Value) -> Option<f32>,
+) -> Geom {
+    let block = catalog::block(&node.kind);
+    let (dw, dh) = block.map_or((0.0, 0.0), |b| b.size);
+    if node.kind == "strand" {
+        let from = point(node.props.get("from"), parent, known, live)
+            .unwrap_or([parent[0], parent[1] + parent[3] * 0.6]);
+        let to = point(node.props.get("to"), parent, known, live)
+            .unwrap_or([parent[0] + parent[2], parent[1] + parent[3] * 0.3]);
+        let curve = match point(node.props.get("bend"), parent, known, live) {
+            // Through the bend: a quadratic lifted to a cubic.
+            Some(b) => {
+                let c = [
+                    2.0 * b[0] - (from[0] + to[0]) / 2.0,
+                    2.0 * b[1] - (from[1] + to[1]) / 2.0,
+                ];
+                [
+                    from,
+                    [
+                        from[0] + 2.0 / 3.0 * (c[0] - from[0]),
+                        from[1] + 2.0 / 3.0 * (c[1] - from[1]),
+                    ],
+                    [
+                        to[0] + 2.0 / 3.0 * (c[0] - to[0]),
+                        to[1] + 2.0 / 3.0 * (c[1] - to[1]),
+                    ],
+                    to,
+                ]
+            }
+            // An S: level where it starts and where it ends, like a feed changing lanes.
+            None => {
+                let k = (to[0] - from[0]) * 0.45;
+                [from, [from[0] + k, from[1]], [to[0] - k, to[1]], to]
+            }
+        };
+        let xs = curve.iter().map(|p| p[0]);
+        let ys = curve.iter().map(|p| p[1]);
+        let (x0, x1) = xs.fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+        let (y0, y1) = ys.fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+        return Geom {
+            rect: [x0, y0, x1 - x0, y1 - y0],
+            curve: Some(curve),
+        };
+    }
+    let w = len(node.props.get("w"), parent[2], live).unwrap_or(dw);
+    let h = len(node.props.get("h"), parent[3], live).unwrap_or(dh);
+    let at = point(node.props.get("at"), parent, known, live).unwrap_or([parent[0], parent[1]]);
+    let default_pin = match node.props.get("at") {
+        Some(Value::Ref(r)) if matches!(r.spot, Spot::Along(_)) => Pin::C,
+        _ => Pin::Tl,
+    };
+    let pin = match node.props.get("pin") {
+        Some(Value::Word(w)) => match w.as_str() {
+            "t" => Pin::T,
+            "tr" => Pin::Tr,
+            "l" => Pin::L,
+            "c" => Pin::C,
+            "r" => Pin::R,
+            "bl" => Pin::Bl,
+            "b" => Pin::B,
+            "br" => Pin::Br,
+            _ => Pin::Tl,
+        },
+        _ => default_pin,
+    };
+    let (fx, fy) = pin_share(pin);
+    // Content-sized blocks hang from their pin by an estimate of one line.
+    let hh = if h > 0.0 { h } else { 24.0 };
+    let ww = if w > 0.0 { w } else { 120.0 };
+    Geom {
+        rect: [at[0] - ww * fx, at[1] - hh * fy, w, h],
+        curve: None,
+    }
+}
