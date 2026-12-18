@@ -588,5 +588,13 @@ pub fn describe() -> String {
         TONES.join(" "),
         STYLES.join(" ")
     ));
+    out.push_str("Live values (`@source:id.field`; any number or text prop, and any slot, takes one):\n");
+    for source in ftll_protocol::canvas::Source::ALL {
+        out.push_str(&format!(
+            "- @{}:<id>.{}\n",
+            source.name(),
+            source.fields().join("|")
+        ));
+    }
     out
 }

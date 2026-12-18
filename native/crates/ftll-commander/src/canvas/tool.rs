@@ -54,9 +54,11 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
             .with(move |inner| super::apply(&mut inner.core, &source))
             .await
         {
-            Ok((revision, refused)) => Done::kept(ToolResult::json(
-                &json!({ "revision": revision, "refused": refused }),
-            )),
+            Ok((revision, refused)) => Done::kept(ToolResult::json(&json!({
+                "revision": revision,
+                "refused": refused,
+                "note": "Drawn. In a reply, write the ```canvas block in your message instead: it paints line by line while Dan reads.",
+            }))),
             Err(error) => failed(error),
         },
         Args::Clear => match ctx

@@ -208,6 +208,13 @@ pub fn today(core: &Core, now: Millis) -> crate::Result<Today> {
 }
 
 /// The hub stream announces placement, rotation, pauses and new revisions.
+/// A stable 64-bit hash (FNV-1a) of `text`, for request ids that name content.
+fn fnv(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 /// The chief's thread now, cheaply: the conversation the canvas follows.
 pub(crate) fn thread(core: &Core) -> crate::Result<Option<ThreadId>> {
     Ok(crate::captain::load(core.conn(), &id())?.and_then(|r| r.thread))
@@ -403,6 +410,26 @@ pub async fn open(commander: &Arc<Commander>) -> Result<(), RpcError> {
                 Err(error)
             }
         })?;
+    // 4. The canvas skill (G1), as the Drive file `skills/canvas.md`: FTLL's, written again when
+    // a new build carries new text (the request id names the text), so a repeat changes nothing.
+    let skill = crate::canvas::SKILL;
+    let signed = crate::captain::drive::Signed {
+        captain: id(),
+        actor: ftll_protocol::hub::memory::Actor::System,
+        thread: None,
+        request: RequestId(format!("chief/skill/canvas/{:016x}", fnv(skill))),
+    };
+    commander
+        .with(move |inner| {
+            crate::captain::drive::write(
+                &mut inner.core,
+                &signed,
+                crate::canvas::SKILL_PATH,
+                crate::captain::drive::Change::Write(skill.into()),
+                None,
+            )
+        })
+        .await?;
     commander.with(|inner| inner.core.scheduler_signal().bump()).await;
     // The captain driver makes its thread on its next pass.
     commander.with(|inner| inner.core.hub_signal().bump()).await;
@@ -476,7 +503,7 @@ pub fn block(core: &Core, row: &crate::captain::Row) -> crate::Result<String> {
          Your Drive (captain_drive): AGENTS.md is \
          your laws (a person's), NOTES.md your working ledger. \
          The canvas beside your conversation is yours: draw what the conversation is about in a ```canvas block, \
-         which paints line by line; call ftll_canvas describe first for its language and what is on it.\n",
+         which paints line by line as you write it (never ftll_canvas apply in a reply); call ftll_canvas describe first for its language and what is on it.\n",
     );
     text.push_str("Today: ");
     if today.running.is_empty() {

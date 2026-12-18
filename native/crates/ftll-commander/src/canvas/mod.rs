@@ -378,7 +378,11 @@ fn note(origin: Origin, why: &str) -> Op {
 /// language, and the latest notes.
 pub(crate) fn describe(core: &mut Core, conversation: &str) -> crate::Result<(u64, String)> {
     let live = live(core, conversation)?;
-    let mut out = String::from(RULES);
+    let mut out = String::from(
+        "In a reply, draw by writing a ```canvas block in your message: it paints line by line as you \
+         write. `apply` is only for work outside a reply.\n\n",
+    );
+    out.push_str(RULES);
     out.push('\n');
     out.push_str(&ftll_canvas::catalog::describe());
     out.push_str("\nOn the canvas now:\n```canvas\n");
@@ -402,6 +406,10 @@ pub(crate) fn describe(core: &mut Core, conversation: &str) -> crate::Result<(u6
 /// What Iris reads first: G3's skill (`skill.md`), also seeded as the Drive file
 /// `skills/canvas.md`.
 const RULES: &str = include_str!("skill.md");
+
+/// The skill, and where the chief's Drive keeps it (seeded at chief open).
+pub const SKILL: &str = RULES;
+pub const SKILL_PATH: &str = "skills/canvas.md";
 
 /// `subscribe_canvas`: a snapshot, or the patches after `after` when they are still kept, then
 /// each new patch.
