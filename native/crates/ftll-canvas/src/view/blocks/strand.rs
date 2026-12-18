@@ -20,7 +20,8 @@ pub(super) fn strand(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> El {
     let lanes = num("lanes", 4.0).clamp(1.0, 16.0) as u32;
     let spread = num("spread", 10.0).clamp(0.0, 80.0);
     let n = (num("n", 600.0).clamp(0.0, ftll_protocol::canvas::MAX_BLOCK_GRAINS as f32) * cx.scale) as u32;
-    let flow = num("flow", 0.08).clamp(-2.0, 2.0);
+    let flow = num("flow", 1.0).clamp(-super::MAX_FLOW, super::MAX_FLOW) * super::FLOW_UNIT;
+    let holes = cx.holes.clone();
     let wobble = cx.program(node, "wobble");
     let live = wobble
         .as_ref()
@@ -75,15 +76,14 @@ pub(super) fn strand(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> El {
                 let at = bezier(&curve, s);
                 let nn = normal(&curve, s);
                 let d = offset + jitter + side;
+                let p = [at[0] + nn[0] * d, at[1] + nn[1] * d];
+                if super::covered(&holes, p) {
+                    continue;
+                }
                 let size = 1.0 + hash(i as f32, 2.0, lane as f32) * 0.9;
                 let alpha = 0.35 + hash(i as f32, 3.0, 0.0) * 0.6;
                 shape = shape.rect(
-                    [
-                        at[0] + nn[0] * d - size / 2.0,
-                        at[1] + nn[1] * d - size / 2.0,
-                        size,
-                        size,
-                    ],
+                    [p[0] - size / 2.0, p[1] - size / 2.0, size, size],
                     ink.alpha(alpha),
                 );
             }

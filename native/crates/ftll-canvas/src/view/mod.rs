@@ -30,6 +30,10 @@ use crate::expr::Program;
 pub trait Live {
     fn number(&self, binding: &Binding) -> Option<f32>;
     fn text(&self, binding: &Binding) -> Option<String>;
+    /// A history, oldest first (a swarm's `history`, a spark over a bound number). None by default.
+    fn series(&self, _binding: &Binding) -> Option<Vec<f32>> {
+        None
+    }
 }
 
 /// No live data: every binding reads blank.
@@ -124,6 +128,9 @@ pub(crate) struct Ctx<'a> {
     pub size: [f32; 2],
     /// How much of each block's grains fit the frame budget, 0..1.
     pub scale: f32,
+    /// Boxes of words on the canvas, in canvas points: grain is knocked out under them so text
+    /// stays readable over a moving field without Iris asking.
+    pub holes: Vec<[f32; 4]>,
     canvas: &'a Canvas,
     index: HashMap<&'a NodeId, usize>,
 }
@@ -272,7 +279,7 @@ impl Canvas {
         };
         let animated = match n.kind.as_str() {
             "strand" => {
-                number(n.props.get("flow")).unwrap_or(0.08) != 0.0
+                number(n.props.get("flow")).unwrap_or(1.0) != 0.0
                     || (seen.fresh && age < blocks::DRAW_SECONDS)
             }
             "grains" => ["x", "y", "size", "fade"].iter().any(|p| match n.props.get(*p) {
@@ -331,6 +338,11 @@ impl Canvas {
                 k * count
             })
             .sum();
+        let live = |v: &Value| match v {
+            Value::Live(b) => frame.live.number(b),
+            _ => None,
+        };
+        let geoms = layout::solve(doc, work, &live);
         let cx = Ctx {
             theme: th,
             live: frame.live,
@@ -344,12 +356,12 @@ impl Canvas {
             },
             canvas: self,
             index: doc.nodes.iter().enumerate().map(|(i, n)| (&n.id, i)).collect(),
+            holes: doc
+                .nodes
+                .iter()
+                .filter_map(|n| geoms.get(&n.id).and_then(|g| blocks::words_box(n, g)))
+                .collect(),
         };
-        let live = |v: &Value| match v {
-            Value::Live(b) => frame.live.number(b),
-            _ => None,
-        };
-        let geoms = layout::solve(doc, work, &live);
         let p = brand::palette(th);
         let mut stage = el()
             .key("canvas")

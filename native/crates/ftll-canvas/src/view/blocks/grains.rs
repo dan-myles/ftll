@@ -30,7 +30,8 @@ pub(super) fn grains(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> El {
         .collect();
     let clock = cx.clock.clone();
     let (since, rest, moving) = (m.since, m.rest_t, m.moving);
-    let [_, _, gw, gh] = g.rect;
+    let [gx, gy, gw, gh] = g.rect;
+    let holes = cx.holes.clone();
     let paint = move |box_: [f32; 2], _scale: f32, mut shape: Shape| {
         let t = if moving {
             (clock.get() - since) as f32
@@ -58,6 +59,9 @@ pub(super) fn grains(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> El {
             let fy = get(&y, 1, cy_, hash(i as f32, 1.0, 0.0));
             let s = get(&size, 2, cs, 1.4).clamp(0.2, 12.0);
             let a = get(&fade, 3, cf, 0.8).clamp(0.0, 1.0);
+            if super::covered(&holes, [gx + fx * w, gy + fy * h]) {
+                continue;
+            }
             shape = shape.rect([fx * w - s / 2.0, fy * h - s / 2.0, s, s], ink.alpha(a));
         }
         shape

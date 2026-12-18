@@ -188,3 +188,33 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
     };
     Some(e)
 }
+
+/// The box a block's words take, padded, for knocking grain out under them; `None` for blocks
+/// without words. A content-sized block's box is estimated from its words.
+pub fn words_box(node: &Node, g: &Geom) -> Option<[f32; 4]> {
+    let longest = node.text.iter().map(|t| t.chars().count()).max().unwrap_or(8) as f32;
+    let (w, h) = match node.kind.as_str() {
+        "text" => (longest * 9.0, 32.0),
+        "label" => (longest * 8.6, if node.text.len() > 1 { 46.0 } else { 26.0 }),
+        "metric" => (longest.max(6.0) * 12.0, 76.0),
+        "tag" => (longest * 8.0 + 36.0, 30.0),
+        "say" | "decide" | "open" => (longest * 8.4 + 44.0, 36.0),
+        _ => return None,
+    };
+    let [x, y, gw, gh] = g.rect;
+    let (w, h) = (if gw > 0.0 { gw } else { w }, if gh > 0.0 { gh } else { h });
+    const PAD: f32 = 12.0;
+    Some([x - PAD, y - PAD, w + PAD * 2.0, h + PAD * 2.0])
+}
+
+/// Whether `p` falls in one of `holes`.
+pub(super) fn covered(holes: &[[f32; 4]], p: [f32; 2]) -> bool {
+    holes
+        .iter()
+        .any(|[x, y, w, h]| p[0] >= *x && p[0] <= x + w && p[1] >= *y && p[1] <= y + h)
+}
+
+/// A strand's speed for `flow` 1, in shares of its length a second: calm. A bound count of work
+/// (threads, runs) multiplies it, up to [`MAX_FLOW`] times; 0 holds it still.
+pub const FLOW_UNIT: f32 = 0.035;
+pub const MAX_FLOW: f32 = 6.0;

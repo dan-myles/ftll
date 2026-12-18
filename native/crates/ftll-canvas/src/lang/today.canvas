@@ -5,4 +5,4 @@ sub = text "Your construct keeps this current." style=caption at=48,80 w=420
 run = metric "Running" @fleet:all.running at=48,124
 wait = metric "Waiting on you" @queue:all.waiting at=220,124
 up = metric "Machines online" @fleet:all.online at=420,124
-fleet = strand from=0,78% to=100%,46% bend=55%,70% lanes=5 n=1800 spread=12 flow={0.015 + 0.01*@fleet:all.running}
+fleet = strand from=0,78% to=100%,46% bend=55%,70% lanes=5 n=1800 spread=12 flow=@fleet:all.running
