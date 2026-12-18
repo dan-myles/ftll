@@ -175,18 +175,28 @@ ground    := "ground" ("graphite" | "drift" | "field" | "none")
 clear     := "clear" ("keep" path ("," path)*)?
 define    := "define" name "(" param ("," param)* ")"   # body lines until "end"
 param     := name ("=" value)?
-arg       := string | key "=" value
+arg       := value | key "=" value         # positional values fill the block's slots in order
 path      := id ("." id)*                   id := [a-z][a-z0-9_-]{0,31}
-value     := number unit? | number "%" | value "," value | word | string
-           | ref | binding | "{" expr "}" | "$" name
+value     := item ("," item)*               # two items make a point; more make a list
+item      := number unit? | number "%" | word | string | ref | key | binding
+           | "{" expr "}" | "$" name
+key       := word ":" (word | number | string) (":" (word | number))*
+                                            # notice:route-west, pr:ftll/412, approval:t1:a1,
+                                            # api:"API schema"
+word      := [a-z_.][a-z0-9_./>-]*         # tokens, ids, and edges such as cap>api
 number    := "-"? digits ("." digits)?      unit := "pt" | "ms" | "s" | "deg"
 string    := '"' (any but '"' and "\" | "\" any)* '"'
-ref       := path ":" (pin | number "%") ("+" number "," number)?
+ref       := path ":" (pin | number "%") (("+" | "-") number "," number)?
+                                            # go:b+0,8, go:b-24,0, east:42%
 binding   := "@" source ":" id ("." field)?   e.g. @machine:east.load, @run:t-412.progress
 ```
 
-Positional strings are the block's text: `label "East · 7 feeds" "3,500 events/s"` sets its
-title and its second line. Anything a block's props don't name is refused for that line.
+Positional values fill the block's slots in order: `label "East · 7 feeds" "3,500 events/s"` sets
+its title and its second line. A slot takes a binding as well as words, so Iris binds instead of
+copying: `label "Web" @swarm:web.state`, `metric "CPU" @machine:forge.cpu`. A slot can also be
+named: `metric "CPU" value=@machine:forge.cpu`. A chip's target is its last slot: `decide
+notice:route-west`, `open "Open #412" pr:ftll/412`. A word that names a block's true-or-false prop
+sets it: `say "Hold" primary`. Anything a block doesn't name is refused for that line.
 
 ### 3.2 Components
 
@@ -205,7 +215,9 @@ and `cpu.n`. `$name` is replaced by the argument's value, so a parameter can car
 bindings and expressions. The Construct expands a component when it is used, so the document holds
 plain nodes and apps never see `define`. At most 32 components, 24 body lines each, one level of
 components inside a component, and 64 nodes per instance. Redefining a component changes later
-uses only.
+uses only. Arguments that aren't parameters (`at`, `w`, `delay`, `stagger`, `enter`) go to the
+group, which places and fades its parts together; parts don't inherit `tone` or `style`, so a
+component passes them as parameters when it wants them shared.
 
 ### 3.3 Expressions
 
@@ -227,7 +239,26 @@ The Construct checks an expression when its line compiles (at most 256 bytes and
 each app compiles it once into a flat instruction list and runs it per item per frame inside a
 frame budget (§7). An expression that divides by zero or overflows gives 0.
 
-### 3.4 Errors stay local
+### 3.4 Notes from writing the gallery (G3)
+
+G3 wrote sixteen canvases against this contract (`docs/canvas/gallery/`) before the parser
+existed. What came of its review:
+
+| Point | Resolution |
+| --- | --- |
+| Chip targets `chief:x`, `pr:ftll/412` | A `key` item; a chip's target is its last slot (§3.1). |
+| List items `id:"Label"`, `a:b`, edges `a>b` | `key` items and words with `>` (§3.1). |
+| Binding in positional text | Allowed in any slot (§3.1); no string interpolation. |
+| Offsets `-24,0` | `go:b-24,0` and `east:42%-24,0` read as negative offsets. |
+| Component arguments | Non-parameters go to the group; no inherited tone (§3.2). |
+| Sources for disk, a host's queue, a move's progress, a swarm's spend; spark history | Added to `Source` (§4.3), no protocol bump; G2 reads them in `LiveData` and draws them. History comes through `Live::series`. |
+| Graph items as anchors (`at=tree:api`) | Name the item as the graph's child: `at=tree.api:c`. The compiler accepts it; G2's layout resolves the spot. |
+| A strand's child placed against its bounding box | Hang a strand's labels on its curve instead: `at=east:0%`, `east:100%`, `east:42%+0,-28`. |
+| `field hole=` | Dropped; text over a field sits on a `panel`. |
+| Labels over moving grain (coordinator) | Grain is knocked out under every block's words, padded 12 pt, by default. |
+| `flow=@machine:forge.threads` | `flow` is relative speed: 1 is calm (3.5 % of the length a second), a bound count multiplies it up to 6, 0 holds the strand still. |
+
+### 3.5 Errors stay local
 
 A line that doesn't parse, names an unknown block or prop, breaks a bound, refers to a node that
 doesn't exist, or uses a token reserved for something else (amber) is skipped: nothing of it is
@@ -235,7 +266,7 @@ applied, the lines around it still run, and a note with its line number goes in 
 `notes`. An unfinished last line (the reply stopped mid-line) is dropped. A `define` whose body has
 a bad line keeps its good lines. A fence that never closes ends with the message.
 
-### 3.5 Where it runs
+### 3.6 Where it runs
 
 Only the Construct's own conversation draws. In any other thread a ```canvas fence is ordinary
 text. In Iris's messages the app hides each canvas fence, including one still streaming, behind a
@@ -249,6 +280,10 @@ delay` (§6), `for while` for anything that moves continuously, and `label` (wha
 says; a text block's own words otherwise). Tones are tokens: `ink` `muted` `faint` `silver`
 `copper` `sage` `live` `fail` `ok`; amber (`signal`) is reserved for queue chips (§5). Type styles
 are tokens: `display title heading body label caption figure mono`.
+
+Built in G1's slice: `text label tag metric panel rect group field strand grains say decide
+open`. The rest of this section is the contract for G2's blocks; until each lands, a line naming
+it is refused with the list of blocks that exist.
 
 ### 4.1 Primitives
 
@@ -269,8 +304,8 @@ are tokens: `display title heading body label caption figure mono`.
 
 | Block | Props | From the studies |
 | --- | --- | --- |
-| `field` | `mode` (`drift still`), `density`, `hole` (a rect kept clear for text) | The dither under everything; a GPU slot of the dither engine. |
-| `strand` | `from to bend` (points or refs), `lanes`, `spread`, `n` (grains), `flow` (number or binding: grains per second), `wobble` (expression) | The westbound strand: grains streaming along a curve. |
+| `field` | `mode` (`drift still`), `density` | The dither under a composition; a GPU slot of the dither engine. Text over it sits on a `panel`. |
+| `strand` | `from to bend` (points or refs), `lanes`, `spread`, `n` (grains), `flow` (relative speed, 1 calm, up to 6; a number, binding or expression), `wobble` (expression) | The westbound strand: grains streaming along a curve. |
 | `grains` | `n`, `x y size alpha` (expressions over `i u t`), `tone` | Any particle field: orbits, piles, clouds. |
 | `dial` | `value` (0..1 or binding), `from to` (angles), `ticks`, `marks` (list of `angle:label`) | Turn the key, quiet hours. |
 | `timeline` | `from to` (angles for a rim, or omit for a line), `now`, `events` (list of `share:label`) | Back to the reset. |
@@ -291,13 +326,19 @@ itself current.
 | --- | --- | --- |
 | `thread` | thread id | `title status running waiting` |
 | `run` | thread id | `progress elapsed tokens` |
-| `swarm` | captain id | `name state running waiting` |
-| `machine` | machine id or name | `name online load cpu memory threads` |
+| `swarm` | captain id | `name state running waiting spend history` |
+| `machine` | machine id or name | `name online load cpu memory disk threads queue` (builds waiting on a build host) |
 | `pr` | `project/number` | `state checks reviews` |
 | `build` | build id | `state progress` |
 | `queue` | `all` or an entry key | `waiting title` |
 | `usage` | `today` | `tokens budget share` |
 | `fleet` | `all` | `online offline running` |
+| `move` | thread id | `progress state` (a thread moving to another machine) |
+
+A new source or field is no protocol bump: an older app resolves it to nothing, and only a
+Construct that knows it compiles a line naming it. Histories (`swarm history`, a `spark` over a
+bound number) come through `Live::series`. A graph's items are anchors as children of the graph:
+`at=tree.api:c`.
 
 A binding that the app can't resolve (unknown id, a source this device can't read, data not
 loaded) shows as blank text, as 0 in a number and as an idle strand. It never asks the
@@ -333,18 +374,18 @@ The rules, and where each is enforced:
    When that entry isn't in this device's queue (answered, unknown, not visible), the chip shows
    nothing and takes no press. An approval entry, or any entry with a command, detail or secret,
    opens the Inbox's card instead of answering, so the person reads the same card the Inbox shows.
-   (ftll-canvas `act::resolve`; security test.)
-3. **What a `say` chip sends is what it shows.** The message is the chip's text, byte for byte.
-   (`act::resolve`; security test.)
+   (`ftll-canvas` `act::chip` and `act::press`; security test.)
+3. **What a `say` chip sends is what it shows.** The message is the chip's text, byte for byte,
+   read again by the Construct from its own document. (`act::said`; security test.)
 4. **Only a press acts.** Effects are made only inside a press handler (`on_press`, keyboard
    activation). Applying a patch, binding a value, an expression or an animation finishing never
    produces one (`Canvas::take` returns no effect type). A chip takes presses only after it has
    been drawn unchanged for 400 ms, so a chip can't be slid under a pointer that is about to click.
-   (Types; arming in `act`.)
+   (`Effect` has a private field, so only `act::press` makes one; arming in `act::press`.)
 5. **Bindings read nothing new.** The app resolves a binding only from its own client store,
-   which already holds just what this device's scopes allow; a binding never starts a request.
-   The Construct also refuses a binding to a source outside the chief's reach when the line
-   compiles. (`ftll-ui` `LiveData` over `ftll_client::Store`; security test.)
+   which already holds just what this device's scopes allow; a binding never starts a request,
+   and a source outside the closed list resolves to nothing. (`ftll-ui` `LiveData`, which holds
+   only `&ftll_client::Store`; the `Live` trait has no way to ask a machine.)
 6. **The person's own controls win.** The chat stays drawn above generated content and is never
    covered or made unclickable. A `say` press goes through `canvas.act`, which re-reads the node
    from the stored document at the revision the app showed, and refuses if it changed since.
@@ -392,9 +433,7 @@ springs on from where it is drawn. Views name an intent, never a duration, as DE
 
 ## 7. Performance
 
-Budgets, each measured in a release build on the Construct Mac (M-series, 120 Hz). The numbers in
-§7.2 are from G1's vertical slice; `cargo run -p ftll-canvas --release --example budgets` prints
-them again.
+Budgets, each measured in a release build on the Construct Mac. §7.2 has the numbers.
 
 | Budget | Target | How it is met |
 | --- | --- | --- |
@@ -412,9 +451,28 @@ together, newest grains first, and restored when frames are short again.
 
 ### 7.2 Measured
 
-Filled in by the slice: patch apply (p50, p99, ops), first paint, idle frames over 10 s, frame
-time with 6,000 grains, compile time per line, time from a line's last byte to its first drawn
-frame, and tokens per typical canvas in the language and in JSON.
+G1's slice, 2026-12-18, on the Construct Mac (Apple silicon, shared with other builds), release
+builds. `cargo run -p ftll-canvas --no-default-features --release --example budgets --
+docs/canvas/gallery` prints the first four.
+
+| What | Result |
+| --- | --- |
+| Compile a line on the Construct | p50 0.0011 ms, p99 0.018 ms (97 gallery lines) |
+| Apply a line's patch | p50 0.0003 ms, p99 0.013 ms |
+| Apply a typical patch (one node's prop) on a 200-node canvas | p50 under 0.0001 ms, p99 0.0001 ms (10,000 runs) |
+| A streamed line, from the delta that finished it to its patch applied | p50 0.0011 ms, p99 0.013 ms |
+| First paint of Construct mode with a composed canvas (the whole window, chat included) | 9.1 to 13.0 ms over six runs (`canvas-composed`, 2,279 instances); one cold first run of the session took 117 ms |
+| Frames at rest | 0 by construction: the canvas asks for frames only while a block moves, which ends `for` after it entered (8 s by default) unless a `while` binding holds it. Rune's headless meter counted no unforced frames over 20 s in each scene, the same as Construct mode without a canvas, but it doesn't see repaints the canvas asks for from its poll, so this is not a measurement of them |
+| Frame time with 6,000 grains moving (`canvas-grains`, 6,505 instances) | CPU mean 1.2 ms, p99 1.85 to 1.97 ms over three runs; first paint 10.1, 11.7 and 18.3 ms (one of three over 16 ms) |
+| Tokens: the language against the same canvases as JSON ops | 1,966 against 7,020: 3.6× fewer (seven canvases; Opus 5.5's tokenizer through `count_tokens`) |
+| Tokens before the first line paints | 1 to 3 for the first statement, after the fence's 3 |
+
+The JSON side is the compact JSON of the ops each canvas compiles to, the least a JSON tool call
+would carry. A component's use counts once in the language and once per part in JSON, which is
+why `16-fleet` is 7.2× smaller. Time to first paint while streaming is dominated by the model: a
+line paints one link round trip after its newline arrives (the Construct's work on it is under
+0.02 ms), so at 60 tokens a second the first line of a block paints about 0.1 s after the fence
+opens.
 
 ## 8. Protocol, storage and sync
 
@@ -486,13 +544,14 @@ from the link, never from arguments):
 
 | Action | Does |
 | --- | --- |
-| `describe` | The catalog (every block with its props and defaults), the house rules, the components, the current canvas written back as language, and the latest notes. |
+| `describe` | The skill (`skill.md`), the catalog (every block with its props), the current canvas written back as language with its components, and the latest notes. |
 | `apply` | Runs language source outside a reply: the same compiler, the same one-patch-per-line commits. Returns the new revision and any notes. |
 | `clear` | Empties the canvas (keeps nothing). |
 
 `chat`, `->` and the rest are statements of the language, so there is one way to draw. The skill
-is a Drive file the Construct seeds at first open, `skills/canvas.md`: the grammar, ten example
-compositions taken from the Paper studies, and the house rules:
+is `ftll-commander/src/canvas/skill.md` (G3): the grammar in brief, examples and the house rules.
+`describe` leads with it, and the chief's per-turn instruction tells Iris to call `describe` before
+it draws. Seeding it into the Drive as `skills/canvas.md` as well is still to do. The rules:
 
 - One decision per screen: at most one `decide` chip, and at most one other chip beside it.
 - Draw what the conversation is about; clear what it has moved on from.
@@ -501,8 +560,8 @@ compositions taken from the Paper studies, and the house rules:
 - Prefer moving what's there (`->`) to drawing it again.
 - Keep the conversation where the person put it.
 
-The chief's per-turn instruction block gets one line: draw by writing a ```canvas block, read
-`skills/canvas.md` first.
+The chief's per-turn instruction block has one line: the canvas is Iris's, drawn in a ```canvas
+block, with `ftll_canvas describe` first.
 
 ## 10. What it replaces
 
