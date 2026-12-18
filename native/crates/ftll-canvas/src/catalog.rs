@@ -274,6 +274,27 @@ pub const BLOCKS: &[Block] = &[
         size: (520.0, 88.0),
     },
     Block {
+        name: "slabs",
+        doc: "Stacked dithered shelves with one pulled forward.",
+        slots: &[],
+        props: &[
+            p("n", Kind::Number, "shelves (6, up to 24)"),
+            p(
+                "lift",
+                Kind::Number,
+                "shelf to pull forward, counting from 1 at the top (0 for none)",
+            ),
+            p(
+                "depth",
+                Kind::Number,
+                "projected depth as a share of height (0.16)",
+            ),
+            p("labels", Kind::List, "shelf names from the top"),
+        ],
+        press: Press::None,
+        size: (460.0, 440.0),
+    },
+    Block {
         name: "say",
         doc: "A chip that sends its words to Iris as the person's message when pressed.",
         slots: &["words"],
