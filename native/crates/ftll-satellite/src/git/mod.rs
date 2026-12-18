@@ -82,14 +82,6 @@ pub struct Git {
     // Projects and scripts
     /// Default branches were brought up to date once since this satellite started.
     pub(crate) auto_pulled: std::sync::atomic::AtomicBool,
-    // Cleanup (N3)
-    /// A test seam (feature `test-seams`, never in a build people run): cleanup stops right after
-    /// recording a thread parked, as a satellite killed before the removal would.
-    #[cfg(feature = "test-seams")]
-    pub halt_after_park: std::sync::atomic::AtomicBool,
-    /// Simulate a stop after publishing a grouped restore and before confirming it.
-    #[cfg(feature = "test-seams")]
-    pub halt_after_exchange: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone, Debug)]
@@ -136,10 +128,6 @@ impl Default for Git {
             prs: pr::Prs::default(),
             gitlab: gitlab::GitLab::default(),
             auto_pulled: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(feature = "test-seams")]
-            halt_after_park: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(feature = "test-seams")]
-            halt_after_exchange: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }

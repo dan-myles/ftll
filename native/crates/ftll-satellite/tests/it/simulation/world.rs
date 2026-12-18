@@ -612,20 +612,6 @@ impl World {
         };
     }
 
-    /// Selecting a model writes history even in an idle session.
-    pub fn select_model(&mut self, session: &str) {
-        let id = self.id("msg");
-        let now = self.now();
-        let model = json!({"providerID": "gateway", "id": "next"});
-        self.state(session).messages.push(json!({
-            "id": id, "type": "model-switched", "time": {"created": now}, "model": model
-        }));
-        self.publish(
-            "session.model.selected",
-            json!({"sessionID": session, "model": model}),
-        );
-    }
-
     /// OpenCode renames `session` (it titles sessions after their first exchanges).
     pub fn rename(&mut self, session: &str) {
         if !self.server_up {

@@ -365,16 +365,7 @@ impl<B: Backend> Orchestrator<B> {
         let files = if set.members.len() == 1 {
             self.put_back(&set.members[0], &now, &to).await?
         } else {
-            let files = self.exchange_group(&set, &now, &to).await?;
-            #[cfg(feature = "test-seams")]
-            if self
-                .git
-                .halt_after_exchange
-                .swap(false, std::sync::atomic::Ordering::SeqCst)
-            {
-                return Err(RpcError::new(ErrorCode::Internal, "Interrupted after exchange"));
-            }
-            files
+            self.exchange_group(&set, &now, &to).await?
         };
         set.refresh(&self.git);
         let (key, thread_id, kept2) = (request.as_str().to_owned(), thread.clone(), kept.clone());
