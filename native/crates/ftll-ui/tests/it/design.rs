@@ -29,7 +29,42 @@ enum FontSet {
 }
 
 fn shared_fonts() -> FontSet {
+    static WARM: std::sync::Once = std::sync::Once::new();
+    WARM.call_once(warm_fonts);
     FontSet::Shared(FONT_SET.read().unwrap_or_else(std::sync::PoisonError::into_inner))
+}
+
+/// Characters the scenes draw that the bundled faces lack, in each text style the app uses.
+const FALLBACK_SAMPLE: &str = "0123456789 − – \u{2014} · • … ⌘⇧⌥⌃⏎⌫⎋ ↑↓←→↗ ✓✕ ©°±×÷≤≥≠ 😀👍 漢字 かな 한국어 العربية עברית ไทย Ελληνικά Кириллица";
+
+/// A headless runtime loads a system fallback face the first time its text needs one, into a
+/// registry the whole process shares, and every runtime open then re-measures its text: a scene
+/// checked at rest saw its pairing phrase move 2 px (ob-connect-asking, 5 of 9 runs with six test
+/// threads). Laying out every fallback the scenes use before the first scene opens loads them all
+/// up front, so no scene is measured across a load.
+fn warm_fonts() {
+    fn sample(_: &(), _: &mut rune::Cx<()>) -> rune::El {
+        let th = Theme::new(true);
+        let mut column = rune::col();
+        for style in [
+            ftll_design::theme::text::UI,
+            ftll_design::theme::text::FIGURE,
+            ftll_design::theme::text::CODE,
+        ] {
+            column = column.child(ftll_design::theme::text::line(&th, FALLBACK_SAMPLE, style));
+        }
+        column
+    }
+    let mut rt = Runtime::new(
+        (),
+        sample,
+        WINDOW,
+        Env {
+            system_dark: true,
+            scale: 2.0,
+        },
+    );
+    rt.frame(0.0);
 }
 
 /// An open scene's runtime, with its hold on the process's font set.
@@ -62,6 +97,7 @@ impl Drop for Scene {
 
 fn open(scene: &str, dark: bool) -> Scene {
     let fonts = if scene.starts_with("terminal-") {
+        drop(shared_fonts());
         FontSet::Alone(
             FONT_SET
                 .write()
