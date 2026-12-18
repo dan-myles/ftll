@@ -274,28 +274,34 @@ impl Compiler {
 /// The decision blocks' rules: what a press answers, and that every option says what it
 /// changes and whether it can be undone before the person commits.
 fn decision(node: &mut Node, entry: Option<String>) -> Result<(), String> {
-    let list_len = |node: &Node, name: &str| match node.props.get(name) {
-        Some(Value::List(items)) => items.len(),
-        Some(_) => 1,
-        None => 0,
+    let list = |node: &Node, name: &str| match node.props.get(name) {
+        Some(Value::List(items)) => items.clone(),
+        Some(v) => vec![v.clone()],
+        None => Vec::new(),
     };
-    let option = match node.props.remove("option") {
-        Some(Value::Num(v)) if v >= 0.0 => Some(v as u32),
-        None => None,
-        _ => return Err("A decision's `option` is the number of one of its options.".into()),
+    let index = |node: &mut Node, name: &str| match node.props.remove(name) {
+        Some(Value::Num(v)) if v >= 0.0 => Ok(Some(v as u32)),
+        None => Ok(None),
+        _ => Err(format!(
+            "`{name}` is the number of one of the entry's options, from 0."
+        )),
     };
     match node.kind.as_str() {
         "option" => {
+            let pick = index(node, "pick")?;
             if !node.props.contains_key("undo") {
                 return Err(
-                    "An option says whether it can be undone: undo=undoable, costly or oneway.".into(),
+                    "An option says whether it can be undone: undo=undoable, costly or one-way.".into(),
                 );
             }
-            if list_len(node, "deltas") == 0 {
-                return Err("An option says what it changes: deltas=time:\"2:13 → 1:56\",risk:low.".into());
+            if !catalog::DELTAS.iter().any(|d| node.props.contains_key(*d)) {
+                return Err(format!(
+                    "An option says what it changes, with one or more of {}.",
+                    catalog::DELTAS.join(", ")
+                ));
             }
             node.act = Some(match entry {
-                Some(entry) => Intent::Decide { entry, option },
+                Some(entry) => Intent::Decide { entry, option: pick },
                 None if node.text.first().is_some_and(|t| !t.trim().is_empty()) => Intent::Say,
                 None => {
                     return Err(
@@ -305,17 +311,21 @@ fn decision(node: &mut Node, entry: Option<String>) -> Result<(), String> {
             });
         }
         "whatif" => {
-            let entry = entry.ok_or("A whatif commits through a queue entry: entry=notice:cache.")?;
-            let steps = list_len(node, "steps");
-            if steps < 2 || list_len(node, "show") != steps {
-                return Err("A whatif has two or more `steps` and one `show` projection for each.".into());
+            let entry = entry.ok_or("A whatif commits through a queue entry: entry=chief:spread-ios.")?;
+            let stops = list(node, "stops");
+            let shaped = stops
+                .iter()
+                .all(|v| matches!(v, Value::Text(t) if t.contains(':')));
+            if stops.len() < 2 || !shaped {
+                return Err("A whatif has two or more `stops`, each value:projection.".into());
             }
-            if node.props.contains_key("drives") && list_len(node, "values") != steps {
-                return Err("A whatif that `drives` a prop gives one of its `values` per step.".into());
+            if node.props.contains_key("on") != node.props.contains_key("prop") {
+                return Err("A whatif that previews gives both `on` (a node) and `prop`.".into());
             }
             node.act = Some(Intent::Decide { entry, option: None });
         }
         _ => {
+            let option = index(node, "option")?;
             let entry = entry.ok_or("`decide` names a queue entry: decide notice:route-west.")?;
             node.act = Some(Intent::Decide { entry, option });
         }

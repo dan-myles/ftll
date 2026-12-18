@@ -66,7 +66,7 @@ fn decision<'a>(
 
 /// Whether an option can't be taken back: never the default focus, even when recommended.
 fn one_way(node: &Node) -> bool {
-    matches!(node.props.get("undo"), Some(Value::Word(w)) if w == "oneway")
+    matches!(node.props.get("undo"), Some(Value::Word(w)) if w == "one-way")
 }
 
 fn flag(node: &Node, name: &str) -> bool {

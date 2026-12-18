@@ -478,9 +478,10 @@ ground drift
 ask = text \"Can Search finish before the briefing?\" style=caption at=48,36 w=520
 answer = text \"Yes, if Maps lends it a shelf of the shared cache. I'll take it back at 2:00.\" style=title at=48,58 w=560
 cache = slabs n=9 lift=4 labels=\"Search\",\"Search\",\"Search\",\"Maps\",\"Maps\",\"Maps\",\"Maps\",\"Maps\",\"Maps\" at=62%,10% w=32% h=62%
-shelves = whatif \"Shelves Search borrows from Maps\" entry=notice:cache steps=\"None\",\"One, 8 GB\",\"Two, 16 GB\" show=\"Search 2:13 · Maps 2:12\",\"Search 1:56 · Maps 2:21\",\"Search 1:41 · Maps 2:40\" value=1 drives=cache.lift values=0,4,5 at=48,170 w=440
-late = deadline \"If you wait, Search finishes at 2:13, after the briefing.\" by=\"2:00\" at=48,420 w=460
-trail = decided items=\"Kept Europe in Frankfurt:as promised\",\"Paused Docs overnight:quiet hours\" at=48,500 w=460
+shelves = whatif \"Shelves Search borrows from Maps\" entry=notice:cache stops=\"0:Search 2:13 · Maps 2:12\",\"4:Search 1:56 · Maps 2:21\",\"5:Search 1:41 · Maps 2:40\" value=1 on=cache prop=lift at=48,170 w=440
+late = deadline \"If you do nothing\" \"Search finishes at 2:13, after the briefing.\" by=\"2:00\" at=48,420 w=460
+held = waiting \"Maps\" \"the cache, 9 more minutes\" at=48,486
+trail = decided items=\"14:52 kept Europe in Frankfurt, as promised\",\"Last night: paused Docs, quiet hours\" at=48,530 w=460
 ";
 
 /// Two options side by side, the recommendation in focus; a second decision waits as a tag.
@@ -500,10 +501,10 @@ clear
 ground graphite
 ask = text \"Ship the checkout fix tonight, or wait for review?\" style=title at=48,44 w=640
 both = compare focus at=48,110 w=700
-both.now = option \"Ship tonight\" entry=notice:ship option=0 deltas=time:\"live at 21:10\",risk:\"medium, 2 flaky tests\",waits:\"nobody\" undo=costly why=\"A rollback takes 12 minutes.\"
-both.wait = option \"Wait for review\" entry=notice:ship option=1 deltas=time:\"live tomorrow 10:00\",risk:low,waits:\"Payments, overnight\" undo=undoable recommended why=\"The two flaky tests touch the same path.\"
-late = deadline \"If you wait, the fix ships with tomorrow's release.\" by=\"10:00\" at=48,470 w=600
-key = option \"Rotate the API key\" deltas=time:\"5 min\",waits:\"CI, 5 min\" undo=costly
+both.now = option \"Ship tonight\" \"A rollback takes 12 minutes.\" entry=notice:ship pick=0 time=\"live at 21:10\" risk=\"medium, 2 flaky tests\" waits=\"nobody\" undo=costly
+both.wait = option \"Wait for review\" \"The two flaky tests touch the same path.\" entry=notice:ship pick=1 time=\"live tomorrow 10:00\" risk=low waits=\"Payments, overnight\" undo=undoable recommended
+late = deadline \"If you do nothing\" \"The fix ships with tomorrow's release.\" by=\"10:00\" at=48,470 w=600
+key = option \"Rotate the API key\" time=\"5 min\" waits=\"CI, 5 min\" undo=costly
 ";
 
 /// Nothing to decide: one calm line, and what would change that.

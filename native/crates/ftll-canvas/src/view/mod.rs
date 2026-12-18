@@ -538,7 +538,9 @@ impl Canvas {
             } else {
                 let [x, y, w, h] = g.rect;
                 let mut e = e.absolute(x, y);
-                if w > 0.0 {
+                // A chip keeps its own width; layout's estimate is only for what hangs on it.
+                let chip = matches!(node.kind.as_str(), "say" | "decide" | "open");
+                if w > 0.0 && !chip {
                     e = e.w(w);
                 }
                 if h > 0.0 {
@@ -647,28 +649,29 @@ fn root_of<'a>(doc: &'a Document, node: &'a Node) -> Option<&'a NodeId> {
 }
 
 impl Canvas {
-    /// `doc` with each dragged whatif's `drives` prop set to its value at the dragged step.
+    /// `doc` with each dragged whatif's `on` node's `prop` set to the dragged stop's value.
     fn preview(&self, doc: &Document) -> Option<Document> {
         let mut out: Option<Document> = None;
         for node in doc.nodes.iter().filter(|n| n.kind == "whatif") {
             let Some(step) = self.steps.get(&node.id) else {
                 continue;
             };
-            let (Some(Value::Text(drives)), Some(Value::List(values))) =
-                (node.props.get("drives"), node.props.get("values"))
-            else {
+            let (Some(Value::Text(target)), Some(Value::Text(prop)), Some(Value::List(stops))) = (
+                node.props.get("on"),
+                node.props.get("prop"),
+                node.props.get("stops"),
+            ) else {
                 continue;
             };
-            let Some((target, prop)) = drives.rsplit_once('.') else {
+            let Some(Value::Text(stop)) = stops.get(*step) else {
                 continue;
             };
-            let Some(value) = values.get(*step) else { continue };
-            let value = match value {
-                Value::Text(t) => t
-                    .parse::<f32>()
-                    .map_or_else(|_| Value::Text(t.clone()), Value::Num),
-                other => other.clone(),
-            };
+            let raw = stop
+                .split_once(':')
+                .map_or(stop.as_str(), |(value, _)| value.trim());
+            let value = raw
+                .parse::<f32>()
+                .map_or_else(|_| Value::Text(raw.to_owned()), Value::Num);
             let Ok(target) = NodeId::parse(target) else {
                 continue;
             };

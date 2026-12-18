@@ -116,8 +116,11 @@ pub const COMMON: &[Prop] = &[
     ),
 ];
 
+/// What an option may say it changes, in the order a card shows them.
+pub const DELTAS: &[&str] = &["time", "cost", "risk", "waits", "load", "data"];
+
 /// How far an option can be taken back.
-pub const UNDO: &[&str] = &["undoable", "costly", "oneway"];
+pub const UNDO: &[&str] = &["undoable", "costly", "one-way"];
 
 /// Blocks that are a decision the canvas puts in focus, one at a time.
 pub const DECISIONS: &[&str] = &["option", "compare", "whatif", "decide"];
@@ -430,35 +433,40 @@ pub const BLOCKS: &[Block] = &[
     // situation's choices, what each changes, and the person's commit through the queue.
     Block {
         name: "option",
-        doc: "One choice: what it changes (deltas), whether it can be undone, and why. Its confirm \
-              answers the queue entry with that entry's own words; without an entry it says its title.",
-        slots: &["title"],
+        doc: "One choice: its title, why, what it changes (time cost risk waits load data), whether it \
+              can be undone, and Iris's pick. Its confirm answers the queue entry in that entry's own \
+              words; without an entry it says its title.",
+        slots: &["title", "why"],
         props: &[
             p(
                 "entry",
                 Kind::Text,
-                "the decision-queue entry it answers, such as notice:cache",
+                "the decision-queue entry it answers, such as chief:spread-ios",
             ),
-            p("option", Kind::Number, "which of the entry's options"),
+            p("pick", Kind::Number, "which of the entry's options, from 0"),
             p(
-                "deltas",
-                Kind::List,
-                "what it changes, as key:value: time:\"2:13 → 1:56\",cost:\"+$4\",risk:low,waits:\"Web, Mobile\"",
+                "time",
+                Kind::Text,
+                "what it does to time: \"-3 min\", \"until 19:10\"",
             ),
-            p("undo", Kind::Word(UNDO), "undoable, costly or oneway (required)"),
+            p("cost", Kind::Text, "what it costs: \"$2\", \"40 GB\""),
+            p("risk", Kind::Text, "what could go wrong"),
+            p("waits", Kind::Text, "who waits, and how long"),
+            p("load", Kind::Text, "what it does to a machine's load"),
+            p("data", Kind::Text, "what it does to data"),
+            p("undo", Kind::Word(UNDO), "undoable, costly or one-way (required)"),
             p(
                 "recommended",
                 Kind::Bool,
-                "Iris's pick: the default focus, unless it is one way",
+                "Iris's pick: the default focus, unless it is one-way",
             ),
-            p("why", Kind::Text, "one line: why Iris recommends it or not"),
         ],
         press: Press::Decide,
         size: (300.0, 0.0),
     },
     Block {
         name: "compare",
-        doc: "Two or three options side by side (its children), with the deltas that differ marked.",
+        doc: "Two or three options side by side (its children, such as cmp.a and cmp.b).",
         slots: &["title"],
         props: &[],
         press: Press::None,
@@ -466,28 +474,31 @@ pub const BLOCKS: &[Block] = &[
     },
     Block {
         name: "whatif",
-        doc: "A control the person drags or scrubs to preview an outcome Iris projected for each step; \
-              only its confirm commits, answering the entry's option at that step.",
+        doc: "A control the person drags across stops to preview the outcome Iris projected at each; \
+              only its confirm commits, answering the entry's option at that stop.",
         slots: &["title"],
         props: &[
             p(
                 "entry",
                 Kind::Text,
-                "the decision-queue entry; its options line up with the steps",
+                "the decision-queue entry; its options line up with the stops",
             ),
-            p("steps", Kind::List, "each step's label"),
-            p("show", Kind::List, "Iris's projection at each step"),
+            p(
+                "stops",
+                Kind::List,
+                "value:projection at each stop: \"2:Forge 66%, atlas 41%\"",
+            ),
             p(
                 "value",
                 Kind::Number,
-                "the step shown first (Iris's recommendation)",
+                "the stop shown first, from 0 (Iris's recommendation)",
             ),
+            p("on", Kind::Text, "a node the drag previews on"),
             p(
-                "drives",
+                "prop",
                 Kind::Text,
-                "a node prop the drag previews, such as west.n",
+                "the prop of `on` set to the stop's value while dragging",
             ),
-            p("values", Kind::List, "that prop's value at each step"),
         ],
         press: Press::Decide,
         size: (420.0, 0.0),
@@ -495,16 +506,28 @@ pub const BLOCKS: &[Block] = &[
     Block {
         name: "deadline",
         doc: "What happens if the person does nothing, and by when.",
-        slots: &["outcome"],
-        props: &[p("by", Kind::Text, "when, as the person reads it: 2:00, tonight")],
+        slots: &["title", "outcome"],
+        props: &[p("by", Kind::Text, "when: 18:00, tonight, or a live value")],
         press: Press::None,
         size: (420.0, 0.0),
     },
     Block {
+        name: "waiting",
+        doc: "Who waits on this decision, and on what.",
+        slots: &["who", "what"],
+        props: &[],
+        press: Press::None,
+        size: (360.0, 0.0),
+    },
+    Block {
         name: "decided",
-        doc: "A compact trail of earlier decisions on this canvas, each with why.",
+        doc: "A compact trail of earlier decisions on this canvas, each with when and why.",
         slots: &[],
-        props: &[p("items", Kind::List, "decision:why, newest last")],
+        props: &[p(
+            "items",
+            Kind::List,
+            "\"14:52: kept Europe in Frankfurt, as promised\", newest last",
+        )],
         press: Press::None,
         size: (360.0, 0.0),
     },

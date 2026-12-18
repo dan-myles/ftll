@@ -239,7 +239,13 @@ fn place(
             ..Geom::boxed([x0, y0, x1 - x0, y1 - y0])
         };
     }
-    let w = len(node.props.get("w"), parent[2], live).unwrap_or(dw);
+    let w = len(node.props.get("w"), parent[2], live).unwrap_or(match node.kind.as_str() {
+        // A chip sizes to its words; layout estimates them so a reference to its edge lands
+        // where the chip ends (a decision's words come from the queue, so estimate those).
+        "say" | "open" => node.text.first().map_or(16, |t| t.chars().count()) as f32 * 8.4 + 44.0,
+        "decide" => 26.0 * 8.4 + 44.0,
+        _ => dw,
+    });
     let h = len(node.props.get("h"), parent[3], live).unwrap_or(dh);
     let at = point(node.props.get("at"), parent, known, live).unwrap_or([parent[0], parent[1]]);
     let default_pin = match node.props.get("at") {

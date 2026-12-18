@@ -63,7 +63,7 @@ fn undo_line(cx: &Ctx<'_>, p: &Palette, undo: Option<String>) -> El {
     let (label, ink) = match undo.as_deref() {
         Some("undoable") => ("Undoable", p.live),
         Some("costly") => ("Costly to undo", p.muted_foreground),
-        Some("oneway") => ("One way", p.destructive),
+        Some("one-way") => ("One way", p.destructive),
         _ => ("", p.muted_foreground),
     };
     text::line(cx.theme, label, text::CAPTION).color(ink)
@@ -117,9 +117,18 @@ pub(crate) fn option<S: 'static>(
             )
             .color(p.foreground),
         )
-        .children(list(node, "deltas").iter().map(|d| delta(cx, p, d)))
+        .children(
+            crate::catalog::DELTAS
+                .iter()
+                .filter_map(|key| words(node, key).map(|value| delta(cx, p, &format!("{key}:{value}")))),
+        )
         .child(undo_line(cx, p, words(node, "undo")))
-        .children(words(node, "why").map(|why| text::para(th, why, text::CAPTION).color(p.muted_foreground)));
+        .children(
+            node.text
+                .get(1)
+                .filter(|t| !t.is_empty())
+                .map(|why| text::para(th, why.clone(), text::CAPTION).color(p.muted_foreground)),
+        );
     if recommended {
         card = card.child(text::line(th, "Iris recommends this", text::CAPTION).color(p.copper));
     }
@@ -149,8 +158,13 @@ pub(crate) fn whatif<S: 'static>(
 ) -> El {
     let th = cx.theme;
     let p = brand::palette(th);
-    let steps = list(node, "steps");
-    let show = list(node, "show");
+    let (steps, show): (Vec<String>, Vec<String>) = list(node, "stops")
+        .into_iter()
+        .map(|stop| match stop.split_once(':') {
+            Some((value, projection)) => (value.trim().to_owned(), projection.trim().to_owned()),
+            None => (stop, String::new()),
+        })
+        .unzip();
     let n = steps.len().max(1);
     let step = step.min(n - 1);
     let track_w = width;
@@ -267,37 +281,60 @@ pub(crate) fn whatif<S: 'static>(
 pub(crate) fn deadline(cx: &Ctx<'_>, node: &Node) -> El {
     let th = cx.theme;
     let p = brand::palette(th);
+    let by = match node.props.get("by") {
+        Some(Value::Live(b)) => cx.live.text(b),
+        _ => words(node, "by"),
+    };
     row()
         .gap(space::X3)
         .center_y()
         .child(el().w(8.0).h(8.0).radius(radius::pill(8.0)).fill(p.signal))
         .child(
-            text::para(th, node.text.first().cloned().unwrap_or_default(), text::UI)
-                .color(p.foreground)
+            col()
                 .grow(1.0)
-                .shrink(),
+                .shrink()
+                .child(
+                    text::line(th, node.text.first().cloned().unwrap_or_default(), text::CAPTION)
+                        .color(p.muted_foreground),
+                )
+                .children(
+                    node.text
+                        .get(1)
+                        .filter(|t| !t.is_empty())
+                        .map(|outcome| text::para(th, outcome.clone(), text::UI).color(p.foreground)),
+                ),
         )
-        .children(
-            words(node, "by").map(|by| text::line(th, format!("by {by}"), text::CAPTION).color(p.signal)),
-        )
+        .children(by.map(|by| text::line(th, format!("by {by}"), text::CAPTION).color(p.signal)))
 }
 
-/// Earlier decisions, newest last, each with why.
+/// Who waits on the decision, and on what.
+pub(crate) fn waiting_on(cx: &Ctx<'_>, node: &Node) -> El {
+    let th = cx.theme;
+    let p = brand::palette(th);
+    let what = match node.props.get("what") {
+        Some(Value::Live(b)) => cx
+            .live
+            .text(b)
+            .or_else(|| cx.live.number(b).map(crate::lang::format_num)),
+        _ => node.text.get(1).cloned(),
+    };
+    row()
+        .gap(space::X2)
+        .child(text::line(th, node.text.first().cloned().unwrap_or_default(), text::UI).color(p.foreground))
+        .children(what.filter(|w| !w.is_empty()).map(|what| {
+            text::line(th, format!("waiting on {what}"), text::CAPTION).color(p.muted_foreground)
+        }))
+}
+
+/// Earlier decisions, newest last, each as written: when, what, why.
 pub(crate) fn decided(cx: &Ctx<'_>, node: &Node) -> El {
     let th = cx.theme;
     let p = brand::palette(th);
-    col()
-        .gap(space::X1)
-        .children(list(node, "items").into_iter().map(|item| {
-            let (what, why) = item.split_once(':').unwrap_or((item.as_str(), ""));
-            row()
-                .gap(space::X2)
-                .child(text::line(th, what.to_owned(), text::CAPTION).color(p.foreground))
-                .children(
-                    (!why.is_empty())
-                        .then(|| text::line(th, why.to_owned(), text::CAPTION).color(p.muted_foreground)),
-                )
-        }))
+    col().gap(space::X1).children(
+        list(node, "items")
+            .into_iter()
+            .map(|item| text::line(th, item, text::CAPTION).color(p.muted_foreground)),
+    )
 }
 
 /// Nothing needs deciding: one calm line, and what would change that.

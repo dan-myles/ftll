@@ -151,9 +151,9 @@ fn nothing_but_a_press_makes_an_effect_and_amber_stays_the_queues() {
 #[test]
 fn a_whatif_drag_never_commits_and_an_option_never_defaults_to_one_way() {
     let (doc, refused) = draw(&[
-        "shelf = whatif \"Shelves Search borrows\" entry=notice:cache steps=\"0\",\"1\",\"2\" show=\"2:13\",\"1:56\",\"1:41\" value=1",
-        "keep = option \"Wipe every backup\" entry=notice:cache option=0 deltas=time:\"+0\",data:\"all backups\" undo=oneway recommended",
-        "give = option \"Give 8 GB\" entry=notice:cache option=1 deltas=time:\"2:13 → 1:56\" undo=undoable recommended",
+        "shelf = whatif \"Shelves Search borrows\" entry=notice:cache stops=\"0:Search 2:13\",\"1:Search 1:56\",\"2:Search 1:41\" value=1",
+        "keep = option \"Wipe every backup\" \"Frees 80 GB\" entry=notice:cache pick=0 data=\"all backups\" undo=one-way recommended",
+        "give = option \"Give 8 GB\" entry=notice:cache pick=1 time=\"2:13 → 1:56\" undo=undoable recommended",
         // An option must say what it changes and whether it can be undone.
         "bad = option \"Just do it\" entry=notice:cache",
     ]);
