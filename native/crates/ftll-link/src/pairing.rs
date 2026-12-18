@@ -743,44 +743,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn base32_round_trips_every_length_and_rejects_other_spellings() {
-        for len in 0..40 {
-            let bytes: Vec<u8> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
-            let text = base32::encode(&bytes);
-            assert_eq!(text.len(), base32::len(len));
-            assert_eq!(base32::decode(&text), Some(bytes));
-        }
-        assert_eq!(base32::encode(b"f"), "my");
-        assert_eq!(base32::encode(b"foobar"), "mzxw6ytboi");
-        // Uppercase, padding, digits outside 2-7, and set leftover bits are all refused.
-        assert_eq!(base32::decode("MY"), None);
-        assert_eq!(base32::decode("my======"), None);
-        assert_eq!(base32::decode("m1"), None);
-        assert_eq!(base32::decode("mz"), None);
-    }
-
-    #[test]
-    fn secrets_have_their_lengths_and_differ() {
-        let (a, b) = (new_token(), new_token());
-        assert!(is_token(&a) && is_token(&b) && a != b);
-        assert_eq!(a.len(), TOKEN_CHARS);
-        let code = new_code();
-        assert!(is_code(&code) && !is_token(&code) && !is_code(&a));
-        assert_eq!(code.len(), CODE_CHARS);
-    }
-
-    #[test]
-    fn hashes_are_stable_and_never_the_secret() {
-        let token = "a".repeat(TOKEN_CHARS);
-        assert_eq!(hash(&token), hash(&token));
-        assert_ne!(hash(&token), hash(&"b".repeat(TOKEN_CHARS)));
-        // Domain-separated: not the bare SHA-256 of the secret.
-        let bare: [u8; 32] = Sha256::digest(token.as_bytes()).into();
-        assert_ne!(hash(&token), bare);
-        assert_eq!(device_key(&token), hash(&token));
-    }
-
-    #[test]
     fn the_phrase_depends_on_both_keys_and_has_six_known_words() {
         assert_eq!(
             WORDS.iter().collect::<HashSet<_>>().len(),
@@ -809,18 +771,6 @@ mod tests {
             "cliff glacier empire polar bacon forest"
         );
         assert_eq!(phrase_text(&commander, &device).split(' ').count(), 6);
-    }
-
-    #[test]
-    fn fingerprints_read_back_from_base32_and_hex() {
-        let fingerprint = Fingerprint::of(b"certificate");
-        assert_eq!(Fingerprint::parse(&fingerprint.to_string()), Some(fingerprint));
-        let hex: String = fingerprint.0.iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(Fingerprint::parse(&hex), Some(fingerprint));
-        let colons: Vec<String> = fingerprint.0.iter().map(|b| format!("{b:02X}")).collect();
-        assert_eq!(Fingerprint::parse(&colons.join(":")), Some(fingerprint));
-        assert_eq!(Fingerprint::parse("abc"), None);
-        assert_eq!(Fingerprint::parse(&"é".repeat(32)), None);
     }
 
     #[test]

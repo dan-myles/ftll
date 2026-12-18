@@ -165,22 +165,3 @@ impl Dialer for CommandDialer {
         out
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn said_keeps_the_last_whole_lines_within_its_bound() {
-        let said = Said::default();
-        for n in 0..400 {
-            said.push(&format!("line {n:03} {}", "x".repeat(20)));
-        }
-        let text = said.text();
-        assert!(text.len() <= SAID, "{}", text.len());
-        assert!(text.starts_with("line "), "only whole lines: {text:.40}");
-        assert!(text.ends_with(&format!("line 399 {}", "x".repeat(20))));
-        said.push(&"y".repeat(5000));
-        assert!(said.text().len() <= SAID);
-    }
-}

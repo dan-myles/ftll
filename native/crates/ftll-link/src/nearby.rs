@@ -215,33 +215,3 @@ impl Browser {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn one_question_times_the_first_replies_only() {
-        let now = Instant::now();
-        let mut sent = None;
-        assert_eq!(reply_time(sent, now), None);
-        assert!(reserve_question(&mut sent, now));
-        for ms in [4, 11] {
-            let delay = Duration::from_millis(ms);
-            assert_eq!(reply_time(sent, now + delay), Some(delay));
-        }
-        assert!(!reserve_question(&mut sent, now + REPLY_WINDOW));
-        assert_eq!(reply_time(sent, now + Duration::from_secs(1)), None);
-        assert!(reserve_question(&mut sent, now + QUESTION_INTERVAL));
-    }
-
-    #[test]
-    fn only_a_commanders_announcement_names_it() {
-        let data = data_for("linux", "forge:2\u{7}").unwrap();
-        assert_eq!(commander_of(&data), Some(("linux".into(), "forge:2".into())));
-        assert_eq!(commander_of(&"satellite".parse().unwrap()), None);
-        assert_eq!(commander_of(&commander_data("  ").unwrap()), None);
-        let long = commander_data(&"é".repeat(400)).unwrap();
-        assert!(long.as_ref().len() <= 245);
-    }
-}

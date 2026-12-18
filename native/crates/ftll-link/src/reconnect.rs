@@ -122,17 +122,6 @@ impl<D: Dialer> Reconnect<D> {
         self
     }
 
-    pub fn stable_after(mut self, stable_after: Duration) -> Self {
-        self.stable_after = stable_after;
-        self
-    }
-
-    /// Fixes the jitter sequence, for tests.
-    pub fn seed(mut self, seed: u64) -> Self {
-        self.rng = Rng::new(seed);
-        self
-    }
-
     pub fn status(&self) -> watch::Receiver<Status> {
         self.status.subscribe()
     }

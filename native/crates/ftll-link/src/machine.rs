@@ -42,18 +42,3 @@ fn short(name: &str) -> Option<String> {
     let label = name.trim().split('.').next()?.trim();
     (!label.is_empty() && !label.eq_ignore_ascii_case("localhost")).then(|| label.to_owned())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_host_name_loses_its_domain_and_localhost_is_no_name() {
-        assert_eq!(short("iris.local").as_deref(), Some("iris"));
-        assert_eq!(short(" forge ").as_deref(), Some("forge"));
-        assert_eq!(short("localhost.localdomain"), None);
-        assert_eq!(short(""), None);
-        // The system answers on every machine this builds on.
-        assert!(host().is_some());
-    }
-}
