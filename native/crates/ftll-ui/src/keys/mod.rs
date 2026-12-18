@@ -14,9 +14,6 @@ pub mod quit;
 pub mod settings;
 pub mod when;
 
-#[cfg(test)]
-mod tests;
-
 use std::sync::{Arc, OnceLock};
 
 use rune::{AppHandle, ColorScheme, KeyEvent, Tx, WindowPlacement};

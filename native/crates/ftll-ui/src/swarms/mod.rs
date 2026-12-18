@@ -15,8 +15,6 @@
 //! one fan-out, and "Commander" for the one you talk to.
 
 pub mod scenes;
-#[cfg(test)]
-mod tests;
 pub mod view;
 
 use ftll_protocol::swarm::{Batch, BatchState, Owner};

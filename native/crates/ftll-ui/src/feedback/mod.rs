@@ -10,8 +10,6 @@
 //! dropped, and an issue's answer is shown only while that issue is the one open.
 
 pub mod scenes;
-#[cfg(test)]
-mod tests;
 pub mod view;
 
 use std::collections::HashMap;

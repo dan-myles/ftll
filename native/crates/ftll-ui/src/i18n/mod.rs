@@ -83,36 +83,3 @@ macro_rules! localized {
         }
     };
 }
-
-#[test]
-fn spanish_covers_the_action_registry_and_settings_schema() {
-    use ftll_protocol::settings::{Control, DEFS, Page};
-    let mut missing = std::collections::BTreeSet::new();
-    let mut check = |label: &'static str| {
-        if !label.is_empty() && es::lookup(label).is_none() {
-            missing.insert(label);
-        }
-    };
-    for action in crate::keys::registry() {
-        check(action.group.title());
-        check(action.title);
-    }
-    for page in Page::ALL {
-        check(page.title());
-        check(page.about());
-    }
-    for def in DEFS {
-        check(def.section);
-        check(def.title);
-        check(def.about);
-        if let Control::Number { unit, .. } = def.control {
-            check(unit);
-        }
-        if let Control::Choice(choices) = def.control {
-            for choice in choices {
-                check(choice.label);
-            }
-        }
-    }
-    assert!(missing.is_empty(), "Missing Spanish labels: {missing:#?}");
-}

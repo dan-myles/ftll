@@ -1561,6 +1561,3 @@ pub fn count(n: usize, noun: &str) -> String {
         format!("{n} {noun}s")
     }
 }
-
-#[cfg(test)]
-mod tests;

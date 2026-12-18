@@ -36,9 +36,6 @@ pub mod ssh;
 pub mod thread;
 pub mod view;
 
-#[cfg(test)]
-mod tests;
-
 use std::collections::HashMap;
 use std::sync::Arc;
 

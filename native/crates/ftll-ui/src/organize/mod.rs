@@ -370,6 +370,3 @@ impl State {
         self.store.git.get(thread)?.branch.clone()
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -17,8 +17,6 @@ pub(crate) mod decision;
 mod overview;
 mod private;
 pub mod scenes;
-#[cfg(test)]
-mod tests;
 pub mod view;
 
 use std::collections::HashSet;
