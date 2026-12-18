@@ -5,6 +5,7 @@
 mod chart;
 mod chips;
 mod circle;
+pub(crate) mod decision;
 pub(super) mod dial;
 mod grains;
 pub(super) mod graph;
@@ -186,6 +187,16 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
             ftll_design::theme::dither::slot(th, cx.slot_id(node), spec)
         }
         "say" | "decide" | "open" => chips::chip(cx, node, p)?,
+        "deadline" => decision::deadline(cx, node),
+        "decided" => decision::decided(cx, node),
+        "calm" => decision::calm(cx, node),
+        // A compare is its options, drawn in columns.
+        "compare" => {
+            return node.text.first().map(|title| {
+                ftll_design::theme::text::line(th, title.clone(), brand::geist(16., 540., 24.))
+                    .color(p.foreground)
+            });
+        }
         "strand" => return Some(strand::strand(cx, node, g, m)),
         "dial" => dial::dial(cx, node, g),
         "timeline" => timeline::timeline(cx, node, g),
@@ -213,6 +224,8 @@ pub fn words_box(node: &Node, g: &Geom) -> Option<[f32; 4]> {
         "metric" => (longest.max(6.0) * 12.0, 76.0),
         "tag" => (longest * 8.0 + 36.0, 30.0),
         "say" | "decide" | "open" => (longest * 8.4 + 44.0, 36.0),
+        "calm" | "deadline" => (longest * 9.0, 52.0),
+        "decided" => (360.0, 80.0),
         _ => return None,
     };
     let [x, y, gw, gh] = g.rect;

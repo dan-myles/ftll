@@ -271,6 +271,58 @@ impl Compiler {
     }
 }
 
+/// The decision blocks' rules: what a press answers, and that every option says what it
+/// changes and whether it can be undone before the person commits.
+fn decision(node: &mut Node, entry: Option<String>) -> Result<(), String> {
+    let list_len = |node: &Node, name: &str| match node.props.get(name) {
+        Some(Value::List(items)) => items.len(),
+        Some(_) => 1,
+        None => 0,
+    };
+    let option = match node.props.remove("option") {
+        Some(Value::Num(v)) if v >= 0.0 => Some(v as u32),
+        None => None,
+        _ => return Err("A decision's `option` is the number of one of its options.".into()),
+    };
+    match node.kind.as_str() {
+        "option" => {
+            if !node.props.contains_key("undo") {
+                return Err(
+                    "An option says whether it can be undone: undo=undoable, costly or oneway.".into(),
+                );
+            }
+            if list_len(node, "deltas") == 0 {
+                return Err("An option says what it changes: deltas=time:\"2:13 → 1:56\",risk:low.".into());
+            }
+            node.act = Some(match entry {
+                Some(entry) => Intent::Decide { entry, option },
+                None if node.text.first().is_some_and(|t| !t.trim().is_empty()) => Intent::Say,
+                None => {
+                    return Err(
+                        "An option names its queue `entry`, or has a title it says when chosen.".into(),
+                    );
+                }
+            });
+        }
+        "whatif" => {
+            let entry = entry.ok_or("A whatif commits through a queue entry: entry=notice:cache.")?;
+            let steps = list_len(node, "steps");
+            if steps < 2 || list_len(node, "show") != steps {
+                return Err("A whatif has two or more `steps` and one `show` projection for each.".into());
+            }
+            if node.props.contains_key("drives") && list_len(node, "values") != steps {
+                return Err("A whatif that `drives` a prop gives one of its `values` per step.".into());
+            }
+            node.act = Some(Intent::Decide { entry, option: None });
+        }
+        _ => {
+            let entry = entry.ok_or("`decide` names a queue entry: decide notice:route-west.")?;
+            node.act = Some(Intent::Decide { entry, option });
+        }
+    }
+    Ok(())
+}
+
 fn word(cur: &mut Cursor<'_>) -> Result<String, String> {
     match cur.next() {
         Some(Tok::Word(w)) => Ok(w.clone()),
@@ -514,6 +566,11 @@ impl Scope<'_> {
             }
         }
         for (name, raw, _) in &args.named {
+            // The queue entry an option or a whatif answers: a key, kept as the intent.
+            if name == "entry" && block.press == Press::Decide {
+                entry = Some(key(raw)?);
+                continue;
+            }
             // A slot given by name: `metric "CPU" value=@machine:forge.cpu`.
             if let Some(k) = block.slots.iter().position(|s| s == name)
                 && block.press == Press::None
@@ -554,13 +611,7 @@ impl Scope<'_> {
             }
             Press::Say => node.act = Some(Intent::Say),
             Press::Decide => {
-                let entry = entry.ok_or("`decide` names a queue entry: decide notice:route-west.")?;
-                let option = match node.props.remove("option") {
-                    Some(Value::Num(v)) if v >= 0.0 => Some(v as u32),
-                    None => None,
-                    _ => return Err("A decision's `option` is the number of one of its options.".into()),
-                };
-                node.act = Some(Intent::Decide { entry, option });
+                decision(&mut node, entry)?;
             }
             Press::Open if node.act.is_none() => {
                 return Err("`open` takes its words and what it opens: open \"iOS\" swarm:ios.".into());
@@ -748,6 +799,7 @@ impl Scope<'_> {
             (Kind::Tone, _) => Err(format!("A tone is one of {}.", TONES.join(", "))),
             (Kind::Text, Raw::Str(s)) => Ok(Value::Text(s.clone())),
             (Kind::Text, Raw::Word(w)) if STYLES.contains(&w.as_str()) => Ok(Value::Word(w.clone())),
+            (Kind::Text, Raw::Word(w) | Raw::Key(w)) => Ok(Value::Text(w.clone())),
             (Kind::Text, Raw::Num(v, _)) => Ok(Value::Text(format_num(*v))),
             (Kind::List, Raw::List(items)) => items.iter().map(list_item).collect::<Result<_, _>>().map(Value::List),
             (Kind::List, Raw::Live(text)) => Ok(Value::Live(expr::binding(text)?)),

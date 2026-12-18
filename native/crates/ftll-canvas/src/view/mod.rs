@@ -97,10 +97,22 @@ pub struct Canvas {
     hold: Option<Hold>,
     moving: HashSet<NodeId>,
     now: f64,
+    /// Whatif steps the person dragged to, until they confirm or Iris changes the whatif.
+    steps: HashMap<NodeId, usize>,
+    /// The decision the person brought forward.
+    focus: Option<NodeId>,
     /// Compiled expressions by node, prop and revision.
     programs: RefCell<Programs>,
     /// Changes to scalar bindings, only for sparks currently on this canvas.
     histories: RefCell<HashMap<NodeId, blocks::spark::History>>,
+}
+
+/// What the person does on the canvas that stays on this device until they commit: the step a
+/// whatif is dragged to, and which decision is in focus.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Local {
+    Step { node: NodeId, step: usize },
+    Focus(NodeId),
 }
 
 /// What the host gives a frame.
@@ -115,6 +127,8 @@ pub struct Frame<'a, S> {
     pub chat: El,
     pub on_effect: fn(&mut S, Effect),
     pub on_hold: fn(&mut S, Option<Hold>),
+    /// A [`Local`] change: the host hands it to [`Canvas::local`].
+    pub on_local: fn(&mut S, Local),
 }
 
 /// How a node moves on this frame.
@@ -220,6 +234,8 @@ impl Canvas {
             match self.seen.get_mut(&node.id) {
                 Some(seen) if seen.rev == node.rev => {}
                 Some(seen) => {
+                    // Iris changed it: a step dragged on the old version no longer applies.
+                    self.steps.remove(&node.id);
                     seen.rev = node.rev;
                     seen.since = now;
                     seen.at = Instant::now();
@@ -247,6 +263,16 @@ impl Canvas {
             self.programs.borrow_mut().retain(|(id, _), _| ids.contains(id));
         }
         self.clock.set(now);
+    }
+
+    /// A step dragged to, or a decision brought forward.
+    pub fn local(&mut self, change: Local) {
+        match change {
+            Local::Step { node, step } => {
+                self.steps.insert(node, step);
+            }
+            Local::Focus(node) => self.focus = Some(node),
+        }
     }
 
     pub fn hold(&self) -> Option<Hold> {
@@ -334,6 +360,9 @@ impl Canvas {
 
     /// The canvas, with `frame.chat` where the conversation goes.
     pub fn view<S: 'static>(&self, doc: &Document, frame: Frame<'_, S>) -> El {
+        // A whatif dragged to another step previews what it drives, on this device only.
+        let preview = self.preview(doc);
+        let doc = preview.as_ref().unwrap_or(doc);
         let th = frame.theme;
         let [cw, ch] = frame.size;
         let (chat_rect, docked) = chat::place(doc.chat, self.hold, frame.size);
@@ -413,12 +442,78 @@ impl Canvas {
             ),
         };
         let now = self.now;
+        // One decision in focus: the one the person brought forward, else the one Iris marked
+        // `focus`, else the newest. The others wait as tags along the top.
+        let roots: Vec<&Node> = doc
+            .nodes
+            .iter()
+            .filter(|n| root_of(doc, n) == Some(&n.id))
+            .collect();
+        let focused: Option<NodeId> = self
+            .focus
+            .clone()
+            .filter(|f| roots.iter().any(|n| &n.id == f))
+            .or_else(|| {
+                roots
+                    .iter()
+                    .filter(|n| matches!(n.props.get("focus"), Some(Value::Bool(true))))
+                    .max_by_key(|n| n.rev)
+                    .map(|n| n.id.clone())
+            })
+            .or_else(|| roots.iter().max_by_key(|n| n.rev).map(|n| n.id.clone()));
+        // Waiting decisions line up from the top-right, clear of where Iris's words start.
+        let mut tag_right = work[0] + work[2] - 48.0;
         for node in &doc.nodes {
             if node.kind == "group" {
                 continue;
             }
+            if let Some(root) = root_of(doc, node)
+                && Some(root) != focused.as_ref()
+            {
+                if *root == node.id {
+                    let tag = blocks::decision::waiting(&cx, node, frame.on_local);
+                    let width = node.text.first().map_or(16, |t| t.chars().count()) as f32 * 7.4 + 28.0;
+                    tag_right -= width;
+                    stage = stage.child(
+                        tag.absolute(tag_right, work[1] + 20.0)
+                            .key(format!("canvas.{}.waiting", node.id)),
+                    );
+                    tag_right -= 8.0;
+                }
+                continue;
+            }
             let Some(g) = geoms.get(&node.id) else { continue };
             let seen = self.seen.get(&node.id);
+            if matches!(node.kind.as_str(), "option" | "whatif") {
+                let armed_at =
+                    seen.map_or_else(Instant::now, |s| s.at) + Duration::from_millis(u64::from(ARM_MS));
+                let default = crate::catalog::block(&node.kind).map_or(300.0, |b| b.size.0);
+                let width = if g.rect[2] > 0.0 { g.rect[2] } else { default };
+                let e = if node.kind == "option" {
+                    blocks::decision::option(&cx, node, doc.revision, armed_at, frame.on_effect, width)
+                } else {
+                    let first = match node.props.get("value") {
+                        Some(Value::Num(v)) => v.max(0.0) as usize,
+                        _ => 0,
+                    };
+                    let step = self.steps.get(&node.id).copied().unwrap_or(first);
+                    blocks::decision::whatif(
+                        &cx,
+                        node,
+                        step,
+                        armed_at,
+                        frame.on_effect,
+                        frame.on_local,
+                        width,
+                    )
+                };
+                let e = e
+                    .absolute(g.rect[0], g.rect[1])
+                    .key(format!("canvas.{}", node.id))
+                    .paint_order(10);
+                stage = stage.child(enter(th, node, e));
+                continue;
+            }
             let moving = self.moving.contains(&node.id);
             let since = seen.map_or(now, |s| s.since);
             let limit = match node.props.get("for") {
@@ -535,6 +630,54 @@ impl Canvas {
             .paint_order(20)
             .motion(motion::GLIDE)
             .child(grip)
+    }
+}
+
+/// The decision `node` belongs to: itself or its outermost ancestor that is a decision.
+fn root_of<'a>(doc: &'a Document, node: &'a Node) -> Option<&'a NodeId> {
+    let mut root = None;
+    let mut at = Some(node);
+    while let Some(n) = at {
+        if crate::catalog::DECISIONS.contains(&n.kind.as_str()) {
+            root = Some(&n.id);
+        }
+        at = n.id.parent().and_then(|p| doc.node(&p));
+    }
+    root
+}
+
+impl Canvas {
+    /// `doc` with each dragged whatif's `drives` prop set to its value at the dragged step.
+    fn preview(&self, doc: &Document) -> Option<Document> {
+        let mut out: Option<Document> = None;
+        for node in doc.nodes.iter().filter(|n| n.kind == "whatif") {
+            let Some(step) = self.steps.get(&node.id) else {
+                continue;
+            };
+            let (Some(Value::Text(drives)), Some(Value::List(values))) =
+                (node.props.get("drives"), node.props.get("values"))
+            else {
+                continue;
+            };
+            let Some((target, prop)) = drives.rsplit_once('.') else {
+                continue;
+            };
+            let Some(value) = values.get(*step) else { continue };
+            let value = match value {
+                Value::Text(t) => t
+                    .parse::<f32>()
+                    .map_or_else(|_| Value::Text(t.clone()), Value::Num),
+                other => other.clone(),
+            };
+            let Ok(target) = NodeId::parse(target) else {
+                continue;
+            };
+            let copy = out.get_or_insert_with(|| doc.clone());
+            if let Some(n) = copy.nodes.iter_mut().find(|n| n.id == target) {
+                n.props.insert(prop.to_owned(), value);
+            }
+        }
+        out
     }
 }
 

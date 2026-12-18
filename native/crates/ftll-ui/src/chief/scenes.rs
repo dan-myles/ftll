@@ -454,3 +454,68 @@ orbit = grains n=4000 x={.5 + (.12 + .34*sqrt(hash(i)))*cos(i*2.39996 + t*.05)*(
 core = grains n=2000 x={.5 + .2*cos(u*6.2832 + t*.2)*(.9 + .2*noise(i*.3))} y={.5 + .2*sin(u*6.2832 + t*.2)*.62*(.9 + .2*noise(i*.3, 2))} size={.9 + .8*hash(i)} fade={.5 + .5*hash(i + 1)} tone=copper at=4%,6% w=88% h=88% for=30s
 name = label \"Release horizon · 4 swarms\" \"Web and Mobile wait on the API's signing\" at=60,48
 ";
+
+/// A decision in focus (Addendum 2): lend Search a shelf of the cache. Drag the shelves to see
+/// each outcome Iris projected; only the confirm answers the queue.
+pub fn canvas_decision(s: &mut State) {
+    today(s);
+    let entry = &mut s.store.queue.as_mut().unwrap().entries[0];
+    entry.key = "notice:cache".into();
+    entry.title = "Lend Search part of the shared cache?".into();
+    entry.options = vec![
+        "Keep 24 / 48".into(),
+        "Give Search 8 GB until 2:00".into(),
+        "Give Search 16 GB until 2:00".into(),
+    ];
+    entry.recommended = Some(1);
+    entry.decision_card = None;
+    draw(s, DECISION);
+}
+
+const DECISION: &str = "\
+clear
+ground drift
+ask = text \"Can Search finish before the briefing?\" style=caption at=48,36 w=520
+answer = text \"Yes, if Maps lends it a shelf of the shared cache. I'll take it back at 2:00.\" style=title at=48,58 w=560
+cache = slabs n=9 lift=4 labels=\"Search\",\"Search\",\"Search\",\"Maps\",\"Maps\",\"Maps\",\"Maps\",\"Maps\",\"Maps\" at=62%,10% w=32% h=62%
+shelves = whatif \"Shelves Search borrows from Maps\" entry=notice:cache steps=\"None\",\"One, 8 GB\",\"Two, 16 GB\" show=\"Search 2:13 · Maps 2:12\",\"Search 1:56 · Maps 2:21\",\"Search 1:41 · Maps 2:40\" value=1 drives=cache.lift values=0,4,5 at=48,170 w=440
+late = deadline \"If you wait, Search finishes at 2:13, after the briefing.\" by=\"2:00\" at=48,420 w=460
+trail = decided items=\"Kept Europe in Frankfurt:as promised\",\"Paused Docs overnight:quiet hours\" at=48,500 w=460
+";
+
+/// Two options side by side, the recommendation in focus; a second decision waits as a tag.
+pub fn canvas_compare(s: &mut State) {
+    today(s);
+    let entry = &mut s.store.queue.as_mut().unwrap().entries[0];
+    entry.key = "notice:ship".into();
+    entry.title = "Ship the checkout fix tonight?".into();
+    entry.options = vec!["Ship it tonight".into(), "Wait for review".into()];
+    entry.recommended = Some(1);
+    entry.decision_card = None;
+    draw(s, COMPARE);
+}
+
+const COMPARE: &str = "\
+clear
+ground graphite
+ask = text \"Ship the checkout fix tonight, or wait for review?\" style=title at=48,44 w=640
+both = compare focus at=48,110 w=700
+both.now = option \"Ship tonight\" entry=notice:ship option=0 deltas=time:\"live at 21:10\",risk:\"medium, 2 flaky tests\",waits:\"nobody\" undo=costly why=\"A rollback takes 12 minutes.\"
+both.wait = option \"Wait for review\" entry=notice:ship option=1 deltas=time:\"live tomorrow 10:00\",risk:low,waits:\"Payments, overnight\" undo=undoable recommended why=\"The two flaky tests touch the same path.\"
+late = deadline \"If you wait, the fix ships with tomorrow's release.\" by=\"10:00\" at=48,470 w=600
+key = option \"Rotate the API key\" deltas=time:\"5 min\",waits:\"CI, 5 min\" undo=costly
+";
+
+/// Nothing to decide: one calm line, and what would change that.
+pub fn canvas_calm(s: &mut State) {
+    today(s);
+    fleet(s);
+    draw(s, CALM);
+}
+
+const CALM: &str = "\
+clear
+ground drift
+quiet = calm \"Nothing needs you.\" \"I'll bring it here if forge's queue passes 10 or a review comes back.\" at=48,56 w=600
+fleet = strand from=0,80% to=100%,52% bend=55%,72% lanes=4 n=1200 spread=12 flow=@fleet:all.running
+";

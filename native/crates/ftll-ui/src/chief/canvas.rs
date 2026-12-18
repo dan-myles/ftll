@@ -154,6 +154,10 @@ impl State {
         }
     }
 
+    fn canvas_local(&mut self, change: ftll_canvas::view::Local) {
+        self.chief.canvas.local(change);
+    }
+
     fn canvas_hold(&mut self, hold: Option<Hold>) {
         self.chief.canvas.set_hold(hold);
     }
@@ -221,6 +225,7 @@ pub(crate) fn view(s: &State, th: &Theme, window: (f32, f32), top: f32) -> El {
             chat: crate::thread::view(s, th, chat_window),
             on_effect: State::canvas_effect,
             on_hold: State::canvas_hold,
+            on_local: State::canvas_local,
         },
     )
 }

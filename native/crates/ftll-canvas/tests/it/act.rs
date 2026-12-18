@@ -147,3 +147,56 @@ fn nothing_but_a_press_makes_an_effect_and_amber_stays_the_queues() {
         assert_eq!(act::press(n, doc.revision, &[], true), None);
     }
 }
+
+#[test]
+fn a_whatif_drag_never_commits_and_an_option_never_defaults_to_one_way() {
+    let (doc, refused) = draw(&[
+        "shelf = whatif \"Shelves Search borrows\" entry=notice:cache steps=\"0\",\"1\",\"2\" show=\"2:13\",\"1:56\",\"1:41\" value=1",
+        "keep = option \"Wipe every backup\" entry=notice:cache option=0 deltas=time:\"+0\",data:\"all backups\" undo=oneway recommended",
+        "give = option \"Give 8 GB\" entry=notice:cache option=1 deltas=time:\"2:13 → 1:56\" undo=undoable recommended",
+        // An option must say what it changes and whether it can be undone.
+        "bad = option \"Just do it\" entry=notice:cache",
+    ]);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    let queue = vec![entry(json!({
+        "key": "notice:cache", "kind": "notice", "at": 0,
+        "title": "Lend Search part of the shared cache?",
+        "options": ["Keep 24 / 48", "Give Search 8 GB until 2:00", "Give Search 16 GB"]
+    }))];
+
+    // Pressing the control itself does nothing: a drag or a scrub only previews.
+    let shelf = node(&doc, "shelf");
+    assert_eq!(act::press(shelf, doc.revision, &queue, true), None);
+    assert_eq!(act::chip(shelf, &queue), None);
+    // Its confirm, at the step the person dragged to, answers the queue's own option there.
+    assert_eq!(
+        act::confirm_chip(shelf, 2, &queue).unwrap().words,
+        "Give Search 16 GB"
+    );
+    assert_eq!(
+        act::confirm(shelf, 2, &queue, true).unwrap().kind(),
+        &EffectKind::Answer {
+            entry: "notice:cache".into(),
+            option: "Give Search 16 GB".into()
+        }
+    );
+    assert_eq!(
+        act::confirm(shelf, 2, &queue, false),
+        None,
+        "not before it has settled"
+    );
+    assert_eq!(
+        act::confirm(shelf, 3, &queue, true),
+        None,
+        "no option at that step"
+    );
+
+    // An option's confirm wears the queue's words, never its title; and a one-way option is
+    // never the filled default, even recommended.
+    let keep = act::chip(node(&doc, "keep"), &queue).unwrap();
+    assert_eq!(keep.words, "Keep 24 / 48");
+    assert!(!keep.primary);
+    let give = act::chip(node(&doc, "give"), &queue).unwrap();
+    assert_eq!(give.words, "Give Search 8 GB until 2:00");
+    assert!(give.primary);
+}

@@ -109,7 +109,18 @@ pub const COMMON: &[Prop] = &[
     ),
     p("while", Kind::Number, "a live value: moves while it is not 0"),
     p("label", Kind::Text, "what a screen reader says"),
+    p(
+        "focus",
+        Kind::Bool,
+        "bring this decision into focus; the others wait as tags",
+    ),
 ];
+
+/// How far an option can be taken back.
+pub const UNDO: &[&str] = &["undoable", "costly", "oneway"];
+
+/// Blocks that are a decision the canvas puts in focus, one at a time.
+pub const DECISIONS: &[&str] = &["option", "compare", "whatif", "decide"];
 
 pub const PINS: &[&str] = &["tl", "t", "tr", "l", "c", "r", "bl", "b", "br"];
 
@@ -414,6 +425,96 @@ pub const BLOCKS: &[Block] = &[
         )],
         press: Press::Decide,
         size: (0.0, 36.0),
+    },
+    // The decision interface (Addendum 2): a composition is a decision. These carry the
+    // situation's choices, what each changes, and the person's commit through the queue.
+    Block {
+        name: "option",
+        doc: "One choice: what it changes (deltas), whether it can be undone, and why. Its confirm \
+              answers the queue entry with that entry's own words; without an entry it says its title.",
+        slots: &["title"],
+        props: &[
+            p(
+                "entry",
+                Kind::Text,
+                "the decision-queue entry it answers, such as notice:cache",
+            ),
+            p("option", Kind::Number, "which of the entry's options"),
+            p(
+                "deltas",
+                Kind::List,
+                "what it changes, as key:value: time:\"2:13 → 1:56\",cost:\"+$4\",risk:low,waits:\"Web, Mobile\"",
+            ),
+            p("undo", Kind::Word(UNDO), "undoable, costly or oneway (required)"),
+            p(
+                "recommended",
+                Kind::Bool,
+                "Iris's pick: the default focus, unless it is one way",
+            ),
+            p("why", Kind::Text, "one line: why Iris recommends it or not"),
+        ],
+        press: Press::Decide,
+        size: (300.0, 0.0),
+    },
+    Block {
+        name: "compare",
+        doc: "Two or three options side by side (its children), with the deltas that differ marked.",
+        slots: &["title"],
+        props: &[],
+        press: Press::None,
+        size: (0.0, 0.0),
+    },
+    Block {
+        name: "whatif",
+        doc: "A control the person drags or scrubs to preview an outcome Iris projected for each step; \
+              only its confirm commits, answering the entry's option at that step.",
+        slots: &["title"],
+        props: &[
+            p(
+                "entry",
+                Kind::Text,
+                "the decision-queue entry; its options line up with the steps",
+            ),
+            p("steps", Kind::List, "each step's label"),
+            p("show", Kind::List, "Iris's projection at each step"),
+            p(
+                "value",
+                Kind::Number,
+                "the step shown first (Iris's recommendation)",
+            ),
+            p(
+                "drives",
+                Kind::Text,
+                "a node prop the drag previews, such as west.n",
+            ),
+            p("values", Kind::List, "that prop's value at each step"),
+        ],
+        press: Press::Decide,
+        size: (420.0, 0.0),
+    },
+    Block {
+        name: "deadline",
+        doc: "What happens if the person does nothing, and by when.",
+        slots: &["outcome"],
+        props: &[p("by", Kind::Text, "when, as the person reads it: 2:00, tonight")],
+        press: Press::None,
+        size: (420.0, 0.0),
+    },
+    Block {
+        name: "decided",
+        doc: "A compact trail of earlier decisions on this canvas, each with why.",
+        slots: &[],
+        props: &[p("items", Kind::List, "decision:why, newest last")],
+        press: Press::None,
+        size: (360.0, 0.0),
+    },
+    Block {
+        name: "calm",
+        doc: "When nothing needs deciding: one calm line, and what would change that.",
+        slots: &["line", "watch"],
+        props: &[],
+        press: Press::None,
+        size: (520.0, 0.0),
     },
     Block {
         name: "open",

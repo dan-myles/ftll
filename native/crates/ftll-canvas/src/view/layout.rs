@@ -127,11 +127,35 @@ pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32
             .parent()
             .and_then(|p| out.get(&p).map(|g| g.rect))
             .unwrap_or(work);
+        // A compare's options that say nowhere stand side by side in its width.
+        if let Some(parent_id) = node.id.parent()
+            && !node.props.contains_key("at")
+            && doc.node(&parent_id).is_some_and(|p| p.kind == "compare")
+        {
+            let siblings: Vec<&NodeId> = doc
+                .nodes
+                .iter()
+                .filter(|n| n.id.parent().as_ref() == Some(&parent_id))
+                .map(|n| &n.id)
+                .collect();
+            let k = siblings.iter().position(|id| **id == node.id).unwrap_or(0) as f32;
+            let n = siblings.len().max(1) as f32;
+            let width = if parent[2] > 0.0 { parent[2] } else { work[2] * 0.8 };
+            let col = (width - COLUMN_GAP * (n - 1.0)) / n;
+            out.insert(
+                node.id.clone(),
+                Geom::boxed([parent[0] + k * (col + COLUMN_GAP), parent[1] + 36.0, col, 0.0]),
+            );
+            continue;
+        }
         let geom = place(node, parent, &out, live);
         out.insert(node.id.clone(), geom);
     }
     out
 }
+
+/// The gap between a compare's columns.
+const COLUMN_GAP: f32 = 20.0;
 
 fn len(v: Option<&Value>, of: f32, live: &dyn Fn(&Value) -> Option<f32>) -> Option<f32> {
     match v? {

@@ -6,7 +6,7 @@
 //! app holds, never from the document; a `say` chip's words are read again by the Construct from
 //! its own document ([`said`]).
 
-use ftll_protocol::canvas::{Document, Intent, Node, NodeId, Source};
+use ftll_protocol::canvas::{Document, Intent, Node, NodeId, Source, Value};
 use ftll_protocol::queue::{Entry, Kind};
 
 /// What a chip shows.
@@ -64,13 +64,34 @@ fn decision<'a>(
     Some((entry, Some(entry.options.get(k)?)))
 }
 
+/// Whether an option can't be taken back: never the default focus, even when recommended.
+fn one_way(node: &Node) -> bool {
+    matches!(node.props.get("undo"), Some(Value::Word(w)) if w == "oneway")
+}
+
+fn flag(node: &Node, name: &str) -> bool {
+    matches!(node.props.get(name), Some(Value::Bool(true)))
+}
+
 /// What the chip shows, or `None` when it shows nothing (a decision no longer waiting, an intent
-/// this app doesn't know).
+/// this app doesn't know). For an option it is its confirm; a whatif's confirm is
+/// [`confirm_chip`], at the step the person dragged to.
 pub fn chip(node: &Node, queue: &[Entry]) -> Option<Chip> {
-    let primary = matches!(
-        node.props.get("primary"),
-        Some(ftll_protocol::canvas::Value::Bool(true))
-    );
+    if node.kind == "whatif" {
+        return None;
+    }
+    if node.kind == "option" {
+        let words = match node.act.as_ref()? {
+            Intent::Decide { entry, option } => decision(entry, *option, queue)?.1?.clone(),
+            Intent::Say => node.text.first()?.clone(),
+            _ => return None,
+        };
+        return Some(Chip {
+            words,
+            primary: flag(node, "recommended") && !one_way(node),
+        });
+    }
+    let primary = flag(node, "primary");
     match node.act.as_ref()? {
         Intent::Say | Intent::Open { .. } => Some(Chip {
             words: node.text.first()?.clone(),
@@ -96,7 +117,8 @@ pub fn chip(node: &Node, queue: &[Entry]) -> Option<Chip> {
 /// The person pressed `node`, drawn at `revision`. `armed` says it has been drawn unchanged for
 /// [`ftll_protocol::canvas::ARM_MS`]; before that a press does nothing.
 pub fn press(node: &Node, revision: u64, queue: &[Entry], armed: bool) -> Option<Effect> {
-    if !armed {
+    // A whatif's control only previews; its confirm is `confirm`.
+    if !armed || node.kind == "whatif" {
         return None;
     }
     let kind = match node.act.as_ref()? {
@@ -126,6 +148,44 @@ pub fn press(node: &Node, revision: u64, queue: &[Entry], armed: bool) -> Option
         Intent::Inert => return None,
     };
     Some(Effect { kind })
+}
+
+/// The words of a whatif's confirm at `step`: the queue entry's option there.
+pub fn confirm_chip(node: &Node, step: usize, queue: &[Entry]) -> Option<Chip> {
+    if node.kind != "whatif" {
+        return None;
+    }
+    let Intent::Decide { entry, .. } = node.act.as_ref()? else {
+        return None;
+    };
+    let (entry, words) = decision(entry, Some(u32::try_from(step).ok()?), queue)?;
+    Some(Chip {
+        words: words.map_or_else(|| entry.title.clone(), Clone::clone),
+        primary: true,
+    })
+}
+
+/// The person confirmed a whatif at `step`, the step they dragged to. Dragging never comes here;
+/// only the confirm's press does.
+pub fn confirm(node: &Node, step: usize, queue: &[Entry], armed: bool) -> Option<Effect> {
+    if !armed || node.kind != "whatif" {
+        return None;
+    }
+    let Intent::Decide { entry, .. } = node.act.as_ref()? else {
+        return None;
+    };
+    let (entry, words) = decision(entry, Some(u32::try_from(step).ok()?), queue)?;
+    Some(Effect {
+        kind: match words {
+            Some(option) => EffectKind::Answer {
+                entry: entry.key.clone(),
+                option: option.clone(),
+            },
+            None => EffectKind::Review {
+                entry: entry.key.clone(),
+            },
+        },
+    })
 }
 
 /// On the Construct: the words a `say` press sends, read from its own document. Refused when the
