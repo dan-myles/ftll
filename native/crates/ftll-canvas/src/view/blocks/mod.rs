@@ -199,10 +199,9 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
         "calm" => decision::calm(cx, node),
         // A compare is its options, drawn in columns.
         "compare" => {
-            return node.text.first().map(|title| {
-                ftll_design::theme::text::line(th, title.clone(), brand::geist(16., 540., 24.))
-                    .color(p.foreground)
-            });
+            let title = slot(cx, node, 0);
+            return (!title.is_empty())
+                .then(|| text::clipped(th, title, brand::geist(20., 510., 28.)).color(ink));
         }
         "strand" => return Some(strand::strand(cx, node, g, m)),
         "dial" => dial::dial(cx, node, g),

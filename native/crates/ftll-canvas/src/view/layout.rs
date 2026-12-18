@@ -19,6 +19,8 @@ pub struct Geom {
     pub trace: Option<Trace>,
     pub ends: Option<[[f32; 2]; 2]>,
     pub graph: Option<Graph>,
+    /// Reserve the same number of consequence rows across a comparison.
+    pub delta_rows: usize,
 }
 
 impl Geom {
@@ -32,6 +34,7 @@ impl Geom {
             trace: None,
             ends: None,
             graph: None,
+            delta_rows: 0,
         }
     }
 
@@ -130,21 +133,40 @@ pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32
         // A compare's options that say nowhere stand side by side in its width.
         if let Some(parent_id) = node.id.parent()
             && !node.props.contains_key("at")
-            && doc.node(&parent_id).is_some_and(|p| p.kind == "compare")
+            && let Some(compare) = doc.node(&parent_id).filter(|p| p.kind == "compare")
         {
-            let siblings: Vec<&NodeId> = doc
+            let siblings: Vec<_> = doc
                 .nodes
                 .iter()
                 .filter(|n| n.id.parent().as_ref() == Some(&parent_id))
-                .map(|n| &n.id)
                 .collect();
-            let k = siblings.iter().position(|id| **id == node.id).unwrap_or(0) as f32;
+            let k = siblings.iter().position(|n| n.id == node.id).unwrap_or(0) as f32;
             let n = siblings.len().max(1) as f32;
+            let delta_rows = siblings
+                .iter()
+                .map(|n| {
+                    catalog::DELTAS
+                        .iter()
+                        .filter(|key| n.props.contains_key(**key))
+                        .count()
+                })
+                .max()
+                .unwrap_or(0);
             let width = if parent[2] > 0.0 { parent[2] } else { work[2] * 0.8 };
             let col = (width - COLUMN_GAP * (n - 1.0)) / n;
+            let title = if compare.text.first().is_some_and(|s| !s.is_empty())
+                || compare.props.contains_key("title")
+            {
+                36.0
+            } else {
+                0.0
+            };
             out.insert(
                 node.id.clone(),
-                Geom::boxed([parent[0] + k * (col + COLUMN_GAP), parent[1] + 36.0, col, 0.0]),
+                Geom {
+                    delta_rows,
+                    ..Geom::boxed([parent[0] + k * (col + COLUMN_GAP), parent[1] + title, col, 0.0])
+                },
             );
             continue;
         }
@@ -298,5 +320,6 @@ fn place(
             None
         },
         graph: (node.kind == "graph").then(|| Graph::new(node, w, h)),
+        delta_rows: 0,
     }
 }

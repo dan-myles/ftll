@@ -103,6 +103,7 @@ pub(crate) fn option<S: 'static>(
     armed_at: Instant,
     on_effect: fn(&mut S, Effect),
     width: f32,
+    delta_rows: usize,
 ) -> El {
     let th = cx.theme;
     let p = brand::palette(th);
@@ -138,11 +139,17 @@ pub(crate) fn option<S: 'static>(
                 })),
         )
         .child(
-            col().gap(space::X1).children(
-                crate::catalog::DELTAS
-                    .iter()
-                    .filter_map(|key| words(cx, node, key).map(|value| delta(cx, p, key, value))),
-            ),
+            col()
+                .gap(space::X1)
+                .min_h(
+                    delta_rows as f32 * text::UI.line_height
+                        + delta_rows.saturating_sub(1) as f32 * space::X1,
+                )
+                .children(
+                    crate::catalog::DELTAS
+                        .iter()
+                        .filter_map(|key| words(cx, node, key).map(|value| delta(cx, p, key, value))),
+                ),
         )
         .child(
             row()

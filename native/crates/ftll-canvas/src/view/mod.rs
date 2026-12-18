@@ -490,7 +490,15 @@ impl Canvas {
                 let default = crate::catalog::block(&node.kind).map_or(300.0, |b| b.size.0);
                 let width = if g.rect[2] > 0.0 { g.rect[2] } else { default };
                 let e = if node.kind == "option" {
-                    blocks::decision::option(&cx, node, doc.revision, armed_at, frame.on_effect, width)
+                    blocks::decision::option(
+                        &cx,
+                        node,
+                        doc.revision,
+                        armed_at,
+                        frame.on_effect,
+                        width,
+                        g.delta_rows,
+                    )
                 } else {
                     let first = match node.props.get("value") {
                         Some(Value::Num(v)) => v.max(0.0) as usize,
