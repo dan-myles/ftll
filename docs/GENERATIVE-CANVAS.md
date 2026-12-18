@@ -291,7 +291,7 @@ are tokens: `display title heading body label caption figure mono`.
 
 Built so far: `text label tag metric panel rect group field strand grains say decide open`
 (G1), `dial timeline slabs graph` and the shared chart painter (G2), and the decision blocks
-`option compare whatif deadline decided calm` (G1, §4.4). A line naming a block that doesn't
+`option compare whatif deadline waiting decided calm` (G1, §4.4). A line naming a block that doesn't
 exist yet is refused with the list of blocks that do.
 
 ### 4.1 Primitives
@@ -355,13 +355,16 @@ machine for anything.
 
 ### 4.4 Decision blocks
 
+The forms G3 wrote the gallery in, adopted as they were.
+
 | Block | Line | What it is |
 | --- | --- | --- |
-| `option` | `give = option "Give 8 GB" entry=notice:cache option=1 deltas=time:"2:13 → 1:56",waits:"Maps, 9 min" undo=undoable recommended why="Maps can spare it"` | One choice. `deltas` are `key:value` (time, cost, risk, waits, data, load, or any key); `undo` is `undoable`, `costly` or `oneway` and is required, as is at least one delta. Its confirm answers `entry`'s option in the queue's own words; with no entry it says its title as a `say` chip does. |
-| `compare` | `both = compare "Ship tonight or wait?"` then `both.now = option …`, `both.wait = option …` | Two or three options side by side in its width, the recommended one marked. |
-| `whatif` | `shelves = whatif "Shelves Search borrows" entry=notice:cache steps="None","One","Two" show="2:13","1:56","1:41" value=1 drives=cache.lift values=0,4,5` | A control the person drags or scrubs. Each step shows Iris's projection (`show`); `drives` previews another node's prop at that step (`values`), on this device only. Only its confirm commits, answering the entry's option at the step dragged to. |
-| `deadline` | `late = deadline "If you wait, Search finishes at 2:13" by="2:00"` | What happens if Dan does nothing, and by when. Amber, since it waits on him. |
-| `decided` | `trail = decided items="Kept Europe in Frankfurt:as promised"` | The trail of earlier decisions on this canvas, each with why. |
+| `option` | `cmp.a = option "Give 8 GB" "Maps can spare it" time="2:13 → 1:56" waits="Maps, 9 min" undo=undoable recommended entry=notice:cache pick=1` | One choice: its title and why, what it changes as typed deltas (`time cost risk waits load data`, at least one), `undo` (`undoable`, `costly` or `one-way`, required) and Iris's pick. Its confirm answers `entry`'s option `pick` in the queue's own words; with no entry it says its title as a `say` chip does. |
+| `compare` | `cmp = compare "Ship tonight or wait?"` then `cmp.a = option …`, `cmp.b = option …` | Two or three options side by side in its width. |
+| `whatif` | `pull = whatif "Threads to atlas" stops="1:Forge 84%, atlas 30%","2:Forge 66%, atlas 41%" value=1 on=atlas prop=lanes entry=chief:spread-ios` | A control the person drags or scrubs across `stops`, each `value:projection`: Iris's projection shows at the stop, and with `on` and `prop` the stop's value previews on that node, on this device only. Only its confirm commits, answering the entry's option at the stop's index. |
+| `deadline` | `due = deadline "If you do nothing" "iOS builds queue past 18:00" by="18:00"` | What happens if Dan does nothing, and by when (`by` may be a binding). Amber, since it waits on him. |
+| `waiting` | `held = waiting "Web and Mobile" @swarm:web.waiting` | Who waits on the decision, and on what. |
+| `decided` | `trail = decided items="14:52 kept Europe in Frankfurt, as promised"` | The trail of earlier decisions on this canvas, each as written. |
 | `calm` | `quiet = calm "Nothing needs you." "I'll bring it here if forge's queue passes 10."` | Nothing to decide: one line, and what would change that. |
 
 Direct manipulation is preferred when it maps one to one onto the decision (drag a shelf, pull a
@@ -374,7 +377,7 @@ Decisions (`option`, `compare`, `whatif`, `decide`, with what is drawn under the
 at a time. The one in focus is the one Dan brought forward, else the one Iris marked `focus`, else
 the newest. Each other decision waits as a small tag along the top-right; pressing a tag brings it
 forward, and Iris can with `id focus=true`. Within the one in focus, the filled default is Iris's
-recommendation, and never an option marked `oneway`, even when recommended: then nothing is
+recommendation, and never an option marked `one-way`, even when recommended: then nothing is
 filled and Dan picks explicitly.
 
 ### 4.6 Defaults are the house style
