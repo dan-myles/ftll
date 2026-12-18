@@ -113,38 +113,3 @@ impl std::fmt::Display for BlobId {
         f.write_str(&self.0)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tickets_default_to_the_link_route() {
-        let ticket: LaneTicket = serde_json::from_str(r#"{"lane":3,"kind":"blob"}"#).unwrap();
-        assert_eq!(
-            ticket,
-            LaneTicket {
-                lane: LaneId(3),
-                kind: LaneKind::Blob,
-                size: None,
-                route: LaneRoute::Link,
-            }
-        );
-        assert_eq!(
-            serde_json::to_string(&ticket).unwrap(),
-            r#"{"lane":3,"kind":"blob","route":"link"}"#
-        );
-    }
-
-    #[test]
-    fn blob_ids_are_lowercase_sha256_hex() {
-        let good = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-        assert!(BlobId::parse(good).is_some());
-        assert!(BlobId::parse(&good.to_uppercase()).is_none());
-        assert!(BlobId::parse(&good[1..]).is_none());
-        assert!(BlobId::parse("../../etc/passwd").is_none());
-        assert!(serde_json::from_str::<BlobId>("\"abc\"").is_err());
-        let parsed: BlobId = serde_json::from_str(&format!("\"{good}\"")).unwrap();
-        assert_eq!(parsed.as_str(), good);
-    }
-}

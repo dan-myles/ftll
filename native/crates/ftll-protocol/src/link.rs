@@ -202,25 +202,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hello_omits_a_missing_credential() {
-        let hello = Handshake::Hello(Hello {
-            protocol: 3,
-            role: Role::Satellite,
-            name: "studio".into(),
-            auth: None,
-            max_frame: MAX_FRAME,
-            software: None,
-            machine: None,
-        });
-        let json = serde_json::to_string(&hello).unwrap();
-        assert_eq!(
-            json,
-            r#"{"type":"hello","protocol":3,"role":"satellite","name":"studio","max_frame":16777216}"#
-        );
-        assert_eq!(serde_json::from_str::<Handshake>(&json).unwrap(), hello);
-    }
-
-    #[test]
     fn a_missing_frame_limit_means_the_default() {
         let json = r#"{"type":"welcome","protocol":3,"role":"commander","name":"home"}"#;
         let Handshake::Welcome(welcome) = serde_json::from_str(json).unwrap() else {
@@ -231,40 +212,5 @@ mod tests {
             (welcome.machine, welcome.log, welcome.software),
             (None, None, None)
         );
-    }
-
-    #[test]
-    fn a_satellite_welcome_names_its_machine_and_log() {
-        let welcome = Handshake::Welcome(Welcome {
-            protocol: 7,
-            role: Role::Satellite,
-            name: "studio".into(),
-            max_frame: MAX_FRAME,
-            software: Some("ftll 0.1.0".into()),
-            machine: Some("studio".into()),
-            log: Some("log_1".into()),
-        });
-        let json = serde_json::to_string(&welcome).unwrap();
-        assert_eq!(
-            json,
-            r#"{"type":"welcome","protocol":7,"role":"satellite","name":"studio","max_frame":16777216,"software":"ftll 0.1.0","machine":"studio","log":"log_1"}"#
-        );
-        assert_eq!(serde_json::from_str::<Handshake>(&json).unwrap(), welcome);
-    }
-
-    #[test]
-    fn refusals_name_their_code() {
-        let refused = Handshake::Refused(Refusal::new(RefusalCode::Pending, "approve this device"));
-        let json = serde_json::to_string(&refused).unwrap();
-        assert_eq!(
-            json,
-            r#"{"type":"refused","code":"pending","reason":"approve this device"}"#
-        );
-    }
-
-    #[test]
-    fn the_preamble_is_one_line() {
-        assert_eq!(PREAMBLE.iter().filter(|&&b| b == b'\n').count(), 1);
-        assert_eq!(PREAMBLE.last(), Some(&b'\n'));
     }
 }

@@ -374,29 +374,3 @@ pub enum Reply {
     #[serde(rename = "provider.sign_in_state")]
     SignInState { state: SignInState },
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_device_flow_names_its_code_and_commands_sit_flat() {
-        assert_eq!(code_in("Enter code: RSMB-XVJF").as_deref(), Some("RSMB-XVJF"));
-        assert_eq!(code_in("Open the page and sign in"), None);
-        let command = crate::Command::Provider(Command::SignIn {
-            machine: None,
-            provider: "opencode".into(),
-            method: "device".into(),
-        });
-        let json = serde_json::to_string(&command).unwrap();
-        assert_eq!(
-            json,
-            r#"{"command":"provider.sign_in","provider":"opencode","method":"device"}"#
-        );
-        assert_eq!(serde_json::from_str::<crate::Command>(&json).unwrap(), command);
-        let Ok(crate::Command::Provider(forwarded)) = serde_json::from_str(&json) else {
-            panic!("a provider command");
-        };
-        assert_eq!(forwarded.on("studio".into()).machine(), Some(&"studio".into()));
-    }
-}

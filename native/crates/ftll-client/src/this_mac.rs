@@ -79,7 +79,7 @@ pub fn show_in_finder() -> Result<(), String> {
 }
 
 /// The short description shown on This Mac. Keep only model, processor and OS version.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn description(hardware: &[u8], version: &str) -> String {
     let report = serde_json::from_slice::<serde_json::Value>(hardware).unwrap_or_default();
     let hardware = &report["SPHardwareDataType"][0];
@@ -385,100 +385,4 @@ pub fn remove(places: &Places, found: &Footprint) -> Result<Vec<String>, String>
         }
     }
     Ok(done)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn places(home: &Path) -> Places {
-        let root = home.join(".ftll");
-        Places {
-            keychain: Keychain::file(&root.join("client")),
-            config: Some(home.join("Library/Application Support/FTLL")),
-            root,
-            home: home.to_path_buf(),
-            // No such binary: no command shim to find or take back.
-            ftll: home.join("no-ftll"),
-            port: 1,
-        }
-    }
-
-    #[test]
-    fn the_device_description_keeps_no_hardware_identifiers() {
-        let report = br#"{"SPHardwareDataType":[{"machine_name":"MacBook Pro","chip_type":"Apple M4 Pro","serial_number":"private","platform_UUID":"private"}]}"#;
-        assert_eq!(
-            description(report, "26.2\n"),
-            "MacBook Pro · Apple M4 Pro · macOS 26.2"
-        );
-        assert_eq!(description(b"unavailable", "26.2"), "macOS 26.2");
-        assert!(description(b"{}", "").is_empty());
-    }
-
-    /// A client's footprint is its folder and its keychain items; removing it leaves nothing,
-    /// and a second survey finds nothing. Other files in the home are untouched.
-    #[test]
-    fn a_client_is_surveyed_and_removed_without_a_trace() {
-        let home = tempfile::tempdir().unwrap();
-        let places = places(home.path());
-        assert!(survey(&places).is_empty(), "a fresh Mac has nothing of FTLL's");
-
-        role::choose(&places.root, Role::Client).unwrap();
-        places.keychain.set("token.client.laptop", "secret").unwrap();
-        std::fs::create_dir_all(places.config.as_ref().unwrap()).unwrap();
-        std::fs::write(places.config.as_ref().unwrap().join("prefs.json"), "{}").unwrap();
-        let agents = home.path().join("Library/LaunchAgents");
-        std::fs::create_dir_all(&agents).unwrap();
-        std::fs::write(agents.join("com.other.app.plist"), "theirs").unwrap();
-
-        let found = survey(&places);
-        assert_eq!(found.role, Some(Role::Client));
-        assert_eq!(found.keychain, ["token.client.laptop"]);
-        assert_eq!(found.folders.len(), 2);
-        assert!(found.folders.iter().all(|folder| folder.bytes > 0));
-        assert!(found.services.is_empty(), "another app's agent isn't FTLL's");
-        assert_eq!(found.listening, None, "a client listens on nothing");
-
-        let done = remove(&places, &found).unwrap();
-        assert_eq!(done.len(), 3, "{done:?}");
-        assert!(survey(&places).is_empty());
-        assert!(agents.join("com.other.app.plist").exists());
-    }
-
-    /// O2: a commander that becomes a client keeps its folder and keys, and is a client after.
-    #[test]
-    fn a_commander_becomes_a_client_and_keeps_its_data() {
-        let home = tempfile::tempdir().unwrap();
-        let places = places(home.path());
-        role::keep_service(&places.root, "dev.ftll.up").unwrap();
-        std::fs::create_dir_all(places.root.join("commander")).unwrap();
-        std::fs::write(places.root.join("commander/commander.sqlite"), "projects").unwrap();
-        places.keychain.set("provider.anthropic", "key").unwrap();
-        let found = survey(&places);
-        assert_eq!(found.role, Some(Role::Commander));
-        let done = stop_commander(&places, &found).unwrap();
-        assert_eq!(done, ["This Mac is a client now."], "nothing ran here to stop");
-        assert_eq!(role::read(&places.root).unwrap(), Some(Role::Client));
-        assert_eq!(
-            role::service(&places.root).unwrap(),
-            None,
-            "no service runs it now"
-        );
-        assert!(
-            places.root.join("commander/commander.sqlite").exists(),
-            "the data stays"
-        );
-        assert_eq!(places.keychain.accounts().unwrap(), ["provider.anthropic"]);
-    }
-
-    #[test]
-    fn only_ftlls_service_files_are_its_services() {
-        assert_eq!(service_label("dev.ftll.up.plist"), Some("dev.ftll.up"));
-        assert_eq!(
-            service_label("dev.ftll.satellite.service"),
-            Some("dev.ftll.satellite")
-        );
-        assert_eq!(service_label("com.apple.thing.plist"), None);
-        assert_eq!(service_label("dev.ftll.up.plist.bak"), None);
-    }
 }

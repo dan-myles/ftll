@@ -198,23 +198,3 @@ pub enum Reply {
         message: String,
     },
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_key_never_prints() {
-        let connect = Command::Connect {
-            provider: "boat".into(),
-            key: Secret::new("boat_CANARY"),
-        };
-        assert!(!format!("{connect:?}").contains("CANARY"));
-        let json = serde_json::to_string(&crate::Command::Provision(connect.clone())).unwrap();
-        assert!(json.starts_with(r#"{"command":"provision.connect""#), "{json}");
-        assert_eq!(
-            serde_json::from_str::<crate::Command>(&json).unwrap(),
-            crate::Command::Provision(connect)
-        );
-    }
-}

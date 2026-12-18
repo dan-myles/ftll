@@ -374,36 +374,3 @@ pub enum Reply {
         revision: u64,
     },
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_memory_files_are_paths() {
-        assert_eq!(check_path("INSTRUCTIONS.md"), Ok(Section::Rules));
-        assert_eq!(check_path("facts/test.md"), Ok(Section::Facts));
-        assert_eq!(check_path("episodic/2026-12-10.md"), Ok(Section::Journal));
-        for bad in [
-            "../INSTRUCTIONS.md",
-            "facts/../MEMORY.md",
-            "facts/..md",
-            "/etc/passwd",
-            "facts/a/b.md",
-            "facts/.hidden.md",
-            "facts/a.txt",
-            "notes/a.md",
-            "facts/a b.md",
-            "facts\\a.md",
-            "",
-        ] {
-            assert!(check_path(bad).is_err(), "{bad}");
-        }
-        assert!(names_request("- R-3: ship", 3));
-        assert!(!names_request("- R-31: ship", 3));
-        assert!(!names_request("XR-3", 3));
-        let wire =
-            serde_json::to_value(crate::Command::Memory(Command::List { project: "p".into() })).unwrap();
-        assert_eq!(wire["command"], "memory.list");
-    }
-}

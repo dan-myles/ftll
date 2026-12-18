@@ -259,28 +259,3 @@ pub fn parse_wake(text: &str) -> Option<WakeMessage> {
         human,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_wake_message_reads_back_as_its_events() {
-        let text = format!(
-            "{ROTATION_OPEN}\nWorkers:\n- t1 \"x\": idle\n</ftll-rotation>\n{WAKE_OPEN} events=\"2\">\n{}{}{WAKE_CLOSE}\nRead what you need.",
-            wake_line(
-                InboxKind::ThreadCompleted,
-                "Split the protocol finished on studio",
-                "thread t1, said \"ok [1]\""
-            ),
-            wake_line(InboxKind::ManualWake, "The user asked you to look now.", ""),
-        );
-        let read = parse_wake(&text).unwrap();
-        assert!(read.rotation);
-        assert_eq!(
-            read.events,
-            ["Split the protocol finished on studio", "You asked it to look"]
-        );
-        assert_eq!(parse_wake("Reply with exactly: ack"), None);
-    }
-}

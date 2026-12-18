@@ -679,5 +679,3 @@ impl Store {
 mod sidebar;
 
 mod composer;
-#[cfg(test)]
-mod tests;

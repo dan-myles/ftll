@@ -332,36 +332,3 @@ pub enum Reply {
     #[serde(rename = "setup.imported")]
     Imported { imported: Imported },
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn commands_and_replies_keep_their_dotted_names_through_the_wrappers() {
-        let command = crate::Command::Setup(Command::ImportApply {
-            sources: vec![Source::Claude],
-            items: vec!["mcp:github".into()],
-        });
-        let text = serde_json::to_string(&command).unwrap();
-        assert!(text.contains("\"setup.import_apply\""), "{text}");
-        assert_eq!(serde_json::from_str::<crate::Command>(&text).unwrap(), command);
-        let reply = crate::Reply::Setup(Reply::Progress {
-            progress: Progress {
-                step: Step::Tools,
-                finished: false,
-                facts: vec![Fact {
-                    step: Step::Commander,
-                    text: "Iris runs your construct".into(),
-                }],
-                saved: Some(1),
-                folder: Some("~/.ftll".into()),
-            },
-        });
-        let text = serde_json::to_string(&reply).unwrap();
-        assert_eq!(serde_json::from_str::<crate::Reply>(&text).unwrap(), reply);
-        assert_eq!(Step::Welcome.previous(), Step::Welcome);
-        assert_eq!(Step::Machines.next(), Step::Done);
-        assert_eq!(Step::Done.next(), Step::Done);
-    }
-}

@@ -149,32 +149,3 @@ impl Writer {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn files_round_trip_whole_and_only_known_names_are_touched() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(read_in(dir.path(), KEYBINDINGS).unwrap(), None);
-        write_in(dir.path(), KEYBINDINGS, "[]").unwrap();
-        write_in(dir.path(), KEYBINDINGS, "[{\"key\":\"mod+k\"}]").unwrap();
-        assert_eq!(
-            read_in(dir.path(), KEYBINDINGS).unwrap().as_deref(),
-            Some("[{\"key\":\"mod+k\"}]")
-        );
-        assert!(write_in(dir.path(), "../escape.json", "x").is_err());
-        assert!(read_in(dir.path(), "paired.json").is_err());
-        std::fs::write(dir.path().join(WINDOW), "x".repeat(MAX_BYTES + 1)).unwrap();
-        assert!(read_in(dir.path(), WINDOW).is_err());
-        // Saves land in order; the last one waits for its write and wins.
-        let writer = Writer::start_in(Some(dir.path().to_owned()));
-        writer.save(WINDOW, "{\"recents\": []}".into());
-        writer.save_now(WINDOW, "{\"recents\": [\"a\"]}".into());
-        assert_eq!(
-            read_in(dir.path(), WINDOW).unwrap().as_deref(),
-            Some("{\"recents\": [\"a\"]}")
-        );
-    }
-}

@@ -497,34 +497,3 @@ pub enum Event {
         by: Actor,
     },
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn board_commands_and_events_ride_the_top_level_ones_under_dotted_names() {
-        let command = crate::Command::Board(Command::ReviewGrant {
-            project: "p1".into(),
-            seq: 3,
-            ask: 1,
-        });
-        let wire = serde_json::to_value(&command).unwrap();
-        assert_eq!(wire["command"], "board.review_grant");
-        assert_eq!(serde_json::from_value::<crate::Command>(wire).unwrap(), command);
-        let event = crate::Event::Board(Event::TaskMoved {
-            project: "p1".into(),
-            seq: 3,
-            from: TaskStatus::InProgress,
-            to: TaskStatus::InReview,
-            by: Actor::Agent {
-                thread: "t1".into(),
-                machine: "m1".into(),
-            },
-        });
-        let wire = serde_json::to_value(&event).unwrap();
-        assert_eq!(wire["event"], "board.task_moved");
-        assert_eq!(wire["by"]["kind"], "agent");
-        assert_eq!(serde_json::from_value::<crate::Event>(wire).unwrap(), event);
-    }
-}

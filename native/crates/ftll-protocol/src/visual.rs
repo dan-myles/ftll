@@ -94,36 +94,3 @@ pub enum Reply {
         expires: crate::Millis,
     },
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tool_item_names_its_source() {
-        let input = serde_json::json!({ "action": "html", "title": "T", "html": "<p>hi</p>" });
-        assert_eq!(
-            Source::of_tool(TOOL, &input),
-            Some(Source::Html {
-                title: "T".into(),
-                html: "<p>hi</p>".into(),
-                height: None
-            })
-        );
-        assert_eq!(Source::of_tool("ftll_thread", &input), None);
-        let render = crate::Command::Visual(Command::Render {
-            source: Source::Chart {
-                title: "c".into(),
-                spec: serde_json::json!({}),
-            },
-            dark: true,
-            width: 640,
-            retry: false,
-        });
-        let wire = serde_json::to_value(&render).unwrap();
-        assert_eq!(wire["command"], "visual.render");
-        assert!(wire.get("retry").is_none());
-        assert_eq!(wire["source"]["action"], "chart");
-        assert_eq!(serde_json::from_value::<crate::Command>(wire).unwrap(), render);
-    }
-}

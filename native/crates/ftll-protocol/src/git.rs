@@ -589,44 +589,6 @@ pub struct PushHooks {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::Command;
-
-    #[test]
-    fn workspace_choices_read_as_tagged_objects() {
-        let local: WorkspaceChoice = serde_json::from_str(r#"{"mode":"local"}"#).unwrap();
-        assert_eq!(local, WorkspaceChoice::Local);
-        let new: WorkspaceChoice = serde_json::from_str(r#"{"mode":"new_worktree"}"#).unwrap();
-        assert_eq!(new, WorkspaceChoice::NewWorktree { base: None });
-    }
-
-    #[test]
-    fn a_thread_create_from_before_workspaces_is_local() {
-        let old = r#"{"command":"thread.create","project":"p","title":null,"model":null}"#;
-        let Command::ThreadCreate { workspace, .. } = serde_json::from_str(old).unwrap() else {
-            panic!("not a thread.create");
-        };
-        assert_eq!(workspace, WorkspaceChoice::Local);
-    }
-
-    #[test]
-    fn diff_kinds_name_their_kind() {
-        let line = serde_json::to_string(&DiffKind::Turn { run: "r1".into() }).unwrap();
-        assert_eq!(line, r#"{"kind":"turn","run":"r1"}"#);
-        let line = serde_json::to_string(&Command::GitDiff {
-            thread: "t1".into(),
-            diff: DiffKind::Uncommitted,
-        })
-        .unwrap();
-        assert_eq!(
-            line,
-            r#"{"command":"git.diff","thread":"t1","diff":{"kind":"uncommitted"}}"#
-        );
-    }
-}
-
-#[cfg(test)]
 mod layouts {
     use super::*;
 

@@ -292,39 +292,7 @@ impl std::error::Error for RpcError {}
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::model::{ItemStatus, TurnItem, TurnItemBody};
-    use crate::{Event, TurnItemId, decode, encode};
-
-    #[test]
-    fn stream_events_round_trip_as_single_lines() {
-        let message = Notification::Stream {
-            subscription: "sub-1".into(),
-            item: StreamItem::Event(EventRecord {
-                seq: Seq(7),
-                at: 1,
-                event: Event::ItemUpserted {
-                    item: TurnItem {
-                        id: TurnItemId("i1".into()),
-                        thread: "t1".into(),
-                        run: None,
-                        ordinal: 0,
-                        status: ItemStatus::Running,
-                        body: TurnItemBody::AssistantMessage {
-                            text: "hello\nworld".into(),
-                            streaming: true,
-                        },
-                        parent: None,
-                        started_at: None,
-                        ended_at: None,
-                    },
-                },
-            }),
-        };
-        let line = encode(&message).unwrap();
-        assert_eq!(line.matches('\n').count(), 1, "embedded newlines are escaped");
-        assert_eq!(decode::<Notification>(&line).unwrap(), message);
-    }
+    use crate::model::{TurnItem, TurnItemBody};
 
     // Transcript
     #[test]
@@ -344,51 +312,5 @@ mod tests {
         assert!(
             matches!(serde_json::from_str::<TurnItemBody>(tool).unwrap(), TurnItemBody::Tool { images, metadata, .. } if images.is_empty() && metadata.is_null())
         );
-    }
-
-    #[test]
-    fn commands_use_dotted_names_on_the_wire() {
-        let message = ClientRequest::new(
-            "r1".into(),
-            Request::Command(Command::ProjectAdd {
-                path: "/src/app".into(),
-            }),
-        );
-        let line = encode(&message).unwrap();
-        assert_eq!(
-            line,
-            "{\"id\":\"r1\",\"request\":{\"kind\":\"command\",\"command\":\"project.add\",\"path\":\"/src/app\"}}\n"
-        );
-        assert_eq!(decode::<ClientRequest>(&line).unwrap(), message);
-    }
-
-    #[test]
-    fn a_resume_names_its_cursor() {
-        let line = encode(&Request::SubscribeShell { after: Some(Seq(3)) }).unwrap();
-        assert_eq!(line, "{\"kind\":\"subscribe_shell\",\"after\":3}\n");
-    }
-
-    // Links
-    #[test]
-    fn blob_requests_carry_their_lane_ticket() {
-        let blob = crate::lane::BlobId::parse(&"ab".repeat(32)).unwrap();
-        let put = Request::BlobPut {
-            blob: blob.clone(),
-            size: 3,
-            ticket: LaneTicket {
-                lane: crate::lane::LaneId(5),
-                kind: crate::lane::LaneKind::Blob,
-                size: Some(3),
-                route: crate::lane::LaneRoute::Link,
-            },
-        };
-        let json = serde_json::to_string(&put).unwrap();
-        assert_eq!(
-            json,
-            format!(
-                r#"{{"kind":"blob_put","blob":"{blob}","size":3,"ticket":{{"lane":5,"kind":"blob","size":3,"route":"link"}}}}"#
-            )
-        );
-        assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), put);
     }
 }

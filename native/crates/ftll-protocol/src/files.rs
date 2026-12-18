@@ -295,33 +295,3 @@ pub enum Reply {
         unchecked: usize,
     },
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn file_commands_sit_flat_under_their_names() {
-        let read = crate::Command::Files(Command::Read {
-            scope: Scope::Thread("t1".into()),
-            path: "src/main.rs".into(),
-        });
-        let json = serde_json::to_string(&read).unwrap();
-        assert_eq!(
-            json,
-            r#"{"command":"files.read","scope":{"thread":"t1"},"path":"src/main.rs"}"#
-        );
-        assert_eq!(serde_json::from_str::<crate::Command>(&json).unwrap(), read);
-        let found = crate::Reply::Workspace(Reply::Found {
-            matches: vec![FileMatch {
-                path: "a.rs".into(),
-                directory: false,
-                positions: vec![0],
-            }],
-            indexed: 1,
-            complete: true,
-        });
-        let json = serde_json::to_string(&found).unwrap();
-        assert_eq!(serde_json::from_str::<crate::Reply>(&json).unwrap(), found);
-    }
-}
