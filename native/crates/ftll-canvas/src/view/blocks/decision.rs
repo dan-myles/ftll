@@ -194,7 +194,11 @@ pub(crate) fn whatif<S: 'static>(
         .unzip();
     let n = steps.len().max(1);
     let step = step.min(n - 1);
-    let track_w = width;
+    let track_w = width.max(1.);
+    let spacing = track_w / n.saturating_sub(1).max(1) as f32;
+    let x = step as f32 * spacing;
+    let title = super::slot(cx, node, 0);
+    let dense = spacing < space::X10;
     let id: NodeId = node.id.clone();
     let pick = move |x: f32| -> usize {
         let share = (x / track_w).clamp(0.0, 1.0);
@@ -204,37 +208,27 @@ pub(crate) fn whatif<S: 'static>(
     let track = el()
         .key(format!("canvas.{}.track", node.id))
         .role("slider")
-        .label(node.text.first().cloned().unwrap_or_default())
+        .label(title.clone())
         .w(track_w)
         .h(28.0)
         .hit()
         .cursor(rune::Cursor::ResizeColumn)
-        .child(el().absolute(0.0, 13.0).w(track_w).h(2.0).fill(p.border))
-        .children((0..n).map(|k| {
-            let x = if n > 1 {
-                k as f32 / (n - 1) as f32 * track_w
-            } else {
-                0.0
-            };
-            el().absolute(x - 1.0, 9.0)
-                .w(2.0)
-                .h(10.0)
-                .fill(p.muted_foreground)
+        .child(el().absolute(0., 13.).w(track_w).h(2.).fill(p.input))
+        .child(el().absolute(0., 13.).w(x).h(2.).fill(p.copper))
+        .children((0..n).filter(|k| !dense || *k == 0 || *k == n - 1).map(|k| {
+            let ink = if k <= step { p.copper } else { p.muted_foreground };
+            el().absolute(k as f32 * spacing - 1., 9.).size(2., 10.).fill(ink)
         }))
-        .child({
-            let x = if n > 1 {
-                step as f32 / (n - 1) as f32 * track_w
-            } else {
-                0.0
-            };
+        .child(
             el().key(format!("canvas.{}.handle", node.id))
-                .absolute(x - 9.0, 5.0)
-                .w(18.0)
-                .h(18.0)
-                .radius(radius::pill(18.0))
+                .absolute(x - 9., 5.)
+                .size(18., 18.)
+                .radius(radius::pill(18.))
                 .fill(p.copper)
-                .motion(ftll_design::theme::motion::SNAP)
-        })
+                .center()
+                .child(el().size(6., 6.).radius(radius::pill(6.)).fill(p.background))
+                .motion(ftll_design::theme::motion::SNAP),
+        )
         .on_drag(move |s: &mut S, d: &mut rune::Drag, _tx: &mut Tx| {
             on_local(
                 s,
@@ -244,46 +238,52 @@ pub(crate) fn whatif<S: 'static>(
                 },
             );
         });
-    let labels = row()
-        .w(track_w)
-        .children(steps.iter().enumerate().map(|(k, label)| {
-            let ink = if k == step {
-                p.foreground
-            } else {
-                p.muted_foreground
-            };
-            let id = id.clone();
-            text::line(th, label.clone(), text::CAPTION)
-                .color(ink)
-                .grow(1.0)
-                .hit()
-                .on_press(move |s: &mut S| {
-                    on_local(
-                        s,
-                        Local::Step {
-                            node: id.clone(),
-                            step: k,
-                        },
-                    )
-                })
-        }));
+    // Each label owns the region halfway to the next tick, just like a drag.
+    let labels = if dense {
+        text::clipped(th, steps.get(step).cloned().unwrap_or_default(), text::CAPTION)
+            .w(track_w)
+            .align(rune::Align::Center)
+            .color(p.copper)
+    } else {
+        row()
+            .w(track_w)
+            .children(steps.iter().enumerate().map(|(k, label)| {
+                let (w, align) = if n == 1 {
+                    (track_w, rune::Align::Start)
+                } else if k == 0 {
+                    (spacing / 2., rune::Align::Start)
+                } else if k == n - 1 {
+                    (spacing / 2., rune::Align::End)
+                } else {
+                    (spacing, rune::Align::Center)
+                };
+                let id = id.clone();
+                text::clipped(th, label, text::CAPTION)
+                    .w(w)
+                    .align(align)
+                    .color(if k == step { p.copper } else { p.muted_foreground })
+                    .hit()
+                    .on_press(move |s: &mut S| {
+                        on_local(
+                            s,
+                            Local::Step {
+                                node: id.clone(),
+                                step: k,
+                            },
+                        )
+                    })
+            }))
+    };
     let mut out = col()
         .w(width)
         .gap(space::X3)
-        .child(
-            text::line(
-                th,
-                node.text.first().cloned().unwrap_or_default(),
-                brand::geist(16., 540., 24.),
-            )
-            .color(p.foreground),
-        )
-        .child(track)
-        .child(labels)
-        .children(show.get(step).map(|projection| {
+        .child(text::para(th, title, brand::geist(16., 540., 24.)).color(p.foreground))
+        .child(col().child(track).child(labels))
+        .children(show.get(step).filter(|t| !t.is_empty()).map(|projection| {
             ftll_design::theme::motion::words(
                 th,
-                text::line(th, projection.clone(), brand::pixel(28., 400., 36.))
+                text::para(th, projection, brand::geist(20., 460., 28.))
+                    .wrap_anywhere()
                     .key(format!("canvas.{}.show.{step}", node.id))
                     .color(p.foreground),
             )
