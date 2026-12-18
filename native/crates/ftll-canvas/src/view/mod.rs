@@ -152,6 +152,7 @@ pub(crate) struct Ctx<'a> {
     /// stays readable over a moving field without Iris asking.
     pub holes: Vec<[f32; 4]>,
     canvas: &'a Canvas,
+    primary: Option<&'a NodeId>,
     index: HashMap<&'a NodeId, usize>,
 }
 
@@ -398,7 +399,8 @@ impl Canvas {
             _ => None,
         };
         let geoms = layout::solve(doc, work, &live);
-        let cx = Ctx {
+        let mut cx = Ctx {
+            primary: None,
             theme: th,
             live: frame.live,
             queue: frame.queue,
@@ -461,6 +463,18 @@ impl Canvas {
                     .map(|n| n.id.clone())
             })
             .or_else(|| roots.iter().max_by_key(|n| n.rev).map(|n| n.id.clone()));
+        // A single filled action, reserved for the focused decision while one is on screen.
+        // The queue still supplies its words and decides whether it can be offered at all.
+        cx.primary = doc
+            .nodes
+            .iter()
+            .find(|node| {
+                node.act.is_some()
+                    && root_of(doc, node) == focused.as_ref()
+                    && (node.kind == "whatif"
+                        || crate::act::chip(node, frame.queue).is_some_and(|chip| chip.primary))
+            })
+            .map(|n| &n.id);
         // Waiting decisions line up from the top-right, clear of where Iris's words start.
         let mut tag_right = work[0] + work[2] - 48.0;
         for node in &doc.nodes {

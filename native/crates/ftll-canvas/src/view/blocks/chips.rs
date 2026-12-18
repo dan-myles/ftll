@@ -20,7 +20,7 @@ pub(super) fn chip(cx: &Ctx<'_>, node: &Node, p: &Palette) -> Option<El> {
         .px(space::X5)
         .center_y()
         .radius(radius::pill(36.0));
-    let base = if shown.primary {
+    let base = if shown.primary && cx.primary == Some(&node.id) {
         base.fill(ink)
             .child(text::line(th, shown.words, brand::geist(14., 560., 20.)).color(p.background))
     } else {

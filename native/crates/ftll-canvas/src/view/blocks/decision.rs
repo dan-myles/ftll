@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use ftll_design::theme::brand::{self, Palette};
-use ftll_design::theme::{mix, radius, space, text};
+use ftll_design::theme::{Texture, dither, mix, radius, space, text, wallpaper};
 use ftll_protocol::canvas::{Node, NodeId, Value};
 use rune::{El, Tx, col, el, row};
 
@@ -108,22 +108,38 @@ pub(crate) fn option<S: 'static>(
     let th = cx.theme;
     let p = brand::palette(th);
     let undo = super::word(node, "undo");
-    let recommended =
-        matches!(node.props.get("recommended"), Some(Value::Bool(true))) && undo != Some("one-way");
+    let recommended = cx.primary == Some(&node.id);
     let (reversal, ink) = match undo {
-        Some("undoable") => ("Can undo", p.muted_foreground),
+        Some("undoable") => ("Can undo", p.sage),
         Some("costly") => ("Costly to undo", p.muted_foreground),
         Some("one-way") => ("Cannot undo", p.destructive),
         _ => ("", p.muted_foreground),
     };
     let why = super::slot(cx, node, 1);
-    let mut card = col()
+    let mut card = wallpaper::glass_panel(th, wallpaper::Glass::Frosted, col(), brand::RADIUS_CARD);
+    if recommended {
+        // A fine copper edge and a few rows of print, clear of the title.
+        let band = dither::Spec {
+            lo: p.sage,
+            hi: p.copper,
+            ..dither::Spec::field(th, cx.seed(node))
+                .place(dither::Place::Canvas)
+                .fade(0.15)
+                .intensity(0.65)
+        };
+        card = card
+            .border_gradient(1., p.copper.alpha(0.62), p.copper.alpha(0.16))
+            .children((th.texture != Texture::Off).then(|| {
+                dither::slot(th, cx.slot_id(node), band)
+                    .absolute(0., 0.)
+                    .w_full()
+                    .h(space::X4)
+            }));
+    }
+    card = card
         .w(width)
         .gap(space::X3)
         .padding(space::X4)
-        .radius(brand::RADIUS_CARD)
-        .fill(p.card)
-        .border(1., if recommended { p.copper } else { p.border })
         .child(
             col()
                 .gap(space::X1)
@@ -159,7 +175,8 @@ pub(crate) fn option<S: 'static>(
                 .child(text::line(th, reversal, text::CAPTION).color(ink))
                 .children(recommended.then(|| text::line(th, "Iris's pick", text::CAPTION).color(p.copper))),
         );
-    if let Some(shown) = crate::act::chip(node, cx.queue) {
+    if let Some(mut shown) = crate::act::chip(node, cx.queue) {
+        shown.primary = recommended;
         let amber = matches!(node.act, Some(ftll_protocol::canvas::Intent::Decide { .. }));
         let (node, queue) = (node.clone(), cx.queue.to_vec());
         let confirm = chip_el(cx, shown, amber).on_press(move |s: &mut S| {
@@ -288,7 +305,8 @@ pub(crate) fn whatif<S: 'static>(
                     .color(p.foreground),
             )
         }));
-    if let Some(shown) = crate::act::confirm_chip(node, step, cx.queue) {
+    if let Some(mut shown) = crate::act::confirm_chip(node, step, cx.queue) {
+        shown.primary = cx.primary == Some(&node.id);
         let (node, queue) = (node.clone(), cx.queue.to_vec());
         out = out.child(
             row()
