@@ -124,6 +124,14 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
         }
         "metric" => {
             let mut value = slot(cx, node, 1);
+            let metric = col()
+                .gap(4.0)
+                .child(text::line(th, slot(cx, node, 0), text::CAPTION).color(p.muted_foreground));
+            if value.is_empty() && matches!(node.props.get("value"), Some(Value::Live(_))) {
+                return Some(
+                    metric.child(text::line(th, "Not reported", text::UI).color(p.muted_foreground)),
+                );
+            }
             if let Some(Value::Text(unit)) = node.props.get("unit")
                 && !value.is_empty()
             {
@@ -133,20 +141,15 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
                 }
                 value.push_str(unit);
             }
-            col()
-                .gap(4.0)
-                .child(text::line(th, slot(cx, node, 0), text::CAPTION).color(p.muted_foreground))
-                .child(
-                    row()
-                        .gap(space::X2)
-                        .child(text::line(th, value, brand::pixel(30., 400., 38.)).color(ink))
-                        .children(match node.props.get("delta") {
-                            Some(Value::Text(d)) => {
-                                Some(text::line(th, d.clone(), text::CAPTION).color(p.live))
-                            }
-                            _ => None,
-                        }),
-                )
+            metric.child(
+                row()
+                    .gap(space::X2)
+                    .child(text::line(th, value, brand::pixel(30., 400., 38.)).color(ink))
+                    .children(match node.props.get("delta") {
+                        Some(Value::Text(d)) => Some(text::line(th, d.clone(), text::CAPTION).color(p.live)),
+                        _ => None,
+                    }),
+            )
         }
         "panel" => {
             let glass_kind = match word(node, "glass") {
