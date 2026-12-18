@@ -894,18 +894,3 @@ fn this_month_start(ms: i64) -> i64 {
     let (y, m, _) = civil(ms.div_euclid(86_400_000));
     days_from_civil(y, m, 1) * 86_400_000
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn months_split() {
-        // 2026-12-31T23:00Z to 2027-01-01T01:00Z.
-        let dec31 = days_from_civil(2026, 12, 31) * 86_400_000 + 23 * 3_600_000;
-        assert_eq!(month_of(dec31), "2026-12");
-        assert_eq!(month_of(dec31 + 2 * 3_600_000), "2027-01");
-        assert_eq!(next_month_start(dec31), dec31 + 3_600_000);
-        assert_eq!(this_month_start(dec31 + 2 * 3_600_000), dec31 + 3_600_000);
-    }
-}

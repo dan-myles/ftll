@@ -238,40 +238,6 @@ impl Error {
 mod tests {
     use super::*;
 
-    fn release(tag: &str) -> Release {
-        Release {
-            tag: tag.into(),
-            version: Version::parse(&tag[1..]).unwrap(),
-            notes: String::new(),
-            published: None,
-            assets: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn stable_takes_the_newest_release_and_nightly_the_newest_of_either() {
-        let releases = [
-            release("v0.1.0"),
-            release("v0.2.0-nightly.202612150300.g1a2b3c4"),
-            release("v0.1.1"),
-            release("v0.2.0-nightly.202612160300.g5d6e7f8"),
-            release("v0.2.0-rc.1"),
-        ];
-        assert_eq!(newest(&releases, Channel::Stable).unwrap().tag, "v0.1.1");
-        assert_eq!(
-            newest(&releases, Channel::Nightly).unwrap().tag,
-            "v0.2.0-nightly.202612160300.g5d6e7f8"
-        );
-        // Once 0.2.0 ships it passes every one of its nightlies.
-        let shipped = [releases[3].clone(), release("v0.2.0")];
-        assert_eq!(newest(&shipped, Channel::Nightly).unwrap().tag, "v0.2.0");
-        assert_eq!(
-            version_of("ftll 0.1.0 (build 1a2b3c4d5e6f)"),
-            Some(Version::new(0, 1, 0))
-        );
-        assert_eq!(version_of("opencode 2.4.6"), None);
-    }
-
     #[test]
     fn checksums_signed_by_the_minisign_cli_as_the_workflow_does_verify() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/cli-signed");

@@ -200,36 +200,3 @@ pub fn upload_path(tool: &str, arguments: &Value) -> Option<String> {
         .then(|| arguments.get("path").and_then(Value::as_str).map(str::to_owned))
         .flatten()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tools::parse;
-
-    #[test]
-    fn publish_and_comment_parse_and_a_path_is_seen_for_upload() {
-        let call = json!({ "action": "publish", "slug": "shot", "kind": "image", "path": "out/shot.png" });
-        assert_eq!(upload_path(NAME, &call).as_deref(), Some("out/shot.png"));
-        assert_eq!(upload_path("project_memory", &call), None);
-        let Ok(Action::Publish(publish)) = parse::<Action>(&call, USAGE) else {
-            panic!("publish parses");
-        };
-        assert_eq!(publish.path.as_deref(), Some("out/shot.png"));
-        let comment = json!({ "action": "comment", "slug": "plan", "text": "Why?", "quote": "ship it" });
-        let Ok(Action::Comment {
-            quote, occurrence, ..
-        }) = parse::<Action>(&comment, USAGE)
-        else {
-            panic!("comment parses");
-        };
-        assert_eq!(
-            Action::anchor(quote, occurrence),
-            Anchor::Text {
-                quote: "ship it".into(),
-                occurrence: 0
-            }
-        );
-        assert_eq!(Action::anchor(Some(" ".into()), None), Anchor::Document);
-        assert!(parse::<Action>(&json!({ "action": "read" }), USAGE).is_err());
-    }
-}

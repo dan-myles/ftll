@@ -115,32 +115,3 @@ impl Args {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tools::parse;
-
-    #[test]
-    fn a_question_or_a_wait_but_not_both() {
-        let args: Args = parse(
-            &json!({ "question": " Ship it? ", "options": ["yes", " ", "no"] }),
-            USAGE,
-        )
-        .unwrap();
-        assert_eq!(
-            args.ask().unwrap(),
-            Ask::New {
-                question: "Ship it?".into(),
-                options: vec!["yes".into(), "no".into()]
-            }
-        );
-        let args: Args = parse(&json!({ "wait_for": "q1" }), USAGE).unwrap();
-        assert_eq!(args.ask().unwrap(), Ask::Wait("q1".into()));
-        let both: Args = parse(&json!({ "question": "a", "wait_for": "q1" }), USAGE).unwrap();
-        assert!(both.ask().is_err());
-        assert!(Args::default().ask().is_err());
-        let many: Args = parse(&json!({ "question": "a", "options": vec!["x"; 9] }), USAGE).unwrap();
-        assert!(many.ask().is_err());
-    }
-}

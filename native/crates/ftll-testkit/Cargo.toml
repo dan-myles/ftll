@@ -23,9 +23,5 @@ reqwest.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 
-[dev-dependencies]
-ftll-client.workspace = true
-tempfile.workspace = true
-
 [lints]
 workspace = true

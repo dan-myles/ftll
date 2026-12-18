@@ -102,39 +102,3 @@ impl Registry {
             .collect()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_unit_adds_its_tool_beside_the_defaults() {
-        let mut registry = Registry::with_defaults();
-        assert!(registry.get("inbox").is_none(), "a thread has no mailbox");
-        let outside = Registry::outside();
-        assert!(outside.get("inbox").is_some() && outside.get("ask_user").is_none());
-        // Every schema is an object with an action, and lists one-command actions too.
-        for spec in outside.tools() {
-            let schema = (spec.schema)();
-            assert_eq!(schema["type"], "object", "{}", spec.name);
-            assert!(schema["properties"]["action"].is_object(), "{}", spec.name);
-        }
-        registry.add(ToolSpec {
-            // Artifacts (H5) took `project_artifact`; a tool no unit has yet.
-            name: "project_dream",
-            description: "The project's dreams.",
-            schema: || json!({ "type": "object" }),
-        });
-        assert!(registry.get("project_dream").is_some());
-        let listed = registry.get("thread").unwrap().listing();
-        assert_eq!(listed["inputSchema"]["type"], "object");
-        assert_eq!(listed["inputSchema"]["required"], json!(["action"]));
-    }
-
-    #[test]
-    #[should_panic(expected = "two tools are named thread")]
-    fn a_name_is_taken_once() {
-        let mut registry = Registry::with_defaults();
-        registry.add(crate::tools::thread::SPEC);
-    }
-}

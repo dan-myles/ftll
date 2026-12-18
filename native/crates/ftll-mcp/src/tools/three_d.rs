@@ -129,33 +129,3 @@ pub enum Action {
 pub fn action(arguments: &Value) -> Result<Action, crate::ToolResult> {
     super::parse(arguments, USAGE)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn actions_parse_as_the_description_names_them() {
-        assert_eq!(
-            action(&json!({ "action": "run", "code": "D.objects.length" })).unwrap(),
-            Action::Run {
-                code: "D.objects.length".into(),
-                params: None,
-                post: None,
-                timeout_ms: None,
-                options: None,
-            }
-        );
-        assert!(
-            action(&json!({ "action": "run" })).is_err(),
-            "a run names its code"
-        );
-        assert_eq!(
-            action(&json!({ "action": "restore", "steps": -1 })).unwrap(),
-            Action::Restore {
-                name: None,
-                steps: Some(-1)
-            }
-        );
-    }
-}

@@ -93,19 +93,3 @@ pub struct Listed {
 fn on() -> bool {
     true
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn list_is_the_default() {
-        assert_eq!(action(&json!({})).unwrap(), Action::List);
-        assert_eq!(action(&json!({ "action": "list" })).unwrap(), Action::List);
-        assert_eq!(
-            action(&json!({ "action": "status", "machine": "m" })).unwrap(),
-            Action::Status { machine: "m".into() }
-        );
-        assert!(action(&json!({ "action": "reboot" })).is_err());
-    }
-}

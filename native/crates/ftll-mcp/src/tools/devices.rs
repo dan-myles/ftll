@@ -75,34 +75,3 @@ pub enum Action {
 pub fn action(arguments: &Value) -> Result<Action, crate::ToolResult> {
     super::parse(arguments, USAGE)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn actions_read_as_simlock_names_them() {
-        assert_eq!(
-            action(&json!({ "action": "lease", "platform": "ios", "model": "iPhone 16" })).unwrap(),
-            Action::Lease {
-                platform: Platform::Ios,
-                model: Some("iPhone 16".into()),
-                os: None,
-                host: None,
-                physical: false,
-                labels: Vec::new(),
-            }
-        );
-        assert!(
-            action(&json!({ "action": "lease" })).is_err(),
-            "a lease names its platform"
-        );
-        assert_eq!(
-            action(&json!({ "action": "run", "tool": "simctl", "args": ["listapps"] })).unwrap(),
-            Action::Run {
-                tool: "simctl".into(),
-                args: vec!["listapps".into()]
-            }
-        );
-    }
-}

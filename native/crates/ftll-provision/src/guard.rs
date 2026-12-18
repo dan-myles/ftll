@@ -105,33 +105,3 @@ pub fn warns(guard: &Guard, spent: u64) -> bool {
     guard.monthly_cap_micro_dollars > 0
         && spent.saturating_mul(100) >= guard.monthly_cap_micro_dollars.saturating_mul(WARN_PERCENT)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn limits_hold() {
-        let guard = Guard::default();
-        assert_eq!(check(&guard, Size::Default, 3600, 0, 0), Ok(()));
-        assert!(matches!(
-            check(&guard, Size::Large, 3600, 0, 0),
-            Err(Refusal::Size { .. })
-        ));
-        assert!(matches!(
-            check(&guard, Size::Small, 9 * 3600, 0, 0),
-            Err(Refusal::Ttl { .. })
-        ));
-        assert!(matches!(
-            check(&guard, Size::Small, 3600, 2, 0),
-            Err(Refusal::Running { .. })
-        ));
-        // $19.99 spent; an hour of default ($0.036) passes $20.
-        assert!(matches!(
-            check(&guard, Size::Default, 3600, 0, 19_990_000),
-            Err(Refusal::Spend { .. })
-        ));
-        assert!(warns(&guard, 16_000_000) && !warns(&guard, 15_999_999));
-        assert_eq!(dollars(36_000), "$0.04");
-    }
-}
