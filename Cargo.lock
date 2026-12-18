@@ -2504,7 +2504,6 @@ dependencies = [
  "bytes",
  "serde",
  "serde_json",
- "tokio",
  "zeroize",
 ]
 

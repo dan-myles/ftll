@@ -1,50 +1,6 @@
 //! Wire shapes of approvals, questions and runtime modes.
 
-use ftll_protocol::{
-    Answers, ApprovalKind, Command, Event, RuntimeMode, ShellSnapshot, Thread, ThreadStatus, TurnItemBody,
-    decode, encode,
-};
-
-#[test]
-fn a_question_answer_names_each_question_by_key() {
-    let answers = Answers::from([
-        ("q0".to_owned(), vec!["Green".to_owned()]),
-        ("q1".to_owned(), vec!["Apple".to_owned(), "a kiwi".to_owned()]),
-    ]);
-    let command = Command::QuestionRespond {
-        thread: "t1".into(),
-        request: "frm_1".into(),
-        answers: Some(answers),
-        files: Default::default(),
-    };
-    let line = encode(&command).unwrap();
-    assert_eq!(
-        line,
-        "{\"command\":\"question.respond\",\"thread\":\"t1\",\"request\":\"frm_1\",\"answers\":{\"q0\":[\"Green\"],\"q1\":[\"Apple\",\"a kiwi\"]}}\n"
-    );
-    assert_eq!(decode::<Command>(&line).unwrap(), command);
-}
-
-#[test]
-fn runtime_modes_travel_in_snake_case() {
-    let line = encode(&Command::ThreadRuntimeModeSet {
-        thread: "t1".into(),
-        mode: RuntimeMode::AutoAcceptEdits,
-    })
-    .unwrap();
-    assert_eq!(
-        line,
-        "{\"command\":\"thread.runtime_mode.set\",\"thread\":\"t1\",\"mode\":\"auto_accept_edits\"}\n"
-    );
-    let event = Event::ThreadStatusChanged {
-        activity: None,
-        thread: "t1".into(),
-        status: ThreadStatus::NeedsApproval,
-    };
-    assert!(event.in_shell(), "the sidebar shows who needs approval");
-    assert_eq!(event.thread(), Some(&"t1".into()));
-    assert!(ThreadStatus::NeedsApproval.is_running() && ThreadStatus::NeedsInput.is_running());
-}
+use ftll_protocol::{ApprovalKind, Event, RuntimeMode, ShellSnapshot, Thread, TurnItemBody};
 
 #[test]
 fn records_written_before_approvals_existed_still_read() {

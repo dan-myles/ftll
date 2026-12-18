@@ -23,9 +23,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-ftll-link.workspace = true
 ftll-release = { workspace = true, features = ["sign"] }
-tokio.workspace = true
 
 [lints]
 workspace = true

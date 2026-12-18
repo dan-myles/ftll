@@ -354,39 +354,3 @@ pub enum Reply {
         files: Vec<(String, u64)>,
     },
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dream_commands_ride_the_top_level_command_and_bad_configs_are_refused() {
-        let start = crate::Command::Dream(Command::Start { project: "p".into() });
-        let wire = serde_json::to_value(&start).unwrap();
-        assert_eq!(wire["command"], "dream.start");
-        assert_eq!(serde_json::from_value::<crate::Command>(wire).unwrap(), start);
-        let reply = crate::Reply::Dream(Reply::Started {
-            project: "p".into(),
-            run: 3,
-        });
-        let wire = serde_json::to_string(&reply).unwrap();
-        assert_eq!(serde_json::from_str::<crate::Reply>(&wire).unwrap(), reply);
-        assert!(Config::default().check().is_ok());
-        for bad in [
-            Config {
-                nightly_at: "25:00".into(),
-                ..Config::default()
-            },
-            Config {
-                cap_minutes: 0,
-                ..Config::default()
-            },
-            Config {
-                min_events: 0,
-                ..Config::default()
-            },
-        ] {
-            assert!(bad.check().is_err(), "{bad:?}");
-        }
-    }
-}

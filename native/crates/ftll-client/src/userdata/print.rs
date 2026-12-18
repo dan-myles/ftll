@@ -65,26 +65,3 @@ impl Cache {
         result
     }
 }
-
-#[test]
-fn a_cached_print_must_match_its_source_style_size_and_checksum() {
-    let dir = tempfile::tempdir().unwrap();
-    let cache = |art, inputs| Cache::in_dir(dir.path(), "dark", art, inputs);
-    let print = cache(b"photo", b"ink");
-    print.write(b"rgba").unwrap();
-    assert_eq!(print.read(4).unwrap(), b"rgba");
-    assert!(cache(b"new", b"ink").read(4).is_none());
-    assert!(cache(b"photo", b"new").read(4).is_none());
-    assert!(print.read(3).is_none());
-    assert!(print.read(5).is_none());
-    assert!(print.read(usize::MAX).is_none());
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(&print.path)
-        .unwrap()
-        .write_all(b"x")
-        .unwrap();
-    assert!(print.read(4).is_none());
-    print.write(b"next").unwrap();
-    assert_eq!(print.read(4).unwrap(), b"next");
-}

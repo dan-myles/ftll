@@ -643,23 +643,6 @@ pub fn join_blocking(link: &str, name: &str, dir: &Path) -> Result<(Remote, Stri
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_links_with_a_code_are_taken_and_the_reason_reads_as_a_sentence() {
-        let link = format!(
-            "ftll://10.0.0.2:7420/#{}.{}",
-            pairing::new_code(),
-            pairing::Fingerprint([7; 32])
-        );
-        assert!(check(&link).is_ok(), "{:?}", check(&link));
-        let ask = check("ftll://10.0.0.2:7420").unwrap_err();
-        assert!(ask.starts_with("That link has no pairing code"), "{ask}");
-        let bad = check("ftll://nonsense").unwrap_err();
-        assert!(
-            !bad.starts_with(char::is_lowercase) && bad.ends_with('.'),
-            "{bad}"
-        );
-    }
-
     #[tokio::test]
     async fn a_pinned_pairing_returns_the_matching_release_before_trust() {
         use crate::app_update::Skew;

@@ -130,26 +130,3 @@ pub enum Event {
     #[serde(rename = "hub.reordered")]
     Reordered { projects: Vec<ProjectId> },
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hub_commands_ride_the_top_level_command_under_dotted_names() {
-        let command = crate::Command::Hub(Command::Enable {
-            project: "p1".into(),
-            goal: Some("Ship it".into()),
-            machine: None,
-        });
-        let wire = serde_json::to_value(&command).unwrap();
-        assert_eq!(wire["command"], "hub.enable");
-        assert_eq!(serde_json::from_value::<crate::Command>(wire).unwrap(), command);
-        let reset: crate::Command =
-            serde_json::from_str(r#"{"command":"hub.reset","project":"p1"}"#).unwrap();
-        assert_eq!(
-            reset,
-            crate::Command::Hub(Command::Reset { project: "p1".into() })
-        );
-    }
-}

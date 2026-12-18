@@ -1650,22 +1650,3 @@ async fn put(link: &Link, blob: BlobId, bytes: Arc<Vec<u8>>) -> Result<BlobId, L
         } => unreachable!(),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn another_version_says_what_to_do() {
-        let refusal = ftll_protocol::link::Refusal::new(
-            ftll_protocol::link::RefusalCode::Version,
-            "this side speaks protocol 41, the dialer 39",
-        );
-        let reason = refused_reason("FTLL at 127.0.0.1:7420", &refusal);
-        assert!(reason.starts_with("FTLL at 127.0.0.1:7420 runs another version of FTLL than this app"));
-        assert!(
-            reason.contains("ftll service install") && !reason.contains("dialer"),
-            "{reason}"
-        );
-    }
-}

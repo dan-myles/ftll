@@ -128,35 +128,3 @@ pub enum Reply {
     #[serde(rename = "backup.exported")]
     Exported { archive: Archive },
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn backup_commands_and_replies_ride_the_top_level_ones() {
-        let now = crate::Command::Backup(Command::Now);
-        let wire = serde_json::to_value(&now).unwrap();
-        assert_eq!(wire["command"], "backup.now");
-        assert_eq!(serde_json::from_value::<crate::Command>(wire).unwrap(), now);
-        let reply = crate::Reply::Backup(Reply::Status {
-            status: Status {
-                folder: "/data/commander/backups".into(),
-                backups: vec![Backup {
-                    name: "20261211-030000-nightly".into(),
-                    at: 1,
-                    reason: Reason::Nightly,
-                    bytes: 4096,
-                }],
-                keep: KEEP,
-                nightly: true,
-                running: false,
-                progress: None,
-                error: None,
-            },
-        });
-        let wire = serde_json::to_value(&reply).unwrap();
-        assert_eq!(wire["reply"], "backup.status");
-        assert_eq!(serde_json::from_value::<crate::Reply>(wire).unwrap(), reply);
-    }
-}

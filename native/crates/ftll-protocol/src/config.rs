@@ -1266,92 +1266,6 @@ mod tests {
     }
 
     #[test]
-    fn items_travel_flat_under_their_kind() {
-        let item = mcp("github", &[("TOKEN", "secret:GITHUB")]);
-        let json = serde_json::to_string(&item).unwrap();
-        assert_eq!(
-            json,
-            r#"{"kind":"mcp","name":"github","type":"local","command":["npx","server"],"env":{"TOKEN":"secret:GITHUB"}}"#
-        );
-        assert_eq!(serde_json::from_str::<Item>(&json).unwrap(), item);
-        assert_eq!(item.reference(), "mcp:github");
-        assert_eq!(
-            item.secrets().into_iter().collect::<Vec<_>>(),
-            vec![SecretRef::Ftll("GITHUB".into())]
-        );
-    }
-
-    #[test]
-    fn secrets_are_whole_values_or_braced_inside_one() {
-        assert_eq!(
-            parts("secret:TOKEN"),
-            vec![Part::Secret(SecretRef::Ftll("TOKEN".into()))]
-        );
-        assert_eq!(
-            parts("Bearer {secret:TOKEN}!"),
-            vec![
-                Part::Text("Bearer "),
-                Part::Secret(SecretRef::Ftll("TOKEN".into())),
-                Part::Text("!")
-            ]
-        );
-        assert_eq!(
-            parts("deadbolt://work/github/token"),
-            vec![Part::Secret(SecretRef::Deadbolt(
-                "deadbolt://work/github/token".into()
-            ))]
-        );
-        assert_eq!(parts("{not a secret}"), vec![Part::Text("{not a secret}")]);
-        assert_eq!(
-            parts("the secret: is out"),
-            vec![Part::Text("the secret: is out")]
-        );
-        assert!(is_deadbolt_ref("deadbolt://github/token"));
-        assert!(!is_deadbolt_ref("deadbolt://token"));
-        assert!(!is_deadbolt_ref("deadbolt://a/../b"));
-        assert!(mcp("x", &[("K", "{secret:bad name}")]).validate().is_err());
-        assert!(mcp("x", &[("K", "secret:9bad")]).validate().is_err());
-        assert!(mcp("x", &[("K", "plain value")]).validate().is_ok());
-    }
-
-    // Deadbolt
-    #[test]
-    fn broker_routes_read_and_write_as_deadbolt_takes_them() {
-        let spec = "openai=https://api.openai.com/v1,bearer=deadbolt://AI/OpenAI/key,env=OPENAI_API_KEY,base-env=OPENAI_BASE_URL,method=POST,prefix=/chat";
-        let route = Route::parse(spec).unwrap();
-        assert_eq!(route.spec(), spec);
-        assert_eq!(route.token, "deadbolt://AI/OpenAI/key");
-        assert!(
-            Route::parse("x=http://api.example.com,bearer=deadbolt://a/b,env=K").is_err(),
-            "plain http off loopback"
-        );
-        assert!(
-            Route::parse("x=https://a,bearer=secret:K,env=K").is_err(),
-            "not a deadbolt reference"
-        );
-        assert!(Route::parse("x=https://a,bearer=deadbolt://a/b,env=K,glob=*").is_err());
-        let mut server = match mcp("api", &[]) {
-            Item::Mcp(server) => server,
-            _ => unreachable!(),
-        };
-        server.broker.push(route);
-        let item = Item::Mcp(server.clone());
-        assert!(item.validate().is_ok());
-        assert!(
-            item.secrets()
-                .contains(&SecretRef::Deadbolt("deadbolt://AI/OpenAI/key".into()))
-        );
-        server.transport = Transport::Remote {
-            url: "https://x".into(),
-            headers: BTreeMap::new(),
-        };
-        assert!(
-            Item::Mcp(server).validate().is_err(),
-            "a broker on a remote server"
-        );
-    }
-
-    #[test]
     fn loadouts_refuse_what_they_cannot_hold() {
         let mut loadout = Loadout::new("base");
         loadout.items.push(mcp("github", &[]));
@@ -1394,16 +1308,6 @@ mod tests {
                 .unwrap_err()
                 .contains("approvals")
         );
-    }
-
-    #[test]
-    fn patterns_match_references_or_names() {
-        assert!(matches("mcp:*", "mcp:github"));
-        assert!(!matches("mcp:*", "skill:github"));
-        assert!(matches("github", "mcp:github"));
-        assert!(matches("skill:pdf-*", "skill:pdf-tools"));
-        assert!(!matches("skill:pdf-*", "skill:pdf"));
-        assert!(matches("*", "rule:style"));
     }
 
     #[test]

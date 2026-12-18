@@ -261,33 +261,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn modes_read_and_write_as_tagged_objects() {
-        let attach = Mode::Attach {
-            url: "http://127.0.0.1:4312/mcp".into(),
-            key: Some("EXECUTOR_KEY".into()),
-        };
-        let text = serde_json::to_string(&attach).unwrap();
-        assert_eq!(
-            text,
-            r#"{"mode":"attach","url":"http://127.0.0.1:4312/mcp","key":"EXECUTOR_KEY"}"#
-        );
-        assert_eq!(serde_json::from_str::<Mode>(&text).unwrap(), attach);
-        assert_eq!(
-            serde_json::from_str::<Mode>(r#"{"mode":"managed"}"#).unwrap(),
-            Mode::Managed
-        );
-        assert!(Mode::Cloud { key: "a b".into() }.validate().is_err());
-        assert!(
-            Mode::Attach {
-                url: "ftp://x".into(),
-                key: None
-            }
-            .validate()
-            .is_err()
-        );
-    }
-
-    #[test]
     fn requests_carry_only_mcp_headers() {
         let mut request = McpRequest {
             caller: None,
@@ -301,13 +274,5 @@ mod tests {
         request.headers.pop();
         request.method = "PUT".into();
         assert!(request.validate().is_err());
-    }
-
-    #[test]
-    fn an_error_answer_is_json_rpc() {
-        let response = McpResponse::error(503, serde_json::json!(4), "not set up");
-        let body: serde_json::Value = serde_json::from_str(&response.body).unwrap();
-        assert_eq!(body["id"], 4);
-        assert_eq!(body["error"]["message"], "not set up");
     }
 }

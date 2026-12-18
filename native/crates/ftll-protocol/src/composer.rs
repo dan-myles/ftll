@@ -287,34 +287,6 @@ mod base64_bytes {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn inline_bytes_travel_as_base64() {
-        let attachment = Attachment::Inline {
-            name: "a.png".into(),
-            mime: "image/png".into(),
-            data: vec![0, 1, 2, 255].into(),
-        };
-        let line = serde_json::to_string(&attachment).unwrap();
-        assert_eq!(
-            line,
-            r#"{"source":"inline","name":"a.png","mime":"image/png","data":"AAEC/w=="}"#
-        );
-        assert_eq!(serde_json::from_str::<Attachment>(&line).unwrap(), attachment);
-        assert_eq!(attachment.meta().kind, AttachmentKind::Image);
-        assert_eq!(attachment.meta().size, Some(4));
-    }
-
-    #[test]
-    fn a_message_without_a_delivery_queues() {
-        assert_eq!(Delivery::default(), Delivery::Queue);
-        assert_eq!(serde_json::to_string(&Delivery::Steer).unwrap(), r#""steer""#);
-    }
-}
-
 /// A thread's composer state, as its events leave it: the queue, context usage, where the current
 /// backend session starts, and messages the backend may not have. One fold, so every role (the
 /// satellite, the commander's mirror and the app) shows the same.

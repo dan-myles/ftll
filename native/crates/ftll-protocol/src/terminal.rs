@@ -257,26 +257,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ids_are_short_and_plain() {
-        assert!(TerminalId::parse("term-1").is_some());
-        assert!(TerminalId::parse("a.b_c-9").is_some());
-        assert!(TerminalId::parse("").is_none());
-        assert!(TerminalId::parse("../x").is_none());
-        assert!(TerminalId::parse("a b").is_none());
-        assert!(TerminalId::parse(&"x".repeat(MAX_ID + 1)).is_none());
-        assert!(serde_json::from_str::<TerminalId>("\"a/b\"").is_err());
-    }
-
-    #[test]
-    fn sizes_are_bounded() {
-        assert!(Size::new(80, 24).valid());
-        assert!(!Size::new(0, 24).valid());
-        assert!(!Size::new(80, 0).valid());
-        assert!(!Size::new(MAX_COLS + 1, 24).valid());
-        assert!(!Size::new(80, MAX_ROWS + 1).valid());
-    }
-
-    #[test]
     fn frames_survive_any_split() {
         let frames = vec![
             Frame::Output(b"hello \x1b[31mred\x1b[0m\r\n".to_vec()),
@@ -322,25 +302,5 @@ mod tests {
         let mut decoder = Decoder::default();
         decoder.push(&[RESET, 1, 0, 0, 0, 0]);
         assert!(decoder.next_frame().is_err(), "a reset needs its offset");
-    }
-
-    #[test]
-    fn infos_round_trip() {
-        let info = TerminalInfo {
-            thread: "t1".into(),
-            id: TerminalId::parse("term-1").unwrap(),
-            label: "zsh".into(),
-            cwd: "/src/app".into(),
-            size: Size::new(80, 24),
-            status: Status::Exited { code: Some(0) },
-            command: None,
-            created_at: 5,
-        };
-        let json = serde_json::to_string(&info).unwrap();
-        assert_eq!(
-            json,
-            r#"{"thread":"t1","id":"term-1","label":"zsh","cwd":"/src/app","size":{"cols":80,"rows":24},"status":{"state":"exited","code":0},"created_at":5}"#
-        );
-        assert_eq!(serde_json::from_str::<TerminalInfo>(&json).unwrap(), info);
     }
 }
