@@ -510,6 +510,26 @@ docs/canvas/gallery` prints the first four.
 | Tokens: the language against the same canvases as JSON ops | 1,966 against 7,020: 3.6× fewer (seven canvases; Opus 5.5's tokenizer through `count_tokens`) |
 | Tokens before the first line paints | 1 to 3 for the first statement, after the fence's 3 |
 
+**Live run** (`scripts/canvas-live.sh`, 2026-12-18): a throwaway `ftll up` whose OpenCode
+reached Claude Sonnet 5.5 through Dan's gateway, asked in Construct mode "The iOS checkout fix is
+ready, but its review won't finish until tomorrow morning and two tests on that path are flaky.
+Should I ship it tonight or wait?". Iris streamed a 12-line canvas block in its reply (a compare
+of the two options with deltas and undo, a deadline, a middle path, two chips); the scene
+`canvas-live` replays it verbatim.
+
+| What | Result |
+| --- | --- |
+| Lines streamed, patched, refused | 12, 12, 0 |
+| From the delta that finished a line to its patch at the app | p50 0.43 ms, max 0.52 ms |
+| From the question to the first canvas line | 55.4 s (Iris reasoned and called tools first) |
+| From the first canvas line to its patch at the app | 0.4 ms; the app paints it on its next frame |
+| Tokens of the block, language against the same canvas as JSON | 394 against 1,010 (2.6×) |
+
+In a second live run Iris drafted the block in its reasoning and drew it with `apply` after its
+answer, so nothing painted while it wrote. `apply`'s answer now says to draw in the reply, the
+tool's description and the chief's instructions say so too, and `describe` lists every live
+source's fields (Iris had avoided bindings because it couldn't see them).
+
 The JSON side is the compact JSON of the ops each canvas compiles to, the least a JSON tool call
 would carry. A component's use counts once in the language and once per part in JSON, which is
 why `16-fleet` is 7.2× smaller. Time to first paint while streaming is dominated by the model: a
@@ -593,8 +613,9 @@ from the link, never from arguments):
 
 `chat`, `->` and the rest are statements of the language, so there is one way to draw. The skill
 is `ftll-commander/src/canvas/skill.md` (G3): the grammar in brief, examples and the house rules.
-`describe` leads with it, and the chief's per-turn instruction tells Iris to call `describe` before
-it draws. Seeding it into the Drive as `skills/canvas.md` as well is still to do. The rules:
+`describe` leads with it, the Construct seeds it into the chief's Drive as `skills/canvas.md` at
+each open (written again when a build carries new text), and the chief's per-turn instruction
+tells Iris to draw in its reply and call `describe` first. The rules:
 
 - Start from the decision: what does Dan need to decide, and what would he need to see to decide
   it well and fast? Situation, options with their deltas and undo, the recommendation and why,
