@@ -9,9 +9,6 @@ use ftll_protocol::{Command, Event, EventRecord, MachineId, Project, Reply, Stre
 use ftll_testkit::fleet::Launcher;
 use ftll_testkit::{Client, Fleet};
 
-mod changes;
-mod move_ui;
-mod swarms;
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
 const WAIT: Duration = Duration::from_secs(60);

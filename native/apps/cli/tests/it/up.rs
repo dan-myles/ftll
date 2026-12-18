@@ -72,46 +72,17 @@ async fn home_online(client: &mut Client) -> machine::Machine {
     }
 }
 
-#[cfg(unix)]
-mod activity;
-#[cfg(target_os = "macos")]
-mod approvals;
-#[cfg(unix)]
-mod autopilot;
 #[cfg(target_os = "macos")]
 mod construct;
 #[cfg(unix)]
-mod credentials;
-#[cfg(unix)]
-mod drafts;
-#[cfg(unix)]
-mod forge;
-#[cfg(unix)]
 mod git;
-#[cfg(target_os = "macos")]
-mod github;
 #[cfg(unix)]
 mod hubs;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 #[cfg(unix)]
-mod navigation;
-#[cfg(unix)]
-mod operations;
-#[cfg(unix)]
-mod placement;
-#[cfg(unix)]
-mod reading;
-#[cfg(target_os = "macos")]
-// H1: the Artifact Studio, live in the desktop's webview.
-mod studio;
-#[cfg(unix)]
 mod swarm_ui;
-#[cfg(target_os = "macos")]
-mod thread_windows;
 
-// Onboarding
-mod onboarding;
 
 #[cfg(unix)]
 async fn gateway_thread(data: &Path, folder: &Path) -> (Up, Client, ftll_protocol::Thread) {

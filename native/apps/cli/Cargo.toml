@@ -32,7 +32,6 @@ tracing-subscriber.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-ftll-chart.workspace = true
 base64.workspace = true
 sha2.workspace = true
 ftll-release = { workspace = true, features = ["sign"] }
