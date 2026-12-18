@@ -415,32 +415,3 @@ pub async fn bootstrap(ctx: &Ctx, boot: Bootstrap) -> Done {
         Err(error) => Done::fresh(ToolResult::error(error.message)),
     }
 }
-
-// Seams for tests.
-
-/// Drops `project`'s kept bootstrap result, as a crash between the last seed and keeping it would.
-#[doc(hidden)]
-pub fn forget_result(core: &Core, project: &ProjectId) -> crate::Result<()> {
-    core.conn().execute(
-        "UPDATE hub_bootstraps SET result = NULL WHERE project = ?1",
-        [project.as_str()],
-    )?;
-    Ok(())
-}
-
-/// What `project` holds that a bootstrap seeds: tasks, artifacts, revisions of its rules and
-/// bootstrap wake events.
-#[doc(hidden)]
-pub fn seeded(core: &Core, project: &ProjectId) -> crate::Result<(u32, u32, u32, u32)> {
-    let conn = core.conn();
-    let count = |sql: &str| -> crate::Result<u32> {
-        let n: i64 = conn.query_row(sql, [project.as_str()], |r| r.get(0))?;
-        Ok(u32::try_from(n).unwrap_or_default())
-    };
-    Ok((
-        count("SELECT count(*) FROM board_tasks WHERE project = ?1")?,
-        count("SELECT count(*) FROM artifacts WHERE project = ?1")?,
-        count("SELECT count(*) FROM memory_revisions WHERE project = ?1 AND path = 'INSTRUCTIONS.md'")?,
-        count("SELECT count(*) FROM hub_inbox WHERE project = ?1 AND origin LIKE 'bootstrap:%'")?,
-    ))
-}

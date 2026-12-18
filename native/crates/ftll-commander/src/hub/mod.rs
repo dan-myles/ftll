@@ -247,14 +247,6 @@ impl Signal {
 #[derive(Default)]
 pub struct Shared {
     last: tokio::sync::Mutex<Option<(u64, std::time::Instant, Arc<Hubs>)>>,
-    reads: std::sync::atomic::AtomicU64,
-}
-
-impl Shared {
-    /// How many snapshots it has read.
-    pub fn reads(&self) -> u64 {
-        self.reads.load(std::sync::atomic::Ordering::Relaxed)
-    }
 }
 
 /// A PM thread on its way: where, under which request id, and why.
@@ -993,7 +985,6 @@ pub async fn read_hubs(commander: &Commander) -> Result<Hubs, RpcError> {
         .read(|core| snapshot(core, ftll_store::now()))
         .await
         .map_err(RpcError::internal)?;
-    shared.reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     *last = Some((version, std::time::Instant::now(), Arc::new(hubs.clone())));
     Ok(hubs)
 }

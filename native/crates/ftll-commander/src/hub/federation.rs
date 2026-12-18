@@ -272,17 +272,3 @@ pub async fn list_hubs(ctx: &Ctx) -> Done {
         Err(error) => Done::fresh(ToolResult::error(error.to_string())),
     }
 }
-
-/// Inbox events of `project` that other projects' orchestrators sent, oldest first, as
-/// `(event, detail)`: a seam for tests.
-#[doc(hidden)]
-pub fn received(core: &Core, project: &ProjectId) -> crate::Result<Vec<(u64, String)>> {
-    let mut statement = core.conn().prepare(
-        "SELECT i.id, i.detail FROM hub_messages m JOIN hub_inbox i ON i.id = m.inbox
-          WHERE m.target = ?1 ORDER BY i.id",
-    )?;
-    let rows = statement.query_map([project.as_str()], |r| {
-        Ok((u64::try_from(r.get::<_, i64>(0)?).unwrap_or_default(), r.get(1)?))
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
