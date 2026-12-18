@@ -172,11 +172,20 @@ touched in the last 10 minutes. Incremental state is only a cache: a deleted ent
 crate's next build slower, nothing else. Without a cap, one unit's incremental state grew from 22
 to 37 GB in an hour.
 
+Past `FTLL_CHECK_DEPS_GB` (24 unless set), it also prunes `debug/deps`: it keeps every output the
+workspace's build, clippy and test binaries use now, as Cargo lists them (fresh units included,
+binaries matched to their copy in `target/debug` by name and size), and anything written in the
+last `FTLL_CHECK_DEPS_GRACE_MIN` minutes (10). After a prune with no grace, the build, clippy and
+`cargo test --no-run` compiled nothing. Most of `deps` is object files that share their blocks
+with the incremental state, so the prune frees old hashes, not those.
+
 ## What's left
 
 - A protocol change reaches 16 of 24 crates, including the commander's and the satellite's
   simulations (860 s and 300 s of the hourly run), so it can't reach 15 s without making those
   faster.
 - The design gates hold the process's font set while a scene is open, and the 3D fixtures wait
-  for their decodes, which removed two causes of load flakes. Still open: the rest gate saw one
-  frame in `ob-connect-asking` once in 6 runs with 6 test threads, so the fast tier stays at 4.
+  for their decodes, and lay out every fallback face before the first scene opens (a fallback
+  loaded mid-check re-measured other scenes' text). Still open with 6 test threads: the live
+  dither count runs over (66 to 68 frames in 2 s, 4 of 20 checks), because glyph `uv` moves in the
+  process's shared atlas and the live fingerprint counts it. So the fast tier stays at 4 threads.
