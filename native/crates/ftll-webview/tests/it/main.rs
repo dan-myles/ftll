@@ -9,7 +9,7 @@
 //! - is replaced in place by `Studio::load`, whose new document speaks again.
 //!
 //! It needs AppKit's main thread and a login session, so it runs only with `FTLL_WEBVIEW_PROBE=1`
-//! (`scripts/e2e/studio-probe.sh`), and says it skipped otherwise.
+//! (`FTLL_WEBVIEW_PROBE=1 cargo test -p ftll-webview --test it`), and says it skipped otherwise.
 
 fn main() {
     if std::env::var_os("FTLL_WEBVIEW_PROBE").is_none() {

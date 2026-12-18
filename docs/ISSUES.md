@@ -149,23 +149,4 @@ report the same problem again. The original report stays private.
 
 ## 8. Tests
 
-- `cargo test -p ftll-commander --test it tools::issues::`, with two satellites on the scripted
-  backend calling `ftll_issue` over their satellites' MCP endpoints:
-  - a report is filed with FTLL's context, including the satellite's branch and revision;
-  - the same problem from another machine joins it, a different one opens another, and `search`
-    finds the first;
-  - the app lists and reads them;
-  - a person triages and merges;
-  - a looping agent is cut off;
-  - a locked vault refuses a report;
-  - a canary secret and a bearer token appear in no reply and no issue row, while hosts and paths
-    stay.
-- `tools::issues::an_issue_reaches_the_swarm_and_becomes_a_board_task`: with the hub on, a filed
-  issue lands in its inbox and fires `issue_filed`. The PM, given triage, triages and merges,
-  while a worker is refused. Make a task runs once, and the task finishing shows on the issue.
-- `swarm_simulation::cleanup_survives_lost_replies_and_a_crash_after_the_merge` covers one
-  activation for multiple reports, Pause, the daily cap, a lost worker reply, a late PR link,
-  a mismatched branch, a restart after merge and a cancellation before dispatch.
-- `tools::chief::cleanup_decisions_respect_repository_settings_and_only_people_can_answer`
-  checks repository boundaries, retries, agent refusal and stale decisions over live links.
 - `cargo test -p ftll-commander --lib feedback::` covers the scrubber's shapes, and what it keeps.

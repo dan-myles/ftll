@@ -8,7 +8,7 @@
 //! service, and on macOS that `FTLL.app`'s embedded `ftll` is the version the bundle says. With a
 //! commander running, it reports how other machines reach it: its iroh key, the relay mode and
 //! whether its relay is reachable, and whether each link goes direct, on the LAN or relayed.
-//! It notes whether the GitHub CLI (`gh`, or `FTLL_GH`) is there and signed in, for pull requests.
+//! It notes whether the GitHub CLI (`gh`) is there and signed in, for pull requests.
 //!
 //! `--json` prints the findings as one JSON array instead (`ftll_protocol::machine::Finding`):
 //! what a satellite answers `machine.diagnose` with, for the app's Diagnostics page.
@@ -462,13 +462,10 @@ fn opencode(binary: Option<&Path>) -> Finding {
 }
 
 // Git actions
-/// Whether pull requests can work: `gh` (or `FTLL_GH`) found and signed in. Only a note when not:
+/// Whether pull requests can work: `gh` found and signed in. Only a note when not:
 /// FTLL runs without it and hides pull requests.
 fn github_cli() -> Finding {
-    let found = match std::env::var_os("FTLL_GH") {
-        Some(bin) => Some(PathBuf::from(bin)).filter(|p| p.is_file()),
-        None => on_path("gh"),
-    };
+    let found = on_path("gh");
     let signed_in = found.as_deref().map(|bin| {
         let mut command = Command::new(bin);
         command

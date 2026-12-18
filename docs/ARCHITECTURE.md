@@ -413,8 +413,7 @@ beside an agent using git in the same checkout. What git prints is read by pure 
   the checkout or the supported Husky layout.
 - **Pull requests** (`git/forge.rs`, `git/gitlab.rs`, `git/pr.rs`). The satellite checks the
   checkout's remote before checking sign-in. For GitHub, sign in on the Construct with
-  `gh auth login` or set `github.token` in Settings. Only test builds use `FTLL_GH` on a
-  satellite. For GitLab, run `glab auth login` on the satellite. `FTLL_GLAB` overrides its path.
+  `gh auth login` or set `github.token` in Settings. For GitLab, run `glab auth login` on the satellite. `FTLL_GLAB` overrides its path.
   GitLab defaults to gitlab.com. Set `FTLL_GITLAB_HOST` on the satellite for a private host.
   GitLab reads the latest 100 notes and the head pipeline. It supports opening and linking
   merge requests, comments, approvals without a comment, merge or squash at a reviewed SHA,

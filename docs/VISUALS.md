@@ -96,8 +96,8 @@ scatters have a legend. Never both.
 FTLL injects its tokens, then its stylesheet, then the agent's own styles. Plain HTML already
 looks like FTLL: Space Grotesk and JetBrains Mono, the type scale, hairline tables, `raised` ground. The
 tokens are generated from `ftll-design` (`theme::visual::css_tokens`) into
-`native/crates/ftll-visual/assets/tokens-{dark,light}.css`; `ftll-design`'s tests fail when they
-drift (`FTLL_BLESS=1` rewrites them).
+`native/crates/ftll-visual/assets/tokens-{dark,light}.css`. Nothing checks that they match since
+the 2026-12-18 test cut, so regenerate them whenever a token changes.
 
 ### Classes
 

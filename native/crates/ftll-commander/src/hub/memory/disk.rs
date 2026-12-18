@@ -105,8 +105,7 @@ fn folders(base: &Path, parts: &[&str]) -> Result<PathBuf, DiskError> {
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// Writes `text` as memory file `path` (checked by `check_path`) of `project`, atomically.
-/// `crash` stops after the rename, as a crash there would, for tests.
-pub fn write(base: &Path, project: &ProjectId, path: &str, text: &str, crash: bool) -> Result<(), DiskError> {
+pub fn write(base: &Path, project: &ProjectId, path: &str, text: &str) -> Result<(), DiskError> {
     let [a, b, c] = parts(project);
     let (folder, name) = match path.split_once('/') {
         Some((folder, name)) => (Some(folder), name),
@@ -146,11 +145,6 @@ pub fn write(base: &Path, project: &ProjectId, path: &str, text: &str, crash: bo
     }
     if let Ok(dir) = std::fs::File::open(&dir) {
         let _ = dir.sync_all();
-    }
-    if crash {
-        return Err(DiskError::Io(std::io::Error::other(
-            "stopped after the rename, as a crash would",
-        )));
     }
     Ok(())
 }

@@ -88,8 +88,6 @@ pub struct Core {
     links: HashMap<MachineId, Generation>,
     feeds: HashMap<LogId, Generation>,
     next_generation: u64,
-    /// A test seam: the next ingest stops after its mirror commit, as a crash there would.
-    crash_after_mirror: bool,
     // Hub core
     /// Bumped when a mirrored event may change a hub.
     hub: crate::hub::Signal,
@@ -247,7 +245,6 @@ impl Core {
             links: HashMap::new(),
             feeds: HashMap::new(),
             next_generation: 1,
-            crash_after_mirror: false,
             home: None,
             hub: crate::hub::Signal::default(),
             clock: None,
@@ -713,9 +710,6 @@ impl Core {
         // Set before the relay and cleared once it commits, so a relay that failed is retried
         // with the next batch instead of being skipped.
         mirror.unrelayed |= mirrored.iter().any(|record| record.event.in_shell());
-        if std::mem::take(&mut self.crash_after_mirror) {
-            return Err(Error::Crashed);
-        }
         let relayed = if mirror.unrelayed {
             let (from, through) = (mirror.relayed, mirror.last);
             let shell = mirror.store()?.events_after(from, None)?;
@@ -786,13 +780,6 @@ impl Core {
         }
         self.publish(&relayed);
         Ok(relayed)
-    }
-
-    /// Makes the next [`Core::ingest`] stop after its mirror commit and fail, as a crash between
-    /// the mirror's commit and the relay's would. For simulations and tests.
-    #[doc(hidden)]
-    pub fn crash_after_next_mirror(&mut self) {
-        self.crash_after_mirror = true;
     }
 
     // Reads

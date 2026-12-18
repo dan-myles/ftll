@@ -1,5 +1,4 @@
-//! Socket Mode and Slack Web API. Production has no configurable endpoint. A test builds
-//! its own API with a loopback listener, a plain WebSocket and dummy tokens.
+//! Socket Mode and Slack Web API. There is no configurable endpoint.
 
 use super::{Commander, Connection, Duration, SecretValue, Value, Weak, home, json, receive};
 use futures_util::{SinkExt, StreamExt};
@@ -20,17 +19,6 @@ pub(super) struct Api {
 }
 
 impl Api {
-    // Even a missing or invalid fixture address must never send tests to Slack.
-    #[cfg(feature = "test-seams")]
-    pub(super) fn slack() -> Option<Self> {
-        let address = std::env::var("FTLL_TEST_SLACK_ADDR")
-            .ok()?
-            .parse::<std::net::SocketAddr>()
-            .ok()?;
-        (address.ip() == std::net::Ipv4Addr::LOCALHOST).then(|| Self::local(address))
-    }
-
-    #[cfg(not(feature = "test-seams"))]
     pub(super) fn slack() -> Option<Self> {
         let tls =
             rustls::ClientConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
@@ -50,21 +38,6 @@ impl Api {
             base: "https://slack.com/api".into(),
             connector: Connector::Rustls(tokio_rustls::TlsConnector::from(std::sync::Arc::new(tls))),
         })
-    }
-
-    #[cfg(any(test, feature = "test-seams"))]
-    pub(super) fn local(addr: std::net::SocketAddr) -> Self {
-        assert!(addr.ip().is_loopback());
-        Self {
-            client: reqwest::Client::builder()
-                .no_proxy()
-                .timeout(DEADLINE)
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .unwrap(),
-            base: format!("http://{addr}"),
-            connector: Connector::Plain,
-        }
     }
 
     async fn call(&self, method: &str, token: &SecretValue, body: &Value) -> Option<Value> {
@@ -172,12 +145,6 @@ impl Api {
         let allowed = url.scheme() == "wss"
             && url.host_str()?.ends_with(".slack.com")
             && url.port_or_known_default() == Some(443);
-        #[cfg(any(test, feature = "test-seams"))]
-        let allowed = if matches!(self.connector, Connector::Plain) {
-            url.scheme() == "ws" && url.host_str()? == "127.0.0.1"
-        } else {
-            allowed
-        };
         if !allowed {
             return None;
         }

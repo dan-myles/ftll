@@ -2,8 +2,8 @@
 //!
 //! The commander renders an agent's HTML with Blitz (`ftll-visual`), which can't link Rune, so it
 //! reads the tokens as text: [`css_tokens`] writes them, the files under
-//! `crates/ftll-visual/assets/` hold what it wrote, and `tests/it/design.rs` fails when the two
-//! differ (`FTLL_BLESS=1` rewrites them). One source, no dependency edge.
+//! `crates/ftll-visual/assets/` hold what it wrote. Nothing checks that the two match, so rewrite
+//! the files when a token changes. One source, no dependency edge.
 //!
 //! **Series.** Keep the first series teal so it stays distinct from the third (green)
 //! when the live lamp switches to mint. The second and fourth use pink and violet.

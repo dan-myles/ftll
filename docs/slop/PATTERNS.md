@@ -106,3 +106,26 @@ moves with every unrelated change, so S1 lowers it by hand each run instead. qnt
 holds: a ratchet stops new uses but does nothing to remove old ones, which is why each run also
 drains what's free.
 
+
+## 6. A test seam goes with its last test, and a test-only feature reaches workspace binaries (2026-12-18)
+
+**Found.** The 2026-12-18 test cut deleted the e2e tests but left what they drove: four env-var and
+file seams in `ftll-commander` and `ftll-satellite` behind a `test-seams` feature, plus two seams
+compiled into every build (a global mutex locked on each memory write, and a flag checked on each
+mirror ingest) that nothing set any more.
+
+**Source.** The Cargo reference, [feature resolver version 2](https://doc.rust-lang.org/cargo/reference/resolver.html#feature-resolver-version-2):
+dev-dependency features "will not be unified when those same dependencies are used as a normal
+dependency, unless those dev-dependencies are currently being built", for example by `cargo test`
+or `cargo build --all-targets`.
+
+**Took.** A feature enabled from `[dev-dependencies]` is not confined to tests. When
+`scripts/check.sh` runs `cargo build --workspace --all-targets`, `ftll-cli`'s seam features were on
+for the `ftll` binary that build produced, so a binary from a workspace test build read
+`FTLL_TEST_GITHUB_PORT` and friends. So a seam lives only as long as a test that drives it; when
+the last caller goes, the seam goes in the same change. A seam that only code can reach (a method a
+test calls) is safer than one an environment variable or a file in the data folder can reach.
+
+**Left.** Moving the remaining satellite seam (the scripted GitHub CLI for `git::`'s pull-request
+tests) to a separate crate or a `#[cfg(test)]`-only path. It's reachable only through a method
+call, and the test that uses it is one of the 154 kept.

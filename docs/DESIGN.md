@@ -90,10 +90,9 @@ The activity sweep steps at 12 Hz. Reduce Motion holds the crest in the middle.
 Each matrix number uses one Rune canvas with a numeric accessibility label. A change
 steps directly to the new pattern. Neither a count nor a history meter runs a clock.
 
-Use `cargo test -p ftll-design --test it` for the gallery and contrast table. After changing
-tokens, run `FTLL_BLESS=1 cargo test -p ftll-design --test it design::visuals_wear_the_same_tokens`
-to regenerate the two stylesheets that the construct uses for agent visuals. Check the app
-with `cargo test -p ftll-ui --test it design::` in both appearances.
+After changing tokens, regenerate the two stylesheets the construct uses for agent visuals from
+`theme::visual::css_tokens` (see [VISUALS.md](VISUALS.md)). Check the app with `--snap` in both
+appearances.
 
 ## 8. Performance
 
@@ -125,8 +124,7 @@ column over `sidebar::list::Index`, one row per heading, swarm, project header a
 with its key and a height known without layout. The index is built once per change to what the
 list holds (the shell's seq, folds, grouping, view), never per frame, selection or overlay; rows
 are built only near the view and memoised; the panel's memo key leaves out the overlays.
-Release, headless, the whole window, median of 21 frames
-(`sidebar::tests::frames_over_a_huge_sidebar_stay_under_2_ms`):
+Release, headless, the whole window, median of 21 frames:
 
 | Threads | Frame | Before (2026-12-10) | After |
 | --- | --- | --- | --- |

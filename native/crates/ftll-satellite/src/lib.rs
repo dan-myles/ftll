@@ -375,13 +375,6 @@ where
     D: ftll_link::Dialer + 'static,
 {
     let max_runtime_mode = approvals::managed::read(approvals::managed::PATH.as_ref()).await?;
-    // CLI integration tests can add a ceiling without writing to the system policy folder.
-    // Even in a test build, a fixture can never relax an administrator's policy.
-    #[cfg(feature = "test-seams")]
-    let max_runtime_mode = match max_runtime_mode {
-        Some(mode) => Some(mode),
-        None => approvals::managed::read(&config.data_dir.join("test-policy.json")).await?,
-    };
     std::fs::create_dir_all(&config.data_dir)?;
     // One satellite per data folder. Held for its life; the OS releases it however we exit.
     let lock = std::fs::File::create(config.data_dir.join(config::LOCK))?;
@@ -533,12 +526,6 @@ where
         default_prefix,
         ftll_keychain::Keychain::open(&config.data_dir),
     ));
-    #[cfg(feature = "test-seams")]
-    if let Some(gh) = std::env::var_os("FTLL_GH") {
-        orchestrator
-            .git
-            .configure_forge(Arc::new(git::forge::Gh::new(gh)), git::pr::Timing::default());
-    }
     tokio::spawn(orchestrator.clone().keep_prs());
     // Onboarding
     let mut checkup = doctor::Doctor::new(

@@ -346,11 +346,6 @@ tailscale whatsoever".
 - **Failover guarantees are unchanged.** A path change inside a connection is invisible to the
   link; a closed connection is a reconnect with resume, routed commands keep their request ids,
   and Outbox entries once sent are only resent, never run twice.
-- **Evidence.** `routing::the_direct_path_dies_mid_turn_and_the_turn_finishes_once_through_the_commanders_relay`
-  (real fleet; the app's only direct path is a UDP proxy cut mid-turn: the construct reports the
-  link `relayed via the construct`, one user message, one reply, every delta once), and
-  `ftll-link`'s `failover::a_link_moves_to_the_relay_when_its_direct_path_dies_mid_stream`
-  (500 requests across the cut and a network change, each once, on one connection).
 - **What Machines shows.** Each link's route as the construct sees its selected path now: on
   this machine, direct on the LAN, direct, relayed through the construct, relayed through n0, a
   relay the user runs, or over SSH.
@@ -480,12 +475,7 @@ path is the guaranteed one and the import is the upgrade.
   and deletes the thread and its session. A failure before the switch rolls back: `abandon` on the
   destination, `thaw` on the source, both through the outbox.
 - **Crashes.** Each step is recorded once done; a construct that opens drives on every move not
-  done. A step sent again is answered from the satellite's receipt. The test seam that stops a
-  driver at a step (`transfer.halt` in the data folder) is compiled only with the construct's
-  `test-seams` feature, which only `ftll-cli`'s tests turn on.
-- **Simulation.** The satellite simulation's mix with moves (`random_histories_with_moves_…`)
-  freezes and thaws threads among its sends, stops and restarts, and checks that no message sent
-  to a frozen thread is admitted or reaches OpenCode; 500 seeds in the gate.
+  done. A step sent again is answered from the satellite's receipt.
 - **Clients.** Each thread's latest move (going, or ended within a day) is in the fleet
   (`Fleet::moves`). A thread subscription follows a moved thread: the construct sends a snapshot
   from the new log on the same subscription, never the source's delete. `subscribe_thread` names

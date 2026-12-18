@@ -89,16 +89,12 @@ pub(crate) fn pins(conn: &rusqlite::Connection) -> crate::Result<HashMap<ThreadI
 }
 
 /// What the commander keeps about moves beside its database: one driver per thread, the signal
-/// thread subscriptions wait on, and a test seam.
+/// thread subscriptions wait on, and the blob store.
 pub struct Runs {
     turns: Mutex<HashMap<ThreadId, Arc<tokio::sync::Mutex<()>>>>,
     moved: watch::Sender<u64>,
     /// The commander's blob store, which a move's blobs pass through.
     blobs: crate::blobs::Blobs,
-    /// A test seam (feature `test-seams`, never in a build people run): a file naming a step; a
-    /// driver that finishes that step stops there, as a commander killed right then would.
-    #[cfg(feature = "test-seams")]
-    halt: std::path::PathBuf,
 }
 
 impl Runs {
@@ -107,8 +103,6 @@ impl Runs {
             turns: Mutex::default(),
             moved: watch::channel(0).0,
             blobs: crate::blobs::Blobs::new(dir.join(crate::blobs::FOLDER)),
-            #[cfg(feature = "test-seams")]
-            halt: dir.join(HALT),
         }
     }
 
@@ -120,30 +114,7 @@ impl Runs {
     fn turn(&self, thread: &ThreadId) -> Arc<tokio::sync::Mutex<()>> {
         lock(&self.turns).entry(thread.clone()).or_default().clone()
     }
-
-    /// Whether the test seam says to stop after `step`. Never, without feature `test-seams`.
-    #[cfg(not(feature = "test-seams"))]
-    async fn halts_after(&self, _: Step) -> bool {
-        false
-    }
-
-    /// Whether the test seam says to stop after `step`.
-    #[cfg(feature = "test-seams")]
-    async fn halts_after(&self, step: Step) -> bool {
-        match tokio::fs::read_to_string(&self.halt).await {
-            Ok(text) => serde_json::from_value::<Step>(serde_json::Value::String(text.trim().to_owned()))
-                .is_ok_and(|named| named == step),
-            Err(_) => false,
-        }
-    }
 }
-
-/// The test seam's file in the commander's data folder: a step's name (`exporting`) stops every
-/// driver once that step is done, until the commander restarts without it. Only a commander built
-/// with feature `test-seams` reads it.
-#[cfg(feature = "test-seams")]
-#[doc(hidden)]
-pub const HALT: &str = "transfer.halt";
 
 /// One thread's latest move, as stored.
 #[derive(Debug, Clone)]
@@ -567,12 +538,7 @@ async fn drive(commander: Arc<Commander>, thread: ThreadId) {
         };
         commander.fleet().touch();
         match done {
-            Ok(()) => {
-                if commander.transfers().halts_after(step).await {
-                    tracing::warn!(%thread, ?step, "a move stops here, as the test seam says");
-                    std::future::pending::<()>().await;
-                }
-            }
+            Ok(()) => {}
             Err(Stopped::Failed(error)) => {
                 tracing::warn!(%thread, %error, "a move failed; rolling it back");
                 roll_back(&commander, &found, error).await;

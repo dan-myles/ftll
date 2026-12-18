@@ -114,15 +114,10 @@ clear a restriction. Project or agent restrictions also keep the value out of sh
 
 ## 6. Tests with fake Vault values
 
-`cargo test -p ftll-secrets --test it`:
-- `contract::every_store_keeps_the_contract`: memory, file and (in `helper::`) the operator vault.
-  Rotation keeps the reference, references never hold the value, foreign references are refused,
-  delete is idempotent.
-- `contract::a_shut_store_fails_closed_with_a_clear_message`: locked, unavailable and not
-  authorised, for every call.
-- `helper::a_moved_commander_resolves_once_authorised_and_a_revoked_one_cannot`: the construct
-  move and revocation, through a fake vault.
-- `helper::a_shut_vault_fails_closed`: locked, hung past the deadline, and a missing program.
+`cargo test -p ftll-secrets --test it`: the shared store contract (rotation keeps the reference,
+references never hold the value, foreign references are refused, delete is idempotent), names that
+can't climb out of the store, and the FTLL Vault failing closed on a tampered row, a loose key, a
+forged alias or a missing key.
 
 `cargo test -p ftll-commander --test it secrets::`: a real construct with a satellite linked, the
 app as a client and a fake vault. The app switches stores and sets a secret (a second set rotates

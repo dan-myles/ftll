@@ -41,9 +41,6 @@ ftll-client.workspace = true
 ftll-store.workspace = true
 ftll-link.workspace = true
 ftll-testkit.workspace = true
-ftll-commander = { workspace = true, features = ["test-seams"] }
-# Read an additional runtime ceiling from the disposable satellite's directory.
-ftll-satellite = { workspace = true, features = ["test-seams"] }
 serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true

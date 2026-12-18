@@ -58,4 +58,21 @@ if [ -n "$copies" ]; then
     echo "$copies" >&2
 fi
 
+# 6. Text names only scripts and tests that exist. The 2026-12-18 test cut left docs and comments
+#    citing deleted e2e scripts and test functions. docs/slop is history, and PARITY.md's evidence
+#    column is still waiting on its rewrite (docs/slop LOG, 2026-12-18).
+hits=$(git grep -ohE 'scripts/[A-Za-z0-9_./-]+[.](sh|py)' -- ':!docs/slop' | sort -u |
+    while read -r path; do [ -e "$path" ] || echo "$path"; done)
+if [ -n "$hits" ]; then
+    fail "Text names a script that doesn't exist:"
+    echo "$hits" >&2
+fi
+hits=$(git grep -ohE '`([a-z_]+::)+[a-z0-9_]{25,}`' -- '*.md' ':!docs/slop' ':!docs/PARITY.md' |
+    sed -E 's/.*::([a-z0-9_]+)`$/\1/' | sort -u |
+    while read -r name; do git grep -qE "fn $name\b" -- native || echo "$name"; done)
+if [ -n "$hits" ]; then
+    fail "A doc names a test or function that doesn't exist:"
+    echo "$hits" >&2
+fi
+
 exit $failed

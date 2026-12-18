@@ -142,9 +142,6 @@ pub enum Error {
     /// The link is no longer the one feeding this mirror: a newer link of the machine took over.
     #[error("a newer link feeds this mirror")]
     Superseded,
-    /// A test seam stopped an ingest after its mirror commit ([`Core::crash_after_next_mirror`]).
-    #[error("stopped after the mirror commit, as a crash would")]
-    Crashed,
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

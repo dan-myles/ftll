@@ -2,6 +2,45 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-18, run 5
+
+**Since run 4.** The prototype phase: a deletion swarm cut the tests from 2,382 to 154, and
+`scripts/e2e/` went with them.
+
+**Scope.** Main from `6a93c960f` to `4fa744598` (64 commits). Deep area: `ftll-commander`.
+
+**Found.**
+- Seams only deleted tests used: `FTLL_TEST_GITHUB_PORT`, `FTLL_TEST_SLACK_ADDR` and the transfer
+  `transfer.halt` file in the commander; `FTLL_GH` and `test-policy.json` in the satellite. All
+  were behind `test-seams`, which `ftll-cli`'s dev-dependencies turned on, so workspace test builds
+  of `ftll` compiled them in (PATTERNS 6). The doctor also read `FTLL_GH` in real builds, where the
+  satellite ignores it.
+- Deep area: two seams compiled into every commander, with no callers left:
+  `Core::crash_after_next_mirror` (a flag checked on every ingest, and `Error::Crashed`) and
+  `memory::CRASH_AFTER_RENAME` (a global mutex locked on every memory write).
+- Docs naming what the cut deleted: `scripts/e2e/studio-probe.sh`, and 17 test functions in REPOS,
+  SECRETS, ISSUES, COMMANDER, DESIGN and FLEET. COMMANDER.md also described a 500-seed move
+  simulation that no longer exists. PARITY.md's evidence column names 113 deleted tests.
+- A real gap: `ftll-design`'s test that regenerated (`FTLL_BLESS=1`) and checked the agent-visual
+  stylesheets in `ftll-visual/assets/` was cut, so nothing keeps them in step with the tokens.
+- `ftll-commander` otherwise: `hub/board/mod.rs` is 2,507 lines, the biggest file.
+
+**Fixed.**
+- Removed the six seams, `GitHub::point_at`, the Slack loopback client, the commander's
+  `test-seams` feature and `ftll-cli`'s dev-dependency entries. The doctor looks for `gh` on PATH
+  only.
+- Docs and comments name only what exists. DESIGN, VISUALS and `theme/visual.rs` now say nothing
+  checks the stylesheets.
+
+**Guards.** Check 6 in `scripts/slop-check.sh`: every `scripts/…` path in tracked text exists, and
+every test or function a doc names (outside PARITY.md and docs/slop) is defined in `native/`.
+
+**Research.** Cargo's resolver 2 and dev-dependency feature unification (PATTERNS 6).
+
+**For later.** PARITY.md's 113 stale evidence names, once its owner rewrites the evidence column;
+then drop its exclusion from check 6. A small generator for the visual stylesheets, if the
+coordinator wants one.
+
 ## 2026-12-17, run 4
 
 **Since run 3.** P6 merged (#157, one `text::sentence` for UI errors), P5 step 2 (#158, the commander

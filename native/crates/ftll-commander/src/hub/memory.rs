@@ -23,8 +23,6 @@ pub mod diff;
 pub mod disk;
 pub mod tool;
 
-use std::sync::{Mutex, PoisonError};
-
 use ftll_protocol::hub::memory::{
     self as wire, Actor, File, Habit, HabitAction, HabitState, Revision, Summary, UserRequest,
 };
@@ -90,11 +88,6 @@ pub const MEMORY: Subject = Subject {
 const KEPT_REVISIONS: i64 = 200;
 /// How long a request id's outcome is kept: far longer than any resend.
 const KEEP_RECEIPTS: Millis = 7 * 24 * 60 * 60 * 1000;
-
-/// A test seam: the next write of this (project, path) stops after its file's rename, before its
-/// row, as a crash there would.
-#[doc(hidden)]
-pub static CRASH_AFTER_RENAME: Mutex<Option<(ProjectId, String)>> = Mutex::new(None);
 
 /// Why a change was refused, as the agent or the client reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1164,20 +1157,7 @@ fn write_file_as(
     if pending.path == wire::NOTES && signed.actor != Actor::System {
         keeps_requests(conn, project, signed.actor, old, &pending.text)?;
     }
-    let crash = {
-        let mut seam = CRASH_AFTER_RENAME.lock().unwrap_or_else(PoisonError::into_inner);
-        let hit = seam
-            .as_ref()
-            .is_some_and(|(p, path)| p == project && *path == pending.path);
-        if hit {
-            seam.take();
-        }
-        hit
-    };
-    if let Err(error) = disk::write(core.dir(), project, &pending.path, &pending.text, crash) {
-        if crash {
-            return Err(Refused::new(ErrorCode::Internal, error.to_string()));
-        }
+    if let Err(error) = disk::write(core.dir(), project, &pending.path, &pending.text) {
         // Whatever reached the disk is put back to the committed revision.
         restore(core, project, &pending.path, old, revision);
         return Err(match error {
@@ -1253,7 +1233,7 @@ fn finish(tx: &rusqlite::Transaction<'_>, signed: &Signed<'_>, outcome: &Outcome
 fn restore(core: &Core, project: &ProjectId, path: &str, old: &str, revision: u64) {
     if revision == 0 {
         let _ = std::fs::remove_file(disk::root(core.dir(), project).join(path));
-    } else if let Err(error) = disk::write(core.dir(), project, path, old, false) {
+    } else if let Err(error) = disk::write(core.dir(), project, path, old) {
         tracing::warn!(%project, path, %error, "could not put a memory file back; the next start does");
     }
 }
@@ -1280,7 +1260,7 @@ pub fn reconcile(core: &Core) -> crate::Result<()> {
                 continue;
             }
             tracing::info!(%project, path = file.path, revision, "putting a memory file back to its revision");
-            if let Err(error) = disk::write(core.dir(), project, &file.path, &text, false) {
+            if let Err(error) = disk::write(core.dir(), project, &file.path, &text) {
                 tracing::warn!(%project, path = file.path, %error, "could not put a memory file back");
             }
         }

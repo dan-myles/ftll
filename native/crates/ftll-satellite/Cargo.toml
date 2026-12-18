@@ -54,7 +54,7 @@ nix.workspace = true
 rustix.workspace = true
 
 [features]
-# Seams only tests use, never in a build people run: cleanup's stop between parking and removing.
+# Seams only tests use, never in a build people run: a scripted GitHub CLI for pull requests.
 test-seams = []
 
 [dev-dependencies]

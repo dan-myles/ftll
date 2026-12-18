@@ -286,13 +286,6 @@ impl GitHub {
         *lock(&self.token) = token;
     }
 
-    #[doc(hidden)]
-    /// For tests, talk to a fake GitHub.
-    pub fn point_at(&self, base: &str, token: Token) {
-        *lock(&self.base) = base.trim_end_matches('/').to_owned();
-        self.set_token(token);
-    }
-
     pub fn budget(&self) -> Budget {
         let accounts = lock(&self.accounts);
         let Some((scope, authenticated)) = accounts.active else {

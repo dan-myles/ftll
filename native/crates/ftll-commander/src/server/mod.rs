@@ -285,16 +285,6 @@ impl Commander {
             .repos
             .github
             .set_token(crate::repos::token(Arc::downgrade(&commander)));
-        // The disposable desktop test runs a separate ftll up process. Its
-        // loopback fixture must never see a real credential.
-        #[cfg(feature = "test-seams")]
-        if let Ok(port) = std::env::var("FTLL_TEST_GITHUB_PORT") {
-            let port = port.parse::<u16>().expect("local GitHub fixture port");
-            commander.repos.github.point_at(
-                &format!("http://127.0.0.1:{port}"),
-                Arc::new(|| Some("fixture".into())),
-            );
-        }
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
         // Hub core: the wake loop.
         tokio::spawn(crate::hub::run(Arc::downgrade(&commander)));

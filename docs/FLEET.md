@@ -434,7 +434,7 @@ picture but draw it. The view rebuilds when the picture size, declared frame rat
 status changes. An ALIVE frame redraws nothing. A visible conversation with a lease updates its
 elapsed time once a second. Decode-thread cost
 per 360 × 780 picture in release: VideoToolbox 0.42 ms into the surface against 0.75 ms to RGBA,
-OpenH264 0.21 ms against 0.46 ms (`surface::a_picture_reaches_the_surface_in_under_4_ms`); the
+OpenH264 0.21 ms against 0.46 ms; the
 UI thread no longer uploads 1.1 MB of RGBA a picture.
 
 ### 5.3 Input

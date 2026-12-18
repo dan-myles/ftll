@@ -289,24 +289,17 @@ One protocol change for the model and the satellite steps, at main's number plus
 
 1. This document; the construct's mirror with coalesced fetches; the GitHub client with conditional
    requests and backoff. **Built:** `ftll_protocol::repos::RepoKey`, `ftll-commander/src/repos/`
-   (`mirror.rs`, `github.rs`), the `github.token` secret read through K2's store; tests
-   `repos::a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more` (six asks, one
-   upstream fetch counted by its `upload-pack`) and
-   `repos::the_github_client_asks_conditionally_and_waits_out_a_limit_without_asking`.
+   (`mirror.rs`, `github.rs`), the `github.token` secret read through K2's store.
 2. Satellite clone and fetch from the construct; pushes through the construct. **Built:** the
    construct's steps `repos.heads`, `repos.receive` and `repos.send` (protocol 106),
    `ftll-commander/src/repos/carry.rs` (`ensure`, `push`), `ftll-satellite/src/repos.rs` (copies
    under `<data>/repos/`). The mirror is a bare clone, so its HEAD names the upstream's default
-   branch, which a new copy checks out. Test
-   `repos::satellites_clone_from_the_mirror_and_push_through_the_commander`: two satellites over
-   real links, one upstream fetch for both copies, and a branch pushed twice (the second leased on
-   the first) lands upstream.
+   branch, which a new copy checks out.
 3. The repository model, migration and protocol (3a); the UI (3b). **3a built:** `Project.git`,
    `remote` and `repo`; `placement.repo_add`; `git.init` with a remote; the one-time look
    (`ftll_satellite::repos::migrate`); placement refusing a folder that isn't a repository and
    cloning a repository onto the machine a thread goes to (`ftll_commander::repos::copy_for_thread`);
    `ftll_project add` takes a `url`, and its `scratch` and `promote` are gone (the Construct's alone).
-   Test `repos::a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go`.
    **3b, Add a repo.** Open the sheet with the sidebar's +, Home, Swarms or ⌘K. Paste a URL,
    type `owner/name` or pick a GitHub repository. The construct lists the 100 most recently pushed
    repositories through its shared client (`placement.github_repos`, protocol 111). Typing filters
@@ -325,7 +318,3 @@ One protocol change for the model and the satellite steps, at main's number plus
    project and upstream. Manual and automatic pulls, PR worktrees and transfer recovery get
    objects from its mirror. Warm launches refresh existing mirrors in the background. The
    construct also refreshes mirrors with thread activity in the last day every 30 minutes.
-   `repos::a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go` races two adds,
-   counts one upstream fetch for two threads, approves a hook, retries a push, rejects another
-   machine's divergent push and pulls an upstream change with direct satellite transport disabled.
-   `up::git::publish_from_a_new_checkout` runs the two-machine case with OpenCode and `ftll_git`.
