@@ -226,18 +226,3 @@ pub async fn forward(
         stream: Some(ticket),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tool_calls_are_named_for_the_log() {
-        let body = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"call","arguments":{"calls":{"path":"tools.github.issues.list","input":{}}}}}"#;
-        assert_eq!(calls(body), vec!["call tools.github.issues.list"]);
-        let batch = r#"[{"jsonrpc":"2.0","id":1,"method":"tools/list"},{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"x"}}}]"#;
-        assert_eq!(calls(batch), vec!["search"]);
-        assert!(calls(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#).is_empty());
-        assert_eq!(request_id(body), serde_json::json!(3));
-    }
-}

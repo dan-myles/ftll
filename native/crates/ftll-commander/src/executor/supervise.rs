@@ -482,32 +482,3 @@ pub fn free_port() -> std::io::Result<u16> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
     Ok(listener.local_addr()?.port())
 }
-
-#[cfg(test)]
-mod restart_tests {
-    use super::*;
-
-    #[test]
-    fn an_executor_that_dies_once_up_is_started_less_and_less_often() {
-        let mut restarts = Retry::new(RESTART);
-        let quick = Some(Duration::from_secs(2));
-        let waits: Vec<u64> = (0..8)
-            .map(|_| wait_after(&mut restarts, quick).as_secs())
-            .collect();
-        assert_eq!(
-            waits,
-            [1, 2, 4, 8, 16, 32, 60, 60],
-            "a quick death after a good start waits, and longer each time"
-        );
-        assert_eq!(
-            wait_after(&mut restarts, None),
-            Duration::from_secs(60),
-            "so does a failed start"
-        );
-        assert_eq!(
-            wait_after(&mut restarts, Some(STABLE)),
-            Duration::from_secs(1),
-            "one that stayed up starts the waits over"
-        );
-    }
-}

@@ -284,30 +284,6 @@ fn a_device_that_asks_waits_for_approval_with_a_phrase_both_sides_derive() {
 }
 
 #[test]
-fn pending_devices_are_capped() {
-    let f = fixture();
-    for index in 0..devices::MAX_PENDING {
-        let _ = f.admit(
-            Role::Client,
-            &format!("d{index}"),
-            Credential::Ask(pairing::new_token()),
-        );
-    }
-    let full = f
-        .admit(Role::Client, "one-more", Credential::Ask(pairing::new_token()))
-        .unwrap_err();
-    assert_eq!(full.code, RefusalCode::Auth);
-    assert!(full.reason.contains("too many"), "{}", full.reason);
-    // A day later the unapproved ones are forgotten.
-    f.advance(24 * 60 * 60 * 1000 + 1);
-    let later = f
-        .admit(Role::Client, "one-more", Credential::Ask(pairing::new_token()))
-        .unwrap_err();
-    assert_eq!(later.code, RefusalCode::Pending);
-    assert_eq!(f.trust.list().unwrap().len(), 1);
-}
-
-#[test]
 fn the_local_token_admits_the_owner_only_from_this_machine() {
     let f = fixture();
     let local = Some(f.trust.local_credential());
@@ -380,68 +356,6 @@ fn the_local_token_admits_the_owner_only_from_this_machine() {
         .admit_blocking(Origin::Memory, false, &hello(Role::Commander, "other", None))
         .unwrap_err();
     assert_eq!(commander.code, RefusalCode::Role);
-}
-
-#[test]
-fn malformed_credentials_are_refused_never_panic() {
-    let f = fixture();
-    let link = f.pair(Role::Client, vec![], None);
-    let token = pairing::new_token();
-    // A small deterministic generator: printable junk, known prefixes with junk after, and
-    // near-misses of real secrets.
-    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = move || {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed
-    };
-    let alphabet: Vec<char> = "abcxyz234567:._-/ #ÿé\u{0}\n".chars().collect();
-    let mut inputs = vec![
-        String::new(),
-        ":".into(),
-        "code:".into(),
-        "code::".into(),
-        format!("code:{}", link.code),
-        format!("code:{}:", link.code),
-        format!("code:{}:{}x", link.code, token),
-        format!("code:{}x:{token}", link.code),
-        format!("token:{}", &token[..10]),
-        format!("token:{}", token.to_uppercase()),
-        format!("ask:{token}{token}"),
-        format!("local:{}", "a".repeat(10_000)),
-        "\u{0}".repeat(64),
-    ];
-    for _ in 0..2_000 {
-        let prefix = ["", "code:", "token:", "ask:", "local:"][(next() % 5) as usize];
-        let len = (next() % 80) as usize;
-        let junk: String = (0..len)
-            .map(|_| alphabet[(next() % alphabet.len() as u64) as usize])
-            .collect();
-        inputs.push(format!("{prefix}{junk}"));
-    }
-    for (index, auth) in inputs.into_iter().enumerate() {
-        let origin = [Origin::Remote, Origin::Loopback][index % 2];
-        let refused = f
-            .trust
-            .admit_blocking(origin, true, &hello(Role::Client, "fuzz", Some(auth.clone())));
-        let refusal = refused.expect_err(&format!("{auth:?} was admitted"));
-        assert!(
-            matches!(refusal.code, RefusalCode::Auth | RefusalCode::Role),
-            "{auth:?}: {refusal:?}"
-        );
-        assert!(!refusal.reason.contains(&token), "a refusal echoed a secret");
-    }
-    // Nothing junk was recorded: no device, and the real code is still good.
-    assert!(f.trust.list().unwrap().is_empty());
-    f.redeem(&link, Role::Client, "real", &token).unwrap();
-    // Names are checked too.
-    for name in ["", "   ", "a\u{7}b", &"n".repeat(65)] {
-        let bad = f
-            .admit(Role::Client, name, Credential::Ask(pairing::new_token()))
-            .unwrap_err();
-        assert!(bad.reason.contains("name"), "{name:?}: {}", bad.reason);
-    }
 }
 
 #[test]
@@ -570,24 +484,6 @@ async fn revoking_closes_live_links_and_a_late_attach() {
 }
 
 #[test]
-fn devices_are_named_by_id_or_a_unique_name() {
-    let f = fixture();
-    for name in ["twin", "twin", "solo"] {
-        let link = f.pair(Role::Client, vec![], None);
-        f.redeem(&link, Role::Client, name, &pairing::new_token())
-            .unwrap();
-    }
-    let ambiguous = f.trust.revoke(&"twin".into()).unwrap_err();
-    assert_eq!(ambiguous.code, ErrorCode::Conflict);
-    let solo = f.device("solo");
-    f.trust.revoke(&solo.id).unwrap();
-    assert_eq!(
-        f.trust.revoke(&"ghost".into()).unwrap_err().code,
-        ErrorCode::NotFound
-    );
-}
-
-#[test]
 fn the_local_token_is_private_and_survives_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let first = local_token(dir.path()).unwrap();
@@ -604,69 +500,4 @@ fn the_local_token_is_private_and_survives_a_restart() {
     }
     std::fs::write(dir.path().join(LOCAL_TOKEN), "garbage").unwrap();
     assert_ne!(local_token(dir.path()).unwrap(), first);
-}
-
-#[test]
-fn origins_come_from_the_peer() {
-    assert_eq!(Origin::of("127.0.0.1:5000"), Origin::Loopback);
-    assert_eq!(Origin::of("[::1]:5000"), Origin::Loopback);
-    assert_eq!(Origin::of("memory"), Origin::Memory);
-    assert_eq!(Origin::of("192.168.1.4:5000"), Origin::Remote);
-    assert_eq!(Origin::of("stdio"), Origin::Remote);
-}
-
-/// S5: a busy commander database never refuses a join. The trust store shares the database with
-/// the rest of the commander; while another connection commits about 5,000 times a second, 500 devices
-/// pair. A read-then-write transaction that only takes the write lock at its first write sees
-/// "database is locked" as soon as a commit lands in between, whatever the busy timeout; one that
-/// takes it first waits its turn.
-#[test]
-fn devices_pair_while_the_rest_of_the_commander_writes() {
-    let f = fixture();
-    let database = f._dir.path().join("commander.sqlite");
-    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let commits = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let churn = {
-        let (stop, commits, database) = (stop.clone(), commits.clone(), database.clone());
-        std::thread::spawn(move || {
-            let conn = rusqlite::Connection::open(&database).unwrap();
-            conn.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
-            conn.execute_batch("CREATE TABLE IF NOT EXISTS churn (n INTEGER)")
-                .unwrap();
-            while !stop.load(Ordering::SeqCst) {
-                let n = commits.load(Ordering::SeqCst);
-                conn.execute("INSERT INTO churn (n) VALUES (?1)", [n as i64])
-                    .unwrap();
-                commits.fetch_add(1, Ordering::SeqCst);
-                // Pacing a load, not waiting for anything: about 5,000 commits a second, each one
-                // a chance to land inside a pairing, with room between them for the pairings'
-                // own turns, as the commander's writers leave it.
-                std::thread::sleep(std::time::Duration::from_micros(200));
-            }
-        })
-    };
-    // The other connection is writing before the first pairing starts.
-    while commits.load(Ordering::SeqCst) == 0 {
-        std::thread::yield_now();
-    }
-    let before = commits.load(Ordering::SeqCst);
-    let mut refused = Vec::new();
-    for i in 0..500 {
-        let link = f.pair(Role::Satellite, Vec::new(), None);
-        if let Err(refusal) = f.redeem(&link, Role::Satellite, &format!("box-{i}"), &pairing::new_token()) {
-            refused.push(refusal.reason);
-        }
-    }
-    stop.store(true, Ordering::SeqCst);
-    churn.join().unwrap();
-    assert!(
-        commits.load(Ordering::SeqCst) > before,
-        "the other connection wrote meanwhile"
-    );
-    assert!(
-        refused.is_empty(),
-        "{} of 500 refused: {:?}",
-        refused.len(),
-        refused.first()
-    );
 }

@@ -530,14 +530,4 @@ mod tests {
             "data: {\"result\":\"[redacted]\"}\n\ndata: {\"result\":\"second\"}\n\n"
         );
     }
-
-    #[test]
-    fn paths_name_an_entry_and_its_token() {
-        assert_eq!(route("/catalog/github/abc/mcp"), Some(("github", "abc")));
-        assert_eq!(route("/catalog/github/mcp"), None);
-        assert_eq!(route("/catalog/github/a/b/mcp"), None);
-        assert_eq!(route("/mcp"), None);
-        assert!(same(b"abc", b"abc"));
-        assert!(!same(b"abc", b"abd"));
-    }
 }

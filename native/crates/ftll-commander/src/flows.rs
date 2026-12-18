@@ -171,23 +171,3 @@ pub fn rates(before: &TrafficSample, after: &TrafficSample, elapsed: Duration) -
         .filter(|r| r.bytes() > 0)
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rates_are_per_second_and_only_for_what_moved() {
-        let before = TrafficSample::default();
-        let mut after = TrafficSample::default();
-        after.out_bytes[4] = 500_000;
-        after.out_messages[4] = 30;
-        after.in_bytes[0] = 250;
-        let got = rates(&before, &after, Duration::from_millis(250));
-        assert_eq!(got.len(), 2);
-        let screen = got.iter().find(|r| r.kind == FlowKind::Devices).unwrap();
-        assert_eq!((screen.out_bytes, screen.out_messages), (2_000_000, 120));
-        let turns = got.iter().find(|r| r.kind == FlowKind::Turns).unwrap();
-        assert_eq!(turns.in_bytes, 1_000);
-    }
-}

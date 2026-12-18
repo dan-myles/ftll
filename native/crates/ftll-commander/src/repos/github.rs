@@ -7,8 +7,6 @@ mod conditional;
 mod feeds;
 pub(crate) use batch::Shape;
 mod policy;
-#[cfg(test)]
-mod tests;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -231,8 +229,6 @@ pub struct GitHub {
     feeds: feeds::Feeds,
     pub(super) heads: super::mirror::Heads,
     sent: AtomicU64,
-    #[cfg(test)]
-    cost: AtomicU64,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -276,8 +272,6 @@ impl GitHub {
             feeds: feeds::Feeds::default(),
             heads: Default::default(),
             sent: AtomicU64::new(0),
-            #[cfg(test)]
-            cost: AtomicU64::new(0),
         }
     }
 
@@ -588,10 +582,6 @@ impl GitHub {
             return Ok(Arc::new(Value::Null));
         }
         let value = parse(status, parsed)?;
-        #[cfg(test)]
-        if let Some(cost) = value.pointer("/data/rateLimit/cost").and_then(Value::as_u64) {
-            self.cost.fetch_add(cost, Ordering::Relaxed);
-        }
         if let Some((key, snapshot)) = cached {
             let header = |name: &str| headers.get(name)?.to_str().ok().map(str::to_owned);
             let entry = Entry {

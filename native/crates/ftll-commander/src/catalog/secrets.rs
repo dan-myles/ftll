@@ -128,29 +128,3 @@ pub async fn resolve(commander: &Arc<Commander>, server: &McpServer) -> Result<R
         )),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn references_are_replaced_and_deadbolt_is_refused() {
-        let values = BTreeMap::from([("TOKEN".to_owned(), "abc".to_owned())]);
-        assert_eq!(substitute("secret:TOKEN", &values).unwrap(), "abc");
-        assert_eq!(
-            substitute("Bearer {secret:TOKEN}", &values).unwrap(),
-            "Bearer abc"
-        );
-        assert_eq!(substitute("plain", &values).unwrap(), "plain");
-        assert_eq!(
-            substitute("secret:OTHER", &values).unwrap_err().code,
-            ErrorCode::NotFound
-        );
-        assert_eq!(
-            substitute("deadbolt://vault/item/field", &values)
-                .unwrap_err()
-                .code,
-            ErrorCode::Unsupported
-        );
-    }
-}

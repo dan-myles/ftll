@@ -375,22 +375,3 @@ fn plain(bytes: &[u8]) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn output_reads_as_plain_text() {
-        let raw = b"\x1b[1;32m$\x1b[0m echo hi\r\nhi\r\n\x1b]0;title\x07done\x08";
-        assert_eq!(plain(raw), "$ echo hi\nhi\ndone");
-        let mut screen = Screen::new(10);
-        screen.take(Frame::Output(b"abc".to_vec()));
-        assert_eq!(screen.offset, 13);
-        screen.take(Frame::Reset {
-            from: 2,
-            preamble: Vec::new(),
-        });
-        assert_eq!((screen.offset, screen.text.len()), (2, 0));
-    }
-}

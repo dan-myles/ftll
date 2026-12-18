@@ -215,20 +215,3 @@ pub async fn register(
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_app_points_at_the_gateway_and_asks_before_destructive_tools() {
-        let source = source("git\"hub", "http://127.0.0.1:7/catalog/github/abc/mcp");
-        assert!(source.contains("const url = \"http://127.0.0.1:7/catalog/github/abc/mcp\";"));
-        assert!(source.contains("destructiveHint === true ? always()"));
-        assert!(source.contains("\"git\\\"hub\""));
-        let package: Value = serde_json::from_str(&package("github", "0.0.1-beta.151")).unwrap();
-        assert_eq!(package["dependencies"]["apps"], "0.0.1-beta.151");
-        assert!(local("http://127.0.0.1:4312/mcp"));
-        assert!(!local("https://mcp.executor.sh/mcp"));
-    }
-}

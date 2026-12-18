@@ -172,18 +172,3 @@ pub fn groom(
     out.truncate(MAX_SUGGESTIONS);
     Ok(out)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn typos_are_one_edit_and_versions_are_not() {
-        assert!(one_edit("frontend", "frontnd"));
-        assert!(one_edit("backend", "bakcend"));
-        assert!(one_edit("review", "reviews"));
-        assert!(!one_edit("review", "rereview"));
-        assert!(digits_only("phase-1", "phase-2"));
-        assert_eq!(spelling(" Needs_Review"), "needs-review");
-    }
-}

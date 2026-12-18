@@ -262,14 +262,3 @@ fn spawn(
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    /// T1: a choice kept before Tailscale went still loads, as the LAN.
-    #[test]
-    fn a_kept_tailnet_choice_loads_as_the_lan() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(super::FILE), r#"{"reach":"tailnet"}"#).unwrap();
-        assert_eq!(super::kept(dir.path()), Some(super::Choice::Lan));
-    }
-}

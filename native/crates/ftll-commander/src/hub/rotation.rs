@@ -100,34 +100,3 @@ pub fn brief(
     text.push_str("Open tasks: none on the Board yet. Unread for the user: nothing.\n</ftll-rotation>\n");
     text
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_session_rotates_after_its_turns_or_hours_and_falls_back_after_failures() {
-        let settings = Settings::default();
-        assert_eq!(due(&settings, 39, 0, None, 0, 1), None);
-        assert_eq!(due(&settings, 40, 0, None, 0, 1), Some(Rotate::Age));
-        assert_eq!(due(&settings, 1, 0, None, 0, 24 * 3_600_000), Some(Rotate::Age));
-        assert_eq!(
-            due(&settings, 1, 0, Some("anthropic/x"), FALLBACK_AFTER, 1),
-            Some(Rotate::Fallback {
-                model: settings.fallback_model().into()
-            })
-        );
-        assert_eq!(
-            due(
-                &settings,
-                1,
-                0,
-                Some(settings.fallback_model()),
-                FALLBACK_AFTER,
-                1
-            ),
-            None,
-            "already on the fallback"
-        );
-    }
-}

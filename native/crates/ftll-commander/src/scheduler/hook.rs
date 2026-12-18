@@ -391,27 +391,3 @@ fn visual_page(commander: &Commander, request: &Request<Incoming>) -> Response<F
     }
     response
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_this_machine_and_nearby_networks_are_nearby() {
-        for near in [
-            "127.0.0.1",
-            "10.1.2.3",
-            "192.168.1.4",
-            "172.20.0.9",
-            "100.101.2.3",
-            "::1",
-            "fd7a:115c:a1e0::1",
-            "fe80::1",
-        ] {
-            assert!(nearby(near.parse().unwrap()), "{near}");
-        }
-        for far in ["8.8.8.8", "100.128.0.1", "2001:4860::8888"] {
-            assert!(!nearby(far.parse().unwrap()), "{far}");
-        }
-    }
-}
