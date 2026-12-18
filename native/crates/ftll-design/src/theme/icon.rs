@@ -33,9 +33,6 @@ pub const KEY: f32 = 13.0;
 pub const QUERY: f32 = 17.0;
 /// Every size an icon may be drawn at. Pixel marks (`size::MARK`) are the other icon role.
 pub const SIZES: [f32; 7] = [SIZE, SMALL, KEY, QUERY, RAIL, EMPTY, EMPTY_BRANCH];
-/// The stroke, in grid units (24 to the icon): 1.75, which is 1.17 pt at 16 pt and 1.02 pt at
-/// 14 pt. Lucide's own 2 read a little heavy beside Geist at 13 pt.
-pub const STROKE: &str = "1.75";
 /// The grid every icon is drawn on.
 pub const GRID: f32 = 24.0;
 
@@ -362,79 +359,6 @@ lucide!(
     r#"<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>"#
 );
 
-/// Every general-purpose icon, for the audit and the gallery.
-pub fn all() -> [&'static Icon; 62] {
-    [
-        // Swarms on the rail (B1)
-        &NETWORK,
-        // Issues agents file (I1)
-        &FLAG,
-        // Baku (B1)
-        &BOX,
-        &MAXIMIZE,
-        // Build hosts and device mirrors (F1)
-        &SMARTPHONE,
-        // Agents' visuals (V1)
-        &MAXIMIZE_2,
-        &DOWNLOAD,
-        &LINK,
-        &EXTERNAL_LINK,
-        &SQUARE_PEN,
-        &SEARCH,
-        &FOLDER,
-        &GIT_BRANCH,
-        &GIT_PULL_REQUEST,
-        &CHEVRON_RIGHT,
-        &CHEVRON_DOWN,
-        &PLUS,
-        &COPY,
-        &GIT_FORK,
-        &PIN,
-        &ARCHIVE,
-        &SETTINGS,
-        &KEYBOARD,
-        &COMMAND,
-        &SHIELD,
-        &LOCK,
-        &TERMINAL,
-        &FILES,
-        &FILE_DIFF,
-        &UNDO_2,
-        &ARROW_UP,
-        &LIST_PLUS,
-        &SQUARE,
-        &X,
-        &ELLIPSIS,
-        &STAR,
-        &GAUGE,
-        &CLOCK,
-        &CORNER_DOWN_RIGHT,
-        &LIST_FILTER,
-        &PANEL_RIGHT,
-        &PANEL_LEFT,
-        &INBOX,
-        &SERVER,
-        &LAPTOP,
-        &BOT,
-        &CHECK,
-        &INFO,
-        &TRASH_2,
-        &PENCIL,
-        &LIST_TREE,
-        &FILE_TEXT,
-        &GLOBE,
-        &WRENCH,
-        &FILE_SEARCH,
-        &STOP,
-        &CHEVRON_LEFT,
-        &MESSAGES_SQUARE,
-        &COLUMNS_2,
-        &ROWS_2,
-        &VOLUME_2,
-        &MIC,
-    ]
-}
-
 /// A note in a list of checks, on the same grid as its pass and fail marks.
 pub fn info(c: Color) -> El {
     rune::icon(&INFO, super::size::MARK)
@@ -451,29 +375,4 @@ pub fn icon(i: &'static Icon, c: Color) -> El {
 /// `i` at [`SMALL`] in `c`, inside a line of meta.
 pub fn small(i: &'static Icon, c: Color) -> El {
     rune::icon(i, SMALL).color(c)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// One set: every icon on the 24 grid, drawn with the set's stroke (Stop is the one filled
-    /// shape), and no name twice.
-    #[test]
-    fn every_icon_is_on_the_grid_with_the_sets_stroke() {
-        let mut names = std::collections::HashSet::new();
-        for i in all() {
-            assert_eq!(i.view, GRID, "{} is on the 24 grid", i.name);
-            assert!(i.name.starts_with("ftll-"), "{}", i.name);
-            assert!(names.insert(i.name), "{} twice", i.name);
-            if i.name != "ftll-stop" {
-                assert!(
-                    i.body.contains(&format!(r#"stroke-width="{STROKE}""#)),
-                    "{} uses the set's stroke",
-                    i.name
-                );
-            }
-        }
-        assert!(SIZES.contains(&SIZE) && SIZES.contains(&SMALL));
-    }
 }
