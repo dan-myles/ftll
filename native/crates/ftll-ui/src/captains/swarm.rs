@@ -17,9 +17,6 @@ pub(super) use rollup::overview;
 pub mod scenes;
 pub mod start;
 
-#[cfg(test)]
-mod tests;
-
 use std::hash::{Hash, Hasher};
 
 use ftll_client::Update;

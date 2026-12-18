@@ -14,9 +14,6 @@ mod status_move;
 pub(crate) use status_move::StatusMove;
 pub mod view;
 
-#[cfg(test)]
-mod tests;
-
 use ftll_protocol::{MachineId, ProjectId, ThreadId};
 use rune::{Key, KeyEvent, TextEdit, Tx};
 

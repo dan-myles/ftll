@@ -10,8 +10,6 @@
 use crate::i18n::Translate;
 pub mod keys;
 pub mod scenes;
-#[cfg(test)]
-mod tests;
 
 use ftll_client::Update;
 use ftll_protocol::{

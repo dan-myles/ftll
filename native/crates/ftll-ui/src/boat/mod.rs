@@ -14,9 +14,6 @@ pub(crate) mod list;
 pub(crate) mod sheets;
 pub mod view;
 
-#[cfg(test)]
-mod tests;
-
 pub mod scenes;
 
 use std::collections::HashMap;

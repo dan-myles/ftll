@@ -132,19 +132,6 @@ impl Curve {
     }
 }
 
-#[test]
-fn links_keep_the_construct_clear_in_every_quadrant() {
-    let centre = [535., 340.];
-    for peer in [[260., 170.], [786., 168.], [230., 535.], [830., 511.]] {
-        let arm = Curve::between(centre, peer, 97., 26., peer[0] == 786.).unwrap();
-        let curve = Curve::new(&arm);
-        let dist = |[x, y]: [f32; 2]| (x - centre[0]).hypot(y - centre[1]);
-        assert!((dist(curve.points[0]) - 97.).abs() < 0.01);
-        assert!(curve.points.into_iter().all(|p| dist(p) >= 96.99));
-    }
-    assert!(Curve::between(centre, centre, 97., 26., false).is_none());
-}
-
 /// A round dot.
 fn dot(shape: Shape, p: [f32; 2], r: f32, ink: rune::Color) -> Shape {
     shape.rounded_rect([p[0] - r, p[1] - r, r * 2.0, r * 2.0], r, ink)

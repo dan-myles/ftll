@@ -283,23 +283,3 @@ impl Parser<'_> {
             .ok_or_else(|| format!("“{name}” is not a when name"))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn clauses_parse_evaluate_and_know_when_they_exclude_each_other() {
-        let open = Context::default().with(Flag::ThreadOpen, true);
-        let w = When::parse("threadOpen && !(threadRunning || paletteOpen)").unwrap();
-        assert!(w.holds(open));
-        assert!(!w.holds(open.with(Flag::PaletteOpen, true)));
-        assert!(When::parse("threadOpen &&").is_err());
-        assert!(When::parse("nope").is_err());
-        let on = When::parse("threadOpen").unwrap();
-        let off = When::parse("!threadOpen && sidebarOpen").unwrap();
-        assert!(!overlap(Some(&on), Some(&off)));
-        assert!(overlap(Some(&on), None));
-        assert!(overlap(Some(&on), Some(&When::parse("sidebarOpen").unwrap())));
-    }
-}

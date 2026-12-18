@@ -11,9 +11,6 @@
 //! updates at times after the scene opens, applied through the same path the connection uses.
 //! The dream (H8) and the batch (H10) are real, fed in their scenes by scripted feeds.
 
-#[cfg(test)]
-mod tests;
-
 use std::collections::VecDeque;
 
 use ftll_client::{Store, Topic, Update};

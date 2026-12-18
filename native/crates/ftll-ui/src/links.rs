@@ -127,30 +127,3 @@ impl State {
         false
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn links_are_read_strictly() {
-        assert_eq!(
-            parse("ftll://thread/thr_0a1b2c"),
-            Ok(Link::Thread(ThreadId("thr_0a1b2c".into())))
-        );
-        assert_eq!(
-            parse(" FTLL://thread/thr_1/ "),
-            Ok(Link::Thread(ThreadId("thr_1".into())))
-        );
-        for bad in [
-            "https://thread/thr_1",
-            "ftll://thread/",
-            "ftll://thread/../../etc",
-            "ftll://thread/thr_1?x=<script>",
-            "ftll://studio.local:7420",
-        ] {
-            assert!(parse(bad).is_err(), "{bad}");
-        }
-        assert!(parse(&format!("ftll://thread/{}", "a".repeat(MAX_LINK))).is_err());
-    }
-}

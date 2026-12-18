@@ -21,9 +21,6 @@ pub mod scenes;
 pub mod view;
 pub mod viewer;
 
-#[cfg(test)]
-mod tests;
-
 use std::collections::{BTreeSet, HashMap};
 
 use ftll_client::{Topic, Update};

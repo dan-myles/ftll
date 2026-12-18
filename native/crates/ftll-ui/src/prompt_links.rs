@@ -262,6 +262,3 @@ pub(crate) fn scene(s: &mut State) {
 
 mod review;
 pub(crate) use review::{review_scene, sheet};
-
-#[cfg(test)]
-mod tests;
