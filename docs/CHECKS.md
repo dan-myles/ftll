@@ -188,6 +188,7 @@ with the incremental state, so the prune frees old hashes, not those.
   for their decodes, and lay out every fallback face before the first scene opens (a fallback
   loaded mid-check re-measured other scenes' text). Still open with 6 test threads: the live
   dither count in `ob-connect-asking` runs over (40 to 68 frames in 2 s, up to 16 of 20 checks
-  under load). A trace shows a text transition starting mid-window, not the glyph atlas: the scene
-  leaves `sidebar.clock` unset, so `sidebar.now()` reads the wall clock, and a wall-clock boundary
-  that falls inside the live window changes a label. So the fast tier stays at 4 threads.
+  under load). On the extra frames no element changes its label, rect or opacity; only glyphs move
+  inside unchanged text, so the same text is measured again partway through the live window. It
+  isn't the glyph atlas (skipping glyph `uv` changed nothing) or the wall clock (every scene now
+  pins `sidebar.clock`, and the design harness checks it); the trigger is still open. So the fast tier stays at 4 threads.
