@@ -52,50 +52,6 @@ pub fn compile(query: &GrepQuery) -> Result<Regex, RpcError> {
         .map_err(|error| RpcError::new(ErrorCode::BadRequest, format!("not a valid pattern: {error}")))
 }
 
-/// Counts every running search's workers, for tests that check a search stops.
-#[derive(Debug, Default)]
-pub struct Gauge {
-    running: AtomicUsize,
-    changed: tokio::sync::Notify,
-    /// Files every search so far has read.
-    pub read: std::sync::atomic::AtomicU64,
-}
-
-impl Gauge {
-    pub fn running(&self) -> usize {
-        self.running.load(Ordering::SeqCst)
-    }
-
-    /// Waits until no search runs.
-    pub async fn idle(&self) {
-        loop {
-            let changed = self.changed.notified();
-            if self.running() == 0 {
-                return;
-            }
-            changed.await;
-        }
-    }
-}
-
-/// One search counted as running, from before its subscription is answered until its workers
-/// end, so a test that waits for idle can't see it before it starts.
-pub struct Running(Arc<Gauge>);
-
-impl Running {
-    pub fn start(gauge: &Arc<Gauge>) -> Self {
-        gauge.running.fetch_add(1, Ordering::SeqCst);
-        Self(gauge.clone())
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.0.running.fetch_sub(1, Ordering::SeqCst);
-        self.0.changed.notify_waiters();
-    }
-}
-
 /// One search's stop flag: set when its subscription ends.
 struct Search(Arc<AtomicBool>);
 
@@ -119,20 +75,14 @@ pub async fn follow(
     budget: Duration,
     id: RequestId,
     link: Link,
-    running: Running,
 ) {
     let stop = Arc::new(AtomicBool::new(false));
     let _search = Search(stop.clone());
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Found>(256);
-    let counted = running.0.clone();
     tokio::task::spawn_blocking(move || {
-        let _running = running;
         let done = search(&root, &snapshot, &regex, budget, &stop, |file| {
             tx.blocking_send(Found::File(file)).is_ok()
         });
-        counted
-            .read
-            .fetch_add(u64::from(done.searched + done.skipped), Ordering::Relaxed);
         let _ = tx.blocking_send(Found::Done(done));
     });
     let mut batch = GrepBatch {

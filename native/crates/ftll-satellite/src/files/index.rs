@@ -306,8 +306,6 @@ pub struct Index {
     max: usize,
     tree: Mutex<Tree>,
     snapshot: RwLock<Arc<Snapshot>>,
-    /// Bumped after each change is applied; tests wait on it.
-    changes: tokio::sync::watch::Sender<u64>,
     /// Set once the first walk is in.
     ready: tokio::sync::watch::Sender<bool>,
     /// Walks of the whole folder, for tests.
@@ -340,7 +338,6 @@ impl Index {
             max,
             tree: Mutex::default(),
             snapshot: RwLock::new(Arc::default()),
-            changes: tokio::sync::watch::channel(0).0,
             ready: tokio::sync::watch::channel(false).0,
             walks: AtomicUsize::new(0),
             walked: Mutex::new(Instant::now()),
@@ -374,15 +371,9 @@ impl Index {
             .clone()
     }
 
-    /// Bumped after each applied change.
-    pub fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
-        self.changes.subscribe()
-    }
-
     fn publish(&self, tree: &Tree) {
         let snapshot = Arc::new(tree.snapshot());
         *self.snapshot.write().unwrap_or_else(PoisonError::into_inner) = snapshot;
-        self.changes.send_modify(|n| *n += 1);
     }
 
     /// Walks everything again. Blocks.
