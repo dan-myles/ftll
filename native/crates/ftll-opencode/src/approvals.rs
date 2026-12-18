@@ -317,16 +317,6 @@ impl Client {
         }
     }
 
-    /// Replies `always` to a permission, saving a grant for the whole repository the way
-    /// OpenCode's own clients do. FTLL never sends it; tests use it to seed such a grant.
-    pub async fn always_allow(&self, session: &SessionId, approval: &ApprovalId) -> Result<()> {
-        let path = format!("/api/session/{session}/permission/{approval}/reply");
-        let request = self
-            .request(Method::POST, &path)
-            .json(&json!({ "decision": "always" }));
-        self.answer("permission.reply", approval, request).await
-    }
-
     /// A subagent session under `parent`, as OpenCode's subagent tool starts one.
     pub async fn create_child(&self, parent: &SessionId) -> Result<SessionId> {
         let request = self
@@ -519,17 +509,6 @@ impl Client {
         let path = format!("/api/session/{asker}/permission/{approval}/reply");
         let request = self.request(Method::POST, &path).json(&body);
         self.answer("permission.reply", approval, request).await
-    }
-
-    /// Answers permission `approval`, asked in `root` or a subagent under it.
-    pub async fn answer_permission(
-        &self,
-        root: &SessionId,
-        approval: &ApprovalId,
-        decision: ApprovalDecision,
-    ) -> Result<()> {
-        let asker = self.find_asker(root, "permission", approval).await?;
-        self.reply_permission_at(&asker, approval, decision).await
     }
 
     /// Replies to form `request` in `asker`, the session that asked, or cancels it when `answers`

@@ -580,11 +580,6 @@ impl Shared {
         }
     }
 
-    /// Whether a retirement is wanted, for tests.
-    pub fn retirement_wanted(&self) -> bool {
-        self.retire.load(Ordering::SeqCst)
-    }
-
     /// Notes whether `session` has work on the server a restart would cut.
     fn set_holding(&self, session: &SessionId, holding: bool) {
         let changed = {
