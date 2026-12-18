@@ -43,22 +43,59 @@ fn digest() -> io::Result<&'static str> {
     }
 }
 
-fn stage(binary: &Path, dir: &Path) -> io::Result<PathBuf> {
-    use std::io::Write;
-    const LIMIT: u64 = 128 * 1024 * 1024;
-    if !binary.is_absolute() || !binary.is_file() {
+#[cfg(bundled_cliproxy)]
+static BUNDLED: &[u8] = include_bytes!(env!("FTLL_CLIPROXY_PATH"));
+#[cfg(not(bundled_cliproxy))]
+static BUNDLED: &[u8] = &[];
+
+/// The release check runs against the signed ftll, including the copy that
+/// ships by itself to headless machines.
+pub fn bundled_license() -> io::Result<&'static str> {
+    if BUNDLED.is_empty() {
+        return Err(io::Error::other("this build has no bundled CLIProxy"));
+    }
+    verify(Sha256::digest(BUNDLED))?;
+    Ok(include_str!("proxy/CLIProxyAPI-LICENSE.txt"))
+}
+
+fn verify(hash: sha2::digest::Output<Sha256>) -> io::Result<()> {
+    if format!("{hash:x}") != digest()? {
         return Err(io::Error::other(
-            "expected an absolute path to the bundled CLIProxy",
+            "the CLIProxy executable doesn't match the pinned release",
         ));
     }
-    let file = std::fs::File::open(binary)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > LIMIT {
-        return Err(io::Error::other("invalid CLIProxy executable"));
-    }
+    Ok(())
+}
+
+#[derive(Clone)]
+pub enum Binary {
+    Bundled,
+    File(PathBuf),
+}
+
+fn stage(binary: &Binary, dir: &Path) -> io::Result<PathBuf> {
+    use std::io::Write;
+    const LIMIT: u64 = 128 * 1024 * 1024;
+    let source: Box<dyn Read> = match binary {
+        Binary::Bundled if BUNDLED.is_empty() => {
+            return Err(io::Error::other("this build has no bundled CLIProxy"));
+        }
+        Binary::Bundled => Box::new(BUNDLED),
+        Binary::File(path) => {
+            if !path.is_absolute() || !path.is_file() {
+                return Err(io::Error::other("expected an absolute path to CLIProxy"));
+            }
+            let file = std::fs::File::open(path)?;
+            let metadata = file.metadata()?;
+            if !metadata.is_file() || metadata.len() > LIMIT {
+                return Err(io::Error::other("invalid CLIProxy executable"));
+            }
+            Box::new(file)
+        }
+    };
     let path = dir.join("cli-proxy-api");
     let mut output = std::fs::File::create_new(&path)?;
-    let mut input = file.take(LIMIT + 1);
+    let mut input = source.take(LIMIT + 1);
     let mut hash = Sha256::new();
     let mut buffer = vec![0; 64 * 1024];
     loop {
@@ -69,11 +106,7 @@ fn stage(binary: &Path, dir: &Path) -> io::Result<PathBuf> {
         hash.update(&buffer[..n]);
         output.write_all(&buffer[..n])?;
     }
-    if format!("{:x}", hash.finalize()) != digest()? {
-        return Err(io::Error::other(
-            "the CLIProxy executable doesn't match the pinned release",
-        ));
-    }
+    verify(hash.finalize())?;
     output.set_permissions(std::fs::Permissions::from_mode(0o700))?;
     Ok(path)
 }
@@ -239,7 +272,7 @@ struct Prepared {
     routes: Routes,
 }
 
-fn prepare(data: &Path, binary: &Path, routes: &Routes) -> io::Result<(Home, Prepared)> {
+fn prepare(data: &Path, binary: &Binary, routes: &Routes) -> io::Result<(Home, Prepared)> {
     let home = Home::open(data)?;
     let program = stage(binary, home.path())?;
     let http = client(home.path())?;
@@ -277,7 +310,7 @@ pub struct Supervisor {
 impl Supervisor {
     /// Use this satellite's private data folder. No directory or process
     /// is created until the first pinned request.
-    pub fn new(data: PathBuf, binary: PathBuf, watchdog: Launch, routes: Routes) -> Self {
+    pub fn new(data: PathBuf, binary: Binary, watchdog: Launch, routes: Routes) -> Self {
         let (requests, mut calls) = mpsc::channel::<Reply>(1);
         let owner = tokio::spawn(async move {
             let routes = Arc::new(routes);

@@ -32,6 +32,11 @@ if [ "$(uname -s)" != Darwin ]; then
 fi
 
 cd "$root"
+# Keep the standalone CLI self-contained for SSH installs and binary updates.
+proxy="$(mktemp -d)"
+trap 'rm -rf "$proxy"' EXIT
+scripts/bundle-cliproxy.sh "$proxy"
+export FTLL_BUNDLE_CLIPROXY="$proxy/cli-proxy-api"
 flags=()
 [ "$profile" = release ] && flags+=(--release)
 cargo build ${flags[@]+"${flags[@]}"} -p ftll-desktop -p ftll-cli --bin ftll-desktop --bin ftll
@@ -43,6 +48,9 @@ rm -rf "$app"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$bin/ftll-desktop" "$contents/MacOS/ftll-desktop"
 cp "$bin/ftll" "$contents/MacOS/ftll"
+cp "$proxy/LICENSE" "$contents/Resources/CLIProxyAPI-LICENSE.txt"
+rm -rf "$proxy"
+trap - EXIT
 
 # The bundle's version is the embedded `ftll`'s, so `ftll doctor` can tell when they drift.
 version="$("$contents/MacOS/ftll" --version | awk '{print $2}')"
@@ -71,6 +79,8 @@ fi
 codesign --force --sign - --timestamp=none "$contents/MacOS/ftll"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict --verbose=1 "$app"
+"$contents/MacOS/ftll" --cliproxy-license | cmp - "$contents/Resources/CLIProxyAPI-LICENSE.txt"
+echo "verified CLIProxyAPI v8.1.31 and its MIT notice"
 echo "built $app (version $version, $profile)"
 
 if [ "$check" = 1 ]; then

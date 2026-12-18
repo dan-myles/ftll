@@ -1,7 +1,6 @@
 //! The same write lock covers Vault apply, local alias publication and forget.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use ftll_backend::{CredentialOp, StoredCredential};
@@ -45,7 +44,6 @@ impl Credentials {
     /// Start on first use, after the machine has received its in-scope logins.
     pub async fn open_gateway(
         &self,
-        binary: PathBuf,
         watchdog: Launch,
         existing: BTreeSet<String>,
     ) -> Result<(u32, Arc<Routes>), String> {
@@ -65,9 +63,15 @@ impl Credentials {
         let data = applier.dir().parent().ok_or("No satellite data folder.")?;
         let accounts = known.eligible();
         let bindings = accounts.iter().map(|(a, e)| (a, *e)).collect::<Vec<_>>();
-        let gateway = Gateway::start(data.to_owned(), binary, watchdog, &bindings, &existing)
-            .await
-            .map_err(|e| e.to_string())?;
+        let gateway = Gateway::start(
+            data.to_owned(),
+            super::proxy::Binary::Bundled,
+            watchdog,
+            &bindings,
+            &existing,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
         let stored = self.list().await?;
         let keep = self.publish_aliases(&gateway, &stored).await?;
         for stale in stored

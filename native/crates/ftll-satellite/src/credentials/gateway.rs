@@ -29,7 +29,7 @@ use tokio::task::JoinSet;
 use tokio::time::timeout;
 
 use super::aliases::{Relay, Routes};
-use super::proxy::{Running, Supervisor};
+use super::proxy::{Binary, Running, Supervisor};
 
 type Body = UnsyncBoxBody<Bytes, io::Error>;
 const DEADLINE: Duration = Duration::from_secs(3600);
@@ -109,7 +109,7 @@ fn port(listener: &TcpListener) -> io::Result<NonZeroU16> {
 impl Gateway {
     pub async fn start(
         data: PathBuf,
-        binary: PathBuf,
+        binary: Binary,
         watchdog: Launch,
         accounts: &[(&Wanted, &Endpoint)],
         existing: &BTreeSet<String>,

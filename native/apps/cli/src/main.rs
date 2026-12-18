@@ -90,6 +90,7 @@ commands:
   import      make a construct from a file `ftll export` wrote
   backup      the construct's backups: list them, take one now, or restore one
   --version   print the version
+  --cliproxy-license   verify the bundled CLIProxyAPI and print its license
 
 ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--commander ADDR]
 ftll construct [--listen lan|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]
@@ -129,6 +130,17 @@ fn main() -> ExitCode {
     };
     let rest: Vec<String> = args.collect();
     match command.as_str() {
+        #[cfg(unix)]
+        "--cliproxy-license" => match ftll_satellite::credentials::proxy::bundled_license() {
+            Ok(license) => {
+                print!("{license}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("ftll: {error}");
+                ExitCode::FAILURE
+            }
+        },
         "--watchdog" => std::process::exit(ftll_opencode::watchdog::run()),
         "--version" | "-V" | "version" => {
             println!("ftll {}", ftll_link::build::version());

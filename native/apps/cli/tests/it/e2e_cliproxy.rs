@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use ftll_protocol::credential::{AccountId, Endpoint, EndpointModel, Kind, Secret, Value, Wanted};
 use ftll_satellite::credentials::aliases::{Relay, Routes};
+use ftll_satellite::credentials::proxy::Binary;
 use serde_json::json;
 
 use crate::e2e_two_satellites::accounts::{STAND_IN_KEY, stand_in};
@@ -200,7 +201,7 @@ async fn concurrent_pins_share_one_proxy_and_recover_with_fresh_credentials() {
     use std::sync::Arc;
     use tokio::time::timeout;
     let limit = Duration::from_secs(60);
-    let binary = std::path::PathBuf::from(std::env::var_os("CLIPROXY_BIN").unwrap());
+    let binary = Binary::File(std::env::var_os("CLIPROXY_BIN").unwrap().into());
     let launch = Launch(vec![env!("CARGO_BIN_EXE_ftll").into(), "--watchdog".into()]);
     let (base, seen) = stand_in(false).await;
     let a = login("acc_a", STAND_IN_KEY);
@@ -211,7 +212,7 @@ async fn concurrent_pins_share_one_proxy_and_recover_with_fresh_credentials() {
     let root = data.path().to_owned();
     let fake = root.join("wrong-binary");
     std::fs::write(&fake, b"not a release").unwrap();
-    let wrong = Supervisor::new(root.clone(), fake, launch.clone(), compile());
+    let wrong = Supervisor::new(root.clone(), Binary::File(fake), launch.clone(), compile());
     let err = timeout(limit, wrong.running()).await.unwrap().err().unwrap();
     assert!(err.to_string().contains("pinned release"), "{err}");
     wrong.stop().await.unwrap();
@@ -286,7 +287,7 @@ async fn the_proxy_dies_with_its_owner_and_the_next_launch_cleans_up() {
         let routes = Routes::compile([(&a, &endpoint(), relay)], &Default::default()).unwrap();
         Supervisor::new(
             data,
-            std::env::var_os("CLIPROXY_BIN").unwrap().into(),
+            Binary::File(std::env::var_os("CLIPROXY_BIN").unwrap().into()),
             Launch(vec![env!("CARGO_BIN_EXE_ftll").into(), "--watchdog".into()]),
             routes,
         )
@@ -368,7 +369,7 @@ async fn only_the_owning_alias_can_send_through_both_listeners() {
     let launch = Launch(vec![env!("CARGO_BIN_EXE_ftll").into(), "--watchdog".into()]);
     let gateway = Gateway::start(
         root.to_owned(),
-        std::env::var_os("CLIPROXY_BIN").unwrap().into(),
+        Binary::File(std::env::var_os("CLIPROXY_BIN").unwrap().into()),
         launch.clone(),
         &[(&a, &endpoint), (&b, &other)],
         &Default::default(),
@@ -585,11 +586,7 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
     let apply = async |accounts| push(accounts, &endpoint).await;
     let open = async || {
         credentials
-            .open_gateway(
-                std::env::var_os("CLIPROXY_BIN").unwrap().into(),
-                launch.clone(),
-                Default::default(),
-            )
+            .open_gateway(launch.clone(), Default::default())
             .await
             .unwrap()
     };

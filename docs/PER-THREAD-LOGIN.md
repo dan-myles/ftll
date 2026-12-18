@@ -34,6 +34,21 @@ In three fresh local runs both routes appeared after 77, 155 and 185 ms. CLIProx
 76.2 to 78.9 MiB RSS (`wait4`, macOS arm64). These short runs exclude the cost of the FTLL
 relay, real OAuth clients and a full loadout.
 
+## Release and license
+
+CLIProxyAPI v8.1.31 ships under the [MIT license](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.31/LICENSE).
+The license permits redistribution with its copyright and permission notice. We compared the
+license in the release archive with the one in the tagged source and kept the [notice](../native/crates/ftll-satellite/src/credentials/proxy/CLIProxyAPI-LICENSE.txt)
+verbatim. The macOS bundle puts it in `Contents/Resources`. Run `ftll --cliproxy-license`
+to verify the embedded executable and print the same notice on a headless install.
+
+The [bundle script](../scripts/bundle-macos.sh) embeds the executable in `ftll` so the app,
+standalone CLI, SSH installs and binary updates carry the same version. It checks the archive
+SHA-256 before extraction and the executable SHA-256 after signing. The satellite checks it
+again when staging its private copy. For an offline bundle, point `FTLL_CLIPROXY_ARCHIVE` at
+the release tarball. Ordinary Cargo builds skip the download. To build with a local copy, set
+`FTLL_BUNDLE_CLIPROXY` to the pinned executable at build time.
+
 ## Request path and recovery
 
 1. The Construct sends only in-scope [Vault](BYOK.md) accounts. The satellite builds a
