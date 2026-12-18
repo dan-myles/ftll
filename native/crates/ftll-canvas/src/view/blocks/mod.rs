@@ -2,6 +2,7 @@
 //! style and material is a design token. A new block is an entry in `catalog::BLOCKS`, a drawer
 //! in a file here, and its arm in [`draw`].
 
+mod chart;
 mod chips;
 pub(super) mod dial;
 mod grains;
@@ -185,6 +186,7 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
         "timeline" => timeline::timeline(cx, node, g),
         "slabs" => slabs::slabs(cx, node, g),
         "graph" => graph::graph(cx, node, g)?,
+        "chart" => chart::chart(cx, node, g),
         "grains" => grains::grains(cx, node, g, m),
         _ => return None,
     };

@@ -311,6 +311,26 @@ pub const BLOCKS: &[Block] = &[
         size: (560.0, 320.0),
     },
     Block {
+        name: "chart",
+        doc: "A native chart. Supply a spec or a series of values with optional labels.",
+        slots: &[],
+        props: &[
+            p("spec", Kind::Text, "quoted ftll_chart JSON"),
+            p(
+                "kind",
+                Kind::Word(&["line", "bar", "area", "scatter"]),
+                "chart type for series (line)",
+            ),
+            p(
+                "series",
+                Kind::List,
+                "numbers, bindings or quoted label:value pairs",
+            ),
+        ],
+        press: Press::None,
+        size: (520.0, 300.0),
+    },
+    Block {
         name: "say",
         doc: "A chip that sends its words to Iris as the person's message when pressed.",
         slots: &["words"],
