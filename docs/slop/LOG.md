@@ -107,7 +107,7 @@ comment.
 
 **Skipped.** `ftll-commander/tests/it/perf.rs` (F1's `feat/fleet-roles-ui`), excluded from checks 2
 and 3 until it lands. Records that name the commit they were written against (DECISIONS.md, the
-status lines of COMMANDER.md and FLEET.md, E2E-AUDIT.md) stay as history.
+status lines of COMMANDER.md and FLEET.md) stay as history.
 
 ## 2026-12-15, run 1 follow-up (coordinator decisions)
 

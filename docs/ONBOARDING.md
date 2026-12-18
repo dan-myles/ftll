@@ -378,13 +378,3 @@ and ends with the morning brief.
 Sharing is marked “Coming soon”. Its conversation is an example with no actions.
 The current page stays in memory. Back from the first page returns to Ready, where Open FTLL
 bypasses the tour. Opening FTLL at the end has the same effect. Users choose their own accounts.
-
-**Evidence.** Runtime tests (`onboarding::tests`): every step by keys alone, resume at the saved
-step, a failing agent check and its fix, a cancelled import whose late answer is dropped, the
-Executor chain in order, the optional tour and title layout at 1440, 1100 and 900 pt. The design audits cover
-every `ob-*` scene. `scripts/e2e-onboarding.sh` drives the desktop app in two fresh homes with
-`--realtime --script`. The first Mac starts `ftll up`, repairs OpenCode, imports a setup and opens
-the first thread in a local fixture repo. The second pairs as a viewer and tries the tour.
-The script saves `local.png` and `paired.png` in the rehearsal folder and checks the saved roles.
-Its test launcher allows only `ftll up`, so neither path can install a login service.
-

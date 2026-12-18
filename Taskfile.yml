@@ -36,9 +36,9 @@ tasks:
   ##############################################################################
 
   check:native:
-    desc: Format, lint, build and test the whole Rust workspace (scripts/check.sh checks only a change)
+    desc: Format, lint, build and test the whole Rust workspace
     cmds:
-      - scripts/check.sh --full
+      - scripts/check.sh
 
   lint:native-deps:
     desc: Fail on a dependency a crate lists but doesn't use (needs `cargo install cargo-machete`)

@@ -135,29 +135,6 @@ satellite's folder or the export bundle.
 `cargo test -p ftll-ui --lib settings::tests::secrets`: the page's value field is secure, sent once
 and wiped before any answer; a stale answer never replaces a newer one; Remove takes two presses.
 
-### Two satellites and a real model
-
-Run [`scripts/e2e/vault.sh`](../scripts/e2e/vault.sh) with OpenCode and `shasum` on
-`PATH`. The test reads `~/.ftll-coord/secrets/e2e-gateway.env` at run time. Only the
-test process uses the gateway key. OpenCode saves accounts, so it gets a disposable token
-for a loopback endpoint. The construct, satellites and desktop use temporary homes, data
-folders and ports with `FTLL_KEYCHAIN=file`.
-
-The test sets `FIXTURE` with `ftll secret set`. Each agent calls `ftll_secret run` with the
-same reference. The command checks the value's SHA-256 digest and prints a marker for its
-machine and version. It also echoes the value to stdout and stderr. The saved tool result
-and the message sent to the model must each show the marker and two `[redacted]` entries.
-
-On 2026-12-16 UTC, the commands on both satellites received the first value. After an
-unattended construct restart, the command on sat-a received it again. Its first run after
-rotation received the new value.
-Three attempts launched nothing. The construct was offline for one, the scope excluded
-sat-b for another, and the last followed revocation. The audit matched all four launches
-by machine, project and thread. Settings › Secrets still showed all four after removal.
-Neither value appeared in the live events, transcripts or model requests. After shutdown
-the test scanned 55 files, including logs, checkouts and temporary folders, and found
-neither value in plain text, base64 or hex.
-
 ## 7. The construct and the page
 
 - The operator's choice of store is a row in the `secrets` subject, so it moves with the database.

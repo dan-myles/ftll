@@ -273,8 +273,6 @@ Code: `ftll-protocol/src/build.rs`, `ftll-commander/src/build/` (`queue`, `drive
 - Machines → Builds filters by host. The thread panel shows only that thread’s builds. Select a
   target to follow its last lines and reported count, stop the build or open the retained log.
   Previous and Next move by 32 KB. Returning to the build shows the latest output.
-- `bash scripts/e2e/builds.sh --desktop` runs the native window against a disposable build host.
-  Its scripted build waits on a pipe while the test reads both pages and stops it.
 
 ### 3.5 Windows build hosts
 
@@ -471,8 +469,7 @@ Input needs the `operate` scope; `read` devices can watch. The view shows when S
    stays marked Interrupted until a fresh frame arrives. Focus enlarges one mirror and stops the other
    streams in the grid. All devices brings them back. Release returns the selected lease.
    Manage host opens that machine's controls. When leases span machines, each host has its own
-   action below the grid. The desktop test uses two loopback Simlock leases. Run
-   `scripts/e2e/macos.sh up::construct::device_mirrors`.
+   action below the grid.
 4. **Machines › Builds** lists queued, running and recent builds with their logs.
 
 ## 6. Security
@@ -495,17 +492,13 @@ Input needs the `operate` scope; `read` devices can watch. The view shows when S
 
 ## 8. Plan
 
-| PR | What | End-to-end check on this Mac |
-| --- | --- | --- |
-| 1 + 2 | This doc, the mocks, and roles and labels: settings, detection in `Registration`, `machine.labels`, `FleetMachine::host`, tile switches, `ftll machines role`, `ftll_machine list`. | A real `ftll up` reports its labels; the CLI sets a role. |
-| 3 | `ftll_build`: queue, sync over lanes, logs, artifacts, cancel. Unit F2. | A real build of a sample crate with a dirty change on this Mac as the build host, artifact back. |
-| 4 | Simlock setup and management, `ftll_device` leases bound to threads. | Done against a real Simlock 0.11.0 in a throwaway home (setup, catalog, refusal) and a stand-in Simlock for leases. A real simulator lease needs Xcode or the Android SDK on the host. |
-| 5 | `ftll-video`, `DeviceWatch` and the `Screen` lane, the mirror view with input. | Recorded h264 frames through a real construct and satellite from a stand-in Simlock into pictures, a tap to Simlock's input socket, capture stopping when the app stops watching. A real device's frames need Xcode or the Android SDK on the host. |
-| 6 | Builds and Devices tabs, polish, PARITY and E2E-AUDIT rows. | All of the above from the app. |
-
-**This Mac today** has Command Line Tools but no Xcode and no Android SDK, so the device checks
-of PRs 4 and 5 cannot run on it until the user installs them. Those PRs test against Simlock's own
-HTTP API with a recorded stream and say so; the live runs are listed as owed in E2E-AUDIT.
+| PR | What |
+| --- | --- |
+| 1 + 2 | This doc, the mocks, and roles and labels: settings, detection in `Registration`, `machine.labels`, `FleetMachine::host`, tile switches, `ftll machines role`, `ftll_machine list`. |
+| 3 | `ftll_build`: queue, sync over lanes, logs, artifacts, cancel. Unit F2. |
+| 4 | Simlock setup and management, `ftll_device` leases bound to threads. |
+| 5 | `ftll-video`, `DeviceWatch` and the `Screen` lane, the mirror view with input. |
+| 6 | Builds and Devices tabs, polish, PARITY rows. |
 
 ## 9. 3D modelling with Baku (B1)
 
@@ -574,12 +567,12 @@ on the agent's own machine**: no network hop, files are local, nothing to route.
   every `ba` FTLL runs gets `BAKU_RUNTIME_DIR`, `BAKU_CACHE_DIR`, `XDG_CONFIG_HOME` and
   `XDG_STATE_HOME` under `<data>/tools`. A throwaway data folder is a throwaway Baku; removing FTLL's
   data removes it. The runtime holds session sockets, and a socket path has at most 100 bytes: a
-  data folder too deep for `<run>/sockets/ftll-thr_…sock` (a macOS temporary folder, found by the
-  e2e) puts the runtime in `/tmp/ftll-baku-<hash of the data folder>` (0700) instead, as Baku's own
+  data folder too deep for `<run>/sockets/ftll-thr_…sock`
+  puts the runtime in `/tmp/ftll-baku-<hash of the data folder>` (0700) instead, as Baku's own
   README advises.
 - **Only real installs install by themselves**: the default data folder (`~/.ftll`) or
-  `FTLL_INSTALL_TOOLS=1`; `FTLL_INSTALL_TOOLS=0` stops it. Tests and e2e runs use throwaway data
-  folders, so none downloads Baku unless it asks. Retry on a tile always runs.
+  `FTLL_INSTALL_TOOLS=1`; `FTLL_INSTALL_TOOLS=0` stops it.
+  Retry on a tile always runs.
 - **The installer** is `install.sh` from the v0.6.1 GitHub release, checked against the SHA-256 FTLL
   pins, run with `--version 0.6.1`; it checks the release's ed25519 signature and each archive's
   hash itself. Retry is `fleet.setup { machine, tool: "baku" }` (admin).
@@ -669,10 +662,6 @@ New scenes and older machines can omit the name.
   line shows when the agent is building the next take or rendering.
 - Closing the panel stops rendering on the satellite.
 
-Run `scripts/e2e/macos.sh up::construct::scene_viewer` to exercise the desktop against a
-disposable satellite. The scripted agent uses MCP. A stand-in for `ba` supplies three existing
-lighthouse renders and holds an edit open until the window shows its busy state.
-
 ### 9.5 Settings › Worker tools
 
 One page, construct level, for the tools agents get on satellites: a machines × tools grid from
@@ -713,4 +702,3 @@ machine; B1 adds `3d`, `baku` and `simlock`, F1 the others.
 | B1.2 | `ftll_3d` on the satellite, the skill, settling with artifacts. |
 | B1.3 | Takes, the `Stage` lane, `scene.watch`, the 3D tab with filmstrip and orbit. |
 | B1.4 | Settings › Worker tools. |
-| B1.5 | End to end on the gateway: "model a low-poly lighthouse on a rock" with Baku in a throwaway data folder; 5+ frames live; `.blend` and render back as artifacts. PARITY and E2E-AUDIT. |

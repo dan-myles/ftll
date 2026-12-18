@@ -3,8 +3,7 @@
 Status: unit V1, 2026-12-15. The construct can rent Boat machines (`provision.*`, protocol 97),
 from the CLI, the Machines screen and Settings › Machines. Nothing
 has run against the real Boat yet: that is the [live pilot](#live-pilot-checklist), a later step
-the user approves. Until then, tests cover it with a mock provider, a fake Boat on loopback, U7's
-stand-in GitHub, and an end-to-end run where a real `ftll satellite` stands in for the VM.
+the user approves.
 
 Boat ([boat.dev](https://boat.dev)) rents Ubuntu 24.04 VMs by the second. FTLL can rent one and
 add it to the fleet as an ordinary Linux satellite. It pairs, takes roles and gets placed like any
@@ -234,7 +233,7 @@ money (about $0.04 an hour for a `default` machine).
 | PR | What |
 | --- | --- |
 | 1 (#11) | `ftll-provision`: the provider trait, Boat over REST, the mock with faults, the ledger, guardrails, bootstrap, the driver, reconcile, and this doc. Tests on the mock and a fake Boat. |
-| 2 (#17) | The construct: the ledger in its database, the key in K2's vault, `Fleet` over its pairing, revoke and fleet health, and the `Pinner` over U7's `ftll-release`. `provision.*` (protocol 97), `ftll providers boat` and `ftll machines boat`, MCP exclusions (renting spends money; the key is a secret), reconcile at start and every 5 minutes, and a refresh of both states every minute. An end-to-end test with a real construct, and a real satellite standing in for the VM. |
+| 2 (#17) | The construct: the ledger in its database, the key in K2's vault, `Fleet` over its pairing, revoke and fleet health, and the `Pinner` over U7's `ftll-release`. `provision.*` (protocol 97), `ftll providers boat` and `ftll machines boat`, MCP exclusions (renting spends money; the key is a secret), reconcile at start and every 5 minutes, and a refresh of both states every minute. |
 | 2b | Roles ride the pairing (F1's duties), and Drain cordons the machine (F1's `fleet.cordon`). |
 | 3 (#43) | Settings › Machines › Boat, and the Machines screen's Boat section: provider state and FTLL health as two readouts, auto-stop, cost so far, and Stop, Resume, Drain and Delete with confirms. Limits change from the CLI for now. |
 | Later | Bounded automation behind a flag that's off by default: scale-up for a deep build queue, scale-down when idle. |

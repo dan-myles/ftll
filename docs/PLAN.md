@@ -24,8 +24,6 @@ Done (the spine):
   state fold the UI reads.
 - `ftll-ui` by area: add a project (path or native folder picker), threads per project, a streaming
   markdown transcript, a composer with Send and Stop. The desktop app starts `ftlld` when none runs.
-- Proof: `scripts/e2e-first-session.sh` streams a reply from a free OpenCode model, restarts `ftlld`,
-  and finds the thread again.
 
 Still to do:
 

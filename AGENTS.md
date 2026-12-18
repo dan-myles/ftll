@@ -9,9 +9,8 @@ structural changes. [docs/README.md](docs/README.md) indexes every doc.
 ## Commands
 
 ```sh
-scripts/check.sh           # format, lint, build and test what changed (docs/CHECKS.md)
-scripts/check.sh --full    # the same over the whole workspace
-cargo test --workspace     # all tests, including headless UI tests
+scripts/check.sh           # format, lint, build and test the workspace (docs/CHECKS.md)
+cargo test --workspace
 cargo lint                 # clippy, warnings are errors
 cargo fmt --all
 cargo desktop -- --snap ftll.png --scene demo   # look at the UI without a window
@@ -41,13 +40,14 @@ Run `cargo fmt --all`, then `scripts/check.sh`, before calling work done.
 - A feature only one backend has goes behind a `Capabilities` flag, not a new trait method.
 - One subject per crate, named `ftll-<subject>` under `native/crates/`. No catch-all crates.
 - Rune: change the rev only in `Cargo.toml`, every `[patch.crates-io]` entry with it, in its own commit.
-- UI changes: check them with `--snap` and test behavior with `rune::Runtime` (see `native/crates/ftll-ui`).
+- UI changes: check them with `--snap`.
 - Workspace dependencies only: add versions to the root `[workspace.dependencies]`, then
   `dep.workspace = true` in the crate.
 - No `unsafe`: the only unsafe is ftll-video's VideoToolbox FFI (`native/crates/ftll-video/src/vt.rs`).
 
 ## Tests and build time
 
+- Prototype phase: tests only for critical contracts (protocol wire and version, security, storage migrations, update safety). No UI, animation, e2e, simulation or perf tests.
 - One integration-test binary per crate: `tests/it/main.rs`, with a module per subject in
   `tests/it/<module>.rs`. Never add a file directly under `tests/`; each one is another binary
   that links the whole crate graph. Run one module with `cargo test -p <crate> --test it <module>::`.
@@ -55,11 +55,8 @@ Run `cargo fmt --all`, then `scripts/check.sh`, before calling work done.
   entry several modules share goes in `main.rs`.
 - Prefer a few high-value tests over many tiny ones. Test behaviour at the highest level that is
   still fast and deterministic, and don't repeat an assertion another test already makes.
-- Wall-clock budgets run in release only:
-  `#[cfg_attr(debug_assertions, ignore = "wall-clock budget, release only: <command>")]`.
 - No sleeps in tests. Wait on an event or a condition, and give every wait a generous limit (60 s)
   that only a real hang reaches. Hold a port you reserve until the code under test takes it.
-- Simulation, race, crash and e2e tests stay; they are the high-value ones.
 
 ## Agent setup
 

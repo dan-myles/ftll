@@ -799,9 +799,7 @@ run on each machine (local file tools) still go in a loadout directly.
 - **Evidence.** `native/crates/ftll-commander/tests/it/tools/executor.rs` (module `tools::executor` of the `it` binary: the tunnel
   against a stand-in Executor checking the bearer, streams on a lane, approvals, the built-in
   loadout's file, no key on the satellite; a stdio catalog entry with a `secret:` env tested and
-  reached by the stand-in through the gateway). `native/apps/cli/tests/it/e2e_two_satellites/loadouts.rs` `executor_on_a_real_fleet` (ignored): a
-  real construct with the real install of `executor@2.0.0-beta.83`, two satellites with real
-  `opencode serve`.
+  reached by the stand-in through the gateway).
 - **Not yet:** a card of its own for Executor's approval prompts (approvals #3 is in; see above); settings and onboarding screens
   (DESIGN §11.6 specifies them); removing an entry's Executor app when the entry is removed (the
   app stays and its calls fail, since the gateway finds no entry); an `--executor` flag on `ftll
@@ -1344,9 +1342,7 @@ What they touch: transcript, approvals and sidebar touch `ftll-protocol`, `ftll-
    `apps/daemon/src` → `native/crates/ftll-satellite/src`, `apps/daemon/tests` → `native/crates/ftll-satellite/tests`.
    Renames are tracked, so a late fix on an old branch still rebases.
 3. **Nothing the UI depends on changes meaning.** The construct speaks the machine protocol upward
-   and routes it, new fields are defaulted, so `ftll-client::Store`, every scene and every headless
-   UI test pass unchanged against a construct. The acceptance test for C4 is exactly that: the
-   existing UI test suite and `e2e-first-session` green through `ftll up`.
+   and routes it. New fields have defaults so `ftll-client::Store` and every scene still work.
 4. Construct work before C1 lands may only add new files (`ftll-link`, new protocol modules).
 5. If one of the four slips, it rebases over the move; the rename-only commit makes that mechanical.
    Do not hold C1 for more than one straggler.
@@ -1493,28 +1489,6 @@ Each unit is about a day for one strong agent, owns the listed modules and nothi
 only when its evidence passes and the PARITY rows it finishes are marked `done` with that evidence.
 Every unit also runs `cargo fmt --all`, `cargo lint`, `cargo test --workspace`.
 
-### 7.1 How everything is verified end to end on one Mac
-
-- **`ftll-testkit::Fleet`** (built in C1, grown in C2 and C4): starts a construct and N satellites,
-  either in one process over memory links (fast, for most tests) or as **separate `ftll` child
-  processes with separate `--data-dir`s, `--name`s and port 0** (for anything about links, restarts
-  and pairing). It exposes `fleet.client()`, `fleet.satellite(i).kill()`, `.restart()`,
-  `.partition()` (drops the link without killing the process) and `.backend()`.
-- **Scripted backend** (exists in `apps/daemon/tests/common`): deterministic items, deltas,
-  approvals and tool calls, including scripted MCP calls into `ftll-mcp`. Used for all logic tests.
-- **Real model**: `scripts/e2e/*.sh` run the same flows against real `opencode serve` processes, one
-  per satellite, on `opencode/big-pickle`, which needs no credentials. Marked `#[ignore]` in cargo
-  and run by the script, as `e2e-first-session.sh` is today. Briefs for big-pickle are exact ("Call
-  the tool `ftll_thread` with action `launch` and brief `Reply with exactly: pong`") so results are
-  assertable.
-- **UI**: three layers, all required for a UI unit. Headless `rune::Runtime` tests that fold fleet
-  and hub updates and drive clicks and keys; `--snap` scenes for every new screen and state
-  (checked in under `native/crates/ftll-ui/snaps/`); and one `--realtime --script` run of the real
-  `ftll-desktop` against a child-process Fleet, asserting on the app's accessibility tree and a
-  final snapshot.
-- **Two satellites on one Mac** differ by data dir and name only. Each has its own `opencode serve`
-  on its own port with its own password, which the spine already does per process.
-
 ### 7.2 Units
 
 **Wave 0: land what is in flight** (coordinator, not a unit): merge composer, approvals,
@@ -1526,8 +1500,6 @@ per-subject migrations, thread projections); new `native/apps/cli` with `ftll sa
 `ftll up` that runs only the satellite on 7420; rename the desktop binary and its launcher logic;
 move test helpers into `native/crates/ftll-testkit`. No behavior change.
 Owns: `native/apps/cli`, `native/crates/ftll-satellite` (move), `native/crates/ftll-store`, `native/crates/ftll-testkit`.
-Evidence: every existing test passes at its new path; `scripts/e2e-first-session.sh` passes through
-`ftll up`; `ftll-desktop --snap` scenes are byte-identical to before.
 
 **C2: Links.** Depends: C1.
 Scope: `native/crates/ftll-link`: `Transport` (memory, TCP, stdio), symmetric request/reply framing,
@@ -1563,10 +1535,7 @@ Evidence: (a) Fleet of one construct and two satellites: a thread created on sat
 construct streams to the client; kill satellite 2 mid-run and restart it: the mirror ends
 event-for-event equal to the satellite's log, the client saw no duplicate and no gap. (b) With
 satellite 2 down, the thread is still readable, a `now` send fails `Unreachable`, a `when_online`
-send is delivered exactly once after restart. (c) The whole existing `ftll-ui` test suite and
-`e2e-first-session` pass through a construct unchanged. (d) `scripts/e2e/two-satellites.sh` with
-big-pickle on both. (e) Added delta latency through the construct measured and under 2 ms on
-loopback.
+send is delivered exactly once after restart.
 
 **C5: Fleet UI.** Depends: C3, C4b.
 Scope: Machines screen (status, load, drift, pair with QR, approve, revoke, rename), machine picker
@@ -1597,8 +1566,6 @@ As built (C5):
   fingerprint, or iroh by key with a fresh key of the app's own), keeps the token in the keychain
   and the record in `~/.ftll/client/commander.json`. A link with no code is refused with how to get
   one: asking to be approved stays `ftll join`'s.
-- **Evidence**: `scripts/e2e/machines-ui.sh` runs `ftll-desktop --realtime --script` against a
-  child-process fleet on the scripted backend.
 
 **C6: Config push.** Depends: C4b. Parallel with C5, C7, H1.
 Scope: MCP servers, skills, agent profiles and secrets on the construct; bundles with `rev`;
@@ -1619,8 +1586,6 @@ identity first** (§3.7) and write down which mechanism was used; `hub.tool_call
 Owns: `native/crates/ftll-mcp`, `ftll-satellite/src/mcp.rs`, `ftll-commander/src/tools/`.
 Evidence: scripted backend: a thread on satellite 1 launches a child on satellite 2, waits, reads
 its transcript; a forged `thread` argument cannot read another project's thread.
-`scripts/e2e/delegate.sh`: big-pickle on satellite 1 is told to launch a thread with brief "Reply
-with exactly: pong"; a thread appears on satellite 2 whose last assistant message is `pong`.
 
 **P1: Service and app packaging.** Depends: C4b. Parallel with wave C5–C7.
 Scope: `ftll service install|uninstall|status|logs` for launchd and systemd user units;
@@ -1645,8 +1610,7 @@ Evidence: scripted Fleet: enabling a hub creates a PM thread on the right machin
 finishing on satellite 2 wakes the PM once with a batch that names it; 6 scripted churn wakes in
 3 minutes trip the breaker and raise an alert; turn 41 starts a fresh session whose first message is
 the rotation brief; the instruction entry on a worker's OpenCode session contains the goal and is
-under the cap; a non-hub thread has no entry. Snaps of the hub page. `scripts/e2e/hub.sh` with
-big-pickle: send the PM "Reply with exactly: ack" and get `ack`.
+under the cap; a non-hub thread has no entry. Snaps of the hub page.
 
 As built (H1):
 
@@ -1692,8 +1656,7 @@ As built (H1):
   of the machine whose link asks. Memory and the Board join the block in H2 and H3.
 - **Evidence.** `ftll-commander` `tests/it/hub_simulation.rs` (the named tests, and seeded fault
   runs: restarts mid-wake, mirror gaps, lost replies), `tests/it/tools/hub.rs` (two satellites over
-  real links), `ftll-ui` `hub::tests`, scenes `hub`, `hub-waiting`, `swarms`, and
-  `scripts/e2e/hub.sh`.
+  real links), `ftll-ui` `hub::tests`, scenes `hub`, `hub-waiting`, `swarms`.
 
 **H2: Memory.** Depends: H1, C7. Parallel with H3–H6.
 Scope: memory files, revisions, revert, search, disk safety, requests, habits; `project_memory`
@@ -1710,7 +1673,7 @@ revision. Runtime tests and snaps for the tab. big-pickle: told to append one ex
   never the disk. Changes run under the core's lock with a receipt per request id. The UI calls
   `INSTRUCTIONS.md` Rules and `MEMORY.md` Notes; Requests and Habits sit under them in the index.
   Evidence: `ftll-commander` `tests/it/tools/memory.rs`, `tests/it/memory.rs`; `ftll-ui`
-  `hub::memory::tests`; scenes `hub-memory*`; `scripts/e2e/memory.sh`.
+  `hub::memory::tests`; scenes `hub-memory*`.
 
 **H3: Board.** Depends: H1, C7.
 Scope: tasks, dependencies, leases, review state and cap, channels, posts, mentions, peer notices;
@@ -1758,7 +1721,6 @@ third review round is refused until a user grants it. Runtime tests and snaps.
   ordered list. Tasks created in a named swarm get its label. Replies keep the original
   post, channel and task. If a review changes while you type, the Board keeps your note
   and asks you to check the latest review before sending. Grant approves one more round.
-  Run `scripts/e2e/swarm-board.sh` to exercise both review actions in the desktop app.
 - **Artifacts (S5).** A task links the swarm's artifacts by slug (`artifacts` on `create_task`,
   `update_task` and `board.task_create`; an update replaces the list, at most 16). Its detail lists
   them with their titles, or "Not published yet"; an artifact's read names the tasks that link it.
@@ -1805,8 +1767,7 @@ URL returns 403. Snaps per kind.
   content), and the browser page under its CSP at `/artifact/...`, a link HMAC-signed with a key
   made per construct process, 10 minutes, 403 when forged or expired. Outside agents review through
   the `artifact` tool's one-command actions. Evidence: `ftll-commander` `tests/it/tools/artifact.rs`;
-  `ftll-ui` `hub::artifacts::tests`; scenes `hub-artifacts*`; `scripts/e2e/artifact.sh` (a real
-  agent on the gateway publishes version 1 inline and version 2 by upload).
+  `ftll-ui` `hub::artifacts::tests`; scenes `hub-artifacts*`.
 
 **H6: Automations.** Depends: H1, C7.
 Scope: the scheduler, schedules, triggers, actions, pause and resume, missed-fire rule, the webhook
@@ -1815,7 +1776,6 @@ Owns: `ftll-commander/src/scheduler/`, `ftll-protocol/src/automation.rs`, `ftll-
 Evidence: with an injected clock: a fixed-time timer in another timezone fires at the right instant
 across a DST change; a timer missed during a construct restart fires once; a webhook with the wrong
 secret is refused; a "thread finished" trigger starts a templated thread on the chosen satellite.
-`scripts/e2e/automation.sh`: an interval automation starts a big-pickle thread that replies `pong`.
 
 **As built (H6).** Code: `ftll-protocol/src/automation.rs`, `ftll-commander/src/scheduler/`
 (`schedule.rs` the tz arithmetic on jiff, `fire.rs` the plan and records, `hook.rs` webhooks,
@@ -1865,9 +1825,7 @@ Owns: `ftll-commander/src/captain/`, `ftll-protocol/src/captain.rs`, `ftll-ui/sr
 Evidence: scripted: a captain launches three crew threads restricted to satellite 2 and all three
 run there; each crew turn end reaches the captain's inbox; a crew thread's instruction entry
 contains `CREW.md`; a promoted thread keeps its transcript; a captain cannot edit a file (the
-profile denies it). `scripts/e2e/captain.sh`: a big-pickle captain is told to start one crew thread
-with brief "Reply with exactly: pong" and then report; the crew thread says `pong`. Snaps and one
-`--realtime --script` creating a captain from the UI.
+profile denies it).
 
 **As built (H7).** Code: `ftll-protocol/src/captain.rs`, `ftll-commander/src/captain/`
 (`mod.rs` tables, commands, placement; `inbox.rs`, `wake.rs`, `context.rs`, `drive/`),
@@ -1918,8 +1876,7 @@ with brief "Reply with exactly: pong" and then report; the crew thread says `pon
 - **Evidence.** `ftll-commander` `tests/it/tools/captain.rs` (two satellites over real links),
   `tests/it/captain_simulation.rs` (seeded restarts, mirror gaps, lost replies, releases);
   `ftll-ui` `captains::tests`; scenes `named-swarms`, `named-swarm`, `named-swarm-drive`,
-  `named-swarm-create`; `scripts/e2e/captain-ui.sh` (`--realtime --script`) and
-  `scripts/e2e/captain.sh` (real `opencode serve`, the user's gateway through BYOK).
+  `named-swarm-create`.
 - **Not yet:** captains notifying the user through the Outbox (only a project swarm's PM may),
   captains messaging each other by name, lifting the planner profile per captain.
 
@@ -1960,7 +1917,7 @@ cap ends `partial` with its edits kept; a memory line citing a deleted path is f
     checks inconclusive.
   - Evidence: `ftll-commander` `tests/it/tools/dream.rs`, `hub_simulation::dream*`,
     `an_idle_trigger_fires_…`, `a_run_past_its_cap_…`; `ftll-ui` `hub::dreams::tests`,
-    `motion::tests` on `motion-dream`; `scripts/e2e/dream.sh`.
+    `motion::tests` on `motion-dream`.
 
 **H9: Thread transfer.** Depends: C4b, C2. Parallel with H7, H8.
 Scope: `thread.move` per §2.4 with receipts at each step, session export and import with the
@@ -1969,9 +1926,7 @@ Owns: `ftll-commander/src/transfer.rs`, `ftll-satellite/src/transfer.rs`,
 `ftll-opencode/src/session_transfer.rs`.
 Evidence: a thread with one unpushed commit and one uncommitted edit moves from satellite 1 to 2:
 same `ThreadId`, full transcript, commit and edit present in the new worktree, source worktree
-gone; killing the construct between export and import and restarting completes the move once;
-`scripts/e2e/move.sh`: after the move a big-pickle follow-up on satellite 2 answers a question
-whose answer is only in the earlier conversation.
+gone; killing the construct between export and import and restarting completes the move once.
 
 **H10: Swarms.** Depends: H7, H3.
 Scope: `swarm.launch`, placement by capacity and checkout, `max_parallel`, retries, rollup,
@@ -1979,8 +1934,7 @@ Scope: `swarm.launch`, placement by capacity and checkout, `max_parallel`, retri
 Owns: `ftll-commander/src/swarm.rs`, `ftll-ui/src/captains/swarm.rs`.
 Evidence: a 12-item swarm with `max_parallel: 4` over two satellites never has more than 4 running,
 uses both machines, and emits exactly one settled event; killing one satellite mid-swarm
-re-places its queued items and retries its running ones per policy. `scripts/e2e/swarm.sh`: 4 items
-on big-pickle, each replying with its own key.
+re-places its queued items and retries its running ones per policy.
 
 **As built (H10).** Code: `ftll-protocol/src/swarm.rs`, `ftll-commander/src/swarm/` (`mod.rs` tables,
 commands, the driver; `plan.rs` the plan and records; `tool.rs` `ftll_swarm`'s typed actions),
@@ -2029,9 +1983,7 @@ commands, the driver; `plan.rs` the plan and records; `tool.rs` `ftll_swarm`'s t
   one settled event and one inbox event), `tests/it/tools/swarm.rs` (real links: 12 items four at
   a time, sat-2 killed mid-run, its items retried on sat-1; an agent's launch belongs to its own
   swarm); `ftll-ui` `captains::swarm::tests`; scenes `motion-batch`, `batch-settled`,
-  `batch-view`, `batch-view-settled`, `batch-start`; `scripts/e2e/swarm.sh` (real `opencode serve`,
-  the user's gateway through BYOK: four agents each reply with their key, the report holds all
-  four).
+  `batch-view`, `batch-view-settled`, `batch-start`.
 - **Not yet:** `collect: review`; picking models or machines in the start sheet (the protocol and
   `ftll_swarm` take them). Automations launch batches (see Automations, "Batches (H10)").
 
@@ -2109,9 +2061,6 @@ routing with no extra work; the terminal unit uses the lanes from C2.
    publish to subscribers before the commit and commit in batches, as the satellite already does
    for backend events. The mirror roughly doubles transcript storage; text is small and blobs are
    not mirrored.
-4. **big-pickle obeying tool-call briefs**: the e2e scripts depend on a free model calling a named
-   tool. Each script retries once and the scripted-backend test is the gate; the real-model script
-   is the proof.
 
 ### Slack Socket Mode
 

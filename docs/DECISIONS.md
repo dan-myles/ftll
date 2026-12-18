@@ -65,17 +65,6 @@ Unit **O1: Onboarding**. Depends on C4b (`ftll up`), P1 (app bundle) and D1 (des
 4. **The onboarding states that have no snapshot yet** are part of O1's evidence: the first-thread composer before send, pairing-link entry, the Claude sign-in return, the API key form, clone progress and the machine-joined confirmation.
 5. **The fps budget on a real 120 Hz display**, measured per DESIGN.md §7.4, is a D1 merge gate.
 
-## Free-model rate limit (2026-12-09 ~06:20 UTC)
-OpenCode's free tier answers every free model, `big-pickle` included, with `FreeUsageLimitError` (HTTP 429, retryAfter ~18.4 h, so it resets around 2026-12-10 00:45 UTC). No paid provider is configured, and I will not spend the user's Claude subscription or keys on test runs without being asked.
-- **Until it resets:** a PR may merge on these four grounds together:
-  1. CI is green.
-  2. The verifier passed.
-  3. Scripted-backend and recorded-fixture tests cover the changed logic.
-  4. The real-model e2e passed at an earlier head of the same PR, or the change doesn't touch model-facing behaviour.
-  The PR body then says "real e2e pending (free tier limit)".
-- **After the reset:** a scheduled one-off run re-runs every real e2e script on main and on every open PR. Any failure is a must-fix, routed to the owning worker or a new fix unit.
-- Workers record the 429 behaviour as evidence: runs fail cleanly with the error, and queues and approvals survive.
-
 ## OpenCode message ids (2026-12-09)
 There is one id path, owned by Composer (PR #5):
 - **Minting:** `Backend::new_message_ref()` mints the id. OpenCode overrides it with `composer::ascending_id("msg")`, which produces the same time-ordered format OpenCode itself uses.
@@ -257,13 +246,6 @@ So:
   - the settlement window exists
   - timed-out requests can still land later
 
-## D1 merge gate: native 120 Hz proof (2026-12-09, adjusts "Design v2 follow-ups" #5)
-- **Why.** Agent sessions on this Mac have no window server ("no one is logged in"), and the attached display runs at 60 Hz, so the native GPU/present proof can't run here.
-- **Merge gate.** D1 merges on its independent review plus the measured headless CPU budget (glass p99 1.17 ms, palette p99 1.74 ms, zero idle frames).
-- **Native proof.** `scripts/perf-native.sh` is the native 120 Hz proof. The user can run it on a logged-in 120 Hz Mac. D1b runs it whenever a window server is available. Any budget miss becomes a must-fix for D1b.
-- **Translucency.** Window translucency stays off until that native run prices it.
-- **Merge order.** D1 (#7) is independent of the spine (new crate, base main), so it can merge to main before the spine.
-
 ## CI when GitHub's macOS runners are unavailable (2026-12-09)
 GitHub's hosted macOS arm64 runners repeatedly fail to start jobs ("not acquired by Runner of type hosted").
 - **Fallback gate.** If the `check` job is cancelled without running after 3 attempts, the independent verifier's local run of the same commands (fmt, lint, workspace tests, plus the release simulation) at the exact head SHA, on this Mac, counts as the CI gate for that merge. The merge note says so.
@@ -311,7 +293,6 @@ Two reviews (transcript and approvals) independently found that idle eviction (5
   - The running CI jobs were cancelled.
   - The spine round-9 verifier was cancelled.
 - **New merge gate.** `cargo fmt --all --check`, `cargo lint` and `cargo test --workspace` pass locally at the exact PR head. Where a unit touches session state, the release simulation at 50,000 seeds also passes. The worker runs these and reports. Whenever cheap, the coordinator re-runs fmt, lint and tests in the worker's worktree at that head before squash-merging.
-- **Still in force.** The correctness checklist, the simulation and the e2e scripts. Workers carry the bar themselves now, with no second pass.
 - **Superseded.** The "CI fallback" and "D1 merge gate: independent review" parts of earlier decisions. The S2 unit and the fault-path backlog stay.
 
 ## Design v3 adopted (2026-12-09)
@@ -412,4 +393,3 @@ a bit rough". Adopted as [REPOS.md](REPOS.md) sets out. Choices the brief left o
   for tests, and no person or agent is offered it.
 - **Scratch projects** are the Construct's (C1, agreed 2026-12-15): exempt from repo-only, made
   only by the construct, hidden from repos and pickers.
-

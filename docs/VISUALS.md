@@ -181,11 +181,6 @@ A theme flip or a resize (in 40 pt steps) asks for a new
 render; results are bound to the item, theme and width they were asked for. Visuals never fold
 into a finished turn's "Worked for" log: they stay, like the run's last reply.
 
-Run `scripts/e2e/macos.sh up::artifacts::review_thread_visuals` to inspect a chart, a table,
-a diagram and a failed visual in disposable desktop threads. The test also blocks PNG storage,
-restores it and clicks **Try again** to check that the preview appears.
-Set `FTLL_BRIEF_MOTION=1` to run with the system motion preference.
-
 ## Cost
 
 Measured on this Mac (Apple M5 Max), release:
@@ -278,11 +273,6 @@ object-src 'none'; manifest-src 'none'; base-uri 'none'
   themes, keyed by `data-theme`) and the visuals stylesheet go into the document's head, so a page
   looks as its preview does.
 
-Proven in a real WKWebView by `scripts/e2e/studio-probe.sh` (`native/crates/ftll-webview/tests/it`): the
-e2e page's probes report fetch, `file://`, XHR, WebSocket, a remote image, storage, cookies, a
-popup and navigation all blocked, with origin `null`. A control load under an open policy fetches
-the same remote image, so the probes can't pass by failing.
-
 ## The bridge, version 1
 
 The page declares the live data it reads:
@@ -326,9 +316,7 @@ For agents (and people) writing a page the studio runs. Publish it with `project
 the checkout as `path`. At most 60 KB.
 
 [`examples/studio-board.html`](examples/studio-board.html) is a whole page to copy: a click
-counter kept in the store, the project's threads with their status, and the theme. It is also
-the page the studio's end-to-end tests run (`scripts/e2e/studio.sh` and
-`scripts/e2e/studio-probe.sh`, which append their sandbox probes to it), so it stays working.
+counter kept in the store, the project's threads with their status, and the theme.
 
 **1. Declare what it reads**, in the head. Topics not named here never reach the page, and a
 page that doesn't name `store` can't write it:
