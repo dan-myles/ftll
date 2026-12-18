@@ -3,6 +3,7 @@
 //! in a file here, and its arm in [`draw`].
 
 mod chips;
+pub(super) mod dial;
 mod grains;
 mod strand;
 
@@ -175,6 +176,7 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
         }
         "say" | "decide" | "open" => chips::chip(cx, node, p)?,
         "strand" => return Some(strand::strand(cx, node, g, m)),
+        "dial" => dial::dial(cx, node, g),
         "grains" => grains::grains(cx, node, g, m),
         _ => return None,
     };

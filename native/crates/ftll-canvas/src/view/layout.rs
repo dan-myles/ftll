@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use ftll_protocol::canvas::{Document, Node, NodeId, Pin, Spot, Value};
 
+use super::blocks::dial::Rim;
 use crate::catalog;
 
 /// A node's place.
@@ -14,6 +15,7 @@ pub struct Geom {
     pub rect: [f32; 4],
     /// A cubic curve for blocks drawn along one, in canvas points.
     pub curve: Option<[[f32; 2]; 4]>,
+    rim: Option<Rim>,
 }
 
 impl Geom {
@@ -23,7 +25,7 @@ impl Geom {
         match spot {
             Spot::Along(t) => match self.curve {
                 Some(c) => bezier(&c, t),
-                None => [x + w * t, y + h / 2.0],
+                None => self.rim.map_or([x + w * t, y + h / 2.0], |rim| rim.point(t, 1.0)),
             },
             Spot::Pin(p) => {
                 let (fx, fy) = pin_share(p);
@@ -160,6 +162,7 @@ fn place(
         return Geom {
             rect: [x0, y0, x1 - x0, y1 - y0],
             curve: Some(curve),
+            rim: None,
         };
     }
     let w = len(node.props.get("w"), parent[2], live).unwrap_or(dw);
@@ -187,8 +190,10 @@ fn place(
     // Content-sized blocks hang from their pin by an estimate of one line.
     let hh = if h > 0.0 { h } else { 24.0 };
     let ww = if w > 0.0 { w } else { 120.0 };
+    let rect = [at[0] - ww * fx, at[1] - hh * fy, w, h];
     Geom {
-        rect: [at[0] - ww * fx, at[1] - hh * fy, w, h],
+        rect,
+        rim: (node.kind == "dial").then(|| Rim::new(node, rect)),
         curve: None,
     }
 }

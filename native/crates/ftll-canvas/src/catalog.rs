@@ -242,6 +242,20 @@ pub const BLOCKS: &[Block] = &[
         size: (480.0, 480.0),
     },
     Block {
+        name: "dial",
+        doc: "A graduated rim with a pointer and a percentage in the center. Angles run clockwise from the right.",
+        slots: &[],
+        props: &[
+            p("value", Kind::Number, "progress from 0 to 1 (0)"),
+            p("from", Kind::Angle, "start (-225deg)"),
+            p("to", Kind::Angle, "end (45deg)"),
+            p("ticks", Kind::Number, "intervals (60, up to 180)"),
+            p("marks", Kind::List, "quoted degree:label pairs"),
+        ],
+        press: Press::None,
+        size: (400.0, 400.0),
+    },
+    Block {
         name: "say",
         doc: "A chip that sends its words to Iris as the person's message when pressed.",
         slots: &["words"],
