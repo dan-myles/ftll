@@ -101,6 +101,18 @@ impl Launch {
     /// The watchdog command for `spec`. It reports the server's pid (also its process group) on a
     /// [`PID_LINE`]; closing its stdin stops the server.
     pub fn command(&self, spec: &Spec) -> std::io::Result<tokio::process::Command> {
+        let mut command = self.isolated_command(spec)?;
+        command.envs(
+            RUNTIME
+                .iter()
+                .filter_map(|name| std::env::var_os(name).map(|value| (name, value))),
+        );
+        Ok(command)
+    }
+
+    /// The same lifeline and process group with no inherited environment.
+    /// A sibling service supplies its own home, path and runtime settings.
+    pub fn isolated_command(&self, spec: &Spec) -> std::io::Result<tokio::process::Command> {
         let (program, prefix) = self.0.split_first().ok_or_else(|| {
             std::io::Error::other(
                 "can't tell which binary this process runs, so OpenCode's watchdog can't start",
@@ -110,11 +122,6 @@ impl Launch {
         command
             .args(prefix)
             .env_clear()
-            .envs(
-                RUNTIME
-                    .iter()
-                    .filter_map(|name| std::env::var_os(name).map(|value| (name, value))),
-            )
             .env(
                 SPEC_ENV,
                 serde_json::to_string(spec).map_err(std::io::Error::other)?,

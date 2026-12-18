@@ -20,6 +20,8 @@
 //! Values are never logged: lines name accounts, versions and byte counts.
 
 pub mod aliases;
+#[cfg(unix)]
+pub mod proxy;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};

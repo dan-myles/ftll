@@ -2600,6 +2600,7 @@ dependencies = [
  "notify",
  "nucleo-matcher",
  "portable-pty",
+ "rcgen",
  "regex",
  "reqwest",
  "rusqlite",

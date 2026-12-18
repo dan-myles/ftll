@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 /// One loopback relay to a fixed upstream. Only the relay holds the Vault key.
+#[derive(Clone)]
 pub struct Relay {
     pub account: AccountId,
     pub version: u64,
@@ -18,6 +19,7 @@ pub struct Relay {
     pub token: Secret,
 }
 
+#[derive(Clone)]
 struct Login {
     provider: String,
     models: BTreeMap<String, String>,
@@ -97,6 +99,28 @@ impl Routes {
         })
     }
 
+    /// A proxy restart keeps the relay bindings and replaces both sets of
+    /// client credentials. The previous OpenCode copy can no longer enter.
+    #[cfg(unix)]
+    pub(super) fn reissue(&self) -> Self {
+        let mut logins = self.logins.clone();
+        for login in logins.values_mut() {
+            login.ingress = Secret::new(new_token());
+        }
+        Self {
+            logins,
+            proxy_key: Secret::new(new_token()),
+        }
+    }
+
+    #[cfg(unix)]
+    pub(super) fn catalog(&self) -> BTreeSet<String> {
+        self.logins
+            .iter()
+            .flat_map(|(name, login)| login.models.values().map(move |id| format!("{name}/{id}")))
+            .collect()
+    }
+
     /// The model for session.create or session.switchModel. A stale version
     /// cannot silently bill a replacement login.
     pub fn model(&self, account: &AccountId, version: u64, selected: &str) -> Option<String> {
@@ -153,6 +177,10 @@ impl Routes {
     /// CLIProxyAPI v8, in a private working directory with an empty auth
     /// folder. Commercial mode disables even the error request logger.
     pub fn config(&self, port: NonZeroU16) -> Secret {
+        self.launch_config(port, false)
+    }
+
+    pub(super) fn launch_config(&self, port: NonZeroU16, tls: bool) -> Secret {
         let groups: Vec<_> = self
             .logins
             .iter()
@@ -173,6 +201,7 @@ impl Routes {
             json!({
                 "config-version":8,
                 "server":{"host":"127.0.0.1", "port":port, "server-id":uuid::Uuid::new_v4().to_string(),
+                    "tls":{"enable":tls, "cert":"cert.pem", "key":"key.pem"},
                     "commercial-mode":true, "discovery":{"enabled":false}, "kv-store":{"disabled":true}},
                 "management":{"disable-control-panel":true, "disable-auto-update-panel":true},
                 "oauth":{"auth-dir":"./auth"}, "plugins":{"enabled":false},

@@ -191,3 +191,161 @@ async fn a_refused_pin_does_not_retry_on_the_other_login() {
         ["Bearer expired".to_owned(), format!("Bearer {STAND_IN_KEY}")]
     );
 }
+
+#[tokio::test]
+#[ignore = "needs CLIProxyAPI v8.1.31. Run scripts/e2e/cliproxy.sh"]
+async fn concurrent_pins_share_one_proxy_and_recover_with_fresh_credentials() {
+    use ftll_opencode::watchdog::{self, Launch};
+    use ftll_satellite::credentials::proxy::Supervisor;
+    use std::sync::Arc;
+    use tokio::time::timeout;
+    let limit = Duration::from_secs(60);
+    let binary = std::path::PathBuf::from(std::env::var_os("CLIPROXY_BIN").unwrap());
+    let launch = Launch(vec![env!("CARGO_BIN_EXE_ftll").into(), "--watchdog".into()]);
+    let (base, seen) = stand_in(false).await;
+    let a = login("acc_a", STAND_IN_KEY);
+    let endpoint = endpoint();
+    let link = relay(&a, base, STAND_IN_KEY).await;
+    let compile = || Routes::compile([(&a, &endpoint, link.clone())], &Default::default()).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let root = data.path().to_owned();
+    let fake = root.join("wrong-binary");
+    std::fs::write(&fake, b"not a release").unwrap();
+    let wrong = Supervisor::new(root.clone(), fake, launch.clone(), compile());
+    let err = timeout(limit, wrong.running()).await.unwrap().err().unwrap();
+    assert!(err.to_string().contains("pinned release"), "{err}");
+    wrong.stop().await.unwrap();
+    let early = Supervisor::new(
+        root.clone(),
+        binary.clone(),
+        Launch(vec!["/usr/bin/false".into()]),
+        compile(),
+    );
+    assert!(timeout(limit, early.running()).await.unwrap().is_err());
+    early.stop().await.unwrap();
+
+    let supervisor = Supervisor::new(root.clone(), binary.clone(), launch.clone(), compile());
+    let race = async || {
+        let (a, b) = tokio::try_join!(supervisor.running(), supervisor.running()).unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
+        a
+    };
+    let first = timeout(limit, race()).await.unwrap();
+    let rival = Supervisor::new(root.clone(), binary, launch, compile());
+    let err = timeout(limit, rival.running()).await.unwrap().err().unwrap();
+    assert!(err.to_string().contains("another proxy"), "{err}");
+    rival.stop().await.unwrap();
+    let model = first.routes().model(&a.id, a.version, MODEL).unwrap();
+    let alias = model.split_once('/').unwrap().0;
+    let key = first.routes().credential(alias).unwrap().expose();
+    let body = json!({"model":model,"stream":true,"messages":[{"role":"user","content":"pong"}]});
+    let ask = async |running: &ftll_satellite::credentials::proxy::Running, token: &str| {
+        let reply = running.complete(token, &body).await.unwrap();
+        assert!(reply.status().is_success());
+        assert!(reply.text().await.unwrap().contains("pong"));
+    };
+    timeout(limit, ask(&first, key)).await.unwrap();
+    assert!(watchdog::signal_group(first.pid(), "-KILL"));
+    timeout(limit, first.stopped()).await.unwrap();
+    let second = timeout(limit, race()).await.unwrap();
+    assert_ne!(first.pid(), second.pid());
+    assert!(first.complete(key, &body).await.is_err());
+    assert!(second.complete(key, &body).await.is_err());
+    timeout(
+        limit,
+        ask(&second, second.routes().credential(alias).unwrap().expose()),
+    )
+    .await
+    .unwrap();
+    timeout(limit, supervisor.stop()).await.unwrap().unwrap();
+    timeout(limit, second.stopped()).await.unwrap();
+    assert!(!watchdog::group_alive(second.pid()));
+    assert_eq!(std::fs::read_dir(root.join("cliproxy")).unwrap().count(), 0);
+    assert_eq!(*seen.lock().unwrap(), vec![format!("Bearer {STAND_IN_KEY}"); 2]);
+}
+
+/// The subprocess owns the watchdog just as a satellite does. Kill it
+/// without running destructors, then reuse that machine's data directory.
+#[tokio::test]
+#[ignore = "needs CLIProxyAPI v8.1.31. Run scripts/e2e/cliproxy.sh"]
+async fn the_proxy_dies_with_its_owner_and_the_next_launch_cleans_up() {
+    use ftll_opencode::watchdog::{self, Launch};
+    use ftll_satellite::credentials::proxy::Supervisor;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::time::timeout;
+
+    let limit = Duration::from_secs(60);
+    let start = |data| {
+        let a = login("acc_a", STAND_IN_KEY);
+        let relay = Relay {
+            account: a.id.clone(),
+            version: a.version,
+            port: NonZeroU16::MIN,
+            token: Secret::new(ftll_link::pairing::new_token()),
+        };
+        let routes = Routes::compile([(&a, &endpoint(), relay)], &Default::default()).unwrap();
+        Supervisor::new(
+            data,
+            std::env::var_os("CLIPROXY_BIN").unwrap().into(),
+            Launch(vec![env!("CARGO_BIN_EXE_ftll").into(), "--watchdog".into()]),
+            routes,
+        )
+    };
+    if let Some(data) = std::env::var_os("FTLL_TEST_PROXY_OWNER") {
+        let proxy = start(data.into());
+        let running = proxy.running().await.unwrap();
+        println!("ready={}", running.pid());
+        timeout(limit, running.stopped())
+            .await
+            .expect("parent did not terminate the owner");
+        panic!("proxy exited before its owner");
+    }
+
+    let data = tempfile::tempdir().unwrap();
+    let mut owner = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "e2e_cliproxy::the_proxy_dies_with_its_owner_and_the_next_launch_cleans_up",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("FTLL_TEST_PROXY_OWNER", data.path())
+        .kill_on_drop(true)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(owner.stdout.take().unwrap()).lines();
+    let pid = timeout(limit, async {
+        loop {
+            let line = lines
+                .next_line()
+                .await
+                .unwrap()
+                .expect("owner quit before readiness");
+            if let Some((_, pid)) = line.split_once("ready=") {
+                break pid.parse::<u32>().unwrap();
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let root = data.path().join("cliproxy");
+    let old = std::fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+    assert!(old.join("config.yaml").is_file());
+    assert!(watchdog::group_alive(pid));
+    owner.kill().await.unwrap();
+    timeout(limit, async {
+        let mut check = tokio::time::interval(Duration::from_millis(50));
+        while watchdog::group_alive(pid) {
+            check.tick().await;
+        }
+    })
+    .await
+    .expect("proxy survived its owner");
+    let fresh = start(data.path().to_owned());
+    let running = timeout(limit, fresh.running()).await.unwrap().unwrap();
+    assert!(!old.exists());
+    assert!(watchdog::group_alive(running.pid()));
+    timeout(limit, fresh.stop()).await.unwrap().unwrap();
+    assert_eq!(std::fs::read_dir(root).unwrap().count(), 0);
+}
