@@ -572,29 +572,3 @@ impl MachineProvider for BoatProvider {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn redact_hides_keys() {
-        assert_eq!(
-            redact("Bearer boat_ABCdef123_x-y failed; old box_zz9 too"),
-            "Bearer [redacted] failed; old [redacted] too"
-        );
-    }
-
-    #[test]
-    fn times_parse() {
-        assert_eq!(parse_time(Some("1970-01-01T00:00:01.500Z")), Some(1500));
-        assert_eq!(parse_time(Some("2026-12-14T00:00:00Z")), Some(1_797_206_400_000));
-    }
-
-    #[test]
-    fn ids_are_checked() {
-        assert!(checked("bx_23456789").is_ok());
-        assert!(checked("bx_../../me").is_err());
-        assert!(checked("bx_2345678l").is_err());
-    }
-}

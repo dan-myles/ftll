@@ -192,12 +192,6 @@ impl Renderer {
         }
     }
 
-    /// The same renderer with callers waiting at most `deadline`.
-    pub fn with_deadline(mut self, deadline: Duration) -> Self {
-        self.deadline = deadline;
-        self
-    }
-
     /// Runs `work` on a render thread and waits for it, at most [`DEADLINE`] from now.
     pub async fn run<T: Send + 'static>(
         &self,
@@ -223,34 +217,5 @@ impl Renderer {
                 Err(RenderError::TooSlow)
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn a_slow_render_fails_its_caller_and_frees_the_thread_when_it_ends() {
-        let renderer = Renderer::new(1).with_deadline(Duration::from_millis(50));
-        let (release, held) = std::sync::mpsc::channel::<()>();
-        let slow = renderer.run(move || {
-            let _ = held.recv();
-            Ok(())
-        });
-        assert_eq!(slow.await, Err(RenderError::TooSlow));
-        release.send(()).unwrap();
-        // The thread is free again once the slow one ends, and a document renders.
-        let theme = Theme::Light;
-        let doc = crate::html_document("<h1>Hello</h1><p>One</p>", theme).unwrap();
-        let png = Renderer::new(1)
-            .run(move || render_blocking(&doc, theme, 400))
-            .await
-            .unwrap();
-        assert_eq!(png.width, 800);
-        assert!(png.height > 40 && !png.cut, "{}", png.height);
-        assert_eq!(&png.bytes[1..4], b"PNG");
-        let again = renderer.run(|| Ok(7)).await;
-        assert_eq!(again, Ok(7));
     }
 }

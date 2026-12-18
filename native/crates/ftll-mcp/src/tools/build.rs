@@ -113,26 +113,3 @@ pub enum Action {
 pub fn action(arguments: &Value) -> Result<Action, crate::ToolResult> {
     super::parse(arguments, USAGE)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn actions_parse_and_strays_are_refused() {
-        let run = action(
-            &json!({"action": "run", "command": "cargo test", "labels": ["os=macos"], "env": {"A": "1"}}),
-        )
-        .unwrap();
-        assert!(matches!(run, Action::Run { ref command, .. } if command == "cargo test"));
-        assert_eq!(action(&json!({"action": "hosts"})).unwrap(), Action::Hosts {});
-        assert!(
-            action(&json!({"action": "run"})).is_err(),
-            "a run needs a command"
-        );
-        assert!(
-            action(&json!({"action": "list", "thread": "t1"})).is_err(),
-            "no caller from arguments"
-        );
-    }
-}

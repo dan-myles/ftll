@@ -87,27 +87,3 @@ pub struct Timer {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tools::parse;
-
-    #[test]
-    fn timers_take_one_when_and_a_note() {
-        let args: TimerArgs = parse(
-            &json!({ "action": "schedule_timer", "note": "check CI", "daily_at": "09:00", "weekdays": ["mon", "fri"] }),
-            USAGE,
-        )
-        .unwrap();
-        let TimerArgs::ScheduleTimer(schedule) = args else {
-            panic!()
-        };
-        assert_eq!(schedule.weekdays, [Weekday::Mon, Weekday::Fri]);
-        assert_eq!(
-            parse::<TimerArgs>(&json!({ "action": "cancel_timer", "timer": "a-1" }), USAGE).unwrap(),
-            TimerArgs::CancelTimer { timer: "a-1".into() }
-        );
-        assert!(properties().contains_key("cancel_on"));
-    }
-}

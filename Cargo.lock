@@ -2273,9 +2273,7 @@ version = "0.2.0"
 dependencies = [
  "ftll-link",
  "ftll-protocol",
- "serde_json",
  "sha2 0.10.9",
- "tempfile",
  "tokio",
  "tracing",
  "uuid",
@@ -2466,7 +2464,6 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "reqwest",
  "serde",
  "serde_json",
  "tokio",
@@ -2521,23 +2518,16 @@ dependencies = [
 name = "ftll-provision"
 version = "0.2.0"
 dependencies = [
- "base64 0.22.1",
  "ftll-release",
  "ftll-secrets",
  "ftll-store",
- "http-body-util",
- "hyper",
- "hyper-util",
  "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "uuid",
  "zeroize",
 ]
@@ -2653,7 +2643,6 @@ name = "ftll-testkit"
 version = "0.2.0"
 dependencies = [
  "ftll-backend",
- "ftll-client",
  "ftll-keychain",
  "ftll-link",
  "ftll-mcp",
@@ -2666,7 +2655,6 @@ dependencies = [
  "hyper-util",
  "reqwest",
  "serde_json",
- "tempfile",
  "tokio",
  "tokio-websockets",
 ]

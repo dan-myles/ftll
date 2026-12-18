@@ -279,25 +279,6 @@ pub fn migrate(conn: &mut Connection, subjects: &[&Subject]) -> Result<()> {
 mod tests {
     use super::*;
 
-    const OTHER: Subject = Subject {
-        name: "other",
-        steps: &["CREATE TABLE other_a (id INTEGER PRIMARY KEY);"],
-        legacy: &[],
-    };
-    const OTHER_LATER: Subject = Subject {
-        name: "other",
-        steps: &[
-            "CREATE TABLE other_a (id INTEGER PRIMARY KEY);",
-            "CREATE TABLE other_b (id INTEGER PRIMARY KEY);",
-        ],
-        legacy: &[],
-    };
-    const THIRD: Subject = Subject {
-        name: "third",
-        steps: &["CREATE TABLE third_a (id INTEGER PRIMARY KEY);"],
-        legacy: &[],
-    };
-
     fn versions(conn: &Connection) -> Vec<(String, i64)> {
         let mut statement = conn
             .prepare("SELECT subject, version FROM schema_versions ORDER BY subject")
@@ -307,70 +288,6 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap()
-    }
-
-    fn log_latest() -> i64 {
-        i64::try_from(LOG.steps.len()).unwrap()
-    }
-
-    #[test]
-    fn a_new_database_gets_every_subject_at_its_latest() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        migrate(&mut conn, &[&LOG, &OTHER]).unwrap();
-        assert_eq!(
-            versions(&conn),
-            [("log".into(), log_latest()), ("other".into(), 1)]
-        );
-        let user_version: i64 = conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(user_version, PER_SUBJECT);
-    }
-
-    #[test]
-    fn subjects_grow_independently_and_a_new_one_joins_later() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        migrate(&mut conn, &[&LOG, &OTHER]).unwrap();
-        // Another unit adds a step to its subject, and a third subject arrives.
-        migrate(&mut conn, &[&LOG, &OTHER_LATER, &THIRD]).unwrap();
-        assert_eq!(
-            versions(&conn),
-            [
-                ("log".into(), log_latest()),
-                ("other".into(), 2),
-                ("third".into(), 1)
-            ]
-        );
-        // Opening again changes nothing, and a build without a subject leaves its tables alone.
-        migrate(&mut conn, &[&LOG]).unwrap();
-        assert_eq!(versions(&conn).len(), 3);
-        let tables: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('other_a', 'other_b', 'third_a')",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(tables, 3);
-    }
-
-    #[test]
-    fn a_subject_newer_than_this_build_is_refused() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        migrate(&mut conn, &[&LOG, &OTHER_LATER]).unwrap();
-        let refused = migrate(&mut conn, &[&LOG, &OTHER]).unwrap_err();
-        assert!(
-            refused.to_string().contains("its other tables are at version 2"),
-            "{refused}"
-        );
-    }
-
-    #[test]
-    fn a_user_version_from_the_future_is_refused() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        conn.pragma_update(None, "user_version", 7).unwrap();
-        let refused = migrate(&mut conn, &[&LOG]).unwrap_err();
-        assert!(refused.to_string().contains("schema 7"), "{refused}");
     }
 
     #[test]

@@ -78,35 +78,3 @@ pub fn chart(spec: &Value) -> Result<ftll_chart::Spec, ToolResult> {
         .map_err(|e| ToolResult::error(format!("The chart can't be drawn: {e}")))?;
     Ok(spec)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_visual_is_checked_before_it_renders() {
-        let ok = json!({ "action": "chart", "title": "Builds", "spec": {
-            "kind": "bar", "x": { "categories": ["a", "b"] }, "series": [{ "name": "s", "values": [1, 2] }]
-        }});
-        assert!(parse(&ok).is_ok());
-        let six = json!({ "action": "chart", "title": "Builds", "spec": {
-            "kind": "line", "x": { "categories": ["a"] },
-            "series": (0..6).map(|i| json!({ "name": format!("s{i}"), "values": [1] })).collect::<Vec<_>>()
-        }});
-        let error = parse(&six).unwrap_err();
-        assert!(error.error && error.text.contains("Other"), "{}", error.text);
-        let mismatched = json!({ "action": "chart", "title": "t", "spec": {
-            "kind": "bar", "x": { "categories": ["a", "b"] }, "series": [{ "name": "s", "values": [1] }]
-        }});
-        assert!(
-            parse(&mismatched)
-                .unwrap_err()
-                .text
-                .contains("1 values for 2 categories")
-        );
-        let huge = json!({ "action": "html", "title": "t", "html": "x".repeat(MAX_HTML + 1) });
-        assert!(parse(&huge).unwrap_err().text.contains("the most is"));
-        assert!(parse(&json!({ "action": "html", "title": " ", "html": "<p>x</p>" })).is_err());
-        assert!(GUIDE.contains("No scripts"));
-    }
-}

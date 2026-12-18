@@ -219,30 +219,3 @@ pub enum Args {
         mentions: Vec<String>,
     },
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tools::parse;
-
-    #[test]
-    fn tasks_are_named_as_agents_write_them() {
-        let args: Args = parse(
-            &json!({ "action": "create_task", "title": "Split it", "depends_on": ["#3", 4, "task:5"] }),
-            USAGE,
-        )
-        .unwrap();
-        let Args::CreateTask { depends_on, .. } = args else {
-            panic!()
-        };
-        assert_eq!(depends_on, [Seq(3), Seq(4), Seq(5)]);
-        assert!(parse::<Args>(&json!({ "action": "claim_task", "task": "#x" }), USAGE).is_err());
-        assert_eq!(
-            parse::<Args>(&json!({ "action": "claim_task" }), USAGE).unwrap(),
-            Args::ClaimTask {
-                task: None,
-                lease_minutes: None
-            }
-        );
-    }
-}

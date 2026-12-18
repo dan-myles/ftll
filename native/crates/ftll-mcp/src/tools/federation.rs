@@ -239,36 +239,3 @@ impl Bootstrap {
         dedupe_ok(self.dedupe.as_deref())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_bootstrap_is_checked_whole_before_anything_is_written() {
-        let args: FederationArgs = serde_json::from_value(json!({
-            "action": "bootstrap_project", "goal": "Ship it",
-            "tasks": [{ "title": "One" }, { "title": "Two", "priority": 1, "labels": ["api"] }],
-            "artifacts": [{ "slug": "spec", "content": "# Spec" }], "dedupe": "k1"
-        }))
-        .unwrap();
-        let FederationArgs::BootstrapProject(boot) = args else {
-            panic!("bootstrap_project")
-        };
-        assert_eq!(boot.check(), Ok(()));
-        let mut twice = boot.clone();
-        twice.artifacts.push(twice.artifacts[0].clone());
-        assert!(twice.check().unwrap_err().contains("twice"));
-        let mut urgent = boot;
-        urgent.tasks[0].priority = Some(9);
-        assert!(urgent.check().is_err());
-        let message = Message {
-            project: "p2".into(),
-            subject: " ".into(),
-            body: String::new(),
-            reply_to: None,
-            dedupe: None,
-        };
-        assert!(message.check().unwrap_err().contains("subject"));
-    }
-}

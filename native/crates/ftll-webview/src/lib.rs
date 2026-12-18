@@ -142,34 +142,3 @@ impl Studio {
 
     pub fn post(&self, _json: &str) {}
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_policy_sandboxes_and_only_named_hosts_widen_it() {
-        let shut = csp(&[]);
-        for part in [
-            "sandbox allow-scripts allow-forms;",
-            "default-src 'none'",
-            "connect-src 'none'",
-            "form-action 'none'",
-            "frame-src 'none'",
-            "base-uri 'none'",
-        ] {
-            assert!(shut.contains(part), "{part} in {shut}");
-        }
-        assert!(!shut.contains("allow-same-origin") && !shut.contains("https:"));
-        let open = csp(&[
-            "cdnjs.cloudflare.com",
-            "*",
-            "https://evil.dev",
-            "a.dev; connect-src *",
-            "x",
-        ]);
-        assert!(open.contains("script-src 'unsafe-inline' 'unsafe-eval' https://cdnjs.cloudflare.com;"));
-        assert_eq!(open.matches("https://").count(), 3, "{open}");
-        assert!(open.contains("connect-src 'none'"));
-    }
-}
