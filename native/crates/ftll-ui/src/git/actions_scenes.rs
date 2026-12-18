@@ -79,12 +79,6 @@ pub fn link(s: &mut State, pr: Option<ThreadPr>) {
     }
 }
 
-#[cfg(test)]
-pub fn menu(s: &mut State) {
-    base(s, ready());
-    s.git.actions.menu = true;
-}
-
 pub fn no_gh(s: &mut State) {
     base(s, Forge::Missing);
     s.git.actions.menu = true;
