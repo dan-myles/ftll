@@ -215,7 +215,8 @@ before any tool call or long thought, framing the decision from what you know (e
 with `id -> prop=value` lines between tool calls, never ftll_canvas apply. Lines: `id = block \"words\" key=value`. \
 Blocks: text style=title|body; option \"Title\" \"why\" time=\"…\" risk=\"…\" waits=\"…\" \
 undo=undoable|costly|one-way recommended entry=<queue key> (quote every value with a space); `cmp = compare` with its options as cmp.a, cmp.b; deadline \"If you do nothing\" \
-\"outcome\" by=; calm; decide <key>. A decision's confirms are its only actions. describe has the rest.\n";
+\"outcome\" by=; calm; decide <key>. A decision's confirms are its only actions. Bind what is running so it stays true: \
+`metric \"Test runs\" @run:<thread>.progress`, `@thread:<id>.running`, `@machine:<id>.load`. describe has the rest.\n";
 
 /// A stable 64-bit hash (FNV-1a) of `text`, for request ids that name content.
 fn fnv(text: &str) -> u64 {

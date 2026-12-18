@@ -572,6 +572,12 @@ pub fn canvas_working(s: &mut State) {
     s.chief.canvas_run = s.store.canvas.as_ref().map(|d| d.revision);
 }
 
+/// Construct mode on a live link (`--realtime`): nothing seeded here; the Construct's thread and
+/// canvas arrive from the daemon, and the app follows the thread once the hub names it.
+pub fn construct_live(s: &mut State) {
+    s.chief.opening = true;
+}
+
 /// Nothing needs Dan: G3's gallery 08, a calm line centred on the canvas.
 pub fn canvas_quiet(s: &mut State) {
     today(s);

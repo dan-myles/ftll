@@ -589,10 +589,20 @@ pub async fn command(
             Ok(Reply::Accepted)
         }
         wire::Command::Act { node, revision, .. } => {
+            let request = id.clone();
             let (text, thread) = commander
                 .with(move |inner| {
                     let doc = &live(&mut inner.core, &conversation)?.doc;
                     let said = ftll_canvas::act::said(doc, &node, revision);
+                    // What Dan chose goes on the canvas's trail at once, whatever Iris draws next.
+                    if let Ok(words) = &said {
+                        let words = words.clone();
+                        once(&mut inner.core, &request, |core| {
+                            let ops = decided(core, &conversation, &words)?;
+                            commit(core, &conversation, ops, Origin::Person, None).map(|r| r.map(|_| ()))
+                        })?
+                        .map_err(crate::Error::Canvas)?;
+                    }
                     Ok::<_, crate::Error>((said, crate::chief::thread(&inner.core)?))
                 })
                 .await
@@ -618,6 +628,42 @@ pub async fn command(
         }
     }
 }
+
+/// The trail of what Dan chose on the canvas: `words` at the time now, after the earlier choices
+/// (the last [`TRAIL`]). A `clear` keeps it (`ftll-canvas`'s compiler).
+fn decided(core: &mut Core, conversation: &str, words: &str) -> crate::Result<Vec<Op>> {
+    use wire::{Node, NodeId, Value};
+    let when = jiff::Timestamp::from_millisecond(core.now())
+        .map(|t| {
+            t.to_zoned(jiff::tz::TimeZone::system())
+                .strftime("%H:%M")
+                .to_string()
+        })
+        .unwrap_or_default();
+    let id = NodeId::parse(ftll_canvas::catalog::TRAIL_ID).expect("the trail's id parses");
+    let mut items: Vec<Value> = match live(core, conversation)?
+        .doc
+        .node(&id)
+        .and_then(|n| n.props.get("items"))
+    {
+        Some(Value::List(items)) => items.clone(),
+        _ => Vec::new(),
+    };
+    items.push(Value::Text(format!("{when}: {words}")));
+    let skip = items.len().saturating_sub(TRAIL);
+    let node = Node {
+        id,
+        kind: "decided".into(),
+        text: Vec::new(),
+        props: [("items".to_owned(), Value::List(items.split_off(skip)))].into(),
+        act: None,
+        rev: 0,
+    };
+    Ok(vec![Op::Put { node }])
+}
+
+/// How many choices the trail keeps.
+const TRAIL: usize = 5;
 
 /// Runs `f` once per request id: a repeat answers as the first did.
 fn once(

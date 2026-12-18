@@ -7,6 +7,10 @@
 #
 #   scripts/canvas-live.sh OUT "the question"
 #
+# FTLL_LIVE_SEED=1 seeds a repo with a fix in flight and its thread; FTLL_LIVE_RUN=1 also runs
+# that thread (it reruns the flaky test) while Iris is asked; FTLL_LIVE_PRESS=1 then presses the
+# recommended option's confirm and writes press.json, with before.png and after.png.
+#
 # Needs GATEWAY_URL (…/v1, OpenAI-compatible), GATEWAY_MODEL (claude-sonnet-5-5) and
 # GATEWAY_KEY_CMD (prints the key; run here, handed to the driver in its environment, never
 # logged, never on disk outside the vault). FTLL_LIVE_PORT picks the port (7531).
@@ -24,6 +28,11 @@ key=$(eval "$GATEWAY_KEY_CMD")
 
 mkdir -p "$root/home" "$out"
 (cd "$repo" && cargo build -q -p ftll-cli && cargo build -q -p ftll-canvas --no-default-features --example live)
+# FTLL_LIVE_PRESS: the driver presses the recommended option and snaps the app before and after.
+if [[ -n ${FTLL_LIVE_PRESS:-} ]]; then
+  (cd "$repo" && cargo build -q -p ftll-desktop --bin ftll-desktop)
+  export FTLL_LIVE_SNAP="$target/debug/ftll-desktop"
+fi
 
 export HOME="$root/home" FTLL_DATA_DIR="$root/data" FTLL_KEYCHAIN=file
 "$target/debug/ftll" up --port "$port" >"$root/up.log" 2>&1 &
@@ -49,6 +58,8 @@ if [[ -n ${FTLL_LIVE_SEED:-} ]]; then
   git switch -qc fix/checkout-double-charge
   printf 'final class CheckoutViewController {\n  func payTapped() {\n    payButton.isEnabled = false\n    payments.charge(cart, idempotencyKey: cart.id) { _ in self.payButton.isEnabled = true }\n  }\n}\n' >"$shop/Checkout/CheckoutViewController.swift"
   printf 'final class CheckoutTests {\n  // Flaky: the mock answers before the button disables, 2 of 10 runs.\n  func testPayTwice() {}\n}\n' >"$shop/Tests/CheckoutTests.swift"
+  printf '#!/bin/sh\n# Reruns testPayTwice: every fifth run the mock answers first.\nfor i in $(seq 1 30); do sleep 3; if [ $((i %% 5)) -eq 0 ]; then echo "testPayTwice run $i: FAIL (mock answered first)"; else echo "testPayTwice run $i: pass"; fi; done\n' >"$shop/flaky.sh"
+  git add flaky.sh
   git commit -qam "Fix double charge on a second Pay tap"
   unset -f git
   seed=(FTLL_LIVE_SEED="$shop")

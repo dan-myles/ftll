@@ -364,7 +364,7 @@ The forms G3 wrote the gallery in, adopted as they were.
 | `whatif` | `pull = whatif "Threads to atlas" stops="1:Forge 84%, atlas 30%","2:Forge 66%, atlas 41%" value=1 on=atlas prop=lanes entry=chief:spread-ios` | A control the person drags or scrubs across `stops`, each `value:projection`: Iris's projection shows at the stop, and with `on` and `prop` the stop's value previews on that node, on this device only. Only its confirm commits, answering the entry's option at the stop's index. |
 | `deadline` | `due = deadline "If you do nothing" "iOS builds queue past 18:00" by="18:00"` | What happens if Dan does nothing, and by when (`by` may be a binding). Amber, since it waits on him. |
 | `waiting` | `held = waiting "Web and Mobile" @swarm:web.waiting` | Who waits on the decision, and on what. |
-| `decided` | `trail = decided items="14:52 kept Europe in Frankfurt, as promised"` | The trail of earlier decisions on this canvas, each as written. |
+| `decided` | `trail = decided items="14:52 kept Europe in Frankfurt, as promised"` | The trail of earlier decisions on this canvas, each as written. The Construct keeps one itself, id `decided`: a confirm pressed through `canvas.act` adds its time and words there (the last five), and `clear` keeps it. |
 | `calm` | `quiet = calm "Nothing needs you." "I'll bring it here if forge's queue passes 10."` | Nothing to decide: one line, and what would change that. |
 
 Direct manipulation is preferred when it maps one to one onto the decision (drag a shelf, pull a
@@ -557,6 +557,28 @@ option to the refusal; the brief now shows quoted values and the refusal says to
 was bound: the seeded thread is idle with no PR, run or filed decision to bind to. Two options
 with no compare were one decision only after this round: before, the newer (riskier) one took
 focus and the recommended one became a tag.
+
+**The whole loop** (`FTLL_LIVE_SEED=1 FTLL_LIVE_RUN=1 FTLL_LIVE_PRESS=1`): the fix thread is
+also running (a real run on the gateway's model rerunning the flaky test) when Iris is asked;
+then the driver presses the recommended option's confirm the way the app does (`act::press` on
+its copy of the canvas, then `canvas.act`) and snaps the app on the live Construct before and
+after (scene `construct-live` over `--realtime`). Sonnet 5.5, two runs:
+
+| What | Run 1 | Run 2 |
+| --- | --- | --- |
+| Question to first canvas line | 4.0 s | 3.5 s |
+| A press on a revision older than the option | refused: "That chip changed after it was pressed; look again." | refused, the same |
+| Press to the Construct's answer | not timed | 7.2 ms |
+| Press to Dan's words in Iris's thread | 3.9 ms | 4.1 ms |
+| Press to the `decided` trail on the canvas | (no trail yet) | 0.6 ms |
+| Press to Iris's message in the fix thread | 13.2 s | 18.4 s |
+
+After the press Iris redrew the canvas around the choice, kept the trail, bound the fix
+thread's state (`@thread:<id>.running`, showing 1) and briefed the thread: replace the empty
+test, check the idempotency key, stay local until Dan approves a push. Options with no queue
+entry confirm through `canvas.act` as Dan's words; a queue-entry decision (`entry=`) needs a
+free-form decision Iris can file, which `ftll_chief` doesn't have yet (it files only approvals of
+an exact command).
 
 The JSON side is the compact JSON of the ops each canvas compiles to, the least a JSON tool call
 would carry. A component's use counts once in the language and once per part in JSON, which is

@@ -592,6 +592,9 @@ pub fn unit(source: ftll_protocol::canvas::Source, field: &str) -> &'static str 
     }
 }
 
+/// The id of the trail the Construct keeps of what Dan chose on the canvas; `clear` keeps it.
+pub const TRAIL_ID: &str = "decided";
+
 pub fn describe() -> String {
     let mut out = String::from("Blocks (every block also takes: ");
     out.push_str(&COMMON.iter().map(|p| p.name).collect::<Vec<_>>().join(" "));

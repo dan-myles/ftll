@@ -142,6 +142,13 @@ impl Compiler {
                         _ => return Err("`clear keep` takes ids.".into()),
                     }
                 }
+                // What Dan chose stays: a new canvas still shows the trail.
+                if let Ok(trail) = NodeId::parse(catalog::TRAIL_ID)
+                    && scope.doc.node(&trail).is_some()
+                    && !keep.contains(&trail)
+                {
+                    keep.push(trail);
+                }
                 vec![Op::Clear { keep }]
             }
             "chat" => vec![Op::Chat {

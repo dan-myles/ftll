@@ -203,6 +203,7 @@ fn main() {
     }
     // A fleet with something real in flight: the repo at FTLL_LIVE_SEED as a project, and the
     // thread that made its fix, imported with its history, so Iris has a change to find and bind.
+    let mut fix_thread: Option<ThreadId> = None;
     if let Ok(repo) = std::env::var("FTLL_LIVE_SEED") {
         use ftll_protocol::transcript::{Message, Role};
         let reply = |what: &str, doc: &mut Document| loop {
@@ -257,6 +258,42 @@ fn main() {
             title: "Fix iOS checkout double charge".into(),
         });
         eprintln!("seeded {} with thread {}", project.id, fix.id);
+        // FTLL_LIVE_RUN: the fix thread at work while Iris is asked, a real run on the gateway's
+        // model that reruns the flaky test, so there is a run, a thread state and a load to bind.
+        if std::env::var_os("FTLL_LIVE_RUN").is_some()
+            && let Ok(model) = std::env::var("FTLL_LIVE_MODEL")
+        {
+            client.watch(fix.id.clone());
+            client.send(Command::ThreadRuntimeModeSet {
+                thread: fix.id.clone(),
+                mode: ftll_protocol::RuntimeMode::FullAccess,
+            });
+            client.send(Command::ThreadConfigure {
+                thread: fix.id.clone(),
+                model: Some(format!("gateway/{model}")),
+                variant: None,
+            });
+            client.send(Command::MessageSend {
+                thread: fix.id.clone(),
+                text: "Rerun the flaky test: run `sh flaky.sh` in the repo (about 90 s) and tell me how \
+                       many of the 30 runs pass."
+                    .into(),
+                attachments: Vec::new(),
+                delivery: ftll_protocol::composer::Delivery::Queue,
+            });
+            loop {
+                if let Update::Stream {
+                    item: StreamItem::Event(record),
+                    ..
+                } = next("the fix thread's run").1
+                    && matches!(&record.event, Event::RunStarted { run } if run.thread == fix.id)
+                {
+                    break;
+                }
+            }
+            eprintln!("the fix thread is running");
+        }
+        fix_thread = Some(fix.id.clone());
     }
     let asked = Instant::now();
     client.send(Command::MessageSend {
@@ -407,4 +444,190 @@ fn main() {
     )
     .expect("timings");
     println!("{}", serde_json::to_string_pretty(&report).unwrap());
+
+    // FTLL_LIVE_PRESS: Dan presses the recommended option's confirm, the way the app does.
+    if std::env::var_os("FTLL_LIVE_PRESS").is_some() {
+        press(
+            &client,
+            &next,
+            &rx,
+            &mut doc,
+            &thread,
+            fix_thread.as_ref(),
+            addr.port(),
+            &out,
+        );
+    }
+}
+
+/// The app, headless, on this Construct (scene `construct-live` over `--realtime`), snapped to
+/// `out/name.png` after `at` seconds. Needs FTLL_LIVE_SNAP, the ftll-desktop binary.
+fn snap(port: u16, out: &std::path::Path, name: &str, at: &str) {
+    let Ok(desktop) = std::env::var("FTLL_LIVE_SNAP") else {
+        return;
+    };
+    let path = out.join(format!("{name}.png"));
+    let status = std::process::Command::new(desktop)
+        .args(["--scene", "construct-live", "--realtime", "--snap"])
+        .arg(&path)
+        .args(["--at", at])
+        .env("FTLL_PORT", port.to_string())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    eprintln!("snapped {} ({status:?})", path.display());
+}
+
+/// The recommended option's confirm pressed through the real path: `act::press` on the canvas
+/// as this client holds it, then the command it makes. First a press on a revision older than
+/// the option, which the Construct must refuse. Times the press to Dan's words landing in Iris's
+/// thread, and watches what Iris does with them: canvas patches, and messages to the fix thread.
+#[allow(clippy::too_many_arguments, reason = "an example's driver, called once")]
+fn press(
+    client: &Client,
+    next: &dyn Fn(&str) -> (Instant, Update),
+    rx: &mpsc::Receiver<(Instant, Update)>,
+    doc: &mut Document,
+    chief: &ThreadId,
+    fix: Option<&ThreadId>,
+    port: u16,
+    out: &std::path::Path,
+) {
+    use ftll_canvas::act::{self, EffectKind};
+    use ftll_protocol::canvas::{Command as Canvas, Value};
+    // Let the canvas settle in the app first: the bound values moving, before the press.
+    while rx.recv_timeout(Duration::from_millis(500)).is_ok() {}
+    snap(port, out, "before", "4");
+    let Some(option) = doc
+        .nodes
+        .iter()
+        .find(|n| n.kind == "option" && matches!(n.props.get("recommended"), Some(Value::Bool(true))))
+        .cloned()
+    else {
+        eprintln!("no recommended option to press");
+        return;
+    };
+    let act = |node, revision| {
+        client.send(Command::Canvas(Canvas::Act {
+            conversation: ftll_protocol::canvas::CHIEF.into(),
+            node,
+            revision,
+        }))
+    };
+    // Stale: the person saw the option before its last change.
+    let stale = option.rev.saturating_sub(1);
+    act(option.id.clone(), stale);
+    let refused = loop {
+        match next("the stale press's answer").1 {
+            Update::Failed { error, .. } => break Some(error.message),
+            Update::Replied {
+                reply: ftll_protocol::Reply::Accepted,
+                ..
+            } => break None,
+            Update::Stream {
+                item: StreamItem::Canvas(down),
+                ..
+            } => fold_into(doc, *down),
+            _ => {}
+        }
+    };
+    eprintln!(
+        "stale press at revision {stale} (option at {}): {refused:?}",
+        option.rev
+    );
+    // The press, armed (the option has been on screen far longer than ARM_MS).
+    let Some(effect) = act::press(&option, doc.revision, &[], true) else {
+        eprintln!("the option makes no effect");
+        return;
+    };
+    let words = option.text.first().cloned().unwrap_or_default();
+    let pressed = Instant::now();
+    match effect.kind().clone() {
+        EffectKind::Say { node, revision } => {
+            act(node, revision);
+        }
+        other => {
+            eprintln!("the option's effect is {other:?}; this driver presses say-confirms only");
+            return;
+        }
+    }
+    let (mut accepted, mut landed, mut reached, mut decided) = (None, None, None, None);
+    let mut iris_ran = false;
+    loop {
+        let (at, update) = next("Iris's answer to the press");
+        match update {
+            // `canvas.act` answers as the message it sent does.
+            Update::Replied { .. } if accepted.is_none() => accepted = Some(at),
+            Update::Failed { error, .. } => eprintln!("refused: {}", error.message),
+            Update::Stream {
+                item: StreamItem::Event(record),
+                ..
+            } => match &record.event {
+                Event::ItemUpserted { item }
+                    if item.thread == *chief
+                        && matches!(&item.body, ftll_protocol::TurnItemBody::UserMessage { text, .. } if *text == words) =>
+                {
+                    landed.get_or_insert(at);
+                }
+                Event::ItemUpserted { item }
+                    if Some(&item.thread) == fix
+                        && matches!(item.body, ftll_protocol::TurnItemBody::UserMessage { .. }) =>
+                {
+                    reached.get_or_insert(at);
+                }
+                Event::RunStarted { run } if run.thread == *chief => iris_ran = true,
+                Event::RunFinished { thread, .. } if thread == chief && iris_ran => break,
+                _ => {}
+            },
+            Update::Stream {
+                item: StreamItem::Canvas(down),
+                ..
+            } => {
+                if let Down::Patch { patch, .. } = &*down
+                    && patch.ops.iter().any(|op| format!("{op:?}").contains("decided"))
+                {
+                    decided.get_or_insert(at);
+                }
+                fold_into(doc, *down);
+            }
+            _ => {}
+        }
+    }
+    while let Ok((_, update)) = rx.recv_timeout(Duration::from_secs(3)) {
+        if let Update::Stream {
+            item: StreamItem::Canvas(down),
+            ..
+        } = update
+        {
+            fold_into(doc, *down);
+        }
+    }
+    snap(port, out, "after", "2");
+    let ms = |a: Option<Instant>| a.map(|a| a.duration_since(pressed).as_secs_f64() * 1e3);
+    let report = serde_json::json!({
+        "pressed": words,
+        "stale_press_refused": refused,
+        "press_to_answer_ms": ms(accepted),
+        "press_to_words_in_iris_thread_ms": ms(landed),
+        "press_to_message_in_fix_thread_ms": ms(reached),
+        "press_to_decided_patch_ms": ms(decided),
+    });
+    std::fs::write(
+        out.join("press.json"),
+        serde_json::to_string_pretty(&report).unwrap(),
+    )
+    .expect("press");
+    std::fs::write(out.join("after.canvas"), ftll_canvas::lang::write(doc)).expect("after");
+    println!("{}", serde_json::to_string_pretty(&report).unwrap());
+}
+
+fn fold_into(doc: &mut Document, down: Down) {
+    match down {
+        Down::Snapshot { document, .. } => *doc = *document,
+        Down::Patch { patch, .. } => {
+            if doc.apply(&patch).is_err() {
+                eprintln!("a patch didn't follow; the document may be partial");
+            }
+        }
+    }
 }
