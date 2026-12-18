@@ -84,7 +84,7 @@ fn button(th: &Theme, key: Destination, on: bool, waiting: usize) -> El {
             .min_w(text::FIGURE.line_height)
             .px(space::X1)
             .radius(radius::CONTROL)
-            .fill(th.signal_mark)
+            .fill(ftll_design::theme::brand::palette(th).signal_fill)
             .center()
             .child(motion::count(
                 th,

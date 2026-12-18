@@ -383,8 +383,7 @@ pub struct Theme {
     pub ink3: Color,
     /// Waiting on you. Nothing else is amber.
     pub signal: Color,
-    /// The same amber for marks and the Inbox badge. Lighter in day mode,
-    /// where the badge uses dark digits. Use `signal` for text.
+    /// The small waiting target needs enough contrast against the surface under it.
     pub signal_mark: Color,
     pub on_signal: Color,
     /// The focused waiting row.
@@ -584,7 +583,7 @@ impl Theme {
         let ink = swatch("#171816");
         let ok = oklch(0.44, 0.074, 152.0);
         let fail = oklch(0.49, 0.126, 27.0);
-        let signal = swatch("#8c4c00");
+        let signal = brand::LIGHT.signal;
         let action = swatch("#1b1c19");
         Theme {
             dark: false,
@@ -605,9 +604,9 @@ impl Theme {
             ink2: swatch("#40413c"),
             ink3: swatch("#575953"),
             signal,
-            signal_mark: swatch("#b56600"),
-            on_signal: swatch("#060400"),
-            signal_wash: signal.alpha(0.07),
+            signal_mark: swatch("#B57300"),
+            on_signal: brand::LIGHT.signal_foreground,
+            signal_wash: brand::LIGHT.signal_fill.alpha(0.18),
             live: swatch("#252727"),
             fail,
             merged: oklch(0.47, 0.044, 300.0),

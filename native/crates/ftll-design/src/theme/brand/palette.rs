@@ -18,7 +18,10 @@ pub struct Palette {
     pub muted_foreground: Color,
     /// Decorative separators and disabled marks only. Use muted_foreground for small text.
     pub faint_foreground: Color,
+    /// Waiting text on the screen or a card.
     pub signal: Color,
+    /// A filled answer or Inbox count, paired with `signal_foreground`.
+    pub signal_fill: Color,
     pub live: Color,
     pub pink: Color,
     pub destructive: Color,
@@ -57,7 +60,7 @@ pub struct Palette {
 }
 
 pub(in crate::theme) static NIGHT: LazyLock<Palette> = LazyLock::new(|| resolve(true));
-static LIGHT: LazyLock<Palette> = LazyLock::new(|| resolve(false));
+pub(in crate::theme) static LIGHT: LazyLock<Palette> = LazyLock::new(|| resolve(false));
 
 pub fn palette(th: &Theme) -> &'static Palette {
     if th.dark { &NIGHT } else { &LIGHT }
@@ -72,7 +75,8 @@ fn resolve(dark: bool) -> Palette {
     let card = pair("#1A1D21", "#FFFFFF");
     let border = pair("#25292E", "#D9D8D4");
     let muted_foreground = pair("#9A9DA2", "#555960");
-    let signal = pair("#FFB224", "#854C00");
+    let signal_fill = swatch("#FFB224");
+    let signal = if dark { signal_fill } else { swatch("#845700") };
     let live = pair("#7FE3B2", "#116747");
     let destructive = pair("#FF6B5B", "#AD352C");
     let accent = foreground.alpha(0.07);
@@ -85,6 +89,7 @@ fn resolve(dark: bool) -> Palette {
         border,
         muted_foreground,
         signal,
+        signal_fill,
         live,
         destructive,
         pink: pair("#FF5FA2", "#AE2664"),
@@ -102,7 +107,7 @@ fn resolve(dark: bool) -> Palette {
         accent,
         accent_foreground: foreground,
         ring,
-        signal_foreground: background,
+        signal_foreground: if dark { background } else { swatch("#060400") },
         live_foreground: background,
         sidebar_foreground: foreground,
         sidebar_primary: foreground,
@@ -124,7 +129,7 @@ fn resolve(dark: bool) -> Palette {
 
 impl Palette {
     // The rendered audit only needs the distinct colours. Aliases share a swatch.
-    pub(crate) fn roles(&self) -> [(&'static str, Color); 18] {
+    pub(crate) fn roles(&self) -> [(&'static str, Color); 19] {
         [
             ("launch-background", NIGHT.background),
             ("pink", self.pink),
@@ -138,6 +143,7 @@ impl Palette {
             ("muted-foreground", self.muted_foreground),
             ("faint-foreground", self.faint_foreground),
             ("signal", self.signal),
+            ("signal-fill", self.signal_fill),
             ("live", self.live),
             ("destructive", self.destructive),
             ("chart-3", self.chart_3),

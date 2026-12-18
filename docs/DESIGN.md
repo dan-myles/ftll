@@ -290,9 +290,10 @@ cached row heights. A drop applies only while the section still has the same thr
 the same order.
 
 Three rising bars mean the agent is running. A filled square marks an online machine.
-The amber target asks for a decision. Use the darker `signal` for words and `signal_mark`
-for the small target and Inbox count. A red cross means failure. Use heavier type for
-unread titles. Preserve the user's choice of fill, outline or lift for the selected row.
+The amber target asks for a decision. Use `signal` for words and `signal_mark` for the small
+target. Pair `signal_fill` with `signal_foreground` on a filled answer or Inbox count.
+A red cross means failure. Use heavier type for unread titles. Preserve the user's choice
+of fill, outline or lift for the selected row.
 
 Onboarding opens with a 48 pt heading, a short explanation and one action. The panel
 narrows to the step list when the user starts. Sign completed steps with a check and the

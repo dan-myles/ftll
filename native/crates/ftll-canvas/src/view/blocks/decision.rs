@@ -43,7 +43,6 @@ fn words(cx: &Ctx<'_>, node: &Node, name: &str) -> Option<String> {
 pub(crate) fn chip_el(cx: &Ctx<'_>, shown: Chip, amber: bool) -> El {
     let th = cx.theme;
     let p = brand::palette(th);
-    let ink = if amber { p.signal } else { p.copper };
     let base = row()
         .role("button")
         .label(shown.words.clone())
@@ -55,8 +54,10 @@ pub(crate) fn chip_el(cx: &Ctx<'_>, shown: Chip, amber: bool) -> El {
         .py(space::X2)
         .center()
         .radius(radius::pill(36.0));
-    let (base, colour) = if shown.primary {
-        (base.fill(ink), p.background)
+    let (base, colour) = if shown.primary && amber {
+        (base.fill(p.signal_fill), p.signal_foreground)
+    } else if shown.primary {
+        (base.fill(p.copper), p.background)
     } else {
         (base.border(1.0, mix(p.border, p.foreground, 0.25)), p.foreground)
     };
@@ -365,9 +366,14 @@ pub(crate) fn deadline(cx: &Ctx<'_>, node: &Node) -> El {
                             p.signal
                         }),
                 )
-                .children(
-                    by.map(|time| text::para(th, format!("by {time}"), text::UI_STRONG).color(p.signal)),
-                ),
+                .children(by.map(|time| {
+                    let time = text::para(th, format!("by {time}"), text::UI_STRONG).color(p.signal);
+                    if th.dark {
+                        time
+                    } else {
+                        time.px(space::X1).fill(th.signal_wash)
+                    }
+                })),
         )
         .children((!outcome.is_empty()).then(|| {
             text::para(th, outcome, text::READ)

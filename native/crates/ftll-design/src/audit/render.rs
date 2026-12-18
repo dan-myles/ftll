@@ -366,7 +366,9 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
 /// What a frame draws in `signal` or its wash: fills, borders and text. Amber means "waiting on
 /// you", so a frame with nothing waiting returns nothing.
 pub fn amber(th: &Theme, elements: &[ElementInfo]) -> Vec<String> {
-    let is = |c: Color| c.a > 0.0 && (near_rgb(c, th.signal) || near_rgb(c, th.signal_mark));
+    let fill = crate::theme::brand::palette(th).signal_fill;
+    let is =
+        |c: Color| c.a > 0.0 && (near_rgb(c, th.signal) || near_rgb(c, th.signal_mark) || near_rgb(c, fill));
     elements
         .iter()
         .filter(|e| e.opacity > 0.0 && e.visible[2] > 0.0 && e.visible[3] > 0.0 && !e.exiting)

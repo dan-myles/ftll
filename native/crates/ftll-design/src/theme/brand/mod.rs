@@ -1,7 +1,7 @@
 //! FTLL / Desktop, 00 Brand guide. The launch and both app icons keep their night colours.
 
 mod palette;
-pub(super) use palette::NIGHT;
+pub(super) use palette::{LIGHT, NIGHT};
 pub use palette::{Palette, palette};
 
 use std::sync::OnceLock;
