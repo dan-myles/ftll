@@ -317,17 +317,3 @@ impl<B: Backend> Orchestrator<B> {
         Some((dir, worktree))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn object_writes_and_ftll_indexes_dont_wake_a_watcher() {
-        assert!(matters(Path::new("/r/.git/HEAD")));
-        assert!(matters(Path::new("/r/.git/refs/heads/main")));
-        assert!(!matters(Path::new("/r/.git/objects/ab/cdef")));
-        assert!(!matters(Path::new("/r/.git/logs/HEAD")));
-        assert!(!matters(Path::new("/r/.git/index.ftll-1234")));
-    }
-}

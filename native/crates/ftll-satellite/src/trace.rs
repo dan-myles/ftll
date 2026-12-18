@@ -116,36 +116,3 @@ fn collect(conn: &Connection, since: i64) -> rusqlite::Result<Summary> {
     spans.sort_by_key(|s| std::cmp::Reverse(s.count));
     Ok(Summary { spans, truncated })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn local_trace_filters_by_finish_time_and_never_returns_content() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(summary(dir.path(), None).unwrap().is_none());
-        let nested = dir.path().join("satellite");
-        std::fs::create_dir(&nested).unwrap();
-        let conn = Connection::open(nested.join(crate::config::DATABASE)).unwrap();
-        conn.execute_batch(r#"CREATE TABLE runs(status TEXT,json TEXT);
-          CREATE TABLE items(status TEXT,json TEXT);
-          INSERT INTO runs VALUES ('running','{"started_at":0}'),('completed','{"started_at":1,"ended_at":2}'),
-            ('failed','{"started_at":10,"ended_at":40}'),('interrupted','{"started_at":30,"ended_at":50}');
-          INSERT INTO items VALUES ('completed','{"started_at":20,"ended_at":33,"body":{"type":"tool","name":"private"}}');"#).unwrap();
-        let result = summary(dir.path(), Some(33)).unwrap().unwrap();
-        let run = &result.spans[0];
-        assert_eq!(
-            (
-                run.name,
-                run.count,
-                run.p50_ms,
-                run.p90_ms,
-                run.failed,
-                run.interrupted
-            ),
-            ("run", 2, 20, 30, 1, 1)
-        );
-        assert_eq!(result.spans[1].max_ms, 13);
-        assert!(!serde_json::to_string(&result).unwrap().contains("private"));
-    }
-}

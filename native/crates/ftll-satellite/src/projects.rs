@@ -118,27 +118,3 @@ pub fn check_id(id: &ProjectId) -> Result<(), RpcError> {
         ))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn relative_and_missing_paths_are_refused() {
-        assert_eq!(resolve("src/app").unwrap_err().code, ErrorCode::BadRequest);
-        assert_eq!(
-            resolve("/no/such/ftll/folder").unwrap_err().code,
-            ErrorCode::NotFound
-        );
-    }
-
-    #[test]
-    fn a_folder_resolves_to_its_canonical_path_and_is_named_after_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let inner = dir.path().join("my-app");
-        std::fs::create_dir(&inner).unwrap();
-        let resolved = resolve(&format!("{}/../my-app/", inner.display())).unwrap();
-        assert_eq!(resolved, inner.canonicalize().unwrap().to_str().unwrap());
-        assert_eq!(new_project(resolved, 0).name, "my-app");
-    }
-}

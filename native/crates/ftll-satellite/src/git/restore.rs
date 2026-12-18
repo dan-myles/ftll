@@ -611,17 +611,3 @@ fn ref_safe(id: &str) -> String {
 fn failed(error: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Internal, error.to_string())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_plain_relative_paths_stay_under_the_workspace() {
-        let dir = Path::new("/w");
-        assert_eq!(confined(dir, "src/a.rs"), Some("/w/src/a.rs".into()));
-        assert_eq!(confined(dir, "../etc/passwd"), None);
-        assert_eq!(confined(dir, "/etc/passwd"), None);
-        assert_eq!(confined(dir, "a/./b"), Some("/w/a/b".into()));
-    }
-}

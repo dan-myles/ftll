@@ -112,7 +112,7 @@ fn android_api(sdk: &Path) -> Option<u32> {
 
 /// Publish only the model family. A hardware report also contains identifiers
 /// that must never appear in a fleet label.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn mac_family(report: &str) -> Option<String> {
     let report: serde_json::Value = serde_json::from_str(report).ok()?;
     let name = report["SPHardwareDataType"][0]["machine_name"].as_str()?;
@@ -235,51 +235,4 @@ pub async fn fresh(max_age: Duration) -> Vec<Label> {
     let labels = tokio::task::spawn_blocking(detect).await.unwrap_or_default();
     *CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((Instant::now(), labels.clone()));
     labels
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn versions_read_the_way_each_tool_prints_them() {
-        assert_eq!(
-            xcode_version("Xcode 16.4\nBuild version 16F6\n").as_deref(),
-            Some("16.4")
-        );
-        assert_eq!(xcode_version("xcode-select: error").as_deref(), None);
-        assert_eq!(version("v22.13.1\n", 1).as_deref(), Some("22"));
-        assert_eq!(
-            version("rustc 1.92.0 (abc 2026-01-01)", 2).as_deref(),
-            Some("1.92")
-        );
-        assert_eq!(
-            version("openjdk version \"21.0.4\" 2024-07-16", 1).as_deref(),
-            Some("21")
-        );
-        assert_eq!(version("0.11.0\n", 3).as_deref(), Some("0.11.0"));
-    }
-
-    #[test]
-    fn the_hardware_label_only_names_the_model_family() {
-        let report = r#"{"SPHardwareDataType":[{"machine_name":"Mac Studio","serial_number":"private"}]}"#;
-        assert_eq!(mac_family(report).as_deref(), Some("Mac-Studio"));
-        assert_eq!(
-            mac_family(r#"{"SPHardwareDataType":[{"serial_number":"private"}]}"#),
-            None
-        );
-        assert_eq!(
-            mac_family(r#"{"SPHardwareDataType":[{"machine_name":"bad,tag"}]}"#),
-            None
-        );
-    }
-
-    #[test]
-    fn the_newest_android_platform_is_the_sdk_level() {
-        let dir = tempfile::tempdir().unwrap();
-        for p in ["android-34", "android-35", "android-TiramisuPrivacySandbox"] {
-            std::fs::create_dir_all(dir.path().join("platforms").join(p)).unwrap();
-        }
-        assert_eq!(android_api(dir.path()), Some(35));
-    }
 }

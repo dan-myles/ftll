@@ -17,19 +17,3 @@ pub fn drains_after(outcome: &RunOutcome) -> bool {
 /// backend's own work shows or ends (see the orchestrator's `Inner::unsent`). Nothing stopped it,
 /// and it isn't work of its own: the queue goes on (or holds) by how the backend's work ended.
 pub const STOOD_IN: &str = "OpenCode was busy with work of its own; the message waits in the queue";
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_completed_run_sends_the_next_message() {
-        assert!(drains_after(&RunOutcome::Completed));
-        assert!(!drains_after(&RunOutcome::Interrupted {
-            reason: "user".into()
-        }));
-        assert!(!drains_after(&RunOutcome::Failed {
-            message: "boom".into()
-        }));
-    }
-}

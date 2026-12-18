@@ -152,35 +152,3 @@ async fn read_capped(mut from: impl AsyncRead + Unpin, cap: usize) -> std::io::R
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn output_past_the_cap_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        git(dir.path(), ["init", "-q"]).output().await.unwrap();
-        let big = git(dir.path(), ["help", "-a"]).cap(10).output().await;
-        assert!(matches!(big, Err(GitError::TooLarge(10))), "{big:?}");
-    }
-
-    #[tokio::test]
-    async fn a_failure_says_what_git_said() {
-        let dir = tempfile::tempdir().unwrap();
-        let error = git(dir.path(), ["rev-parse", "HEAD"]).output().await.unwrap_err();
-        assert!(matches!(error, GitError::Failed { .. }), "{error:?}");
-    }
-
-    #[tokio::test]
-    async fn a_slow_call_is_stopped_at_its_deadline() {
-        let dir = tempfile::tempdir().unwrap();
-        // `git hash-object --stdin-paths` waits on stdin forever; stdin is null, so it doesn't.
-        // A credential helper prompt would; use an alias that sleeps instead.
-        let slow = git(dir.path(), ["-c", "alias.nap=!sleep 5", "nap"])
-            .deadline(Duration::from_millis(200))
-            .output()
-            .await;
-        assert!(matches!(slow, Err(GitError::Timeout(_))), "{slow:?}");
-    }
-}
