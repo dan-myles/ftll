@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use ftll_design::theme::brand::{self, Palette};
-use ftll_design::theme::{Texture, dither, mix, radius, space, text, wallpaper};
+use ftll_design::theme::{Texture, dither, mix, motion, radius, space, text, wallpaper};
 use ftll_protocol::canvas::{Node, NodeId, Value};
 use rune::{El, Tx, col, el, row};
 
@@ -202,51 +202,75 @@ pub(crate) fn whatif<S: 'static>(
 ) -> El {
     let th = cx.theme;
     let p = brand::palette(th);
-    let (steps, show): (Vec<String>, Vec<String>) = list(node, "stops")
-        .into_iter()
-        .map(|stop| match stop.split_once(':') {
-            Some((value, projection)) => (value.trim().to_owned(), projection.trim().to_owned()),
-            None => (stop, String::new()),
+    // Values drive the preview. The person chooses between the outcomes.
+    let stops = list(node, "stops");
+    let projections: Vec<_> = stops
+        .iter()
+        .map(|s| {
+            s.split_once(':')
+                .map_or(s.as_str(), |(_, outcome)| outcome.trim())
         })
-        .unzip();
-    let n = steps.len().max(1);
+        .collect();
+    let n = projections.len().max(1);
     let step = step.min(n - 1);
-    let track_w = width.max(1.);
-    let spacing = track_w / n.saturating_sub(1).max(1) as f32;
-    let x = step as f32 * spacing;
     let title = super::slot(cx, node, 0);
-    let dense = spacing < space::X10;
+    let inset = space::X4.min(width / 8.);
+    let track_w = (width - 2. * inset).max(1.);
+    let cell = track_w / n as f32;
+    // A wide control gives each stop a column under its tick. When the words no
+    // longer fit, show the current projection in full and keep the whole travel.
+    let dense = cell < 84.
+        || projections
+            .iter()
+            .any(|s| s.chars().count() as f32 * 7. > cell * 2.);
+    let end = if dense { 9. } else { cell / 2. };
+    let travel = (track_w - end * 2.).max(1.);
+    let spacing = travel / n.saturating_sub(1).max(1) as f32;
+    let x = step as f32 * spacing;
     let id: NodeId = node.id.clone();
-    let pick = move |x: f32| -> usize {
-        let share = (x / track_w).clamp(0.0, 1.0);
-        (share * (n - 1) as f32).round() as usize
-    };
+    let pick = move |x: f32| -> usize { ((x - end) / spacing).round().clamp(0., (n - 1) as f32) as usize };
     let drag_id = id.clone();
+    let reduced = th.reduced_motion;
     let track = el()
         .key(format!("canvas.{}.track", node.id))
         .role("slider")
-        .label(title.clone())
+        .label(format!(
+            "{title}, {}",
+            projections.get(step).copied().unwrap_or_default()
+        ))
         .w(track_w)
-        .h(28.0)
+        .h(32.)
         .hit()
         .cursor(rune::Cursor::ResizeColumn)
-        .child(el().absolute(0., 13.).w(track_w).h(2.).fill(p.input))
-        .child(el().absolute(0., 13.).w(x).h(2.).fill(p.copper))
+        .child(el().absolute(end, 15.).w(travel).h(2.).fill(p.input))
+        .child(motion::moves(
+            el().key(format!("canvas.{}.progress", node.id))
+                .absolute(end, 15.)
+                .w(x)
+                .h(2.)
+                .fill(p.copper),
+        ))
         .children((0..n).filter(|k| !dense || *k == 0 || *k == n - 1).map(|k| {
-            let ink = if k <= step { p.copper } else { p.muted_foreground };
-            el().absolute(k as f32 * spacing - 1., 9.).size(2., 10.).fill(ink)
+            let ink = if k <= step { p.copper } else { p.sage };
+            el().absolute(end + k as f32 * spacing - 3., 13.)
+                .size(6., 6.)
+                .radius(radius::pill(6.))
+                .fill(ink)
         }))
-        .child(
+        .child(motion::moves(
             el().key(format!("canvas.{}.handle", node.id))
-                .absolute(x - 9., 5.)
+                .absolute(end + x - 9., 7.)
                 .size(18., 18.)
                 .radius(radius::pill(18.))
                 .fill(p.copper)
                 .center()
-                .child(el().size(6., 6.).radius(radius::pill(6.)).fill(p.background))
-                .motion(ftll_design::theme::motion::SNAP),
-        )
-        .on_drag(move |s: &mut S, d: &mut rune::Drag, _tx: &mut Tx| {
+                .child(el().size(6., 6.).radius(radius::pill(6.)).fill(p.background)),
+        ))
+        .on_drag(move |s: &mut S, d: &mut rune::Drag, tx: &mut Tx| {
+            // Rune otherwise applies drag moves immediately, bypassing the thumb's spring.
+            if !reduced {
+                tx.animated();
+            }
             on_local(
                 s,
                 Local::Step {
@@ -255,62 +279,58 @@ pub(crate) fn whatif<S: 'static>(
                 },
             );
         });
-    // Each label owns the region halfway to the next tick, just like a drag.
     let labels = if dense {
-        text::clipped(th, steps.get(step).cloned().unwrap_or_default(), text::CAPTION)
-            .w(track_w)
-            .align(rune::Align::Center)
-            .color(p.copper)
+        motion::words(
+            th,
+            text::para(th, projections.get(step).copied().unwrap_or_default(), text::READ)
+                .key(format!("canvas.{}.show.{step}", node.id))
+                .w(track_w)
+                .wrap_anywhere()
+                .align(rune::Align::Center)
+                .color(p.foreground),
+        )
     } else {
         row()
             .w(track_w)
-            .children(steps.iter().enumerate().map(|(k, label)| {
-                let (w, align) = if n == 1 {
-                    (track_w, rune::Align::Start)
-                } else if k == 0 {
-                    (spacing / 2., rune::Align::Start)
-                } else if k == n - 1 {
-                    (spacing / 2., rune::Align::End)
-                } else {
-                    (spacing, rune::Align::Center)
-                };
+            .children(projections.iter().enumerate().map(|(k, label)| {
                 let id = id.clone();
-                text::clipped(th, label, text::CAPTION)
-                    .w(w)
-                    .align(align)
-                    .color(if k == step { p.copper } else { p.muted_foreground })
-                    .hit()
-                    .on_press(move |s: &mut S| {
-                        on_local(
-                            s,
-                            Local::Step {
-                                node: id.clone(),
-                                step: k,
-                            },
-                        )
-                    })
+                // Keep paired readings together, such as "Forge 84%, atlas 30%".
+                let words = text::para(th, label.replacen(", ", ",\n", 1), text::CAPTION)
+                    .wrap_anywhere()
+                    .align(rune::Align::Center)
+                    .color(if k == step { p.copper } else { p.muted_foreground });
+                motion::moves(
+                    col()
+                        .key(format!("canvas.{id}.stop.{k}"))
+                        .w(cell)
+                        .px(space::X1)
+                        .child(words)
+                        .hit()
+                        .on_press(move |s: &mut S| {
+                            on_local(
+                                s,
+                                Local::Step {
+                                    node: id.clone(),
+                                    step: k,
+                                },
+                            )
+                        }),
+                )
             }))
     };
-    let mut out = col()
+    let mut out = wallpaper::glass_panel(th, wallpaper::Glass::Frosted, col(), brand::RADIUS_CARD)
         .w(width)
-        .gap(space::X3)
+        .padding(inset)
+        .gap(space::X2)
         .child(text::para(th, title, brand::geist(16., 540., 24.)).color(p.foreground))
-        .child(col().child(track).child(labels))
-        .children(show.get(step).filter(|t| !t.is_empty()).map(|projection| {
-            ftll_design::theme::motion::words(
-                th,
-                text::para(th, projection, brand::geist(20., 460., 28.))
-                    .wrap_anywhere()
-                    .key(format!("canvas.{}.show.{step}", node.id))
-                    .color(p.foreground),
-            )
-        }));
+        .child(col().child(track).child(labels));
     if let Some(mut shown) = crate::act::confirm_chip(node, step, cx.queue) {
         shown.primary = cx.primary == Some(&node.id);
         let (node, queue) = (node.clone(), cx.queue.to_vec());
         out = out.child(
             row()
                 .pt(space::X2)
+                .justify_center()
                 .child(chip_el(cx, shown, true).on_press(move |s: &mut S| {
                     if let Some(effect) = crate::act::confirm(&node, step, &queue, Instant::now() >= armed_at)
                     {
@@ -319,7 +339,7 @@ pub(crate) fn whatif<S: 'static>(
                 })),
         );
     }
-    out
+    if reduced { out.instant_changes() } else { out }
 }
 
 /// What happens if the person waits, and by when: amber, because it waits on them.
