@@ -36,7 +36,7 @@ fn completed(db: &Store) -> usize {
         .unwrap()
 }
 
-async fn replay(events: usize) -> Duration {
+async fn replay(events: usize) -> (Duration, Duration) {
     let mut bench = Bench::start().await;
     let local = bench.satellite_log();
     let copy = mirror(&bench);
@@ -97,7 +97,7 @@ async fn replay(events: usize) -> Duration {
         events as f64 / ingest.as_secs_f64() > 5_000.,
         "{events} events took {ingest:?}"
     );
-    ingest
+    (ingest, catch_up)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -109,10 +109,15 @@ async fn events_and_reconnect() {
     replay(10_000).await;
     // Closing each tool used to scan all the earlier calls. The 100k run
     // dropped below 16k events/s even when 10k cleared 50k events/s.
-    let elapsed = replay(100_000).await;
+    let (elapsed, catch_up) = replay(100_000).await;
     assert!(
         elapsed < Duration::from_secs(5),
         "100k live events took {elapsed:?}"
+    );
+    // Random item IDs dirtied index pages across the whole transcript on every batch.
+    assert!(
+        catch_up < Duration::from_secs(2),
+        "catching up 100k events after restart took {catch_up:?}"
     );
 }
 

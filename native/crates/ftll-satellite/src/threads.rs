@@ -64,7 +64,9 @@ pub fn new_run(thread: ThreadId, now: i64) -> Run {
 }
 
 pub fn new_item_id() -> TurnItemId {
-    TurnItemId(format!("itm_{}", uuid::Uuid::new_v4().simple()))
+    // Nearby inserts share SQLite index pages on both the satellite and its mirror.
+    // The transcript still sorts by ordinal, including items with older random IDs.
+    TurnItemId(format!("itm_{}", uuid::Uuid::now_v7().simple()))
 }
 
 /// What an item still running becomes when its run ends: text keeps what streamed and stops

@@ -710,3 +710,72 @@ async fn joining_with_a_wrong_key_fails() {
     );
     fleet.stop().unwrap();
 }
+
+#[test]
+fn a_restarted_mirror_keeps_old_and_new_items_in_transcript_order() {
+    use ftll_commander::mirror::Mirror;
+    use ftll_protocol::{ItemStatus, TurnItem, TurnItemId};
+    use ftll_satellite::threads::{new_item_id, new_thread};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut source = ftll_store::Store::open_in_memory(&[]).unwrap();
+    let project = ftll_satellite::projects::new_project("/work".into(), 1);
+    let thread = new_thread(project.id.clone(), "scripted", None, None, 1);
+    // Old v4 IDs sort on either side of the new ones. Only the ordinal orders the transcript.
+    let ids = [
+        TurnItemId::from("itm_ffffffffffff4fff8fffffffffffffff"),
+        new_item_id(),
+        TurnItemId::from("itm_00000000000040008000000000000000"),
+        new_item_id(),
+    ];
+    let item = |i: usize, text: &str| TurnItem {
+        id: ids[i].clone(),
+        thread: thread.id.clone(),
+        run: None,
+        ordinal: i as u64 + 1,
+        status: ItemStatus::Completed,
+        body: TurnItemBody::UserMessage {
+            text: text.into(),
+            attachments: vec![],
+        },
+        parent: None,
+        started_at: None,
+        ended_at: None,
+    };
+    let upsert = |item| Event::ItemUpserted { item };
+    let rows = source
+        .append_events(vec![
+            Event::ProjectAdded { project },
+            Event::ThreadCreated {
+                thread: thread.clone(),
+            },
+            upsert(item(0, "one")),
+            upsert(item(1, "two")),
+            upsert(item(2, "three")),
+            upsert(item(3, "four")),
+            upsert(item(0, "one edited")),
+            upsert(item(1, "two edited")),
+        ])
+        .unwrap();
+
+    // Replay the prefix as well as the new events after the mirror reopens.
+    let open = || Mirror::open(dir.path(), source.log(), "sat".into(), Seq(0), Seq(0)).unwrap();
+    open().append(rows[..5].to_vec(), 1).unwrap();
+    let mut mirror = open();
+    assert_eq!(mirror.append(rows.clone(), 2).unwrap(), rows[5..]);
+    let snapshot = mirror
+        .store()
+        .unwrap()
+        .thread_snapshot(&thread.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        snapshot.items,
+        [
+            item(0, "one edited"),
+            item(1, "two edited"),
+            item(2, "three"),
+            item(3, "four")
+        ]
+    );
+}
