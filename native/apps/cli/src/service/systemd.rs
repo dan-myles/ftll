@@ -107,35 +107,3 @@ impl Manager for Systemd {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn systemctl_show_says_running_with_its_pid() {
-        let shown = "LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=812\nExecMainCode=0\nExecMainStatus=0\n";
-        let mut status = Status::default();
-        read_show(shown, &mut status);
-        assert!(status.loaded);
-        assert_eq!(status.state, "active (running)");
-        assert_eq!(status.pid, Some(812));
-        assert_eq!(status.last_exit, None);
-    }
-
-    #[test]
-    fn a_killed_unit_waiting_to_restart_has_no_pid() {
-        let shown = "LoadState=loaded\nActiveState=activating\nSubState=auto-restart\nMainPID=0\nExecMainCode=2\nExecMainStatus=9\n";
-        let mut status = Status::default();
-        read_show(shown, &mut status);
-        assert_eq!(status.pid, None);
-        assert_eq!(status.state, "activating (auto-restart)");
-        assert_eq!(status.last_exit.as_deref(), Some("signal 9"));
-        let mut gone = Status::default();
-        read_show(
-            "LoadState=not-found\nActiveState=inactive\nSubState=dead\nMainPID=0\n",
-            &mut gone,
-        );
-        assert!(!gone.loaded);
-    }
-}

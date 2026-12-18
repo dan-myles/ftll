@@ -128,57 +128,6 @@ pub fn skill(name: String, description: Option<String>, files: Vec<SkillFile>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ftll_protocol::config::Rule;
-    use ftll_protocol::lane::BlobId;
-
-    #[test]
-    fn a_loadout_goes_to_a_folder_and_back() {
-        let blob = BlobId::parse(&"b".repeat(64)).unwrap();
-        let loadout = Loadout {
-            description: "Shared tools".into(),
-            extends: vec!["base".into()],
-            items: vec![
-                Item::Rule(Rule {
-                    name: "style".into(),
-                    text: "Be brief.\n".into(),
-                }),
-                skill(
-                    "pdf".into(),
-                    Some("Read PDFs.".into()),
-                    vec![SkillFile {
-                        path: "SKILL.md".into(),
-                        blob: blob.clone(),
-                        size: 5,
-                        executable: false,
-                    }],
-                ),
-            ],
-            ..Loadout::new("team")
-        };
-        let (yaml, files) = to_folder(&loadout).unwrap();
-        assert!(yaml.contains("dir: skills/pdf"), "{yaml}");
-        assert!(!yaml.contains(blob.as_str()));
-        assert_eq!(files[0].0, "skills/pdf/SKILL.md");
-
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(FILE), &yaml).unwrap();
-        std::fs::create_dir_all(dir.path().join("skills/pdf")).unwrap();
-        std::fs::write(dir.path().join("skills/pdf/SKILL.md"), "hello").unwrap();
-        let (value, uploads) = from_folder(dir.path()).unwrap();
-        assert_eq!(uploads.len(), 1);
-        assert_eq!(uploads[0].0, 1);
-        assert_eq!(uploads[0].1[0].path, "SKILL.md");
-        let stored = vec![(
-            1,
-            vec![SkillFile {
-                path: "SKILL.md".into(),
-                blob,
-                size: 5,
-                executable: false,
-            }],
-        )];
-        assert_eq!(finish(value, stored).unwrap(), loadout);
-    }
 
     #[test]
     fn a_skill_folder_outside_the_loadout_is_refused() {

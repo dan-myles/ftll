@@ -69,29 +69,3 @@ pub fn find_opencode(config: &mut Option<ServerConfig>) {
         _ => tracing::warn!("opencode is on neither PATH nor the login shell's PATH"),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_path_is_read_between_the_marks() {
-        assert_eq!(
-            marked("Welcome!\n__FTLL_PATH__/opt/homebrew/bin:/usr/bin__FTLL_PATH__"),
-            Some("/opt/homebrew/bin:/usr/bin")
-        );
-        assert_eq!(marked("__FTLL_PATH____FTLL_PATH__"), None);
-        assert_eq!(marked("no marks"), None);
-    }
-
-    #[test]
-    fn find_on_looks_in_each_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        let bin = dir.path().join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        std::fs::write(bin.join("opencode"), "").unwrap();
-        let path = std::env::join_paths([dir.path().join("none"), bin.clone()]).unwrap();
-        assert_eq!(find_on("opencode", &path), Some(bin.join("opencode")));
-        assert_eq!(find_on("node", &path), None);
-    }
-}

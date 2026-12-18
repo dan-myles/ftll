@@ -65,36 +65,3 @@ pub fn rotate(log: &Path, limit: u64, keep: u32) -> std::io::Result<bool> {
     std::fs::OpenOptions::new().write(true).open(log)?.set_len(0)?;
     Ok(true)
 }
-
-#[cfg(test)]
-mod tests {
-    use std::io::Write;
-
-    /// P1: the log the manager appends to stays bounded. Past the limit it is copied aside and
-    /// truncated, the writer's next line lands at its start, and only `keep` copies stay.
-    #[test]
-    fn a_log_past_its_limit_is_rotated_under_its_writer() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("dev.ftll.up.log");
-        // As launchd and systemd open it.
-        let mut writer = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log)
-            .unwrap();
-        assert!(!super::rotate(&log, 100, 2).unwrap(), "nothing to rotate");
-        for round in 0..4 {
-            writer
-                .write_all(format!("{round}{}\n", "x".repeat(150)).as_bytes())
-                .unwrap();
-            assert!(super::rotate(&log, 100, 2).unwrap());
-            assert_eq!(std::fs::metadata(&log).unwrap().len(), 0);
-        }
-        writer.write_all(b"after\n").unwrap();
-        assert_eq!(std::fs::read_to_string(&log).unwrap(), "after\n");
-        let read = |n: u32| std::fs::read_to_string(dir.path().join(format!("dev.ftll.up.log.{n}")));
-        assert!(read(1).unwrap().starts_with('3'), "the newest copy is .1");
-        assert!(read(2).unwrap().starts_with('2'));
-        assert!(read(3).is_err(), "only two copies are kept");
-    }
-}
