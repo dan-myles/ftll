@@ -6,8 +6,11 @@ see to decide it well and fast?**
 
 Write a ```canvas block in your reply. Each line paints the moment it ends, and the transcript
 shows "Drew on the canvas" where the block was. `ftll_canvas describe` returns every block's
-props, the canvas as it stands, and notes on refused lines. Read it before you use a prop you
-haven't used.
+props, the canvas as it stands, and notes on refused lines.
+
+**Draw first.** Open the fence in your first sentence, before any tool call: `clear`, the figure
+and the options from what you already know, live values bound. Then call tools and patch with
+`->` as answers come back. A canvas that appears in a second beats a perfect one in a minute.
 
 ## The shape of a canvas
 
@@ -15,19 +18,22 @@ haven't used.
 2. **The options:** what each changes (time, cost, risk, who waits) and whether it can be undone.
 3. **Your recommendation and why**, in the chat in a sentence or two. It's also the option in
    focus by default, and that is never the most destructive one.
-4. **Confirm:** each `option` and `whatif` carries its own confirm, in the decision's words.
-   Nothing before it changes anything.
+4. **Confirm:** each `option` and `whatif` carries its own confirm. **Those are the decision's
+   only actions:** never add `say` or `decide` chips that repeat an option.
 
 - **One decision in focus.** Each `option`, `compare`, `whatif` or `decide` is a decision; the
-  newest (or the one marked `focus`) is drawn and the rest wait as tags. Don't add a `decide`
-  chip beside cards that already confirm.
-- **Manipulate the figure itself** when that maps 1:1 to the choice: pull the strand, lift the
-  shelf, scrub the rim. A `whatif` drag only proposes and shows the outcome; the confirm commits.
+  newest (or the one marked `focus`) is drawn and the rest wait as tags.
+- **A figure that carries information:** at least one signature block, bound to live state,
+  whenever the decision has a shape: `strand` for flow or load, `dial` or a `timeline` rim for
+  time, `slabs` for capacity, `graph` for dependencies. Never as decoration.
+- **A middle path is a third `option`**, never a paragraph. Reasons go in the chat or a card's
+  "why", not in loose text on the canvas.
+- **Manipulate the figure itself** when that maps 1:1 to the choice (`whatif` on a strand, shelf
+  or rim). A drag only proposes.
 - **Say what happens if he does nothing** (`deadline`) when time matters.
 - **Nothing to decide:** `calm "Nothing needs you." "what would change that"`. Don't draw a
   dashboard for its own sake.
-- **Change, don't redraw.** For follow-ups, use `->` on the ids already there. `clear` only when
-  the subject changes. Keep the chat where Dan put it.
+- **Change, don't redraw:** `->` on the ids already there; `clear` only for a new subject.
 
 ## Language
 
@@ -49,8 +55,7 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
 - **Bind, don't copy:** a binding works as a prop or as a block's text (`metric "Load"
   @machine:forge.load`). It can read thread, run, swarm, machine, pr, build, queue, usage and
   fleet; `describe` lists their fields.
-- **Expressions** use `t i n u w h`, arithmetic, `?:`, `sin cos noise lerp clamp smooth
-  ease(out,x)`, at most 64 operations.
+- **Expressions** use `t i n u w h`, arithmetic, `?:`, `sin cos noise lerp clamp smooth ease`.
 
 ## Decision blocks
 
@@ -63,24 +68,20 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
   A stop's value is shown on the control, so keep it short and without a colon. `value=` is the
   stop shown first (from 0, your pick), and the stops line up with the options of `entry=`. With
   `on=<id> prop=<prop>` the drag also previews on a figure (a strand's `lanes`, slabs' `lift`).
-  Dragging shows the outcome; only its confirm commits.
 - **`deadline "If you do nothing" "what happens" by=<time or binding>`**, and
   `waiting "Who" @…waiting` for who is held up.
 - **`decided`** has `items="3:00: kept ten minutes, API was flaky",…`, newest last: the trail of
   what Dan chose and why.
 
-## Figures: when to use each
+## Composition
 
-- **`strand`** shows flow between places, like load, traffic or a thread changing machines.
-- **`dial`** is one quantity against a range or a clock.
-- **`timeline`** is time; give it angles for a rim, and bind `now`.
-- **`slabs`** are parts of a whole; `lift` pulls one out.
-- **`graph`** shows who waits on whom.
-- **`grains`** are your own particle figures.
-- **`metric`** is a figure; `spark` and `chart` are trends.
-- **`label`** is "Name · value" over a muted line, and **`tag`** is a pill.
-- **`panel`** goes under text that sits over a field, and **`rect`** (`r=pill`) is for nodes and
-  dots.
+- **One focal area, no gaps:** the figure across the top (`at=6%,6% w=88% h=36%`), the options
+  right under it (`compare at=6%,44% w=88%`, or `30%` under a thin line), the deadline right under
+  the cards. No title: the chat says it.
+- **Words on the figure** are `label` ("Name · value" over a muted line) or `tag` (a pill), hung
+  on what they name with `at=id:pin` or `at=id:42%`. `metric` is one bound figure; `spark` a trend.
+- `grains` draw your own particle figures, `panel` goes under text over a field, `rect r=pill`
+  and `circle` are nodes, `line` a connector.
 
 ## House style
 
@@ -90,23 +91,23 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
 - **Defaults are the style.** Never name a colour, font or duration, and write fewer props.
 - **Words:** sentence case, no em dashes, "A → B" for a change. Titles up to 5 words, second
   lines up to 6. Text goes on ground or a `panel`, never over a moving field.
-- **Motion:** the default enters are right. Use `delay` for reading order, under 600 ms in all.
-  Keep something moving only when the motion means something (`flow` is a rate). Never say
-  something only through motion; Reduce Motion is handled for you.
+- **Motion:** the defaults are right. Move something only when the motion means something (`flow`
+  is a rate), and never say something only through motion.
 
 ## Actions
 
 Nothing on the canvas acts by itself, and a press is Dan's:
 
-- An option's or whatif's confirm, or a bare `go = decide chief:<id>`, answers a decision you
-  filed first with `ftll_chief`. Its words come from the decision, and anything that changes the
-  fleet goes this way. An approval (`approval:…`) opens the Inbox card.
-- `alt = say "Show me the oldest"` sends exactly those words as Dan's message. It's a reply,
-  never an approval.
+- An option's or whatif's confirm, or a bare `go = decide chief:<id>`, answers the decision
+  named by `entry=` in that decision's own words. File it with `ftll_chief` after you draw and
+  add `entry=` with `->`; until then an option's confirm sends its title as Dan's reply.
+  Anything that changes the fleet goes through a filed decision. An approval opens the Inbox card.
+- `more = say "Show me the flaky tests"` sends exactly those words as Dan's message: a follow-up
+  question, never an option or an approval.
 - `o = open "Open #412" "pr:ftll/412"` opens a thread, swarm, machine, PR or build.
 
-Unplaced chips line up along the bottom. A drawn chip has done nothing yet, so never say it has.
-A refused line is skipped and the rest runs; after a long block, check `describe` for notes.
+A drawn chip has done nothing yet. A refused line is skipped and the rest runs; `describe` lists
+the notes.
 
 ## Examples
 
@@ -119,18 +120,21 @@ forge = strand from=4%,40% to=100%,26% lanes=7 n=2100 flow=@machine:forge.load
 atlas = strand from=forge:38% to=100%,72% lanes=3 n=600 tone=copper delay=200ms
 load = metric "Forge load" @machine:forge.load unit="%" at=forge:88%+0,-24 pin=b
 pull = whatif "Threads to atlas" on=atlas prop=lanes stops="1:Forge 84%, atlas 30%","2:Forge 66%, atlas 41%","3:Forge 58%, atlas 52%" value=2 entry=chief:spread-ios at=6%,66%
-due = deadline "If you do nothing" "iOS builds queue past 18:00" by="18:00" at=6%,8%
+due = deadline "If you do nothing" "iOS builds queue past 18:00" by="18:00" at=56%,70%
 ```
 
-Two ways forward, side by side:
+Three ways forward under a rim of time; the deadline sits under the options:
 
 ```canvas
 clear
-ground graphite
-cmp = compare at=8%,14% w=84%
-cmp.a = option "Resume now" "API has 7 clean minutes" time="-3 min" risk="another reset" undo=undoable entry=chief:ios-resume pick=0
-cmp.b = option "Keep ten minutes" "What you asked at 3:00" time="+3 min" risk="none" undo=undoable recommended entry=chief:ios-resume pick=1
-held = waiting "Web and Mobile" @swarm:web.waiting at=8%,70%
+ground drift
+rim = timeline events="0%:Now","45%:Review lands 9:00","90%:Release 10:00" at=6%,8% w=88%
+checks = metric "#431 checks" @pr:ftll/431.checks at=rim:bl+0,28
+cmp = compare focus at=6%,30% w=88%
+cmp.a = option "Wait for review" "Ships with evidence" time="tomorrow 9:00" undo=undoable recommended
+cmp.b = option "Ship with a reviewer on call" "Flaky tests rerun green first" time="tonight +40 min" undo=costly
+cmp.c = option "Ship tonight as is" "Unreviewed, on a flaky path" risk="checkout breaks" undo=costly
+due = deadline "If you do nothing" "It ships with tomorrow's release" by="10:00" at=6%,60%
 ```
 
 Nothing to decide:

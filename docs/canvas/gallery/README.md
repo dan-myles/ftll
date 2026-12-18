@@ -7,7 +7,7 @@ change and whether they can be undone, Iris's recommendation, and one confirm, w
 never loads these files; they are for checking the compiler and making snaps. Iris's skill, with
 three of these inline, is
 [`ftll-commander/src/canvas/skill.md`](../../../native/crates/ftll-commander/src/canvas/skill.md)
-(2,143 tokens).
+(2,323 tokens).
 
 Each file starts with `#` comments: what Dan asked and what Iris answered in the chat.
 Everything after that is the canvas block. Tokens are counted with `o200k_base` and leave out the
