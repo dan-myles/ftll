@@ -162,7 +162,11 @@ pub(crate) async fn stand_in(reasoning: bool) -> (String, Arc<Mutex<Vec<String>>
                     .unwrap_or_default();
                 log.lock().unwrap().push(auth.clone());
                 let response = if auth != format!("Bearer {STAND_IN_KEY}") {
-                    "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: 29\r\nconnection: close\r\n\r\n{\"error\":{\"message\":\"no\"}}\n".to_owned()
+                    let body = "{\"error\":{\"message\":\"no\"}}\n";
+                    format!(
+                        "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
                 } else if head.starts_with("GET") {
                     let body = r#"{"object":"list","data":[{"id":"stand-in","object":"model"}]}"#;
                     format!(

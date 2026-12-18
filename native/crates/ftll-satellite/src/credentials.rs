@@ -19,6 +19,8 @@
 //!
 //! Values are never logged: lines name accounts, versions and byte counts.
 
+pub mod aliases;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;

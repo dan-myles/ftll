@@ -20,6 +20,8 @@ mod e2e_board;
 mod e2e_bootstrap;
 // Named swarms (H7)
 mod e2e_captain;
+#[cfg(unix)]
+mod e2e_cliproxy;
 mod e2e_composer;
 mod e2e_delegate;
 mod e2e_dream;
