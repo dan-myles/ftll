@@ -5,6 +5,14 @@ Construct (Iris, below) stay where they are. Iris draws the rest of the window, 
 a small catalog of house-style blocks: dither fields, particle strands, dials, slabs, graphs,
 figures, labels and the one decision the screen asks for.
 
+**It is a decision interface.** Iris can draw anything, but every composition is shaped as a
+decision Dan makes: the situation (just enough live state to judge), the options, what each one
+changes (time, cost, risk, who waits) and whether it can be undone, Iris's recommendation and
+why, then one explicit confirm. When nothing needs deciding, the canvas says so in one calm line
+and shows only what would change that. Iris's first question for any canvas is "what does Dan
+need to decide, and what would he need to see to decide it well and fast?" (Dan, 2026-12-18:
+"a general way for UI for ANYTHING, but it should be a decision interface really.")
+
 The Construct owns the canvas. Iris writes a compact line language inside a fenced block of its
 reply, the Construct compiles each finished line into a patch of a typed document, stores it and
 sends it to every connected app, and each app draws the document natively with Rune. Nothing on
@@ -281,9 +289,10 @@ says; a text block's own words otherwise). Tones are tokens: `ink` `muted` `fain
 `copper` `sage` `live` `fail` `ok`; amber (`signal`) is reserved for queue chips (§5). Type styles
 are tokens: `display title heading body label caption figure mono`.
 
-Built in G1's slice: `text label tag metric panel rect group field strand grains say decide
-open`. The rest of this section is the contract for G2's blocks; until each lands, a line naming
-it is refused with the list of blocks that exist.
+Built so far: `text label tag metric panel rect group field strand grains say decide open`
+(G1), `dial timeline slabs graph` and the shared chart painter (G2), and the decision blocks
+`option compare whatif deadline decided calm` (G1, §4.4). A line naming a block that doesn't
+exist yet is refused with the list of blocks that do.
 
 ### 4.1 Primitives
 
@@ -344,7 +353,31 @@ A binding that the app can't resolve (unknown id, a source this device can't rea
 loaded) shows as blank text, as 0 in a number and as an idle strand. It never asks the
 machine for anything.
 
-### 4.4 Defaults are the house style
+### 4.4 Decision blocks
+
+| Block | Line | What it is |
+| --- | --- | --- |
+| `option` | `give = option "Give 8 GB" entry=notice:cache option=1 deltas=time:"2:13 → 1:56",waits:"Maps, 9 min" undo=undoable recommended why="Maps can spare it"` | One choice. `deltas` are `key:value` (time, cost, risk, waits, data, load, or any key); `undo` is `undoable`, `costly` or `oneway` and is required, as is at least one delta. Its confirm answers `entry`'s option in the queue's own words; with no entry it says its title as a `say` chip does. |
+| `compare` | `both = compare "Ship tonight or wait?"` then `both.now = option …`, `both.wait = option …` | Two or three options side by side in its width, the recommended one marked. |
+| `whatif` | `shelves = whatif "Shelves Search borrows" entry=notice:cache steps="None","One","Two" show="2:13","1:56","1:41" value=1 drives=cache.lift values=0,4,5` | A control the person drags or scrubs. Each step shows Iris's projection (`show`); `drives` previews another node's prop at that step (`values`), on this device only. Only its confirm commits, answering the entry's option at the step dragged to. |
+| `deadline` | `late = deadline "If you wait, Search finishes at 2:13" by="2:00"` | What happens if Dan does nothing, and by when. Amber, since it waits on him. |
+| `decided` | `trail = decided items="Kept Europe in Frankfurt:as promised"` | The trail of earlier decisions on this canvas, each with why. |
+| `calm` | `quiet = calm "Nothing needs you." "I'll bring it here if forge's queue passes 10."` | Nothing to decide: one line, and what would change that. |
+
+Direct manipulation is preferred when it maps one to one onto the decision (drag a shelf, pull a
+strand, scrub a rim, as in the studies): a `whatif` that `drives` the slab, strand or dial in
+question. A drag only proposes; the confirm commits.
+
+### 4.5 One decision in focus
+
+Decisions (`option`, `compare`, `whatif`, `decide`, with what is drawn under them) are shown one
+at a time. The one in focus is the one Dan brought forward, else the one Iris marked `focus`, else
+the newest. Each other decision waits as a small tag along the top-right; pressing a tag brings it
+forward, and Iris can with `id focus=true`. Within the one in focus, the filled default is Iris's
+recommendation, and never an option marked `oneway`, even when recommended: then nothing is
+filled and Dan picks explicitly.
+
+### 4.6 Defaults are the house style
 
 The shortest line is already in style: `x = strand from=0,60% to=100%,20%` draws 600 silver grains
 in four lanes with the house spread, enters by drawing along its path on `SETTLE`, and flows only
@@ -390,6 +423,13 @@ The rules, and where each is enforced:
    covered or made unclickable. A `say` press goes through `canvas.act`, which re-reads the node
    from the stored document at the revision the app showed, and refuses if it changed since.
    (`ftll-commander/src/canvas`; security test.)
+
+7. **A drag never commits.** A `whatif`'s control changes only a step in the app (`Local`); pressing
+   the control makes no effect. Its confirm (`act::confirm`) answers the queue entry's option at
+   that step in the queue's words, or opens the card for an approval. (Security test.)
+8. **An option's confirm is the queue's.** Its title and deltas are Iris's explanation; its
+   confirm wears the entry's option words and answers through `queue.answer`. A one-way option is
+   never the filled default. (`act::chip`; security test.)
 
 Iris uses `decide` for anything that changes the fleet: it files the decision with its own tools
 (`ftll_chief` decisions, CHIEF.md §7.2), then draws the chip. A `say` chip is a quick reply, not
@@ -553,7 +593,11 @@ is `ftll-commander/src/canvas/skill.md` (G3): the grammar in brief, examples and
 `describe` leads with it, and the chief's per-turn instruction tells Iris to call `describe` before
 it draws. Seeding it into the Drive as `skills/canvas.md` as well is still to do. The rules:
 
-- One decision per screen: at most one `decide` chip, and at most one other chip beside it.
+- Start from the decision: what does Dan need to decide, and what would he need to see to decide
+  it well and fast? Situation, options with their deltas and undo, the recommendation and why,
+  the confirm. Nothing to decide: `calm`.
+- One decision in focus; others wait as tags. Every option says what it changes before Dan
+  commits.
 - Draw what the conversation is about; clear what it has moved on from.
 - Text sits on ground or a panel, never over a moving field.
 - Copper or sage marks the one thing that changes; everything else is silver and ink.
