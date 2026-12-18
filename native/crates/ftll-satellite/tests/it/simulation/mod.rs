@@ -19,6 +19,8 @@
 //! to a file. `FTLL_SIM_IDS` shows run ids in the trace, as failures name them.
 //! `FTLL_SIM_TRACE` gives every failure its history, for one that only shows under load.
 
+#[cfg(unix)]
+mod logins;
 mod rng;
 mod scenarios;
 mod sim;

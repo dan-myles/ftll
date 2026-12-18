@@ -200,6 +200,8 @@ impl<B: Backend> Orchestrator<B> {
             return Ok(Response::Busy);
         }
         self.before_dispatch(thread, &session).await?;
+        let selected = self.thread(thread).await?;
+        self.check_login(&selected).await?;
         let target = self.git_target(thread).await?;
         if self.git.managed_link(&target.common).await?.is_none() {
             return Ok(refused("Autopilot needs a managed checkout"));
@@ -278,6 +280,9 @@ impl<B: Backend> Orchestrator<B> {
                     BackendError::Busy => Response::Busy,
                     _ => refused("OpenCode could not verify the candidate directory and permissions"),
                 })?;
+            self.bind_login(&selected, &session, None, false)
+                .await
+                .map_err(|_| refused("The thread login is unavailable"))?;
             let _lock = self.git.prs.thread_lock(thread).lock_owned().await;
             let expected = lease.clone();
             if !self.read(move |s| trusted(s, &expected)).await.unwrap_or(false) {

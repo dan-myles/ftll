@@ -741,6 +741,7 @@ impl<B: Backend> Orchestrator<B> {
                     }
                     _ => unreachable!("thread creation"),
                 };
+                crate::credentials::dispatch::check_model(model.as_deref())?;
                 let project = self
                     .read(move |store| store.project(&project).map(|found| found.ok_or(project)))
                     .await
@@ -1213,24 +1214,42 @@ impl Ends {
 
     /// Marks the account `thread`'s run used and, if the run failed on that account's login,
     /// says so in the account's words instead of the provider's.
-    fn ended(&self, store: &Store, thread: &ThreadId, outcome: RunOutcome) -> RunOutcome {
+    fn ended(&self, store: &Store, thread: &ThreadId, run: &RunId, outcome: RunOutcome) -> RunOutcome {
         let model = self.model(store, thread);
-        self.logins.ran(model.as_deref(), now());
+        let login = store.run_login(run).ok().flatten();
+        if let Some(login) = &login {
+            self.logins.ran_as(login.account.clone(), now());
+        } else {
+            self.logins.ran(model.as_deref(), now());
+        }
         match outcome {
             RunOutcome::Failed { message } => RunOutcome::Failed {
-                message: self.logins.explain(model.as_deref(), &message).unwrap_or(message),
+                message: self
+                    .logins
+                    .explain_login(model.as_deref(), login.as_ref(), &message)
+                    .unwrap_or(message),
             },
             other => other,
         }
     }
 
     /// An error item of `thread`'s, in the account's words when its login is why.
-    fn error(&self, store: &Store, thread: &ThreadId, body: TurnItemBody) -> TurnItemBody {
+    fn error(
+        &self,
+        store: &Store,
+        thread: &ThreadId,
+        run: Option<&RunId>,
+        body: TurnItemBody,
+    ) -> TurnItemBody {
         match body {
             TurnItemBody::Error { message } => {
                 let model = self.model(store, thread);
+                let login = run.and_then(|r| store.run_login(r).ok().flatten());
                 TurnItemBody::Error {
-                    message: self.logins.explain(model.as_deref(), &message).unwrap_or(message),
+                    message: self
+                        .logins
+                        .explain_login(model.as_deref(), login.as_ref(), &message)
+                        .unwrap_or(message),
                 }
             }
             other => other,
@@ -1331,9 +1350,12 @@ fn apply_backend(
             } => {
                 let open = status == ItemStatus::Running;
                 let body = match ends {
-                    Some(ends) if matches!(body, TurnItemBody::Error { .. }) => {
-                        ends.error(&inner.store, &thread, body)
-                    }
+                    Some(ends) if matches!(body, TurnItemBody::Error { .. }) => ends.error(
+                        &inner.store,
+                        &thread,
+                        named.as_ref().or_else(|| inner.active.get(&thread)),
+                        body,
+                    ),
                     _ => body,
                 };
                 // A loose child update can arrive while a replay waits for
@@ -1568,7 +1590,7 @@ fn apply_backend(
                     }
                 } else {
                     match ends {
-                        Some(ends) => ends.ended(&inner.store, &thread, outcome),
+                        Some(ends) => ends.ended(&inner.store, &thread, &run, outcome),
                         None => outcome,
                     }
                 };

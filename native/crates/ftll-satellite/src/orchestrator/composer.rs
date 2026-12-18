@@ -748,14 +748,29 @@ impl<B: Backend> Orchestrator<B> {
             } => {
                 let _gate = self.enter(&thread).await;
                 let session = self.session(&thread).await?;
-                let config = SessionConfig {
-                    model: model.clone(),
-                    variant: variant.clone(),
-                };
-                self.backend()?
-                    .configure(&session, ftll_backend::SessionUpdate::Model(config))
-                    .await
-                    .map_err(backend_error)?;
+                crate::credentials::dispatch::check_model(model.as_deref())?;
+                let mut selected = self.thread(&thread).await?;
+                let _changing = (selected.login.revision > 0)
+                    .then(|| self.change_login(&thread))
+                    .transpose()?;
+                selected.model.clone_from(&model);
+                selected.variant.clone_from(&variant);
+                if selected.login.revision > 0 {
+                    if model.is_none() {
+                        return Err(conflict("Choose a model to restore the machine login."));
+                    }
+                    self.require_idle(&thread, "Changing the model").await?;
+                    self.bind_login(&selected, &session, None, false).await?;
+                } else {
+                    let config = SessionConfig {
+                        model: model.clone(),
+                        variant: variant.clone(),
+                    };
+                    self.backend()?
+                        .configure(&session, ftll_backend::SessionUpdate::Model(config))
+                        .await
+                        .map_err(backend_error)?;
+                }
                 self.with(move |inner, live| {
                     // Model switch (U6): a thread already under way says where it switched. The
                     // session stays, so the new model gets the whole conversation.
@@ -812,7 +827,9 @@ impl<B: Backend> Orchestrator<B> {
                 if !backend.capabilities().generate_text {
                     return Err(unsupported(backend.id(), "suggest a next prompt"));
                 }
+                let _using = self.read_login(&thread).await;
                 let session = self.session(&thread).await?;
+                let selected = self.thread(&thread).await?;
                 if !self
                     .read(move |store| store.latest_completed(&thread, &run))
                     .await
@@ -820,6 +837,7 @@ impl<B: Backend> Orchestrator<B> {
                 {
                     return Ok(Reply::Suggestion { text: None });
                 }
+                self.generation_login(&selected, &session).await?;
                 let prompt = concat!(
                     "Predict one short next message the user might type in this conversation. ",
                     "Write only the user's words, in their language, under 160 characters. ",
@@ -1061,6 +1079,14 @@ impl<B: Backend> Orchestrator<B> {
         Ok(Reply::Accepted)
     }
 
+    async fn admit_with_login<T: Send + 'static>(
+        &self,
+        thread: &Thread,
+        commit: impl FnOnce(&mut Inner, &Live) -> Result<T, RpcError> + Send + 'static,
+    ) -> Result<T, RpcError> {
+        self.with_login(thread, self.with(commit)).await
+    }
+
     /// Decides, commits and sends one message; see the module docs. The caller holds the gate.
     async fn admit(
         &self,
@@ -1076,7 +1102,6 @@ impl<B: Backend> Orchestrator<B> {
         // Thread transfer (H9): under the thread's gate, so a freeze can't slip past a message.
         self.transfer.refuse(thread)?;
         let (stored, project) = self.thread_and_project(thread).await?;
-        let effective = self.logins.effective(&stored);
         // Resolved now even for a message that will queue, so a bad path fails while the user is
         // still looking; resolved again when it goes, from what's on disk then.
         let resolved = attachments::resolve_off_thread(project.path, files.clone()).await?;
@@ -1109,9 +1134,11 @@ impl<B: Backend> Orchestrator<B> {
             session.clone(),
             message.0.clone(),
         );
+        let selected = stored.clone();
         let (admitted, outbound) = self
-            .with(move |inner, live| {
+            .admit_with_login(&stored, move |inner, live| {
                 let thread = owner;
+                let effective = inner.logins.effective(&selected);
                 let active = inner.active.get(&thread).cloned();
                 let queued = inner.store.queue(&thread).map_err(internal)?;
                 let (receipt, dequeue) = match &how {
@@ -1233,11 +1260,26 @@ impl<B: Backend> Orchestrator<B> {
                     }
                     return Ok((Admitted::Queued(id.clone()), None));
                 }
-                let login = dequeue
+                let queued_login = dequeue
                     .as_ref()
                     .and_then(|id| queued.iter().find(|m| &m.id == id))
-                    .and_then(|m| m.login.clone())
-                    .or(effective);
+                    .and_then(|m| m.login.clone());
+                let running_login = match &active {
+                    Some(run) => inner.store.run_login(run).map_err(internal)?,
+                    None => None,
+                };
+                if queued_login
+                    .as_ref()
+                    .is_some_and(|p| Some(p) != effective.as_ref())
+                    || running_login
+                        .as_ref()
+                        .is_some_and(|p| Some(p) != effective.as_ref())
+                {
+                    return Err(conflict(
+                        "The login changed. Restore it before sending this message.",
+                    ));
+                }
+                let login = queued_login.or(running_login).or(effective);
                 // A replay turned away by a busy backend can return through
                 // the queue. Keep the same ownership rule on that path.
                 let owner = if replay && active.is_none() {
@@ -1417,7 +1459,13 @@ impl<B: Backend> Orchestrator<B> {
         // The caller holds the loadouts gate (see `admit`).
         let sent = match (
             self.backend(),
-            self.prepare_dispatch(&outbound.thread, &outbound.session).await,
+            self.prepare_dispatch(
+                &outbound.thread,
+                &outbound.session,
+                outbound.login.as_ref(),
+                replay,
+            )
+            .await,
         ) {
             (Ok(backend), Ok(())) => backend.send(&outbound.session, &run, &message, prompt).await,
             (Err(error), _) => Err(BackendError::Other(error.message)),
@@ -1630,6 +1678,9 @@ impl<B: Backend> Orchestrator<B> {
             .into_iter()
             .collect();
         for thread in queued {
+            if self.thread(&thread).await.is_ok_and(|t| t.login.pin.is_some()) {
+                self.wait_for_logins().await;
+            }
             self.clone().drain_if_due(thread).await;
         }
     }
@@ -1666,6 +1717,9 @@ impl<B: Backend> Orchestrator<B> {
                     .await;
             }
             return;
+        }
+        if rows.iter().any(|row| row.login.is_some()) {
+            self.wait_for_logins().await;
         }
         let ids = Arc::new(rows.iter().map(|row| row.item.clone()).collect::<Vec<_>>());
         let mut rows = rows.into_iter();
@@ -1746,10 +1800,26 @@ impl<B: Backend> Orchestrator<B> {
     /// retries, replays after a restart, slash commands and compaction. Approvals' own step (the
     /// session asks FTLL before acting, the project's config is trusted), as a backend answer: a
     /// refusal there means the backend never got the message.
-    async fn prepare_dispatch(&self, thread: &ThreadId, session: &SessionId) -> ftll_backend::Result<()> {
-        self.before_dispatch(thread, session)
+    async fn prepare_dispatch(
+        &self,
+        thread: &ThreadId,
+        session: &SessionId,
+        accepted: Option<&ftll_protocol::credential::Pin>,
+        replay: bool,
+    ) -> ftll_backend::Result<()> {
+        let prepare = async {
+            self.before_dispatch(thread, session).await?;
+            let stored = self.thread(thread).await?;
+            if replay && stored.login.pin.as_ref().is_some_and(|pin| Some(pin) != accepted) {
+                return Err(conflict(
+                    "The saved message has a different login. Check the thread before retrying.",
+                ));
+            }
+            self.bind_login(&stored, session, accepted, replay).await
+        };
+        prepare
             .await
-            .map_err(|error| ftll_backend::BackendError::Refused(error.message))
+            .map_err(|error| BackendError::Refused(error.message))
     }
 
     /// Sends a failed delivery again, with its first id, in a new run. The row goes back to
@@ -1917,6 +1987,23 @@ impl<B: Backend> Orchestrator<B> {
                 return queue_command(inner, live, thread, request, command, id);
             }
             let mut run = threads::new_run(thread.clone(), now());
+            if let Some(id) = &dequeue {
+                let queued = inner.store.queue(&thread).map_err(internal)?;
+                let entry = queued.iter().find(|m| &m.id == id).ok_or_else(|| gone(id))?;
+                run.login.clone_from(&entry.login);
+                if let Some(login) = &run.login {
+                    let stored = inner
+                        .store
+                        .thread(&thread)
+                        .map_err(internal)?
+                        .ok_or_else(|| not_found("thread"))?;
+                    if inner.logins.effective(&stored).as_ref() != Some(login) {
+                        return Err(conflict(
+                            "The login changed. Restore it before running this command.",
+                        ));
+                    }
+                }
+            }
             if let Work::Candidate(id) = work {
                 run.id = id;
             }
@@ -2018,6 +2105,7 @@ impl<B: Backend> Orchestrator<B> {
             }
         };
         let admitted = self.gate.admit().await;
+        let stored = self.thread(&thread).await?;
         let work = match idle_after {
             Some(after) => Work::Idle(after),
             None => Work::Command {
@@ -2025,11 +2113,18 @@ impl<B: Backend> Orchestrator<B> {
                 queued,
             },
         };
-        let reply = self.start_run(request, &thread, body, work).await?;
+        let reply = self
+            .with_login(&stored, self.start_run(request, &thread, body, work))
+            .await?;
         let Reply::MessageSent { run, .. } = &reply else {
             return Ok(reply);
         };
-        let ran = match self.prepare_dispatch(&thread, &session).await {
+        let id = run.clone();
+        let accepted = self.read(move |s| s.run_login(&id)).await.map_err(internal)?;
+        let ran = match self
+            .prepare_dispatch(&thread, &session, accepted.as_ref(), false)
+            .await
+        {
             Ok(()) => match command {
                 QueuedCommand::Compact => backend.compact(&session, run).await,
                 QueuedCommand::Slash { name, arguments } => {
@@ -2057,10 +2152,7 @@ impl<B: Backend> Orchestrator<B> {
         let session = backend
             .start_session(StartSession {
                 directory: project.path,
-                config: SessionConfig {
-                    model: found.model,
-                    variant: found.variant,
-                },
+                config: self.session_config(&found).await?,
                 // Approvals: on the same server as before, with or without the project's config.
                 project_config: found.project_config,
             })

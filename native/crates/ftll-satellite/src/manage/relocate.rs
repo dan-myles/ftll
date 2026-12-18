@@ -6,7 +6,7 @@ use super::{bad_request, conflict, load};
 use crate::orchestrator::{Inner, Orchestrator, backend_error, internal, not_found};
 use crate::store::{Batch, Outcome, now};
 use crate::threads;
-use ftll_backend::{Backend, SessionConfig, StartSession};
+use ftll_backend::{Backend, StartSession};
 use ftll_protocol::{
     Event, ItemStatus, Project, ProjectId, Reply, RequestId, Thread, ThreadId, ThreadStatus, TurnItem,
     TurnItemBody,
@@ -72,14 +72,15 @@ impl<B: Backend> Orchestrator<B> {
         }
         let backend = self.backend()?;
         let config = self.project_config(&target).await?;
+        let mut destination_thread = before.clone();
+        destination_thread.project.clone_from(&target.id);
+        destination_thread.model.clone_from(&model);
+        destination_thread.variant = None;
         let session = backend
             .start_session(StartSession {
                 directory: target.path.clone(),
                 project_config: config,
-                config: SessionConfig {
-                    model: model.clone(),
-                    ..SessionConfig::default()
-                },
+                config: self.session_config(&destination_thread).await?,
             })
             .await
             .map_err(backend_error)?;
@@ -90,6 +91,7 @@ impl<B: Backend> Orchestrator<B> {
             Some(before.title.clone()),
             now(),
         );
+        moved.login.clone_from(&before.login);
         moved.created_at = before.created_at;
         moved.sidebar = before.sidebar;
         moved.sidebar.rank = None;

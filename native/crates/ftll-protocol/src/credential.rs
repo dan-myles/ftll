@@ -314,6 +314,7 @@ pub fn is_provider_id(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         && !id.starts_with('-')
+        && !id.starts_with("ftll-pin-")
 }
 
 /// A provider id made from a name a person typed: "Company gateway" → `company-gateway`.

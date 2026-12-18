@@ -33,7 +33,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use base64::Engine;
-use ftll_backend::{Backend, ImportSession, SessionConfig};
+use ftll_backend::{Backend, ImportSession};
 use ftll_protocol::composer::Usage;
 use ftll_protocol::git::Workspace;
 use ftll_protocol::lane::{BlobId, MAX_BLOB};
@@ -846,6 +846,7 @@ impl<B: Backend> Orchestrator<B> {
             return Err(conflict("The machine it moves to has this thread already."));
         }
         let backend = self.backend()?;
+        self.check_login(&manifest.thread).await?;
         let grouped = manifest
             .thread
             .workspace
@@ -912,16 +913,15 @@ impl<B: Backend> Orchestrator<B> {
         let imported = backend
             .import_session(ImportSession {
                 directory,
-                config: SessionConfig {
-                    model: manifest.thread.model.clone(),
-                    variant: manifest.thread.variant.clone(),
-                },
+                config: self.session_config(&manifest.thread).await?,
                 project_config,
                 export,
                 brief: brief(&manifest.thread, &manifest.items),
             })
             .await
             .map_err(backend_error)?;
+        self.bind_login(&manifest.thread, &imported.session, None, false)
+            .await?;
         let note = match imported.carried {
             Carried::Session => None,
             Carried::Brief => imported.note.clone().or(manifest.session_note.clone()),

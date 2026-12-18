@@ -159,6 +159,11 @@ impl Gateway {
         self.state.running.pid()
     }
 
+    pub(super) fn refused(&self, account: &AccountId) -> bool {
+        let live = self.state.live.read().unwrap_or_else(PoisonError::into_inner);
+        live.targets.get(account).is_some_and(|t| *t.revoked.borrow())
+    }
+
     pub fn routes(&self) -> Arc<Routes> {
         self.state
             .live

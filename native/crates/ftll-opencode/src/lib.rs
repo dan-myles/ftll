@@ -614,7 +614,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     usage_limits: true,
     // BYOK (K1)
     credentials: true,
-    thread_login: false,
+    thread_login: Some(ftll_backend::LoginMethod::Proxy),
     // Thread transfer (H9)
     session_transfer: true,
 };
@@ -796,6 +796,11 @@ impl Backend for OpenCode {
         let client = instance.running()?;
         match config {
             ftll_backend::SessionUpdate::Model(model) => client.configure(&session, &model).await,
+            ftll_backend::SessionUpdate::Login { config, pin, replay } => {
+                client
+                    .verify_login(&session, &config, pin.is_some(), replay)
+                    .await
+            }
             ftll_backend::SessionUpdate::Worktree { directory, automated } => {
                 client.move_session(&session, &directory, automated).await?;
                 if instance.shared.instructions.enabled() {

@@ -561,6 +561,9 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
     );
     let oc = backend.client().unwrap();
     let orchestrator = Orchestrator::new(Store::open_in_memory().unwrap(), Some(backend.clone())).unwrap();
+    orchestrator
+        .settings
+        .set_server(ftll_protocol::provider::Server::Managed);
     let follow = tokio::spawn(orchestrator.clone().follow_backend(events));
     let applier = loadout::Applier::open(
         dir,
@@ -639,14 +642,21 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
     apply(vec![a.clone()]).await;
     let (same, current) = open().await;
     assert_eq!(pid, same);
-    assert_eq!(current.model(&a.id, a.version, MODEL).as_ref(), Some(&model));
+    let rotated = current.model(&a.id, a.version, MODEL).unwrap();
+    assert_eq!(rotated.split_once('/').unwrap().0, alias);
+    assert_ne!(rotated, model);
+    assert!(
+        current
+            .authorize(&model, current.credential(alias).unwrap().expose())
+            .is_none()
+    );
     assert!(current.model(&a.id, a.version - 1, MODEL).is_none());
     assert_eq!(ask(old).await, 401);
     let session = oc
         .create_session(
             data.to_str().unwrap(),
             &ftll_backend::SessionConfig {
-                model: Some(model.clone()),
+                model: Some(rotated),
                 ..Default::default()
             },
         )
@@ -705,7 +715,7 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
         Command::ThreadCreate {
             project: project.id,
             title: Some("Revocation".into()),
-            model: Some(model.clone()),
+            model: Some(MODEL.into()),
             workspace: Default::default(),
         },
     )
@@ -713,6 +723,65 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
     else {
         panic!("thread")
     };
+    let select = |revision, version| Command::ThreadLoginSet {
+        thread: thread.id.clone(),
+        revision,
+        selection: ftll_protocol::credential::Selection::Pin(ftll_protocol::credential::Pin {
+            account: a.id.clone(),
+            version,
+        }),
+    };
+    assert_eq!(command("pin", select(0, a.version)).await, Reply::Accepted);
+    let mut settings = orchestrator.settings.get();
+    settings.values.insert("models.text".into(), MODEL.into());
+    orchestrator.settings.set(settings);
+    let blocked = Command::MessageSend {
+        thread: thread.id.clone(),
+        text: "blocked override".into(),
+        attachments: vec![],
+        delivery: Delivery::Queue,
+    };
+    assert!(
+        orchestrator
+            .handle("override".into(), blocked)
+            .await
+            .unwrap_err()
+            .message
+            .contains("text model")
+    );
+    let Reply::ThreadLogins { current, choices } = command(
+        "filtered",
+        Command::ThreadLogins {
+            thread: thread.id.clone(),
+        },
+    )
+    .await
+    else {
+        panic!("thread logins")
+    };
+    assert!(choices.is_empty());
+    assert_eq!(current.pin.as_ref().unwrap().account, a.id);
+    orchestrator.settings.set(Default::default());
+    let catalog = oc.models(data.to_str().unwrap()).await.unwrap();
+    assert!(
+        catalog
+            .models
+            .iter()
+            .all(|m| !m.provider.starts_with("ftll-pin-"))
+    );
+    let private = Command::ThreadConfigure {
+        thread: thread.id.clone(),
+        model: Some(model.clone()),
+        variant: None,
+    };
+    assert_eq!(
+        orchestrator
+            .handle("private".into(), private)
+            .await
+            .unwrap_err()
+            .code,
+        ftll_protocol::ErrorCode::BadRequest
+    );
     let send = async |id: &str| {
         let Reply::MessageSent { run, .. } = command(
             id,
@@ -764,6 +833,17 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
         matches!(&i.body, TurnItemBody::Error {message} if message.contains("Restore it in Accounts, then retry"))));
     a.version += 1;
     apply(vec![a.clone()]).await;
+    let stale = Command::MessageSend {
+        thread: thread.id.clone(),
+        text: "stale".into(),
+        attachments: vec![],
+        delivery: Delivery::Queue,
+    };
+    assert_eq!(
+        orchestrator.handle("stale".into(), stale).await.unwrap_err().code,
+        ftll_protocol::ErrorCode::Conflict
+    );
+    assert_eq!(command("restore", select(1, a.version)).await, Reply::Accepted);
     let retry = timeout(wait, send("retry")).await.unwrap();
     timeout(wait, async {
         loop {
@@ -826,7 +906,7 @@ async fn vault_changes_replace_live_aliases_and_removal_closes_both_hops() {
         backend.start_session(StartSession {
             directory: project_dir.path().to_str().unwrap().into(),
             config: SessionConfig {
-                model: Some(model.clone()),
+                model: Some(routes.model(&a.id, a.version, MODEL).unwrap()),
                 ..Default::default()
             },
             project_config: false,

@@ -227,6 +227,15 @@ async fn launch(act: &Act, launch: Launch) -> Result<Launched, Done> {
         return Err(result.into());
     }
     schema_ok(launch.output_schema.as_ref()).map_err(Done::from)?;
+    let parent = act.agent.thread().filter(|c| c.thread.login.pin.is_some());
+    if let Some(parent) = parent
+        && launch.model.is_some()
+        && launch.model != parent.thread.model
+    {
+        return Err(
+            ToolResult::error("A child of a pinned thread must use its parent's model and login.").into(),
+        );
+    }
     let project = match &act.agent {
         Agent::Thread(caller) => {
             // The Chief of Staff (C1) names any project; it is checked below.
@@ -341,9 +350,9 @@ async fn launch(act: &Act, launch: Launch) -> Result<Launched, Done> {
         }
         _ => None,
     };
-    let model = launch
-        .model
-        .clone()
+    let model = parent
+        .and_then(|c| c.thread.model.clone())
+        .or_else(|| launch.model.clone())
         .or(preferred)
         .or_else(|| act.agent.thread().and_then(|caller| caller.thread.model.clone()));
     let create = Command::Placement(placement::Command::ThreadCreate {
@@ -368,6 +377,20 @@ async fn launch(act: &Act, launch: Launch) -> Result<Launched, Done> {
         }
         Err(error) => return Err(refused(error)),
     };
+    if let Some(pin) = parent.and_then(|c| c.thread.login.pin.clone()) {
+        // The destination reauthorizes the parent's exact Vault copy before
+        // recording a launch or sending its brief. Never queue a fallback.
+        let set = Command::ThreadLoginSet {
+            thread: thread.id.clone(),
+            revision: thread.login.revision,
+            selection: ftll_protocol::credential::Selection::Pin(pin),
+        };
+        match router::command(commander, act.derived("login"), set, Delivery::Now).await {
+            Ok(Reply::Accepted) => {}
+            Ok(_) => return Err(failed("the machine did not confirm the child's login")),
+            Err(error) => return Err(refused(error)),
+        }
+    }
     if chief {
         let (request, launched) = (act.derived("create"), thread.id.clone());
         let _ = act

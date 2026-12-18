@@ -159,13 +159,22 @@ impl BackendError {
 
 pub type Result<T, E = BackendError> = std::result::Result<T, E>;
 
+/// How a backend isolates a session's login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginMethod {
+    /// The satellite publishes a private model for the selected Vault copy.
+    Proxy,
+    /// The backend can bind a credential to a session itself.
+    Native,
+}
+
 /// What a backend can do beyond the basics every backend supports.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Capabilities {
     pub interrupt: bool,
     pub permissions: bool,
     pub multiple_accounts: bool,
-    pub thread_login: bool,
+    pub thread_login: Option<LoginMethod>,
     pub custom_mcp_tools: bool,
     // Sidebar & thread management
     /// [`Backend::generate_title`] works.
@@ -396,7 +405,16 @@ pub struct SessionConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionUpdate {
     Model(SessionConfig),
-    Worktree { directory: String, automated: bool },
+    /// Confirm the model before sending. Replay refuses an unexpected session model.
+    Login {
+        config: SessionConfig,
+        pin: Option<ftll_protocol::credential::Pin>,
+        replay: bool,
+    },
+    Worktree {
+        directory: String,
+        automated: bool,
+    },
 }
 
 /// A message for the agent, with its attachments resolved on this machine.

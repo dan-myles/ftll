@@ -22,6 +22,7 @@
 #[cfg(unix)]
 mod adapters;
 pub mod aliases;
+pub(crate) mod dispatch;
 #[cfg(unix)]
 pub mod gateway;
 #[cfg(unix)]
@@ -83,6 +84,9 @@ impl<B: Backend> Store for crate::orchestrator::Orchestrator<B> {
             let listed = backend.providers().await.map_err(|e| e.to_string())?;
             let mut models = BTreeSet::new();
             for provider in listed.providers.iter().filter(|p| p.id.starts_with("ftll-pin-")) {
+                if provider.models.is_empty() {
+                    models.insert(format!("{}/", provider.id));
+                }
                 models.extend(provider.models.iter().map(|model| provider.model_ref(model)));
             }
             Ok(models)
@@ -212,6 +216,7 @@ struct LoginsState {
 #[derive(Default)]
 pub struct Logins {
     state: Mutex<LoginsState>,
+    readers: Mutex<HashMap<ftll_protocol::ThreadId, std::sync::Weak<tokio::sync::RwLock<()>>>>,
     #[cfg(unix)]
     credentials: std::sync::OnceLock<std::sync::Weak<Credentials>>,
 }
@@ -268,6 +273,34 @@ impl Logins {
                 version: used.version,
             })
         })
+    }
+
+    pub(crate) fn ran_as(&self, account: AccountId, at: Millis) {
+        let mut state = self.state();
+        let last = state.used.entry(account).or_insert(at);
+        *last = (*last).max(at);
+    }
+
+    pub(crate) fn explain_login(
+        &self,
+        model: Option<&str>,
+        login: Option<&ftll_protocol::credential::Pin>,
+        message: &str,
+    ) -> Option<String> {
+        if let Some(login) = login {
+            let state = self.state();
+            let selected = model.and_then(provider_of).and_then(|p| state.in_use.get(p));
+            if !selected.is_some_and(|a| a.account == login.account && a.version == login.version)
+                || message.contains("ftll-pin-")
+            {
+                return (reads_as_auth(message)
+                    || message.contains("ftll-pin-")
+                    || message.contains("Model unavailable")
+                    || message.contains(LOGIN_GONE))
+                .then(|| LOGIN_GONE.into());
+            }
+        }
+        self.explain(model, message)
     }
 
     /// A run on `model` ended at `at`: the account its provider uses here was used.
@@ -358,6 +391,9 @@ pub struct Credentials {
     // A scan can spend seconds asking OpenCode about each integration. Usage reads
     // can share its view of installed logins, but apply and removal stay exclusive.
     known: tokio::sync::RwLock<Known>,
+    applied: tokio::sync::watch::Sender<bool>,
+    #[cfg(unix)]
+    first_apply_by: tokio::time::Instant,
     scanning: tokio::sync::Mutex<()>,
     attempts: Mutex<HashMap<String, Attempt>>,
     logins: Arc<Logins>,
@@ -392,6 +428,9 @@ impl Credentials {
             applier,
             up,
             known: tokio::sync::RwLock::default(),
+            applied: tokio::sync::watch::channel(false).0,
+            #[cfg(unix)]
+            first_apply_by: tokio::time::Instant::now() + Duration::from_secs(30),
             scanning: tokio::sync::Mutex::new(()),
             attempts: Mutex::new(HashMap::new()),
             logins,
@@ -788,6 +827,7 @@ impl Credentials {
                 .collect(),
         );
         *known = next;
+        self.applied.send_replace(true);
         Ok((results, released))
     }
 
@@ -811,6 +851,7 @@ impl Credentials {
             let _ = pins.gateway.stop().await;
         }
         *known = Known::default();
+        self.applied.send_replace(true);
         self.logins.set_in_use(BTreeMap::new());
         let mut failed = None;
         #[cfg(unix)]

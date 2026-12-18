@@ -160,10 +160,68 @@ async fn delegate_returns_a_result_checked_against_its_schema() {
         commander,
         mut app,
         project,
+        one,
         two,
         ..
     } = fleet().await;
     let lead = create(&mut app, &project, "sat-1").await;
+    #[cfg(unix)]
+    let inherited = {
+        use ftll_protocol::{credential as c, provider::Server};
+        commander
+            .loadouts()
+            .set_keychain(ftll_keychain::Keychain::file(_root.path()));
+        for daemon in [&one, &two] {
+            daemon.orchestrator.settings.set_server(Server::Managed);
+        }
+        app.command(Command::ThreadConfigure {
+            thread: lead.id.clone(),
+            model: Some("openai/gpt-4.1".into()),
+            variant: None,
+        })
+        .await
+        .unwrap();
+        let Reply::Account(c::Reply::Account { account }) = app
+            .command(Command::Account(c::Command::AddKey {
+                integration: "openai".into(),
+                label: "Work".into(),
+                key: c::Secret::new("sk-disposable-work"),
+                scope: c::Scope::All,
+            }))
+            .await
+            .unwrap()
+        else {
+            panic!("account")
+        };
+        let pin = c::Pin {
+            account: account.id,
+            version: account.version,
+        };
+        until("both satellites to install the login", async || {
+            [&one, &two]
+                .iter()
+                .all(|d| {
+                    d.backend
+                        .credentials
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|c| c.id == pin.account.local(pin.version))
+                })
+                .then_some(())
+        })
+        .await;
+        app.command(Command::ThreadLoginSet {
+            thread: lead.id.clone(),
+            revision: 0,
+            selection: c::Selection::Pin(pin.clone()),
+        })
+        .await
+        .unwrap();
+        pin
+    };
+    #[cfg(not(unix))]
+    let _ = one;
     let schema = json!({
         "type": "object",
         "properties": { "answer": { "type": "integer" } },
@@ -187,6 +245,20 @@ async fn delegate_returns_a_result_checked_against_its_schema() {
     assert_eq!(result["output"], json!({ "answer": 42 }), "{result}");
     assert_eq!(result["finished"], true);
     let child = result["launched"]["thread"].as_str().unwrap().to_owned();
+    #[cfg(unix)]
+    {
+        let id = ThreadId(child.clone());
+        let snapshot = two
+            .orchestrator
+            .read(move |s| s.thread_snapshot(&id).unwrap().unwrap())
+            .await;
+        assert_eq!(snapshot.thread.login.pin.as_ref(), Some(&inherited));
+        assert_eq!(snapshot.runs[0].login.as_ref(), Some(&inherited));
+        assert_eq!(
+            two.backend.deliveries.lock().unwrap().values().next(),
+            Some(&inherited)
+        );
+    }
     // The child was asked for that shape.
     assert!(
         two.backend

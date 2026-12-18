@@ -79,7 +79,10 @@ impl Routes {
             }
             let mut models = BTreeMap::new();
             for model in &endpoint.models {
-                if models.insert(model.id.clone(), tag(&model.id)).is_some() {
+                // A stale OpenCode session must not be able to use the replacement
+                // credential, even after it has reloaded the provider's new key.
+                let id = tag(&format!("{}:{}", account.version, model.id));
+                if models.insert(model.id.clone(), id).is_some() {
                     return Err("The endpoint lists a model twice.");
                 }
             }

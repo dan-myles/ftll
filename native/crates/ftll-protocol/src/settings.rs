@@ -1247,6 +1247,7 @@ pub fn is_model(model: &str) -> bool {
     model
         .split_once('/')
         .is_some_and(|(provider, rest)| is_name(provider) && !rest.is_empty())
+        && !model.starts_with("ftll-pin-")
         && model.len() <= 256
         && !model.contains(char::is_whitespace)
 }

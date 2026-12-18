@@ -247,6 +247,7 @@ impl<B: Backend> Orchestrator<B> {
     pub(crate) async fn git_message(&self, thread: ThreadId, action: GitAction) -> Outcome {
         let target = self.git_target(&thread).await?;
         let status = ops::status(&target.dir, target.worktree).await;
+        let _using = self.read_login(&thread).await;
         let session = self.session(&thread).await?;
         let backend = self.backend()?;
         let mut message = GitMessage::default();
@@ -258,8 +259,11 @@ impl<B: Backend> Orchestrator<B> {
         }
         // Text model (U6): the machine's text model writes it when one is set; else a small model
         // of the thread's provider, when it lists one; else the thread's own.
-        let thread_model = self.thread(&thread).await?.model;
+        let stored = self.thread(&thread).await?;
+        self.generation_login(&stored, &session).await?;
+        let thread_model = stored.model;
         let model = match self.settings.text_model() {
+            _ if stored.login.pin.is_some() => None,
             Some(model) => Some(model),
             None => self.small_model(thread_model.as_deref(), &target.dir).await,
         };

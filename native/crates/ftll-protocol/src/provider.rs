@@ -317,6 +317,9 @@ impl Command {
 
     pub fn validate(&self) -> Result<(), String> {
         let short = |what: &str, s: &str| {
+            if s.trim_start().starts_with("ftll-pin-") {
+                return Err("Choose a public provider.".into());
+            }
             if s.is_empty() || s.len() > 256 {
                 Err(format!("{what} is 1 to 256 characters"))
             } else {

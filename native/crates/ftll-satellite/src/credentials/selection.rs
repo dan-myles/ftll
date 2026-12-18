@@ -20,6 +20,7 @@ impl Known {
                 (target.endpoint.id == provider
                     && target.endpoint.models.iter().any(|m| m.id == model)
                     && target.choice.pin.version == copy.version
+                    && !self.pins.as_ref().is_some_and(|p| p.gateway.refused(id))
                     && !self.reported.contains(&(id.clone(), copy.version)))
                 .then(|| target.choice.clone())
             })
@@ -35,7 +36,11 @@ impl<B: Backend> Orchestrator<B> {
                 "This machine can't pin a login. Use a managed OpenCode server with thread logins.",
             )
         };
-        if !self.backend()?.capabilities().thread_login || !self.settings.managed() {
+        let method = self.backend()?.capabilities().thread_login;
+        if !self.settings.managed()
+            || method.is_none()
+            || (method == Some(ftll_backend::LoginMethod::Proxy) && !cfg!(bundled_cliproxy))
+        {
             return Err(unsupported());
         }
         self.logins
@@ -49,6 +54,9 @@ impl<B: Backend> Orchestrator<B> {
         let Some((provider, _)) = thread.model.as_deref().and_then(|m| m.split_once('/')) else {
             return false;
         };
+        if self.settings.text_model().is_some_and(|m| !m.is_empty()) {
+            return false;
+        }
         !self
             .settings
             .get()
@@ -85,6 +93,7 @@ impl<B: Backend> Orchestrator<B> {
     ) -> Outcome {
         let _gate = self.enter_thread(&thread).await;
         self.transfer.refuse(&thread)?;
+        let _changing = self.change_login(&thread)?;
         let credentials = self.login_store()?;
         let known = credentials.known.read().await;
         let id = thread.clone();

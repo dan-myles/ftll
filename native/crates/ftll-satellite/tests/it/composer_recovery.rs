@@ -189,6 +189,13 @@ struct Setup {
 /// The database a crash leaves: `count` threads, each with one message admitted to session
 /// `s<n>` and not delivered.
 fn crashed(count: usize) -> (tempfile::TempDir, Vec<ThreadId>, Vec<TurnItemId>) {
+    admitted(count, None)
+}
+
+pub(super) fn admitted(
+    count: usize,
+    login: Option<ftll_protocol::credential::Pin>,
+) -> (tempfile::TempDir, Vec<ThreadId>, Vec<TurnItemId>) {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(&dir.path().join("db")).unwrap();
     let project = ftll_satellite::projects::new_project(dir.path().to_string_lossy().into_owned(), 0);
@@ -202,8 +209,14 @@ fn crashed(count: usize) -> (tempfile::TempDir, Vec<ThreadId>, Vec<TurnItemId>) 
         .unwrap();
     let (mut threads, mut items) = (Vec::new(), Vec::new());
     for n in 0..count {
-        let thread = ftll_satellite::threads::new_thread(project.id.clone(), "review", None, None, 0);
-        let run = ftll_satellite::threads::new_run(thread.id.clone(), 0);
+        let mut thread = ftll_satellite::threads::new_thread(project.id.clone(), "review", None, None, 0);
+        let mut run = ftll_satellite::threads::new_run(thread.id.clone(), 0);
+        if login.is_some() {
+            thread.model = Some("openai/gpt-4.1".into());
+            thread.login.revision = 1;
+            thread.login.pin.clone_from(&login);
+            run.login.clone_from(&login);
+        }
         let item = TurnItem {
             id: ftll_satellite::threads::new_item_id(),
             thread: thread.id.clone(),
@@ -220,7 +233,7 @@ fn crashed(count: usize) -> (tempfile::TempDir, Vec<ThreadId>, Vec<TurnItemId>) 
         };
         let session = SessionId(format!("s{n}"));
         let outbound = Outbound {
-            login: None,
+            login: login.clone(),
             item: item.id.clone(),
             thread: thread.id.clone(),
             session: session.clone(),

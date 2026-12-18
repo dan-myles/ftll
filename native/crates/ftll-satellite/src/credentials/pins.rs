@@ -40,6 +40,30 @@ impl Known {
 }
 
 impl Credentials {
+    pub(super) async fn dispatch_routes(&self) -> Result<Arc<Routes>, ftll_protocol::RpcError> {
+        let unavailable = |_| {
+            ftll_protocol::RpcError::new(
+                ftll_protocol::ErrorCode::Backend,
+                "The local login proxy isn't ready. Check the login and try again.",
+            )
+        };
+        let existing = if self.known.read().await.pins.is_some() {
+            BTreeSet::new()
+        } else {
+            self.store
+                .alias_models()
+                .await
+                .map_err(unavailable)?
+                .into_iter()
+                .filter_map(|m| m.split_once('/').map(|(p, _)| p.to_owned()))
+                .collect()
+        };
+        self.open_gateway(Launch::default(), existing)
+            .await
+            .map(|(_, routes)| routes)
+            .map_err(unavailable)
+    }
+
     /// Start on first use, after the machine has received its in-scope logins.
     pub async fn open_gateway(
         &self,
@@ -52,9 +76,12 @@ impl Credentials {
         {
             return Ok((pins.gateway.pid(), pins.gateway.routes()));
         }
-        if let Some(pins) = known.pins.take() {
+        let existing = if let Some(pins) = known.pins.take() {
             let _ = pins.gateway.stop().await;
-        }
+            pins.existing
+        } else {
+            existing
+        };
         let applier = self
             .applier
             .as_ref()
@@ -153,10 +180,14 @@ impl<B: ftll_backend::Backend> crate::Orchestrator<B> {
             .with(move |inner, _| {
                 let mut runs = Vec::new();
                 for (thread, active) in &inner.active {
-                    let Some(model) = inner.store.thread(thread).ok().flatten().and_then(|t| t.model) else {
+                    let Some(stored) = inner.store.thread(thread).ok().flatten() else {
                         continue;
                     };
-                    if super::provider_of(&model).is_some_and(|p| aliases.contains(p)) {
+                    if stored
+                        .login
+                        .pin
+                        .is_some_and(|pin| aliases.contains(&super::aliases::alias(&pin.account)))
+                    {
                         let waiting = inner.waiting.get(thread).into_iter().flatten();
                         for run in waiting.chain(std::iter::once(active)) {
                             runs.push((thread.clone(), run.clone()));

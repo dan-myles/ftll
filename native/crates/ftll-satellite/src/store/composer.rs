@@ -515,6 +515,19 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    pub(crate) fn run_login(&self, run: &RunId) -> Result<Option<ftll_protocol::credential::Pin>> {
+        let login: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT json_extract(json, '$.login') FROM runs WHERE id = ?1",
+                [run.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        login.map(json).transpose()
+    }
+
     pub(crate) fn outbound_login(&self, item: &TurnItemId) -> Result<Option<ftll_protocol::credential::Pin>> {
         let login: Option<String> = self
             .conn()

@@ -592,11 +592,13 @@ impl<B: Backend> Orchestrator<B> {
 
     /// Asks the backend for a title, then keeps it only if nobody renamed the thread meanwhile.
     async fn regenerate(&self, request: RequestId, thread: ThreadId) -> Result<Reply, RpcError> {
+        let _using = self.read_login(&thread).await;
         let asked = self.thread(&thread).await?;
         if !asked.sidebar.can.generate_title {
             return Err(unsupported("this thread's backend can't write titles"));
         }
         let session = self.session(&thread).await?;
+        self.generation_login(&asked, &session).await?;
         let model = self.settings.text_model().or(asked.model);
         let title = self
             .backend()?
@@ -738,6 +740,7 @@ impl<B: Backend> Orchestrator<B> {
         item: Option<TurnItemId>,
         side_chat: bool,
     ) -> Result<Reply, RpcError> {
+        let _gate = self.enter_thread(&source).await;
         let id = source.clone();
         let (snapshot, recorded, active) = self
             .with(move |inner, _| {
@@ -805,6 +808,7 @@ impl<B: Backend> Orchestrator<B> {
         thread.project_config = original.project_config;
         // Composer: the fork runs with the original's settings.
         thread.variant.clone_from(&original.variant);
+        thread.login.clone_from(&original.login);
         // Thread extras (U4): the fork links back to where it came from.
         thread.forked_from = Some(Box::new(ftll_protocol::ForkOrigin {
             side_chat,
@@ -825,7 +829,9 @@ impl<B: Backend> Orchestrator<B> {
                 .collect(),
             later: copy.later.iter().filter_map(&message).collect(),
         };
+        self.bind_login(&original, &session, None, false).await?;
         let forked = backend.fork_session(&session, at).await.map_err(backend_error)?;
+        self.bind_login(&thread, &forked.session, None, false).await?;
         let copies: HashMap<String, &TurnItemId> = copy
             .kept
             .iter()
@@ -911,6 +917,7 @@ impl<B: Backend> Orchestrator<B> {
     }
 
     async fn scratch(&self, request: RequestId, model: Option<String>) -> Result<Reply, RpcError> {
+        crate::credentials::dispatch::check_model(model.as_deref())?;
         let root = self
             .options
             .scratch_dir

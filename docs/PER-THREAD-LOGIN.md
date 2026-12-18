@@ -1,6 +1,6 @@
 # Per-thread login (b54R)
 
-Proposed behavior. A thread follows the machine default until the user pins a login.
+A thread follows the machine default until the user pins a login.
 Threads can use different logins for one provider at once. At a limit, the user switches
 or waits. A missing or expired login blocks that pin.
 
@@ -58,7 +58,15 @@ credential isolation. They do not check hosted model availability or billing.
 On a machine that supports thread logins, run `ftll accounts thread THREAD` to see
 the current choice and the Vault logins available for the thread's model. Append
 an account ID to pin that version or `default` to follow the machine again.
-OpenCode keeps this control disabled until it can enforce the route at dispatch.
+Pinning requires a managed OpenCode server and a build with the bundled proxy.
+Leave the Settings text model empty. An explicit text model would send titles and
+summaries through the machine login. OpenCode agent and command model overrides
+also block pinned requests.
+
+Each pin names one version of the login. After a key replacement, choose the
+login again. Pending messages keep their original login. If it is gone, discard
+those messages before changing the pin and send them again. A restart reuses
+the original message ID only when OpenCode confirms the expected session model.
 
 An outside device with operate access can use `ftll_thread` to call `login_set`
 with the revision from `logins` and a selection of `"default"` or

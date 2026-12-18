@@ -143,6 +143,9 @@ pub struct Scripted {
     /// Each prompt sent, with the id it went under.
     pub sent_prompts: Mutex<Vec<(MessageRef, Prompt)>>,
     pub configured: Mutex<Vec<SessionConfig>>,
+    /// Durable session state for crash and reconnect tests.
+    pub session_logins: Mutex<std::collections::HashMap<SessionId, ftll_protocol::credential::Pin>>,
+    pub deliveries: Mutex<std::collections::HashMap<String, ftll_protocol::credential::Pin>>,
     pub rewound: Mutex<Vec<MessageRef>>,
     // BYOK (K1)
     /// Its credential store, as OpenCode keeps one: ids, providers, labels, values, the active flag.
@@ -314,6 +317,8 @@ impl Scripted {
             contexts: Mutex::default(),
             sent_prompts: Mutex::default(),
             configured: Mutex::default(),
+            session_logins: Mutex::default(),
+            deliveries: Mutex::default(),
             rewound: Mutex::default(),
             credentials: Mutex::default(),
             broken: Mutex::default(),
@@ -650,7 +655,7 @@ impl Backend for Scripted {
             skills: true,
             // BYOK (K1)
             credentials: true,
-            thread_login: true,
+            thread_login: Some(ftll_backend::LoginMethod::Native),
             // Thread transfer (H9)
             session_transfer: true,
             ..Capabilities::default()
@@ -902,6 +907,18 @@ impl Backend for Scripted {
         message: &MessageRef,
         prompt: Prompt,
     ) -> Result<()> {
+        if let Some(login) = self.session_logins.lock().unwrap().get(session).cloned() {
+            let mut delivered = self.deliveries.lock().unwrap();
+            if let Some(previous) = delivered.get(&message.0) {
+                if previous != &login {
+                    return Err(ftll_backend::BackendError::Refused(
+                        "A replay changed its login".into(),
+                    ));
+                }
+                return Ok(());
+            }
+            delivered.insert(message.0.clone(), login);
+        }
         let raw = prompt.text.clone();
         self.sent_prompts.lock().unwrap().push((message.clone(), prompt));
         self.sent.lock().unwrap().push(raw.clone());
@@ -1177,9 +1194,38 @@ impl Backend for Scripted {
         })
     }
 
-    async fn configure(&self, _: &SessionId, config: ftll_backend::SessionUpdate) -> Result<()> {
-        let ftll_backend::SessionUpdate::Model(config) = config else {
-            return Err(ftll_backend::BackendError::Other("No worktree support".into()));
+    async fn configure(&self, session: &SessionId, config: ftll_backend::SessionUpdate) -> Result<()> {
+        let config = match config {
+            ftll_backend::SessionUpdate::Model(config) => config,
+            ftll_backend::SessionUpdate::Login { config, pin, replay } => {
+                let mut bindings = self.session_logins.lock().unwrap();
+                if replay && bindings.get(session) != pin.as_ref() {
+                    return Err(ftll_backend::BackendError::Refused(
+                        "The session login changed".into(),
+                    ));
+                }
+                if let Some(pin) = &pin
+                    && !self
+                        .credentials
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|c| c.id == pin.account.local(pin.version))
+                {
+                    return Err(ftll_backend::BackendError::Refused(
+                        "Missing session login".into(),
+                    ));
+                }
+                if let Some(pin) = pin {
+                    bindings.insert(session.clone(), pin);
+                } else {
+                    bindings.remove(session);
+                }
+                config
+            }
+            ftll_backend::SessionUpdate::Worktree { .. } => {
+                return Err(ftll_backend::BackendError::Other("No worktree support".into()));
+            }
         };
         self.configured.lock().unwrap().push(config);
         Ok(())

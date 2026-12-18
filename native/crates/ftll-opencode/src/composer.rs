@@ -23,8 +23,10 @@ impl Client {
     pub async fn create_session(&self, directory: &str, config: &SessionConfig) -> Result<SessionId> {
         let model = match &config.model {
             Some(model) => Some(model.clone()),
-            None if self.default_model(directory).await?.is_none() => Some(FALLBACK_MODEL.to_owned()),
-            None => None,
+            None => match self.default_model(directory).await? {
+                Some(default) if !model_id(&default).is_some_and(|m| m.starts_with("ftll-pin-")) => None,
+                _ => Some(FALLBACK_MODEL.to_owned()),
+            },
         };
         let body = session_body(directory, model.as_deref(), config)?;
         let created = self
@@ -163,6 +165,82 @@ impl Client {
         if self.permissions(session).await? != rules {
             return Err(BackendError::Other(
                 "OpenCode did not confirm the session permissions".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// A timed-out switch may have reached the server. Only the read-back decides.
+    pub(crate) async fn verify_login(
+        &self,
+        session: &SessionId,
+        config: &SessionConfig,
+        pinned: bool,
+        replay: bool,
+    ) -> Result<()> {
+        let refusal = || {
+            BackendError::Refused(
+                "OpenCode could not confirm this thread's login. Check the model and login before retrying."
+                    .into(),
+            )
+        };
+        let wanted = config.model.as_deref().ok_or_else(refusal)?;
+        if wanted.starts_with("ftll-pin-") != pinned {
+            return Err(refusal());
+        }
+        if pinned {
+            let directory = self.session_directory(session).await?.ok_or_else(refusal)?;
+            self.check_login_overrides(&directory, wanted).await?;
+        }
+        let path = format!("/api/session/{session}");
+        let confirmed = async || {
+            let info = self.json("session.get", self.request(Method::GET, &path)).await?;
+            let current = &info["data"]["model"];
+            Ok::<_, BackendError>(
+                model_id(current).as_deref() == Some(wanted)
+                    && config
+                        .variant
+                        .as_deref()
+                        .is_none_or(|v| current["variant"].as_str() == Some(v)),
+            )
+        };
+        if confirmed().await? {
+            return Ok(());
+        }
+        if !replay {
+            let _ = self.configure(session, config).await;
+            if confirmed().await? {
+                return Ok(());
+            }
+        }
+        Err(refusal())
+    }
+
+    /// OpenCode can resolve a child, title or command independently of the session model.
+    /// Refuse an explicit override before letting the parent start.
+    async fn check_login_overrides(&self, directory: &str, wanted: &str) -> Result<()> {
+        let (agents, config) = tokio::try_join!(
+            self.json("agent.list", self.located("/api/agent", directory)),
+            self.json("config.list", self.located("/api/config", directory)),
+        )?;
+        let malformed =
+            || BackendError::Refused("OpenCode did not report this project's model overrides.".into());
+        let agents = agents["data"].as_array().ok_or_else(malformed)?;
+        let config = config.as_array().ok_or_else(malformed)?;
+        let overridden = agents.iter().any(|agent| {
+            let model = &agent["model"];
+            !model.is_null() && model_id(model).as_deref() != Some(wanted)
+        }) || config.iter().any(|entry| {
+            let info = &entry["info"];
+            ["agents", "commands"].iter().any(|key| {
+                info[*key]
+                    .as_object()
+                    .is_some_and(|entries| entries.values().any(|item| !item["model"].is_null()))
+            })
+        });
+        if overridden {
+            return Err(BackendError::Refused(
+                "A command or agent overrides this thread's login. Remove its model override or clear the pin.".into(),
             ));
         }
         Ok(())
@@ -378,6 +456,9 @@ pub fn models(models: &Value, providers: &Value, default: Option<&Value>) -> Res
         .filter(|m| str_of(m, "status") != Some("deprecated"))
         .filter_map(|m| {
             let provider = str_of(m, "providerID")?.to_owned();
+            if provider.starts_with("ftll-pin-") {
+                return None;
+            }
             let variants = m
                 .get("variants")
                 .and_then(Value::as_array)
@@ -405,7 +486,7 @@ pub fn models(models: &Value, providers: &Value, default: Option<&Value>) -> Res
     list.sort_by(|a, b| (&a.provider_name, &a.name).cmp(&(&b.provider_name, &b.name)));
     Ok(Models {
         models: list,
-        default: default.and_then(model_id),
+        default: default.and_then(model_id).filter(|m| !m.starts_with("ftll-pin-")),
     })
 }
 

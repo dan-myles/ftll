@@ -476,6 +476,16 @@ where
     settings::take(&orchestrator, &applier.settings().await, &default_prefix);
     // A backend that stops answering is restarted through the loadout's gate.
     applier.watch_health();
+    // BYOK (K1): the commander's accounts in this machine's OpenCode, watched for refreshes.
+    let credentials = credentials::Credentials::new(
+        MachineId(config.machine.clone()),
+        orchestrator.clone(),
+        Some(applier.clone()),
+        uplink_slot.clone(),
+        orchestrator.logins.clone(),
+    );
+    tokio::spawn(credentials.clone().watch(credentials::SCAN));
+
     tokio::spawn(orchestrator.clone().follow_backend(events));
     tokio::spawn(orchestrator.clone().keep_shelves(SHELF_TICK));
     // Resume at reset (U6): threads set to go on when their usage limit resets.
@@ -521,15 +531,6 @@ where
         setup.harness,
     );
     checkup.applier = Some(applier.clone());
-    // BYOK (K1): the commander's accounts in this machine's OpenCode, watched for refreshes.
-    let credentials = credentials::Credentials::new(
-        MachineId(config.machine.clone()),
-        orchestrator.clone(),
-        Some(applier.clone()),
-        uplink_slot.clone(),
-        orchestrator.logins.clone(),
-    );
-    tokio::spawn(credentials.clone().watch(credentials::SCAN));
     // Repos, not folders (G1): once, what each project from before is, as git goes.
     {
         let orchestrator = orchestrator.clone();

@@ -262,6 +262,7 @@ impl<B: Backend> Orchestrator<B> {
                     .filter_map(|value| value.as_str())
                     .collect();
                 let mut providers = listed.providers;
+                providers.retain(|provider| crate::credentials::dispatch::public(&provider.id));
                 providers.truncate(provider::MAX_PROVIDERS);
                 for provider in &mut providers {
                     provider.disabled = disabled.contains(&provider.id.as_str());
@@ -274,7 +275,9 @@ impl<B: Backend> Orchestrator<B> {
                             .settings
                             .read(|state| state.server.clone())
                             .unwrap_or(Server::Managed),
-                        default_model: listed.default_model,
+                        default_model: listed
+                            .default_model
+                            .filter(|m| crate::credentials::dispatch::public(m)),
                         providers,
                     },
                 }))
