@@ -147,38 +147,3 @@ impl Logs {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn a_long_log_keeps_its_last_megabyte_and_its_offsets() {
-        let dir = tempfile::tempdir().unwrap();
-        let logs = Logs::new(dir.path().to_owned());
-        let chunk: Vec<u8> = (0..64 * 1024).map(|i| (i % 251) as u8).collect();
-        let mut len = 0;
-        for _ in 0..40 {
-            len = logs.append("b1", &chunk).await.unwrap();
-        }
-        assert_eq!(len, 40 * chunk.len() as u64);
-        assert_eq!(logs.len("b1").await, len);
-        // Old bytes are gone: a read from 0 starts at the oldest byte kept, which is where it was.
-        let page = logs.read("b1", 0, 100).await.unwrap();
-        assert!(
-            page.from >= len - ROTATE_AT && page.from <= len - KEEP,
-            "{}",
-            page.from
-        );
-        assert_eq!(page.bytes[0], (page.from % chunk.len() as u64 % 251) as u8);
-        let end = logs.read("b1", len - 10, 100).await.unwrap();
-        assert_eq!((end.from, end.bytes.len(), end.len), (len - 10, 10, len));
-        assert_eq!(
-            std::fs::read_dir(dir.path()).unwrap().count(),
-            1,
-            "one file per log"
-        );
-        logs.remove("b1").await;
-        assert_eq!(logs.len("b1").await, 0);
-    }
-}

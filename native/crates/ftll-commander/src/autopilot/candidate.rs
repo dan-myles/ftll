@@ -473,32 +473,3 @@ fn weakens(s: &str) -> bool {
         .iter()
         .any(|p| s.contains(p))
 }
-
-#[cfg(test)]
-impl Index {
-    pub(super) async fn test_commit(&self, parent: Option<&str>, name: &str, contents: &str) -> String {
-        if let Some(parent) = parent {
-            self.git(&["read-tree", parent]).await.unwrap();
-        }
-        let blob = self
-            .run(&["hash-object", "-w", "--stdin"], contents)
-            .await
-            .unwrap();
-        self.git(&[
-            "update-index",
-            "--add",
-            "--cacheinfo",
-            "100644",
-            blob.trim(),
-            name,
-        ])
-        .await
-        .unwrap();
-        let tree = self.git(&["write-tree"]).await.unwrap();
-        let mut args = vec!["commit-tree", &tree, "-m", "Fixture"];
-        if let Some(parent) = parent {
-            args.extend(["-p", parent]);
-        }
-        self.git(&args).await.unwrap()
-    }
-}

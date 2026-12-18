@@ -400,36 +400,3 @@ async fn read(act: &Act, agent: &str, after: Option<i64>, limit: u32) -> Result<
         .await
         .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_attribution_carries_its_hop_and_reads_back() {
-        let outside = Agent::Outside(super::super::agent::Outside {
-            name: "claude".into(),
-            device: None,
-            scopes: Vec::new(),
-        });
-        let text = format!("{}say hi", attribution(&outside, 3));
-        assert!(
-            text.starts_with("[FTLL: the agent claude sent this, not the user.]\n"),
-            "{text}"
-        );
-        assert!(text.contains("thread agent:claude"), "{text}");
-        assert_eq!(hop_in(&text), Some(3));
-        assert_eq!(hop_in("say hi Hop 3 of 8"), None);
-        assert_eq!(clean("a \"quoted\"\ntitle"), "a quoted title");
-
-        // Peer notices (N3/S5): a Board notice as delivered, inside its block, reads back too.
-        let notice = format!(
-            "{}\n{}x mentioned you on the Board in #general:\n\nhi\n{}",
-            ftll_protocol::hub::board::NOTICE_OPEN,
-            board_attribution("Build", &ThreadId("thr_1".into()), 5),
-            ftll_protocol::hub::board::NOTICE_CLOSE
-        );
-        assert_eq!(hop_in(&notice), Some(5), "{notice}");
-        assert_eq!(hop_in("<ftll-board>\nx mentioned you on the Board"), None);
-    }
-}

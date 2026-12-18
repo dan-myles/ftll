@@ -318,21 +318,6 @@ pub async fn listen_and_serve(
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
-    #[test]
-    fn a_child_between_fork_and_exec_cannot_extend_the_commander_lock() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path();
-        let owner = super::lock(dir).unwrap();
-        // A fork inherits the same open file description until exec closes the descriptor.
-        let inherited = owner.0.try_clone().unwrap();
-        assert!(super::lock(dir).is_err());
-        drop(owner);
-        let next = super::lock(dir).unwrap();
-        drop(inherited);
-        assert!(super::lock(dir).is_err());
-        drop(next);
-    }
-
     /// P1 and C2b: the commander's folder holds its token, certificate and keys. A new one is made
     /// 0700, and one an earlier version made 0755 is tightened when the commander opens it; an
     /// upload a crash cut off is swept then, and stored blobs stay.

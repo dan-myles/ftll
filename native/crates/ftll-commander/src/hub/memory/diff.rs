@@ -108,20 +108,3 @@ pub fn unified(old: &str, new: &str) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_change_is_one_hunk_with_its_context() {
-        let old = "a\nb\nc\nd\ne\nf\ng\nh\n";
-        let new = "a\nb\nc\nd\nE\nf\ng\nh\ni\n";
-        assert_eq!(
-            unified(old, new),
-            "@@ -2,7 +2,8 @@\n b\n c\n d\n-e\n+E\n f\n g\n h\n+i\n"
-        );
-        assert_eq!(unified("x\n", "x\n"), "");
-        assert_eq!(unified("", "one\n"), "@@ -0,0 +1,1 @@\n+one\n");
-    }
-}

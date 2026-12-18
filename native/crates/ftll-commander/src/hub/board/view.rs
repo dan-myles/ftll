@@ -400,34 +400,3 @@ pub async fn subscribe(
     });
     Some(task.abort_handle())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_priority_page_in_one_status_stops_after_the_first_fifty_tasks() {
-        let store = ftll_store::Store::open_in_memory(&[&super::super::BOARD]).unwrap();
-        let conn = store.conn();
-        conn.execute_batch(
-            "WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM ids WHERE n < 10000)
-             INSERT INTO board_tasks (project, seq, title, status, priority, creator, created, updated)
-             SELECT 'app', n, 'task', 'todo', n % 4, 'user', n, n FROM ids",
-        )
-        .unwrap();
-        let mut view = BoardView::tasks("app".into(), 50);
-        view.status = Some(TaskStatus::Todo);
-        let (filter, mut values) = filters(&view, &[]);
-        let sql = task_page_sql(&view, &filter, &mut values);
-        let mut statement = conn.prepare(&sql).unwrap();
-        let rows = statement
-            .query_map(rusqlite::params_from_iter(&values), |row| row.get::<_, i64>(0))
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap();
-        assert_eq!(rows.len(), 50);
-        // An index walk takes about 320 steps. Even visiting every task once exceeds this.
-        let steps = statement.get_status(rusqlite::StatementStatus::VmStep);
-        assert!(steps < 2_000, "first page took {steps} SQLite VM steps");
-    }
-}

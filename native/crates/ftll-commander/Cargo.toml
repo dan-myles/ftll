@@ -66,7 +66,6 @@ ftll-release = { workspace = true, features = ["sign"] }
 ftll-commander = { workspace = true, features = ["test-seams"] }
 # Build hosts and device mirrors (F1): pictures from a watched device.
 ftll-video.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
 # BYOK (K1): the accounts test reads every log line for values.
 tracing-subscriber.workspace = true
 

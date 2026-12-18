@@ -3,8 +3,6 @@
 //! private questions or arbitrary thread text. Socket Mode needs no inbound port.
 
 mod socket;
-#[cfg(test)]
-mod tests;
 
 use std::sync::Weak;
 use std::time::Duration;

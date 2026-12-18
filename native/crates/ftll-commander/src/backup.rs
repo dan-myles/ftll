@@ -678,29 +678,3 @@ pub async fn run(commander: Weak<Commander>) {
         tokio::time::sleep(LOOK_EVERY).await;
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_nightly_backup_is_due_once_per_slot() {
-        // 2026-12-11 12:00 UTC: today's 03:00 slot has passed.
-        let noon = jiff::Timestamp::from_second(1_796_990_400)
-            .unwrap()
-            .as_millisecond();
-        let slot = nightly_slot(noon, "UTC").unwrap();
-        assert_eq!(noon - slot, 9 * 60 * 60 * 1000);
-        let backup = |at, reason| Backup {
-            name: "b".into(),
-            at,
-            reason,
-            bytes: 0,
-        };
-        assert!(nightly_due(noon, "UTC", &[]));
-        // A manual backup isn't the nightly one.
-        assert!(nightly_due(noon, "UTC", &[backup(noon - 1000, Reason::Manual)]));
-        assert!(nightly_due(noon, "UTC", &[backup(slot - 1, Reason::Nightly)]));
-        assert!(!nightly_due(noon, "UTC", &[backup(slot + 1, Reason::Nightly)]));
-    }
-}

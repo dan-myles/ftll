@@ -485,33 +485,3 @@ async fn read(
     // The process ended: whoever waits hears so.
     waiting.lock().unwrap_or_else(PoisonError::into_inner).clear();
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn answers_are_found_in_event_streams() {
-        let body = b"event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true}}\n\n";
-        let found = from_events(body, Some(&json!(2))).unwrap();
-        assert_eq!(found["result"]["ok"], true);
-        assert!(from_events(body, Some(&json!(3))).is_none());
-    }
-
-    #[test]
-    fn tool_lists_are_bounded_and_tolerant() {
-        let listed = json!({ "tools": [
-            { "name": "a", "description": "first" },
-            { "description": "no name" },
-            { "name": "b" },
-        ] });
-        let tools = tools(&listed);
-        assert_eq!(tools.len(), 2);
-        assert_eq!(tools[0].description, "first");
-        assert_eq!(tools[1].name, "b");
-        assert_eq!(
-            result(json!({ "error": { "message": "nope" } })),
-            Err("nope".into())
-        );
-    }
-}

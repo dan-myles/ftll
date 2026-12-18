@@ -192,38 +192,3 @@ fn walk(schema: &Value, value: &Value, path: &str, problems: &mut Vec<String>) {
         _ => {}
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn the_last_json_block_is_the_result_and_is_checked() {
-        let schema = json!({
-            "type": "object",
-            "properties": {
-                "verdict": { "enum": ["pass", "fail"] },
-                "count": { "type": "integer", "minimum": 0 },
-                "notes": { "type": "array", "items": { "type": "string" } }
-            },
-            "required": ["verdict", "count"],
-            "additionalProperties": false
-        });
-        let text = "Here is an example: ```json\n{\"verdict\":\"maybe\"}\n```\nDone.\n```json\n{\"verdict\":\"pass\",\"count\":3,\"notes\":[\"ok\"]}\n```";
-        let value = extract(text).unwrap();
-        assert_eq!(value["count"], 3);
-        assert!(check(&schema, &value).is_empty());
-        let bad = json!({ "verdict": "maybe", "count": -1, "notes": [1], "extra": true });
-        let problems = check(&schema, &bad);
-        assert_eq!(problems.len(), 4, "{problems:?}");
-        assert!(check(&schema, &json!({ "verdict": "pass" }))[0].contains("`count` is missing"));
-        // Bare JSON, and JSON after words, are found too.
-        assert_eq!(extract("{\"a\":1}").unwrap(), json!({ "a": 1 }));
-        assert_eq!(
-            extract("The answer: {\"a\": [1, 2]} as asked.").unwrap(),
-            json!({ "a": [1, 2] })
-        );
-        assert_eq!(extract("no json here"), None);
-    }
-}

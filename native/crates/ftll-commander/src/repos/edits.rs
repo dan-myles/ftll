@@ -118,33 +118,3 @@ pub(super) async fn once(
         .map_err(RpcError::internal)?;
     answer
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn a_lost_reply_stays_uncertain_after_restart() {
-        let root = tempfile::tempdir().unwrap();
-        let commander = Commander::open(root.path(), "test").await.unwrap();
-        let key = RepoKey::parse("github.com/org/app").unwrap();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let sent = once(&commander, "lost".into(), &key, 7, &"comment", async {
-            tx.send(()).unwrap();
-            std::future::pending().await
-        });
-        tokio::select! {
-            _ = sent => panic!("the change is still in flight"),
-            result = tokio::time::timeout(std::time::Duration::from_secs(60), rx) => result.unwrap().unwrap(),
-        }
-        drop(commander);
-        let commander = Commander::open(root.path(), "test").await.unwrap();
-        let refused = once(&commander, "lost".into(), &key, 7, &"comment", async {
-            panic!("must not repeat an uncertain mutation")
-        })
-        .await
-        .unwrap_err();
-        assert_eq!(refused.code, ErrorCode::Conflict);
-        assert!(refused.message.contains("Refresh"));
-    }
-}

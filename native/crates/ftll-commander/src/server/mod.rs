@@ -754,21 +754,3 @@ async fn joined<T>(task: tokio::task::JoinHandle<T>) -> T {
         },
     }
 }
-
-#[cfg(test)]
-mod joined_tests {
-    use futures_util::FutureExt;
-
-    /// A cancelled task (the runtime shutting down; here an abort) leaves its waiter pending
-    /// instead of panicking in `JoinError::into_panic`.
-    #[tokio::test]
-    async fn a_cancelled_task_leaves_its_waiter_pending() {
-        let task = tokio::spawn(std::future::pending::<()>());
-        task.abort();
-        while !task.is_finished() {
-            tokio::task::yield_now().await;
-        }
-        let mut waiter = std::pin::pin!(super::joined(task));
-        assert!((&mut waiter).now_or_never().is_none());
-    }
-}

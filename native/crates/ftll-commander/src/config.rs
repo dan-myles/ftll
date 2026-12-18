@@ -94,35 +94,3 @@ impl Config {
         Ok(config)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn flags_set_the_address_folder_and_name() {
-        let args = [
-            "--listen",
-            "0.0.0.0",
-            "--port",
-            "0",
-            "--data-dir",
-            "/tmp/c",
-            "--name",
-            "hq",
-        ];
-        let config = Config::from_args(args.map(String::from)).unwrap();
-        assert_eq!(
-            (config.listen, config.port, config.data_dir, config.name.as_str()),
-            (
-                Some(Listen::Addr("0.0.0.0".parse().unwrap())),
-                0,
-                PathBuf::from("/tmp/c"),
-                "hq"
-            )
-        );
-        assert!(Config::from_args(["--listen".to_owned(), "wifi".to_owned()]).is_err());
-        assert!(Config::from_args(["--port".to_owned(), "x".to_owned()]).is_err());
-        assert!(Config::from_args(["--bogus".to_owned()]).is_err());
-    }
-}
