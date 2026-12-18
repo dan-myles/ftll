@@ -9,12 +9,13 @@ publish.workspace = true
 # with it. The app turns `view` on to draw.
 [features]
 default = ["view"]
-view = ["dep:rune", "dep:ftll-design"]
+view = ["dep:rune", "dep:ftll-design", "dep:ftll-chart"]
 
 [dependencies]
 ftll-protocol.workspace = true
 serde_json.workspace = true
 rune = { workspace = true, optional = true }
+ftll-chart = { workspace = true, optional = true }
 ftll-design = { workspace = true, optional = true }
 
 [lints]

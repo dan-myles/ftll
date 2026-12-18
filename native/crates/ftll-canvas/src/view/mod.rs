@@ -5,6 +5,7 @@
 //! conversation view as the chat. A still canvas asks for no frames.
 
 mod blocks;
+pub mod chart;
 mod chat;
 mod layout;
 
