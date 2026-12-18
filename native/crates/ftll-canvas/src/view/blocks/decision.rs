@@ -116,7 +116,13 @@ pub(crate) fn option<S: 'static>(
         Some("one-way") => ("Cannot undo", p.destructive),
         _ => ("", p.muted_foreground),
     };
+    let confirm = crate::act::chip(node, cx.queue);
+    let title = super::slot(cx, node, 0);
     let why = super::slot(cx, node, 1);
+    let (title, why) = match &confirm {
+        Some(chip) if chip.words.trim() == title.trim() => (why, String::new()),
+        _ => (title, why),
+    };
     let mut card = wallpaper::glass_panel(th, wallpaper::Glass::Frosted, col(), brand::RADIUS_CARD);
     if recommended {
         // A fine copper edge and a few rows of print, clear of the title.
@@ -141,11 +147,11 @@ pub(crate) fn option<S: 'static>(
         .w(width)
         .gap(space::X3)
         .padding(space::X4)
-        .child(
+        .children((!title.is_empty() || !why.is_empty()).then(|| {
             col()
                 .gap(space::X1)
                 .child(
-                    text::para(th, super::slot(cx, node, 0), brand::geist(16., 540., 24.))
+                    text::para(th, title, brand::geist(16., 540., 24.))
                         .wrap_anywhere()
                         .color(p.foreground),
                 )
@@ -153,8 +159,8 @@ pub(crate) fn option<S: 'static>(
                     text::para(th, why, text::UI)
                         .wrap_anywhere()
                         .color(p.muted_foreground)
-                })),
-        )
+                }))
+        }))
         .child(
             col()
                 .gap(space::X1)
@@ -176,7 +182,7 @@ pub(crate) fn option<S: 'static>(
                 .child(text::line(th, reversal, text::CAPTION).color(ink))
                 .children(recommended.then(|| text::line(th, "Iris's pick", text::CAPTION).color(p.copper))),
         );
-    if let Some(mut shown) = crate::act::chip(node, cx.queue) {
+    if let Some(mut shown) = confirm {
         shown.primary = recommended;
         let amber = matches!(node.act, Some(ftll_protocol::canvas::Intent::Decide { .. }));
         let (node, queue) = (node.clone(), cx.queue.to_vec());
