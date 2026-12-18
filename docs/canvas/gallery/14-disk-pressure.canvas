@@ -4,8 +4,7 @@ clear
 ground field
 disk = slabs n=5 lift=2 labels="Worktrees · 112 GB","Build cache · 41 GB","OpenCode data · 18 GB","Models · 64 GB","System · 205 GB" at=50%,8% w=44% h=80%
 full = metric "Forge disk" @machine:forge.disk unit="%" at=6%,10%
-cmp = compare at=6%,34% w=40%
-cmp.a = option "Clear the build cache" "Merged 8+ days ago" time="+6 min next build" undo=costly recommended entry=chief:forge-disk pick=0
+cmp = compare at=6%,30% w=44%
+cmp.a = option "Clear the build cache" "Branches merged last week" time="+6 min once" undo=costly recommended entry=chief:forge-disk pick=0
 cmp.b = option "Move models to atlas" "64 GB over the link" time="35 min" undo=undoable entry=chief:forge-disk pick=1
 due = deadline "If you do nothing" "Builds fail at 100%" by="about 20:00" at=6%,84%
-go = decide chief:forge-disk

@@ -9,4 +9,3 @@ due = deadline "If you do nothing" "Over budget around 18:00" by="18:00" at=6%,8
 cmp = compare at=54%,10% w=42%
 cmp.a = option "Cap review at 3 passes" "Web lands with fewer nits" cost="-38%" risk="a missed nit" undo=undoable recommended entry=chief:cap-web pick=0
 cmp.b = option "Let it run" "Nine passes so far" cost="+22% over" undo=undoable entry=chief:cap-web pick=1
-go = decide chief:cap-web

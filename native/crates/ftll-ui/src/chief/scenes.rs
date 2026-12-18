@@ -455,19 +455,19 @@ core = grains n=2000 x={.5 + .2*cos(u*6.2832 + t*.2)*(.9 + .2*noise(i*.3))} y={.
 name = label \"Release horizon · 4 swarms\" \"Web and Mobile wait on the API's signing\" at=60,48
 ";
 
-/// A decision in focus (Addendum 2): lend Search a shelf of the cache. Drag the shelves to see
-/// each outcome Iris projected; only the confirm answers the queue.
+/// A decision in focus (Addendum 2): spread the iOS swarm off a pinned forge. Drag the copper
+/// strand's lanes to see each outcome Iris projected; only the confirm answers the queue.
 pub fn canvas_decision(s: &mut State) {
     today(s);
     let entry = &mut s.store.queue.as_mut().unwrap().entries[0];
-    entry.key = "notice:cache".into();
-    entry.title = "Lend Search part of the shared cache?".into();
+    entry.key = "chief:spread-ios".into();
+    entry.title = "Move iOS threads from forge to atlas?".into();
     entry.options = vec![
-        "Keep 24 / 48".into(),
-        "Give Search 8 GB until 2:00".into(),
-        "Give Search 16 GB until 2:00".into(),
+        "Move 1 thread to atlas".into(),
+        "Move 2 threads to atlas".into(),
+        "Move 3 threads to atlas".into(),
     ];
-    entry.recommended = Some(1);
+    entry.recommended = Some(2);
     entry.decision_card = None;
     draw(s, DECISION);
 }
@@ -475,36 +475,40 @@ pub fn canvas_decision(s: &mut State) {
 const DECISION: &str = "\
 clear
 ground drift
-ask = text \"Can Search finish before the briefing?\" style=caption at=48,36 w=520
-answer = text \"Yes, if Maps lends it a shelf of the shared cache. I'll take it back at 2:00.\" style=title at=48,58 w=560
-cache = slabs n=9 lift=4 labels=\"Search\",\"Search\",\"Search\",\"Maps\",\"Maps\",\"Maps\",\"Maps\",\"Maps\",\"Maps\" at=62%,10% w=32% h=62%
-shelves = whatif \"Shelves Search borrows from Maps\" entry=notice:cache stops=\"0:Search 2:13 · Maps 2:12\",\"4:Search 1:56 · Maps 2:21\",\"5:Search 1:41 · Maps 2:40\" value=1 on=cache prop=lift at=48,170 w=440
-late = deadline \"If you do nothing\" \"Search finishes at 2:13, after the briefing.\" by=\"2:00\" at=48,420 w=460
-held = waiting \"Maps\" \"the cache, 9 more minutes\" at=48,486
-trail = decided items=\"14:52 kept Europe in Frankfurt, as promised\",\"Last night: paused Docs, quiet hours\" at=48,530 w=460
+forge = strand from=4%,40% to=100%,26% lanes=7 n=2100 flow=@machine:forge.load
+atlas = strand from=forge:38% to=100%,72% lanes=3 n=600 tone=copper delay=200ms
+load = metric \"Forge load\" @machine:forge.load unit=\"%\" at=forge:88%+0,-24 pin=b
+pull = whatif \"Threads to atlas\" on=atlas prop=lanes stops=\"1:Forge 84%, atlas 30%\",\"2:Forge 66%, atlas 41%\",\"3:Forge 58%, atlas 52%\" value=2 entry=chief:spread-ios at=6%,66%
+due = deadline \"If you do nothing\" \"iOS builds queue past 18:00\" by=\"18:00\" at=6%,8%
 ";
 
-/// Two options side by side, the recommendation in focus; a second decision waits as a tag.
+/// Three options side by side for a flaky check, the recommendation in focus; a second decision
+/// waits as a tag.
 pub fn canvas_compare(s: &mut State) {
     today(s);
     let entry = &mut s.store.queue.as_mut().unwrap().entries[0];
-    entry.key = "notice:ship".into();
-    entry.title = "Ship the checkout fix tonight?".into();
-    entry.options = vec!["Ship it tonight".into(), "Wait for review".into()];
-    entry.recommended = Some(1);
+    entry.key = "chief:pr-431".into();
+    entry.title = "#431's relay check is flaky. What now?".into();
+    entry.options = vec![
+        "Rerun the checks".into(),
+        "Quarantine the test".into(),
+        "Merge as is".into(),
+    ];
+    entry.recommended = Some(0);
     entry.decision_card = None;
     draw(s, COMPARE);
 }
 
 const COMPARE: &str = "\
 clear
-ground graphite
-ask = text \"Ship the checkout fix tonight, or wait for review?\" style=title at=48,44 w=640
-both = compare focus at=48,110 w=700
-both.now = option \"Ship tonight\" \"A rollback takes 12 minutes.\" entry=notice:ship pick=0 time=\"live at 21:10\" risk=\"medium, 2 flaky tests\" waits=\"nobody\" undo=costly
-both.wait = option \"Wait for review\" \"The two flaky tests touch the same path.\" entry=notice:ship pick=1 time=\"live tomorrow 10:00\" risk=low waits=\"Payments, overnight\" undo=undoable recommended
-late = deadline \"If you do nothing\" \"The fix ships with tomorrow's release.\" by=\"10:00\" at=48,470 w=600
-key = option \"Rotate the API key\" time=\"5 min\" waits=\"CI, 5 min\" undo=costly
+ground drift
+runs = timeline ticks=20 now=1 events=\"15%:failed\",\"35%:failed\",\"60%:failed\",\"90%:failed\" at=6%,16% w=88%
+cap = label \"relay::reconnect on main\" \"Failed 4 of its last 20 runs\" at=6%,6%
+cmp = compare focus at=6%,34% w=88%
+cmp.a = option \"Rerun the checks\" \"Likely green\" time=\"6 min\" undo=undoable recommended entry=chief:pr-431 pick=0
+cmp.b = option \"Quarantine the test\" \"Merges today\" risk=\"hides a race\" undo=costly entry=chief:pr-431 pick=1
+cmp.c = option \"Merge as is\" \"Skips the check\" risk=\"red main\" undo=one-way entry=chief:pr-431 pick=2
+disk = option \"Clear forge's build cache\" time=\"+6 min once\" undo=costly entry=chief:forge-disk pick=0
 ";
 
 /// Nothing to decide: one calm line, and what would change that.

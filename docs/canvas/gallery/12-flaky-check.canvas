@@ -2,10 +2,10 @@
 # Iris: "Flaky. relay::reconnect failed 4 of its last 20 runs on main too. A rerun is cheapest; quarantining it hides a real race."
 clear
 ground drift
-runs = chart kind=bar series=0,0,1,0,0,0,1,0,0,0,0,1,0,0,0,0,0,1,0,0 at=6%,10% w=56% h=24% tone=muted
-cap = label "relay::reconnect on main" "4 of 20 runs failed" at=runs:bl+0,16
-cmp = compare at=6%,48% w=88%
+runs = timeline ticks=20 now=1 events="15%:failed","35%:failed","60%:failed","90%:failed" at=6%,16% w=88%
+cap = label "relay::reconnect on main" "Failed 4 of its last 20 runs" at=6%,6%
+cmp = compare focus at=6%,34% w=88%
 cmp.a = option "Rerun the checks" "Likely green" time="6 min" undo=undoable recommended entry=chief:pr-431 pick=0
 cmp.b = option "Quarantine the test" "Merges today" risk="hides a race" undo=costly entry=chief:pr-431 pick=1
 cmp.c = option "Merge as is" "Skips the check" risk="red main" undo=one-way entry=chief:pr-431 pick=2
-go = decide chief:pr-431
+disk = option "Clear forge's build cache" time="+6 min once" undo=costly entry=chief:forge-disk pick=0

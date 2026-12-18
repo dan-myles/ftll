@@ -15,15 +15,17 @@ haven't used.
 2. **The options:** what each changes (time, cost, risk, who waits) and whether it can be undone.
 3. **Your recommendation and why**, in the chat in a sentence or two. It's also the option in
    focus by default, and that is never the most destructive one.
-4. **Confirm:** one `decide` chip commits. Nothing before it changes anything.
+4. **Confirm:** each `option` and `whatif` carries its own confirm, in the decision's words.
+   Nothing before it changes anything.
 
-- **One decision in focus.** Show others only as a small `waiting` line. Bring one forward when
-  Dan asks.
+- **One decision in focus.** Each `option`, `compare`, `whatif` or `decide` is a decision; the
+  newest (or the one marked `focus`) is drawn and the rest wait as tags. Don't add a `decide`
+  chip beside cards that already confirm.
 - **Manipulate the figure itself** when that maps 1:1 to the choice: pull the strand, lift the
   shelf, scrub the rim. A `whatif` drag only proposes and shows the outcome; the confirm commits.
 - **Say what happens if he does nothing** (`deadline`) when time matters.
-- **Nothing to decide:** write one calm line, plus the one thing that would change that. Don't
-  draw a dashboard for its own sake.
+- **Nothing to decide:** `calm "Nothing needs you." "what would change that"`. Don't draw a
+  dashboard for its own sake.
 - **Change, don't redraw.** For follow-ups, use `->` on the ids already there. `clear` only when
   the subject changes. Keep the chat where Dan put it.
 
@@ -57,13 +59,15 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
   option it stands for).
 - **`compare`** lays out the two or three `option` children you give it side by side and marks
   where they differ.
-- **`whatif "Name" on=<id> prop=<prop>`** makes a figure draggable. `stops="1:what happens",…`
-  holds your projection for each value, and `entry=` takes the decision whose options the stops
-  are. Dragging shows the outcome; it never commits.
+- **`whatif "Name" stops="3:what happens",…`** is a control Dan drags across your projections.
+  A stop's value is shown on the control, so keep it short and without a colon. `value=` is the
+  stop shown first (from 0, your pick), and the stops line up with the options of `entry=`. With
+  `on=<id> prop=<prop>` the drag also previews on a figure (a strand's `lanes`, slabs' `lift`).
+  Dragging shows the outcome; only its confirm commits.
 - **`deadline "If you do nothing" "what happens" by=<time or binding>`**, and
   `waiting "Who" @…waiting` for who is held up.
-- **`decided`** has `items="3:00:Kept ten minutes, API was flaky",…`, the trail of what Dan chose
-  and why.
+- **`decided`** has `items="3:00: kept ten minutes, API was flaky",…`, newest last: the trail of
+  what Dan chose and why.
 
 ## Figures: when to use each
 
@@ -94,9 +98,9 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
 
 Nothing on the canvas acts by itself, and a press is Dan's:
 
-- `go = decide chief:<id>` commits a decision you filed first with `ftll_chief`. Its words come
-  from the decision, and anything that changes the fleet goes this way. `decide approval:…`
-  opens the Inbox card.
+- An option's or whatif's confirm, or a bare `go = decide chief:<id>`, answers a decision you
+  filed first with `ftll_chief`. Its words come from the decision, and anything that changes the
+  fleet goes this way. An approval (`approval:…`) opens the Inbox card.
 - `alt = say "Show me the oldest"` sends exactly those words as Dan's message. It's a reply,
   never an approval.
 - `o = open "Open #412" "pr:ftll/412"` opens a thread, swarm, machine, PR or build.
@@ -106,17 +110,16 @@ A refused line is skipped and the rest runs; after a long block, check `describe
 
 ## Examples
 
-Pull the strand to choose, then confirm:
+Pull the strand to choose; its confirm commits:
 
 ```canvas
 clear
 ground drift
 forge = strand from=4%,40% to=100%,26% lanes=7 n=2100 flow=@machine:forge.load
 atlas = strand from=forge:38% to=100%,72% lanes=3 n=600 tone=copper delay=200ms
-forge.l = label "Forge · 7 → 4 threads" "Load 92% → 58%" at=forge:88%+0,-40
-pull = whatif "Threads to atlas" on=atlas prop=lanes stops="1:Forge 84%, atlas 30%","2:Forge 66%, atlas 41%","3:Forge 58%, atlas 52%" value=3 entry=chief:spread-ios
-due = deadline "If you do nothing" "iOS builds queue past 18:00" by="18:00"
-go = decide chief:spread-ios
+load = metric "Forge load" @machine:forge.load unit="%" at=forge:88%+0,-24 pin=b
+pull = whatif "Threads to atlas" on=atlas prop=lanes stops="1:Forge 84%, atlas 30%","2:Forge 66%, atlas 41%","3:Forge 58%, atlas 52%" value=2 entry=chief:spread-ios at=6%,66%
+due = deadline "If you do nothing" "iOS builds queue past 18:00" by="18:00" at=6%,8%
 ```
 
 Two ways forward, side by side:
@@ -128,7 +131,6 @@ cmp = compare at=8%,14% w=84%
 cmp.a = option "Resume now" "API has 7 clean minutes" time="-3 min" risk="another reset" undo=undoable entry=chief:ios-resume pick=0
 cmp.b = option "Keep ten minutes" "What you asked at 3:00" time="+3 min" risk="none" undo=undoable recommended entry=chief:ios-resume pick=1
 held = waiting "Web and Mobile" @swarm:web.waiting at=8%,70%
-go = decide chief:ios-resume
 ```
 
 Nothing to decide:
@@ -136,7 +138,6 @@ Nothing to decide:
 ```canvas
 clear
 ground drift
-calm = text "Nothing needs you." style=title at=8%,40%
-disk = metric "Studio disk" @machine:studio.disk unit="%" at=calm:bl+0,24
-why = text "I'll ask before it reaches 95%." style=caption at=disk:bl+0,12 tone=muted
+quiet = calm "Nothing needs you." "I'll ask before studio's disk reaches 95%." at=8%,40%
+disk = metric "Studio disk" @machine:studio.disk unit="%" at=quiet:bl+0,24
 ```

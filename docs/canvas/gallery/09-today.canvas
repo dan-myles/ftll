@@ -4,5 +4,5 @@ ground drift
 runs = strand from=0,70% to=100%,36% lanes=4 n=1600 flow=@fleet:all.running
 focus = label "Next for you" @queue:all.title style=title at=8%,14%
 more = waiting "Also waiting" @queue:all.waiting at=8%,30%
-log = decided items="9:12:Spread iOS to atlas, forge was pinned","Yesterday:Kept ten clean minutes for API" at=8%,78%
+log = decided items="Yesterday: kept ten clean minutes for API","9:12: spread iOS to atlas, forge was pinned" at=8%,78%
 show = say "Show me the next decision" primary

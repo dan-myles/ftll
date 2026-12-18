@@ -7,5 +7,4 @@ hold = tag "In review" at=tree:20% tone=copper
 cmp = compare at=60%,8% w=36%
 cmp.a = option "Ship the three ready" "Settings and Auth follow" time="today" waits="2 tasks" undo=undoable recommended entry=chief:web-split pick=0
 cmp.b = option "Wait for #418" @pr:ftll/418.reviews time="unknown" waits="all 5 tasks" undo=undoable entry=chief:web-split pick=1
-go = decide chief:web-split
 o = open "Open #418" "pr:ftll/418"

@@ -11,4 +11,3 @@ due = deadline "If you do nothing" "The vault run times out" by="14:40" at=12%,6
 cmp = compare at=12%,72% w=78%
 cmp.a = option "Move 3 threads to atlas" "Repos copy first" time="4 min" undo=undoable recommended entry=chief:studio-down pick=0
 cmp.b = option "Wait for studio" "Someone frees its disk" time="unknown" waits="3 threads" undo=undoable entry=chief:studio-down pick=1
-go = decide chief:studio-down

@@ -12,4 +12,3 @@ q = metric "iOS builds waiting" @machine:mini-2.queue at=6%,50%
 cmp = compare at=56%,10% w=40%
 cmp.a = option "Xcode 26 on studio" "Two more iOS slots" time="25 min once" cost="40 GB" undo=costly recommended entry=chief:xcode-studio pick=0
 cmp.b = option "Wait for mini-2" "Queue clears itself" time="until 19:10" undo=undoable entry=chief:xcode-studio pick=1
-go = decide chief:xcode-studio

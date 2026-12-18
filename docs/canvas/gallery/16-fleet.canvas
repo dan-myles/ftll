@@ -11,4 +11,4 @@ forge = mach name="Forge" load=@machine:forge.load threads=@machine:forge.thread
 atlas = mach name="Atlas" load=@machine:atlas.load threads=@machine:atlas.threads at=54%,10% w=38%
 mini = mach name="mini-2" load=@machine:mini-2.load threads=@machine:mini-2.threads at=8%,46% w=38%
 studio = mach name="Studio" load=@machine:studio.load threads=@machine:studio.threads at=54%,46% w=38%
-calm = text "Nothing needs you. I'll ask if forge passes 90%." style=body at=8%,84%
+quiet = calm "Nothing needs you." "I'll ask if forge passes 90%." at=8%,82%
