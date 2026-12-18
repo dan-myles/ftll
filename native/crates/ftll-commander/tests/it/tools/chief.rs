@@ -694,6 +694,31 @@ async fn errands_use_separate_folders_and_report_once_even_at_the_limit() {
             .filter(|t| t.model.as_deref() == Some(model))
     })
     .await;
+    // A draining home takes no errand; turned back on, it does.
+    let drain = |on: bool| {
+        Command::Settings(ftll_protocol::settings::Command::Set {
+            key: ftll_protocol::fleet::CORDON.into(),
+            level: ftll_protocol::settings::Level::Machine {
+                machine: "sat-1".into(),
+            },
+            value: Some(json!(on)),
+            expect: None,
+        })
+    };
+    app.command(drain(true)).await.unwrap();
+    let (text, error) = agent(
+        app,
+        commander,
+        &chief,
+        "chief",
+        json!({"action":"errand", "brief":"say a draft while draining", "reason":"the user asked"}),
+    )
+    .await;
+    assert!(
+        error && text.contains("draining"),
+        "a draining home refuses the errand: {text}"
+    );
+    app.command(drain(false)).await.unwrap();
     let (text, error) = agent(
         app,
         commander,
