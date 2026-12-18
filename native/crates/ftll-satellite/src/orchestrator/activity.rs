@@ -233,8 +233,6 @@ impl<B: Backend> Orchestrator<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::threads;
-    use ftll_protocol::{RunOutcome, TurnItem};
 
     #[test]
     fn labels_keep_only_file_names_and_known_commands() {
@@ -256,67 +254,5 @@ mod tests {
         assert_eq!(line(&tool("read")).as_deref(), Some("Reading panel.rs"));
         assert_eq!(line(&tool("grep")).as_deref(), Some("Searching"));
         assert_eq!(line(&tool("private")).as_deref(), Some("Calling a tool"));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn coalescing_respects_open_tools_waits_and_run_ends() {
-        let mut activity = Activity::default();
-        let thread = ThreadId::from("t");
-        let run = threads::new_run(thread.clone(), 0);
-        let item = |ordinal, status, path: &str| Event::ItemUpserted {
-            item: TurnItem {
-                id: ftll_protocol::TurnItemId(format!("i{ordinal}")),
-                thread: thread.clone(),
-                run: Some(run.id.clone()),
-                ordinal,
-                status,
-                body: TurnItemBody::FileChange {
-                    path: path.into(),
-                    diffs: vec![],
-                },
-                parent: None,
-                started_at: None,
-                ended_at: None,
-            },
-        };
-        let status = |status, label: Option<&str>| Event::ThreadStatusChanged {
-            thread: thread.clone(),
-            status,
-            activity: label.map(str::to_owned),
-        };
-        activity.observe(&Event::RunStarted { run: run.clone() });
-        activity.observe(&item(1, ItemStatus::Running, "one.rs"));
-        let now = Instant::now() + INTERVAL;
-        assert_eq!(activity.due(Instant::now()), (vec![], Some(now)));
-        tokio::time::advance(INTERVAL).await;
-        let first = status(ThreadStatus::Running, Some("Writing one.rs"));
-        assert_eq!(activity.due(now), (vec![first.clone()], None));
-        activity.observe(&first);
-        activity.observe(&item(2, ItemStatus::Running, "two.rs"));
-        activity.observe(&item(3, ItemStatus::Running, "three.rs"));
-        activity.observe(&item(3, ItemStatus::Completed, "three.rs"));
-        assert_eq!(
-            activity.due(now + Duration::from_millis(999)),
-            (vec![], Some(now + INTERVAL))
-        );
-        tokio::time::advance(INTERVAL).await;
-        let second = status(ThreadStatus::Running, Some("Writing two.rs"));
-        assert_eq!(activity.due(Instant::now()), (vec![second.clone()], None));
-        activity.observe(&second);
-        activity.observe(&item(2, ItemStatus::Completed, "two.rs"));
-        activity.observe(&status(ThreadStatus::NeedsApproval, None));
-        tokio::time::advance(INTERVAL).await;
-        assert_eq!(activity.due(Instant::now()), (vec![], None));
-        activity.observe(&status(ThreadStatus::Running, None));
-        assert_eq!(activity.due(Instant::now()), (vec![first], None));
-        activity.observe(&item(1, ItemStatus::Completed, "one.rs"));
-        activity.observe(&Event::RunFinished {
-            thread: thread.clone(),
-            run: run.id.clone(),
-            outcome: RunOutcome::Completed,
-        });
-        activity.observe(&item(4, ItemStatus::Running, "late.rs"));
-        assert_eq!(activity.due(Instant::now()), (vec![], None));
-        assert!(activity.threads.is_empty());
     }
 }

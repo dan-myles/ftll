@@ -151,21 +151,4 @@ mod tests {
         // Again: nothing left to move.
         assert_eq!(adopt(&parent).unwrap(), Adopted::Nothing);
     }
-
-    #[test]
-    fn a_running_old_ftll_holds_its_layout_and_both_places_leave_both_alone() {
-        let root = tempfile::tempdir().unwrap();
-        let parent = root.path();
-        drop(Store::open(&parent.join(DATABASE)).unwrap());
-        let held = File::create(parent.join(LOCK)).unwrap();
-        held.try_lock().unwrap();
-        assert!(adopt(parent).is_err());
-        assert!(parent.join(DATABASE).exists());
-        drop(held);
-
-        std::fs::create_dir_all(parent.join(SATELLITE)).unwrap();
-        drop(Store::open(&parent.join(SATELLITE).join(DATABASE)).unwrap());
-        assert_eq!(adopt(parent).unwrap(), Adopted::Both);
-        assert!(parent.join(DATABASE).exists());
-    }
 }

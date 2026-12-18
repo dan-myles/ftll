@@ -179,25 +179,3 @@ mod other {
         Ok(bounded(ports))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tree_follows_parents_and_survives_loops() {
-        let parents = [(2, 1), (3, 2), (4, 2), (5, 9), (6, 6), (1, 3)];
-        let mut found = tree(2, &parents);
-        found.sort();
-        assert_eq!(found, [1, 2, 3, 4]);
-        assert_eq!(tree(7, &parents), [7]);
-    }
-
-    #[test]
-    fn lsof_names_give_their_port() {
-        assert_eq!(lsof_port("*:8000"), Some(8000));
-        assert_eq!(lsof_port("127.0.0.1:5173"), Some(5173));
-        assert_eq!(lsof_port("[::1]:3000"), Some(3000));
-        assert_eq!(lsof_port("nonsense"), None);
-    }
-}

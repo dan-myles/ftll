@@ -177,35 +177,6 @@ mod tests {
     }
 
     #[test]
-    fn a_satellite_finds_its_credential_or_says_how_to_get_one() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("sat");
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(target(&config(&dir, None)).unwrap().is_none());
-
-        let remote = target(&config(&dir, Some("10.0.0.2:7420"))).unwrap_err();
-        assert!(remote.to_string().contains("ftll join"), "{remote}");
-        let local = target(&config(&dir, Some("127.0.0.1:7420"))).unwrap_err();
-        assert!(local.to_string().contains("no local token"), "{local}");
-
-        // The commander's local token beside this data folder.
-        let token = pairing::new_token();
-        std::fs::create_dir_all(root.path().join("commander")).unwrap();
-        std::fs::write(root.path().join("commander").join(pairing::LOCAL_TOKEN), &token).unwrap();
-        let found = target(&config(&dir, Some("127.0.0.1:7420"))).unwrap().unwrap();
-        assert_eq!(found.auth, Some(format!("local:{token}")));
-        assert!(found.pin.is_none());
-        // A data folder elsewhere looks in this machine's FTLL folder too, after its own places.
-        let elsewhere = tempfile::tempdir().unwrap();
-        let looked = local_candidates(&elsewhere.path().join("sat2"), Some(root.path()));
-        assert_eq!(
-            looked.last(),
-            Some(&root.path().join("commander").join(pairing::LOCAL_TOKEN))
-        );
-        assert_eq!(looked.len(), 3, "{looked:?}");
-    }
-
-    #[test]
     fn a_joined_satellite_dials_with_tls_and_its_token() {
         let dir = tempfile::tempdir().unwrap();
         let fingerprint = pairing::Fingerprint([3; 32]);

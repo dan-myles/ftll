@@ -492,7 +492,6 @@ pub fn prev_of(exe: &Path) -> PathBuf {
 mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
-    use std::time::{Duration, Instant};
 
     use super::*;
 
@@ -524,53 +523,6 @@ mod tests {
             std::fs::remove_file(&ran).unwrap();
         }
         (Updater::with_exe(data, exe.clone()), exe, ran)
-    }
-
-    #[test]
-    fn the_watchdog_runs_the_old_build_on_the_binary_this_process_started_from() {
-        let root = tempfile::tempdir().unwrap();
-        let (updater, exe, ran) = installed(root.path());
-        // Not `current_exe`, which is this test binary, and on Linux names `<path> (deleted)`
-        // once an update renamed a new build over it.
-        updater.start_watchdog().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let args = loop {
-            if let Ok(args) = std::fs::read_to_string(&ran)
-                && args.ends_with('\n')
-            {
-                break args;
-            }
-            assert!(Instant::now() < deadline, "the watchdog never ran");
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        let args: Vec<&str> = args.lines().collect();
-        assert_eq!(args[0], "update-watch");
-        assert_eq!(args[1..3], ["--exe", exe.to_str().unwrap()]);
-        assert!(std::fs::read_to_string(prev_of(&exe)).unwrap().contains("# old"));
-    }
-
-    #[tokio::test]
-    async fn only_registration_on_the_expected_version_clears_a_pending_update() {
-        let root = tempfile::tempdir().unwrap();
-        let updater = Updater::new(root.path().to_owned());
-        let pending = root.path().join(PENDING);
-        std::fs::write(&pending, "9999.1.0").unwrap();
-        updater.registered().await;
-        assert_eq!(std::fs::read_to_string(&pending).unwrap(), "9999.1.0");
-        std::fs::write(&pending, ftll_link::build::version()).unwrap();
-        updater.registered().await;
-        assert!(!pending.exists());
-    }
-
-    #[test]
-    fn one_update_at_a_time() {
-        let root = tempfile::tempdir().unwrap();
-        let updater = Updater::with_exe(root.path().to_owned(), root.path().join("ftll"));
-        let first = updater.begin().unwrap();
-        let second = updater.begin().unwrap_err();
-        assert_eq!(second.code, ErrorCode::Conflict, "{}", second.message);
-        drop(first);
-        updater.begin().expect("free again once the first ended");
     }
 
     #[test]

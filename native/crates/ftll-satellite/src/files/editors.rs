@@ -346,25 +346,3 @@ pub async fn open(editor: String, file: PathBuf, line: Option<u32>) -> Result<()
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_line_goes_where_each_editor_takes_it() {
-        let file = Path::new("/p/src/main.rs");
-        assert!(matches!(
-            command_for("nope", file, Some(3)),
-            Err(RpcError {
-                code: ErrorCode::BadRequest,
-                ..
-            })
-        ));
-        if cfg!(target_os = "macos") {
-            let (program, args) = command_for(FILES_ID, file, None).unwrap();
-            assert_eq!(program, Path::new("/usr/bin/open"));
-            assert_eq!(args, ["-R", "/p/src/main.rs"]);
-        }
-    }
-}

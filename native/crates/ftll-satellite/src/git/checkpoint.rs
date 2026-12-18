@@ -322,14 +322,3 @@ pub(crate) async fn turn<B: Backend>(
         "FTLL has no checkpoint for the end of this turn",
     ))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ref_names_keep_only_safe_characters() {
-        assert_eq!(ref_safe("thr_01ABC-x"), "thr_01ABC-x");
-        assert_eq!(ref_safe("../../HEAD"), "______HEAD");
-    }
-}

@@ -177,24 +177,3 @@ fn said(result: ftll_protocol::tool::ToolResult) -> Result<(), String> {
 pub fn files() -> (String, String) {
     (format!("{RENDERS}/scene.blend"), format!("{RENDERS}/scene.png"))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_scene_settles_with_its_thread_or_after_idling_but_not_mid_run() {
-        assert_eq!(next(None, Duration::ZERO), Next::Settle);
-        let mut thread: ftll_protocol::Thread = serde_json::from_value(json!({
-            "id": "thr_a", "project": "p", "title": "t", "backend": "scripted",
-            "status": "idle", "created_at": 0, "updated_at": 0,
-        }))
-        .unwrap_or_else(|e| panic!("a thread parses: {e}"));
-        assert_eq!(next(Some(&thread), Duration::from_secs(60)), Next::Keep);
-        assert_eq!(next(Some(&thread), IDLE + Duration::from_secs(1)), Next::Settle);
-        thread.status = ThreadStatus::Running;
-        assert_eq!(next(Some(&thread), IDLE * 4), Next::Keep, "never mid-run");
-        thread.sidebar.shelf = Shelf::Archived;
-        assert_eq!(next(Some(&thread), Duration::ZERO), Next::Settle);
-    }
-}

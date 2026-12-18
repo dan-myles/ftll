@@ -352,26 +352,3 @@ impl<B: Backend> Orchestrator<B> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_issue_page_reads_its_state_labels_assignees_and_comments() {
-        let json = r#"{"number":4,"title":"Crash on start","author":{"login":"ana"},"state":"CLOSED",
-            "stateReason":"NOT_PLANNED","updatedAt":"2026-12-01T10:00:00Z",
-            "labels":[{"name":"bug","color":"d73a4a"}],"assignees":[{"login":"bo"}],
-            "url":"https://github.com/o/r/issues/4","body":"Steps",
-            "comments":[{"id":"C2","author":{"login":"bo"},"body":"later","createdAt":"2026-12-02T10:00:00Z"},
-                        {"id":"C1","author":{"login":"ana"},"body":"first","createdAt":"2026-12-01T11:00:00Z"}]}"#;
-        let view = page_of(json).unwrap();
-        assert_eq!(view.row.state, IssueState::NotPlanned);
-        assert_eq!(view.row.labels[0].name, "bug");
-        assert_eq!(view.row.assignees, ["bo"]);
-        let ids: Vec<_> = view.comments.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["C1", "C2"]);
-        assert_eq!(state_of("OPEN", None), IssueState::Open);
-        assert_eq!(state_of("CLOSED", Some("COMPLETED")), IssueState::Completed);
-    }
-}

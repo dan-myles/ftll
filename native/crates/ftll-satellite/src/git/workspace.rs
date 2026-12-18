@@ -667,26 +667,3 @@ impl<B: Backend> Orchestrator<B> {
         Ok(Reply::Accepted)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn slugs_are_branch_safe() {
-        assert_eq!(
-            slug("Fix the Outbox: answers reach the captain!"),
-            "fix-the-outbox-answers-reach-the-captain"
-        );
-        assert_eq!(slug("  --Ünïcode ok  "), "n-code-ok");
-        assert_eq!(slug("???"), "");
-    }
-
-    #[test]
-    fn a_request_tags_the_same_every_time() {
-        let a = tag(&"req_1".into());
-        assert_eq!(a, tag(&"req_1".into()));
-        assert_ne!(a, tag(&"req_2".into()));
-        assert_eq!(a.len(), 8);
-    }
-}

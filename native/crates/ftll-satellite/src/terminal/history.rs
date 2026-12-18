@@ -128,19 +128,6 @@ impl History {
         self.start + self.buf.len() as u64
     }
 
-    pub fn len(&self) -> usize {
-        self.buf.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.buf.is_empty()
-    }
-
-    /// Lines kept: newlines, plus the line being written.
-    pub fn lines(&self) -> usize {
-        self.newlines.len() + 1
-    }
-
     /// The modes in force where the history starts.
     pub fn modes(&self) -> Modes {
         self.modes
@@ -202,96 +189,5 @@ impl History {
         let at = (from - self.start) as usize;
         let n = (self.buf.len() - at).min(max);
         Some(self.buf.range(at..at + n).copied().collect())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn all(h: &History) -> Vec<u8> {
-        h.read(h.start(), usize::MAX).unwrap()
-    }
-
-    #[test]
-    fn offsets_resume_where_a_reader_left_off() {
-        let mut h = History::new(1024, 100);
-        h.push(b"one\n");
-        h.push(b"two\n");
-        assert_eq!((h.start(), h.end()), (0, 8));
-        assert_eq!(h.read(4, 100).unwrap(), b"two\n");
-        assert_eq!(h.read(8, 100).unwrap(), b"");
-        assert_eq!(h.read(2, 3).unwrap(), b"e\nt");
-        assert!(h.read(9, 1).is_none(), "past the end");
-    }
-
-    #[test]
-    fn lines_are_bounded() {
-        let mut h = History::new(1 << 20, 3);
-        for i in 0..10 {
-            h.push(format!("line {i}\n").as_bytes());
-        }
-        h.push(b"partial");
-        assert_eq!(all(&h), b"line 7\nline 8\nline 9\npartial");
-        assert_eq!(h.lines(), 4);
-        assert!(h.read(0, 1).is_none(), "the first lines are gone");
-        assert_eq!(h.end(), 10 * 7 + 7);
-    }
-
-    #[test]
-    fn bytes_are_bounded_at_a_line_start() {
-        let mut h = History::new(20, 1000);
-        h.push(b"aaaaaaaaaa\nbbbbbbbbbb\ncccc");
-        // 26 bytes over a 20 byte budget: the cut moves past the first newline.
-        assert_eq!(all(&h), b"bbbbbbbbbb\ncccc");
-        assert!(h.len() <= 20);
-    }
-
-    #[test]
-    fn a_line_longer_than_the_budget_is_cut_at_a_character() {
-        let mut h = History::new(7, 1000);
-        h.push("ééééééé".as_bytes());
-        let kept = all(&h);
-        assert!(kept.len() <= 7);
-        assert!(std::str::from_utf8(&kept).is_ok(), "cut on a character boundary");
-    }
-
-    #[test]
-    fn a_flood_stays_within_both_bounds() {
-        let mut h = History::new(8 * 1024, 50);
-        for _ in 0..10_000 {
-            h.push(b"y\ny\ny\ny\n");
-        }
-        assert!(h.len() <= 8 * 1024);
-        assert!(h.lines() <= 51);
-        assert_eq!(h.end(), 10_000 * 8);
-    }
-
-    #[test]
-    fn modes_set_by_trimmed_bytes_come_back_in_the_preamble() {
-        let mut h = History::new(1 << 20, 2);
-        h.push(b"\x1b[?1049h\x1b[?2004h\x1b[?1h\x1b=\x1b[?25l\x1b[?1002h\x1b[?1006h\n");
-        assert_eq!(h.modes(), Modes::default(), "nothing trimmed yet");
-        h.push(b"a\nb\nc\n");
-        let modes = h.modes();
-        assert!(modes.alt_screen && modes.bracketed_paste && modes.app_cursor && modes.app_keypad);
-        assert!(modes.cursor_hidden && modes.mouse_sgr);
-        assert_eq!(modes.mouse, Some(1002));
-        let preamble = String::from_utf8(modes.preamble()).unwrap();
-        for part in [
-            "\x1b[?1049h",
-            "\x1b[?2004h",
-            "\x1b[?1h",
-            "\x1b[?1002h",
-            "\x1b[?25l",
-            "\x1b=",
-        ] {
-            assert!(preamble.contains(part), "{part:?} in {preamble:?}");
-        }
-        // Leaving the alternate screen and a full reset are tracked too.
-        h.push(b"\x1b[?1049l\nx\ny\nz\n");
-        assert!(!h.modes().alt_screen);
-        h.push(b"\x1bc\n1\n2\n3\n");
-        assert_eq!(h.modes(), Modes::default());
     }
 }

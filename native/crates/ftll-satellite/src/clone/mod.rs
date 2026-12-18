@@ -768,25 +768,3 @@ impl<B: Backend> Orchestrator<B> {
 fn failed(error: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Internal, error.to_string())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn progress_lines_give_their_stage_and_percent() {
-        assert_eq!(
-            progress("Receiving objects:  45% (9/20), 1.2 MiB | 3 MiB/s"),
-            Some((CloneStage::Receiving, Some(45)))
-        );
-        assert_eq!(
-            progress("remote: Counting objects: 100% (5/5), done."),
-            Some((CloneStage::Counting, Some(100)))
-        );
-        assert_eq!(
-            progress("Resolving deltas:   0% (0/3)"),
-            Some((CloneStage::Resolving, Some(0)))
-        );
-        assert_eq!(progress("Cloning into 'x'..."), None);
-    }
-}

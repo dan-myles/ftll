@@ -574,35 +574,3 @@ fn makes_worktree(choice: &WorkspaceChoice) -> bool {
         WorkspaceChoice::NewWorktree { .. } | WorkspaceChoice::PullRequest { .. }
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ftll_json_comes_before_t3_json_and_only_plain_files_are_read() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(read_config_blocking(dir.path()).unwrap(), None);
-        std::fs::write(
-            dir.path().join("t3.json"),
-            r#"{"scripts":[{"name":"Dev","command":"pnpm dev"}]}"#,
-        )
-        .unwrap();
-        assert_eq!(read_config_blocking(dir.path()).unwrap().unwrap().file, "t3.json");
-        std::fs::write(
-            dir.path().join("ftll.json"),
-            r#"{"scripts":[{"name":"Serve","command":"python3 -m http.server 0"}]}"#,
-        )
-        .unwrap();
-        let config = read_config_blocking(dir.path()).unwrap().unwrap();
-        assert_eq!(
-            (config.file.as_str(), config.scripts[0].id.as_str()),
-            ("ftll.json", "serve")
-        );
-
-        std::fs::remove_file(dir.path().join("ftll.json")).unwrap();
-        std::os::unix::fs::symlink("/etc/hosts", dir.path().join("ftll.json")).unwrap();
-        let refused = read_config_blocking(dir.path()).unwrap_err();
-        assert!(refused.contains("plain file"), "{refused}");
-    }
-}

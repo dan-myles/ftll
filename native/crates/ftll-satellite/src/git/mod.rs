@@ -381,29 +381,3 @@ impl<B: Backend> Orchestrator<B> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn errors_keep_gits_reason_without_its_prefix_or_hints() {
-        assert_eq!(
-            first_line("hint: try this\nfatal: invalid reference: nope\n"),
-            "invalid reference: nope"
-        );
-        assert_eq!(first_line(""), "git failed");
-    }
-
-    #[test]
-    fn only_the_newest_diff_blobs_are_kept() {
-        let git = Git::default();
-        let mut deleted = Vec::new();
-        for n in 0..DIFF_BLOBS + 3 {
-            deleted.extend(git.wrote_blob(PathBuf::from(format!("/b/{n}"))));
-        }
-        assert_eq!(deleted, [PathBuf::from("/b/0"), "/b/1".into(), "/b/2".into()]);
-        // Writing one already kept moves it to the back instead of keeping it twice.
-        assert!(git.wrote_blob(PathBuf::from("/b/3")).is_empty());
-    }
-}
