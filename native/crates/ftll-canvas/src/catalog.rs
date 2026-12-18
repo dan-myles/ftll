@@ -567,6 +567,31 @@ impl Block {
 }
 
 /// The catalog as Iris reads it in `describe`.
+/// A live field's share of a whole, 0 to 1: a metric with `unit="%"` shows it as a percent.
+pub const SHARE: &str = "a share 0-1";
+
+/// What a live field's value is, in the words `describe` gives Iris, so a count is never shown
+/// as a percent.
+pub fn unit(source: ftll_protocol::canvas::Source, field: &str) -> &'static str {
+    use ftll_protocol::canvas::Source as S;
+    match (source, field) {
+        (S::Thread | S::Swarm, "running" | "waiting") | (S::Machine, "online") => "0 or 1",
+        (S::Queue, "waiting") => "a count for `all`, else 0 or 1",
+        (S::Machine, "load") => "running runs, a count",
+        (S::Machine, "threads") => "running threads, a count",
+        (S::Machine, "queue") => "builds waiting, a count",
+        (S::Machine, "cpu" | "memory" | "disk")
+        | (S::Run | S::Build | S::Move, "progress")
+        | (S::Usage, "share") => SHARE,
+        (S::Run, "elapsed") => "seconds",
+        (S::Run | S::Usage, "tokens") | (S::Usage, "budget") => "tokens, a count",
+        (S::Swarm, "spend") => "dollars, the latest run",
+        (S::Swarm, "history") => "dollars a run, a series",
+        (S::Fleet, _) => "machines or runs, a count",
+        _ => "words",
+    }
+}
+
 pub fn describe() -> String {
     let mut out = String::from("Blocks (every block also takes: ");
     out.push_str(&COMMON.iter().map(|p| p.name).collect::<Vec<_>>().join(" "));
@@ -595,11 +620,12 @@ pub fn describe() -> String {
     ));
     out.push_str("Live values (`@source:id.field`; any number or text prop, and any slot, takes one):\n");
     for source in ftll_protocol::canvas::Source::ALL {
-        out.push_str(&format!(
-            "- @{}:<id>.{}\n",
-            source.name(),
-            source.fields().join("|")
-        ));
+        let fields: Vec<_> = source
+            .fields()
+            .iter()
+            .map(|f| format!("{f} ({})", unit(source, f)))
+            .collect();
+        out.push_str(&format!("- @{}:<id>.{}\n", source.name(), fields.join(", ")));
     }
     out
 }

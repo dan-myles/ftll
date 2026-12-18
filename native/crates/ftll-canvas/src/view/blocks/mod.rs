@@ -123,6 +123,15 @@ pub fn draw(cx: &Ctx<'_>, node: &Node, g: &Geom, m: &Motion) -> Option<El> {
         }
         "metric" => {
             let mut value = slot(cx, node, 1);
+            // A share (0-1) shown with `unit="%"` reads as a percent: 0.82 is 82%.
+            if let (Some(Value::Live(b)), Some(Value::Text(unit))) =
+                (node.props.get("value"), node.props.get("unit"))
+                && unit.starts_with('%')
+                && catalog::unit(b.source, &b.field) == catalog::SHARE
+                && let Some(share) = cx.live.number(b)
+            {
+                value = crate::lang::format_num((share * 100.0).round());
+            }
             let metric = col()
                 .gap(4.0)
                 .child(text::line(th, slot(cx, node, 0), text::CAPTION).color(p.muted_foreground));

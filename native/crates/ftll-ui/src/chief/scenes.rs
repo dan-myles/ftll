@@ -482,7 +482,7 @@ clear
 ground drift
 forge = strand from=4%,40% to=100%,26% lanes=7 n=2100 flow=@machine:forge.load
 atlas = strand from=forge:38% to=100%,72% lanes=3 n=600 tone=copper delay=200ms
-load = metric \"Forge load\" @machine:forge.load unit=\"%\" at=forge:88%+0,-24 pin=b
+load = metric \"Running on forge\" @machine:forge.load at=forge:88%+0,-24 pin=b
 pull = whatif \"Threads to atlas\" on=atlas prop=lanes stops=\"1:Forge 84%, atlas 30%\",\"2:Forge 66%, atlas 41%\",\"3:Forge 58%, atlas 52%\" value=2 entry=chief:spread-ios at=6%,66%
 due = deadline \"If you do nothing\" \"iOS builds queue past 18:00\" by=\"18:00\" at=56%,70%
 ";

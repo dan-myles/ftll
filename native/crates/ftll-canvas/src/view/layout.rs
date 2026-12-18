@@ -111,6 +111,9 @@ pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32
     let mut row_x = work[0] + CHIP_INSET;
     // The bottom of what top-level blocks take so far, for blocks that say nowhere.
     let mut flow_y = work[1] + CHIP_INSET - FLOW_GAP;
+    // What top-level blocks take so far, about: a block placed by share onto one of them moves
+    // down below it, so words never land on words when the window is narrower than Iris thought.
+    let mut taken: Vec<[f32; 4]> = Vec::new();
     for node in &doc.nodes {
         if matches!(node.kind.as_str(), "say" | "decide" | "open")
             && node.id.parent().is_none()
@@ -176,17 +179,24 @@ pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32
         // A top-level block that says nowhere flows below what is already placed, in reading
         // order, rather than landing on the work area's corner over the title.
         if node.id.parent().is_none() {
-            let unplaced = !node.props.contains_key("at")
-                && !matches!(
-                    node.kind.as_str(),
-                    "strand" | "field" | "grains" | "group" | "path" | "line"
-                );
-            if unplaced {
+            let ground = matches!(
+                node.kind.as_str(),
+                "strand" | "field" | "grains" | "group" | "path" | "line"
+            );
+            if !ground && !node.props.contains_key("at") {
                 geom.rect[0] = work[0] + CHIP_INSET;
                 geom.rect[1] = flow_y + FLOW_GAP;
             }
-            if geom.curve.is_none() {
-                flow_y = flow_y.max(geom.rect[1] + estimated_height(node, &geom));
+            // Placed by share (`at=6%,70%`), not hung on another block on purpose.
+            if !ground && matches!(node.props.get("at"), Some(Value::Pair(_))) {
+                let h = estimated_height(node, &geom);
+                let w = estimated_width(node, &geom);
+                clear_of(&taken, &mut geom, [w, h], work);
+            }
+            if !ground && geom.curve.is_none() {
+                let h = estimated_height(node, &geom);
+                taken.push([geom.rect[0], geom.rect[1], estimated_width(node, &geom), h]);
+                flow_y = flow_y.max(geom.rect[1] + h);
             }
         }
         out.insert(node.id.clone(), geom);
@@ -194,8 +204,68 @@ pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32
     out
 }
 
+/// Moves `geom` off any block in `taken` it would land on: below it, or beside it or above it
+/// when below leaves the work area. Left where it was when nowhere is clear.
+fn clear_of(taken: &[[f32; 4]], geom: &mut Geom, [w, h]: [f32; 2], work: [f32; 4]) {
+    // Overlaps smaller than this are a pin's slack, not a collision.
+    const SLACK: f32 = 4.0;
+    let hit = |x: f32, y: f32| {
+        taken.iter().find(|b| {
+            x + w - SLACK > b[0] && b[0] + b[2] - SLACK > x && y + h - SLACK > b[1] && b[1] + b[3] - SLACK > y
+        })
+    };
+    // Up and down only: a block's width is the most its words take, and they wrap.
+    let inside = |y: f32| y >= work[1] && y + h <= work[1] + work[3];
+    let [x, y] = [geom.rect[0], geom.rect[1]];
+    let Some(&first) = hit(x, y) else { return };
+    // Below, as far down as the blocks it meets go.
+    let mut below = first[1] + first[3] + FLOW_GAP;
+    for _ in 0..taken.len() {
+        match hit(x, below) {
+            Some(b) => below = b[1] + b[3] + FLOW_GAP,
+            None => break,
+        }
+    }
+    let beside = first[0] + first[2] + FLOW_GAP;
+    let above = first[1] - FLOW_GAP - h;
+    let fits_beside = beside + w.min(240.0) <= work[0] + work[2];
+    let spot = [[x, below], [beside, y], [x, above]]
+        .into_iter()
+        .filter(|&[sx, _]| sx != beside || fits_beside)
+        .find(|&[x, y]| inside(y) && hit(x, y).is_none());
+    if let Some([x, y]) = spot {
+        geom.rect[0] = x;
+        geom.rect[1] = y;
+    }
+}
+
 /// The gap above a block flowed below the ones placed before it.
 const FLOW_GAP: f32 = 24.0;
+
+/// About how wide a block draws: words size the small blocks, so their width is a most.
+fn estimated_width(node: &Node, g: &Geom) -> f32 {
+    let chars = |k: usize| node.text.get(k).map_or(0, |t| t.chars().count()) as f32;
+    let words = match node.kind.as_str() {
+        "metric" => Some((chars(0) * 7.5).max(80.0)),
+        "tag" => Some(chars(0) * 8.0 + 32.0),
+        "label" => Some(chars(0) * 7.5),
+        "text" => Some(
+            chars(0)
+                * match node.props.get("style") {
+                    Some(Value::Word(w)) if w == "title" || w == "display" => 13.0,
+                    Some(Value::Word(w)) if w == "caption" || w == "label" => 7.0,
+                    _ => 8.5,
+                },
+        ),
+        _ => None,
+    };
+    match words {
+        Some(w) if g.rect[2] > 0.0 => w.min(g.rect[2]),
+        Some(w) => w,
+        None => g.rect[2],
+    }
+    .max(1.0)
+}
 
 /// About how tall a block draws when its content decides: enough to flow the next one below it.
 fn estimated_height(node: &Node, g: &Geom) -> f32 {
@@ -223,8 +293,18 @@ fn estimated_height(node: &Node, g: &Geom) -> f32 {
             Some(Value::List(items)) => items.len() as f32 * 20.0,
             _ => 20.0,
         },
-        "option" => 300.0,
-        "compare" => 36.0 + 340.0,
+        // Its head, a row a change it names, and its confirm.
+        "option" => {
+            let rows = catalog::DELTAS
+                .iter()
+                .filter(|k| node.props.contains_key(**k))
+                .count();
+            150.0 + 34.0 * rows as f32
+        }
+        "compare" => {
+            let title = node.text.first().is_some_and(|s| !s.is_empty()) || node.props.contains_key("title");
+            if title { 36.0 + 240.0 } else { 240.0 }
+        }
         "whatif" => 200.0,
         _ => 40.0,
     }
