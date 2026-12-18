@@ -119,10 +119,10 @@ pub(crate) fn option<S: 'static>(
     let confirm = crate::act::chip(node, cx.queue);
     let title = super::slot(cx, node, 0);
     let why = super::slot(cx, node, 1);
-    let (title, why) = match &confirm {
-        Some(chip) if chip.words.trim() == title.trim() => (why, String::new()),
-        _ => (title, why),
-    };
+    let show_title = !title.is_empty()
+        && confirm
+            .as_ref()
+            .is_none_or(|chip| chip.words.trim() != title.trim());
     let mut card = wallpaper::glass_panel(th, wallpaper::Glass::Frosted, col(), brand::RADIUS_CARD);
     if recommended {
         // A fine copper edge and a few rows of print, clear of the title.
@@ -147,18 +147,22 @@ pub(crate) fn option<S: 'static>(
         .w(width)
         .gap(space::X3)
         .padding(space::X4)
-        .children((!title.is_empty() || !why.is_empty()).then(|| {
+        .children((show_title || !why.is_empty()).then(|| {
             col()
                 .gap(space::X1)
-                .child(
+                .children(show_title.then(|| {
                     text::para(th, title, brand::geist(16., 540., 24.))
                         .wrap_anywhere()
-                        .color(p.foreground),
-                )
+                        .color(p.foreground)
+                }))
                 .children((!why.is_empty()).then(|| {
                     text::para(th, why, text::UI)
                         .wrap_anywhere()
-                        .color(p.muted_foreground)
+                        .color(if show_title {
+                            p.muted_foreground
+                        } else {
+                            p.foreground
+                        })
                 }))
         }))
         .child(
