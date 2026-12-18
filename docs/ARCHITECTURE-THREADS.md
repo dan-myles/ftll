@@ -282,15 +282,17 @@ ships alone. Status as of 2026-12-17.
 | P2 | `ftll-retry` crate: `Backoff` (moved from ftll-link) and `Retry`; ftll-link, ftll-client and ftll-opencode's loops on it with identical numbers | 7 hand-rolled schedules | done, `132d8ca` |
 | P3 | Loadout and credential pushes through one `crate::push::follow`; SSH redial and title writes on `Retry` | 1 duplicated loop, 3 schedules | done, `0a677d9` |
 | P4 | `Core::place_pinned` for the three "pinned, else Auto" wrappers | 3 wrappers | done, `1d68d3b` |
-| P4b | `eligible()` shared by `place_with_layout`, swarm `pick` and `copy_for_thread`, each keeping its preference; errands and `captain::place_for` through it | 3 copies of the role rule | next |
+| P4b | `placement::takes_thread` for automatic and named placement, swarm `pick`, `copy_for_thread`, `captain::place_for` and errands | 3 copies of the role rule, 2 paths that skipped it | done, `d878416` |
 | P5 | One owner for the satellite's view of its harness: `Deferred`, `Restricted` and the loadout's `{running, wanted, restarting}` read one state the supervisor publishes. Reading `Shared` showed its fields each mean one thing (`connected` is the stream's), so the enum belongs in the satellite, not in `ftll-opencode` | 3 holders | open |
-| D2 | `thread.session_bound`, `thread.frozen`, `thread.thawed` events; `sessions` and `transfer_out` rows follow them; protocol 154 | 2 tables written outside the log | done |
+| D2 | `thread.session_bound`, `thread.frozen`, `thread.thawed` events; `sessions` and `transfer_out` rows follow them; protocol 154 | 2 tables written outside the log | done, `f08c9d9` |
 | P6 | Satellite session map owned by `Inner::commit` (bind on `batch.session`, unbind on relocate and `ThreadDeleted`), the six hand-written updates gone; then the backend forgets unbound sessions | 6 writers | done, `c5ec2ad`; the backend forgetting unbound sessions is open |
 | P7 | Commander `crate::wake::run` for swarm, captain and hub | 3 copies of the loop | done, `b2ea202`; the scheduler's two inner loops are different and stay |
 | P8 | Construct registry owns online state and link generations; gate every notice | 3 copies of online | open |
-| F1 | `Deferred::restart` takes the start lock | lost secrets | done, `3f6262d`; the restricted server's same shape is open |
+| F1 | `Deferred::restart` takes the start lock; the restricted server's `restart` takes `keys_pending` | lost secrets | done, `3f6262d`, `aed9260` |
 | F2 | Executor restart after a crash waits its backoff | crash loop | open (no supervisor harness to test it) |
 | F3 | D1: in-doubt swarm creates | duplicate threads | see the D1 commit |
+| D4 | "Paired as another machine" refused at the handshake (`RefusalCode::Machine`, protocol 153) | a satellite redialing forever | done, `a4f7ab7` |
+| D5 | Health restarts through the loadout gate: 15 s probe, restart once idle after 2 min silent, regardless after 5 min | a silent server never replaced | done, `3881ad8` |
 | T1 | Simulation: drive the uplink (drops, generations, refusals) and add moves to the mirror simulation | coverage | open |
 
 ## 6. Decisions
