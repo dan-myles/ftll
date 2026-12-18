@@ -122,14 +122,10 @@ fn compact(s: &State, width: f32) -> bool {
     width - s.side_width() - WIDTH < size::MAIN_MIN || s.git.open
 }
 
-pub fn header(s: &State, th: &Theme, window: (f32, f32)) -> El {
+pub fn header(s: &State, th: &Theme, _window: (f32, f32)) -> El {
     let paused = s.chief_paused();
-    let narrow = compact(s, window.0);
-    let panel = if narrow {
-        s.chief.compact_panel
-    } else {
-        !s.chief.panel_hidden
-    };
+    // The generative canvas (G1): the overview floats over the canvas, only when asked for.
+    let panel = s.chief.compact_panel;
     row()
         .key("chief-title")
         .h(size::BAR)
@@ -163,13 +159,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32)) -> El {
             )
             .key("chief-panel")
             .expanded(panel)
-            .on_press(move |s: &mut State| {
-                if narrow {
-                    s.chief.compact_panel = !s.chief.compact_panel;
-                } else {
-                    s.chief.panel_hidden = !s.chief.panel_hidden;
-                }
-            }),
+            .on_press(|s: &mut State| s.chief.compact_panel = !s.chief.compact_panel),
         )
 }
 
@@ -187,11 +177,8 @@ pub fn escape(s: &mut State, key: &rune::KeyEvent) -> bool {
 
 pub fn conversation(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let narrow = compact(s, window.0);
-    let panel = if narrow {
-        s.chief.compact_panel
-    } else {
-        !s.chief.panel_hidden
-    };
+    // The generative canvas (G1): the overview floats over the canvas, only when asked for.
+    let panel = s.chief.compact_panel;
     let mut page = col()
         .key("chief")
         .w_full()
@@ -227,21 +214,27 @@ pub fn conversation(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 })),
         );
     }
+    // The generative canvas (G1): the conversation beside what Iris draws. Memory and Activity
+    // open over it from the header.
+    let top = super::canvas::TOP
+        + if crate::thread::header_in_bar(s) {
+            0.0
+        } else {
+            size::BAR
+        };
     page.child(
-        row()
-            .w_full()
+        el().w_full()
             .grow(1.)
             .shrink()
             .h(0.)
-            .children((!narrow || !panel).then(|| {
-                col()
-                    .h_full()
-                    .grow(1.)
-                    .w(0.)
-                    .shrink()
-                    .child(crate::thread::view(s, th, window))
-            }))
-            .children(panel.then(|| inspector(s, th, narrow))),
+            .child(super::canvas::view(s, th, window, top))
+            .children(panel.then(|| {
+                let pane = inspector(s, th, narrow).h_full();
+                el().key("chief-inspector-float")
+                    .pin(None, Some(0.0), Some(0.0), Some(0.0))
+                    .paint_order(30)
+                    .child(pane)
+            })),
     )
 }
 

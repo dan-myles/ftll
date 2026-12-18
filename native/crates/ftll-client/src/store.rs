@@ -37,6 +37,9 @@ pub enum Topic {
     /// The commander's links and what moves on them, while the map is watched
     /// ([`ftll_protocol::flows::Flows`]).
     Flows,
+    // The generative canvas (G1)
+    /// The Construct's canvas ([`ftll_protocol::canvas::Document`]), as snapshots and patches.
+    Canvas,
 }
 
 /// Everything a connection reports.
@@ -553,6 +556,9 @@ pub struct Store {
     // The fleet map (V2)
     /// The last sample of the commander's links, while the map is watched.
     pub flows: Option<ftll_protocol::flows::Flows>,
+    // The generative canvas (G1)
+    /// The Construct's canvas, folded from its snapshot and patches; `None` until the first.
+    pub canvas: Option<ftll_protocol::canvas::Document>,
 }
 
 impl Store {
@@ -627,7 +633,8 @@ impl Store {
                     | Topic::Automations
                     | Topic::Queue
                     | Topic::Board
-                    | Topic::Flows,
+                    | Topic::Flows
+                    | Topic::Canvas,
                 ..
             } => {}
         }
@@ -671,6 +678,19 @@ impl Store {
             (Topic::Board, StreamItem::Board(page)) => self.board = Some(*page),
             // The fleet map (V2)
             (Topic::Flows, StreamItem::Flows(flows)) => self.flows = Some(*flows),
+            // The generative canvas (G1): a patch that doesn't follow what the app holds is
+            // dropped with the document, and the next link's subscription brings a snapshot.
+            (Topic::Canvas, StreamItem::Canvas(down)) => match *down {
+                ftll_protocol::canvas::Down::Snapshot { document, .. } => self.canvas = Some(*document),
+                ftll_protocol::canvas::Down::Patch { patch, .. } => {
+                    if let Some(doc) = self.canvas.as_mut()
+                        && let Err(refusal) = doc.apply(&patch)
+                    {
+                        tracing::warn!(?refusal, "a canvas patch didn't apply; waiting for a snapshot");
+                        self.canvas = None;
+                    }
+                }
+            },
             (topic, item) => tracing::warn!(?topic, ?item, "a stream item for the wrong topic"),
         }
     }

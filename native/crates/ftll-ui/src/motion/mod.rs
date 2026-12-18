@@ -45,6 +45,11 @@ pub fn beat(store: &Store, update: &Update) -> bool {
         StreamItem::Fleet(_) => store.fleet.is_some(),
         // The fleet map (V2): a sample lands at once; its particles carry the motion.
         StreamItem::Flows(_) => false,
+        // The generative canvas (G1): Iris drawing animates; catching up lands at once.
+        StreamItem::Canvas(down) => {
+            matches!(**down, ftll_protocol::canvas::Down::Patch { replay: false, .. })
+                && store.canvas.is_some()
+        }
         // A thread's checkout changing (an agent writing a file, a commit): the bar's counts
         // and the changed files move, once the app has shown that thread's status.
         StreamItem::Git(_) => match topic {

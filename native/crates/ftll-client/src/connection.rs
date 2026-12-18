@@ -788,6 +788,8 @@ impl Session for Connection {
             self.subscribe(Topic::Board, None)?;
             // The fleet map (V2): and its links' traffic, while the map is watched.
             self.subscribe(Topic::Flows, None)?;
+            // The generative canvas (G1): the Construct's, a snapshot on every link.
+            self.subscribe(Topic::Canvas, None)?;
         }
         let watched: Vec<_> = self
             .state
@@ -1018,6 +1020,11 @@ impl Connection {
             Topic::Automations => Request::SubscribeAutomations,
             // Outbox and the decision queue
             Topic::Queue => Request::SubscribeQueue,
+            // The generative canvas (G1)
+            Topic::Canvas => Request::SubscribeCanvas {
+                conversation: ftll_protocol::canvas::CHIEF.into(),
+                after: None,
+            },
             Topic::Thread(thread) => {
                 self.live.by_thread.insert(thread.clone(), id.clone());
                 Request::SubscribeThread {
@@ -1483,7 +1490,8 @@ impl Connection {
             | Topic::Automations
             | Topic::Queue
             | Topic::Board
-            | Topic::Flows => {}
+            | Topic::Flows
+            | Topic::Canvas => {}
             Topic::Thread(thread) => {
                 if let Some(cursor) = self.state.watched.get_mut(thread) {
                     *cursor = Some(seq);

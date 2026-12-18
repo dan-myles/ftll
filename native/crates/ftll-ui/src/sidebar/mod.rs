@@ -214,7 +214,9 @@ impl State {
         if look.frame == ftll_design::window::Frame::L {
             return parts::l_side_width(
                 look,
-                !self.sidebar.closed && !crate::hub::artifacts::view::full_studio(self),
+                !self.sidebar.closed && !crate::hub::artifacts::view::full_studio(self)
+                    // The generative canvas (G1): Construct mode has the rail, the conversation and the canvas.
+                    && !self.chief_visible(),
             );
         }
         if self.sidebar.closed {
@@ -661,7 +663,7 @@ pub fn see_through(look: ftll_design::window::WindowLook) -> bool {
 /// The L frame's sidebar panel, or nothing while the sidebar is closed: the wordmark at its top,
 /// under the bar, then the rail's view.
 pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
-    if s.sidebar.closed || crate::hub::artifacts::view::full_studio(s) {
+    if s.sidebar.closed || crate::hub::artifacts::view::full_studio(s) || s.chief_visible() {
         return None;
     }
     let look = s.appearance.look;

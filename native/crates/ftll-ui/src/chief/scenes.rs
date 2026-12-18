@@ -351,3 +351,86 @@ pub fn ideas(s: &mut State) {
     }));
     s.open_entry("idea:42".into());
 }
+
+// The generative canvas (G1)
+
+/// Draws `source` on the scene's canvas a line at a time, as the Construct commits them.
+fn draw(s: &mut State, source: &str) {
+    use ftll_canvas::lang::{Compiler, Outcome};
+    use ftll_protocol::canvas::{Down, Origin, Patch};
+    let mut compiler = Compiler::default();
+    for (n, line) in source.lines().enumerate() {
+        let doc = s.store.canvas.get_or_insert_with(Default::default);
+        let ops = match compiler.line(doc, line) {
+            Outcome::Ops(ops) => ops,
+            Outcome::Nothing => continue,
+            Outcome::Refused(why) => panic!("scene line {} refused: {why}", n + 1),
+        };
+        let patch = Patch {
+            conversation: ftll_protocol::canvas::CHIEF.into(),
+            base: doc.revision,
+            revision: doc.revision + 1,
+            ops,
+            origin: Origin::Line {
+                item: "itm-canvas".into(),
+                line: n as u32 + 1,
+            },
+        };
+        s.apply(Update::Stream {
+            topic: Topic::Canvas,
+            item: StreamItem::Canvas(Box::new(Down::Patch {
+                patch: Box::new(patch),
+                replay: false,
+            })),
+        });
+    }
+}
+
+/// Construct mode on first open: the conversation, and the Today composition beside it.
+pub fn canvas(s: &mut State) {
+    today(s);
+    s.store.fleet = Some(crate::machines::scenes::fleet());
+    draw(s, ftll_canvas::lang::TODAY);
+}
+
+/// Iris answers with a composition: the westbound strand, its labels and one decision.
+pub fn canvas_composed(s: &mut State) {
+    today(s);
+    let entry = &mut s.store.queue.as_mut().unwrap().entries[0];
+    entry.key = "notice:route-west".into();
+    entry.title = "Route one US feed west?".into();
+    entry.options = vec!["Route 1 US feed west".into(), "Keep all 7 east".into()];
+    entry.recommended = Some(0);
+    entry.decision_card = None;
+    draw(s, COMPOSED);
+}
+
+const COMPOSED: &str = "\
+ground drift
+east = strand from=0,70% to=100%,24% lanes=6 n=2400 spread=9 flow=0.03
+west = strand from=east:46% to=100%,78% lanes=1 n=700 spread=5 tone=copper flow=0.03
+split = tag \"1 feed west\" at=east:46% pin=c tone=copper
+ask = text \"Can the west coast take any of this load?\" style=caption at=48,40 w=520
+answer = text \"Yes. I'd send one US feed west and keep Europe in Frankfurt.\" style=title at=48,64 w=560
+east-l = label \"East · 7 → 6 feeds\" \"3,500 → 3,000 events/s\" at=66%,30%
+west-l = label \"West · 0 → 1 feed\" \"600/s available · 100/s left\" at=64%,62%
+eu = label \"Europe · Frankfurt\" \"2 feeds stay local\" at=48,80%
+go = decide notice:route-west at=48,90%
+alt = say \"Keep all 7 east\" at=280,90%
+";
+
+/// Iris moved the conversation to the right to give an orbit the room.
+pub fn canvas_moved(s: &mut State) {
+    today(s);
+    draw(s, MOVED);
+}
+
+const MOVED: &str = "\
+ground field
+chat right w=380
+orbit = grains n=3200 x={.5 + (.12 + .34*sqrt(hash(i)))*cos(i*2.39996 + t*.05)*(.8 + .4*noise(i*.01, t*.1))} y={.5 + (.12 + .34*sqrt(hash(i)))*sin(i*2.39996 + t*.05)*.62} size={.6 + 1.2*hash(i + 3)} fade={.15 + .7*hash(i + 7)} at=4%,6% w=64% h=88%
+core = grains n=600 x={.5 + .2*cos(u*6.2832 + t*.2)*(.9 + .2*noise(i*.3))} y={.5 + .2*sin(u*6.2832 + t*.2)*.62*(.9 + .2*noise(i*.3, 2))} size={.9 + .8*hash(i)} fade={.5 + .5*hash(i + 1)} tone=copper at=4%,6% w=64% h=88%
+name = label \"Release horizon · 4 swarms\" \"Web and Mobile wait on the API's signing\" at=60,48
+key = metric \"Signing in\" \"1:52\" at=60,108
+next = say \"Hold Mobile until API signs\" primary at=60,92%
+";

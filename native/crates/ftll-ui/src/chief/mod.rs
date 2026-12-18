@@ -2,6 +2,7 @@
 //! follow. Only the open panel reads the rollup, Drive files or audit log.
 
 pub(crate) mod brief;
+pub(crate) mod canvas;
 mod pause;
 pub mod scenes;
 pub mod view;
@@ -49,6 +50,9 @@ pub struct Ui {
     audit: Option<RequestId>,
     reads: [Option<RequestId>; 2],
     error: Option<String>,
+    // The generative canvas (G1)
+    canvas: ftll_canvas::view::Canvas,
+    canvas_now: f64,
 }
 
 struct Edit {
@@ -82,7 +86,7 @@ impl State {
         self.chief.opening || (self.selected.is_some() && self.selected.as_ref() == self.chief_thread())
     }
 
-    fn chief_visible(&self) -> bool {
+    pub(crate) fn chief_visible(&self) -> bool {
         self.chief_selected()
             && self.organize.index.is_none()
             && !self.sidebar.settings

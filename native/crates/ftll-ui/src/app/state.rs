@@ -275,7 +275,12 @@ impl State {
             item: ftll_protocol::StreamItem::Event(record), ..
         } if matches!(record.event, ftll_protocol::Event::ProjectAdded { .. } | ftll_protocol::Event::ProjectUpdated { .. }));
         let refresh_logins = self.logins_update(&update);
+        // The generative canvas (G1)
+        let canvas = crate::chief::canvas::patch_of(&update);
         self.store.apply(update);
+        if let Some(patch) = canvas {
+            self.canvas_took(patch.as_ref());
+        }
         if refresh_logins {
             self.refresh_thread_logins();
         }

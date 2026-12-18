@@ -261,6 +261,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let scene = crate::three_d::poll(s, tx);
     // The fleet map (V2): its traffic followed while it shows, and its clock while it flows.
     let map = crate::fleet::map::poll(s, now, tx);
+    // The generative canvas (G1): its moving blocks, while Construct mode shows.
+    let canvas = crate::chief::canvas::poll(s, now, tx);
     // Discard stale message hits before the palette builds rows for a different query.
     let search = crate::search::poll(s, tx);
     // Palette, keys and notifications: the palette's rows, quit-hold's hint, the menu bar.
@@ -318,6 +320,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         || mirrors
         || scene
         || map
+        || canvas
         || palette
         || keys
         || onboarding

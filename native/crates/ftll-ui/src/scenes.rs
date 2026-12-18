@@ -130,6 +130,10 @@ pub const SCENES: &[Scene] = &[
     ("commander-memory", crate::chief::scenes::memory),
     ("commander-activity", crate::chief::scenes::activity),
     ("commander-pause", crate::chief::scenes::pause),
+    // The generative canvas (G1)
+    ("canvas", crate::chief::scenes::canvas),
+    ("canvas-composed", crate::chief::scenes::canvas_composed),
+    ("canvas-moved", crate::chief::scenes::canvas_moved),
     ("swarms", crate::swarms::scenes::list),
     ("swarms-empty", crate::swarms::scenes::empty),
     ("swarms-no-repo", crate::swarms::scenes::no_repo),
