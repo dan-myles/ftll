@@ -75,6 +75,11 @@ impl Live {
         self.write(|state| state.server = Some(server));
     }
 
+    #[cfg(unix)]
+    pub(crate) fn managed(&self) -> bool {
+        self.read(|state| matches!(state.server, Some(Server::Managed)))
+    }
+
     /// This machine's name, for answers that name it.
     pub fn set_machine(&self, machine: MachineId) {
         self.write(|state| state.machine = Some(machine));

@@ -168,6 +168,10 @@ pub const SATELLITE: Subject = Subject {
         id TEXT NOT NULL UNIQUE REFERENCES queue (id) ON DELETE CASCADE
     );
     ",
+        // 11: old deliveries and runs used the machine default.
+        "
+    ALTER TABLE outbox ADD COLUMN login TEXT;
+    ",
     ],
     // Legacy 1 had sessions; 3 added item keys; 4 added message refs.
     legacy: &[0, 1, 1, 2, 3],

@@ -58,7 +58,9 @@ back, `activity` for tool calls and commands too). `list` lists threads (`scope`
 `project` or `all`); `search` finds them by words. `interrupt` stops its turn; `organize` puts it on a \
 `shelf` (`pinned`, `settled`, `snoozed` with `until`, `archived`, `active`); `settle` is `organize` to \
 settled. `move` moves it to `machine` (one with a checkout of its project): its transcript, its session, its branch with unpushed commits and uncommitted edits; refused while it runs unless `interrupt`, which stops its turn first. It waits for the move and says how it went. `move_project` moves an idle `thread` into `project` on the same `machine` with a new id, fresh session and no old grants. Only an outside device with operate access can do this. One-command actions: rename, retitle, fork (from `item`), side_chat (a fork linked under its idle parent), clear, compact, rewind (to `item`), delete, \
-resume, resume_at (`resume`: `after`, its finished-run count, and `at`, ms since the epoch, or null to take it back), configure (`model`, `variant`), runtime_mode, revoke_grant, slash (`name`, `arguments`), \
+resume, resume_at (`resume`: `after`, its finished-run count, and `at`, ms since the epoch, or null to take it back), \
+`logins` (current revision and choices), `login_set` (outside devices with operate access only, on the user's request), \
+configure (`model`, `variant`), runtime_mode, revoke_grant, slash (`name`, `arguments`), \
 queued_send_now, queued_update, queued_remove, queued_move, retry_delivery, discard_delivery. `link_issue` \
 (`number`, or none to unlink) links an issue of the thread's project to it.",
     schema,
@@ -66,6 +68,13 @@ queued_send_now, queued_update, queued_remove, queued_move, retry_delivery, disc
 
 fn schema() -> Value {
     let properties = json!({
+        "revision": {
+            "type": "integer", "minimum": 0,
+            "description": "login_set: current.revision from logins."
+        },
+        "selection": {
+            "description": "login_set: the string default to follow the machine, or an object with pin copied from one choice."
+        },
         "brief": {
             "type": "string",
             "description": "launch, delegate: the new thread's first message, its whole job."

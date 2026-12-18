@@ -594,6 +594,7 @@ mod tests {
             pr: None,
             issue: None,
             resume_at: None,
+            login: Default::default(),
             activity: None,
             forked_from: None,
         }

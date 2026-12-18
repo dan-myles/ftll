@@ -134,6 +134,9 @@ pub enum QueuedCommand {
 /// A message waiting for the thread or for a free slot on its machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedMessage {
+    /// Vault login captured at admission, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<crate::credential::Pin>,
     pub id: QueuedId,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting_for_slot: bool,

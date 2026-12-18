@@ -243,6 +243,14 @@ impl Store {
         Ok(found)
     }
 
+    pub(crate) fn has_running_items(&self, thread: &ThreadId) -> Result<bool> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM items WHERE thread = ?1 AND status = 'running')",
+            [thread.as_str()],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Every thread's backend session.
     pub fn sessions(&self) -> Result<Vec<(ThreadId, SessionId)>> {
         let mut statement = self.conn().prepare("SELECT thread, session FROM sessions")?;

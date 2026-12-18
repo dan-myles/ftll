@@ -319,6 +319,15 @@ pub enum Command {
         query: String,
         limit: u32,
     },
+    // Per-thread login
+    #[serde(rename = "thread.logins")]
+    ThreadLogins { thread: ThreadId },
+    #[serde(rename = "thread.login_set")]
+    ThreadLoginSet {
+        thread: ThreadId,
+        revision: u64,
+        selection: crate::credential::Selection,
+    },
     /// Set the model and its variant for the thread's next messages.
     #[serde(rename = "thread.configure")]
     ThreadConfigure {
@@ -557,6 +566,11 @@ impl Command {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {
+    // Per-thread login
+    ThreadLogins {
+        current: crate::credential::ThreadLogin,
+        choices: Vec<crate::credential::LoginChoice>,
+    },
     Project {
         project: Project,
     },

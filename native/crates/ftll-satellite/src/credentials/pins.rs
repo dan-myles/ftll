@@ -20,7 +20,7 @@ impl Known {
     fn eligible(&self) -> Vec<(Wanted, &Endpoint)> {
         self.pin_targets
             .iter()
-            .filter_map(|(id, (kind, endpoint))| {
+            .filter_map(|(id, target)| {
                 let copy = self.copies.get(id)?;
                 Some((
                     Wanted {
@@ -28,11 +28,11 @@ impl Known {
                         version: copy.version,
                         integration: copy.integration.clone(),
                         label: String::new(),
-                        kind: *kind,
+                        kind: target.kind,
                         active: false,
                         value: copy.value.clone(),
                     },
-                    endpoint,
+                    &target.endpoint,
                 ))
             })
             .collect()

@@ -128,6 +128,7 @@ pub fn today(s: &mut State) {
         item: StreamItem::Thread(ThreadSnapshot {
             seq: Seq(4),
             runs: vec![Run {
+                login: None,
                 id: "r1".into(),
                 thread: thread.id.clone(),
                 status: RunStatus::Completed,

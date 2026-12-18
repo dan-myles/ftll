@@ -38,6 +38,7 @@ ftll accounts sign-in PROVIDER [--method ID] [--machine M] [--label L] [--answer
 ftll accounts local --from MACHINE
 ftll accounts import --from MACHINE ID [ID..]
 ftll accounts activate ID [--machine M]
+ftll accounts thread THREAD [ID|default]
 ftll accounts rename ID LABEL
 ftll accounts limit ID --machines A,B|all
 ftll accounts remove ID
@@ -117,6 +118,61 @@ fn command(args: Vec<String>) -> Result<(), Failure> {
                 return print_json(&accounts);
             }
             list(&accounts);
+            Ok(())
+        }
+        ["thread", thread, rest @ ..] if rest.len() <= 1 => {
+            args.only(&[])?;
+            let thread = ftll_protocol::ThreadId((*thread).into());
+            let Reply::ThreadLogins { current, choices } = ask(
+                &args,
+                Command::ThreadLogins {
+                    thread: thread.clone(),
+                },
+            )?
+            else {
+                return Err(Failure::failed("The machine did not list the thread's logins."));
+            };
+            if let [id] = rest {
+                let selection = if *id == "default" {
+                    credential::Selection::Default
+                } else {
+                    let choice = choices
+                        .into_iter()
+                        .find(|choice| choice.pin.account.as_str() == *id)
+                        .ok_or_else(|| Failure::failed("That login is unavailable for this thread."))?;
+                    credential::Selection::Pin(choice.pin)
+                };
+                let reply = ask(
+                    &args,
+                    Command::ThreadLoginSet {
+                        thread,
+                        revision: current.revision,
+                        selection,
+                    },
+                )?;
+                if !matches!(reply, Reply::Accepted) {
+                    return Err(Failure::failed("The machine did not accept the login."));
+                }
+                if args.json {
+                    return print_json(&reply);
+                }
+                println!("Thread login set to {id}.");
+            } else {
+                if args.json {
+                    return print_json(&Reply::ThreadLogins { current, choices });
+                }
+                println!(
+                    "Thread login: {}",
+                    current
+                        .pin
+                        .as_ref()
+                        .map_or("machine default", |pin| pin.account.as_str())
+                );
+                for choice in choices {
+                    let active = if choice.active { " (machine default)" } else { "" };
+                    println!("{}  {}{active}", choice.pin.account, choice.label);
+                }
+            }
             Ok(())
         }
         ["add-key", integration] => {

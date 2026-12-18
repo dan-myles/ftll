@@ -104,6 +104,7 @@ pub trait AgentTool: Send + Sync + 'static {
 const USER_ONLY: &[&str] = &[
     // A project change shares a private transcript across the caller's project boundary.
     "thread.move_project",
+    "thread.login_set",
     "approval.respond",
     "question.respond",
     "thread.runtime_mode.set",

@@ -85,6 +85,7 @@ fn thread(id: &ThreadId, title: &str) -> Thread {
         grants: Vec::new(),
         project_config: true,
         resume_at: None,
+        login: Default::default(),
         activity: None,
         forked_from: None,
     }
@@ -337,6 +338,7 @@ fn streaming_checkpoints_the_feed_and_recovers_an_unread_finish_once() {
             },
             Event::RunStarted {
                 run: Run {
+                    login: None,
                     id: "run".into(),
                     thread: id.clone(),
                     status: RunStatus::Running,

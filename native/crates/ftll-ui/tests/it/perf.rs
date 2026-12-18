@@ -130,6 +130,7 @@ fn thread_meta(n: usize) -> Thread {
         sidebar: Default::default(),
         machine: None,
         resume_at: None,
+        login: Default::default(),
         activity: None,
         forked_from: None,
     }
@@ -171,6 +172,7 @@ fn transcript(n: usize, turns: usize) -> Update {
     for turn in 0..turns {
         let run = format!("r{turn}");
         runs.push(Run {
+            login: None,
             id: run.as_str().into(),
             thread: id.as_str().into(),
             status: RunStatus::Completed,
@@ -336,6 +338,7 @@ fn live_calls(rt: &mut Runtime<State>, calls: u64) -> Vec<Duration> {
             at: 0,
             event: ftll_protocol::Event::RunStarted {
                 run: Run {
+                    login: None,
                     id: "live".into(),
                     thread: "t0".into(),
                     status: RunStatus::Running,

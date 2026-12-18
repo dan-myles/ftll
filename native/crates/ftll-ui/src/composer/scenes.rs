@@ -71,6 +71,7 @@ fn exchange(s: &mut State, status: ThreadStatus) {
             seq: Seq(9),
             thread,
             runs: vec![Run {
+                login: None,
                 id: "r1".into(),
                 thread: "t-sqlite".into(),
                 status: if status == ThreadStatus::Running {
@@ -550,6 +551,7 @@ pub fn queue(s: &mut State) {
     let view = s.store.threads.get_mut(&"t-sqlite".into()).expect("open made it");
     view.queue = vec![
         QueuedMessage {
+            login: None,
             waiting_for_slot: false,
             command: None,
             id: "q1".into(),
@@ -561,6 +563,7 @@ pub fn queue(s: &mut State) {
             item: None,
         },
         QueuedMessage {
+            login: None,
             waiting_for_slot: false,
             command: None,
             id: "q2".into(),
@@ -857,6 +860,7 @@ pub fn queue_changes(s: &mut State) {
         })
     };
     let next = QueuedMessage {
+        login: None,
         waiting_for_slot: false,
         command: None,
         id: "q3".into(),

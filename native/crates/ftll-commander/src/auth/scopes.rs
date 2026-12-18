@@ -75,6 +75,7 @@ fn command_scope(command: &Command) -> Scope {
         | Command::GitForge { .. }
         | Command::GitPrResolve { .. }
         // Composer
+        | Command::ThreadLogins { .. }
         | Command::ModelList { .. }
         | Command::SlashCommandList { .. }
         // Usage limits (U6)
@@ -131,6 +132,7 @@ fn command_scope(command: &Command) -> Scope {
         | Command::DefaultRuntimeModeSet { .. }
         | Command::ProjectTrustSet { .. }
         // Composer
+        | Command::ThreadLoginSet { .. }
         | Command::ThreadConfigure { .. }
         | Command::ThreadCompact { .. }
         | Command::ThreadClear { .. }

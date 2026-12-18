@@ -683,6 +683,7 @@ pub(crate) fn big_shell(threads: usize) -> State {
             },
             machine: None,
             resume_at: None,
+            login: Default::default(),
             activity: None,
             forked_from: None,
         })
@@ -891,6 +892,7 @@ fn shell_events_over_a_huge_sidebar_paint_within_a_frame() {
                             },
                             Case::IdleStarts | Case::WaitingStarts => Event::RunStarted {
                                 run: ftll_protocol::Run {
+                                    login: None,
                                     id: format!("r{i}").as_str().into(),
                                     thread: far(i, if case == Case::IdleStarts { 0 } else { 2 })
                                         .as_str()
@@ -990,6 +992,7 @@ fn motion_after_shell_events_over_a_huge_sidebar_stays_under_2_ms() {
                 let event = if moves {
                     Event::RunStarted {
                         run: ftll_protocol::Run {
+                            login: None,
                             id: format!("r{i}").as_str().into(),
                             thread: format!("t{}", n - 4 - (i as usize) * 36).as_str().into(),
                             status: ftll_protocol::RunStatus::Running,
@@ -1162,6 +1165,7 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
             let event = match next(6) {
                 0 => Event::RunStarted {
                     run: ftll_protocol::Run {
+                        login: None,
                         id: format!("r{step}").as_str().into(),
                         thread: thread.clone(),
                         status: ftll_protocol::RunStatus::Running,

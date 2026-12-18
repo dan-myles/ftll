@@ -311,6 +311,7 @@ fn queue_command(
         events.push(Event::QueueAdded {
             thread: thread.clone(),
             message: QueuedMessage {
+                login: None,
                 id: id.clone(),
                 text,
                 command: Some(command),
@@ -345,6 +346,7 @@ fn returned_message(item: TurnItem, maybe_received: bool) -> Option<QueuedMessag
         return None;
     };
     Some(QueuedMessage {
+        login: None,
         id: queue::new_id(),
         text,
         attachments,
@@ -405,7 +407,8 @@ fn start_delivery(
     replay: bool,
     retry: Option<RequestId>,
 ) -> Result<RunId, RpcError> {
-    let run = threads::new_run(row.thread.clone(), now());
+    let mut run = threads::new_run(row.thread.clone(), now());
+    run.login.clone_from(&row.login);
     let id = run.id.clone();
     let owner = if replay {
         inner
@@ -466,6 +469,7 @@ pub(super) fn publish_replay(
     };
     let mut run = threads::new_run(thread.clone(), now());
     run.id = id.clone();
+    run.login = inner.store.outbound_login(&replay.prompt).map_err(internal)?;
     let prompts = std::iter::once(&replay.prompt).chain(&replay.steers);
     let events = delivery_events(inner, run, prompts)?;
     inner.commit(
@@ -1071,7 +1075,8 @@ impl<B: Backend> Orchestrator<B> {
         let _admitted = self.gate.admit().await;
         // Thread transfer (H9): under the thread's gate, so a freeze can't slip past a message.
         self.transfer.refuse(thread)?;
-        let (_, project) = self.thread_and_project(thread).await?;
+        let (stored, project) = self.thread_and_project(thread).await?;
+        let effective = self.logins.effective(&stored);
         // Resolved now even for a message that will queue, so a bad path fails while the user is
         // still looking; resolved again when it goes, from what's on disk then.
         let resolved = attachments::resolve_off_thread(project.path, files.clone()).await?;
@@ -1156,6 +1161,7 @@ impl<B: Backend> Orchestrator<B> {
                         }
                         if waits || slot {
                             let entry = QueuedMessage {
+                                login: effective,
                                 waiting_for_slot: false,
                                 command: None,
                                 id: queue::new_id(),
@@ -1227,6 +1233,11 @@ impl<B: Backend> Orchestrator<B> {
                     }
                     return Ok((Admitted::Queued(id.clone()), None));
                 }
+                let login = dequeue
+                    .as_ref()
+                    .and_then(|id| queued.iter().find(|m| &m.id == id))
+                    .and_then(|m| m.login.clone())
+                    .or(effective);
                 // A replay turned away by a busy backend can return through
                 // the queue. Keep the same ownership rule on that path.
                 let owner = if replay && active.is_none() {
@@ -1245,7 +1256,8 @@ impl<B: Backend> Orchestrator<B> {
                         (run.clone(), Vec::new())
                     }
                     None => {
-                        let run = threads::new_run(thread.clone(), now());
+                        let mut run = threads::new_run(thread.clone(), now());
+                        run.login.clone_from(&login);
                         let id = run.id.clone();
                         (
                             id,
@@ -1350,6 +1362,7 @@ impl<B: Backend> Orchestrator<B> {
                     });
                 }
                 let outbound = Outbound {
+                    login,
                     item: item.id,
                     thread: thread.clone(),
                     session: session_used,

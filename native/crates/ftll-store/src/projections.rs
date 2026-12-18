@@ -264,6 +264,10 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         Event::ThreadIssueSet { thread, issue } => {
             place_thread(tx, thread.as_str(), |t| t.issue = issue.clone())?;
         }
+        // Per-thread login
+        Event::ThreadLoginChanged { thread, login } => {
+            place_thread(tx, thread.as_str(), |t| t.login.clone_from(login))?;
+        }
         // Resume at reset (U6): not activity.
         Event::ThreadResumeSet { thread, resume } => {
             place_thread(tx, thread.as_str(), |t| t.resume_at = *resume)?;

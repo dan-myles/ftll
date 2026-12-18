@@ -60,6 +60,7 @@ fn origin(threads: usize) -> ftll_store::Store {
                 grants: Vec::new(),
                 project_config: true,
                 resume_at: None,
+                login: Default::default(),
                 activity: None,
                 forked_from: None,
             },

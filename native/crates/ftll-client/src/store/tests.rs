@@ -38,6 +38,7 @@ fn thread(id: &str) -> Thread {
         grants: Vec::new(),
         project_config: true,
         resume_at: None,
+        login: Default::default(),
         activity: None,
         forked_from: None,
     }
@@ -106,6 +107,7 @@ fn the_shell_folds_a_snapshot_then_events_and_moves_active_threads_up() {
     assert_eq!(store.shell.threads[0].id, ThreadId::from("t2"));
 
     let run = Run {
+        login: None,
         id: "r1".into(),
         thread: "t1".into(),
         status: RunStatus::Running,
@@ -179,6 +181,7 @@ fn a_thread_folds_streamed_text_into_its_message() {
         }),
     );
     let run = Run {
+        login: None,
         id: "r1".into(),
         thread: "t1".into(),
         status: RunStatus::Running,

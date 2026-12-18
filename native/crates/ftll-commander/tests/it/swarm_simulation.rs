@@ -80,6 +80,7 @@ fn thread(id: &ThreadId, title: &str) -> Thread {
         grants: Vec::new(),
         project_config: true,
         resume_at: None,
+        login: Default::default(),
         activity: None,
         forked_from: None,
     }
@@ -483,6 +484,7 @@ impl World {
                                 at,
                                 vec![Event::RunStarted {
                                     run: Run {
+                                        login: None,
                                         id: run.clone(),
                                         thread: thread.clone(),
                                         status: RunStatus::Running,

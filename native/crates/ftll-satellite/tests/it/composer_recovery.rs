@@ -220,6 +220,7 @@ fn crashed(count: usize) -> (tempfile::TempDir, Vec<ThreadId>, Vec<TurnItemId>) 
         };
         let session = SessionId(format!("s{n}"));
         let outbound = Outbound {
+            login: None,
             item: item.id.clone(),
             thread: thread.id.clone(),
             session: session.clone(),
@@ -952,6 +953,7 @@ fn returned_at_stop_with(outcome: RunOutcome, maybe_received: bool) -> Setup {
         let mut store = Store::open(&dir.path().join("db")).unwrap();
         let run = store.running_runs().unwrap().remove(0);
         let message = ftll_protocol::QueuedMessage {
+            login: None,
             waiting_for_slot: false,
             command: None,
             id: "que_back".into(),
@@ -1172,6 +1174,7 @@ fn earlier_then_returned() -> (Setup, TurnItemId) {
             ended_at: None,
         };
         let message = ftll_protocol::QueuedMessage {
+            login: None,
             waiting_for_slot: false,
             command: None,
             id: "que_back".into(),

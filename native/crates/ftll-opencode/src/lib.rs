@@ -614,6 +614,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     usage_limits: true,
     // BYOK (K1)
     credentials: true,
+    thread_login: false,
     // Thread transfer (H9)
     session_transfer: true,
 };

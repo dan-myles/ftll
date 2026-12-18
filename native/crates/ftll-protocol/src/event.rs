@@ -129,6 +129,12 @@ pub enum Event {
     /// Only the wait state crosses the shell stream. Queue contents stay on the thread.
     #[serde(rename = "thread.slot_wait")]
     ThreadSlotWait { thread: ThreadId, waiting: bool },
+    // Per-thread login
+    #[serde(rename = "thread.login_changed")]
+    ThreadLoginChanged {
+        thread: ThreadId,
+        login: crate::credential::ThreadLogin,
+    },
     #[serde(rename = "thread.configured")]
     ThreadConfigured {
         thread: ThreadId,
@@ -308,6 +314,7 @@ impl Event {
             // Cleanup (N3)
             Event::ThreadWorktreeParked { thread, .. } => Some(thread),
             Event::ThreadSlotWait { thread, .. }
+            | Event::ThreadLoginChanged { thread, .. }
             | Event::ThreadConfigured { thread, .. }
             | Event::ThreadUsage { thread, .. }
             | Event::ItemsRemoved { thread, .. }

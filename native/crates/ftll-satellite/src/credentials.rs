@@ -28,6 +28,8 @@ pub mod gateway;
 mod pins;
 #[cfg(unix)]
 pub mod proxy;
+#[cfg(unix)]
+mod selection;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -162,12 +164,19 @@ struct Attempt {
     label: Option<String>,
 }
 
+#[cfg(unix)]
+struct PinTarget {
+    kind: Kind,
+    endpoint: Endpoint,
+    choice: ftll_protocol::credential::LoginChoice,
+}
+
 #[derive(Default)]
 struct Known {
     #[cfg(unix)]
     pins: Option<pins::Pins>,
     #[cfg(unix)]
-    pin_targets: BTreeMap<AccountId, (Kind, Endpoint)>,
+    pin_targets: BTreeMap<AccountId, PinTarget>,
     copies: BTreeMap<AccountId, Copy>,
     /// Only applied copies can answer. An endpoint is bound to its own account.
     usage_targets: BTreeMap<AccountId, Option<Endpoint>>,
@@ -181,6 +190,7 @@ struct Known {
 /// The account a provider's runs use on this machine, as the last push made it.
 #[derive(Debug, Clone)]
 struct InUse {
+    version: u64,
     account: AccountId,
     label: String,
     kind: Kind,
@@ -200,7 +210,11 @@ struct LoginsState {
 /// its login is broken, and which were used since the last report. The orchestrator reads it as
 /// runs end; [`Credentials`] keeps it and sends the uses up with each scan.
 #[derive(Default)]
-pub struct Logins(Mutex<LoginsState>);
+pub struct Logins {
+    state: Mutex<LoginsState>,
+    #[cfg(unix)]
+    credentials: std::sync::OnceLock<std::sync::Weak<Credentials>>,
+}
 
 /// The provider a model id names: `openai/gpt-5` is `openai`.
 fn provider_of(model: &str) -> Option<&str> {
@@ -241,7 +255,19 @@ const LOGIN_GONE: &str = "This thread's login is unavailable. Restore it in Acco
 
 impl Logins {
     fn state(&self) -> std::sync::MutexGuard<'_, LoginsState> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn effective(&self, thread: &ftll_protocol::Thread) -> Option<ftll_protocol::credential::Pin> {
+        thread.login.pin.clone().or_else(|| {
+            let provider = provider_of(thread.model.as_deref()?)?;
+            let state = self.state();
+            let used = state.in_use.get(provider)?;
+            Some(ftll_protocol::credential::Pin {
+                account: used.account.clone(),
+                version: used.version,
+            })
+        })
     }
 
     /// A run on `model` ended at `at`: the account its provider uses here was used.
@@ -360,7 +386,7 @@ impl Credentials {
         up: Arc<dyn Up>,
         logins: Arc<Logins>,
     ) -> Arc<Self> {
-        Arc::new(Self {
+        let credentials = Arc::new(Self {
             machine: std::sync::RwLock::new(machine),
             store,
             applier,
@@ -369,7 +395,10 @@ impl Credentials {
             scanning: tokio::sync::Mutex::new(()),
             attempts: Mutex::new(HashMap::new()),
             logins,
-        })
+        });
+        #[cfg(unix)]
+        let _ = credentials.logins.credentials.set(Arc::downgrade(&credentials));
+        credentials
     }
 
     fn machine(&self) -> MachineId {
@@ -649,8 +678,22 @@ impl Credentials {
             if outcome == Applied::Applied {
                 #[cfg(unix)]
                 if let Some(endpoint) = adapters::target(wanted, &by_provider) {
-                    next.pin_targets
-                        .insert(wanted.id.clone(), (wanted.kind, endpoint));
+                    use ftll_protocol::credential::{LoginChoice, Pin};
+                    next.pin_targets.insert(
+                        wanted.id.clone(),
+                        PinTarget {
+                            kind: wanted.kind,
+                            endpoint,
+                            choice: LoginChoice {
+                                pin: Pin {
+                                    account: wanted.id.clone(),
+                                    version: wanted.version,
+                                },
+                                label: wanted.label.clone(),
+                                active: wanted.active,
+                            },
+                        },
+                    );
                 }
                 match wanted.kind {
                     Kind::Endpoint => {
@@ -734,6 +777,7 @@ impl Credentials {
                 .filter(|wanted| wanted.active && next.copies.contains_key(&wanted.id))
                 .map(|wanted| {
                     let in_use = InUse {
+                        version: wanted.version,
                         account: wanted.id.clone(),
                         label: wanted.label.clone(),
                         kind: wanted.kind,

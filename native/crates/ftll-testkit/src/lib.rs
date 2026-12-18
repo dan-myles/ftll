@@ -650,6 +650,7 @@ impl Backend for Scripted {
             skills: true,
             // BYOK (K1)
             credentials: true,
+            thread_login: true,
             // Thread transfer (H9)
             session_transfer: true,
             ..Capabilities::default()

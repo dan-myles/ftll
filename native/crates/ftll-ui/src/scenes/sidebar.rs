@@ -66,6 +66,7 @@ fn thread(
         },
         machine: None,
         resume_at: None,
+        login: Default::default(),
         activity: None,
         forked_from: None,
     }
@@ -423,6 +424,7 @@ fn show_diff(s: &mut State, diff: Thread) {
             seq: Seq(10),
             thread: diff,
             runs: vec![Run {
+                login: None,
                 id: "r1".into(),
                 thread: "t-stream".into(),
                 status: RunStatus::Completed,

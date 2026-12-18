@@ -48,6 +48,7 @@ pub fn new_thread(
         grants: Vec::new(),
         project_config: true,
         resume_at: None,
+        login: Default::default(),
         activity: None,
         forked_from: None,
     }
@@ -55,6 +56,7 @@ pub fn new_thread(
 
 pub fn new_run(thread: ThreadId, now: i64) -> Run {
     Run {
+        login: None,
         id: RunId(format!("run_{}", uuid::Uuid::new_v4().simple())),
         thread,
         status: RunStatus::Running,

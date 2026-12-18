@@ -936,12 +936,14 @@ mod tests {
                 issue: None,
                 machine: None,
                 resume_at: None,
+                login: Default::default(),
                 activity: None,
                 forked_from: None,
             },
             runs: runs
                 .iter()
                 .map(|(id, status)| Run {
+                    login: None,
                     id: (*id).into(),
                     thread: "t".into(),
                     status: *status,
@@ -1372,6 +1374,7 @@ mod tests {
                         running = Some(id.clone());
                         Event::RunStarted {
                             run: Run {
+                                login: None,
                                 id: id.as_str().into(),
                                 thread: "t".into(),
                                 status: RunStatus::Running,

@@ -387,6 +387,41 @@ pub struct Usage {
 /// A small bound for providers that return a long list of spending budgets.
 pub const MAX_METERS: usize = 16;
 
+/// The exact Vault copy a message can use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pin {
+    pub account: AccountId,
+    pub version: u64,
+}
+
+/// Clearing a pin must be explicit, even when a caller omits a field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Selection {
+    Default,
+    Pin(Pin),
+}
+
+/// A missing pin follows the machine default. Clearing a pin keeps its revision.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadLogin {
+    pub revision: u64,
+    pub pin: Option<Pin>,
+}
+
+impl ThreadLogin {
+    pub(crate) fn untouched(&self) -> bool {
+        self.revision == 0 && self.pin.is_none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginChoice {
+    pub pin: Pin,
+    pub label: String,
+    pub active: bool,
+}
+
 /// One account. Never its value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {

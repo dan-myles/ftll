@@ -147,6 +147,7 @@ fn chat(s: &mut State) {
             seq: Seq(4),
             thread: lead_thread(),
             runs: vec![Run {
+                login: None,
                 id: "r1".into(),
                 thread: LEAD.into(),
                 status: RunStatus::Completed,

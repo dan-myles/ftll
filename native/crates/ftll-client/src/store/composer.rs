@@ -94,6 +94,7 @@ mod tests {
             pr: Default::default(),
             issue: None,
             resume_at: None,
+            login: Default::default(),
             activity: None,
             forked_from: None,
         };
@@ -131,6 +132,7 @@ mod tests {
 
     fn queued(id: &str) -> QueuedMessage {
         QueuedMessage {
+            login: None,
             waiting_for_slot: false,
             command: None,
             id: id.into(),

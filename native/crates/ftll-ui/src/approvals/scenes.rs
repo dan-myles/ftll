@@ -53,6 +53,7 @@ fn open(s: &mut State, status: ThreadStatus, mut items: Vec<TurnItem>) {
             log: None,
             thread,
             runs: vec![Run {
+                login: None,
                 id: "r1".into(),
                 thread: THREAD.into(),
                 status: if status.is_running() {

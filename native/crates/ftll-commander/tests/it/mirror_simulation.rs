@@ -147,6 +147,7 @@ impl Origin {
                     grants: Vec::new(),
                     project_config: true,
                     resume_at: None,
+                    login: Default::default(),
                     activity: None,
                     forked_from: None,
                 },
@@ -180,6 +181,7 @@ impl Origin {
                 thread.running = Some(run.clone());
                 Some(Event::RunStarted {
                     run: Run {
+                        login: None,
                         id: run,
                         thread: thread.id.clone(),
                         status: RunStatus::Running,

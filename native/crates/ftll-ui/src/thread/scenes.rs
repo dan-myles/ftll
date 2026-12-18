@@ -44,6 +44,7 @@ pub struct Script {
 impl Script {
     pub fn run(&mut self, id: &str, status: RunStatus) -> &mut Self {
         self.runs.push(Run {
+            login: None,
             id: id.into(),
             thread: THREAD.into(),
             status,

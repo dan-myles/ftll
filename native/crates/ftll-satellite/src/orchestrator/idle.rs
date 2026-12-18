@@ -70,6 +70,7 @@ impl Timers {
                 self.0.remove(thread);
             }
             Event::ThreadDeleted { thread }
+            | Event::ThreadLoginChanged { thread, .. }
             | Event::ThreadConfigured { thread, .. }
             | Event::ThreadSessionStarted { thread, .. }
             | Event::ItemsRemoved { thread, .. }

@@ -44,6 +44,7 @@ const BACKEND_BATCH: usize = 256;
 pub(crate) type Live = broadcast::Sender<EventRecord>;
 
 pub(crate) struct Inner {
+    logins: Arc<crate::credentials::Logins>,
     pub(crate) store: Store,
     pub(crate) sessions: HashMap<SessionId, ThreadId>,
     /// Sessions that left `sessions` in this turn, for the backend to forget once it ends.
@@ -120,6 +121,24 @@ impl Inner {
 
 impl Inner {
     pub(crate) fn commit(&mut self, live: &Live, mut batch: Batch) -> Result<Vec<EventRecord>, RpcError> {
+        for event in &mut batch.events {
+            let (thread, login) = match event {
+                Event::RunStarted { run } => (&run.thread, &mut run.login),
+                Event::QueueAdded { thread, message } => (&*thread, &mut message.login),
+                Event::QueueReturned { message, .. } => {
+                    if let Some(item) = &message.item {
+                        message.login = self.store.outbound_login(item).map_err(internal)?;
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            if login.is_none()
+                && let Some(stored) = self.store.thread(thread).map_err(internal)?
+            {
+                *login = self.logins.effective(&stored);
+            }
+        }
         self.slots.report(&mut batch.events);
         let relocated = batch.relocate.clone();
         let records = self.store.append(batch).map_err(internal)?;
@@ -421,8 +440,10 @@ impl<B: Backend> Orchestrator<B> {
         // Thread transfer (H9)
         let transfer = crate::transfer::Transfers::load(&store)?;
         let log = store.log().clone();
+        let logins = Arc::new(crate::credentials::Logins::default());
         Ok(Arc::new_cyclic(|me| Self {
             inner: Arc::new(Mutex::new(Inner {
+                logins: logins.clone(),
                 store,
                 sessions,
                 unbound: Vec::new(),
@@ -465,7 +486,7 @@ impl<B: Backend> Orchestrator<B> {
             clones: crate::clone::Clones::default(),
             // Thread transfer (H9)
             transfer,
-            logins: Arc::default(),
+            logins,
         }))
     }
 
@@ -593,7 +614,7 @@ impl<B: Backend> Orchestrator<B> {
         }
         // Reads that change nothing need no receipt (git's: a diff can be large); an attachment's
         // bytes are never kept as one. Files panel: nor are file reads and searches.
-        if matches!(command, Command::ProjectList | Command::AttachmentRead { .. })
+        if matches!(command, Command::ProjectList | Command::AttachmentRead { .. } | Command::ThreadLogins { .. })
             || crate::git::is_read(&command)
             || crate::files::is_read(&command)
             // Projects and scripts
@@ -665,6 +686,17 @@ impl<B: Backend> Orchestrator<B> {
             self.transfer.refuse(thread)?;
         }
         match command {
+            // Per-thread login
+            #[cfg(unix)]
+            Command::ThreadLogins { thread } => self.thread_logins(thread).await,
+            #[cfg(unix)]
+            Command::ThreadLoginSet { thread, revision, selection } => {
+                self.set_thread_login(request, thread, revision, selection).await
+            }
+            #[cfg(not(unix))]
+            Command::ThreadLogins { .. } | Command::ThreadLoginSet { .. } => {
+                Err(RpcError::new(ErrorCode::Unsupported, "Thread logins aren't available on this machine."))
+            }
             Command::ProjectList => Ok(Reply::Projects {
                 projects: self.read(|store| store.projects()).await.map_err(internal)?,
             }),

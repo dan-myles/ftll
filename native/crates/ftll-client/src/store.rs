@@ -267,6 +267,12 @@ impl Shell {
                     t.pr = None;
                 }
             }
+            // Per-thread login
+            Event::ThreadLoginChanged { thread, login } => {
+                if let Some(t) = self.threads.iter_mut().find(|t| &t.id == thread) {
+                    t.login.clone_from(login);
+                }
+            }
             // Resume at reset (U6)
             Event::ThreadResumeSet { thread, resume } => {
                 if let Some(t) = self.threads.iter_mut().find(|t| &t.id == thread) {
@@ -476,6 +482,8 @@ impl ThreadView {
                 self.thread.pr = Some(pr.clone());
             }
             Event::ThreadPrUnlinked { .. } => self.thread.pr = None,
+            // Per-thread login
+            Event::ThreadLoginChanged { login, .. } => self.thread.login.clone_from(login),
             // Resume at reset (U6)
             Event::ThreadResumeSet { resume, .. } => self.thread.resume_at = *resume,
             // Issues (N3)

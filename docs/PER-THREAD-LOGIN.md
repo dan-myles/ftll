@@ -53,6 +53,19 @@ removes them on revocation. It never gets OAuth refresh tokens.
 `scripts/e2e/cliproxy.sh` uses a local upstream. The checks cover request routing and
 credential isolation. They do not check hosted model availability or billing.
 
+## Choosing a login
+
+On a machine that supports thread logins, run `ftll accounts thread THREAD` to see
+the current choice and the Vault logins available for the thread's model. Append
+an account ID to pin that version or `default` to follow the machine again.
+OpenCode keeps this control disabled until it can enforce the route at dispatch.
+
+An outside device with operate access can use `ftll_thread` to call `login_set`
+with the revision from `logins` and a selection of `"default"` or
+`{"pin":{"account":"acc_example","version":7}}`. In-thread agents cannot switch
+logins. A stale revision or account version requires a fresh choice. Finish any
+running work, answer pending requests and clear the queue before switching.
+
 ## Release and license
 
 CLIProxyAPI v8.1.31 ships under the [MIT license](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.31/LICENSE).

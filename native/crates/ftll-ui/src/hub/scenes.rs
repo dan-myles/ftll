@@ -293,6 +293,7 @@ fn chat(s: &mut State) {
             thread: pm_thread(),
             runs: vec![
                 Run {
+                    login: None,
                     id: "r1".into(),
                     thread: PM.into(),
                     status: RunStatus::Completed,
@@ -300,6 +301,7 @@ fn chat(s: &mut State) {
                     ended_at: Some(SCENE_EPOCH - 7 * 60_000 + 18_000),
                 },
                 Run {
+                    login: None,
                     id: "rb".into(),
                     thread: PM.into(),
                     status: RunStatus::Completed,
@@ -307,6 +309,7 @@ fn chat(s: &mut State) {
                     ended_at: Some(SCENE_EPOCH - 5 * 60_000 + 9_000),
                 },
                 Run {
+                    login: None,
                     id: "r2".into(),
                     thread: PM.into(),
                     status: RunStatus::Running,
@@ -412,6 +415,7 @@ pub fn overview(s: &mut State) {
             .into_iter()
             .enumerate()
             .map(|(i, (start, end))| Run {
+                login: None,
                 id: format!("{id}-{i}").as_str().into(),
                 thread: thread.id.clone(),
                 status: if end == 0 {

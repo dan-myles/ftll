@@ -173,6 +173,18 @@ fn a_database_from_main_upgrades_in_place_and_loses_nothing() {
     assert!(shell.projects[0].sidebar.pinned);
     assert_eq!(shell.threads.len(), 5);
     assert_eq!(shell.seq, Seq(49));
+    assert!(shell.threads.iter().all(|t| t.login == Default::default()));
+    assert_eq!(
+        store
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM runs WHERE json_extract(json, '$.login') IS NOT NULL",
+                [],
+                |row| row.get::<_, u64>(0)
+            )
+            .unwrap(),
+        0
+    );
     assert!(
         shell
             .threads
@@ -246,4 +258,33 @@ async fn a_satellite_serves_a_database_from_main() {
         other => panic!("expected search results, got {other:?}"),
     }
     daemon.stop();
+}
+
+#[test]
+fn an_outbox_message_before_thread_logins_keeps_its_id_and_follows_the_default() {
+    use ftll_satellite::store::schema::SATELLITE;
+    let dir = tempfile::tempdir().unwrap();
+    let path = fixture_in(dir.path());
+    let before = ftll_store::Subject {
+        steps: &SATELLITE.steps[..10],
+        ..SATELLITE
+    };
+    let db = ftll_store::Store::open(&path, &[&before]).unwrap();
+    db.conn()
+        .execute(
+            r#"INSERT INTO outbox (item, thread, session, message, json)
+               SELECT i.id, i.thread, s.session, 'msg_before', '{"text":"pending","attachments":[]}'
+               FROM items i JOIN sessions s ON i.thread = s.thread LIMIT 1"#,
+            [],
+        )
+        .unwrap();
+    drop(db);
+    let upgraded = Store::open(&path).unwrap();
+    let threads = upgraded.outbox_threads().unwrap();
+    assert_eq!(threads.len(), 1);
+    let pending = upgraded.outbox(&threads[0]).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].message, "msg_before");
+    assert_eq!(pending[0].prompt.text, "pending");
+    assert_eq!(pending[0].login, None);
 }

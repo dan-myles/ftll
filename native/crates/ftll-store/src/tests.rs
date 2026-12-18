@@ -40,6 +40,7 @@ fn thread() -> Thread {
         grants: Vec::new(),
         project_config: true,
         resume_at: None,
+        login: Default::default(),
         activity: None,
         forked_from: None,
     }
@@ -47,6 +48,7 @@ fn thread() -> Thread {
 
 fn reply_streaming() -> Vec<Event> {
     let run = Run {
+        login: None,
         id: "run1".into(),
         thread: "t1".into(),
         status: RunStatus::Running,
@@ -368,6 +370,7 @@ fn a_relayed_event_takes_this_logs_next_seq_and_changes_no_projection() {
 fn a_snapshot_carries_the_composer_state_its_events_left() {
     let mut store = Store::open_in_memory(&[]).unwrap();
     let queued = |id: &str| ftll_protocol::QueuedMessage {
+        login: None,
         waiting_for_slot: false,
         command: None,
         id: id.into(),

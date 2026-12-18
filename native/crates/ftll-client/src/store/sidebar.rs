@@ -88,6 +88,7 @@ mod tests {
             issue: None,
             machine: None,
             resume_at: None,
+            login: Default::default(),
             activity: None,
             forked_from: None,
         }
@@ -188,6 +189,7 @@ mod tests {
             3,
             Event::RunStarted {
                 run: ftll_protocol::Run {
+                    login: None,
                     id: "r1".into(),
                     thread: "b".into(),
                     status: ftll_protocol::RunStatus::Running,

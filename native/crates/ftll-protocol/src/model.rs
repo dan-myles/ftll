@@ -132,6 +132,9 @@ pub struct Thread {
     /// limit resets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_at: Option<ResumeAt>,
+    // Per-thread login
+    #[serde(default, skip_serializing_if = "crate::credential::ThreadLogin::untouched")]
+    pub login: crate::credential::ThreadLogin,
     // Thread groups (N1)
     /// The group it is in, by name ([`crate::sidebar::group_name`]), when it is in one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -197,6 +200,9 @@ impl RunOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
+    /// Vault login captured at admission, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<crate::credential::Pin>,
     pub id: RunId,
     pub thread: ThreadId,
     pub status: RunStatus,

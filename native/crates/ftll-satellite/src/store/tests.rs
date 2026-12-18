@@ -40,6 +40,7 @@ fn thread() -> Thread {
         grants: Vec::new(),
         project_config: true,
         resume_at: None,
+        login: Default::default(),
         activity: None,
         forked_from: None,
     }
@@ -61,6 +62,7 @@ fn seeded(store: &mut Store) {
 
 fn start_run_with_reply(store: &mut Store) {
     let run = Run {
+        login: None,
         id: "run1".into(),
         thread: "t1".into(),
         status: RunStatus::Running,

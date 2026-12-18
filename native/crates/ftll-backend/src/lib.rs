@@ -165,6 +165,7 @@ pub struct Capabilities {
     pub interrupt: bool,
     pub permissions: bool,
     pub multiple_accounts: bool,
+    pub thread_login: bool,
     pub custom_mcp_tools: bool,
     // Sidebar & thread management
     /// [`Backend::generate_title`] works.

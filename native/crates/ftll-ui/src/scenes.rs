@@ -1038,6 +1038,7 @@ pub(crate) fn thread(id: &str, project: &str, title: &str, status: ThreadStatus)
         grants: Vec::new(),
         project_config: true,
         resume_at: None,
+        login: Default::default(),
         activity: None,
         forked_from: None,
     }
@@ -1155,6 +1156,7 @@ pub fn streaming(s: &mut State) {
                 ThreadStatus::Running,
             ),
             runs: vec![Run {
+                login: None,
                 id: "r1".into(),
                 thread: "t-stream".into(),
                 status: RunStatus::Running,

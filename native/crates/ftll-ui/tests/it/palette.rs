@@ -95,6 +95,7 @@ fn shell(threads: usize) -> State {
                     sidebar: Default::default(),
                     machine: None,
                     resume_at: None,
+                    login: Default::default(),
                     activity: None,
                     forked_from: None,
                 })

@@ -237,6 +237,8 @@ impl MachineCommand {
             | C::GitPrWatch { thread, .. }
             | C::GitPrRefresh { thread }
             // Composer
+            | C::ThreadLogins { thread }
+            | C::ThreadLoginSet { thread, .. }
             | C::ThreadConfigure { thread, .. }
             | C::ThreadCompact { thread }
             | C::ThreadClear { thread }

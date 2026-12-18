@@ -63,6 +63,7 @@ fn thread(id: &str, project: &str, title: &str, status: ThreadStatus, shelf: She
         project_config: true,
         variant: Default::default(),
         resume_at: None,
+        login: Default::default(),
         activity: None,
         forked_from: None,
     }
@@ -455,6 +456,7 @@ pub fn hill(s: &mut State) {
             thread,
             runs: vec![
                 Run {
+                    login: None,
                     id: "r1".into(),
                     thread: SELECTED.into(),
                     status: RunStatus::Completed,
@@ -462,6 +464,7 @@ pub fn hill(s: &mut State) {
                     ended_at: Some(T0 + 394_000),
                 },
                 Run {
+                    login: None,
                     id: "r2".into(),
                     thread: SELECTED.into(),
                     status: RunStatus::Running,

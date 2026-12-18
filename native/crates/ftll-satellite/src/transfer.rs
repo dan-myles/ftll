@@ -176,8 +176,10 @@ impl Transfers {
 /// The thread a command would change, when it changes one: reads pass while a thread moves.
 pub(crate) fn changes(command: &MachineCommand) -> Option<&ThreadId> {
     use ftll_protocol::placement::Target;
-    if matches!(command, MachineCommand::AttachmentRead { .. })
-        || crate::git::is_read(command)
+    if matches!(
+        command,
+        MachineCommand::AttachmentRead { .. } | MachineCommand::ThreadLogins { .. }
+    ) || crate::git::is_read(command)
         || crate::files::is_read(command)
         || matches!(command, MachineCommand::Repo(repo) if repo.is_read())
     {
@@ -577,17 +579,7 @@ impl<B: Backend> Orchestrator<B> {
             }
             // An ask (OpenCode can ask on its own, with no run) or a subagent card still open:
             // its answer would have the agent act here after the thread left.
-            let open: Option<i64> = inner
-                .store
-                .conn()
-                .query_row(
-                    "SELECT 1 FROM items WHERE thread = ?1 AND status = 'running' LIMIT 1",
-                    [t.as_str()],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(sql)?;
-            if open.is_some() {
+            if inner.store.has_running_items(&t).map_err(internal)? {
                 return Err(conflict(format!(
                     "“{title}” waits on an answer from you. Answer it first, then move it."
                 )));

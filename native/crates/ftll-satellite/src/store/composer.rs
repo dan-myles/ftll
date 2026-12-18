@@ -42,6 +42,7 @@ fn one<T: serde::de::DeserializeOwned>(
 /// takes only once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outbound {
+    pub login: Option<ftll_protocol::credential::Pin>,
     pub item: TurnItemId,
     pub thread: ThreadId,
     pub session: SessionId,
@@ -421,13 +422,15 @@ pub(super) fn save_outbound(tx: &Transaction<'_>, outbound: &Outbound) -> Result
     };
     // A message back from the queue replaces its own row.
     tx.execute(
-        "INSERT OR REPLACE INTO outbox (item, thread, session, message, json) VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT OR REPLACE INTO outbox (item, thread, session, message, json, login)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             outbound.item.as_str(),
             outbound.thread.as_str(),
             outbound.session.0,
             outbound.message,
-            serde_json::to_string(&stored)?
+            serde_json::to_string(&stored)?,
+            outbound.login.as_ref().map(serde_json::to_string).transpose()?
         ],
     )?;
     tx.execute(
@@ -488,7 +491,7 @@ impl Store {
         let linked = match &message.item {
             Some(item) => {
                 let outbound = self.outbound_rows(
-                    "SELECT item, thread, session, message, json FROM outbox WHERE item = ?1",
+                    "SELECT item, thread, session, message, json, login FROM outbox WHERE item = ?1",
                     item.as_str(),
                 )?;
                 self.item(item)?.zip(outbound.into_iter().next())
@@ -510,6 +513,19 @@ impl Store {
             .prepare_cached("SELECT thread FROM queue GROUP BY thread ORDER BY MIN(rowid)")?;
         let rows = statement.query_map([], |row| row.get(0).map(ThreadId))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn outbound_login(&self, item: &TurnItemId) -> Result<Option<ftll_protocol::credential::Pin>> {
+        let login: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT login FROM outbox WHERE item = ?1",
+                [item.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        login.map(json).transpose()
     }
 
     /// Threads with messages admitted that the backend may not have, not counting failed ones, by
@@ -567,7 +583,7 @@ impl Store {
     /// The thread's messages waiting to reach the backend, in the order they were admitted.
     pub fn outbox(&self, thread: &ThreadId) -> Result<Vec<Outbound>> {
         self.outbound_rows(
-            "SELECT item, thread, session, message, json FROM outbox
+            "SELECT item, thread, session, message, json, login FROM outbox
              WHERE thread = ?1 AND failed IS NULL AND discarded = 0 AND queued IS NULL AND stopped = 0
              ORDER BY rowid",
             thread.as_str(),
@@ -588,7 +604,7 @@ impl Store {
             return Ok(None);
         };
         let row = self.outbound_rows(
-            "SELECT item, thread, session, message, json FROM outbox WHERE item = ?1",
+            "SELECT item, thread, session, message, json, login FROM outbox WHERE item = ?1",
             item.as_str(),
         )?;
         Ok(row.into_iter().next().map(|row| (row, failed)))
@@ -670,14 +686,16 @@ impl Store {
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?,
+                row.get::<_, Option<String>>(5)?,
             ))
         })?;
         let rows: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
         rows.into_iter()
-            .map(|(item, thread, session, message, prompt)| {
+            .map(|(item, thread, session, message, prompt, login)| {
                 let stored: StoredPrompt = json(prompt)?;
                 let attachments = load_blobs(self.conn(), &item_owner(&item), stored.attachments)?;
                 Ok(Outbound {
+                    login: login.map(json).transpose()?,
                     item: TurnItemId(item),
                     thread: ThreadId(thread),
                     session: SessionId(session),
@@ -746,7 +764,7 @@ impl Store {
     /// The thread's messages from before a restart whose run the user stopped, oldest first.
     pub fn stopped_outbox(&self, thread: &ThreadId) -> Result<Vec<Outbound>> {
         self.outbound_rows(
-            "SELECT item, thread, session, message, json FROM outbox
+            "SELECT item, thread, session, message, json, login FROM outbox
              WHERE thread = ?1 AND failed IS NULL AND discarded = 0 AND queued IS NULL AND stopped = 1
              ORDER BY rowid",
             thread.as_str(),
@@ -891,6 +909,7 @@ mod tests {
             pr: Default::default(),
             issue: None,
             resume_at: None,
+            login: Default::default(),
             activity: None,
             forked_from: None,
         };
@@ -917,6 +936,7 @@ mod tests {
 
     fn queued(id: &str) -> QueuedMessage {
         QueuedMessage {
+            login: None,
             waiting_for_slot: false,
             command: None,
             error: None,
@@ -1005,6 +1025,7 @@ mod tests {
             data: vec![7u8; 300_000].into(),
         };
         let outbound = Outbound {
+            login: None,
             item: "i1".into(),
             thread: thread.clone(),
             session: SessionId("s".into()),
@@ -1097,6 +1118,7 @@ mod tests {
                 ended_at: None,
             };
             let outbound = Outbound {
+                login: None,
                 item: id.into(),
                 thread: thread.clone(),
                 session: SessionId("s".into()),
@@ -1208,6 +1230,7 @@ mod tests {
             ended_at: None,
         };
         let outbound = Outbound {
+            login: None,
             item: "i1".into(),
             thread: thread.clone(),
             session: SessionId("s".into()),
