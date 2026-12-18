@@ -670,6 +670,9 @@ struct Live {
     flows: Option<RequestId>,
     /// Whether this link's other side is a commander.
     commander: bool,
+    // The generative canvas (G1)
+    /// The canvas revision this link has passed on, so a patch that doesn't follow it resyncs.
+    canvas: Option<u64>,
 }
 
 /// The end of something started on a link, reported back to the connection's loop.
@@ -1004,6 +1007,20 @@ impl Connection {
         self.live.link.as_ref().filter(|link| !link.is_closed())
     }
 
+    // The generative canvas (G1)
+    /// Ends `subscription` and follows the canvas again from the revision held.
+    fn resync_canvas(&mut self, subscription: RequestId) {
+        tracing::info!(held = ?self.live.canvas, "a canvas patch didn't follow; following again from the revision held");
+        self.live.subscriptions.remove(&subscription);
+        if let Some(link) = self.link() {
+            let body = Request::Unsubscribe { subscription };
+            if let Ok(reply) = link.start_request(request(new_request_id(), body), REQUEST_WAIT) {
+                tokio::spawn(reply.reply());
+            }
+        }
+        let _ = self.subscribe(Topic::Canvas, None);
+    }
+
     /// Starts a subscription on the live link. `Err` only when the link is gone.
     fn subscribe(&mut self, topic: Topic, after: Option<Seq>) -> Result<(), LinkError> {
         let Some(link) = self.link().cloned() else {
@@ -1023,7 +1040,7 @@ impl Connection {
             // The generative canvas (G1)
             Topic::Canvas => Request::SubscribeCanvas {
                 conversation: ftll_protocol::canvas::CHIEF.into(),
-                after: None,
+                after: self.live.canvas,
             },
             Topic::Thread(thread) => {
                 self.live.by_thread.insert(thread.clone(), id.clone());
@@ -1468,9 +1485,32 @@ impl Connection {
             | StreamItem::Board(_)
             // The fleet map (V2): nor are link samples.
             | StreamItem::Flows(_)
-            // The generative canvas (G1): it has revisions of its own.
-            | StreamItem::Canvas(_) => {
+ => {
                 emit(&self.sink, Update::Stream { topic, item });
+                return;
+            }
+            // The generative canvas (G1): it has revisions of its own. A patch that doesn't
+            // follow what was passed on is held back, and the subscription starts again from the
+            // revision held: the Construct replays what is missing, or sends a snapshot.
+            StreamItem::Canvas(down) => {
+                let follows = match &**down {
+                    ftll_protocol::canvas::Down::Snapshot { document, .. } => {
+                        self.live.canvas = Some(document.revision);
+                        true
+                    }
+                    ftll_protocol::canvas::Down::Patch { patch, .. } => {
+                        let follows = self.live.canvas == Some(patch.base);
+                        if follows {
+                            self.live.canvas = Some(patch.revision);
+                        }
+                        follows
+                    }
+                };
+                if follows {
+                    emit(&self.sink, Update::Stream { topic, item });
+                } else {
+                    self.resync_canvas(subscription);
+                }
                 return;
             }
             // Files panel: a search's last batch ends it.

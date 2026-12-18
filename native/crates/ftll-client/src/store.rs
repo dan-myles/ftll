@@ -678,16 +678,18 @@ impl Store {
             (Topic::Board, StreamItem::Board(page)) => self.board = Some(*page),
             // The fleet map (V2)
             (Topic::Flows, StreamItem::Flows(flows)) => self.flows = Some(*flows),
-            // The generative canvas (G1): a patch that doesn't follow what the app holds is
-            // dropped with the document, and the next link's subscription brings a snapshot.
+            // The generative canvas (G1): the connection passes on only patches that follow, and
+            // resyncs otherwise, so the canvas shown stays until the missing patches arrive.
             (Topic::Canvas, StreamItem::Canvas(down)) => match *down {
                 ftll_protocol::canvas::Down::Snapshot { document, .. } => self.canvas = Some(*document),
                 ftll_protocol::canvas::Down::Patch { patch, .. } => {
                     if let Some(doc) = self.canvas.as_mut()
                         && let Err(refusal) = doc.apply(&patch)
                     {
-                        tracing::warn!(?refusal, "a canvas patch didn't apply; waiting for a snapshot");
-                        self.canvas = None;
+                        tracing::warn!(
+                            ?refusal,
+                            "a canvas patch didn't apply; keeping the canvas until it resyncs"
+                        );
                     }
                 }
             },
