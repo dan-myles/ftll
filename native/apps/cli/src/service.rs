@@ -328,12 +328,15 @@ pub fn output_within(mut command: Command, patience: Duration) -> std::io::Resul
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    let (closed, wake) = std::sync::mpsc::channel();
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        let closed = closed.clone();
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
             if let Some(mut pipe) = pipe {
                 let _ = pipe.read_to_end(&mut bytes);
             }
+            let _ = closed.send(());
             bytes
         })
     };
@@ -362,7 +365,7 @@ pub fn output_within(mut command: Command, patience: Duration) -> std::io::Resul
                 format!("it did not finish within {}s", patience.as_secs()),
             ));
         }
-        std::thread::sleep(Duration::from_millis(20));
+        let _ = wake.recv_timeout(Duration::from_millis(20));
     };
     Ok(std::process::Output {
         status,
