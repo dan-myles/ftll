@@ -449,7 +449,7 @@ an approval.
 Iris's wish (`chat left|right|float …`) is in the document; the person's own drag or resize of the
 conversation's edge is the app's, per device. The app merges them when it draws: the person's
 placement wins until they choose "Use Iris's layout". The bounds live in one function
-(`ftll-canvas::chat::place`): width 520 pt to the smaller of 560 pt and 45 % of the canvas; height
+(`ftll-canvas::chat::place`): width at least 520 pt (40 % of a narrower canvas, never under 400 pt) up to the smaller of 560 pt and 45 % of the canvas; height
 at least 60 % of the canvas or 420 pt; a floating chat stays fully inside the canvas. Construct
 mode is full screen: the canvas is the whole window and the rail floats over its left edge, so a
 conversation on the left starts 104 pt in, clear of it. Docked, the conversation lies on the field

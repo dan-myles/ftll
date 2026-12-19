@@ -99,7 +99,9 @@ pub fn view_with(s: &State, th: &Theme, window: (f32, f32), tail: Option<El>) ->
     } else {
         let chief = s.chief_selected();
         let brief = chief.then(|| crate::chief::brief::catch_up(s, th)).flatten();
-        let request = (chief && brief.is_none())
+        // The generative canvas (G1): while the decision's confirms are by the conversation, its
+        // queue card would only repeat them.
+        let request = (chief && brief.is_none() && tail.is_none())
             .then(|| crate::chief::brief::request(s, th))
             .flatten();
         let split = side::split(s, window);

@@ -38,7 +38,13 @@ impl Canvas {
         let pick = primary(doc, focused.as_ref(), queue);
         let mut chips: Vec<(Chip, &Node, Press)> = Vec::new();
         for node in &doc.nodes {
-            if root_of(doc, node) != focused.as_ref() || !matches!(node.act, Some(Intent::Decide { .. })) {
+            // An option answers in its own words when it has no entry; the rest answer the queue.
+            let answers = match &node.act {
+                Some(Intent::Decide { .. }) => true,
+                Some(Intent::Say) => node.kind == "option",
+                _ => false,
+            };
+            if root_of(doc, node) != focused.as_ref() || !answers {
                 continue;
             }
             match node.kind.as_str() {
@@ -64,8 +70,11 @@ impl Canvas {
         if chips.is_empty() {
             return None;
         }
-        // Iris's pick first, then the alternatives in the order Iris drew them.
+        // Iris's pick first, then the alternatives in the order Iris drew them, each choice once
+        // (a `decide` chip often repeats an option's words).
         chips.sort_by_key(|(chip, _, _)| !chip.primary);
+        let mut seen = std::collections::HashSet::new();
+        chips.retain(|(chip, _, _)| seen.insert(chip.words.trim().to_owned()));
         let revision = doc.revision;
         Some(
             row()

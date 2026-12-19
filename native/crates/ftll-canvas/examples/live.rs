@@ -520,7 +520,9 @@ fn press(
         .find(|n| n.kind == "option" && matches!(n.props.get("recommended"), Some(Value::Bool(true))))
         .cloned()
     else {
+        // Still a picture of the live Construct: the canvas Iris left, with no press.
         eprintln!("no recommended option to press");
+        snap(port, out, "construct-live", "unpressed", "4");
         return;
     };
     let entry = match &option.act {
