@@ -196,12 +196,13 @@ opt-level = 2
 # for every dependency was a third of a cold build and 2 GB of target/.
 debug = "line-tables-only"
 
-# Rune's builder is generic, so most UI code is compiled in ftll-ui itself. At opt-level 0 a
-# 500-thread sidebar takes 2.2 ms to build on CI; at 1 it takes about what release does.
+# Level 0 cut a one-line sidebar rebuild from 14.4 s to 3.1 s. With 500 threads the warm
+# view went from 0.023 to 0.029 ms, indexing from 0.22 to 0.46 ms and scrolling from 0.37
+# to 0.41 ms. That leaves room in an 8.3 ms frame. The old timing test is gone. See docs/CHECKS.md.
 [profile.dev.package.ftll-ui]
-opt-level = 1
+opt-level = 0
 
-# The design system's parts build every row ftll-ui draws, so they get the same treatment.
+# Level 0 here gave no repeatable improvement on edits to row components.
 [profile.dev.package.ftll-design]
 opt-level = 1
 
