@@ -313,18 +313,21 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
 /// A `file_change` item: one card per changed file, each with its diff.
 pub fn view(s: &State, th: &Theme, item: &TurnItem, path: &str, diffs: &[FilePatch]) -> El {
     let key = format!("item-{}", item.id);
-    if diffs.is_empty() {
-        let verb = match item.status {
-            ItemStatus::Running => th.tr("Editing"),
-            ItemStatus::Failed => th.tr("Failed to edit"),
-            ItemStatus::Completed => th.tr("Edited"),
-        };
-        return col()
-            .key(key)
-            .w_full()
-            .child(tools::line_row(s, th, item, [verb, verb], path, None));
+    let verb = match item.status {
+        ItemStatus::Running => th.tr("Editing"),
+        ItemStatus::Failed => th.tr("Failed to edit"),
+        ItemStatus::Completed => th.tr("Edited"),
+    };
+    let toggle = (!diffs.is_empty()).then(|| format!("patches-{}", item.id));
+    let open = toggle.as_ref().is_some_and(|key| s.transcript.is_expanded(key));
+    let mut cards = col()
+        .key(key)
+        .w_full()
+        .gap(space::X2)
+        .child(tools::line_row(s, th, item, verb, path, toggle));
+    if !open {
+        return cards;
     }
-    let mut cards = col().key(key).w_full().gap(space::X2);
     for (index, diff) in diffs.iter().enumerate() {
         cards = cards.child(file_card(s, th, item, index, diff));
     }

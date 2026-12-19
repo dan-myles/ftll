@@ -198,7 +198,7 @@ pub struct Timeline {
     /// The first turn of each run (`None` for items of no run).
     first_turn: HashMap<Option<RunId>, usize>,
     /// Each run's place in the thread's runs; the first run of an id wins.
-    run_at: HashMap<RunId, usize>,
+    pub(super) run_at: HashMap<RunId, usize>,
     /// The thread's runs and items at the last build, with the id of the last of each: more of
     /// both since then, and the same last ones in place, means nothing moved.
     built_runs: usize,
@@ -683,12 +683,18 @@ impl Timeline {
             let changes = rest
                 .iter()
                 .any(|&i| matches!(body(i), TurnItemBody::FileChange { .. }));
-            let worked = rest.iter().any(|&i| Some(i) != last_reply && is_work(body(i)));
+            // Keep short sequences of calls in the conversation. Longer turns,
+            // reasoning and intermediate replies still have a disclosure.
+            let calls = rest.iter().filter(|&&i| is_tool(body(i))).count();
+            let worked = calls > FOLD_OVER
+                || rest
+                    .iter()
+                    .any(|&i| Some(i) != last_reply && is_work(body(i)) && !is_tool(body(i)));
             let shown: Vec<usize> = rest
                 .iter()
                 .copied()
                 .filter(|&i| !matches!(body(i), TurnItemBody::FileChange { .. }))
-                .filter(|&i| open || Some(i) == last_reply || !is_work(body(i)))
+                .filter(|&i| !worked || open || Some(i) == last_reply || !is_work(body(i)))
                 .collect();
             self.emit(view, expanded, asked, 0, &mut rows, &mut folded);
             if worked {
@@ -697,7 +703,6 @@ impl Timeline {
                 }
                 *self.heads.entry(at).or_default() += 1;
                 self.headed.insert(at);
-                let calls = rest.iter().filter(|&&i| is_tool(body(i))).count();
                 rows.push(Row::TurnHead { run: at, open, calls });
             }
             self.emit(view, expanded, &shown, 0, &mut rows, &mut folded);

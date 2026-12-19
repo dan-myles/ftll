@@ -170,6 +170,7 @@ impl TranscriptState {
             Intent::OpenFile(file) => match view.and_then(|v| changed_file(v, &file.path)) {
                 Some((item, index)) => {
                     self.expanded.insert(format!("diff-{item}-{index}"));
+                    self.expanded.insert(format!("patches-{item}"));
                     // In a finished turn the file sits in its changes card: open its row, and
                     // the card if it was folded.
                     self.expanded.insert(format!("file-{item}-{index}"));

@@ -253,6 +253,7 @@ pub const SCENES: &[Scene] = &[
     ("projects", projects),
     ("code-idle", code::idle),
     ("code-streaming", code::streaming),
+    ("code-approval", code::approval),
     ("streaming", streaming),
     ("demo", streaming),
     ("es-demo", |s| {

@@ -777,7 +777,7 @@ fn transcript(s: &State, th: &Theme, from: usize) -> El {
         .pt(if s.chief_selected() {
             58.
         } else if from == 0 {
-            space::X10
+            28.
         } else {
             space::X6
         })
@@ -966,6 +966,11 @@ fn live(s: &State, th: &Theme) -> El {
     let last = s.thread().and_then(|view| view.items.last());
     let writing =
         last.is_some_and(|i| matches!(i.body, TurnItemBody::AssistantMessage { streaming: true, .. }));
+    let elapsed = s
+        .thread()
+        .and_then(|view| view.runs.last())
+        .filter(|run| run.ended_at.is_none() && run.status == ftll_protocol::RunStatus::Running)
+        .map(|run| s.sidebar.now().saturating_sub(run.started_at).max(0) / 1_000);
     let resuming = recovery::resuming(s);
     let starting = s
         .thread()
@@ -1004,7 +1009,7 @@ fn live(s: &State, th: &Theme) -> El {
                         .min_w(0.)
                         .gap(space::X2)
                         .center_y()
-                        .child(parts::lamp(th, parts::Lamp::Live, 7.).key("live-mark"))
+                        .child(code::activity(th).key("live-mark"))
                         .child(
                             text::clipped(th, label, text::TURN_DETAIL)
                                 .key(if resuming { "live-resuming" } else { "live-verb" })
@@ -1021,22 +1026,30 @@ fn live(s: &State, th: &Theme) -> El {
                 row()
                     .center_y()
                     .gap(space::X2)
-                    .child(parts::lamp(th, parts::Lamp::Live, 7.).key("live-mark"))
+                    .child(code::activity(th).key("live-mark"))
                     .child(
                         text::line(th, label, text::UI_STRONG)
                             .key("live-verb")
                             .w(width(th.tr("Writing")).max(width(th.tr("Working"))).ceil())
-                            .color(th.live)
+                            .color(brand::palette(th).sage)
                             .motion_intent(rune::MotionIntent::CUT),
                     )
             },
         ))
-        .child(parts::thinking(
-            th,
-            dither::id::HOST,
-            s.appearance.pacer.tick(),
-            th.live,
-        ))
+        .children(
+            elapsed.map(|seconds| {
+                text::line(th, format!("{seconds}s"), brand::mono(12., 400., 20.)).color(th.ink3)
+            }),
+        )
+        .child(
+            parts::thinking(
+                th,
+                dither::id::HOST,
+                s.appearance.pacer.tick(),
+                brand::palette(th).sage,
+            )
+            .size(118., 6.),
+        )
 }
 
 /// Attach the byline to the first visible part of the reply. Expanding work keeps it
@@ -1044,7 +1057,7 @@ fn live(s: &State, th: &Theme) -> El {
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 struct Byline<'a> {
     backend: &'a str,
-    machine: Option<&'a str>,
+    elapsed: Option<i64>,
     started: Option<ftll_protocol::Millis>,
 }
 
@@ -1078,15 +1091,20 @@ fn byline<'a>(s: &'a State, view: &'a ftll_client::ThreadView, i: usize) -> Opti
         } => view.items[index].started_at,
         _ => return None,
     };
-    let machine = view
-        .thread
-        .machine
+    let run = view.items[index]
+        .run
         .as_ref()
-        .map(|id| crate::machines::machine(s, id).map_or(id.as_str(), |m| m.machine.display_name()));
+        .and_then(|id| s.transcript.timeline.run_at.get(id))
+        .and_then(|&at| view.runs.get(at));
+    let elapsed = if matches!(rows[i], Row::TurnHead { .. }) {
+        None
+    } else {
+        run.and_then(|r| r.ended_at.map(|end| end.saturating_sub(r.started_at).max(0)))
+    };
     Some(Byline {
         backend: &view.thread.backend,
-        machine,
-        started,
+        elapsed,
+        started: run.map(|r| r.started_at).or(started),
     })
 }
 
@@ -1106,16 +1124,24 @@ impl Byline<'_> {
             .w_full()
             .center_y()
             .gap(9.)
-            .children(ftll_design::theme::provider::mark(th, self.backend, 20.))
-            .child(text::clipped(th, name, text::AUTHOR).color(th.ink).shrink())
-            .children(
-                self.machine
-                    .map(|m| text::clipped(th, m, text::TURN_META).color(th.ink3).shrink()),
+            .children(ftll_design::theme::provider::mark(th, self.backend, 18.))
+            .child(
+                text::clipped(th, name, brand::geist(14., 550., 21.))
+                    .color(th.ink)
+                    .shrink(),
             )
-            .child(el().grow(1.))
+            .children(self.started.map(|at| {
+                text::line(
+                    th,
+                    crate::sidebar::threads::clock(at),
+                    brand::mono(12., 400., 19.),
+                )
+                .color(th.ink3)
+            }))
             .children(
-                self.started
-                    .map(|at| text::line(th, crate::sidebar::threads::clock(at), text::TIME).color(th.ink3)),
+                self.elapsed.map(|ms| {
+                    text::line(th, tools::format_ms(ms), brand::geist(12., 400., 19.)).color(th.ink3)
+                }),
             )
     }
 }
@@ -1133,8 +1159,14 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
     };
     // Approvals: a card also draws drafts, highlights and whether it is the one keys answer.
     let card = match *row_ {
-        Row::Item { index, .. } => crate::approvals::row_revision(s, &view.items[index]),
-        _ => (0, 0),
+        Row::Item { index, .. } if view.items[index].body.request().is_some() => Some((
+            crate::approvals::row_revision(s, &view.items[index]),
+            view.thread
+                .machine
+                .as_ref()
+                .map(|id| crate::machines::name_of(s, id)),
+        )),
+        _ => None,
     };
     // The space between rows sits on top of the lower one, never under the upper one: a row's
     // box ends where its content does, so a row whose words are all above the view is above it,
@@ -1202,7 +1234,7 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
                 Row::Item { index, depth } => (items::view(s, th, view, index, recovery), depth),
                 Row::Tool { index, depth, .. } => (tools::call(s, th, &view.items[index]), depth),
                 Row::Fold { first, hidden, depth } => (tools::fold(th, &view.items[first].id, hidden), depth),
-                Row::TurnEnd(run) => (items::turn_end(s, th, view, &view.runs[run], paused), 0),
+                Row::TurnEnd(run) => (items::turn_end(s, th, view, run, paused), 0),
                 Row::TurnHead { run, open, calls } => {
                     (items::turn_head(th, &view.runs[run], open, paused, calls), 0)
                 }
@@ -1213,7 +1245,7 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
                     .w_full()
                     .pt(lead)
                     .children(chief.map(|item| crate::chief::view::byline(th, item)))
-                    .gap(if author.is_some() { space::X6 } else { 0. })
+                    .gap(if author.is_some() { 12. } else { 0. })
                     .children(author.map(|a| a.view(th, key)))
                     .child(content),
                 // A subagent's work hangs under its card on a hairline, one step in per level.
@@ -1231,7 +1263,7 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
 }
 
 /// The space above a turn: a conversation's paragraph break.
-const TURN_GAP: f32 = space::X10;
+const TURN_GAP: f32 = 22.;
 
 /// The space under row `i`: none inside a run of tool lines, a little under an open subagent
 /// card (its work hangs right under it), the row gap otherwise.
@@ -1260,6 +1292,18 @@ fn gap_after(s: &State, view: &ftll_client::ThreadView, i: usize) -> f32 {
         return TURN_GAP;
     }
 
+    if user(i) && !s.chief_selected() {
+        // The hover actions already reserve the gap under a prompt.
+        return 0.;
+    }
+    if matches!(rows.get(i + 1), Some(Row::TurnEnd(_))) {
+        return space::X2;
+    }
+    if matches!(rows.get(i), Some(Row::Tool { .. }))
+        && matches!(rows.get(i+1),Some(Row::Item {index,..}) if matches!(view.items[*index].body,TurnItemBody::FileChange {..}))
+    {
+        return 0.;
+    }
     match rows.get(i) {
         Some(Row::Tool { last: false, .. } | Row::Fold { .. }) => 0.0,
         Some(&Row::Item { index, depth: 0 })
@@ -1272,7 +1316,8 @@ fn gap_after(s: &State, view: &ftll_client::ThreadView, i: usize) -> f32 {
         {
             space::X2
         }
-        _ => space::X6,
+        _ if s.chief_selected() => space::X6,
+        _ => 17.,
     }
 }
 

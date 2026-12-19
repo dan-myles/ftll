@@ -14,6 +14,10 @@ pub fn streaming(s: &mut State) {
     conversation(s, ThreadStatus::Running);
 }
 
+pub fn approval(s: &mut State) {
+    conversation(s, ThreadStatus::NeedsApproval);
+}
+
 fn conversation(s: &mut State, status: ThreadStatus) {
     use ThreadStatus::*;
     let running = status != Idle;
@@ -82,7 +86,11 @@ fn conversation(s: &mut State, status: ThreadStatus) {
         input,
         output: None,
         images: vec![],
-        metadata: Default::default(),
+        metadata: if name == "grep" {
+            serde_json::json!({"matches":4})
+        } else {
+            Default::default()
+        },
     };
     let mut bodies = vec![
         user("Where are streamed replies batched, and how often do they flush?"),
@@ -96,7 +104,29 @@ fn conversation(s: &mut State, status: ThreadStatus) {
         ),
     ];
     let followup = "Send the first token right away and keep batching the rest.";
-    if running {
+    if status == NeedsApproval {
+        bodies.extend([
+            user(followup),
+            super::hill::patch(
+                "native/crates/ftll-opencode/src/coalesce.rs",
+                &[("+", "    if self.first { self.flush(); }")],
+                1,
+                0,
+            ),
+            answer("I added two tests. I need permission to run them on this Mac."),
+            TurnItemBody::ApprovalRequest {
+                approval: "per_test".into(),
+                action: "shell".into(),
+                resources: vec!["cargo test -p ftll-opencode coalesce".into()],
+                decision: None,
+                kind: ftll_protocol::ApprovalKind::Command,
+                always: vec!["cargo test *".into()],
+                diff: None,
+                reason: None,
+                subagent: None,
+            },
+        ]);
+    } else if running {
         bodies.extend([
             user(followup),
             answer("I’ll send the first text delta of each run immediately and keep the 33 ms timer for later ones."),
@@ -117,7 +147,10 @@ fn conversation(s: &mut State, status: ThreadStatus) {
         .into_iter()
         .enumerate()
         .map(|(i, body)| {
-            let state = if matches!(body, TurnItemBody::AssistantMessage { streaming: true, .. }) {
+            let state = if matches!(
+                body,
+                TurnItemBody::AssistantMessage { streaming: true, .. } | TurnItemBody::ApprovalRequest { .. }
+            ) {
                 ItemStatus::Running
             } else {
                 ItemStatus::Completed

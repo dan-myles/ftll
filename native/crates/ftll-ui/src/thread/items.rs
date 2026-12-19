@@ -294,7 +294,7 @@ pub(super) fn view(
                 s,
                 th,
                 item,
-                [label, label],
+                label,
                 &format!("{action} {}", resources.join(", ")),
                 None,
             ))
@@ -744,17 +744,10 @@ pub fn turn_head(th: &Theme, run: &Run, open: bool, paused: bool, calls: usize) 
 
 /// Under a finished run's reply: Copy, Fork from here when the thread can fork, and the run's
 /// facts in mono. A run whose head already says how long it took leaves the time out here.
-pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run, paused: bool) -> El {
+pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, at: usize, paused: bool) -> El {
     let language = th.language;
-    let headed = view
-        .runs
-        .iter()
-        .position(|r| r.id == run.id)
-        .is_some_and(|at| s.transcript.timeline.headed.contains(&at));
-    let elapsed = run
-        .ended_at
-        .filter(|_| !headed)
-        .map(|end| tools::format_ms(end - run.started_at));
+    let run = &view.runs[at];
+    let headed = s.transcript.timeline.headed.contains(&at);
     let usage = s
         .transcript
         .timeline
@@ -772,7 +765,7 @@ pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run, paused: boo
         _ => None,
     };
     facts.extend(how.filter(|_| !headed).map(str::to_owned));
-    facts.extend(elapsed);
+
     facts.extend(usage);
     // The reply is gathered when Copy is pressed, so drawing a turn's end never scans the thread.
     let run_id = run.id.clone();

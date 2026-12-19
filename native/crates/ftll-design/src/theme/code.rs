@@ -90,3 +90,18 @@ pub fn activity(th: &Theme) -> El {
         .gap(2.)
         .children([5., 10., 7., 14.].map(|height| el().w(2.).h(height).fill(color)))
 }
+
+/// Waiting on a command, inset in the transcript.
+pub fn approval(th: &Theme, card: El) -> El {
+    let (fill, edge) = if th.dark {
+        (swatch("#1B1918"), swatch("#734F38"))
+    } else {
+        (swatch("#FCF3EC"), swatch("#C3977B"))
+    };
+    card.px(16.)
+        .pt(13.)
+        .pb(17.)
+        .radius(10.)
+        .fill(fill)
+        .border(1., edge)
+}

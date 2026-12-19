@@ -4,7 +4,11 @@ use rune::{El, el, row};
 
 /// Paper's outgoing prompt, aligned to the right of the reading column.
 pub fn message(th: &Theme, e: El) -> El {
-    e.px(17.).py(13.).radius(radius::BUBBLE).fill(th.bubble)
+    e.px(15.)
+        .py(10.)
+        .radius(radius::BUBBLE)
+        .fill(th.bubble)
+        .border(1., th.line)
 }
 
 /// A rule between groups of controls.

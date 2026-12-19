@@ -3,6 +3,7 @@
 //! its output as it streams.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use ftll_protocol::{ItemStatus, TurnItem, TurnItemBody, TurnItemId};
 use rune::{El, col, row};
 use serde_json::Value;
@@ -23,7 +24,6 @@ pub const DETAIL_INDENT: f32 = space::X5;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
     pub verb: &'static str,
-    pub alternate: &'static str,
     pub detail: String,
 }
 
@@ -31,20 +31,15 @@ fn str_in<'a>(input: &'a Value, fields: &[&str]) -> Option<&'a str> {
     fields.iter().find_map(|f| input.get(f).and_then(Value::as_str))
 }
 
-/// What a call did, from its name and input. Keep both tenses so the command
-/// can hold its position when the call finishes, in either language.
+/// What a call did, from its name and input.
 fn describe_in(language: crate::theme::Language, item: &TurnItem) -> Line {
-    let line = |running, done, detail| {
-        let (verb, alternate) = if item.status == ItemStatus::Running {
-            (running, done)
+    let line = |running, done, detail| Line {
+        verb: if item.status == ItemStatus::Running {
+            running
         } else {
-            (done, running)
-        };
-        Line {
-            verb,
-            alternate,
-            detail,
-        }
+            done
+        },
+        detail,
     };
     match &item.body {
         TurnItemBody::CommandExecution { command, .. } => line(
@@ -56,6 +51,7 @@ fn describe_in(language: crate::theme::Language, item: &TurnItem) -> Line {
             let detail = |fields: &[&str]| str_in(input, fields).unwrap_or_default().to_owned();
             match name.as_str() {
                 "read" | "view" => line("Reading", "Read", detail(&["path", "filePath", "file_path"])),
+                "edit" | "write" => line("Editing", "Edited", detail(&["filePath", "file_path", "path"])),
                 "grep" | "search" => {
                     let pattern = detail(&["pattern", "query"]);
                     let path = detail(&["path", "include"]);
@@ -119,6 +115,7 @@ pub fn duration(item: &TurnItem) -> Option<String> {
 pub fn format_ms(ms: i64) -> String {
     match ms {
         ..1_000 => format!("{ms}ms"),
+        1_000..60_000 if ms % 1000 == 0 => format!("{}s", ms / 1000),
         1_000..60_000 => format!("{:.1}s", ms as f64 / 1000.0),
         _ => format!("{}m {}s", ms / 60_000, (ms % 60_000) / 1000),
     }
@@ -141,6 +138,7 @@ fn kind(item: &TurnItem) -> &'static rune::Icon {
         TurnItemBody::FileChange { .. } => &icon::FILE_DIFF,
         TurnItemBody::Tool { name, .. } => match name.as_str() {
             "read" | "view" => &icon::FILE_TEXT,
+            "edit" | "write" => &icon::FILE_DIFF,
             "grep" | "search" => &icon::SEARCH,
             "glob" | "list" | "ls" => &icon::FILE_SEARCH,
             "webfetch" | "fetch" | "websearch" | "codesearch" => &icon::GLOBE,
@@ -183,13 +181,52 @@ pub fn in_workspace(s: &State, item: &TurnItem, text: &str) -> String {
     if inside == root { ".".to_owned() } else { inside }
 }
 
+/// Use values reported by the tool. An input limit alone says nothing about
+/// how many lines were actually returned.
+fn result(th: &Theme, item: &TurnItem) -> Option<El> {
+    let stat = |words: String| text::line(th, words, brand::mono(12., 400., 20.)).color(th.ink3);
+    match &item.body {
+        TurnItemBody::Tool { name, metadata, .. } if matches!(name.as_str(), "grep" | "search") => {
+            if let Some(n) = metadata.get("matches").and_then(Value::as_u64) {
+                return Some(stat(match n {
+                    1 => localized!(th, "1 match", "1 coincidencia"),
+                    _ => localized!(th, "{n} matches", "{n} coincidencias"),
+                }));
+            }
+        }
+        TurnItemBody::Tool { name, .. }
+            if matches!(name.as_str(), "read" | "view") && item.status == ItemStatus::Completed =>
+        {
+            return Some(stat(localized!(th, "1 file", "1 archivo")));
+        }
+        TurnItemBody::FileChange { diffs, .. } if !diffs.is_empty() => {
+            let (added, removed) = diffs.iter().fold((0u32, 0u32), |(a, d), file| {
+                (a.saturating_add(file.additions), d.saturating_add(file.deletions))
+            });
+            return Some(super::diff::counts(th, added, removed));
+        }
+        TurnItemBody::CommandExecution {
+            exit_code: Some(code),
+            ..
+        } => {
+            return Some(if *code == 0 {
+                stat(localized!(th, "Passed", "Correcto")).color(brand::palette(th).sage)
+            } else {
+                stat(localized!(th, "exit {code}", "salida {code}")).color(th.fail)
+            });
+        }
+        _ => {}
+    }
+    duration(item).map(stat)
+}
+
 /// One call's line: its pixel mark or kind, the verb, the target in mono, how long it took. `toggle` is
 /// the expansion key a press flips, when it has more to show.
 pub fn line_row(
     s: &State,
     th: &Theme,
     item: &TurnItem,
-    [verb, alternate]: [&str; 2],
+    verb: &str,
     detail: &str,
     toggle: Option<String>,
 ) -> El {
@@ -197,32 +234,38 @@ pub fn line_row(
     let detail = &in_workspace(s, item, detail);
     let status = status(item);
     let active = matches!(status, Status::Running | Status::Waiting);
-    let width = |word| rune::text::measure(word, &[], th.text(text::ACTIVITY), None).0;
+    let target = match &item.body {
+        TurnItemBody::FileChange { .. } => detail.rsplit('/').next().unwrap_or(detail),
+        TurnItemBody::Tool { name, .. } if matches!(name.as_str(), "read" | "view" | "write" | "edit") => {
+            detail.rsplit('/').next().unwrap_or(detail)
+        }
+        _ => detail,
+    };
     let mut line = row()
         .key(format!("line-{}", item.id))
         .w_full()
-        .h(47.)
-        .border_sides(glass::TOP, th.line)
+        .h(36.)
+        .border_sides(glass::BOTTOM, th.line)
         .gap(10.)
         .center_y()
         .child(lead(th, item, status))
         .child(motion::words(
             th,
-            text::line(th, verb.to_owned(), text::ACTIVITY)
+            text::line(th, verb.to_owned(), brand::geist(13., 500., 20.))
                 .key(format!("line-{}-verb", item.id))
-                .w(width(verb).max(width(alternate)).ceil())
                 .color(if active { th.status(status) } else { th.ink }),
         ))
         // The target follows its verb as one line: what, then on what, in mono.
         .child(
-            text::clipped(th, detail.to_owned(), text::TURN_META)
+            text::clipped(th, target, brand::mono(12.5, 400., 19.))
+                .help(detail.clone())
                 .key(format!("line-{}-detail", item.id))
                 // The mark says it failed; the path stays readable.
                 .color(th.ink3)
                 .shrink(),
         )
         .child(rune::el().grow(1.0))
-        .children(duration(item).map(|d| text::line(th, d, text::TURN_META).color(th.ink3)));
+        .children(result(th, item));
     if let Some(key) = toggle {
         let anchor = format!("line-{}", item.id);
         line = motion::hover(
@@ -291,7 +334,7 @@ pub fn call(s: &State, th: &Theme, item: &TurnItem) -> El {
         s,
         th,
         item,
-        [th.tr(line.verb), th.tr(line.alternate)],
+        th.tr(line.verb),
         &line.detail,
         Some(toggle),
     ));

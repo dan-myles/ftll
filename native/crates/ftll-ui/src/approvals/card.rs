@@ -156,11 +156,17 @@ fn button(
     tone: Tone,
     on: impl Fn(&mut State) + 'static,
 ) -> El {
+    let control = parts::Button::new(label).tone(tone);
     match keys {
-        Some(keys) => row()
-            .key(format!("{key}-hint"))
-            .child(theme::button_keys(th, &key, label, tone, keys).on_press(on)),
-        None => theme::button(th, &key, label, tone).on_press(on),
+        Some(keys) => row().key(format!("{key}-hint")).child(
+            control
+                .keys(keys)
+                .build_paper(th)
+                .min_h(33.)
+                .key(key)
+                .on_press(on),
+        ),
+        None => control.build_paper(th).min_h(33.).key(key).on_press(on),
     }
 }
 
@@ -410,16 +416,17 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
         return inbox::approval(s, th, item, key, diff);
     }
     let p = palette(th);
+    let machine = s
+        .store
+        .threads
+        .get(&item.thread)
+        .map(|view| &view.thread)
+        .or_else(|| s.store.shell.thread(&item.thread))
+        .and_then(|t| t.machine.as_ref())
+        .map(|id| crate::machines::name_of(s, id));
     let ask_words = match kind {
         ApprovalKind::Command if resources.len() > 1 => th.tr("Run these commands?").to_owned(),
-        ApprovalKind::Command => s
-            .store
-            .shell
-            .thread(&item.thread)
-            .and_then(|t| t.machine.as_ref())
-            .map(|id| crate::machines::name_of(s, id))
-            .map(|name| localized!(th, "Run on {name}?", "¿Ejecutar en {name}?"))
-            .unwrap_or_else(|| th.tr("Run this command?").to_owned()),
+        ApprovalKind::Command => localized!(th, "Allow this command?", "¿Permitir este comando?"),
         ApprovalKind::FileEdit => match files.as_slice() {
             [file] => localized!(th, "Change {file}?", "¿Cambiar {file}?"),
             _ => localized!(
@@ -433,21 +440,28 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
         ApprovalKind::Other => localized!(th, "Use {action}?", "¿Usar {action}?"),
     };
     let answers_keys = s.pending().next().is_some_and(|oldest| oldest.id == item.id);
-    let mut card = col().gap(18.).child(
+    let mut card = col().w_full().gap(14.).child(
         row()
+            .w_full()
             .center_y()
             .gap(8.)
-            .child(parts::mark(th, Status::Waiting))
+            .child(icon::icon(&icon::SHIELD, p.copper))
             .child(
-                text::para(th, ask_words, text::NEW_THREAD_META)
-                    .color(p.muted_foreground)
+                text::para(th, ask_words, brand::geist(15., 550., 24.))
+                    .color(p.foreground)
                     .shrink(),
             )
-            .children(
-                subagent
-                    .as_ref()
-                    .map(|name| text::line(th, name, brand::CODE).color(p.muted_foreground)),
-            ),
+            .child(row().grow(1.))
+            .children(subagent.as_ref().map(|name| {
+                text::clipped(th, name, brand::CODE)
+                    .color(p.muted_foreground)
+                    .shrink()
+            }))
+            .children(machine.map(|name| {
+                text::clipped(th, name, brand::geist(12., 400., 22.))
+                    .color(p.muted_foreground)
+                    .shrink()
+            })),
     );
     if !target.is_empty() {
         let words = text::para(th, target, brand::CODE)
@@ -479,14 +493,16 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
             card = card.child(files);
         } else {
             card = card.child(
-                col()
+                row()
                     .w_full()
-                    .px(16.)
-                    .py(14.)
+                    .center_y()
+                    .px(13.)
+                    .py(10.)
+                    .gap(12.)
                     .radius(radius::CHOICE)
-                    .fill(p.well)
-                    .border(1., p.border)
-                    .child(words),
+                    .fill(th.base)
+                    .children((*kind == ApprovalKind::Command).then(|| icon::icon(&icon::TERMINAL, th.ink3)))
+                    .child(words.wrap_anywhere().shrink()),
             );
         }
     }
@@ -500,26 +516,38 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
             .map(|patch| diff_view(th, approval, patch, s.approvals.expanded.contains(approval))),
     );
     let remembered = s.approvals.remember.as_deref() == Some(item);
+    // Remembering is a selection. The primary button still confirms the
+    // exact request, including its scope, before sending an Always decision.
+    let mut rule = None;
+    let mut scope_choice = None;
     if !always.is_empty() {
         let scope = always_label(th.language, action, *kind, always);
         let id = approval.clone();
         let key = format!("always-{id}");
-        let check = if s.can_approve() {
-            let line = row()
-                .key(key.clone())
+        let label = th.tr("Always in this thread");
+        rule = Some(
+            text::para(th, &scope, brand::geist(12., 400., 20.))
+                .color(th.ink2)
+                .wrap_anywhere()
+                .min_w(190.)
+                .shrink(),
+        );
+        scope_choice = Some(if s.can_approve() {
+            let choice = row()
+                .key(key)
                 .role("checkbox")
                 .label(scope.clone())
                 .checked(remembered)
                 .hit()
                 .focusable(true)
                 .center_y()
-                .gap(10.)
+                .gap(7.)
+                .px(10.)
+                .h(33.)
+                .radius(brand::RADIUS_CARD)
+                .border(1., if remembered { p.copper } else { p.input })
                 .child(choice_mark(th, true, remembered))
-                .child(
-                    text::para(th, &scope, brand::geist(14., 400., 22.))
-                        .color(p.foreground)
-                        .shrink(),
-                )
+                .child(text::line(th, label, brand::geist(13., 500., 21.)).color(p.foreground))
                 .children(answers_keys.then(|| parts::key_cap(th, keys::ALWAYS)))
                 .help(localized!(
                     th,
@@ -528,11 +556,10 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
                     scope
                 ))
                 .on_press(move |s: &mut State| s.toggle_scope(&id));
-            row().key(format!("{key}-hint")).child(line)
+            motion::hover(choice, th.hover)
         } else {
-            offline_button(th, key, &scope, Tone::Quiet)
-        };
-        card = card.child(check);
+            offline_button(th, key, label, Tone::Quiet)
+        });
     }
     let choose = |name: &str, label: &str, shortcut, tone, decision| {
         let key = format!("{name}-{approval}");
@@ -542,39 +569,59 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
         let id = approval.clone();
         let thread = item.thread.clone();
         let item_id = item.id.clone();
-        button(th, key, label, answers_keys.then_some(shortcut), tone, move |s| {
-            if s.selected.as_ref() != Some(&thread) || crate::queue::view::showing(s) {
-                return;
-            }
-            let valid = s.pending().any(|it| {
-                it.id == item_id
-                    && it.body.request() == Some(&id)
-                    && (decision != ApprovalDecision::Always || s.approvals.remember.as_deref() == Some(it))
-            });
-            if valid {
-                s.respond_approval(id.clone(), decision)
-            }
-        })
+        let mut appearance = *th;
+        appearance.action = p.copper;
+        appearance.on_action = th.base;
+        button(
+            &appearance,
+            key,
+            label,
+            answers_keys.then_some(shortcut),
+            tone,
+            move |s| {
+                if s.selected.as_ref() != Some(&thread) || crate::queue::view::showing(s) {
+                    return;
+                }
+                let valid = s.pending().any(|it| {
+                    it.id == item_id
+                        && it.body.request() == Some(&id)
+                        && (decision != ApprovalDecision::Always
+                            || s.approvals.remember.as_deref() == Some(it))
+                });
+                if valid {
+                    s.respond_approval(id.clone(), decision)
+                }
+            },
+        )
     };
     let (label, decision) = if remembered {
         (th.tr("Always in this thread"), ApprovalDecision::Always)
     } else {
         (th.tr("Allow once"), ApprovalDecision::Once)
     };
+    let deny = choose(
+        "decline",
+        th.tr("Deny"),
+        keys::DENY,
+        Tone::Quiet,
+        ApprovalDecision::Reject,
+    );
+    let allow = choose("approve", label, keys::ONCE, Tone::Primary, decision);
     let actions = row()
         .w_full()
-        .gap(9.)
+        .gap(8.)
+        .flex_wrap()
+        .justify_end()
         .center_y()
-        .child(row().grow(1.))
-        .child(choose(
-            "decline",
-            th.tr("Deny"),
-            keys::DENY,
-            Tone::Quiet,
-            ApprovalDecision::Reject,
-        ))
-        .child(choose("approve", label, keys::ONCE, Tone::Primary, decision));
-    frame(format!("approval-{approval}"), s, th, answers_keys, card, actions)
+        .children(rule.map(|line| line.grow(1.)))
+        .child(deny)
+        .children(scope_choice)
+        .child(allow);
+    let body =
+        ftll_design::theme::code::approval(th, card.key(format!("approval-{approval}")).child(actions));
+    motion::rise(body)
+        .transition_motion(motion::SETTLE, rune::Anim::INSTANT)
+        .motion_intent(rune::MotionIntent::CUT)
 }
 
 /// A radio or a checkbox, drawn: a 16 pt ring with a dot, or a rounded square with a check.
