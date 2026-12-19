@@ -133,6 +133,12 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.push(crate::palette::view::view(s, &th, window));
     overlays.push(crate::prompt_links::sheet(s, under));
     overlays.push(approvals::trust_card(s, under));
+    // The generative canvas (G1): Construct mode is full screen, on its own floating shell.
+    if s.chief_visible() {
+        return crate::chief::shell::view(s, &th, main, overlays)
+            .on_window_focus(window_focus)
+            .on_key_preview(approvals::on_key);
+    }
     // The L frame (v4): the rail and the top bar one L of chrome, the sidebar panel and the main
     // row inset in it.
     if s.appearance.look.frame == ftll_design::window::Frame::L {

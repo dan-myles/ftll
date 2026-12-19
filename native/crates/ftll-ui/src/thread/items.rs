@@ -147,6 +147,24 @@ pub(super) fn view(
             let (message, filename) = filename_paragraph(message)
                 .map_or((message, None), |(question, name)| (question, Some(name)));
             let chief = s.chief_thread() == Some(&view.thread.id) && item.parent.is_none();
+            // The generative canvas (G1): your words on the canvas, beside "You" in the gutter
+            // (the row's, `row_view`), no bubble.
+            if chief && quote.is_none() {
+                return col()
+                    .key(key)
+                    .w_full()
+                    .hover_group()
+                    .children(super::images::sent_strip(s, th, &item.id, attachments))
+                    .child(
+                        text::para(th, message.to_owned(), crate::chief::view::ASKED)
+                            .key(format!("bubble-{}", item.id))
+                            .color(th.ink2)
+                            .wrap_anywhere()
+                            .selectable(true),
+                    )
+                    .children(filename.map(|name| filename_well(th, item, name)))
+                    .child(crate::composer::sent_footer(item, view, th).motion(motion::GLIDE));
+            }
             let base = col()
                 .key(format!("bubble-{}", item.id))
                 .max_w(USER_MESSAGE_MAX)
@@ -245,16 +263,10 @@ pub(super) fn view(
                     .gap(crate::theme::space::X2)
                     .children(parts.into_iter().enumerate().map(|(n, part)| {
                         match part {
-                            ftll_canvas::lang::Part::Text(text) => {
-                                col().key(format!("part-{n}")).w_full().child(markdown::message(
-                                    s,
-                                    th,
-                                    item.id.as_str(),
-                                    text,
-                                    *streaming && n == last,
-                                    marks(s, item),
-                                ))
-                            }
+                            ftll_canvas::lang::Part::Text(text) => col()
+                                .key(format!("part-{n}"))
+                                .w_full()
+                                .child(markdown::voice(th, text, *streaming && n == last, marks(s, item))),
                             ftll_canvas::lang::Part::Drawing => {
                                 text::line(th, th.tr("Drew on the canvas"), text::CAPTION)
                                     .key(format!("part-{n}"))
@@ -262,6 +274,13 @@ pub(super) fn view(
                             }
                         }
                     }));
+            }
+            // The generative canvas (G1): Iris's own replies in its voice.
+            if s.chief_thread() == Some(&view.thread.id)
+                && item.parent.is_none()
+                && !body.contains("<details")
+            {
+                return message.child(markdown::voice(th, body, *streaming, marks(s, item)));
             }
             message.child(markdown::message(
                 s,

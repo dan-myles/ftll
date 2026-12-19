@@ -400,10 +400,11 @@ impl Canvas {
         let th = frame.theme;
         let [cw, ch] = frame.size;
         let (chat_rect, docked) = chat::place(doc.chat, self.hold, frame.size);
-        let work = if docked && chat_rect[2] < cw {
-            let left = chat_rect[0] < 1.0;
-            let x = if left { chat_rect[2] } else { 0.0 };
-            [x, 0.0, cw - chat_rect[2], ch]
+        let work = if docked && chat_rect[0] + chat_rect[2] < cw {
+            let left = chat::on_left(chat_rect, cw);
+            let x = if left { chat_rect[0] + chat_rect[2] } else { 0.0 };
+            let w = if left { cw - x } else { chat_rect[0] };
+            [x, 0.0, w, ch]
         } else {
             [0.0, 0.0, cw, ch]
         };
@@ -657,7 +658,7 @@ impl Canvas {
             }
             stage = stage.child(e);
         }
-        stage.child(self.chat(th, frame.chat, chat_rect, docked, frame.on_hold))
+        stage.child(self.chat(th, frame.chat, chat_rect, docked, cw, frame.on_hold))
     }
 
     fn chat<S: 'static>(
@@ -666,11 +667,11 @@ impl Canvas {
         chat: El,
         rect: [f32; 4],
         docked: bool,
+        canvas_width: f32,
         on_hold: fn(&mut S, Option<Hold>),
     ) -> El {
-        let p = brand::palette(th);
         let [x, y, w, h] = rect;
-        let left = x < 1.0;
+        let left = chat::on_left(rect, canvas_width);
         let grip_x = if left { w - 4.0 } else { 0.0 };
         let side = if left {
             ftll_protocol::canvas::Side::Left
@@ -695,8 +696,10 @@ impl Canvas {
                 }
             });
         let body = el().w(w).h(h).child(chat.w(w).h(h));
+        // Docked, the conversation lies on the field itself, as in Paper's Construct studies:
+        // the work area beside it keeps the figure clear of it.
         let panel = if docked {
-            body.fill(p.background.alpha(0.86))
+            body
         } else {
             ftll_design::theme::wallpaper::glass_panel(
                 th,

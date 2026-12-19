@@ -211,13 +211,15 @@ impl State {
     /// How much of the window's width the sidebar takes: its frame, or nothing while closed. In
     /// the L frame, the rail always, and the panel while open.
     pub fn side_width(&self) -> f32 {
+        // The generative canvas (G1): Construct mode is full screen, its rail floats.
+        if self.chief_visible() {
+            return 0.0;
+        }
         let look = self.appearance.look;
         if look.frame == ftll_design::window::Frame::L {
             return parts::l_side_width(
                 look,
-                !self.sidebar.closed && !crate::hub::artifacts::view::full_studio(self)
-                    // The generative canvas (G1): Construct mode has the rail, the conversation and the canvas.
-                    && !self.chief_visible(),
+                !self.sidebar.closed && !crate::hub::artifacts::view::full_studio(self),
             );
         }
         if self.sidebar.closed {

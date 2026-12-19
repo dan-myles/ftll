@@ -104,7 +104,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
             0
         };
         let transcript = brief.unwrap_or_else(|| transcript(s, th, from));
-        let footer = (!missing).then(|| footer(s, th, false));
+        // The generative canvas (G1): Construct's composer rides in the transcript (`transcript`).
+        let footer = (!missing && !s.chief_visible()).then(|| footer(s, th, false));
         thread = if split {
             // Both columns replace the single transcript at once. Let each
             // rewrap once at its landing width as the sidebar moves.
@@ -763,7 +764,10 @@ fn transcript(s: &State, th: &Theme, from: usize) -> El {
     let ring = ftll_design::theme::FOCUS_RING;
     // The extra scroll extent and the overlap cancel at the tail. The
     // last reply clears the composer by the same amount at every draft height.
-    let overlap = if s.thread().is_some_and(|v| !v.items.is_empty()) {
+    // The generative canvas (G1): on the canvas the transcript is as tall as its words, up to the
+    // chat's height, and the composer pill follows right under it.
+    let canvas = s.chief_visible();
+    let overlap = if !canvas && s.thread().is_some_and(|v| !v.items.is_empty()) {
         glass::OVERLAP
     } else {
         0.
@@ -773,8 +777,24 @@ fn transcript(s: &State, th: &Theme, from: usize) -> El {
         .grow(1.0)
         .shrink()
         .w_full()
-        .px(if s.chief_selected() { 48. } else { space::X6 })
-        .pt(if s.chief_selected() {
+        // The generative canvas (G1): the speaker's gutter at Paper's 157 pt, the words at 213.
+        .pl(if canvas {
+            53.
+        } else if s.chief_selected() {
+            48.
+        } else {
+            space::X6
+        })
+        .pr(if canvas {
+            space::X6
+        } else if s.chief_selected() {
+            48.
+        } else {
+            space::X6
+        })
+        .pt(if canvas {
+            CANVAS_TOP
+        } else if s.chief_selected() {
             58.
         } else if from == 0 {
             28.
@@ -958,6 +978,9 @@ fn transcript(s: &State, th: &Theme, from: usize) -> El {
                 .virtual_rows_version((timeline.version, from))
                 .virtual_rows_append_only(),
         )
+        // The generative canvas (G1): on the canvas the composer pill follows the words, inside
+        // the scroll, so the conversation and its microphone stay together.
+        .children(canvas.then(|| footer(s, th, false)))
 }
 
 /// The mark and sweep stay in place as the action changes. Only the sweep
@@ -1241,6 +1264,30 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
                 Row::Changes(run) => (diff::changes(s, th, view, run), 0),
             };
             match depth {
+                // The generative canvas (G1): Construct's conversation hangs off the speaker's
+                // gutter, Iris's mark beside its replies and "You" beside yours.
+                0 if s.chief_thread() == Some(&view.thread.id) => {
+                    let you = match *row_ {
+                        Row::Item { index, .. }
+                            if matches!(view.items[index].body, TurnItemBody::UserMessage { .. }) =>
+                        {
+                            Some(crate::chief::view::you(th, &view.items[index]))
+                        }
+                        _ => None,
+                    };
+                    let gutter = el()
+                        .w(crate::chief::view::GUTTER)
+                        .min_w(crate::chief::view::GUTTER)
+                        .children(chief.map(|item| crate::chief::view::byline(th, item)))
+                        .children(you);
+                    col().w_full().pt(lead).child(
+                        row()
+                            .w_full()
+                            .items_start()
+                            .child(gutter)
+                            .child(col().grow(1.).shrink().w(0.).child(content)),
+                    )
+                }
                 0 => col()
                     .w_full()
                     .pt(lead)
@@ -1261,6 +1308,10 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
         })
     })
 }
+
+/// The generative canvas (G1): where the conversation starts on the canvas, clear of the traffic
+/// lights (Paper's Construct study 01 starts it a fifth of the way down).
+const CANVAS_TOP: f32 = 168.0;
 
 /// The space above a turn: a conversation's paragraph break.
 const TURN_GAP: f32 = 22.;
@@ -1288,8 +1339,13 @@ fn gap_after(s: &State, view: &ftll_client::ThreadView, i: usize) -> f32 {
         matches!(rows.get(at), Some(&Row::Item { index, depth: 0 })
             if matches!(view.items[index].body, TurnItemBody::UserMessage { .. }))
     };
+    // The generative canvas (G1): Construct's conversation on the canvas sits closer.
+    let chief = s.chief_thread() == Some(&view.thread.id);
     if user(i + 1) && i + 1 > 0 {
-        return TURN_GAP;
+        return if chief { space::X5 } else { TURN_GAP };
+    }
+    if chief && user(i) {
+        return space::X4;
     }
 
     if user(i) && !s.chief_selected() {
@@ -1330,6 +1386,15 @@ fn footer(s: &State, th: &Theme, start: bool) -> El {
         .pb(if start { 0. } else { 10. })
         .gap(space::X2)
         .items_center();
+    // The generative canvas (G1): the pill hangs under the words, past the speaker's gutter.
+    if s.chief_visible() {
+        footer = footer
+            .px(0.)
+            .pl(crate::chief::view::GUTTER)
+            .pt(space::X5)
+            .pb(space::X10)
+            .items_start();
+    }
     // Pin the row itself. A shrinking, centred wrapper would carry the
     // departing button half its width sideways as it wipes shut.
     let mut notes = row()

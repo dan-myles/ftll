@@ -249,6 +249,14 @@ pub fn view(th: &Theme, src: &str, streaming: bool, marks: Option<Marks<'_>>) ->
     styled(th, src, streaming, marks, styles(th), text::REPLY)
 }
 
+/// The generative canvas (G1): Iris's reply on the canvas, in its large calm type.
+pub fn voice(th: &Theme, src: &str, streaming: bool, marks: Option<Marks<'_>>) -> El {
+    let (kit, style) = styles(th);
+    let body = crate::chief::view::VOICE;
+    let style = style.body_font(th.text(body)).paragraph_margin(0., 12.);
+    styled(th, src, streaming, marks, (kit, style), body)
+}
+
 /// File previews use document headings and the Files well, with the same links and code
 /// handling as the transcript.
 pub(crate) fn file(th: &Theme, src: &str) -> El {

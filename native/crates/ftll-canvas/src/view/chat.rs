@@ -11,10 +11,14 @@ pub struct Hold {
     pub width: f32,
 }
 
-/// The narrowest and widest a docked conversation gets, and its gutter from the canvas edge.
-pub const MIN_WIDTH: f32 = 320.0;
+/// The narrowest and widest a docked conversation gets, and its gutter from the canvas edge. The
+/// narrowest keeps Iris's large type at Paper's Construct measure, about 400 pt of words.
+pub const MIN_WIDTH: f32 = 520.0;
 pub const MAX_WIDTH: f32 = 560.0;
 pub const GUTTER: f32 = 0.0;
+/// Construct mode's rail floats over the canvas's left edge (Paper's Construct studies): a
+/// conversation on the left starts past it, and none goes under it.
+pub const RAIL_CLEAR: f32 = 104.0;
 
 /// Below this canvas width the conversation takes the whole width.
 pub const NARROW: f32 = 640.0;
@@ -23,13 +27,13 @@ pub const NARROW: f32 = 640.0;
 pub fn place(wish: ChatPlace, hold: Option<Hold>, size: [f32; 2]) -> ([f32; 4], bool) {
     let [cw, ch] = size;
     if cw < NARROW {
-        return ([0.0, 0.0, cw, ch], true);
+        return ([RAIL_CLEAR, 0.0, (cw - RAIL_CLEAR).max(0.0), ch], true);
     }
     let widest = MAX_WIDTH.min(cw * 0.45).max(MIN_WIDTH);
     let dock = |side: Side, width: f32| {
         let w = width.clamp(MIN_WIDTH, widest);
         let x = match side {
-            Side::Left => GUTTER,
+            Side::Left => RAIL_CLEAR + GUTTER,
             Side::Right => cw - w - GUTTER,
         };
         ([x, 0.0, w, ch], true)
@@ -42,9 +46,14 @@ pub fn place(wish: ChatPlace, hold: Option<Hold>, size: [f32; 2]) -> ([f32; 4], 
         ChatPlace::Float { x, y, w, h } => {
             let w = w.resolve(cw).clamp(MIN_WIDTH, widest);
             let h = h.resolve(ch).clamp((ch * 0.6).max(420.0).min(ch), ch);
-            let x = x.resolve(cw).clamp(0.0, cw - w);
+            let x = x.resolve(cw).clamp(RAIL_CLEAR.min(cw - w), cw - w);
             let y = y.resolve(ch).clamp(0.0, ch - h);
             ([x, y, w, h], false)
         }
     }
+}
+
+/// Whether the conversation at `rect` sits on the canvas's left side.
+pub fn on_left(rect: [f32; 4], canvas_width: f32) -> bool {
+    rect[0] + rect[2] / 2.0 < canvas_width / 2.0
 }

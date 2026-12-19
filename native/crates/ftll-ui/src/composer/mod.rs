@@ -597,6 +597,10 @@ impl State {
 
 /// The composer card: the queue, attachments, the field and its toolbar, with popovers above it.
 pub fn view(s: &State, th: &Theme, frost: bool, measure: f32) -> El {
+    // The generative canvas (G1): on the canvas, the composer is a slim pill.
+    if s.chief_visible() {
+        return construct(s, th);
+    }
     let base = col().key("composer").w_full().max_w(measure).on_layout(
         |s: &mut State, [_, _, width, _]: [f32; 4]| {
             if (s.composer.width.get() - width).abs() >= 1.0 {
@@ -639,6 +643,74 @@ pub fn view(s: &State, th: &Theme, frost: bool, measure: f32) -> El {
         .children(input::suggestion(s, th))
         .children(attachments)
         .child(card)
+        .children(popovers::view(s, th))
+        .children(pickers::view(s, th))
+}
+
+// The generative canvas (G1)
+/// Construct's composer on the canvas, after Paper's Construct studies: a slim pill under the
+/// conversation with dictation, the field and "Aa", which shows the model and mode pickers below.
+fn construct(s: &State, th: &Theme) -> El {
+    const HEIGHT: f32 = 46.;
+    let p = ftll_design::theme::brand::palette(th);
+    let mic = theme::parts::icon_button_at(th, &theme::icon::MIC, th.tr("Dictate"), 26.)
+        .key("construct-dictate")
+        .on_press_tx(|s: &mut State, tx: &mut rune::Tx| s.dictate(tx));
+    let tools = s.chief_composer_tools();
+    let aa = theme::motion::press(theme::motion::hover(
+        rune::el()
+            .key("construct-tools")
+            .role("button")
+            .label(th.tr("Composer options"))
+            .help(th.tr("Model and mode"))
+            .focusable(true)
+            .hit()
+            .expanded(tools)
+            .h(26.)
+            .px(space::X1)
+            .radius(theme::radius::CONTROL)
+            .center()
+            .child(
+                text::line(th, "Aa", ftll_design::theme::brand::geist(15., 510., 22.)).color(if tools {
+                    th.ink
+                } else {
+                    th.ink3
+                }),
+            ),
+        th.hover,
+    ))
+    .on_press(State::toggle_chief_composer_tools);
+    let pill = ftll_design::theme::elevation::lift(
+        th,
+        row()
+            .key("composer")
+            .w_full()
+            .min_h(HEIGHT)
+            .pl(11.)
+            .pr(space::X3)
+            .py(space::X3 - 1.)
+            .gap(space::X2)
+            .center_y()
+            .radius(HEIGHT / 2.)
+            .fill(p.card.alpha(if th.dark { 0.87 } else { 0.92 }))
+            .border(1., th.line_strong)
+            .child(mic)
+            .child(input::field_at(s, th, false, true).grow(1.).shrink().w(0.))
+            .child(aa),
+        ftll_design::theme::elevation::Lift::Three,
+    );
+    let pill = attachments::drop_target(pill);
+    col()
+        .key("composer-area")
+        .w_full()
+        .max_w(380.)
+        .gap(space::X2)
+        .children(queue::view(s, th).map(|panel| theme::motion::above_controls(th, panel)))
+        .children(limits::meter(s, th).map(|line| theme::motion::above_controls(th, line)))
+        .children(input::suggestion(s, th))
+        .children(attachments::strip(s, th))
+        .child(pill)
+        .children(tools.then(|| pickers::toolbar(s, th)))
         .children(popovers::view(s, th))
         .children(pickers::view(s, th))
 }

@@ -119,6 +119,11 @@ pub fn send_help(s: &State) -> String {
 }
 
 pub fn field(s: &State, th: &Theme, frost: bool) -> El {
+    field_at(s, th, frost, false)
+}
+
+/// The field, `slim` for Construct's pill (G1): one 22 pt line high until the draft wraps.
+pub(super) fn field_at(s: &State, th: &Theme, frost: bool, slim: bool) -> El {
     const MAX_HEIGHT: f32 = 260.;
     let style = ftll_design::theme::brand::geist(15., 400., 23.);
     let field = text_input(&s.composer.draft, th.text(style))
@@ -129,9 +134,9 @@ pub fn field(s: &State, th: &Theme, frost: bool) -> El {
         .placeholder(placeholder(s), if frost { th.ink2 } else { th.ink3 })
         .color(th.ink)
         .w_full()
-        .min_h(space::X12 + space::X2)
-        .px(15.)
-        .py(space::X4)
+        .min_h(if slim { 22. } else { space::X12 + space::X2 })
+        .px(if slim { 0. } else { 15. })
+        .py(if slim { 0. } else { space::X4 })
         .return_inserts_newline(s.composer.prefs.send_key == SendKey::ModEnter)
         // Keep the editor at its natural height. Spring only its viewport so
         // Rune can scroll to the caret even on the first frame of a new line.

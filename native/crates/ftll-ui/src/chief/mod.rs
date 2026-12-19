@@ -5,6 +5,7 @@ pub(crate) mod brief;
 pub(crate) mod canvas;
 mod pause;
 pub mod scenes;
+pub(crate) mod shell;
 pub mod view;
 
 use ftll_client::Update;
@@ -57,6 +58,8 @@ pub struct Ui {
     canvas_run: Option<u64>,
     /// When the canvas meter last printed, and its counts then (`FTLL_CANVAS_METER`).
     canvas_meter: Option<(f64, ftll_canvas::view::Meter)>,
+    /// The composer pill's model and mode pickers show ("Aa").
+    composer_tools: bool,
 }
 
 struct Edit {
@@ -186,6 +189,14 @@ impl State {
             self.draft_changed();
         }
         self.composer.draft.focused = true;
+    }
+
+    pub(crate) fn chief_composer_tools(&self) -> bool {
+        self.chief.composer_tools
+    }
+
+    pub(crate) fn toggle_chief_composer_tools(&mut self) {
+        self.chief.composer_tools = !self.chief.composer_tools;
     }
 
     pub(crate) fn leave_chief(&mut self) {

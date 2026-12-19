@@ -12,6 +12,8 @@ use crate::theme::parts::{self, Tone};
 use crate::theme::{self, Status, Theme, glass, icon, motion, radius, size, space, text};
 
 const WIDTH: f32 = 374.0;
+/// The overview's width, where it floats over the canvas.
+pub(crate) const INSPECTOR: f32 = WIDTH;
 
 fn status(s: &State) -> wire::State {
     s.chief
@@ -179,13 +181,7 @@ pub fn conversation(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let narrow = compact(s, window.0);
     // The generative canvas (G1): the overview floats over the canvas, only when asked for.
     let panel = s.chief.compact_panel;
-    let mut page = col()
-        .key("chief")
-        .w_full()
-        .grow(1.)
-        .shrink()
-        .h(0.)
-        .children((!crate::thread::header_in_bar(s)).then(|| header(s, th, window)));
+    let mut page = col().key("chief").w_full().grow(1.).shrink().h(0.);
     if let Some(error) = &s.chief.error {
         page = page.child(
             text::para(th, error.clone(), text::UI)
@@ -214,20 +210,14 @@ pub fn conversation(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 })),
         );
     }
-    // The generative canvas (G1): the conversation beside what Iris draws. Memory and Activity
-    // open over it from the header.
-    let top = super::canvas::TOP
-        + if crate::thread::header_in_bar(s) {
-            0.0
-        } else {
-            size::BAR
-        };
+    // The generative canvas (G1): the conversation beside what Iris draws, the whole window
+    // (`shell`). Memory and Activity open over it from the floating control.
     page.child(
         el().w_full()
             .grow(1.)
             .shrink()
             .h(0.)
-            .child(super::canvas::view(s, th, window, top))
+            .child(super::canvas::view(s, th, window))
             .children(panel.then(|| {
                 let pane = inspector(s, th, narrow).h_full();
                 el().key("chief-inspector-float")
@@ -382,9 +372,36 @@ fn section(th: &Theme) -> El {
         .border_sides(glass::TOP, palette(th).border)
 }
 
-/// Only Construct’s own replies carry its name. A nested agent speaks for itself.
+// The generative canvas (G1): the conversation on the canvas, after Paper's Construct studies:
+// who speaks in a gutter (Iris's mark, or "You"), the words beside it in large calm type.
+/// The speaker's gutter.
+pub(crate) const GUTTER: f32 = 56.0;
+/// Iris's words, and yours.
+pub(crate) const VOICE: rune::TextStyle = brand::geist(21., 450., 29.);
+pub(crate) const ASKED: rune::TextStyle = brand::geist(18., 450., 25.);
+const YOU: rune::TextStyle = brand::geist(15., 525., 22.);
+
+/// Only Construct’s own replies carry its mark. A nested agent speaks for itself. The time is
+/// its tooltip.
 pub(crate) fn byline(th: &Theme, item: &ftll_protocol::TurnItem) -> El {
-    signature(th, item.started_at).key(format!("chief-byline-{}", item.id))
+    let mark = brand::construct(th, 40.).key(format!("chief-byline-{}", item.id));
+    match item.started_at {
+        Some(at) => mark.help(date(at, "%-I:%M %p")),
+        None => mark,
+    }
+}
+
+/// "You" in the gutter beside your message, its time as the tooltip.
+pub(crate) fn you(th: &Theme, item: &ftll_protocol::TurnItem) -> El {
+    let you = text::line(th, localized!(th, "You", "Tú"), YOU)
+        .key(format!("chief-you-{}", item.id))
+        .color(th.ink2)
+        .pl(5.)
+        .pt(1.5);
+    match item.started_at {
+        Some(at) => you.help(date(at, "%-I:%M %p")),
+        None => you,
+    }
 }
 
 pub(super) fn signature(th: &Theme, at: Option<i64>) -> El {

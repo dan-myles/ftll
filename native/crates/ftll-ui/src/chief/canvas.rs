@@ -12,7 +12,7 @@ use ftll_protocol::{Command, StreamItem, ThreadStatus};
 use rune::El;
 
 use crate::app::State;
-use crate::theme::{Theme, size};
+use crate::theme::Theme;
 
 /// What a binding reads, from what this device's link already holds and nothing else: a binding
 /// never starts a request, so it can show nothing this device couldn't already read.
@@ -268,16 +268,14 @@ pub(crate) fn track_run(s: &mut State) {
 }
 
 /// The screen: the canvas filling Construct mode, with the chief's conversation as its chat.
-pub(crate) fn view(s: &State, th: &Theme, window: (f32, f32), top: f32) -> El {
-    let size = [
-        (window.0 - s.side_width()).max(320.0),
-        (window.1 - top).max(320.0),
-    ];
+pub(crate) fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    // Construct mode is full screen (`super::shell`): the canvas is the window.
+    let size = [window.0.max(320.0), window.1.max(320.0)];
     let empty = wire::Document::default();
     let doc = s.store.canvas.as_ref().unwrap_or(&empty);
     let (chat, _) = ftll_canvas::view::chat_place(doc.chat, s.chief.canvas.hold(), size);
     // The thread view sizes itself from the window: give it one as wide as the chat.
-    let chat_window = (chat[2] + s.side_width(), chat[3] + top);
+    let chat_window = (chat[2], chat[3]);
     let entries = s
         .store
         .queue
@@ -305,6 +303,3 @@ pub(crate) fn view(s: &State, th: &Theme, window: (f32, f32), top: f32) -> El {
         },
     )
 }
-
-/// The height of the bar above the canvas.
-pub(crate) const TOP: f32 = size::BAR;
