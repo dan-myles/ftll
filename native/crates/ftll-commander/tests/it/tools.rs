@@ -381,3 +381,6 @@ mod artifact;
 // Export, import, backup (P3)
 #[path = "tools/transfer.rs"]
 mod transfer;
+// Construct's choices (G1)
+#[path = "tools/choice.rs"]
+mod choice;

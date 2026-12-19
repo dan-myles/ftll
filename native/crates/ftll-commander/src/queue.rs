@@ -536,6 +536,7 @@ fn entries(core: &Core, now: Millis) -> crate::Result<(Vec<Entry>, Option<Millis
     found.extend(crate::autopilot::entries(core)?);
     // The Chief of Staff (C1): the decisions Commander asked for.
     found.extend(crate::chief::decide::entries(conn)?);
+    found.extend(crate::chief::choice::entries(conn)?);
     found.extend(crate::feedback::cleanup::entries(conn)?);
     found.extend(crate::chief::idea::entries(conn)?);
     Ok((found, next))
@@ -660,6 +661,8 @@ pub enum Answered {
     Here { question: bool, hub: bool },
     /// Claimed; the driver takes it to its machine.
     Routed,
+    /// One of Construct's choices: it is told `words` (empty when dismissed).
+    Choice { question: String, words: String },
 }
 
 /// What an answer a machine takes routes: its command, under `queue/<entry>/<attempt>`.
@@ -711,6 +714,7 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
         "cleanup" => crate::feedback::cleanup::answer(core, key, &answer, now),
         "idea" => crate::chief::idea::answer(core, key, rest, &answer, now),
         "chief" => crate::chief::decide::answer(core, key, rest, &answer, now),
+        "choice" => crate::chief::choice::answer(core, key, rest, &answer, now),
         "ask" => {
             let dismissed = "The user dismissed the question without an answer.".to_owned();
             let text = match &answer {
@@ -1372,6 +1376,7 @@ pub async fn run(commander: Weak<Commander>) {
 pub async fn command(commander: &Arc<Commander>, command: queue::Command) -> Result<Reply, RpcError> {
     match command {
         queue::Command::Answer { entry, answer: given } => {
+            let key = entry.clone();
             let answered = commander
                 .with(move |inner| answer(&mut inner.core, &entry, given, ftll_store::now()))
                 .await?;
@@ -1386,6 +1391,7 @@ pub async fn command(commander: &Arc<Commander>, command: queue::Command) -> Res
                     }
                 }
                 Answered::Routed => {}
+                Answered::Choice { question, words } => tell_chief(commander, &key, &question, &words).await,
             }
             // The Chief of Staff (C1): an approved decision of Commander's runs from its driver,
             // which this wakes.
@@ -1419,6 +1425,36 @@ pub async fn command(commander: &Arc<Commander>, command: queue::Command) -> Res
         }
     }
     Ok(Reply::Accepted)
+}
+
+/// Construct hears how the user answered its choice, as a message in its own thread, once per
+/// entry. If Construct isn't running the answer still stands, on the canvas and in the queue.
+async fn tell_chief(commander: &Arc<Commander>, key: &str, question: &str, words: &str) {
+    let thread = match commander.read(crate::chief::thread).await {
+        Ok(Some(thread)) => thread,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!(%error, "couldn't find Construct's thread to tell it a choice");
+            return;
+        }
+    };
+    let text = if words.is_empty() {
+        format!("I dismissed your choice \"{question}\" without picking an option.")
+    } else {
+        format!("For \"{question}\" I chose: {words}")
+    };
+    let send = Command::MessageSend {
+        thread,
+        text,
+        attachments: Vec::new(),
+        delivery: ftll_protocol::composer::Delivery::Queue,
+    };
+    let id = RequestId(format!("queue/{key}/told"));
+    // Boxed: the router answers `queue.*` through here, so this call is recursive.
+    let told = Box::pin(router::command(commander, id, send, Delivery::Now));
+    if let Err(error) = told.await {
+        tracing::warn!(%error.message, "couldn't tell Construct a choice");
+    }
 }
 
 fn payload(id: &RequestId, queue: Queue) -> Result<Payload, RpcError> {

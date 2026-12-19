@@ -646,6 +646,7 @@ impl Scope<'_> {
             Press::Say => node.act = Some(Intent::Say),
             Press::Decide => {
                 decision(&mut node, entry)?;
+                self.one_answer(&node)?;
             }
             Press::Open if node.act.is_none() => {
                 return Err("`open` takes its words and what it opens: open \"iOS\" swarm:ios.".into());
@@ -668,6 +669,8 @@ impl Scope<'_> {
         let mut via = via;
         let mut props = BTreeMap::new();
         let mut text: Option<Vec<String>> = None;
+        // `-> entry=<key>` wires an option or whatif to a queue entry: its intent changes.
+        let mut rewire: Option<Option<String>> = None;
         let mut k = 0;
         for (raw, _) in &args.positional {
             // A flag: `cmp.b -> recommended`.
@@ -698,6 +701,13 @@ impl Scope<'_> {
             }
         }
         for (name, raw, _) in &args.named {
+            if name == "entry" && block.press == Press::Decide {
+                rewire = Some(match raw {
+                    Raw::Word(w) if w == "none" => None,
+                    raw => Some(key(raw)?),
+                });
+                continue;
+            }
             if let Some(k) = slot_named(block, name)
                 && block.press == Press::None
             {
@@ -742,8 +752,50 @@ impl Scope<'_> {
         if let Some(text) = &text {
             after.text.clone_from(text);
         }
+        // What a press answers changes: the node is made again with its new intent, so its
+        // confirm re-arms and the person sees the change before it can be pressed.
+        if block.press == Press::Decide && (rewire.is_some() || props.contains_key("pick")) {
+            let (entry, option) = match &node.act {
+                Some(Intent::Decide { entry, option }) => (Some(entry.clone()), *option),
+                _ => (None, None),
+            };
+            if let Some(pick) = option
+                && !after.props.contains_key("pick")
+            {
+                after.props.insert("pick".into(), Value::Num(pick as f32));
+            }
+            decision(&mut after, rewire.unwrap_or(entry))?;
+            self.one_answer(&after)?;
+            self.bounds(&after, line)?;
+            return Ok(Op::Put { node: after });
+        }
         self.bounds(&after, line)?;
         Ok(Op::Set { id, props, text, via })
+    }
+
+    /// A queue entry has one set of confirms on the canvas: the options wired to it, or one
+    /// `decide` chip, never both.
+    fn one_answer(&self, node: &Node) -> Result<(), String> {
+        let Some(Intent::Decide { entry, .. }) = &node.act else {
+            return Ok(());
+        };
+        let chip = node.kind == "decide";
+        let other = self.doc.nodes.iter().find(|n| {
+            n.id != node.id
+                && (n.kind == "decide") != chip
+                && matches!(&n.act, Some(Intent::Decide { entry: e, .. }) if e == entry)
+        });
+        match other {
+            Some(other) if chip => Err(format!(
+                "`{}` already answers {entry}: its confirms are the entry's only actions.",
+                other.id
+            )),
+            Some(other) => Err(format!(
+                "`{}` is a chip that answers {entry}; wire the options or keep the chip, not both.",
+                other.id
+            )),
+            None => Ok(()),
+        }
     }
 
     fn bounds(&self, node: &Node, _line: &str) -> Result<(), String> {

@@ -576,9 +576,29 @@ after (scene `construct-live` over `--realtime`). Sonnet 5.5, two runs:
 After the press Iris redrew the canvas around the choice, kept the trail, bound the fix
 thread's state (`@thread:<id>.running`, showing 1) and briefed the thread: replace the empty
 test, check the idempotency key, stay local until Dan approves a push. Options with no queue
-entry confirm through `canvas.act` as Dan's words; a queue-entry decision (`entry=`) needs a
-free-form decision Iris can file, which `ftll_chief` doesn't have yet (it files only approvals of
-an exact command).
+entry confirm through `canvas.act` as Dan's words.
+
+**Choices** (`ftll_chief decide`): Iris files a decision only Dan can make (a question, 2 to 4
+options as `{title, changes}`, the recommended index) and gets its queue key (`choice:<id>`) back
+at once, without waiting. It is a queue entry like any other: in the Inbox, answerable from any
+device, kept across restarts. Iris wires each option with `cmp.a -> entry=choice:<id> pick=0`; a
+patch that changes what a press answers makes the node again, so its confirm re-arms. A press
+answers the entry with the entry's own option. The answer, wherever it was given, goes on the
+canvas trail under the same lock and to Iris as Dan's message. Only one of the choice's own
+options answers it, the first answer stands, a key this Construct never filed is refused, and no
+agent answers one (Construct included). One set of confirms per entry: a `decide` chip for an
+entry the options already answer is refused, and the other way round. With a decision on the
+canvas, loose body text flows after it, so the decision stays under the title.
+
+| The entry route, live (Sonnet 5.5) | Run 1 | Run 2 |
+| --- | --- | --- |
+| Question to first canvas line | about 3 s | 2.4 s |
+| Press to the answer | 8.0 ms | 7.5 ms |
+| Press to the entry leaving the queue (the Inbox) | 8.2 ms | 7.8 ms |
+| Press to the trail on the canvas | 1.0 ms | 1.1 ms |
+| Press to Dan's answer in Iris's thread | 4.5 ms | 4.4 ms |
+| Press to Iris's message in the fix thread | 12.5 s | 11.8 s |
+| A second answer | refused: "already answered" | refused |
 
 The JSON side is the compact JSON of the ops each canvas compiles to, the least a JSON tool call
 would carry. A component's use counts once in the language and once per part in JSON, which is

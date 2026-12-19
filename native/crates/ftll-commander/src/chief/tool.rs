@@ -141,5 +141,41 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
                 Err(error) => failed(error),
             }
         }
+        Args::Decide {
+            question,
+            options,
+            recommended,
+            reason: _,
+        } => {
+            let (request, thread) = (ctx.request.clone(), ctx.caller.id().clone());
+            let options: Vec<super::choice::Choice> = options
+                .into_iter()
+                .map(|o| super::choice::Choice {
+                    title: o.title,
+                    changes: o.changes,
+                })
+                .collect();
+            let filed = ctx
+                .commander
+                .with(move |inner| {
+                    super::choice::file(
+                        &mut inner.core,
+                        &request,
+                        &thread,
+                        &question,
+                        &options,
+                        recommended,
+                    )
+                })
+                .await;
+            ctx.commander.queue_signal().bump();
+            match filed {
+                Ok(entry) => Done::kept(ToolResult::json(&json!({
+                    "entry": entry,
+                    "wire": "Draw each option with entry=<this key> pick=<its index>, or patch it with ->.",
+                }))),
+                Err(why) => Done::fresh(ToolResult::error(why)),
+            }
+        }
     }
 }

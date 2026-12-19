@@ -142,6 +142,7 @@ pub const SCENES: &[Scene] = &[
     ("canvas-quiet", crate::chief::scenes::canvas_quiet),
     ("canvas-working", crate::chief::scenes::canvas_working),
     ("construct-live", crate::chief::scenes::construct_live),
+    ("inbox-live", crate::chief::scenes::inbox_live),
     ("swarms", crate::swarms::scenes::list),
     ("swarms-empty", crate::swarms::scenes::empty),
     ("swarms-no-repo", crate::swarms::scenes::no_repo),

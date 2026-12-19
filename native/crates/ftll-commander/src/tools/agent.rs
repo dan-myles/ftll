@@ -229,7 +229,7 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
         return Err(ToolResult::error("Only the user can approve Git push hooks."));
     }
     // The Chief of Staff (C1): what only the commander itself may send.
-    if matches!(command, Command::Queue(ftll_protocol::queue::Command::Answer {entry, ..}) if entry.starts_with("chief:"))
+    if matches!(command, Command::Queue(ftll_protocol::queue::Command::Answer {entry, ..}) if entry.starts_with("chief:") || entry.starts_with("choice:"))
     {
         return Err(ToolResult::error(
             "Only a person can answer a Construct approval.",

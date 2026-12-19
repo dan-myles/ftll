@@ -629,6 +629,15 @@ pub async fn command(
     }
 }
 
+/// Puts `words` on the Construct's canvas trail: a choice answered anywhere shows there.
+pub(crate) fn trail(core: &mut Core, words: &str) -> crate::Result<()> {
+    let ops = decided(core, wire::CHIEF, words)?;
+    if let Err(why) = commit(core, wire::CHIEF, ops, Origin::Person, None)? {
+        tracing::warn!(%why, "the canvas trail refused a choice");
+    }
+    Ok(())
+}
+
 /// The trail of what Dan chose on the canvas: `words` at the time now, after the earlier choices
 /// (the last [`TRAIL`]). A `clear` keeps it (`ftll-canvas`'s compiler).
 fn decided(core: &mut Core, conversation: &str, words: &str) -> crate::Result<Vec<Op>> {

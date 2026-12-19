@@ -116,7 +116,7 @@ pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32
     let mut taken: Vec<[f32; 4]> = Vec::new();
     // The last block flowed, when it was a loose option: the next one may stand beside it.
     let mut beside: Option<[f32; 4]> = None;
-    for node in &doc.nodes {
+    for node in flow_order(doc) {
         if matches!(node.kind.as_str(), "say" | "decide" | "open")
             && node.id.parent().is_none()
             && !node.props.contains_key("at")
@@ -230,6 +230,33 @@ pub fn solve(doc: &Document, work: [f32; 4], live: &dyn Fn(&Value) -> Option<f32
         out.insert(node.id.clone(), geom);
     }
     out
+}
+
+/// The order nodes are placed in: the document's, except that with a decision on the canvas,
+/// loose body text (top-level, placed nowhere, not a title, nothing hung on it) flows after the
+/// rest, so the decision stays in view under the title and the reasoning follows it.
+fn flow_order(doc: &Document) -> Vec<&Node> {
+    let decision = doc
+        .nodes
+        .iter()
+        .any(|n| catalog::DECISIONS.contains(&n.kind.as_str()));
+    let hung = |id: &NodeId| {
+        doc.nodes.iter().any(|n| {
+            n.props
+                .values()
+                .any(|v| matches!(v, Value::Ref(r) if r.node == *id))
+        })
+    };
+    let later = |n: &Node| {
+        decision
+            && n.kind == "text"
+            && n.id.parent().is_none()
+            && !n.props.contains_key("at")
+            && !matches!(n.props.get("style"), Some(Value::Word(w)) if w == "title" || w == "display")
+            && !hung(&n.id)
+    };
+    let (rest, prose): (Vec<&Node>, Vec<&Node>) = doc.nodes.iter().partition(|n| !later(n));
+    rest.into_iter().chain(prose).collect()
 }
 
 /// How far around the point a strand peels off another no block lands.

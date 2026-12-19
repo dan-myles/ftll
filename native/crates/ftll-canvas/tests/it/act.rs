@@ -200,3 +200,64 @@ fn a_whatif_drag_never_commits_and_an_option_never_defaults_to_one_way() {
     assert_eq!(give.words, "Give Search 8 GB until 2:00");
     assert!(give.primary);
 }
+
+#[test]
+fn wiring_options_to_an_entry_by_patch_answers_it_in_its_own_words_once() {
+    let (doc, refused) = draw(&[
+        "a = option \"Wait\" \"Sam reviews first\" time=\"10:00\" undo=undoable recommended",
+        "b = option \"Ship\" \"Unreviewed\" risk=\"payments\" undo=costly",
+    ]);
+    assert_eq!(refused, Vec::<String>::new());
+    let drawn = node(&doc, "a").rev;
+    // Not wired yet: the confirm says the option's own words.
+    assert!(matches!(
+        act::press(node(&doc, "a"), doc.revision, &[], true)
+            .unwrap()
+            .kind(),
+        EffectKind::Say { .. }
+    ));
+
+    // Iris files the choice, then wires the options to it, and a chip for it is refused.
+    let mut doc = doc;
+    let mut compiler = Compiler::default();
+    let mut refused = Vec::new();
+    for line in [
+        "a -> entry=choice:1 pick=0",
+        "b -> entry=choice:1 pick=1",
+        "go = decide choice:1",
+    ] {
+        match compiler.line(&doc, line) {
+            Outcome::Ops(ops) => doc
+                .apply(&Patch {
+                    conversation: "chief".into(),
+                    base: doc.revision,
+                    revision: doc.revision + 1,
+                    ops,
+                    origin: Origin::Tool,
+                })
+                .unwrap(),
+            Outcome::Nothing => {}
+            Outcome::Refused(why) => refused.push(why),
+        }
+    }
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].contains("already answers"), "{refused:?}");
+    let queue = vec![entry(json!({
+        "key": "choice:1", "kind": "question", "at": 0,
+        "title": "Ship the checkout fix tonight?",
+        "options": ["Wait for review", "Ship tonight"], "recommended": 0
+    }))];
+    // Rewired, the option was made again: it re-arms before it can be pressed.
+    assert!(node(&doc, "a").rev > drawn);
+    for (id, words) in [("a", "Wait for review"), ("b", "Ship tonight")] {
+        assert_eq!(
+            act::press(node(&doc, id), doc.revision, &queue, true)
+                .unwrap()
+                .kind(),
+            &EffectKind::Answer {
+                entry: "choice:1".into(),
+                option: words.into()
+            }
+        );
+    }
+}

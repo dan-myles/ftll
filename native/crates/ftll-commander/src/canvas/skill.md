@@ -66,7 +66,7 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
 
 - **`option "Title" "why"`**: a title of 2 to 5 words, and a why of one line that says something
   else; the chat carries the reasoning. It takes `time cost risk waits` (deltas, like `"-17 min"`),
-  `undo=undoable|costly|one-way`, `recommended`, and `entry=chief:<id> pick=<n>`.
+  `undo=undoable|costly|one-way`, `recommended`, and `entry=choice:<id> pick=<n>`.
 - **Two or more options are always a compare:** `cmp = compare`, then `cmp.a = option …`,
   `cmp.b = option …` lines. It lays them side by side and marks where they differ.
 - **`whatif "Name" stops="3:what happens",…`** is a control Dan drags across your projections.
@@ -83,6 +83,7 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
 - **One focal area, no gaps:** place the figure across the top (`at=6%,6% w=88% h=36%`), then
   leave `at=` off the compare, whatif, deadline and waiting: they flow under it at the house
   spacing. To pin one, hang it on a block (`at=checks:bl+0,32`), never a share. No title.
+  Under a title or context line, hang the figure on the text (`at=b:bl+0,24`), never a share.
 - **Words on the figure** are `label` ("Name · value" over a muted line) or `tag` (a pill), hung
   on what they name with `at=id:pin` or `at=id:42%`. `metric` is one bound figure; `spark` a trend.
 - `grains` draw your own particle figures, `panel` goes under text over a field, `rect r=pill`
@@ -103,9 +104,11 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
 
 Nothing on the canvas acts by itself, and a press is Dan's:
 
-- An option's or whatif's confirm, or a bare `go = decide chief:<id>`, answers the decision
-  named by `entry=` in that decision's own words. File it with `ftll_chief` after you draw and
-  add `entry=` with `->`; until then an option's confirm sends its title as Dan's reply.
+- An option's or whatif's confirm, or a bare `go = decide choice:<id>`, answers the decision
+  named by `entry=` in that decision's own words. After you draw, file it with `ftll_chief`
+  `decide` (`question`, `options` as `{title, changes}`, `recommended` index): it answers at once
+  with `entry`, the key; wire each option with `cmp.a -> entry=<key> pick=0`. Until then an
+  option's confirm sends its title as Dan's reply.
   Anything that changes the fleet goes through a filed decision. An approval opens the Inbox card.
 - `more = say "Show me the flaky tests"` sends exactly those words as Dan's message. Only on a canvas
   with no decision: beside one, it is refused.

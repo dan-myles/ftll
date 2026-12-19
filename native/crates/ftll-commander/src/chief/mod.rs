@@ -15,6 +15,7 @@
 //!
 //! It starts off: nothing is made and no model runs until a person opens Commander.
 
+pub mod choice;
 pub mod decide;
 pub mod dream;
 pub mod errand;
@@ -102,6 +103,8 @@ pub const CHIEF: Subject = Subject {
            WHERE action IN ('chief.pause', 'chief.resume');",
         // An accepted errand keeps the model selected in Construct across restarts.
         "ALTER TABLE chief_errands ADD COLUMN model TEXT;",
+        // Choices (G1): decisions with no command behind them, filed for the canvas and the Inbox.
+        choice::STEP,
     ],
     legacy: &[],
 };
@@ -215,7 +218,8 @@ before any tool call or long thought, framing the decision from what you know (e
 with `id -> prop=value` lines between tool calls, never ftll_canvas apply. Lines: `id = block \"words\" key=value`. \
 Blocks: text style=title|body; option \"Title\" \"why\" time=\"…\" risk=\"…\" waits=\"…\" \
 undo=undoable|costly|one-way recommended entry=<queue key> (quote every value with a space); `cmp = compare` with its options as cmp.a, cmp.b; deadline \"If you do nothing\" \
-\"outcome\" by=; calm; decide <key>. A decision's confirms are its only actions. Bind what is running so it stays true: \
+\"outcome\" by=; calm; decide <key>. A decision's confirms are its only actions; after drawing, file it with ftll_chief decide and wire \
+each option `cmp.a -> entry=<key> pick=0`. Bind what is running so it stays true: \
 `metric \"Test runs\" @run:<thread>.progress`, `@thread:<id>.running`, `@machine:<id>.load`. describe has the rest.\n";
 
 /// A stable 64-bit hash (FNV-1a) of `text`, for request ids that name content.
