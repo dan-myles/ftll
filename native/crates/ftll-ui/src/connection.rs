@@ -208,27 +208,15 @@ fn lamp_description(s: &State, th: &Theme, line: &str) -> String {
     }
 }
 
-/// Keep the full description on the button even when the commander's name
-/// truncates. The optional round trip always comes from the current link.
-pub fn header(s: &State, th: &Theme) -> El {
+/// The connection details stay available even when the link has no latency sample.
+pub fn footer(s: &State, th: &Theme) -> El {
     use ftll_design::theme::connection;
     use parts::Lamp;
-
     let p = brand::palette(th);
-    let name = known_commander(s);
     let phase = phase(s);
-    let link = s.store.link.as_ref();
     let (light, route) = match phase {
-        Phase::Here | Phase::Back if crate::machines::remote_commander(s).is_none() => (
-            Lamp::Live,
-            route_chip(th, Some(Route::Local), link.and_then(|l| l.rtt_ms)),
-        ),
         Phase::Here | Phase::Connected | Phase::Back => {
-            let word = match link {
-                Some(link) => route_chip(th, link.route, link.rtt_ms),
-                None => localized!(th, "Connected", "Conectado"),
-            };
-            (Lamp::Live, word)
+            (Lamp::Live, localized!(th, "Connected", "Conectado"))
         }
         Phase::Paused => (Lamp::Off, localized!(th, "Paused", "En pausa")),
         Phase::UpdateRequired { installing: true } => {
@@ -242,113 +230,52 @@ pub fn header(s: &State, th: &Theme) -> El {
         Phase::Offline => (Lamp::Offline, localized!(th, "Offline", "Sin conexión")),
     };
     let up = light == Lamp::Live;
-    let path = link.filter(|_| up).and_then(|l| l.route);
-    let (status, line) = lamp_line(s, th);
+    let (_, line) = lamp_line(s, th);
     let description = lamp_description(s, th, &line);
-    let help = if matches!(phase, Phase::Here | Phase::Offline)
-        && let Some(name) = &name
-    {
-        format!("{name} · {line}")
-    } else {
-        description.clone()
-    };
+    let rtt = s.store.link.as_ref().filter(|_| up).and_then(|link| link.rtt_ms);
     let control = row()
         .key("connection-lamp")
         .role("button")
-        .label(description)
-        .help(help)
+        .label(description.clone())
+        .help(description)
         .focusable(true)
         .hit()
-        .shrink()
-        .min_w(0.)
-        .center_y()
-        .gap(6.)
-        .px(7.)
-        .py(6.)
-        .radius(brand::RADIUS_CARD)
-        .border(1., p.border)
-        .fill(p.background.alpha(connection::CHIP_ALPHA))
-        .child(motion::swap(
-            "connection-light",
-            format_args!("{light:?}"),
-            parts::lamp(th, light, 7.),
-        ))
-        .children(name.map(|name| {
-            text::clipped(th, name, brand::mono(12., 500., 17.))
-                .key("connection-name")
-                .color(if up { p.foreground } else { p.muted_foreground })
-                .shrink()
-                .min_w(0.)
-        }))
-        .child(motion::words(
-            th,
-            row().key(format!("lamp-line.{status:?}.{path:?}")).child(
-                text::line(th, route, brand::mono(11., 400., 17.))
-                    .key("connection-route")
-                    .color(p.muted_foreground),
-            ),
-        ));
-    row()
-        .key("sidebar-brand")
         .w_full()
-        .min_h(crate::sidebar::BRAND_ROW)
+        .h(59.)
         .center_y()
-        .px(14.)
-        .pt(19.)
-        .pb(17.)
+        .gap(9.)
+        .px(2.)
+        .border_sides(glass::TOP, th.line)
         .children(
-            (!s.keys.remembered.hide_connection_activity)
+            (!s.keys.remembered.hide_connection_activity && s.motion.header_until.is_some())
                 .then(|| {
                     connection::field(
                         th,
                         up.then_some(&s.motion.routes.header),
-                        s.motion.header_until.is_some(),
+                        true,
                         s.motion.waker.as_ref(),
                     )
                 })
                 .flatten(),
         )
+        .child(if up {
+            rune::el().size(7., 7.).radius(2.).fill(p.sage)
+        } else {
+            parts::lamp(th, light, 7.)
+        })
         .child(
-            row()
-                .window_drag()
-                .center_y()
+            text::clipped(th, route, brand::geist(13., 450., 20.))
+                .color(th.ink2)
                 .grow(1.)
-                .min_w(61.)
-                .h(31.)
-                .child(parts::connected_brand(th, s.motion.horizon)),
+                .shrink(),
         )
+        .children(
+            rtt.map(|ms| text::line(th, format!("{ms} ms"), brand::mono(11., 400., 20.)).color(th.ink3)),
+        );
+    col()
+        .w_full()
+        .px(space::X4)
         .child(motion::press(motion::hover(control, p.accent)).on_press(State::toggle_connection_card))
-}
-
-/// The lamp in the sidebar's header: the mark and the line, pressed for the card.
-pub fn lamp(s: &State, th: &Theme) -> El {
-    let (status, line) = lamp_line(s, th);
-    let description = lamp_description(s, th, &line);
-    theme::motion::hover(
-        row()
-            .key("connection-lamp")
-            .role("button")
-            .label(description.clone())
-            .help(description)
-            .hit()
-            .w_full()
-            .min_h(32.0)
-            .gap(space::X2)
-            .center_y()
-            .px(space::X4)
-            .border_sides(glass::BOTTOM, th.line)
-            .child(parts::mark(th, status))
-            // Round-trip samples change in place. Only a new state moves the line.
-            .child(motion::words(
-                th,
-                text::caption(th, line)
-                    .key(format!("lamp-line.{status:?}"))
-                    .color(th.ink2)
-                    .shrink(),
-            )),
-        th.hover,
-    )
-    .on_press(State::toggle_connection_card)
 }
 
 /// The app's version, and the commander's when it says one: `ftll 0.1.1 (build …)`.
@@ -556,7 +483,7 @@ pub fn card(s: &State, th: &Theme, (w, h): (f32, f32)) -> Option<El> {
             )
     };
     let width = 354_f32.min((w - 24.).max(1.));
-    let top = (theme::size::BAR + crate::sidebar::BRAND_ROW - 9.).min(h * 0.4);
+    let top = (h * 0.25).min(160.);
     let left = (theme::size::RAIL + 71.).min((w - width - 12.).max(0.));
     let content = col()
         .w_full()
@@ -639,9 +566,9 @@ pub fn card(s: &State, th: &Theme, (w, h): (f32, f32)) -> Option<El> {
             .role("dialog")
             .modal(true, |s: &mut State| s.offline.card = false)
             .label(th.tr("Connection"))
-            .absolute(left, top)
+            .pin(Some(left), None, None, Some(56.))
             .w(width)
-            .max_h((h - top - 12.).max(1.))
+            .max_h((h - top - 56.).max(1.))
             .hit()
             .child(
                 col()

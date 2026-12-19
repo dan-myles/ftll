@@ -11,6 +11,7 @@ use ftll_protocol::{
 use crate::app::State;
 
 // Sidebar & thread management
+mod code;
 mod sidebar;
 pub(crate) mod states;
 #[cfg(test)]
@@ -250,6 +251,7 @@ pub const SCENES: &[Scene] = &[
     // Restyle: Settings' Texture Off, which draws a flat well where the empty state's band was.
     ("empty-texture-off", empty_texture_off),
     ("projects", projects),
+    ("code-idle", code::idle),
     ("streaming", streaming),
     ("demo", streaming),
     ("es-demo", |s| {

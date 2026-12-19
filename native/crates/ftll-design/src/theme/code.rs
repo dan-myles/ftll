@@ -62,3 +62,31 @@ pub fn channel(th: &Theme) -> El {
             .image_filter(ImageFilter::Nearest),
     )
 }
+
+pub const ACTIVE_ROW: f32 = 59.;
+pub const ROW_PITCH: f32 = 64.;
+
+pub fn row_fill(th: &Theme) -> Color {
+    if th.dark {
+        swatch("#292624")
+    } else {
+        swatch("#EADDD3")
+    }
+}
+
+pub fn branch(th: &Theme) -> Color {
+    if th.dark {
+        swatch("#C49D84")
+    } else {
+        swatch("#804326")
+    }
+}
+
+pub fn activity(th: &Theme) -> El {
+    let color = brand::palette(th).sage;
+    rune::row()
+        .size(16., 16.)
+        .items_end()
+        .gap(2.)
+        .children([5., 10., 7., 14.].map(|height| el().w(2.).h(height).fill(color)))
+}

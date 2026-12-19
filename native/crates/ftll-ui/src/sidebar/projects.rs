@@ -68,7 +68,7 @@ pub fn section_header(th: &Theme, key: &str, name: &str, _count: usize) -> El {
 }
 
 /// Height of the project heading above each group.
-pub const HEADER: f32 = 28.0;
+pub const HEADER: f32 = 34.0;
 
 /// A project or group header keeps its count until the pointer reveals its actions.
 pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
@@ -152,6 +152,7 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
             );
     };
     let mark = match &group.of {
+        Head::Project { icon: None, .. } => icon::icon(&icon::FOLDER, th.ink2),
         Head::Project { icon, color, .. } => {
             crate::organize::identity::mark(*icon, crate::organize::identity::color(th, *color))
                 .key(format!("project-mark-{id}"))
@@ -160,11 +161,6 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
     };
     let collapsed = s.sidebar.collapsed.contains(&id);
     let waiting = group.waiting;
-    let counts = row()
-        .gap(space::X2)
-        .center_y()
-        .group_opacity(1.0, 0.0)
-        .child(text::line(th, group.len.to_string(), text::LIST_META).color(th.ink3));
     let threads = thread_count(th, group.len);
     let label = match waiting {
         0 => format!("{title}, {threads}"),
@@ -191,7 +187,7 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
             .hover_group()
             .w_full()
             .h(HEADER)
-            .pl(threads::INDENT)
+            .pl(2.)
             .pr(space::X2)
             .gap(space::X2)
             .center_y()
@@ -199,16 +195,20 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
         th.hover,
     )
     .on_press(move |s: &mut State| s.toggle_collapsed(toggle.clone()))
+    .child(chevron(th, !collapsed))
     .child(mark)
-    .child(text::clipped(th, title, text::GROUP).color(th.ink3).shrink())
+    .child(
+        text::clipped(th, title, brand::geist(14., 550., 22.))
+            .color(th.ink)
+            .shrink(),
+    )
     .child(rune::el().grow(1.0))
-    .child(counts);
+    .child(rune::el().w(48.));
     let actions = row()
         .key(format!("project-actions-{id}"))
         .pin(None, Some(0.0), Some(space::X1), Some(0.0))
         .gap(space::X1)
-        .center_y()
-        .group_opacity(0.0, 1.0);
+        .center_y();
     let plus = || icon::small(&icon::PLUS, th.ink2);
     match &group.of {
         Head::Project {
@@ -237,6 +237,7 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
                             th.tr("Project actions"),
                             more(th.ink2),
                         )
+                        .group_opacity(0., 1.)
                         .on_press(move |s: &mut State| {
                             s.sidebar.menu = Some(MenuState::new(
                                 Target::Project(menu.clone()),

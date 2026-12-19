@@ -941,7 +941,13 @@ impl Index {
     /// Row `i`'s height, when it is known without laying it out.
     pub fn height(&self, s: &State, i: usize) -> Option<f32> {
         // Thread heights are contiguous. A full rekey asks for all of them, even offscreen.
-        let base = *self.heights.get(i)?;
+        let mut base = *self.heights.get(i)?;
+        if let Item::Thread { at, .. } = self.items[i]
+            && let Some(thread) = s.store.shell.threads.get(at)
+            && threads::selected_branch(s, thread).is_some()
+        {
+            base = ftll_design::theme::code::ROW_PITCH;
+        }
         if base > 0.0 && s.sidebar.drag.is_none() {
             return Some(base);
         }
@@ -952,7 +958,7 @@ impl Index {
             Item::QueueEntry(_) => size::INBOX_ROW,
             Item::Header { .. } if s.sidebar.filtering() => 39.,
             Item::Header { head, first } => {
-                let top = if *first { 0.0 } else { space::X4 };
+                let top = if *first { 0.0 } else { space::X6 };
                 top + match self.heads[*head].of {
                     Head::When(_) | Head::Working | Head::Named(_) => size::ROW,
                     _ => projects::HEADER,
@@ -992,6 +998,10 @@ pub fn view(s: &State, th: &Theme, key: &'static str) -> El {
     let rows = (index.keys_version, index.queue_version);
     let heights = (
         index.version,
+        s.git_status()
+            .and_then(|git| git.branch.as_ref())
+            .and(s.selected.as_ref())
+            .cloned(),
         index.queue_version,
         s.sidebar.drag.as_ref().map(threads::Dragging::position),
         s.sidebar.bare,
@@ -1067,7 +1077,7 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
                 s.store.shell.seq,
                 s.sidebar.limit_revision,
                 crate::git::autopilot::status(s, &thread.id).map(|v| (v.number, v.state as u8)),
-                selected,
+                (selected, threads::selected_branch(s, thread).map(str::to_owned)),
                 renaming.then(|| s.sidebar.rename.clone()),
                 s.sidebar.drag.as_ref().map(threads::Dragging::position),
                 s.sidebar.clock,
@@ -1129,7 +1139,7 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
             .child(crate::search::view::heading(th, &index.heads[*head].title())),
         Item::Header { head, first } => col()
             .w_full()
-            .pt(if *first { 0.0 } else { space::X4 })
+            .pt(if *first { 0.0 } else { space::X6 })
             .child(projects::header(s, th, &index.heads[*head])),
         Item::InboxSwarms => orchestrators::heading(th, th.tr(copy::ORCHESTRATORS_TITLE)),
         Item::InboxHeader { project, name } => col().w_full().pt(space::X3).child(projects::section_header(

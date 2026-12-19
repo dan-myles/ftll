@@ -4,7 +4,7 @@
 use crate::i18n::Translate;
 use std::rc::Rc;
 
-use ftll_design::theme::brand;
+use ftll_design::theme::{brand, code};
 use ftll_protocol::{Shelf, Thread, ThreadId, ThreadStatus};
 use rune::{Drag, El, Phase, PointerPress, Tx, col, el, row, text_input};
 
@@ -163,9 +163,10 @@ impl Glance {
     /// The pixel mark: the silhouette carries the state, colour repeats it.
     pub fn mark(self, th: &Theme) -> El {
         match self {
-            Glance::NeedsApproval | Glance::NeedsInput => parts::mark(th, Status::Waiting),
+            Glance::NeedsApproval => icon::icon(&icon::SHIELD, brand::palette(th).copper),
+            Glance::NeedsInput => parts::mark(th, Status::Waiting),
             Glance::Failed => parts::mark(th, Status::Failed),
-            Glance::Running => parts::mark(th, Status::Running),
+            Glance::Running => code::activity(th),
             Glance::Slot | Glance::Paused | Glance::Resuming { .. } => icon::small(&icon::CLOCK, th.ink2),
             Glance::Interrupted => parts::mark(th, Status::Offline),
             // Something new to read: the title is brighter; no mark, since unread is not a state
@@ -478,7 +479,7 @@ fn has_meta(s: &State, thread: &Thread) -> bool {
         || super::layout::side_parent(thread).is_some()
         || thread.pr.is_some()
         || thread.workspace.as_ref().is_some_and(|w| w.worktree)
-        || Glance::of(thread).is_some_and(|g| g.words(s.language()).is_some())
+        || Glance::of(thread).is_some_and(|g| !g.waits() && g.words(s.language()).is_some())
         || away_machine(s, thread).is_some()
 }
 
@@ -487,12 +488,24 @@ fn two_lines(s: &State, thread: &Thread) -> bool {
     has_meta(s, thread) || s.sidebar.bare == Bare::TimeLeft
 }
 
+pub(super) fn selected_branch<'a>(s: &'a State, thread: &Thread) -> Option<&'a str> {
+    if s.sidebar.view != super::View::Threads
+        || s.sidebar.filtering()
+        || s.selected.as_ref() != Some(&thread.id)
+        || location_row(s, thread)
+    {
+        return None;
+    }
+    s.git_status()?.branch.as_deref()
+}
+
 /// The row for `thread`, at `index` in `section` (the ids a drag reorders among; empty for rows
 /// that don't reorder).
 /// A row names its project in Working and in named groups.
 pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>, index: usize) -> El {
     let selected = super::filter::selected(s) == Some(&thread.id);
     let located = location_row(s, thread);
+    let branch = selected_branch(s, thread);
     let glance = s.sidebar.glance(thread);
     let id = thread.id.clone();
     let key = format!("thread-{}", thread.id);
@@ -553,23 +566,15 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                         21.,
                     )
                 } else if selected || thread.sidebar.unread {
-                    text::LIST_STRONG
+                    brand::geist(13.5, 500., 20.)
                 } else if settled {
                     brand::geist(14., 410., 21.)
                 } else {
-                    text::LIST_TITLE
+                    brand::geist(13., 425., 20.)
                 },
             )
             .key(format!("title-{}.{}", thread.id, thread.title))
-            .color(if located {
-                th.ink
-            } else if selected {
-                th.action
-            } else if strong {
-                th.ink
-            } else {
-                th.ink2
-            })
+            .color(if located || strong { th.ink } else { th.ink2 })
             .shrink(),
         ),
     };
@@ -611,9 +616,9 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         .hover_group()
         .w_full()
         .h(row_height(s, thread))
-        .pl(INDENT)
+        .pl(15.)
         .pr(space::X2)
-        .radius(radius::CONTROL)
+        .radius(brand::RADIUS_FIELD)
         // Centre the same text block in both row heights.
         .items_start()
         .pt(if two {
@@ -686,20 +691,11 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         ago(th.language, now, thread.updated_at)
     };
     let meta = has_meta(s, thread);
-    let time = text::line(
-        th,
-        when,
-        if settled {
-            brand::mono(11., 400., 17.)
-        } else {
-            text::LIST_META
-        },
-    )
-    .color(th.ink3);
+    let time = text::line(th, when, brand::mono(11., 400., 18.)).color(th.ink3);
     // On one line with no state mark, the time takes the trailing slot.
     let pilot = crate::git::autopilot::status(s, &thread.id)
         .filter(|v| thread.pr.as_ref().is_some_and(|pr| pr.number == v.number));
-    let (time_up, time_down) = if two {
+    let (time_up, time_down) = if two && branch.is_none() {
         (None, Some(time))
     } else if glance.is_some_and(Glance::shows_mark) || pilot.is_some() {
         (None, None)
@@ -741,11 +737,21 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     } else {
         motion::press_only(base)
     };
+    let base = if branch.is_some() {
+        base.h(code::ACTIVE_ROW).pt(7.)
+    } else {
+        base
+    };
     let mut line = if dragging {
         glass::lit(th, base)
     } else if selected {
         match s.appearance.selection {
-            crate::appearance::Selection::Fill => parts::selected_row(th, base),
+            crate::appearance::Selection::Fill => base.fill(code::row_fill(th)).child(
+                el().pin(Some(0.), Some(10.), None, Some(10.))
+                    .w(size::PIXEL)
+                    .radius(1.)
+                    .fill(brand::palette(th).copper),
+            ),
             crate::appearance::Selection::Outline => base.border(1.0, th.line_strong),
             crate::appearance::Selection::Lift => crate::theme::elevation_lift(th, base.fill(th.raised)),
         }
@@ -769,7 +775,20 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                     .children((!two).then(shelf_mark).flatten())
                     .child(trailing),
             )
-            .children(two.then(|| {
+            .children(branch.map(|name| {
+                row()
+                    .w_full()
+                    .mt(3.)
+                    .gap(6.)
+                    .center_y()
+                    .child(icon::small(&icon::GIT_BRANCH, brand::palette(th).copper))
+                    .child(
+                        text::clipped(th, name.to_owned(), brand::mono(11.5, 400., 19.))
+                            .color(code::branch(th))
+                            .shrink(),
+                    )
+            }))
+            .children((two && branch.is_none()).then(|| {
                 // A status changes in place. In a group the project takes the time's
                 // old spot, so retire that line before showing the clock at the other end.
                 let named = super::layout::away_from_project(&s.sidebar, thread);
@@ -794,8 +813,19 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     }
     // Rune grows the outer virtual row. Change its contents as a unit when
     // details appear or disappear so the title and the second line never collide.
-    let form = if two { "detailed" } else { "compact" };
-    motion::screen(col().key(form).w_full()).child(line)
+    let form = if branch.is_some() {
+        "branch"
+    } else if two {
+        "detailed"
+    } else {
+        "compact"
+    };
+    motion::screen(col().key(form).w_full().pb(if branch.is_some() {
+        code::ROW_PITCH - code::ACTIVE_ROW
+    } else {
+        0.
+    }))
+    .child(line)
 }
 
 /// The backing follows the virtual row, outside the fading compact or detailed

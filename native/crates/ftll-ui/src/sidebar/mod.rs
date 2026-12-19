@@ -42,6 +42,7 @@ use crate::app::State;
 use crate::copy;
 use crate::theme::{self, Theme, icon, motion, parts, radius, size, space, text};
 use crate::widgets::MenuAt;
+use ftll_design::theme::brand;
 use parts::BrandPlace;
 
 /// Why a thread from before forks were supported has no Fork.
@@ -260,7 +261,9 @@ fn quiet_entries(s: &State, th: &Theme) -> El {
         index.fold_places(layout::Fold::Settled).len(),
     );
     let archived = index.archived;
-    let all = localized!(th, "All projects", "Todos los proyectos");
+    if snoozed + settled + archived == 0 {
+        return el();
+    }
     col()
         .key("quiet-entries")
         .w_full()
@@ -285,10 +288,6 @@ fn quiet_entries(s: &State, th: &Theme) -> El {
             )
             .on_press(|s: &mut State| s.show_pane(Pane::Archived))
         }))
-        .child(
-            quiet_row(th, "all-projects", all.clone(), &icon::FOLDER, &all, None)
-                .on_press(State::open_projects),
-        )
 }
 
 /// A quiet entry at the end of the list, on the threads' rhythm: an icon in the icon column,
@@ -354,6 +353,38 @@ pub(super) fn section_heading(
         Section::Threads => (th.tr("Threads"), &icon::MESSAGES_SQUARE, "projects-heading"),
     };
     let style = s.sidebar.section_style;
+    if section == Section::Threads && style == SectionStyle::Icon {
+        return row()
+            .key(key)
+            .w_full()
+            .h(heading_height(style, first))
+            .px(7.)
+            .center_y()
+            .hover_group()
+            .child(
+                motion::hover(
+                    text::line(
+                        th,
+                        if s.sidebar.grouping == layout::Grouping::Project {
+                            th.tr("Projects")
+                        } else {
+                            name
+                        },
+                        brand::geist(13., 500., 20.),
+                    )
+                    .key("all-projects")
+                    .role("button")
+                    .label(localized!(th, "All projects", "Todos los proyectos"))
+                    .focusable(true)
+                    .hit()
+                    .color(th.ink2)
+                    .grow(1.),
+                    th.hover,
+                )
+                .on_press(State::open_projects),
+            )
+            .children(actions);
+    }
     let folded = s.sidebar.folded.contains(&section);
     let base = row()
         .radius(radius::CONTROL)
@@ -440,6 +471,9 @@ fn heading_top(style: SectionStyle, first: bool) -> f32 {
 /// A section heading's whole height in the list: the space above, the rule, the heading and the
 /// gap to its first row.
 pub(super) fn heading_height(style: SectionStyle, first: bool) -> f32 {
+    if style == SectionStyle::Icon && first {
+        return 54.;
+    }
     let rule = if style == SectionStyle::Rule && !first {
         1.0 + space::X2
     } else {
@@ -479,18 +513,11 @@ pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
             th,
             "add-project".into(),
             th.tr("Add a repo"),
-            icon::small(&icon::PLUS, th.ink3),
+            icon::icon(&icon::rail::ADD_FOLDER, th.ink3),
         )
         .on_press(|s: &mut State| s.open_clone())
     };
     vec![
-        projects::icon_button(
-            th,
-            "filter-threads".into(),
-            &localized!(th, "Filter the sidebar", "Filtrar la barra lateral"),
-            icon::small(&icon::LIST_FILTER, th.ink3),
-        )
-        .on_press_tx(State::filter_sidebar),
         projects::icon_button(
             th,
             "group-toggle".into(),
@@ -501,6 +528,7 @@ pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
             },
             icon::small(if by_time { &icon::FOLDER } else { &icon::CLOCK }, th.ink3),
         )
+        .group_opacity(0., 1.)
         .on_press(|s: &mut State| s.toggle_grouping()),
         plus,
     ]
@@ -511,8 +539,10 @@ pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
 fn version(s: &State, th: &Theme) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    crate::chief::view::nav_version(s).hash(&mut h);
+
+    s.git_status().and_then(|git| git.branch.as_deref()).hash(&mut h);
     s.projects_visible().hash(&mut h);
+    crate::chief::view::nav_version(s).hash(&mut h);
     // The Construct can update Autopilot without advancing the shell cursor.
     for v in &s.store.hubs.autopilot {
         (&v.thread, v.number, v.state as u8).hash(&mut h);
@@ -682,40 +712,126 @@ pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
         (
             version,
             s.keys.remembered.hide_connection_activity,
-            s.motion.horizon,
+            s.motion.header_until.is_some(),
             s.motion.routes.header.playing(),
         ),
         || {
             let lookout = picture == Some(ftll_design::theme::backdrop::Backdrop::Lookout);
-            let title = if lookout {
-                ftll_design::theme::station::masthead(th, true)
-            } else {
-                crate::connection::header(s, th)
-            };
             col()
                 .w_full()
                 .h_full()
                 .children(theme::sheet_fade(th, if lookout { size::BAR } else { BRAND_ROW }))
-                .child(title)
-                .children(lookout.then(|| crate::connection::lamp(s, th)))
-                .child(crate::chief::view::nav(s, th).key("sidebar-commander"))
+                .child(navigation(s, th))
                 // One sheet under every row and header, the picture above it and in its margins.
-                .child(
-                    // A step of the wordmark never rebuilds the rows beneath it.
-                    rune::memo("sidebar-sheet", version, || {
-                        theme::sheet(th, build(s, th))
-                            .w_full()
-                            .grow(1.0)
-                            .shrink()
-                            .min_h(0.0)
-                    }),
-                )
+                .child(rune::memo("sidebar-sheet", version, || {
+                    theme::sheet(th, build(s, th))
+                        .w_full()
+                        .grow(1.0)
+                        .shrink()
+                        .min_h(0.0)
+                }))
+                .child(crate::connection::footer(s, th))
         },
     ))
 }
 
+fn navigation(s: &State, th: &Theme) -> El {
+    let p = brand::palette(th);
+    let action = |id: &str, glyph: &'static rune::Icon, label: &str| {
+        motion::hover(
+            row()
+                .key(id.to_owned())
+                .role("button")
+                .label(label.to_owned())
+                .hit()
+                .focusable(true)
+                .h(35.)
+                .w_full()
+                .center_y()
+                .px(8.)
+                .gap(11.)
+                .radius(brand::RADIUS_FIELD)
+                .child(rune::icon(glyph, icon::QUERY).color(th.ink2))
+                .child(
+                    text::line(th, label.to_owned(), brand::geist(14., 500., 22.))
+                        .grow(1.)
+                        .color(th.ink),
+                ),
+            th.hover,
+        )
+    };
+    let inbox = list::waiting_on_you(s);
+    let search = projects::icon_button(
+        th,
+        "sidebar-open-search".into(),
+        th.tr("Search"),
+        icon::icon(&icon::SEARCH, th.ink2),
+    )
+    .on_press_tx(|s: &mut State, tx| s.show_view(View::Search, tx));
+    let filter = projects::icon_button(
+        th,
+        "filter-threads".into(),
+        &localized!(th, "Filter the sidebar", "Filtrar la barra lateral"),
+        icon::icon(&icon::LIST_FILTER, th.ink2),
+    )
+    .on_press_tx(|s: &mut State, tx| {
+        s.show_view(View::Threads, tx);
+        s.filter_sidebar(tx);
+    });
+    col()
+        .w_full()
+        .px(9.)
+        .h(140.)
+        .child(
+            row()
+                .key("sidebar-brand")
+                .window_drag()
+                .w_full()
+                .h(BRAND_ROW)
+                .center_y()
+                .gap(10.)
+                .px(8.)
+                .child(
+                    text::line(th, "FTLL", brand::pixel(22., 400., 26.))
+                        .color(th.ink)
+                        .grow(1.),
+                )
+                .child(search)
+                .child(filter),
+        )
+        .child(
+            action("sidebar-new-thread", &icon::SQUARE_PEN, th.tr("New thread"))
+                .children(
+                    s.keys
+                        .label("thread.new")
+                        .map(|hint| text::line(th, hint, brand::mono(12., 400., 20.)).color(th.ink3)),
+                )
+                .on_press(State::new_thread_here),
+        )
+        .child(
+            action("sidebar-inbox", &icon::rail::INBOX, th.tr("Inbox"))
+                .children(
+                    (inbox > 0).then(|| {
+                        text::line(th, inbox.to_string(), brand::mono(12., 500., 20.)).color(p.copper)
+                    }),
+                )
+                .on_press_tx(|s: &mut State, tx| {
+                    s.show_view(
+                        if s.sidebar.view == View::Inbox {
+                            View::Threads
+                        } else {
+                            View::Inbox
+                        },
+                        tx,
+                    )
+                }),
+        )
+        .child(el().grow(1.))
+        .child(el().mx(7.).h(1.).self_stretch().fill(th.line))
+}
+
 /// The wordmark's row at the top of the L frame's sidebar panel.
-pub const BRAND_ROW: f32 = 67.0;
+pub const BRAND_ROW: f32 = 57.0;
 
 /// The rail as the L frame's left leg.
 pub fn rail_chrome(s: &State, th: &Theme) -> El {

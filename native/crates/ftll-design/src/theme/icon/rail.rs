@@ -49,3 +49,8 @@ pub static CODE: Icon = Icon {
     view: super::GRID,
     body: r#"<path d="M7 6L1.5 12L7 18M17 6L22.5 12L17 18M14.5 3L9.5 21" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
+
+glyph!(
+    ADD_FOLDER,
+    r#"<path d="M2 15V4H8L10 6H18V10M2 15H10M15 12V18M12 15H18"/>"#
+);
