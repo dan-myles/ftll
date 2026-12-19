@@ -664,7 +664,7 @@ impl<B: Backend> Orchestrator<B> {
     /// counts as deleted. A crash between the two steps leaves the thread, and deleting it again
     /// finishes the job the same way.
     async fn delete(&self, request: RequestId, thread: ThreadId) -> Result<Reply, RpcError> {
-        let found = self.thread(&thread).await?;
+        self.thread(&thread).await?;
         let id = thread.clone();
         let session = self
             .read(move |store| store.session(&id))
@@ -683,34 +683,24 @@ impl<B: Backend> Orchestrator<B> {
                 }
             }
         }
-        let project = found.project.clone();
         // terminal
         let deleting = thread.clone();
-        let emptied = self
-            .with(move |inner, live| {
-                commit(
-                    inner,
-                    live,
-                    request,
-                    vec![Event::ThreadDeleted {
-                        thread: thread.clone(),
-                    }],
-                    Reply::Accepted,
-                )?;
-                inner.active.remove(&thread);
-                inner.waiting.remove(&thread);
-                inner.keys.retain(|(t, _), _| *t != thread);
-                let project = inner.store.project(&project).map_err(internal)?;
-                let left = inner
-                    .store
-                    .threads()
-                    .map_err(internal)?
-                    .iter()
-                    .filter(|t| Some(&t.project) == project.as_ref().map(|p| &p.id))
-                    .count();
-                Ok::<_, RpcError>(project.filter(|p| p.sidebar.scratch && left == 0))
-            })
-            .await?;
+        self.with(move |inner, live| {
+            commit(
+                inner,
+                live,
+                request,
+                vec![Event::ThreadDeleted {
+                    thread: thread.clone(),
+                }],
+                Reply::Accepted,
+            )?;
+            inner.active.remove(&thread);
+            inner.waiting.remove(&thread);
+            inner.keys.retain(|(t, _), _| *t != thread);
+            Ok::<_, RpcError>(())
+        })
+        .await?;
         // terminal: its terminals stop with it, and any that was starting.
         self.terminals.close_thread(&deleting);
         // Agent questions (U6): the files its answers named go with it.
@@ -723,13 +713,9 @@ impl<B: Backend> Orchestrator<B> {
                 tracing::warn!(%error, "removing a thread's answer files stopped");
             }
         }
-        if let Some(project) = emptied {
-            // A scratch folder goes with its last thread only when nothing was written in it.
-            match tokio::fs::remove_dir(&project.path).await {
-                Ok(()) => tracing::info!(path = %project.path, "removed an empty scratch folder"),
-                Err(error) => tracing::debug!(%error, path = %project.path, "kept a scratch folder"),
-            }
-        }
+        // A scratch folder stays: it belongs to its project, which outlives its threads. Construct
+        // deletes the thread `scratch.create` made before its own thread joins the project, and a
+        // named swarm swaps threads, so "the last thread went" never means "the folder is free".
         Ok(Reply::Accepted)
     }
 
@@ -962,6 +948,52 @@ impl<B: Backend> Orchestrator<B> {
             let _ = tokio::fs::remove_dir(&folder).await;
         }
         made
+    }
+
+    /// Makes again, empty, each scratch folder a live thread still works in that is missing from
+    /// the scratch folder. Before the folder outlived its threads, Construct's own folder went
+    /// with the thread `scratch.create` made, and its thread was left without one. Runs once at
+    /// start; only folders directly in the scratch folder are made, never a path elsewhere.
+    pub(crate) async fn restore_scratch(&self) {
+        let Some(root) = self.options.scratch_dir.clone() else {
+            return;
+        };
+        let found = self
+            .read(|store| Ok::<_, StoreError>((store.projects()?, store.threads()?)))
+            .await;
+        let (projects, threads) = match found {
+            Ok(found) => found,
+            Err(error) => {
+                tracing::warn!(%error, "couldn't read the projects to check their scratch folders");
+                return;
+            }
+        };
+        let missing: Vec<PathBuf> = projects
+            .into_iter()
+            .filter(|p| p.sidebar.scratch && threads.iter().any(|t| t.project == p.id))
+            .map(|p| PathBuf::from(p.path))
+            .collect();
+        let made = tokio::task::spawn_blocking(move || {
+            let Ok(root) = std::fs::canonicalize(&root) else {
+                return;
+            };
+            for path in missing {
+                let inside = path.parent() == Some(root.as_path())
+                    && path.file_name().is_some_and(|name| name != ".." && name != ".");
+                if !inside || std::fs::symlink_metadata(&path).is_ok() {
+                    continue;
+                }
+                match std::fs::create_dir(&path) {
+                    Ok(()) => tracing::info!(path = %path.display(), "made a missing scratch folder again"),
+                    Err(error) => {
+                        tracing::warn!(%error, path = %path.display(), "couldn't make a scratch folder again")
+                    }
+                }
+            }
+        });
+        if let Err(error) = made.await {
+            tracing::warn!(%error, "checking the scratch folders stopped");
+        }
     }
 
     /// Hands threads whose backend title strayed from the user's to [`Self::keep_titles`].

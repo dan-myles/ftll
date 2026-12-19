@@ -179,8 +179,8 @@ lookup, drafting, summarising or comparing.
   reply. Use `minutes` and `turns` to lower the limits. Today lists up to 20 errands, active first.
   The returned id names the result in the Drive. An identical request while the job is active
   returns the same id. Once the job ends, a fresh request can run the same brief again.
-- The Drive keeps the result when you delete the thread. The satellite removes an empty scratch
-  folder when you delete its last thread. It leaves any files the worker made in place.
+- The Drive keeps the result when you delete the thread. The scratch folder and any files the
+  worker made stay: a scratch folder belongs to its project, which outlives its threads.
   Each report counts toward the Drive's 300 files. Construct refuses a new errand if the
   Drive has no room for its report. The Construct screen lists the latest errands.
 

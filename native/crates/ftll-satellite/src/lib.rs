@@ -540,6 +540,12 @@ where
         let orchestrator = orchestrator.clone();
         tokio::spawn(async move { repos::migrate(&orchestrator).await });
     }
+    // A scratch folder a live thread works in, removed by a build from before folders outlived
+    // their threads, made again.
+    {
+        let orchestrator = orchestrator.clone();
+        tokio::spawn(async move { orchestrator.restore_scratch().await });
+    }
     let server = Arc::new(
         Server::new(MachineId(config.machine), orchestrator)
             .with_blobs(config.data_dir.join(config::BLOBS))

@@ -84,3 +84,43 @@ pub(crate) async fn transcript(daemon: &Daemon, id: &ThreadId) -> ftll_protocol:
         other => panic!("expected a thread snapshot, got {other:?}"),
     }
 }
+
+/// A scratch folder belongs to its project, not to a thread: deleting the project's only thread
+/// leaves the folder. Construct deletes the thread `scratch.create` made before its own thread
+/// moves in, so a folder that went with its last thread took Construct's working folder away.
+#[tokio::test]
+async fn deleting_a_scratch_thread_keeps_its_folder() {
+    let data = tempfile::tempdir().unwrap();
+    let options = ftll_satellite::manage::Options {
+        scratch_dir: Some(data.path().join("scratch")),
+        ..Default::default()
+    };
+    let daemon = Daemon::start_with(data.path(), options).await;
+    let mut client = Client::connect(daemon.addr).await;
+    let thread = match client.command(Command::ScratchCreate { model: None }).await {
+        Ok(Reply::Thread { thread }) => thread,
+        other => panic!("expected a thread, got {other:?}"),
+    };
+    let project = match client.command(Command::ProjectList).await {
+        Ok(Reply::Projects { projects }) => projects.into_iter().find(|p| p.id == thread.project).unwrap(),
+        other => panic!("expected projects, got {other:?}"),
+    };
+    assert!(project.sidebar.scratch);
+    let folder = std::path::PathBuf::from(&project.path);
+    assert!(folder.is_dir());
+    let deleted = client
+        .command(Command::ThreadDelete {
+            thread: thread.id.clone(),
+        })
+        .await;
+    assert!(matches!(deleted, Ok(Reply::Accepted)), "{deleted:?}");
+    assert!(
+        folder.is_dir(),
+        "the empty scratch folder outlives its last thread"
+    );
+    // The next thread in the project (Construct's own) still works in it.
+    let next = create_thread(&mut client, &project).await;
+    assert_eq!(next.project, project.id);
+    assert!(folder.is_dir());
+    daemon.stop();
+}
