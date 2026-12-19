@@ -1,4 +1,4 @@
-# Dan: "Don't wake me before 8 unless prod breaks."
+# The user: "Don't wake me before 8 unless prod breaks."
 # Iris: "Quiet hours 23:00 to 8:00. Prod alerts still ring. Drag the end if you want an earlier start."
 clear
 ground drift

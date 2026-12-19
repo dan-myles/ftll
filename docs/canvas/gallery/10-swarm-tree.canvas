@@ -1,4 +1,4 @@
-# Dan: "Why hasn't the Web swarm shipped?"
+# The user: "Why hasn't the Web swarm shipped?"
 # Iris: "Two of its five tasks wait on API's schema change, still in review. I'd ship the other three now; Settings and Auth follow."
 clear
 ground drift

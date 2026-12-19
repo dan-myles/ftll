@@ -79,4 +79,14 @@ if [ -n "$hits" ]; then
     echo "$hits" >&2
 fi
 
+# 7. Iris and the agents are told about "the user", not the owner by name: the canvas skill, tool
+#    descriptions and the Construct's instructions said "Dan" (19 lines on 2026-12-19), so every
+#    user's Iris would have called them Dan. Anything under native/ can reach a model, so the name
+#    stays out of all of it.
+hits=$(git grep -nwE 'Dan|Dan'"'"'s' -- native)
+if [ -n "$hits" ]; then
+    fail "The owner's name in native/; say \"the user\", or \"you\" where the text speaks to them:"
+    echo "$hits" >&2
+fi
+
 exit $failed

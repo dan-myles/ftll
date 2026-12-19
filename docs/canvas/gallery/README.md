@@ -9,7 +9,7 @@ three of these inline, is
 [`ftll-commander/src/canvas/skill.md`](../../../native/crates/ftll-commander/src/canvas/skill.md)
 (2,452 tokens).
 
-Each file starts with `#` comments: what Dan asked and what Iris answered in the chat.
+Each file starts with `#` comments: what the user asked and what Iris answered in the chat.
 Everything after that is the canvas block. Tokens are counted with `o200k_base` and leave out the
 comments. Run them all through the Construct's compiler with:
 

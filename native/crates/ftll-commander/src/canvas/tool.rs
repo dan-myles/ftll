@@ -53,7 +53,7 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
             Ok((revision, refused)) => Done::kept(ToolResult::json(&json!({
                 "revision": revision,
                 "refused": refused,
-                "note": "Drawn. In a reply, write the ```canvas block in your message instead: it paints line by line while Dan reads.",
+                "note": "Drawn. In a reply, write the ```canvas block in your message instead: it paints line by line while the user reads.",
             }))),
             Err(error) => Done::failed(error),
         },

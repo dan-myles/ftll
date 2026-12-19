@@ -6,11 +6,11 @@ a small catalog of house-style blocks: dither fields, particle strands, dials, s
 figures, labels and the one decision the screen asks for.
 
 **It is a decision interface.** Iris can draw anything, but every composition is shaped as a
-decision Dan makes: the situation (just enough live state to judge), the options, what each one
+decision the user makes: the situation (just enough live state to judge), the options, what each one
 changes (time, cost, risk, who waits) and whether it can be undone, Iris's recommendation and
 why, then one explicit confirm. When nothing needs deciding, the canvas says so in one calm line
-and shows only what would change that. Iris's first question for any canvas is "what does Dan
-need to decide, and what would he need to see to decide it well and fast?" (Dan, 2026-12-18:
+and shows only what would change that. Iris's first question for any canvas is "what does the user
+need to decide, and what would they need to see to decide it well and fast?" (Dan, 2026-12-18:
 "a general way for UI for ANYTHING, but it should be a decision interface really.")
 
 The Construct owns the canvas. Iris writes a compact line language inside a fenced block of its
@@ -26,12 +26,12 @@ Contents: [1 How it feels](#1-how-it-feels) · [2 The model](#2-the-model) ·
 
 ## 1. How it feels
 
-**Opening.** Dan presses ⌘0. The rail stays. The conversation sits on the left, 400 pt wide, as
-it always does. To its right is graphite with a faint dither drifting across it: the canvas Iris
+**Opening.** The user presses ⌘0. The rail stays. The conversation sits on the left, 400 pt wide,
+as it always does. To its right is graphite with a faint dither drifting across it: the canvas Iris
 left last time, or, on a first open, the seeded "Today" composition (what runs, what waits on
-him, the fleet), drawn from live blocks.
+them, the fleet), drawn from live blocks.
 
-**Composing.** Dan asks "Can the west coast take any of this load?". Iris starts answering, and
+**Composing.** The user asks "Can the west coast take any of this load?". Iris starts answering, and
 its reply carries a canvas block:
 
 ````text
@@ -57,7 +57,8 @@ as their lines land. Last come the two chips: "Route 1 US feed west", worded by 
 filed in the queue, and the quiet "Keep all 7 east". The transcript shows Iris's words and a small
 "Drew on the canvas" marker where the block was.
 
-**Changing.** Dan asks "and if East drops to five?". Iris doesn't redraw; it moves what is there:
+**Changing.** The user asks "and if East drops to five?". Iris doesn't redraw; it moves what is
+there:
 
 ```canvas
 east -> lanes=5 via=glide
@@ -76,9 +77,9 @@ rim = timeline from=-90deg to=200deg now=@run:t-412.progress at=8%,10% w=62% h=8
 ```
 
 The conversation glides to the right edge and narrows to 360 pt; the timeline grows in where it
-was. Dan drags the conversation back to the left. That choice is his: it holds on this device
-until he picks "Use Iris's layout" from the conversation's grip, and Iris's next `chat` line
-changes nothing he can see.
+was. The user drags the conversation back to the left. That choice is theirs: it holds on this
+device until they pick "Use Iris's layout" from the conversation's grip, and Iris's next `chat`
+line changes nothing they can see.
 
 **Clearing.** "Thanks, that's all." Iris writes `clear` and the canvas empties to its ground
 over 0.14 s. A still canvas draws nothing: no frames, no timers, until the next line arrives or a
@@ -362,7 +363,7 @@ The forms G3 wrote the gallery in, adopted as they were.
 | `option` | `cmp.a = option "Give 8 GB" "Maps can spare it" time="2:13 → 1:56" waits="Maps, 9 min" undo=undoable recommended entry=notice:cache pick=1` | One choice: its title and why, what it changes as typed deltas (`time cost risk waits load data`, at least one), `undo` (`undoable`, `costly` or `one-way`, required) and Iris's pick. Its confirm answers `entry`'s option `pick` in the queue's own words; with no entry it says its title as a `say` chip does. |
 | `compare` | `cmp = compare "Ship tonight or wait?"` then `cmp.a = option …`, `cmp.b = option …` | Two or three options side by side in its width. |
 | `whatif` | `pull = whatif "Threads to atlas" stops="1:Forge 84%, atlas 30%","2:Forge 66%, atlas 41%" value=1 on=atlas prop=lanes entry=chief:spread-ios` | A control the person drags or scrubs across `stops`, each `value:projection`: Iris's projection shows at the stop, and with `on` and `prop` the stop's value previews on that node, on this device only. Only its confirm commits, answering the entry's option at the stop's index. |
-| `deadline` | `due = deadline "If you do nothing" "iOS builds queue past 18:00" by="18:00"` | What happens if Dan does nothing, and by when (`by` may be a binding). Amber, since it waits on him. |
+| `deadline` | `due = deadline "If you do nothing" "iOS builds queue past 18:00" by="18:00"` | What happens if the user does nothing, and by when (`by` may be a binding). Amber, since it waits on them. |
 | `waiting` | `held = waiting "Web and Mobile" @swarm:web.waiting` | Who waits on the decision, and on what. |
 | `decided` | `trail = decided items="14:52 kept Europe in Frankfurt, as promised"` | The trail of earlier decisions on this canvas, each as written. The Construct keeps one itself, id `decided`: a confirm pressed through `canvas.act` adds its time and words there (the last five), and `clear` keeps it. |
 | `calm` | `quiet = calm "Nothing needs you." "I'll bring it here if forge's queue passes 10."` | Nothing to decide: one line, and what would change that. |
@@ -374,11 +375,11 @@ question. A drag only proposes; the confirm commits.
 ### 4.5 One decision in focus
 
 Decisions (`option`, `compare`, `whatif`, `decide`, with what is drawn under them) are shown one
-at a time. The one in focus is the one Dan brought forward, else the one Iris marked `focus`, else
-the newest. Each other decision waits as a small tag along the top-right; pressing a tag brings it
+at a time. The one in focus is the one the user brought forward, else the one Iris marked `focus`,
+else the newest. Each other decision waits as a small tag along the top-right; pressing a tag brings it
 forward, and Iris can with `id focus=true`. Within the one in focus, the filled default is Iris's
 recommendation, and never an option marked `one-way`, even when recommended: then nothing is
-filled and Dan picks explicitly.
+filled and the user picks explicitly.
 
 ### 4.6 Defaults are the house style
 
@@ -569,22 +570,22 @@ after (scene `construct-live` over `--realtime`). Sonnet 5.5, two runs:
 | Question to first canvas line | 4.0 s | 3.5 s |
 | A press on a revision older than the option | refused: "That chip changed after it was pressed; look again." | refused, the same |
 | Press to the Construct's answer | not timed | 7.2 ms |
-| Press to Dan's words in Iris's thread | 3.9 ms | 4.1 ms |
+| Press to the user's words in Iris's thread | 3.9 ms | 4.1 ms |
 | Press to the `decided` trail on the canvas | (no trail yet) | 0.6 ms |
 | Press to Iris's message in the fix thread | 13.2 s | 18.4 s |
 
 After the press Iris redrew the canvas around the choice, kept the trail, bound the fix
 thread's state (`@thread:<id>.running`, showing 1) and briefed the thread: replace the empty
-test, check the idempotency key, stay local until Dan approves a push. Options with no queue
-entry confirm through `canvas.act` as Dan's words.
+test, check the idempotency key, stay local until the user approves a push. Options with no queue
+entry confirm through `canvas.act` as the user's words.
 
-**Choices** (`ftll_chief decide`): Iris files a decision only Dan can make (a question, 2 to 4
+**Choices** (`ftll_chief decide`): Iris files a decision only the user can make (a question, 2 to 4
 options as `{title, changes}`, the recommended index) and gets its queue key (`choice:<id>`) back
 at once, without waiting. It is a queue entry like any other: in the Inbox, answerable from any
 device, kept across restarts. Iris wires each option with `cmp.a -> entry=choice:<id> pick=0`; a
 patch that changes what a press answers makes the node again, so its confirm re-arms. A press
 answers the entry with the entry's own option. The answer, wherever it was given, goes on the
-canvas trail under the same lock and to Iris as Dan's message. Only one of the choice's own
+canvas trail under the same lock and to Iris as the user's message. Only one of the choice's own
 options answers it, the first answer stands, a key this Construct never filed is refused, and no
 agent answers one (Construct included). One set of confirms per entry: a `decide` chip for an
 entry the options already answer is refused, and the other way round. With a decision on the
@@ -596,7 +597,7 @@ canvas, loose body text flows after it, so the decision stays under the title.
 | Press to the answer | 8.0 ms | 7.5 ms |
 | Press to the entry leaving the queue (the Inbox) | 8.2 ms | 7.8 ms |
 | Press to the trail on the canvas | 1.0 ms | 1.1 ms |
-| Press to Dan's answer in Iris's thread | 4.5 ms | 4.4 ms |
+| Press to the user's answer in Iris's thread | 4.5 ms | 4.4 ms |
 | Press to Iris's message in the fix thread | 12.5 s | 11.8 s |
 | A second answer | refused: "already answered" | refused |
 
@@ -687,10 +688,10 @@ is `ftll-commander/src/canvas/skill.md` (G3): the grammar in brief, examples and
 each open (written again when a build carries new text), and the chief's per-turn instruction
 tells Iris to draw in its reply and call `describe` first. The rules:
 
-- Start from the decision: what does Dan need to decide, and what would he need to see to decide
-  it well and fast? Situation, options with their deltas and undo, the recommendation and why,
-  the confirm. Nothing to decide: `calm`.
-- One decision in focus; others wait as tags. Every option says what it changes before Dan
+- Start from the decision: what does the user need to decide, and what would they need to see to
+  decide it well and fast? Situation, options with their deltas and undo, the recommendation and
+  why, the confirm. Nothing to decide: `calm`.
+- One decision in focus; others wait as tags. Every option says what it changes before the user
   commits.
 - Draw what the conversation is about; clear what it has moved on from.
 - Text sits on ground or a panel, never over a moving field.

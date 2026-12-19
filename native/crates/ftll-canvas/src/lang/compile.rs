@@ -142,7 +142,7 @@ impl Compiler {
                         _ => return Err("`clear keep` takes ids.".into()),
                     }
                 }
-                // What Dan chose stays: a new canvas still shows the trail.
+                // What the user chose stays: a new canvas still shows the trail.
                 if let Ok(trail) = NodeId::parse(catalog::TRAIL_ID)
                     && scope.doc.node(&trail).is_some()
                     && !keep.contains(&trail)
@@ -680,7 +680,7 @@ impl Scope<'_> {
                 props.insert(w.clone(), Some(Value::Bool(true)));
                 continue;
             }
-            // A bare word is never new words for the block: it would replace a title Dan read.
+            // A bare word is never new words for the block: it would replace a title the user read.
             if let Raw::Word(w) = raw {
                 return Err(format!(
                     "`{w}` isn't a prop of `{}`. New words go in quotes: `{id} -> \"…\"`.",

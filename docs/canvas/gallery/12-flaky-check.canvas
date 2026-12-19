@@ -1,4 +1,4 @@
-# Dan: "Is #431 broken or flaky?"
+# The user: "Is #431 broken or flaky?"
 # Iris: "Flaky. relay::reconnect failed 4 of its last 20 runs on main too. A rerun is cheapest; quarantining it hides a real race."
 clear
 ground drift

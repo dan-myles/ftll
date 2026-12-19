@@ -594,7 +594,7 @@ pub async fn command(
                 .with(move |inner| {
                     let doc = &live(&mut inner.core, &conversation)?.doc;
                     let said = ftll_canvas::act::said(doc, &node, revision);
-                    // What Dan chose goes on the canvas's trail at once, whatever Iris draws next.
+                    // What the user chose goes on the canvas's trail at once, whatever Iris draws next.
                     if let Ok(words) = &said {
                         let words = words.clone();
                         once(&mut inner.core, &request, |core| {
@@ -638,7 +638,7 @@ pub(crate) fn trail(core: &mut Core, words: &str) -> crate::Result<()> {
     Ok(())
 }
 
-/// The trail of what Dan chose on the canvas: `words` at the time now, after the earlier choices
+/// The trail of what the user chose on the canvas: `words` at the time now, after the earlier choices
 /// (the last [`TRAIL`]). A `clear` keeps it (`ftll-canvas`'s compiler).
 fn decided(core: &mut Core, conversation: &str, words: &str) -> crate::Result<Vec<Op>> {
     use wire::{Node, NodeId, Value};

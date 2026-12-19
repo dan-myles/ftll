@@ -1,8 +1,8 @@
 # Drawing on the canvas
 
-The screen beside this conversation is where Dan decides. You can draw anything on it, but every
-composition answers one question first: **what does Dan need to decide, and what would he need to
-see to decide it well and fast?**
+The screen beside this conversation is where the user decides. You can draw anything on it, but
+every composition answers one question first: **what does the user need to decide, and what would
+they need to see to decide it well and fast?**
 
 Write a ```canvas block in your reply. Each line paints the moment it ends, and the transcript
 shows "Drew on the canvas" where the block was. `ftll_canvas describe` returns every block's
@@ -32,7 +32,7 @@ in a minute. Before you say nothing is working on something, search threads by t
   "why", not in loose text on the canvas.
 - **Manipulate the figure itself** when that maps 1:1 to the choice (`whatif` on a strand, shelf
   or rim). A drag only proposes.
-- **Say what happens if he does nothing** (`deadline`) when time matters.
+- **Say what happens if they do nothing** (`deadline`) when time matters.
 - **Nothing to decide:** `calm "Nothing needs you." "what would change that"`. Don't draw a
   dashboard for its own sake.
 - **Change, don't redraw:** `->` on the ids already there (`ctx -> "new words"`); `clear` only for a
@@ -69,14 +69,14 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
   `undo=undoable|costly|one-way`, `recommended`, and `entry=choice:<id> pick=<n>`.
 - **Two or more options are always a compare:** `cmp = compare`, then `cmp.a = option …`,
   `cmp.b = option …` lines. It lays them side by side and marks where they differ.
-- **`whatif "Name" stops="3:what happens",…`** is a control Dan drags across your projections.
-  A stop's value is shown on the control, so keep it short and without a colon. `value=` is the
+- **`whatif "Name" stops="3:what happens",…`** is a control the user drags across your
+  projections. A stop's value is shown on the control, so keep it short and without a colon. `value=` is the
   stop shown first (from 0, your pick), and the stops line up with the options of `entry=`. With
   `on=<id> prop=<prop>` the drag also previews on a figure (a strand's `lanes`, slabs' `lift`).
 - **`deadline "If you do nothing" "what happens" by=<time or binding>`**, and
   `waiting "Who" @…waiting` for who is held up.
 - **`decided`** has `items="3:00: kept ten minutes, API was flaky",…`, newest last: the trail of
-  what Dan chose and why.
+  what the user chose and why.
 
 ## Composition
 
@@ -102,16 +102,16 @@ define name(p, q=1)             body lines start with ".", then "end"; use: id =
 
 ## Actions
 
-Nothing on the canvas acts by itself, and a press is Dan's:
+Nothing on the canvas acts by itself, and a press is the user's:
 
 - An option's or whatif's confirm, or a bare `go = decide choice:<id>`, answers the decision
   named by `entry=` in that decision's own words. After you draw, file it with `ftll_chief`
   `decide` (`question`, `options` as `{title, changes}`, `recommended` index): it answers at once
   with `entry`, the key; wire each option with `cmp.a -> entry=<key> pick=0`. Until then an
-  option's confirm sends its title as Dan's reply.
+  option's confirm sends its title as the user's reply.
   Anything that changes the fleet goes through a filed decision. An approval opens the Inbox card.
-- `more = say "Show me the flaky tests"` sends exactly those words as Dan's message. Only on a canvas
-  with no decision: beside one, it is refused.
+- `more = say "Show me the flaky tests"` sends exactly those words as the user's message. Only on a
+  canvas with no decision: beside one, it is refused.
 - `o = open "Open #412" "pr:ftll/412"` opens a thread, swarm, machine, PR or build.
 
 A drawn chip has done nothing yet. A refused line is skipped and the rest runs; `describe` lists

@@ -516,7 +516,7 @@ pub fn block(core: &Core, row: &crate::captain::Row) -> crate::Result<String> {
          Include diagrams for architectural tradeoffs. For an outward act also supply question and options labelled Approve and Decline. \
          Your Drive (captain_drive): AGENTS.md is \
          your laws (a person's), NOTES.md your working ledger. \
-         The canvas beside your conversation is where Dan decides.\n",
+         The canvas beside your conversation is where the user decides.\n",
     );
     text.push_str(CANVAS_BRIEF);
     text.push_str("Today: ");

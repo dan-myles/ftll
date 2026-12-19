@@ -2,6 +2,18 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-19, run 6 follow-up (coordinator decision)
+
+**Fixed.** The owner's first name in what Iris reads and in the docs about the product: 18 in
+`native/` (the canvas `skill.md`, the `ftll_canvas` tool description and its `apply` note, the
+Construct's instructions, and comments in `ftll-canvas`, the commander's canvas and a scene), and
+32 in `docs/` (GENERATIVE-CANVAS.md and the canvas gallery). Each now says "the user", with
+"they" for the 9 he, him and his. History stays as written: dated quotes, ARCHITECTURE-THREADS'
+record, DECISIONS, this log, and DEPLOY.md, where "Dan's Projects" is the Vercel team's name.
+
+**Guards.** Check 7 in `scripts/slop-check.sh` fails on the name anywhere under `native/`, since
+any of it can reach a model.
+
 ## 2026-12-19, run 6
 
 **Since run 5.** The generative canvas: the new `ftll-canvas` crate (the language, catalog and Rune

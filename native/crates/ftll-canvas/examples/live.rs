@@ -456,7 +456,7 @@ fn main() {
     .expect("timings");
     println!("{}", serde_json::to_string_pretty(&report).unwrap());
 
-    // FTLL_LIVE_PRESS: Dan presses the recommended option's confirm, the way the app does.
+    // FTLL_LIVE_PRESS: the user presses the recommended option's confirm, the way the app does.
     if std::env::var_os("FTLL_LIVE_PRESS").is_some() {
         press(
             &client,
@@ -495,7 +495,7 @@ fn snap(port: u16, out: &std::path::Path, scene: &str, name: &str, at: &str) {
 /// wired to Construct's choice (`entry=`) answers the queue entry; one without an entry sends its
 /// words through `canvas.act`. Checks the stale press is refused (an older revision for
 /// `canvas.act`, a second answer for an entry), times the press to its effects (the answer, the
-/// trail, Dan's words reaching Iris, Iris's message to the fix thread) and snaps the canvas and
+/// trail, the user's words reaching Iris, Iris's message to the fix thread) and snaps the canvas and
 /// the Inbox before and after.
 #[allow(clippy::too_many_arguments, reason = "an example's driver, called once")]
 fn press(

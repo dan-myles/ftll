@@ -592,7 +592,7 @@ pub fn unit(source: ftll_protocol::canvas::Source, field: &str) -> &'static str 
     }
 }
 
-/// The id of the trail the Construct keeps of what Dan chose on the canvas; `clear` keeps it.
+/// The id of the trail the Construct keeps of what the user chose on the canvas; `clear` keeps it.
 pub const TRAIL_ID: &str = "decided";
 
 pub fn describe() -> String {

@@ -583,7 +583,7 @@ pub fn inbox_live(s: &mut State) {
     s.enter_inbox();
 }
 
-/// Nothing needs Dan: G3's gallery 08, a calm line centred on the canvas.
+/// Nothing needs the user: G3's gallery 08, a calm line centred on the canvas.
 pub fn canvas_quiet(s: &mut State) {
     today(s);
     fleet(s);

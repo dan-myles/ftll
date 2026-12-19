@@ -1,4 +1,4 @@
-# Dan: "Are we on budget today?"
+# The user: "Are we on budget today?"
 # Iris: "Not at this rate: the Web swarm's review loop crosses the budget around six. I'd cap it at 3 passes."
 clear
 ground drift

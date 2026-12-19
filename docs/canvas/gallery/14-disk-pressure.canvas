@@ -1,4 +1,4 @@
-# Dan: "forge is at 94% disk. What can go?"
+# The user: "forge is at 94% disk. What can go?"
 # Iris: "The build cache: 41 GB from branches merged over a week ago. Next builds take 6 minutes longer once. Worktrees with open threads stay."
 clear
 ground field

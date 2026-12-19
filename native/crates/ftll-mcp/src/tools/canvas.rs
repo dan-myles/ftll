@@ -14,7 +14,7 @@ pub const SPEC: ToolSpec = ToolSpec {
     description: "Construct's canvas beside your conversation, for your own thread only. Draw by writing a \
 ```canvas block in your reply: each line paints as it arrives. `describe`: the language, every block with its \
 props, the house rules, what is on the canvas now (as language) and notes on lines that were refused. \
-In a reply, always draw with the ```canvas block, so the canvas paints while Dan reads: never `apply`. \
+In a reply, always draw with the ```canvas block, so the canvas paints while the user reads: never `apply`. \
 `apply` (source) is only for work outside a reply (an errand, a scheduled wake): a patch per line, \
 answering the revision and any refusals. `clear`: empty the canvas.",
     schema,

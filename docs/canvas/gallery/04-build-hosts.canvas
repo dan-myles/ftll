@@ -1,4 +1,4 @@
-# Dan: "Why are iOS builds queuing?"
+# The user: "Why are iOS builds queuing?"
 # Iris: "Only mini-2 has Xcode 26, and it's full. I'd install it on studio: 25 minutes once, then two more slots."
 clear
 ground drift

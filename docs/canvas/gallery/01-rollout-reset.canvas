@@ -1,4 +1,4 @@
-# Dan: "Why did the iOS rollout restart?"
+# The user: "Why did the iOS rollout restart?"
 # Iris: "A checkout timed out at 3:43 and reset your ten-minute wait. I'd keep the ten minutes: API has only 7 clean so far."
 clear
 ground drift
