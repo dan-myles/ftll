@@ -381,6 +381,11 @@ forward, and Iris can with `id focus=true`. Within the one in focus, the filled 
 recommendation, and never an option marked `one-way`, even when recommended: then nothing is
 filled and the user picks explicitly.
 
+The confirms of the decision in focus sit by the conversation, under its composer, left-aligned
+(Paper's Construct study 01): the recommendation filled, the alternatives as hairline chips. A
+whatif's steps are its alternatives. The field keeps the figure and the controls that only
+preview (a whatif's track, an option's card); `Canvas::confirms` builds the chips for the host.
+
 ### 4.6 Defaults are the house style
 
 The shortest line is already in style: `x = strand from=0,60% to=100%,20%` draws 600 silver grains
@@ -444,9 +449,12 @@ an approval.
 Iris's wish (`chat left|right|float …`) is in the document; the person's own drag or resize of the
 conversation's edge is the app's, per device. The app merges them when it draws: the person's
 placement wins until they choose "Use Iris's layout". The bounds live in one function
-(`ftll-canvas::chat::place`): width 320 pt to the smaller of 560 pt and 45 % of the canvas; height
-at least 60 % of the canvas or 420 pt; a floating chat stays fully inside the canvas; the rail is
-outside the canvas, so it can't be covered. Keyboard: ⌥⌘[ docks the conversation left.
+(`ftll-canvas::chat::place`): width 520 pt to the smaller of 560 pt and 45 % of the canvas; height
+at least 60 % of the canvas or 420 pt; a floating chat stays fully inside the canvas. Construct
+mode is full screen: the canvas is the whole window and the rail floats over its left edge, so a
+conversation on the left starts 104 pt in, clear of it. Docked, the conversation lies on the field
+with no panel: who speaks in a gutter (Iris's mark or "You"), Iris's words in 21 pt, then the
+composer pill. Keyboard: ⌥⌘[ docks the conversation left.
 
 ## 6. Motion
 

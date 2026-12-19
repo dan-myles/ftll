@@ -282,6 +282,8 @@ pub(crate) fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .as_ref()
         .map(|q| q.entries.as_slice())
         .unwrap_or(&[]);
+    // The focused decision's confirms go under the composer, by the words (Paper's study 01).
+    let confirms = s.chief.canvas.confirms(doc, th, entries, State::canvas_effect);
     s.chief.canvas.view(
         doc,
         Frame {
@@ -295,11 +297,13 @@ pub(crate) fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 artifacts: &s.hub.artifacts,
             },
             queue: entries,
-            chat: crate::thread::view(s, th, chat_window),
+            chat: crate::thread::view_with(s, th, chat_window, confirms),
             on_effect: State::canvas_effect,
             on_hold: State::canvas_hold,
             on_local: State::canvas_local,
             working: working(s),
+            confirms_by_chat: true,
+            top_clear: super::shell::TOP_CLEAR,
         },
     )
 }

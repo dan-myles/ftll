@@ -18,6 +18,8 @@ const EDGE: f32 = 20.0;
 const TOP: f32 = 7.0;
 /// The control's height, the traffic lights' pill's.
 const PILL: f32 = 36.0;
+/// What the canvas keeps clear along its top for the control: its band and a gap.
+pub(crate) const TOP_CLEAR: f32 = TOP + PILL + space::X4;
 
 /// The window in Construct mode: `main` (the canvas and its chat) fills it, the floating pieces
 /// and `overlays` above.

@@ -55,6 +55,11 @@ pub fn header_in_bar(s: &State) -> bool {
 }
 
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    view_with(s, th, window, None)
+}
+
+/// [`view`], with `tail` under the composer: the generative canvas's (G1) decision confirms.
+pub fn view_with(s: &State, th: &Theme, window: (f32, f32), tail: Option<El>) -> El {
     if s.selected.is_none() {
         return crate::home::view(s, th);
     }
@@ -103,7 +108,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         } else {
             0
         };
-        let transcript = brief.unwrap_or_else(|| transcript(s, th, from));
+        let transcript = brief.unwrap_or_else(|| transcript(s, th, from, tail));
         // The generative canvas (G1): Construct's composer rides in the transcript (`transcript`).
         let footer = (!missing && !s.chief_visible()).then(|| footer(s, th, false));
         thread = if split {
@@ -760,7 +765,7 @@ pub(crate) fn thread_placeholder(th: &Theme, title: String, detail: String, acti
         .child(row().pt(10.).child(action))
 }
 
-fn transcript(s: &State, th: &Theme, from: usize) -> El {
+fn transcript(s: &State, th: &Theme, from: usize, tail: Option<El>) -> El {
     let ring = ftll_design::theme::FOCUS_RING;
     // The extra scroll extent and the overlap cancel at the tail. The
     // last reply clears the composer by the same amount at every draft height.
@@ -980,7 +985,7 @@ fn transcript(s: &State, th: &Theme, from: usize) -> El {
         )
         // The generative canvas (G1): on the canvas the composer pill follows the words, inside
         // the scroll, so the conversation and its microphone stay together.
-        .children(canvas.then(|| footer(s, th, false)))
+        .children(canvas.then(|| footer(s, th, false).children(tail)))
 }
 
 /// The mark and sweep stay in place as the action changes. Only the sweep

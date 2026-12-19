@@ -41,7 +41,11 @@ fn words(cx: &Ctx<'_>, node: &Node, name: &str) -> Option<String> {
 /// A chip's element: filled for the one default, a hairline otherwise. A decision's fill is
 /// amber, which means waiting on you.
 pub(crate) fn chip_el(cx: &Ctx<'_>, shown: Chip, amber: bool) -> El {
-    let th = cx.theme;
+    chip_on(cx.theme, shown, amber)
+}
+
+/// [`chip_el`] from the theme alone, for the confirms by the conversation.
+pub(crate) fn chip_on(th: &ftll_design::theme::Theme, shown: Chip, amber: bool) -> El {
     let p = brand::palette(th);
     let base = row()
         .role("button")
@@ -186,7 +190,7 @@ pub(crate) fn option<S: 'static>(
                 .child(text::line(th, reversal, text::CAPTION).color(ink))
                 .children(recommended.then(|| text::line(th, "Iris's pick", text::CAPTION).color(p.copper))),
         );
-    if let Some(mut shown) = confirm {
+    if let Some(mut shown) = confirm.filter(|_| !cx.docked) {
         shown.primary = recommended;
         let amber = matches!(node.act, Some(ftll_protocol::canvas::Intent::Decide { .. }));
         let (node, queue) = (node.clone(), cx.queue.to_vec());
@@ -335,7 +339,7 @@ pub(crate) fn whatif<S: 'static>(
         .gap(space::X2)
         .child(text::para(th, title, brand::geist(16., 540., 24.)).color(p.foreground))
         .child(col().child(track).child(labels));
-    if let Some(mut shown) = crate::act::confirm_chip(node, step, cx.queue) {
+    if let Some(mut shown) = crate::act::confirm_chip(node, step, cx.queue).filter(|_| !cx.docked) {
         shown.primary = cx.primary == Some(&node.id);
         let (node, queue) = (node.clone(), cx.queue.to_vec());
         out = out.child(

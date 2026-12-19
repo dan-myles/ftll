@@ -7,6 +7,7 @@
 mod blocks;
 pub mod chart;
 mod chat;
+mod confirms;
 mod layout;
 
 use std::cell::RefCell;
@@ -142,6 +143,12 @@ pub struct Frame<'a, S> {
     /// What Iris is doing before its reply's first canvas line ("Calling a tool"): the canvas
     /// shows it moving, so the person sees work start within a second. `None` once Iris draws.
     pub working: Option<String>,
+    /// The focused decision's confirms go by the conversation ([`Canvas::confirms`], which the
+    /// host draws there), not on the field (Paper's Construct studies).
+    pub confirms_by_chat: bool,
+    /// The band along the canvas's top that the host's floating controls cover: the waiting
+    /// decisions' tags go below it.
+    pub top_clear: f32,
 }
 
 /// How a node moves on this frame.
@@ -164,6 +171,8 @@ pub(crate) struct Ctx<'a> {
     /// Boxes of words on the canvas, in canvas points: grain is knocked out under them so text
     /// stays readable over a moving field without Iris asking.
     pub holes: Vec<[f32; 4]>,
+    /// The decisions' confirms are drawn by the conversation, not in their blocks.
+    pub docked: bool,
     canvas: &'a Canvas,
     primary: Option<&'a NodeId>,
     index: HashMap<&'a NodeId, usize>,
@@ -434,6 +443,7 @@ impl Canvas {
         };
         let geoms = layout::solve(doc, work, &live);
         let mut cx = Ctx {
+            docked: frame.confirms_by_chat,
             primary: None,
             theme: th,
             live: frame.live,
@@ -481,37 +491,9 @@ impl Canvas {
             stage = stage.child(working(th, &self.clock, work, activity));
         }
         let now = self.now;
-        // One decision in focus: the one the person brought forward, else the one Iris marked
-        // `focus`, else the newest. The others wait as tags along the top.
-        let roots: Vec<&Node> = doc
-            .nodes
-            .iter()
-            .filter(|n| root_of(doc, n) == Some(&n.id))
-            .collect();
-        let focused: Option<NodeId> = self
-            .focus
-            .clone()
-            .filter(|f| roots.iter().any(|n| &n.id == f))
-            .or_else(|| {
-                roots
-                    .iter()
-                    .filter(|n| matches!(n.props.get("focus"), Some(Value::Bool(true))))
-                    .max_by_key(|n| n.rev)
-                    .map(|n| n.id.clone())
-            })
-            .or_else(|| roots.iter().max_by_key(|n| n.rev).map(|n| n.id.clone()));
-        // A single filled action, reserved for the focused decision while one is on screen.
-        // The queue still supplies its words and decides whether it can be offered at all.
-        cx.primary = doc
-            .nodes
-            .iter()
-            .find(|node| {
-                node.act.is_some()
-                    && root_of(doc, node) == focused.as_ref()
-                    && (node.kind == "whatif"
-                        || crate::act::chip(node, frame.queue).is_some_and(|chip| chip.primary))
-            })
-            .map(|n| &n.id);
+        let roots = roots(doc);
+        let focused = self.focused(&roots);
+        cx.primary = primary(doc, focused.as_ref(), frame.queue);
         // A long queue stays reachable by scrolling the tags in the top right.
         if roots.len() > 1 {
             let width = (work[2] * 0.55).max(220.).min((work[2] - space::X10).max(1.));
@@ -523,7 +505,10 @@ impl Canvas {
             );
             stage = stage.child(
                 rune::row()
-                    .absolute(work[0] + work[2] - width - space::X5, work[1] + space::X4)
+                    .absolute(
+                        work[0] + work[2] - width - space::X5,
+                        work[1] + space::X4.max(frame.top_clear),
+                    )
                     .w(width)
                     .paint_order(11)
                     .child(rune::spacer())
@@ -545,6 +530,10 @@ impl Canvas {
             if root.is_some() && root != focused.as_ref() {
                 continue;
             }
+            // Its chip is by the conversation (`confirms`).
+            if cx.docked && node.kind == "decide" {
+                continue;
+            }
             // Bringing a choice forward must not replay Iris's entrance delay. Cut
             // the old controls before the next ones rise so two answers never overlap.
             let show = |e| {
@@ -557,8 +546,7 @@ impl Canvas {
             let Some(g) = geoms.get(&node.id) else { continue };
             let seen = self.seen.get(&node.id);
             if matches!(node.kind.as_str(), "option" | "whatif") {
-                let armed_at =
-                    seen.map_or_else(Instant::now, |s| s.at) + Duration::from_millis(u64::from(ARM_MS));
+                let armed_at = self.armed_at(&node.id);
                 let default = crate::catalog::block(&node.kind).map_or(300.0, |b| b.size.0);
                 let width = if g.rect[2] > 0.0 { g.rect[2] } else { default };
                 let e = if node.kind == "option" {
@@ -572,11 +560,7 @@ impl Canvas {
                         g.delta_rows,
                     )
                 } else {
-                    let first = match node.props.get("value") {
-                        Some(Value::Num(v)) => v.max(0.0) as usize,
-                        _ => 0,
-                    };
-                    let step = self.steps.get(&node.id).copied().unwrap_or(first);
+                    let step = self.step(node);
                     blocks::decision::whatif(
                         &cx,
                         node,
@@ -762,6 +746,59 @@ fn working(th: &Theme, clock: &Clock, work: [f32; 4], activity: &str) -> El {
 const WORKING_GRAINS: u32 = 700;
 
 /// The decision `node` belongs to: itself or its outermost ancestor that is a decision.
+/// The decisions on the canvas: the nodes that are their own root.
+fn roots(doc: &Document) -> Vec<&Node> {
+    doc.nodes
+        .iter()
+        .filter(|n| root_of(doc, n) == Some(&n.id))
+        .collect()
+}
+
+impl Canvas {
+    /// One decision in focus: the one the person brought forward, else the one Iris marked
+    /// `focus`, else the newest. The others wait as tags along the top.
+    fn focused(&self, roots: &[&Node]) -> Option<NodeId> {
+        self.focus
+            .clone()
+            .filter(|f| roots.iter().any(|n| &n.id == f))
+            .or_else(|| {
+                roots
+                    .iter()
+                    .filter(|n| matches!(n.props.get("focus"), Some(Value::Bool(true))))
+                    .max_by_key(|n| n.rev)
+                    .map(|n| n.id.clone())
+            })
+            .or_else(|| roots.iter().max_by_key(|n| n.rev).map(|n| n.id.clone()))
+    }
+
+    /// When `node`, first drawn as it is now, may be pressed.
+    fn armed_at(&self, node: &NodeId) -> Instant {
+        self.seen.get(node).map_or_else(Instant::now, |s| s.at) + Duration::from_millis(u64::from(ARM_MS))
+    }
+
+    /// The step a whatif shows: the one the person dragged to, else Iris's `value`.
+    fn step(&self, node: &Node) -> usize {
+        let first = match node.props.get("value") {
+            Some(Value::Num(v)) => v.max(0.0) as usize,
+            _ => 0,
+        };
+        self.steps.get(&node.id).copied().unwrap_or(first)
+    }
+}
+
+/// A single filled action, reserved for the focused decision while one is on screen. The queue
+/// still supplies its words and decides whether it can be offered at all.
+fn primary<'a>(doc: &'a Document, focused: Option<&NodeId>, queue: &[Entry]) -> Option<&'a NodeId> {
+    doc.nodes
+        .iter()
+        .find(|node| {
+            node.act.is_some()
+                && root_of(doc, node) == focused
+                && (node.kind == "whatif" || crate::act::chip(node, queue).is_some_and(|chip| chip.primary))
+        })
+        .map(|n| &n.id)
+}
+
 fn root_of<'a>(doc: &'a Document, node: &'a Node) -> Option<&'a NodeId> {
     let mut root = None;
     let mut at = Some(node);
