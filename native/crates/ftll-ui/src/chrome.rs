@@ -84,7 +84,7 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 ))
                 .child(el().grow(1.0))
                 .child(
-                    parts::icon_button(th, &icon::PLUS, th.tr("New thread"))
+                    parts::icon_button(th, &icon::SQUARE_PEN, th.tr("New thread"))
                         .key("brand-new-thread")
                         .mr(space::X3)
                         .on_press(|s: &mut State| s.new_thread_here()),

@@ -184,7 +184,7 @@ pub fn floating_composer(th: &Theme, e: El) -> El {
     let rest = rune::el()
         .transition(Transition::none())
         .instant_entrances()
-        .pin(Some(0.), Some(OVERLAP), Some(0.), Some(0.))
+        .pin(Some(1.), Some(OVERLAP), Some(1.), Some(1.))
         .corners([radius::PIXEL, radius::PIXEL, r, r])
         .fill(th.raised);
     elevation::lift(

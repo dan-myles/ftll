@@ -54,3 +54,8 @@ glyph!(
     ADD_FOLDER,
     r#"<path d="M2 15V4H8L10 6H18V10M2 15H10M15 12V18M12 15H18"/>"#
 );
+
+glyph!(
+    ACCOUNT,
+    r#"<circle cx="10" cy="6" r="3"/><path d="M4 18v-1a6 5 0 0 1 12 0v1"/>"#
+);

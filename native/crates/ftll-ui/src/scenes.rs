@@ -252,6 +252,7 @@ pub const SCENES: &[Scene] = &[
     ("empty-texture-off", empty_texture_off),
     ("projects", projects),
     ("code-idle", code::idle),
+    ("code-streaming", code::streaming),
     ("streaming", streaming),
     ("demo", streaming),
     ("es-demo", |s| {

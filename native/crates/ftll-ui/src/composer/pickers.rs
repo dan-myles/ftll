@@ -270,6 +270,7 @@ pub(super) fn picker_chip(th: &Theme, key: &str, words: String, ink: rune::Color
     );
     if open { chip.fill(th.select) } else { chip }
         .press_fill(th.select)
+        .children((key == "login-chip").then(|| icon::small(&icon::rail::ACCOUNT, th.ink2)))
         .child(motion::words(
             th,
             text::clipped(th, &words, text::UI)
@@ -352,8 +353,7 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         .gap(space::X1)
         .center_y()
         .child(super::attachments::attach_button(th))
-        // N2: dictation, through the host's speech.
-        .children(crate::speech::dictate_button(s, th))
+        .child(rune::el().w(1.).h(16.).fill(th.line_strong))
         .child(model_chip)
         .children(login);
     if model.is_some_and(|m| !m.variants.is_empty()) && roomy(600.0) {
@@ -391,10 +391,8 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
             .on_press(|s: &mut State| s.open_effort_picker()),
         );
     }
-    chips = chips
-        // Fleet UI: the machine it runs on, when that isn't home; Host picker (U6): a picker
-        // while a new thread can still move.
-        .children(crate::machines::host::chip(s, th).or_else(|| crate::machines::thread::chip(s, th)));
+    // A new thread can still choose its host.
+    chips = chips.children(crate::machines::host::chip(s, th));
     // Approvals: the thread's runtime mode, the access chip (its keys in its tooltip), its menu.
     let access = crate::approvals::picker(s, th, !roomy(size::MEASURE_MIN));
     let mut bar = row()
@@ -437,7 +435,9 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
                 .child(text::figure(th, usage_label(th, usage.context_tokens, window)).color(ink)),
         );
     }
-    let bar = bar.child(send_buttons(s, th));
+    let bar = bar
+        .children(crate::speech::dictate_button(s, th))
+        .child(send_buttons(s, th));
     parts::console_controls(th, bar.key("composer-toolbar"))
 }
 
@@ -476,13 +476,17 @@ fn send_buttons(s: &State, th: &Theme) -> El {
     if !s.running() {
         return send;
     }
-    row().gap(space::X1 + 2.0).center_y().child(send).child(
-        // Motion (A1): stop arrives beside send when a run starts, and leaves when it ends.
-        motion::enter(parts::stop(th, false))
-            .key("stop")
-            .help(th.tr("Stop the run"))
-            .on_press(|s: &mut State| s.stop()),
-    )
+    row()
+        .gap(space::X1 + 2.0)
+        .center_y()
+        .children((!empty).then_some(send))
+        .child(
+            // Motion (A1): stop arrives beside send when a run starts, and leaves when it ends.
+            motion::enter(parts::stop(th, false))
+                .key("stop")
+                .help(th.tr("Stop the run"))
+                .on_press(|s: &mut State| s.stop()),
+        )
 }
 
 pub(super) fn option_row(

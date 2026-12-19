@@ -111,6 +111,8 @@ pub enum Load {
 /// What the diff on screen is of.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
+    /// A later status invalidates the line counts even when the panel was closed.
+    status_at: Option<ftll_protocol::Millis>,
     pub thread: ThreadId,
     pub kind: DiffKind,
     pub from: String,
@@ -825,6 +827,7 @@ impl State {
             preview::first(&mut files)
         };
         let shown = Shown {
+            status_at: self.store.git.get(&thread).map(|g| g.at),
             thread,
             kind: diff.kind.clone(),
             from: diff.from.clone(),

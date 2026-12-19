@@ -35,11 +35,8 @@ pub struct Admissions {
 /// What the bar shows of git actions, hashed into its memo.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ActionsInfo {
-    pub label: &'static str,
-    pub ready: bool,
     /// The linked pull request's number and state.
     pub pr: Option<(u64, PrState)>,
-    pub compact: bool,
     pub autopilot: Option<bool>,
 }
 
@@ -47,13 +44,9 @@ impl State {
     /// What the bar's actions control shows, once the thread's checkout is a repository.
     pub fn actions_bar(&self) -> Option<ActionsInfo> {
         let facts = self.action_facts()?;
-        let quick = actions::quick(&facts);
         Some(ActionsInfo {
-            label: self.tr(quick.label),
-            ready: quick.action.is_some(),
             pr: facts.pr.map(|p| (p.number, p.state)),
             autopilot: super::autopilot::eligible(self).then(|| super::autopilot::active(self)),
-            compact: false,
         })
     }
 }
@@ -63,11 +56,10 @@ fn number_ink(th: &Theme, state: PrState) -> rune::Color {
     if state.is_open() { th.ok } else { th.ink3 }
 }
 
-/// The bar's control: the pull request's number (opens its tab), the quick action, and the
-/// menu button.
+/// The linked pull request and its Autopilot control.
 pub fn control(th: &Theme, info: &ActionsInfo) -> El {
     let mut out = row().key("git-actions").gap(0.0).center_y();
-    if let Some((number, state)) = info.pr.filter(|_| !info.compact) {
+    if let Some((number, state)) = info.pr {
         out = out.child(
             motion::hover(
                 row()
@@ -112,60 +104,7 @@ pub fn control(th: &Theme, info: &ActionsInfo) -> El {
                 ),
         );
     }
-    // The quick action and its menu are one split pill: the action's words, a hairline, the
-    // chevron. Bare words in a bar read as a title, not as a button.
-    let h = size::ICON_BUTTON - 2.0;
-    let quick = motion::hover(
-        row()
-            .key("git-quick")
-            .role("button")
-            .label(info.label)
-            .focusable(true)
-            .hit()
-            .h_full()
-            .pl(space::X3)
-            .pr(space::X2 + 2.0)
-            .center_y(),
-        th.hover,
-    )
-    .child(text::line(th, info.label, text::UI).color(if info.ready { th.ink } else { th.ink3 }))
-    .on_press(|s: &mut State| s.git_quick());
-    // With little room (the panel docked) only the menu button stays: the bar's title, workspace
-    // and state keep the room G1 measured for them, and the menu lists every action.
-    if info.compact {
-        return out.child(
-            parts::icon_button(th, &icon::GIT_PULL_REQUEST, th.tr("Git actions"))
-                .key("git-actions-more")
-                .on_press(|s: &mut State| s.toggle_actions_menu()),
-        );
-    }
-    let more = motion::hover(
-        row()
-            .key("git-actions-more")
-            .role("button")
-            .label(th.tr("Git actions"))
-            .focusable(true)
-            .hit()
-            .h_full()
-            .px(space::X1 + 2.0)
-            .center()
-            .border_sides(glass::LEFT, th.line_strong),
-        th.hover,
-    )
-    .child(icon::small(&icon::CHEVRON_DOWN, th.ink2))
-    .on_press(|s: &mut State| s.toggle_actions_menu());
-    out.child(
-        row()
-            .key("git-split")
-            .ml(space::X1)
-            .h(h)
-            .center_y()
-            .radius(radius::pill(h))
-            .border(1.0, th.line_strong)
-            .clip_corners([radius::pill(h); 4])
-            .child(quick)
-            .child(more),
-    )
+    out
 }
 
 fn admit(s: &mut State, key: &'static str, seat: fn(&mut State) -> (&mut BlurSlot, &mut Admission)) {
@@ -207,7 +146,7 @@ pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
         out.push(menu(
             &th,
             MENU_GLASS,
-            &MenuAt::Below("git-actions-more".into()),
+            &MenuAt::Below("tool-visibility".into()),
             entries(s, &facts),
             State::close_actions_menu,
             admit_menu,
@@ -227,7 +166,7 @@ pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
     out
 }
 
-fn entries(s: &State, facts: &Facts) -> Vec<Entry<State>> {
+pub(crate) fn entries(s: &State, facts: &Facts) -> Vec<Entry<State>> {
     let mut out = Vec::new();
     for item in actions::items(facts) {
         let action = item.action;

@@ -1063,3 +1063,31 @@ pub fn login_missing(s: &mut State) {
     s.composer.logins.choices.pop();
     s.open_logins();
 }
+
+pub(crate) fn code_account(s: &mut State) {
+    use ftll_protocol::credential::{AccountId, LoginChoice, Pin};
+    let mut chat = model("gpt-5.4", "GPT-5.4", &[], 400_000);
+    chat.id = "openai/gpt-5.4".into();
+    chat.provider = "openai".into();
+    chat.provider_name = "OpenAI".into();
+    let Some(thread) = s.selected.as_ref().and_then(|id| s.store.threads.get_mut(id)) else {
+        return;
+    };
+    s.composer.models.insert(
+        thread.thread.project.clone(),
+        Models {
+            models: vec![chat],
+            default: None,
+        },
+    );
+    let pin = Pin {
+        account: AccountId("acc_work".into()),
+        version: 7,
+    };
+    thread.thread.login.pin = Some(pin.clone());
+    s.composer.logins.choices = vec![LoginChoice {
+        pin,
+        label: "Work".into(),
+        active: true,
+    }];
+}

@@ -71,7 +71,25 @@ pub fn picker(s: &State, th: &Theme, compact: bool) -> El {
             }),
         )
     } else {
-        parts::picker(th, name)
+        motion::hover(
+            row()
+                .role("button")
+                .hit()
+                .center_y()
+                .gap(6.)
+                .shrink()
+                .min_w(0.)
+                .px(space::X2)
+                .h(size::PILL)
+                .child(icon::small(&icon::SHIELD, th.ink2))
+                .child(
+                    text::clipped(th, name, brand::geist(13., 450., 21.))
+                        .color(th.ink)
+                        .shrink(),
+                )
+                .child(icon::small(&icon::CHEVRON_DOWN, th.ink3)),
+            th.hover,
+        )
     };
     // The menu casts a shadow across this key. Keep its face steady
     // when the shadow lifts so the words don't brighten twice.

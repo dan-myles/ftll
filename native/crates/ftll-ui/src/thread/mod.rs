@@ -29,6 +29,7 @@ pub mod tools;
 pub use state::{Intent, TranscriptState};
 pub use timeline::ToolVisibility;
 
+use ftll_design::theme::{brand, code};
 use ftll_protocol::TurnItemBody;
 use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, el, memo, row};
 
@@ -43,8 +44,7 @@ use timeline::Row;
 const ESTIMATED_ROW: f32 = space::X10;
 /// How far a subagent's work sits in from the card above it.
 const NEST_INDENT: f32 = space::X5;
-/// Below this main column width the bar shows the workspace control compact.
-const BAR_FULL: f32 = 1040.0;
+const BAR_FULL: f32 = 780.;
 
 /// Whether the thread's title row sits in the L frame's top bar rather than atop the thread. With
 /// the sidebar closed the bar holds the tabs, so the row comes back down, without its title.
@@ -173,8 +173,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
         .and_then(|t| s.store.shell.projects.iter().find(|p| p.id == t.project))
         .filter(|p| !p.sidebar.scratch)
         .map(|p| p.name.clone());
-    // git: an open right panel takes from the bar's room.
-    let room = window.0 - s.side_width() - s.git_panel_width(window);
+    let room = window.0 - s.side_width();
     let wide = room >= BAR_FULL;
     let actions = s.actions_bar();
     // Keep the thread title and the switch label readable in the narrow bar.
@@ -231,7 +230,13 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
         project,
         label,
         mode: s.transcript.timeline.mode(),
-        panel: s.git.open,
+        panel: s.git.open && s.git.tab != crate::git::Tab::Terminal,
+        terminal: s.git.open && s.git.tab == crate::git::Tab::Terminal,
+        machine: crate::machines::thread::of_selected(s).map(|id| {
+            let name = crate::machines::name_of(s, &id);
+            (name, crate::machines::is_offline(s, &id))
+        }),
+        moving: s.machines.mover.as_ref().is_some_and(|m| m.thread == *id),
         theme: theme::key(th),
         // git
         git: s.git_bar().map(|mut g| {
@@ -243,10 +248,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
         // Resume at reset (U6)
         resumes: resuming,
         // Git actions
-        actions: actions.map(|mut a| {
-            a.compact = !wide;
-            a
-        }),
+        actions,
         // Projects and scripts
         scripts: s.scripts_bar(),
         bare,
@@ -334,6 +336,9 @@ struct Bar {
     mode: ToolVisibility,
     /// Whether the right panel is open.
     panel: bool,
+    terminal: bool,
+    machine: Option<(String, bool)>,
+    moving: bool,
     theme: theme::ThemeKey,
     // git
     git: Option<crate::git::workspace::BarInfo>,
@@ -354,7 +359,8 @@ struct Bar {
 /// the tool filter and Find. A drag region, a hairline below.
 fn bar(th: &Theme, b: Bar) -> El {
     let language = th.language;
-    let natural = rune::text::measure(&b.title, &[], th.text(text::BAR_TITLE), None).0;
+    let title_style = brand::geist(15., 550., 24.);
+    let natural = rune::text::measure(&b.title, &[], th.text(title_style), None).0;
     let has_title = !b.title.is_empty();
     let filtered = b.mode != ToolVisibility::All;
     let row_el = row()
@@ -374,8 +380,13 @@ fn bar(th: &Theme, b: Bar) -> El {
                 .center_y()
                 .shrink()
                 .min_w(0.0)
-                .child(text::clipped(th, name, text::BAR_TITLE).color(th.ink3).shrink())
-                .children(has_title.then(|| text::line(th, "/", text::BAR_TITLE).color(th.ink3)))
+                .child(icon::icon(&icon::FOLDER, th.ink3))
+                .child(
+                    text::clipped(th, name, brand::geist(14., 500., 22.))
+                        .color(th.ink3)
+                        .shrink(),
+                )
+                .children(has_title.then(|| icon::small(&icon::CHEVRON_RIGHT, th.ink3)))
         }))
         // With the sidebar closed the open tab names the thread, so the bar doesn't repeat it.
         .children(has_title.then(|| {
@@ -394,7 +405,7 @@ fn bar(th: &Theme, b: Bar) -> El {
                             .min_w(0.0)
                             .child(theme::motion::words(
                                 th,
-                                text::clipped(th, b.title.clone(), text::BAR_TITLE)
+                                text::clipped(th, b.title.clone(), title_style)
                                     .key(format!("thread-title-words.{}", b.title))
                                     .color(th.ink)
                                     .shrink(),
@@ -451,29 +462,32 @@ fn bar(th: &Theme, b: Bar) -> El {
         ));
     }
     header
-        // git: where the thread works and its branch. The composer hosts these once it has a toolbar.
-        .children(b.git.as_ref().map(|g| {
-            // The branch belongs to this thread. Its position in the previous
-            // thread's header has no bearing on where it should appear.
-            theme::motion::replace(
-                row()
-                    .key(format!("workspace-of-{}", b.thread))
-                    .shrink()
-                    .min_w(0.)
-                    .child(crate::git::workspace::control(th, g).ml(space::X2)),
-            )
-        }))
-        .child(el().grow(1.0))
         .children(b.label.map(|(status, label)| {
             theme::motion::words(th, row().key("thread-state"))
                 .ml(space::X3)
                 .gap(space::X2)
                 .center_y()
-                .child(parts::mark(th, status))
-                .child(text::line(th, label, text::UI_STRONG).color(match status {
-                    theme::Status::Waiting => th.signal,
-                    _ => th.status(status),
-                }))
+                .child(if status == theme::Status::Running {
+                    code::activity(th)
+                } else {
+                    parts::mark(th, status)
+                })
+                .child(
+                    text::line(
+                        th,
+                        if status == theme::Status::Running {
+                            th.tr("Running")
+                        } else {
+                            label
+                        },
+                        text::UI_STRONG,
+                    )
+                    .color(match status {
+                        theme::Status::Running => brand::palette(th).sage,
+                        theme::Status::Waiting => th.signal,
+                        _ => th.status(status),
+                    }),
+                )
         }))
         // A usage pause or scheduled resume stays neutral.
         .children(b.resumes.map(|words| {
@@ -502,45 +516,94 @@ fn bar(th: &Theme, b: Bar) -> El {
                         .child(text::line(th, label, text::UI).color(th.signal))
                 }),
         )
-        // Projects and scripts: the repository's scripts and their ports.
-        .children(
-            b.scripts
-                .as_ref()
-                .map(|info| crate::scripts::view::control(th, info).mr(space::X1)),
-        )
-        // Git actions: the pull request, the quick action and its menu.
         .children(
             b.actions
                 .as_ref()
-                .map(|a| crate::git::actions_view::control(th, a).mr(space::X2)),
+                .map(|info| crate::git::actions_view::control(th, info)),
         )
-        // The same three tools move between bars when the sidebar toggles.
-        // Mount their glyphs with the bar so they stay legible through the swap.
-        .child(theme::motion::replace(
-            parts::icon_button(th, &icon::LIST_FILTER, language.tr("Tool calls"))
-                .key("tool-visibility")
-                .children(filtered.then(|| {
-                    // A filter is on: one ink pixel pair in the corner says so.
-                    el().absolute(size::ICON_BUTTON - 7.0, 5.0)
-                        .size(size::PIXEL * 1.5, size::PIXEL * 1.5)
-                        .fill(th.ink)
-                }))
-                .on_press(|s: &mut State| s.open_tools_menu()),
-        ))
-        .child(theme::motion::replace(
+        .child(el().grow(1.))
+        .children(
+            b.scripts
+                .as_ref()
+                .map(|info| crate::scripts::view::control(th, info)),
+        )
+        .children(
+            b.git
+                .as_ref()
+                .filter(|g| !g.compact)
+                .map(|g| crate::git::workspace::control(th, g)),
+        )
+        .children(b.machine.map(|(name, offline)| {
+            let button = row()
+                .key("thread-machine")
+                .h(32.)
+                .px(9.)
+                .gap(7.)
+                .center_y()
+                .role("button")
+                .label(localized!(th, "Move thread from {name}", "Mover hilo de {name}"))
+                .focusable(true)
+                .hit()
+                .radius(brand::RADIUS_CARD)
+                .child(icon::icon(
+                    &icon::LAPTOP,
+                    if offline { th.ink3 } else { brand::palette(th).sage },
+                ))
+                .child(
+                    text::clipped(th, name, brand::geist(13., 450., 22.))
+                        .max_w(120.)
+                        .color(th.ink),
+                )
+                .child(icon::small(&icon::CHEVRON_DOWN, th.ink2))
+                .on_press(move |s: &mut State| s.ask_move(b.thread.clone()));
+            if b.moving {
+                button.fill(th.select)
+            } else {
+                theme::motion::hover(button, th.hover)
+            }
+        }))
+        .child(el().w(1.).h(20.).fill(th.line))
+        .child(
             parts::icon_button(th, &icon::SEARCH, language.tr("Find in thread, ⌘F"))
                 .key("find-open")
-                .on_press(|s: &mut State| s.open_find()),
-        ))
-        .child(theme::motion::replace({
+                .on_press(State::open_find),
+        )
+        .child({
+            let button = parts::icon_button(th, &icon::TERMINAL, th.tr("Terminal"))
+                .key("terminal-toggle")
+                .on_press_tx(State::terminal_toggle);
+            if b.terminal {
+                glass::lit(th, button)
+            } else {
+                button
+            }
+        })
+        .child({
             let button = parts::icon_button(th, &icon::PANEL_RIGHT, language.tr("Toggle the panel, ⌘D"))
                 .key("panel-toggle")
                 .on_press(|s: &mut State| {
-                    let tab = s.git.tab;
-                    s.toggle_panel(tab);
+                    if s.git.tab == crate::git::Tab::Terminal {
+                        s.toggle_panel(crate::git::Tab::Diff)
+                    } else {
+                        s.panel_toggle()
+                    }
                 });
             if b.panel { glass::lit(th, button) } else { button }
-        }))
+        })
+        .child(
+            parts::icon_button(
+                th,
+                &icon::ELLIPSIS,
+                localized!(th, "More actions", "Más acciones").as_str(),
+            )
+            .key("tool-visibility")
+            .children(filtered.then(|| {
+                el().absolute(size::ICON_BUTTON - 7., 5.)
+                    .size(3., 3.)
+                    .fill(th.ink)
+            }))
+            .on_press(State::open_tools_menu),
+        )
 }
 
 fn hash(v: &impl std::hash::Hash) -> u64 {
@@ -1219,7 +1282,7 @@ fn footer(s: &State, th: &Theme, start: bool) -> El {
         .key("thread-footer")
         .w_full()
         .px(if start { 0. } else { space::X6 })
-        .pb(if start { 0. } else { 22. })
+        .pb(if start { 0. } else { 10. })
         .gap(space::X2)
         .items_center();
     // Pin the row itself. A shrinking, centred wrapper would carry the
@@ -1305,6 +1368,11 @@ fn footer(s: &State, th: &Theme, start: bool) -> El {
         .children(scene)
         .children(crate::speech::transport(s, th))
         .child(composer::view(s, th, over_text, measure))
+        .children(
+            (!s.chief_selected())
+                .then(|| crate::git::workspace::checkout_footer(s, th, measure))
+                .flatten(),
+        )
 }
 
 #[cfg(test)]

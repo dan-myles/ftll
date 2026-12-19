@@ -96,7 +96,7 @@ pub mod size {
     /// A tab in the titlebar while the sidebar is closed.
     pub const TAB: f32 = 30.0;
     /// Transcript and composer.
-    pub const MEASURE: f32 = 770.0;
+    pub const MEASURE: f32 = 752.0;
     /// Running prose: the whole measure, so prose, cards and your messages share one right edge.
     /// About 90 characters at 15 pt Geist.
     pub const PROSE: f32 = MEASURE;

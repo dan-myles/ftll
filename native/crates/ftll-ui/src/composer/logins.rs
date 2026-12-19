@@ -288,9 +288,12 @@ pub(super) fn chip(s: &State, th: &Theme) -> Option<El> {
     };
     if !s.can_change_login() {
         return Some(
-            text::clipped(th, name, text::UI)
+            rune::row()
                 .key("login-current")
-                .color(th.ink2)
+                .center_y()
+                .gap(space::X1)
+                .child(icon::small(&icon::rail::ACCOUNT, th.ink2))
+                .child(text::clipped(th, name, text::UI).color(th.ink2).shrink())
                 .px(space::X2)
                 .shrink()
                 .min_w(0.)

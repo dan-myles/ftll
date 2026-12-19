@@ -1,8 +1,4 @@
-//! The thread's workspace and branch, in its bar: where it works (its project's checkout or a
-//! worktree) with a menu to move a new thread elsewhere, and its branch with a picker to switch
-//! or make one. The composer will host these once it has a toolbar row; until then the bar does.
-//!
-//! Also the question a thread's delete asks when only it works in its worktree.
+//! Branch selection in the thread bar, workspace and change summary below the composer.
 
 use crate::i18n::Translate;
 use ftll_design::theme::brand;
@@ -31,13 +27,10 @@ pub struct BarInfo {
     pub worktree: bool,
     pub grouped: bool,
     pub branch: Option<String>,
-    pub ahead: u32,
-    pub behind: u32,
+
     pub changed: u32,
-    /// Little room: only the branch, and the workspace while it can still change.
+    /// The narrow bar moves the branch below the composer.
     pub compact: bool,
-    /// Nothing has been sent in the thread yet, so its workspace can change.
-    pub movable: bool,
 }
 
 impl State {
@@ -74,11 +67,9 @@ impl State {
                     })
                 })
                 .flatten(),
-            ahead: status.ahead,
-            behind: status.behind,
+
             changed: status.changed(),
             compact: false,
-            movable: self.workspace_movable(),
         })
     }
 }
@@ -114,78 +105,108 @@ fn bar_button(
     )
 }
 
-/// Where the thread works and its branch, as quiet bar buttons; each opens its float. The diff
-/// opens from the bar's panel button and ⌘D.
 pub fn control(th: &Theme, info: &BarInfo) -> El {
-    // With little room the workspace shows only while it can still change.
-    let workspace = (info.movable || info.grouped || !info.compact).then(|| {
-        bar_button(
-            th,
-            "git-workspace",
-            localized!(th, "Workspace: {}", "Espacio de trabajo: {}", info.workspace),
-            if info.worktree {
-                &icon::GIT_FORK
-            } else {
-                &icon::FOLDER
-            },
-            if info.worktree && !info.grouped {
-                th.tr("Worktree")
-            } else {
-                &info.workspace
-            },
-            info.worktree && !info.grouped,
-        )
-        .on_press(|s: &mut State| s.open_workspace_menu())
+    let Some(branch) = &info.branch else { return el() };
+    bar_button(
+        th,
+        "git-branch",
+        localized!(th, "Branch: {branch}", "Rama: {branch}"),
+        &icon::GIT_BRANCH,
+        branch,
+        true,
+    )
+    .max_w(200.)
+    .shrink()
+    .min_w(0.)
+    .child(icon::small(&icon::CHEVRON_DOWN, th.ink3))
+    .on_press(State::open_branch_picker)
+}
+
+pub fn checkout_footer(s: &State, th: &Theme, measure: f32) -> Option<El> {
+    let info = s.git_bar()?;
+    let p = brand::palette(th);
+    let name = if info.worktree && !info.grouped {
+        th.tr("Worktree")
+    } else {
+        &info.workspace
+    };
+    let workspace = bar_button(
+        th,
+        "git-workspace",
+        info.workspace.clone(),
+        &icon::GIT_BRANCH,
+        name,
+        false,
+    )
+    .on_press(State::open_workspace_menu);
+    let mut line = row()
+        .key("git-control")
+        .h(24.)
+        .w_full()
+        .max_w(measure)
+        .center_y()
+        .child(workspace.shrink().min_w(0.))
+        .child(el().grow(1.));
+    let pr = s.current_thread().and_then(|t| t.pr.as_ref());
+    let stats = s.git.shown.as_ref().filter(|d| {
+        Some(&d.thread) == s.selected.as_ref()
+            && d.kind == ftll_protocol::git::DiffKind::Uncommitted
+            && matches!(s.git.load, super::Load::Shown)
+            && !s.git.stale
+            && !s.git_busy()
+            && d.status_at == s.git_status().map(|g| g.at)
     });
-    let mut out = row().key("git-control").gap(0.0).center_y().shrink().min_w(0.0);
-    if let Some(branch) = &info.branch {
-        out = out.child(
-            bar_button(
-                th,
-                "git-branch",
-                localized!(th, "Branch: {branch}", "Rama: {branch}"),
-                &icon::GIT_BRANCH,
-                branch,
-                true,
-            )
-            .on_press(|s: &mut State| s.open_branch_picker()),
+    let action = row()
+        .key("workspace-changes")
+        .role("button")
+        .hit()
+        .focusable(true)
+        .center_y()
+        .gap(10.)
+        .px(6.)
+        .h_full()
+        .radius(brand::RADIUS_CARD);
+    let label = brand::geist(12., 400., 20.);
+    let mono = brand::mono(12., 450., 20.);
+    if info.changed == 0
+        && let Some(pr) = pr
+    {
+        let number = format!("#{}  {}", pr.number, th.tr(super::actions::state_text(pr.state)));
+        line = line.child(
+            action
+                .label(number.clone())
+                .child(icon::small(&icon::GIT_PULL_REQUEST, p.sage))
+                .child(text::line(th, number, label).color(p.sage))
+                .on_press(|s: &mut State| s.toggle_panel(super::Tab::Pr)),
         );
-    }
-    out = out.children(workspace);
-    if info.worktree && !info.compact && !info.grouped {
-        return out.child(
-            theme::button(
-                th,
-                "worktree-open",
-                &localized!(th, "Open folder", "Abrir carpeta"),
-                Tone::Secondary,
-            )
+    } else {
+        let count = info.changed;
+        let words = match (count, stats) {
+            (0, _) => localized!(th, "No changes", "Sin cambios"),
+            (_, Some(d)) if d.files == 1 => localized!(th, "1 file", "1 archivo"),
+            (_, Some(d)) => localized!(th, "{} files", "{} archivos", d.files),
+            _ => localized!(th, "{count} changed", "{count} con cambios"),
+        };
+        let button = action
+            .label(words.clone())
+            .child(text::line(th, words, label).color(th.ink2))
+            .children(stats.filter(|_| count > 0).map(|d| {
+                row()
+                    .gap(8.)
+                    .center_y()
+                    .child(text::line(th, format!("+{}", d.additions), mono).color(p.sage))
+                    .child(text::line(th, format!("−{}", d.deletions), mono).color(th.fail))
+            }))
+            .children((count > 0).then(|| icon::small(&icon::PANEL_RIGHT, th.ink3)))
             .on_press(|s: &mut State| {
-                if !s.git.open || s.git.tab != super::Tab::Files {
-                    s.toggle_panel(super::Tab::Files);
-                }
-            }),
-        );
+                s.git.overview = None;
+                s.git.open = true;
+                s.git.tab = super::Tab::Diff;
+                s.choose_diff(super::Choice::Uncommitted);
+            });
+        line = line.child(motion::hover(button, th.hover));
     }
-    let mut figures = Vec::new();
-    if info.ahead > 0 && !info.compact {
-        figures.push(format!("↑{}", info.ahead));
-    }
-    if info.behind > 0 && !info.compact {
-        figures.push(format!("↓{}", info.behind));
-    }
-    if info.changed > 0 && !info.compact {
-        figures.push(localized!(th, "{} changed", "{} con cambios", info.changed));
-    }
-    if !figures.is_empty() {
-        out = out.child(
-            text::line(th, figures.join(" "), text::FIGURE)
-                .key("git-figures")
-                .color(th.ink3)
-                .ml(space::X1),
-        );
-    }
-    out
+    Some(line)
 }
 
 fn admit_menu(s: &mut State) {
@@ -271,6 +292,15 @@ pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
 
 fn workspace_entries(s: &State) -> Vec<Entry<State>> {
     let mut entries = vec![Entry::Heading(s.tr("Workspace").into()), repositories(s)];
+    entries.push(Entry::item(
+        "worktree-open",
+        localized!(s, "Open folder", "Abrir carpeta"),
+        |s: &mut State, _| {
+            if !s.git.open || s.git.tab != super::Tab::Files {
+                s.toggle_panel(super::Tab::Files);
+            }
+        },
+    ));
     if !s.repositories().is_empty() {
         entries.extend(s.repositories().iter().map(|m| Entry::Heading(m.folder.clone())));
         return entries;
@@ -389,7 +419,7 @@ fn workspace_choices(s: &State, th: &Theme, window: (f32, f32)) -> El {
     .transition(motion::float_in(th))
     .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
     .on_mount(|s: &mut State, _: &mut Tx| admit_menu(s))
-    .anchored_fit("git-control", Side::Bottom, Align::Start, space::X1)
+    .anchored_fit("git-control", Side::Top, Align::Start, space::X1)
     .raise()
     .modal(true, close_menu)
 }

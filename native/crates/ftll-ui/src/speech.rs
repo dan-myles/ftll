@@ -483,7 +483,7 @@ pub fn read_button(s: &State, th: &Theme, run: &RunId) -> Option<El> {
     )
 }
 
-/// Dictate, beside Attach; none without speech.
+/// Dictate, beside Send; none without speech.
 pub fn dictate_button(s: &State, th: &Theme) -> Option<El> {
     s.speech.sink.as_ref()?;
     Some(

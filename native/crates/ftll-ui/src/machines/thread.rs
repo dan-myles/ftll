@@ -1,17 +1,16 @@
-//! The open thread's machine. Its name rides the composer's toolbar when it isn't the home
-//! machine. While that machine is offline the thread stays readable (the commander serves it
+//! The open thread's machine. Its name rides the thread header. While that machine is offline the thread stays readable (the commander serves it
 //! from its mirror), a strip above the composer says so, and a message goes to the commander to
 //! wait (`delivery: when_online`) instead of failing first. "Move" needs the machine back: a
 //! thread moves from where it is (thread transfer, H9).
 
 use crate::i18n::Translate;
 use ftll_protocol::MachineId;
-use rune::{El, row};
+use rune::El;
 
-use super::{is_offline, machine, name_of};
+use super::{is_offline, machine};
 use crate::app::State;
 use crate::theme::parts::{Look, Tone};
-use crate::theme::{Status, Theme, icon, parts, size, space, text};
+use crate::theme::{Theme, parts};
 
 /// The machine the open thread runs on, when the commander said.
 pub fn of_selected(s: &State) -> Option<MachineId> {
@@ -34,42 +33,6 @@ impl State {
     pub fn send_when_back_now(&mut self) {
         self.submit_to(false, true);
     }
-}
-
-/// The thread's machine as a composer chip, when it isn't home: the server icon and its name,
-/// with the offline mark while it is away.
-pub fn chip(s: &State, th: &Theme) -> Option<El> {
-    let id = of_selected(s)?;
-    if super::home(s) == Some(&id) || machine(s, &id).is_none() {
-        return None;
-    }
-    let offline = is_offline(s, &id);
-    let name = name_of(s, &id);
-    Some(
-        row()
-            .key("composer-machine")
-            .role("note")
-            .label(if offline {
-                localized!(
-                    th,
-                    "Runs on {name}, offline",
-                    "Se ejecuta en {name}, sin conexión"
-                )
-            } else {
-                localized!(th, "Runs on {name}", "Se ejecuta en {name}")
-            })
-            .h(size::CHIP)
-            .px(space::X2)
-            .gap(space::X1)
-            .center_y()
-            .shrink()
-            .child(if offline {
-                parts::mark(th, Status::Offline)
-            } else {
-                icon::small(&icon::SERVER, th.ink3)
-            })
-            .child(text::clipped(th, name, text::UI).color(th.ink3).shrink()),
-    )
 }
 
 /// Above the composer while the open thread's machine is offline.

@@ -170,6 +170,23 @@ fn with_diff(s: &mut State, choice: Option<Choice>, kind: DiffKind, from: &str, 
     s.git_set(THREAD.into(), &diff, None);
 }
 
+/// The last uncommitted diff, retained after closing Changes.
+pub(crate) fn working_tree(s: &mut State, patch: &str) {
+    s.git_follow_selection();
+    s.git.chosen = Some(Choice::Uncommitted);
+    s.git_set(
+        THREAD.into(),
+        &Diff {
+            kind: DiffKind::Uncommitted,
+            from: "HEAD".into(),
+            to: "Working tree".into(),
+            files: files(patch),
+            blob: None,
+        },
+        None,
+    );
+}
+
 fn latest_run(s: &State) -> ftll_protocol::RunId {
     s.thread()
         .and_then(|v| v.runs.last())

@@ -7,10 +7,22 @@ use ftll_protocol::{
 };
 
 pub fn idle(s: &mut State) {
+    conversation(s, ThreadStatus::Idle);
+}
+
+pub fn streaming(s: &mut State) {
+    conversation(s, ThreadStatus::Running);
+}
+
+fn conversation(s: &mut State, status: ThreadStatus) {
     use ThreadStatus::*;
+    let running = status != Idle;
     connected(s);
+    s.speech.sink = Some(std::sync::Arc::new(crate::speech::Recorder::default()));
     s.sidebar.clock = Some(SCENE_EPOCH);
-    let mut current = thread("t-stream", "ftll", "Stream replies into the transcript", Idle);
+    let mut current = thread("t-stream", "ftll", "Stream replies into the transcript", status);
+    current.runtime_mode = ftll_protocol::RuntimeMode::AutoAcceptEdits;
+    current.machine = Some("This Mac".into());
     current.model = Some("openai/gpt-5.4".into());
     current.workspace = Some(Box::new(ftll_protocol::git::Workspace {
         path: "/Users/you/worktrees/first-token".into(),
@@ -53,7 +65,8 @@ pub fn idle(s: &mut State) {
     }));
     s.selected = Some(current.id.clone());
     let mut git = crate::git::scenes::status("feat/first-token", true);
-    git.unstaged = 0;
+    git.workspace = current.workspace.as_ref().unwrap().path.clone();
+    git.unstaged = u32::from(running);
     git.untracked = 0;
     s.store.git.insert(current.id.clone(), git);
     let user = |text: &str| TurnItemBody::UserMessage {
@@ -71,7 +84,7 @@ pub fn idle(s: &mut State) {
         images: vec![],
         metadata: Default::default(),
     };
-    let bodies = [
+    let mut bodies = vec![
         user("Where are streamed replies batched, and how often do they flush?"),
         tool("grep", serde_json::json!({"pattern":"Coalescer"})),
         tool(
@@ -81,32 +94,55 @@ pub fn idle(s: &mut State) {
         answer(
             "OpenCode batches text in ftll-opencode before it reaches the daemon. The event pump flushes every 33 ms, or about two frames at 60 Hz.",
         ),
+    ];
+    let followup = "Send the first token right away and keep batching the rest.";
+    if running {
+        bodies.extend([
+            user(followup),
+            answer("I’ll send the first text delta of each run immediately and keep the 33 ms timer for later ones."),
+            tool("read",serde_json::json!({"filePath":"native/crates/ftll-opencode/src/session.rs","offset":1140,"limit":59})),
+            super::hill::patch("native/crates/ftll-opencode/src/coalesce.rs", &[("+","    if self.first { self.flush(); }")],1,0),
+            TurnItemBody::AssistantMessage { text: "I’m checking where the run ends so the next reply".into(), streaming:true },
+        ]);
+    } else {
+        bodies.extend([
         user("Does the first token have to wait too?"),
         answer(
             "Yes. The first token goes into the same buffer as the rest of the reply. If it arrives just after a flush, it can sit there for almost 33 ms.\n\n```rust\npub const FLUSH_EVERY: std::time::Duration =\n    std::time::Duration::from_millis(33);\n```",
         ),
-    ];
+        ]);
+    }
+    let age = if running { 14_000 } else { 4_000 };
     let items = bodies
         .into_iter()
         .enumerate()
         .map(|(i, body)| {
-            let mut t = item(&format!("i{i}"), i as u64, ItemStatus::Completed, body);
+            let state = if matches!(body, TurnItemBody::AssistantMessage { streaming: true, .. }) {
+                ItemStatus::Running
+            } else {
+                ItemStatus::Completed
+            };
+            let mut t = item(&format!("i{i}"), i as u64, state, body);
             if i >= 4 {
                 t.run = Some("r2".into());
             }
-            t.started_at = Some(SCENE_EPOCH - if i < 4 { 68_000 } else { 4_000 });
+            t.started_at = Some(SCENE_EPOCH - if i < 4 { 68_000 } else { age });
             t
         })
         .collect();
-    let runs = [("r1", 68_000, 8_000), ("r2", 4_000, 4_000)]
+    let runs = [("r1", 68_000, 8_000), ("r2", age, age)]
         .into_iter()
         .map(|(id, age, duration)| Run {
             login: None,
             id: id.into(),
             thread: current.id.clone(),
-            status: RunStatus::Completed,
+            status: if running && id == "r2" {
+                RunStatus::Running
+            } else {
+                RunStatus::Completed
+            },
             started_at: SCENE_EPOCH - age,
-            ended_at: Some(SCENE_EPOCH - age + duration),
+            ended_at: (!running || id == "r1").then_some(SCENE_EPOCH - age + duration),
         })
         .collect();
     s.apply(Update::Stream {
@@ -123,6 +159,13 @@ pub fn idle(s: &mut State) {
             undelivered: vec![],
         }),
     });
-    s.composer
-        .set_draft("Send the first token right away and keep batching the rest.");
+    crate::composer::scenes::code_account(s);
+    if running {
+        crate::git::scenes::working_tree(
+            s,
+            "diff --git a/coalesce.rs b/coalesce.rs\n--- a/coalesce.rs\n+++ b/coalesce.rs\n@@ -12,0 +12,1 @@\n+    if self.first { self.flush(); }\n",
+        );
+    } else {
+        s.composer.set_draft(followup);
+    }
 }

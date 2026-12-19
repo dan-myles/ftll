@@ -45,7 +45,7 @@ fn placeholder(s: &State) -> String {
     }
     if s.running() {
         return match s.composer.prefs.follow_up {
-            super::prefs::FollowUp::Queue => s.tr("Queue a follow-up").into(),
+            super::prefs::FollowUp::Queue => format!("{}…", s.tr("Queue a follow-up")),
             super::prefs::FollowUp::Steer => s.tr("Steer the agent").into(),
         };
     }
@@ -58,7 +58,7 @@ fn placeholder(s: &State) -> String {
     {
         localized!(s, "Ask a side question…", "Haz una pregunta aparte…")
     } else if s.thread().is_some_and(|v| !v.items.is_empty()) {
-        s.tr("Ask for follow-up changes").into()
+        localized!(s, "Ask a follow-up…", "Haz otra pregunta…")
     } else {
         localized!(
             s,
@@ -120,7 +120,8 @@ pub fn send_help(s: &State) -> String {
 
 pub fn field(s: &State, th: &Theme, frost: bool) -> El {
     const MAX_HEIGHT: f32 = 260.;
-    let field = text_input(&s.composer.draft, th.text(text::EDITOR))
+    let style = ftll_design::theme::brand::geist(15., 400., 23.);
+    let field = text_input(&s.composer.draft, th.text(style))
         // Spellcheck (U6)
         .spellcheck(crate::settings::spellcheck(s))
         .key("composer-input")

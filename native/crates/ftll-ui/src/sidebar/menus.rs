@@ -584,7 +584,12 @@ fn group_entries(s: &State, name: &str) -> Vec<Entry<State>> {
 fn tools_entries(s: &State) -> Vec<Entry<State>> {
     use crate::thread::ToolVisibility;
     let current = s.transcript.timeline.mode();
-    let mut entries = vec![Entry::Heading(s.tr("Tool calls").into())];
+    let mut entries = Vec::new();
+    if let Some(facts) = s.action_facts() {
+        entries.extend(crate::git::actions_view::entries(s, &facts));
+        entries.push(Entry::Separator);
+    }
+    entries.push(Entry::Heading(s.tr("Tool calls").into()));
     for mode in ToolVisibility::ALL {
         let entry = Entry::item(
             format!("tools-{mode:?}"),

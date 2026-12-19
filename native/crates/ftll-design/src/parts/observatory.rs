@@ -67,11 +67,14 @@ pub fn console(th: &Theme, e: El) -> El {
 
 /// Keep the toolbar opaque even when the draft overlaps the transcript.
 pub fn console_controls(th: &Theme, e: El) -> El {
-    e.px(15.)
-        .pt(space::X2)
-        .pb(space::X3)
-        .corners([radius::PIXEL, radius::PIXEL, radius::COMPOSER, radius::COMPOSER])
-        .fill(th.raised)
+    row().w_full().px(1.).pb(1.).child(
+        e.w_full()
+            .px(12.)
+            .pt(5.)
+            .pb(11.)
+            .corners([radius::PIXEL, radius::PIXEL, radius::COMPOSER, radius::COMPOSER])
+            .fill(th.raised),
+    )
 }
 
 /// Keep the signal and stop control distinct, even without colour.
