@@ -150,7 +150,7 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
         }
         // Latency samples update the number without moving the whole header.
         Update::Link(next) => {
-            !s.sidebar.closed
+            !s.sidebar.hidden()
                 && !s.onboarding.open
                 && s.store.link.as_ref().is_some_and(|old| old.route != next.route)
         }
@@ -171,7 +171,7 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
     // At the top, hold the list while Rune grows a new row into place.
     // Farther down, let the virtual list anchor the reader's row instead.
     if beat
-        && !s.sidebar.closed
+        && !s.sidebar.hidden()
         && s.sidebar.list.at_top.get()
         && !s.motion.reduced()
         && let Update::Stream { topic, .. } = &update
@@ -262,7 +262,7 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     }
     let search = &s.sidebar.search;
     if s.sidebar.view == crate::sidebar::View::Search
-        && !s.sidebar.closed
+        && !s.sidebar.hidden()
         && search.pending.as_ref() == Some(request)
         && search.query.text.trim() == search.sent
         && match reply {
@@ -566,7 +566,7 @@ fn show_horizon(s: &State, tx: &Tx) -> bool {
     !s.motion.reduced()
         && tx.window_visible()
         && !s.onboarding.open
-        && !s.sidebar.closed
+        && !s.sidebar.hidden()
         && s.appearance.look.frame == ftll_design::window::Frame::L
         && s.appearance.look.backdrop != Some(ftll_design::theme::backdrop::Backdrop::Lookout)
         && s.appearance.texture != crate::theme::Texture::Off

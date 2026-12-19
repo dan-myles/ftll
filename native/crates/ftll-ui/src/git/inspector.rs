@@ -20,6 +20,7 @@ pub(super) struct Inspector {
 impl Inspector {
     fn matches(&self, s: &State) -> bool {
         s.git.open
+            && !s.chief_visible()
             && s.git.tab == super::Tab::Pr
             && Some(&self.thread) == s.selected.as_ref()
             && s.current_thread().is_some_and(|t| t.project == self.project)
@@ -50,6 +51,7 @@ impl Inspector {
 
 pub(super) fn poll(s: &mut State) {
     if !s.git.open
+        || s.chief_visible()
         || s.git.tab != super::Tab::Pr
         || s.pulls.open.is_some()
         || !matches!(s.store.connection, ftll_client::Connection::Connected { .. })

@@ -139,7 +139,7 @@ struct Region {
 /// The regions showing now, in reading order: the sidebar, the transcript, the composer, the panel.
 fn regions(s: &State) -> Vec<Region> {
     let mut out = Vec::with_capacity(4);
-    if !s.sidebar.closed {
+    if !s.sidebar.hidden() {
         let key = match s.appearance.look.frame {
             ftll_design::window::Frame::L => "sidebar-panel",
             _ => "sidebar",
@@ -165,9 +165,16 @@ fn regions(s: &State) -> Vec<Region> {
             name: s.tr("Composer"),
         });
         if s.git.open {
-            out.push(Region {
-                key: crate::git::panel::PANEL,
-                name: "Panel",
+            out.push(if s.git.tab == crate::git::Tab::Terminal {
+                Region {
+                    key: "terminal",
+                    name: s.tr("Terminal"),
+                }
+            } else {
+                Region {
+                    key: crate::git::panel::PANEL,
+                    name: "Panel",
+                }
             });
         }
     }

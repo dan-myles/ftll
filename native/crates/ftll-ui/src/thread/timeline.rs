@@ -682,7 +682,8 @@ impl Timeline {
             let (asked, rest) = items.split_at(head);
             let changes = rest
                 .iter()
-                .any(|&i| matches!(body(i), TurnItemBody::FileChange { .. }));
+                .filter(|&&i| matches!(body(i), TurnItemBody::FileChange { .. }))
+                .count();
             // Keep short sequences of calls in the conversation. Longer turns,
             // reasoning and intermediate replies still have a disclosure.
             let calls = rest.iter().filter(|&&i| is_tool(body(i))).count();
@@ -693,7 +694,13 @@ impl Timeline {
             let shown: Vec<usize> = rest
                 .iter()
                 .copied()
-                .filter(|&i| !matches!(body(i), TurnItemBody::FileChange { .. }))
+                // Keep edits in the short activity log as well as the file
+                // summary. Long runs only need the summary until expanded.
+                .filter(|&i| {
+                    !matches!(body(i), TurnItemBody::FileChange { .. })
+                        || open
+                        || (!worked && calls + changes <= FOLD_OVER)
+                })
                 .filter(|&i| !worked || open || Some(i) == last_reply || !is_work(body(i)))
                 .collect();
             self.emit(view, expanded, asked, 0, &mut rows, &mut folded);
@@ -706,7 +713,7 @@ impl Timeline {
                 rows.push(Row::TurnHead { run: at, open, calls });
             }
             self.emit(view, expanded, &shown, 0, &mut rows, &mut folded);
-            if changes {
+            if changes > 0 {
                 rows.push(Row::Changes(at));
             }
             // A background summary has no reply to copy, fork or undo.

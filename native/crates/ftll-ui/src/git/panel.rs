@@ -1,4 +1,4 @@
-//! The right panel's tabs: Diff, Terminal, Files and (when the thread has a plan) Plan. The shell
+//! The right panel's tabs: Changes, Files, Pull request and the thread's other tools. The shell
 //! around them (head, tab strip, actions) is `crate::panel::shell` on `ftll-design`'s
 //! `parts::panel`; this module owns what each tab shows and when the panel docks or floats.
 //!
@@ -39,17 +39,21 @@ const DIFF_ROOM: f32 = 430.;
 /// must float. `beside` is what the page itself keeps beside its conversation (a swarm's
 /// overview), so the conversation still keeps [`MAIN_ROOM`].
 fn docked_width(width: f32, side: f32, wanted: f32, beside: f32, main: f32) -> Option<f32> {
-    let room = parts::room_with(width, side);
-    let side = if room.sidebar { room.side } else { 0.0 };
     let spare = width - side - beside - main;
     (spare >= size::PANEL_MIN).then(|| spare.min(wanted.max(size::PANEL_MIN)))
 }
 
 /// How wide the panel docks for this page in a window `window` wide, or `None` when it floats.
 pub fn dock(s: &State, window: f32) -> Option<f32> {
+    if s.git.tab == Tab::Terminal {
+        return None;
+    }
+    let side = s.side_width();
+    let shown =
+        s.appearance.look.frame == ftll_design::window::Frame::L || parts::room_with(window, side).sidebar;
     docked_width(
         window,
-        s.side_width(),
+        if shown { side } else { 0. },
         s.panel_wanted(),
         crate::hub::beside(s, window),
         if s.diff_layout() { DIFF_ROOM } else { MAIN_ROOM },
@@ -83,7 +87,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
 /// Whether this build docks or undocks the panel: the build where the conversation reflows to
 /// its new width, which lands at once as a cut. Call once per window build.
 pub fn docking_changed(s: &State, window: f32) -> bool {
-    let open = s.git.open && s.selected.is_some() && !s.projects_visible();
+    let open = s.git.open && s.git.tab != Tab::Terminal && s.selected.is_some() && !s.projects_visible();
     if !open || s.panel.opened_on.get().is_none() {
         s.panel.opened_on.set(open.then_some(s.git.tab));
     }
@@ -106,7 +110,7 @@ pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     if dock(s, window.0).is_some() {
         return None;
     }
-    let open = s.git.open && s.selected.is_some() && !s.projects_visible();
+    let open = s.git.open && s.git.tab != Tab::Terminal && s.selected.is_some() && !s.projects_visible();
     let leaving = s.appearance.blur.holder() == Some(OVERLAY_GLASS);
     if !open && !leaving {
         return None;
@@ -158,7 +162,7 @@ pub fn tools(s: &State, th: &Theme) -> Vec<El> {
 pub fn body(s: &State, th: &Theme, width: f32) -> El {
     match s.git.tab {
         Tab::Diff => diff_tab(s, th, width),
-        Tab::Terminal => placeholder(th, "Terminal", th.tr("Terminals for this thread open here.")),
+        Tab::Terminal => unreachable!("the terminal docks under the conversation"),
         Tab::Files => placeholder(th, th.tr("Files"), th.tr("This thread's files open here.")),
         Tab::Plan => plan(s, th),
         // Git actions
@@ -181,7 +185,6 @@ pub fn tabs(s: &State) -> Vec<Tab> {
     if s.thread_pr().is_some() || !matches!(s.thread_forge(), ftll_protocol::git::Forge::Unknown) {
         tabs.push(Tab::Pr);
     }
-    tabs.push(Tab::Terminal);
     if latest_plan(s).is_some() {
         tabs.push(Tab::Plan);
     }

@@ -339,7 +339,7 @@ pub fn facts(s: &State, th: &Theme) -> Vec<(String, String)> {
 
 /// Paper's detail sheet stays anchored to the lamp, leaving the sidebar list in place.
 pub fn card(s: &State, th: &Theme, (w, h): (f32, f32)) -> Option<El> {
-    if !s.offline.card || s.sidebar.closed {
+    if !s.offline.card || s.sidebar.hidden() {
         return None;
     }
     let name = commander(s);

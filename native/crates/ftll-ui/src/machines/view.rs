@@ -241,7 +241,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
             }),
         )
         .children(
-            (s.sidebar.closed && !overview)
+            (s.sidebar.show_tabs() && !overview)
                 .then(|| pair(s, th))
                 .flatten()
                 .map(|button| button.mr(space::X4)),

@@ -846,6 +846,28 @@ pub fn view(s: &State, th: &Theme) -> El {
     }
     let th = glass::admitted(th, s.appearance.machines);
     let th = &th;
+    // Only a visible thread has a machine button. A move from another
+    // thread's context menu keeps the centered confirmation.
+    if let Some(mover) = &s.machines.mover
+        && s.selected.as_ref() == Some(&mover.thread)
+        && crate::home::conversation_visible(s)
+        && !s.chief_selected()
+        && s.git.overview.is_none()
+        && super::thread::of_selected(s).is_some()
+        && let Some(content) = super::transfer::view(s, th)
+    {
+        let panel = glass::menu(
+            th,
+            col()
+                .key(MACHINES_GLASS)
+                .on_mount(|s: &mut State, _: &mut Tx| s.admit_machines())
+                .child(content),
+        );
+        return widgets::below_picker(th, panel)
+            .anchored_fit("thread-machine", rune::Side::Bottom, rune::Align::End, 4.)
+            .raise()
+            .modal(true, State::close_mover);
+    }
     let content = crate::boat::sheets::view(s, th)
         .or_else(|| super::transfer::view(s, th))
         .or_else(|| pair(s, th))

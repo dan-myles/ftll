@@ -11,7 +11,7 @@ use ftll_protocol::{
 use crate::app::State;
 
 // Sidebar & thread management
-mod code;
+pub(crate) mod code;
 mod sidebar;
 pub(crate) mod states;
 #[cfg(test)]
@@ -256,6 +256,9 @@ pub const SCENES: &[Scene] = &[
     ("code-approval", code::approval),
     ("code-changes", code::changes),
     ("code-pr", code::pull_request),
+    ("code-terminal", crate::terminal::scenes::code),
+    ("code-narrow", code::narrow),
+    ("code-move", crate::machines::transfer::scenes::code),
     ("streaming", streaming),
     ("demo", streaming),
     ("es-demo", |s| {

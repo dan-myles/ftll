@@ -194,6 +194,9 @@ impl State {
         // a window that just has it selected doesn't undo another window's "mark as unread".
         self.sidebar.unread_intent = None;
         self.sidebar.reading = None;
+        if self.sidebar.compact() {
+            self.sidebar.compact.set(Some(false));
+        }
         self.select(id.clone());
         self.keep_read();
     }
@@ -549,7 +552,11 @@ impl State {
 
     /// Opens or closes the sidebar. Closed, the open threads show as tabs in the titlebar.
     pub fn toggle_sidebar(&mut self) {
-        self.sidebar.closed = !self.sidebar.closed;
+        if self.sidebar.compact() {
+            self.sidebar.compact.set(Some(self.sidebar.hidden()));
+        } else {
+            self.sidebar.closed = !self.sidebar.closed;
+        }
         self.sidebar.menu = None;
     }
 

@@ -123,7 +123,7 @@ impl Prints {
 impl State {
     pub(crate) fn sidebar_print(&self, th: &Theme, height: f32) -> (Option<El>, Option<Color>) {
         let look = self.appearance.look;
-        let Some(b) = look.sidebar_picture(th).filter(|_| !self.sidebar.closed) else {
+        let Some(b) = look.sidebar_picture(th).filter(|_| !self.sidebar.hidden()) else {
             return (None, None);
         };
         let b = b.resolve(th.dark);

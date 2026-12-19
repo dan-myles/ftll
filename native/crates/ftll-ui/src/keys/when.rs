@@ -117,7 +117,7 @@ impl Context {
                 Some(ftll_protocol::ThreadStatus::NeedsApproval | ftll_protocol::ThreadStatus::NeedsInput)
             ),
         );
-        set(Flag::SidebarOpen, !s.sidebar.closed);
+        set(Flag::SidebarOpen, !s.sidebar.hidden());
         // Self-update (U6)
         set(Flag::AppUpdatable, crate::app_update::updatable(s));
         set(Flag::PaletteOpen, s.palette.open);

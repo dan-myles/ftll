@@ -18,7 +18,7 @@ use rune::{Current, El, Key, KeyEvent, Tx, col, el, row};
 use super::{fleet, name_of};
 use crate::app::State;
 use crate::theme::parts::{Keys, Look, Tone};
-use crate::theme::{Theme, icon, motion, parts, radius, size, text};
+use crate::theme::{Theme, glass, icon, motion, parts, size, text};
 
 /// The open question: which thread, and which machine is highlighted.
 #[derive(Debug, Clone, PartialEq)]
@@ -179,82 +179,120 @@ impl State {
     }
 }
 
-fn choice(s: &State, th: &Theme, id: &MachineId, on: bool) -> El {
-    let p = brand::palette(th);
-    let enabled = online(s, id);
-    let on = enabled && on;
-    let detail = if enabled {
-        let link = s
-            .store
-            .flows
-            .as_ref()
-            .and_then(|flows| flows.link(&Peer::Machine(id.clone())));
-        let route = link
-            .and_then(|l| l.route)
-            .or_else(|| super::machine(s, id).and_then(|m| m.machine.route));
-        let chip = crate::connection::route_chip(th, route, link.and_then(|l| l.rtt_ms));
-        localized!(th, "Project available · {chip}", "Proyecto disponible · {chip}")
+fn choice(s: &State, th: &Theme, id: &MachineId, current: bool, selected: bool) -> El {
+    let machine = super::machine(s, id).map(|entry| &entry.machine);
+    let available = online(s, id);
+    let enabled = !current && available;
+    let selected = enabled && selected;
+    let detail = if current {
+        localized!(th, "Current", "Actual")
+    } else if !available {
+        th.tr("Offline").to_owned()
     } else {
-        th.tr("Offline. Moves need both machines online.").to_owned()
+        match machine
+            .and_then(|m| m.load.as_ref())
+            .map(|load| load.running_runs)
+        {
+            Some(1) => localized!(th, "1 run going", "1 en curso"),
+            Some(n) if n > 1 => localized!(th, "{n} runs going", "{n} en curso"),
+            _ => th.tr("Online").to_owned(),
+        }
     };
     let name = name_of(s, id);
+    let status = if enabled { brand::palette(th).sage } else { th.ink3 };
+    let glyph = if machine.is_some_and(|m| m.os == "macos") {
+        &icon::LAPTOP
+    } else {
+        &icon::SERVER
+    };
     let mut r = row()
         .key(format!("move-to-{id}"))
         .role("radio")
         .label(format!("{name} · {detail}"))
-        .checked(on)
+        .checked(selected)
         .focusable(enabled)
-        .hit()
         .w_full()
-        .px(15.)
-        .py(14.)
-        .gap(12.)
+        .px(12.)
+        .h(40.)
+        .gap(10.)
         .center_y()
         .radius(brand::RADIUS_FIELD)
-        .border(1., if on { p.muted_foreground } else { p.border });
-    if on {
-        r = r.fill(p.card).current(Current::True);
-    } else if enabled {
-        r = motion::hover(r, th.hover);
+        .child(icon::icon(glyph, if available { th.ink2 } else { th.ink3 }))
+        .child(
+            text::clipped(th, name, brand::geist(14., 500., 22.))
+                .color(if available { th.ink } else { th.ink3 })
+                .grow(1.)
+                .shrink()
+                .min_w(0.),
+        )
+        .child(el().size(6., 6.).radius(3.).fill(status))
+        .child(
+            text::line(th, detail, brand::geist(13., 400., 20.))
+                .min_w(82.)
+                .color(status),
+        )
+        .child(
+            el().size(16., 16.)
+                .children(selected.then(|| icon::icon(&icon::CHECK, th.ink))),
+        );
+    if !enabled {
+        return r.disabled(true);
     }
-    if enabled {
-        let id = id.clone();
-        r = r.on_press(move |s: &mut State| {
-            if let Some(mover) = &mut s.machines.mover {
-                mover.selected = id.clone();
-            }
-        });
+    let link = s
+        .store
+        .flows
+        .as_ref()
+        .and_then(|flows| flows.link(&Peer::Machine(id.clone())));
+    let route = link
+        .and_then(|l| l.route)
+        .or_else(|| machine.and_then(|m| m.route));
+    let chip = crate::connection::route_chip(th, route, link.and_then(|l| l.rtt_ms));
+    r = if selected {
+        r.fill(th.select).current(Current::True)
     } else {
-        r = r.disabled(true).opacity(0.74);
-    }
-    let mark = el().size(16., 16.).center();
-    r.child(if enabled {
-        mark.key(format!("move-radio-{id}"))
-            .radius(radius::pill(16.))
-            .border(1., p.muted_foreground)
-            .children(on.then(|| el().size(8., 8.).radius(radius::pill(8.)).fill(p.foreground)))
-    } else {
-        mark.child(parts::lamp(th, parts::Lamp::Offline, 7.))
+        motion::hover(r, th.hover)
+    };
+    let id = id.clone();
+    r.help(chip).hit().on_press(move |s: &mut State| {
+        if let Some(mover) = &mut s.machines.mover {
+            mover.selected = id.clone();
+        }
     })
-    .child(
-        col()
-            .grow(1.)
-            .shrink()
-            .min_w(0.)
-            .gap(3.)
-            .child(text::clipped(th, name, text::TURN_TITLE).color(if enabled {
-                p.foreground
-            } else {
-                p.muted_foreground
-            }))
-            .child(text::para(th, detail, brand::geist(13., 400., 20.)).color(p.muted_foreground)),
+}
+
+fn branch(s: &State, th: &Theme, thread: &ThreadId) -> Option<El> {
+    let status = s.store.git.get(thread)?;
+    let name = status.branch.as_deref()?;
+    let p = brand::palette(th);
+    let synced = status.upstream.is_some() && status.ahead == 0 && status.behind == 0;
+    Some(
+        row()
+            .w_full()
+            .px(10.)
+            .center_y()
+            .gap(8.)
+            .h(32.)
+            .child(icon::small(&icon::GIT_BRANCH, p.copper))
+            .child(
+                text::clipped(th, name, brand::CODE)
+                    .color(th.ink)
+                    .grow(1.)
+                    .shrink()
+                    .min_w(0.),
+            )
+            .children(synced.then(|| {
+                row()
+                    .center_y()
+                    .gap(7.)
+                    .child(icon::small(&icon::CHECK, p.sage))
+                    .child(text::line(th, th.tr("Up to date"), brand::geist(13., 450., 20.)).color(p.sage))
+            })),
     )
 }
 
 pub fn view(s: &State, th: &Theme) -> Option<El> {
     let mover = s.machines.mover.as_ref()?;
     let thread = s.store.shell.thread(&mover.thread)?;
-    let p = brand::palette(th);
     let choices = destinations(s, &mover.thread);
     let working = thread.status.is_running();
     let ready = can_move(s, &mover.thread, &mover.selected);
@@ -266,49 +304,47 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
     } else {
         th.tr("Move").to_owned()
     };
-    let mut go = parts::Button::new(label)
-        .keys(Keys::Return)
-        .tone(Tone::Primary)
-        .large();
+    let mut go = parts::Button::new(label).keys(Keys::Return).tone(Tone::Primary);
     if !ready {
         go = go.look(Look::Disabled);
     }
-    let title = th.tr("Move to which machine?");
+    let title = localized!(
+        th,
+        "Move thread to another machine",
+        "Mover el hilo a otro equipo"
+    );
     let note = thread.machine.as_ref().map(|id| {
         let here = name_of(s, id);
         if !online(s, id) {
-            localized!(
-                th,
-                "You can move this thread when {here} is back online.",
-                "Podrás mover este hilo cuando {here} vuelva a conectarse."
-            )
+            localized!(th, "You can move this thread when {here} is back online.", "Podrás mover este hilo cuando {here} vuelva a conectarse.")
         } else if choices.is_empty() {
-            th.tr("No other machine has a checkout of this project.")
-                .to_owned()
+            th.tr("No other machine has a checkout of this project.").to_owned()
+        } else if of(s, &mover.thread).is_some_and(|m| !m.step.is_over()) {
+            localized!(th, "This thread is already moving.", "El hilo ya se está moviendo.")
+        } else if !ready {
+            th.tr("Offline. Moves need both machines online.").to_owned()
         } else {
-            localized!(
-                th,
-                "The thread currently runs on {here}.",
-                "El hilo se ejecuta en {here}."
-            )
+            localized!(th, "The conversation and work will move from {here} to {target}. You can send new work once the move finishes.", "La conversación y el trabajo se moverán de {here} a {target}. Podrás enviar más trabajo cuando termine el traslado.")
         }
     });
     Some(
         col()
             .key("move-dialog")
             .role("dialog")
-            .label(title)
-            .w(502.)
-            .padding(4.)
-            .gap(21.)
+            .label(title.clone())
+            .w(394.)
+            .pt(12.)
+            .gap(8.)
             .child(
                 row()
                     .center_y()
                     .w_full()
-                    .gap(12.)
+                    .pl(18.)
+                    .pr(12.)
+                    .gap(8.)
                     .child(
-                        text::para(th, title, text::IMAGE_TITLE)
-                            .color(p.foreground)
+                        text::para(th, title, brand::geist(15., 550., 22.))
+                            .color(th.ink)
                             .grow(1.)
                             .shrink(),
                     )
@@ -318,39 +354,57 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                             .on_press(State::close_mover),
                     ),
             )
+            .children(branch(s, th, &mover.thread).map(|line| line.px(18.)))
             .child(
                 col()
                     .key("move-choices")
                     .role("radiogroup")
                     .label(th.tr("Machine"))
                     .w_full()
-                    .max_h(320.)
+                    .max_h(200.)
+                    .px(9.)
                     .scroll(rune::ScrollSpec { stick_bottom: false })
-                    .gap(5.)
-                    .children(choices.iter().map(|id| choice(s, th, id, *id == mover.selected))),
+                    .children(thread.machine.as_ref().map(|id| choice(s, th, id, true, false)))
+                    .children(
+                        choices
+                            .iter()
+                            .map(|id| choice(s, th, id, false, *id == mover.selected)),
+                    ),
             )
-            .children(note.map(|line| text::para(th, line, text::ACTIVITY).color(p.muted_foreground)))
+            .children(note.map(|line| {
+                text::para(th, line, brand::geist(13., 400., 20.))
+                    .wrap_anywhere()
+                    .px(18.)
+                    .py(4.)
+                    .color(th.ink2)
+            }))
             .children(working.then(|| {
                 text::para(
                     th,
                     th.tr("It's working now. Moving stops its turn first."),
                     text::UI,
                 )
-                .color(p.muted_foreground)
+                .px(18.)
+                .color(th.ink)
             }))
             .child(
-                parts::sheet_actions(th)
-                    .pt(18.)
-                    .gap(9.)
+                row()
+                    .w_full()
+                    .px(15.)
+                    .py(12.)
+                    .center_y()
+                    .gap(10.)
+                    .border_sides(glass::TOP, th.line)
+                    .child(el().grow(1.))
                     .child(
                         parts::Button::new(th.tr("Cancel"))
+                            .keys(Keys::Text("esc"))
                             .tone(Tone::Quiet)
-                            .large()
-                            .build(th)
+                            .build_paper(th)
                             .key("move-cancel")
                             .on_press(State::close_mover),
                     )
-                    .child(go.build(th).key("move-go").on_press(State::move_picked)),
+                    .child(go.build_paper(th).key("move-go").on_press(State::move_picked)),
             ),
     )
 }

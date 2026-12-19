@@ -13,10 +13,9 @@ use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, memo, row};
 
 use unicode_segmentation::GraphemeCursor;
 
-use super::items::quiet;
-use super::tools::DETAIL_INDENT;
 use crate::app::State;
-use crate::theme::{self, Theme, glass, radius, space, text};
+use crate::theme::{self, Theme, glass, icon, parts, radius, text};
+use ftll_design::theme::{brand, code};
 
 /// Lines per chunk, and bytes per chunk for output with few line breaks.
 const CHUNK_LINES: usize = 64;
@@ -184,18 +183,14 @@ pub fn view(s: &State, th: &Theme, item: &TurnItem, output: &str) -> El {
     let running = item.status == ItemStatus::Running;
     let copy = {
         let id = item.id.clone();
-        quiet(
-            th,
-            "copy-output".into(),
-            language.tr("Copy output"),
-            language.tr("Copy output"),
-        )
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
-            if let Some(output) = output_of(s, &id) {
-                tx.copy(output.to_owned());
-                s.transcript.toast = Some(language.tr("Copied the output").into());
-            }
-        })
+        parts::icon_button(th, &icon::COPY, language.tr("Copy output"))
+            .key(format!("copy-output-{id}"))
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                if let Some(output) = output_of(s, &id) {
+                    tx.copy(output.to_owned());
+                    s.transcript.toast = Some(language.tr("Copied the output").into());
+                }
+            })
     };
     let (id, key_id) = (item.id.clone(), item.id.clone());
     let theme = *th;
@@ -229,19 +224,44 @@ pub fn view(s: &State, th: &Theme, item: &TurnItem, output: &str) -> El {
         )
         .virtual_rows_version(version)
         .virtual_rows_append_only();
+    let is_test = |command: &str| {
+        let mut words = command.split_whitespace();
+        matches!(
+            words.next(),
+            Some("cargo" | "go" | "npm" | "bun" | "pnpm" | "yarn" | "zig")
+        ) && words.next() == Some("test")
+    };
+    let heading = match &item.body {
+        TurnItemBody::CommandExecution { command, .. } if is_test(command) => {
+            localized!(th, "Test output", "Salida de pruebas")
+        }
+        _ => th.tr("Output").to_owned(),
+    };
     col()
         .key("output")
         .w_full()
-        .pl(DETAIL_INDENT)
-        .gap(space::X1)
-        .child(row().w_full().child(el().grow(1.0)).child(copy))
+        .radius(brand::RADIUS_PROJECT)
+        .border(1., th.line)
+        .fill(code::bar(th))
         .child(
-            glass::well(th, col(), radius::CONTROL)
+            row()
+                .w_full()
+                .h(37.)
+                .pl(14.)
+                .pr(9.)
+                .center_y()
+                .border_sides(glass::BOTTOM, th.line)
+                .child(text::line(th, heading, brand::CODE).color(th.ink3))
+                .child(el().grow(1.))
+                .child(copy),
+        )
+        .child(
+            col()
                 .key("output-scroll")
                 .w_full()
                 .max_h(HEIGHT)
-                .px(space::X3)
-                .py(space::X2)
+                .px(14.)
+                .py(11.)
                 .scroll(ScrollSpec {
                     stick_bottom: running,
                 })

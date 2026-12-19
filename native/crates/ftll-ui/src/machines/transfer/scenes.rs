@@ -136,3 +136,63 @@ pub fn failed(s: &mut State) {
         );
     });
 }
+
+/// The active branch is tracked, another checkout is online, and one is offline.
+pub fn code(s: &mut State) {
+    use crate::thread::scenes::{command, reply, user};
+    crate::scenes::code::history(
+        s,
+        vec![
+            (
+                540,
+                18,
+                vec![
+                    command("git push -u origin feat/first-token", "Branch pushed", Some(0)),
+                    command("gh pr create", "https://github.com/you/ftll/pull/128", Some(0)),
+                ],
+            ),
+            (
+                180,
+                2,
+                vec![reply("All three checks passed.\nThe branch is ready to merge.")],
+            ),
+            (
+                3,
+                3,
+                vec![
+                    user("Can I finish this on Studio without losing the conversation?"),
+                    reply(
+                        "Yes. Studio has a checkout of ftll. The branch is pushed and this worktree is clean. Moving the thread takes the conversation with it. You can send another message once the move finishes.",
+                    ),
+                ],
+            ),
+        ],
+    );
+    let mut machines = fleet();
+    machines.machines[0].machine.label = Some("This Mac".into());
+    machines.machines[1].machine.label = Some("Studio".into());
+    with_fleet(s, machines);
+    let id = s.selected.clone().unwrap();
+    let project = s.current_project().unwrap();
+    s.store
+        .shell
+        .projects
+        .iter_mut()
+        .find(|p| p.id == project)
+        .unwrap()
+        .checkouts = ["this-mac", "studio", "pi"]
+        .map(|machine| Checkout {
+            machine: machine.into(),
+            path: "/Users/you/src/ftll".into(),
+        })
+        .into();
+    s.store
+        .shell
+        .threads
+        .iter_mut()
+        .find(|t| t.id == id)
+        .unwrap()
+        .machine = Some("this-mac".into());
+    s.store.git.get_mut(&id).unwrap().ahead = 0;
+    s.ask_move(id);
+}

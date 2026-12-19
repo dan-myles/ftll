@@ -152,6 +152,9 @@ pub struct Sidebar {
     pub view: View,
     /// The sidebar is closed: the open threads show as tabs across the titlebar.
     pub closed: bool,
+    /// A narrow window starts with just the rail. Opening the list here
+    /// leaves the user's wide-window preference alone.
+    compact: std::cell::Cell<Option<bool>>,
     /// The threads open in this window, in the order they were opened: the titlebar's tabs while
     /// the sidebar is closed.
     pub tabs: Vec<ThreadId>,
@@ -197,6 +200,34 @@ pub enum SectionStyle {
 }
 
 impl Sidebar {
+    pub(crate) fn fit(&self, look: ftll_design::window::WindowLook, width: f32) {
+        let compact = look.frame == ftll_design::window::Frame::L
+            && width < parts::l_side_width(look, true) + size::MEASURE;
+        if compact != self.compact.get().is_some() {
+            self.compact.set(compact.then_some(false));
+        }
+    }
+
+    pub(crate) fn hidden(&self) -> bool {
+        !self.compact.get().unwrap_or(!self.closed)
+    }
+
+    pub(crate) fn show_tabs(&self) -> bool {
+        self.closed && self.compact.get().is_none()
+    }
+
+    pub(crate) fn compact(&self) -> bool {
+        self.compact.get().is_some()
+    }
+
+    pub(crate) fn reveal(&mut self) {
+        if self.compact() {
+            self.compact.set(Some(true));
+        } else {
+            self.closed = false;
+        }
+    }
+
     /// Now, in ms since the epoch: the scene's clock, or the system's.
     pub fn now(&self) -> i64 {
         self.clock.unwrap_or_else(|| {
@@ -219,7 +250,7 @@ impl State {
         if look.frame == ftll_design::window::Frame::L {
             return parts::l_side_width(
                 look,
-                !self.sidebar.closed && !crate::hub::artifacts::view::full_studio(self),
+                !self.sidebar.hidden() && !crate::hub::artifacts::view::full_studio(self),
             );
         }
         if self.sidebar.closed {
@@ -695,7 +726,7 @@ pub fn see_through(look: ftll_design::window::WindowLook) -> bool {
 /// The L frame's sidebar panel, or nothing while the sidebar is closed: the wordmark at its top,
 /// under the bar, then the rail's view.
 pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
-    if s.sidebar.closed || crate::hub::artifacts::view::full_studio(s) || s.chief_visible() {
+    if s.sidebar.hidden() || crate::hub::artifacts::view::full_studio(s) || s.chief_visible() {
         return None;
     }
     let look = s.appearance.look;

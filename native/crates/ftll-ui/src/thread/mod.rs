@@ -44,14 +44,14 @@ use timeline::Row;
 const ESTIMATED_ROW: f32 = space::X10;
 /// How far a subagent's work sits in from the card above it.
 const NEST_INDENT: f32 = space::X5;
-const BAR_FULL: f32 = 780.;
+const BAR_FULL: f32 = size::MEASURE;
 
 /// Whether the thread's title row sits in the L frame's top bar rather than atop the thread. With
 /// the sidebar closed the bar holds the tabs, so the row comes back down, without its title.
 pub fn header_in_bar(s: &State) -> bool {
     use ftll_design::window::{Frame, TitlePlace};
     let look = s.appearance.look;
-    look.frame == Frame::L && look.title == TitlePlace::Bar && !s.sidebar.closed
+    look.frame == Frame::L && look.title == TitlePlace::Bar && !s.sidebar.show_tabs()
 }
 
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
@@ -180,13 +180,15 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
         .filter(|p| !p.sidebar.scratch)
         .map(|p| p.name.clone());
     let room = window.0 - s.side_width();
-    let wide = room >= BAR_FULL;
+    let wide = room >= BAR_FULL && !s.sidebar.compact();
+    let tight = s.sidebar.compact() && (window.0 < size::SIDEBAR_FROM || room < size::MEASURE_MIN);
     let actions = s.actions_bar();
     // Keep the thread title and the switch label readable in the narrow bar.
     let project = project.filter(|_| {
-        s.sidebar.closed
-            || room >= size::MEASURE_MIN
-            || actions.as_ref().is_none_or(|a| a.autopilot.is_none())
+        !tight
+            && (s.sidebar.show_tabs()
+                || room >= size::MEASURE_MIN
+                || actions.as_ref().is_none_or(|a| a.autopilot.is_none()))
     });
     // Agent questions (U6): while a question or approval waits on the user, the agent is held,
     // so the bar says only that, not "Working" beside it.
@@ -218,7 +220,11 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
     let archived = shell_thread.is_some_and(|t| t.sidebar.shelf == ftll_protocol::Shelf::Archived);
     let bar_of = Bar {
         archived,
-        title: if s.sidebar.closed { String::new() } else { title },
+        title: if s.sidebar.show_tabs() {
+            String::new()
+        } else {
+            title
+        },
         thread: id.clone(),
         side_parent: shell_thread
             .and_then(|t| t.forked_from.as_deref())
@@ -238,6 +244,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
         mode: s.transcript.timeline.mode(),
         panel: s.git.open && s.git.tab != crate::git::Tab::Terminal,
         terminal: s.git.open && s.git.tab == crate::git::Tab::Terminal,
+        tight,
         machine: crate::machines::thread::of_selected(s).map(|id| {
             let name = crate::machines::name_of(s, &id);
             (name, crate::machines::is_offline(s, &id))
@@ -254,7 +261,12 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
         // Resume at reset (U6)
         resumes: resuming,
         // Git actions
-        actions,
+        actions: actions.map(|mut actions| {
+            if s.sidebar.compact() {
+                actions.autopilot = None;
+            }
+            actions
+        }),
         // Projects and scripts
         scripts: s.scripts_bar(),
         bare,
@@ -343,6 +355,7 @@ struct Bar {
     /// Whether the right panel is open.
     panel: bool,
     terminal: bool,
+    tight: bool,
     machine: Option<(String, bool)>,
     moving: bool,
     theme: theme::ThemeKey,
@@ -403,7 +416,11 @@ fn bar(th: &Theme, b: Bar) -> El {
                 row()
                     .key(format!("title-of-{thread}"))
                     .shrink()
-                    .min_w(natural.min(parts::TITLE_MIN * th.text_scale))
+                    .min_w(if b.tight {
+                        0.
+                    } else {
+                        natural.min(parts::TITLE_MIN * th.text_scale)
+                    })
                     .child(
                         row()
                             .key("thread-title")
@@ -555,12 +572,13 @@ fn bar(th: &Theme, b: Bar) -> El {
                     &icon::LAPTOP,
                     if offline { th.ink3 } else { brand::palette(th).sage },
                 ))
-                .child(
+                .help(name.clone())
+                .children((!b.tight).then(|| {
                     text::clipped(th, name, brand::geist(13., 450., 22.))
                         .max_w(120.)
-                        .color(th.ink),
-                )
-                .child(icon::small(&icon::CHEVRON_DOWN, th.ink2))
+                        .color(th.ink)
+                }))
+                .children((!b.tight).then(|| icon::small(&icon::CHEVRON_DOWN, th.ink2)))
                 .on_press(move |s: &mut State| s.ask_move(b.thread.clone()));
             if b.moving {
                 button.fill(th.select)
@@ -587,13 +605,7 @@ fn bar(th: &Theme, b: Bar) -> El {
         .child({
             let button = parts::icon_button(th, &icon::PANEL_RIGHT, language.tr("Toggle the panel, ⌘D"))
                 .key("panel-toggle")
-                .on_press(|s: &mut State| {
-                    if s.git.tab == crate::git::Tab::Terminal {
-                        s.toggle_panel(crate::git::Tab::Diff)
-                    } else {
-                        s.panel_toggle()
-                    }
-                });
+                .on_press(State::panel_toggle);
             if b.panel { glass::lit(th, button) } else { button }
         })
         .child(
@@ -874,7 +886,7 @@ fn transcript(s: &State, th: &Theme, from: usize, tail: Option<El>) -> El {
                     Tone::Primary,
                 )
                 .on_press_tx(|s: &mut State, tx| {
-                    s.sidebar.closed = false;
+                    s.sidebar.reveal();
                     s.show_view(crate::sidebar::View::Threads, tx);
                     s.close_open_tab();
                 }),
@@ -970,7 +982,11 @@ fn transcript(s: &State, th: &Theme, from: usize, tail: Option<El>) -> El {
                             .fold_glide(theme::motion::SNAP)
                             .child(row)
                             .children(
-                                (last && !running && !s.chief_selected())
+                                (last
+                                    && !running
+                                    && !s.chief_selected()
+                                    && s.git.open
+                                    && s.git.tab == crate::git::Tab::Pr)
                                     .then(|| crate::git::actions_view::linked_card(s, &theme))
                                     .flatten(),
                             )
@@ -1099,44 +1115,51 @@ fn live(s: &State, th: &Theme) -> El {
 struct Byline<'a> {
     backend: &'a str,
     elapsed: Option<i64>,
+    pause_minutes: Option<i64>,
     started: Option<ftll_protocol::Millis>,
 }
 
 fn byline<'a>(s: &'a State, view: &'a ftll_client::ThreadView, i: usize) -> Option<Byline<'a>> {
     let rows = &s.transcript.timeline.rows;
-    let &Row::Item { index, depth: 0 } = rows.get(i.checked_sub(1)?)? else {
-        return None;
-    };
-    if !matches!(view.items[index].body, TurnItemBody::UserMessage { .. }) || s.chief_selected() {
+    if s.chief_selected() {
         return None;
     }
-    let started = match *rows.get(i)? {
-        Row::TurnHead { run, .. } => Some(view.runs[run].started_at),
-        Row::Item { index, depth: 0 }
-            if matches!(
-                view.items[index].body,
-                TurnItemBody::AssistantMessage { .. }
-                    | TurnItemBody::Reasoning { .. }
-                    | TurnItemBody::Subagent { .. }
-                    | TurnItemBody::TodoList { .. }
-                    | TurnItemBody::FileChange { .. }
-            ) || crate::visual::is_visual(&view.items[index].body) =>
+    let previous = match i.checked_sub(1).and_then(|at| rows.get(at)) {
+        None => None,
+        Some(&Row::TurnEnd(run)) => view.runs[run].ended_at,
+        Some(&Row::Item { index, depth: 0 })
+            if matches!(view.items[index].body, TurnItemBody::UserMessage { .. }) =>
         {
-            view.items[index].started_at
+            None
         }
-        Row::Tool { index, depth: 0, .. }
+        _ => return None,
+    };
+    let (run, started) = match *rows.get(i)? {
+        Row::TurnHead { run, .. } => (Some(&view.runs[run]), None),
+        Row::Item { index, depth: 0 }
+        | Row::Tool { index, depth: 0, .. }
         | Row::Fold {
             first: index,
             depth: 0,
             ..
-        } => view.items[index].started_at,
+        } => {
+            let item = &view.items[index];
+            if matches!(
+                item.body,
+                TurnItemBody::UserMessage { .. } | TurnItemBody::Compaction { .. }
+            ) {
+                return None;
+            }
+            let run = item
+                .run
+                .as_ref()
+                .and_then(|id| s.transcript.timeline.run_at.get(id))
+                .and_then(|&at| view.runs.get(at));
+            (run, item.started_at)
+        }
         _ => return None,
     };
-    let run = view.items[index]
-        .run
-        .as_ref()
-        .and_then(|id| s.transcript.timeline.run_at.get(id))
-        .and_then(|&at| view.runs.get(at));
+    let started = run.map(|r| r.started_at).or(started);
     let elapsed = if matches!(rows[i], Row::TurnHead { .. }) {
         None
     } else {
@@ -1145,7 +1168,11 @@ fn byline<'a>(s: &'a State, view: &'a ftll_client::ThreadView, i: usize) -> Opti
     Some(Byline {
         backend: &view.thread.backend,
         elapsed,
-        started: run.map(|r| r.started_at).or(started),
+        started,
+        pause_minutes: started
+            .zip(previous)
+            .map(|(start, end)| start.saturating_sub(end) / 60_000)
+            .filter(|minutes| *minutes >= 2),
     })
 }
 
@@ -1160,30 +1187,50 @@ fn backend_name(backend: &str) -> &str {
 impl Byline<'_> {
     fn view(self, th: &Theme, key: &str) -> El {
         let name = backend_name(self.backend);
-        row()
-            .key(format!("byline-{key}"))
-            .w_full()
-            .center_y()
-            .gap(9.)
-            .children(ftll_design::theme::provider::mark(th, self.backend, 18.))
-            .child(
-                text::clipped(th, name, brand::geist(14., 550., 21.))
-                    .color(th.ink)
-                    .shrink(),
-            )
-            .children(self.started.map(|at| {
-                text::line(
-                    th,
-                    crate::sidebar::threads::clock(at),
-                    brand::mono(12., 400., 19.),
+        let byline =
+            row()
+                .key(format!("byline-{key}"))
+                .w_full()
+                .center_y()
+                .gap(9.)
+                .children(ftll_design::theme::provider::mark(th, self.backend, 18.))
+                .child(
+                    text::clipped(th, name, brand::geist(14., 550., 21.))
+                        .color(th.ink)
+                        .shrink(),
                 )
-                .color(th.ink3)
-            }))
-            .children(
-                self.elapsed.map(|ms| {
+                .children(self.started.map(|at| {
+                    text::line(
+                        th,
+                        crate::sidebar::threads::clock(at),
+                        brand::mono(12., 400., 19.),
+                    )
+                    .color(th.ink3)
+                }))
+                .children(self.elapsed.map(|ms| {
                     text::line(th, tools::format_ms(ms), brand::geist(12., 400., 19.)).color(th.ink3)
-                }),
+                }));
+        let Some(minutes) = self.pause_minutes else {
+            return byline;
+        };
+        let when = match minutes {
+            2..60 => localized!(th, "{minutes} minutes later", "{minutes} minutos después"),
+            _ => crate::sidebar::threads::clock(self.started.unwrap_or_default()),
+        };
+        let line = || el().grow(1.).h(1.).fill(th.line);
+        col()
+            .w_full()
+            .gap(21.)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(14.)
+                    .child(line())
+                    .child(text::line(th, when, brand::geist(12., 400., 20.)).color(th.ink3))
+                    .child(line()),
             )
+            .child(byline)
     }
 }
 
@@ -1374,9 +1421,12 @@ fn gap_after(s: &State, view: &ftll_client::ThreadView, i: usize) -> f32 {
     if matches!(rows.get(i + 1), Some(Row::TurnEnd(_))) {
         return space::X2;
     }
-    if matches!(rows.get(i), Some(Row::Tool { .. }))
-        && matches!(rows.get(i+1),Some(Row::Item {index,..}) if matches!(view.items[*index].body,TurnItemBody::FileChange {..}))
-    {
+    let activity = |at| match rows.get(at) {
+        Some(Row::Tool { .. }) => true,
+        Some(&Row::Item { index, .. }) => matches!(view.items[index].body, TurnItemBody::FileChange { .. }),
+        _ => false,
+    };
+    if activity(i) && activity(i + 1) {
         return 0.;
     }
     match rows.get(i) {

@@ -140,3 +140,43 @@ pub fn tabs(s: &mut State) {
         }),
     )]));
 }
+
+/// The Code terminal after the selected tests finish.
+pub fn code(s: &mut State) {
+    use crate::thread::scenes::{command, reply, user};
+    const COMMAND: &str = "cargo test -p ftll-opencode coalesce";
+    const RESULT: &str =
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 110 filtered out; finished in 0.04s";
+    const PROMPT: &str = "\x1b[32mftll\x1b[0m \x1b[33mfeat/first-token\x1b[0m ❯ ";
+    crate::scenes::code::completed(
+        s,
+        6,
+        vec![
+            user("Run just the coalescer tests."),
+            command(COMMAND, RESULT, Some(0)),
+            reply(
+                "All five tests passed. The two new tests cover the first token arriving immediately and later tokens flushing every 33 ms.",
+            ),
+        ],
+    );
+    crate::scenes::code::changes_in_checkout(s);
+    let thread = s.selected.clone().unwrap();
+    s.git.open = true;
+    s.git.tab = Tab::Terminal;
+    let mut log = format!("{PROMPT}{COMMAND}\r\nrunning 5 tests\r\n");
+    for test in [
+        "a_delta_for_another_item_in_the_session_releases_the_first",
+        "deltas_for_one_item_join_until_something_else_arrives",
+        "first_delta_is_sent_immediately",
+        "interleaved_sessions_keep_coalescing",
+        "subsequent_text_is_batched_for_33_ms",
+    ] {
+        log.push_str(&format!("test coalesce::tests::{test} ... \x1b[32mok\x1b[0m\r\n"));
+    }
+    log.push_str(&format!("\r\n{RESULT}\r\n\r\n{PROMPT}"));
+    let first = s.terminal.add_offline(&thread, Size::new(132, 12), None);
+    feed(s, first, &log);
+    let other = s.terminal.add_offline(&thread, SIZE, None);
+    feed(s, other, "\x1b]0;dev\x07");
+    s.terminal.threads.get_mut(&thread).unwrap().active = Some(first);
+}

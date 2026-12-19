@@ -1,4 +1,4 @@
-//! The Terminal tab: numbered shells, split controls and each pane's cell grid.
+//! The terminal dock: shells, split controls and each pane's cell grid.
 //!
 //! A pane draws exactly its viewport: one element per row, memoised on the row's hash, so a
 //! frame rebuilds only rows whose cells changed, and a row is text runs placed by column on the
@@ -8,7 +8,7 @@
 
 use crate::i18n::Translate;
 use ftll_design::theme::terminal::{self as tokens, Palette};
-use ftll_design::theme::{brand, files::GAP};
+use ftll_design::theme::{brand, code};
 use ftll_protocol::terminal::Size;
 use rune::{Chord, ChordKey, ChordMod, Drag, El, Key, KeyEvent, Phase, Tx, WheelEvent, col, el, row};
 
@@ -17,16 +17,33 @@ use super::keys::{self, Action, Button};
 use super::{Dir, Group, Node, Pane, PaneId, TermTab, pane_key};
 use crate::app::State;
 use crate::theme::parts::{self, Tone};
-use crate::theme::{self, Theme, icon, motion, size, space, text};
+use crate::theme::{self, Theme, glass, icon, motion, space, text};
 
 /// The most a paste sends.
 const MAX_PASTE: usize = 1024 * 1024;
 
-/// The Terminal tab's body, `width` points wide.
-pub fn view(s: &State, th: &Theme, width: f32) -> El {
+/// The terminal shares the thread's width. Short windows keep the composer
+/// and the last lines of the transcript above the shell.
+pub fn dock(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    let height = (window.1 * 0.4).min(tokens::DOCK_HEIGHT);
+    let hide = parts::icon_button(th, &icon::X, th.tr("Hide terminal"))
+        .key("terminal-hide")
+        .on_press_tx(State::terminal_toggle);
+    let dock = col()
+        .key("terminal")
+        .w_full()
+        .h(height)
+        .fill(th.base)
+        .border_sides(glass::TOP, th.line);
     let group = s.selected.as_ref().and_then(|t| s.terminal.threads.get(t));
     let Some((group, tab)) = group.and_then(|g| Some((g, g.tab()?))) else {
-        return empty(th, group.is_none_or(|g| g.loaded));
+        return dock.child(
+            row()
+                .w_full()
+                .center_y()
+                .child(empty(th, group.is_none_or(|g| g.loaded)))
+                .child(hide),
+        );
     };
     let body = Panes {
         th,
@@ -37,14 +54,8 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
     };
     let maximized = Node::Leaf(tab.focus);
     let root = if tab.maximized { &maximized } else { &tab.root };
-    col()
-        .key("terminal")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .fill(brand::palette(th).background)
-        .padding(if width < size::PANEL { space::X3 } else { space::X6 })
-        .child(body.node(root, &mut 0, Some(strip(th, group, tab))))
+    dock.child(strip(s, th, group, tab, window.0 - s.side_width()).child(hide))
+        .child(body.node(root, &mut 0).px(22.).py(10.))
 }
 
 fn empty(th: &Theme, loaded: bool) -> El {
@@ -89,35 +100,27 @@ fn name(group: &Group, pane: PaneId) -> String {
 }
 
 fn shell_label(th: &Theme, label: String, selected: bool) -> El {
-    let p = brand::palette(th);
-    let style = if selected {
-        tokens::SHELL
-    } else {
-        tokens::OTHER_TAB
-    };
-    let shell = row()
+    let ink = if selected { th.ink } else { th.ink3 };
+    row()
         .center_y()
-        .h(size::ICON_BUTTON)
+        .h(tokens::STRIP_HEIGHT)
+        .gap(8.)
+        .px(8.)
         .max_w(200.)
-        .radius(tokens::TAB_RADIUS)
+        .child(icon::small(&icon::TERMINAL, ink))
         .child(
-            text::clipped(th, label, style)
+            text::clipped(th, label, tokens::SHELL)
                 .shrink()
                 .min_w(0.)
-                .color(p.muted_foreground),
-        );
-    if selected {
-        shell.px(space::X2).border(1., p.border)
-    } else {
-        shell
-    }
+                .color(ink),
+        )
 }
 
 /// Keep the shell actions visible even when the tabs scroll.
-fn strip(th: &Theme, group: &Group, active: &TermTab) -> El {
-    let tabs = group.tabs.iter().enumerate().map(|(index, tab)| {
+fn strip(s: &State, th: &Theme, group: &Group, active: &TermTab, width: f32) -> El {
+    let tabs = group.tabs.iter().map(|tab| {
         let id = tab.id;
-        let label = format!("{} {}", index + 1, name(group, tab.first_visible()));
+        let label = name(group, tab.first_visible());
         let selected = id == active.id;
         let button = shell_label(th, label.clone(), selected)
             .key(format!("terminal-tab-{}", id.0))
@@ -127,10 +130,24 @@ fn strip(th: &Theme, group: &Group, active: &TermTab) -> El {
             .focusable(true)
             .hit()
             .on_press_tx(move |s: &mut State, tx: &mut Tx| s.terminal_show_tab(id, tx));
-        motion::screen(motion::hover(button, brand::palette(th).accent)).frame_motion(motion::SNAP)
+        let tab = if selected {
+            row()
+                .center_y()
+                .child(button)
+                .child(close(th, tab.first_visible()))
+                .border_sides(glass::BOTTOM, th.ink)
+        } else {
+            motion::hover(button, th.hover)
+        };
+        motion::screen(tab).frame_motion(motion::SNAP)
     });
+    let machine = crate::machines::thread::of_selected(s).filter(|_| width >= 560.);
     row()
         .w_full()
+        .h(tokens::STRIP_HEIGHT)
+        .px(14.)
+        .fill(code::bar(th))
+        .border_sides(glass::BOTTOM, th.line)
         .center_y()
         .gap(space::X1)
         .child(
@@ -140,7 +157,7 @@ fn strip(th: &Theme, group: &Group, active: &TermTab) -> El {
                 .shrink()
                 .w(0.)
                 .min_w(0.)
-                .h(size::ICON_BUTTON)
+                .h(tokens::STRIP_HEIGHT)
                 .scroll_x()
                 .child(
                     row()
@@ -151,6 +168,24 @@ fn strip(th: &Theme, group: &Group, active: &TermTab) -> El {
                         .children(tabs),
                 ),
         )
+        .children(machine.map(|id| {
+            let ink = if crate::machines::is_offline(s, &id) {
+                th.ink3
+            } else {
+                brand::palette(th).sage
+            };
+            row()
+                .center_y()
+                .gap(8.)
+                .mr(6.)
+                .child(el().size(6., 6.).radius(3.).fill(ink))
+                .child(
+                    text::clipped(th, crate::machines::name_of(s, &id), tokens::SHELL)
+                        .max_w(150.)
+                        .color(th.ink3),
+                )
+                .child(el().ml(9.).w(1.).h(16.).fill(th.line))
+        }))
         .children(actions(th, group, active))
 }
 
@@ -242,7 +277,6 @@ fn actions(th: &Theme, group: &Group, active: &TermTab) -> Vec<El> {
     if matches!(active.root, Node::Split { .. }) {
         out.push(maximize(th, first, active.maximized));
     }
-    out.push(close(th, first));
     out
 }
 
@@ -255,9 +289,9 @@ struct Panes<'a> {
 }
 
 impl Panes<'_> {
-    // A vertical split divides the space including both headers. Across a row the
-    // shell strip spans the whole width so its actions still fit in a narrow panel.
-    fn node(&self, tree: &Node, number: &mut usize, mut strip: Option<El>) -> El {
+    // The first pane's close and maximize actions live in the shared strip.
+    fn node(&self, tree: &Node, number: &mut usize) -> El {
+        let mut strip = None;
         let body = match tree {
             Node::Leaf(id) => {
                 *number += 1;
@@ -280,24 +314,24 @@ impl Panes<'_> {
                 pane(self.th, p, *id == self.tab.focus, self.cell, &self.palette)
             }
             Node::Split { dir, first, second } => {
-                let (split, header) = match dir {
-                    Dir::Across => (row(), None),
-                    Dir::Down => (col(), strip.take()),
+                let split = match dir {
+                    Dir::Across => row(),
+                    Dir::Down => col(),
                 };
                 split
                     .grow(1.)
                     .min_w(0.)
                     .min_h(0.)
-                    .gap(GAP)
-                    .child(self.node(first, number, header))
-                    .child(self.node(second, number, None))
+                    .gap(space::X2)
+                    .child(self.node(first, number))
+                    .child(self.node(second, number))
             }
         };
         col()
             .grow(1.)
             .min_w(0.)
             .min_h(0.)
-            .gap(GAP)
+            .gap(space::X2)
             .children(strip)
             .child(body)
     }
@@ -396,8 +430,6 @@ fn pane(th: &Theme, pane: &Pane, focused: bool, cell: (f32, f32), palette: &Pale
         .min_w(0.0)
         .min_h(0.0)
         .fill(palette.ground)
-        .radius(brand::RADIUS_CARD)
-        .padding(GAP)
         .trace_name(tokens::TRACE)
         .child(grid)
         .children(status_line(th, pane))

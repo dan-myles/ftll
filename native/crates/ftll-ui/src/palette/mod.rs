@@ -750,7 +750,7 @@ impl State {
             }
             Pick::Machine(_) => self.open_machines(),
             Pick::Swarm(_) => {
-                self.sidebar.closed = false;
+                self.sidebar.reveal();
                 self.show_view(crate::sidebar::View::Threads, tx);
             }
             // Thread extras (U4)

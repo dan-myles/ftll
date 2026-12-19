@@ -632,7 +632,7 @@ fn overview(s: &State, th: &Theme) -> El {
                             Tone::Quiet,
                         )
                         .on_press_tx(|s: &mut State, tx: &mut Tx| {
-                            s.sidebar.closed = false;
+                            s.sidebar.reveal();
                             s.show_view(crate::sidebar::View::Inbox, tx);
                         }),
                     ),

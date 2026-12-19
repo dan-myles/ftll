@@ -364,7 +364,7 @@ const NAVIGATION: &[Action] = &[
         &[],
         None,
         |s, tx| {
-            s.sidebar.closed = false;
+            s.sidebar.reveal();
             s.show_view(View::Inbox, tx)
         },
     ),
@@ -375,7 +375,7 @@ const NAVIGATION: &[Action] = &[
         &[],
         None,
         |s, tx| {
-            s.sidebar.closed = false;
+            s.sidebar.reveal();
             s.show_view(View::Threads, tx)
         },
     ),
@@ -387,7 +387,7 @@ const NAVIGATION: &[Action] = &[
         // Files panel: with a thread open, ⌘⇧F searches its files.
         Some("!threadOpen"),
         |s, tx| {
-            s.sidebar.closed = false;
+            s.sidebar.reveal();
             s.show_view(View::Search, tx)
         },
     ),

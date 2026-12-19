@@ -199,6 +199,10 @@ fn result(th: &Theme, item: &TurnItem) -> Option<El> {
         {
             return Some(stat(localized!(th, "1 file", "1 archivo")));
         }
+        TurnItemBody::FileChange { diffs, .. } if diffs.len() > 1 => {
+            let n = diffs.len();
+            return Some(stat(localized!(th, "{n} files", "{n} archivos")));
+        }
         TurnItemBody::FileChange { diffs, .. } if !diffs.is_empty() => {
             let (added, removed) = diffs.iter().fold((0u32, 0u32), |(a, d), file| {
                 (a.saturating_add(file.additions), d.saturating_add(file.deletions))
@@ -234,7 +238,17 @@ pub fn line_row(
     let detail = &in_workspace(s, item, detail);
     let status = status(item);
     let active = matches!(status, Status::Running | Status::Waiting);
+    let files;
     let target = match &item.body {
+        TurnItemBody::FileChange { diffs, .. } if diffs.len() > 1 => {
+            files = diffs
+                .iter()
+                .take(3)
+                .map(|d| d.path.rsplit('/').next().unwrap_or(&d.path))
+                .collect::<Vec<_>>()
+                .join(", ");
+            files.as_str()
+        }
         TurnItemBody::FileChange { .. } => detail.rsplit('/').next().unwrap_or(detail),
         TurnItemBody::Tool { name, .. } if matches!(name.as_str(), "read" | "view" | "write" | "edit") => {
             detail.rsplit('/').next().unwrap_or(detail)
@@ -388,6 +402,18 @@ fn output_block(th: &Theme, output: &str, key: &str) -> El {
 }
 
 fn details(s: &State, th: &Theme, item: &TurnItem) -> El {
+    // Keep long, multiline and failing commands selectable above the output.
+    if let TurnItemBody::CommandExecution {
+        command,
+        output: Some(output),
+        exit_code: Some(0),
+    } = &item.body
+        && command.len() <= 48
+        && !command.contains('\n')
+        && !output.is_empty()
+    {
+        return output::view(s, th, item, output).mt(12.);
+    }
     // What a call did hangs under its line on a hairline from its icon, as a subagent's work
     // hangs under its card.
     let mut box_ = col()

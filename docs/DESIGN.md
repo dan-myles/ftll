@@ -62,15 +62,23 @@ when the last screen has moved.
 
 ## Window frame
 
-The rail, sidebar and header form a fixed frame. The reading column sits on a plain
-ground. Home and Machines show live counts.
+Code and Construct fill the window. Both keep the traffic lights in a small
+pill at the upper left and the frosted mode rail halfway down the left edge.
+Construct puts its canvas behind both controls. Code reserves 84 pt for the
+rail over a dithered backdrop. Its 50 pt toolbar shares the traffic lights’ row.
+
+The Code sidebar takes 252 pt. When the full reading width of 752 pt no longer
+fits beside it, the list collapses and the branch moves below the composer.
+The sidebar toggle can bring the list back. Widening the window restores the
+previous sidebar preference.
 
 ### Controls and motion
 
-The right panel (Diff, Terminal, Files, Device, Builds) docks whenever the conversation
-column keeps 480 pt (`size::MAIN_MIN`): at 1180 pt it docks and the conversation narrows and
-reflows. Narrower, it floats over `glass::side_scrim` (the ground at 82%), so the column
-behind reads as background. Words never sit cut off under a panel.
+The right panel opens at 540 pt for Files, Changes and Pull request. It narrows
+to 360 pt before floating over a scrim. The conversation keeps at least 480 pt,
+or 430 pt when opened alongside a diff. The terminal docks below the composer
+and keeps the conversation at full width. Its height is 302 pt or 40% of the
+window, whichever is smaller. Hiding it leaves the shells running.
 
 Docking moves (A1): the panel slides in from the trailing edge on `GLIDE` and back out (under
 Reduce Motion it fades). The conversation takes its new width at once, in the one commit where

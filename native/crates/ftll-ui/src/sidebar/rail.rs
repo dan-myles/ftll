@@ -62,7 +62,7 @@ fn show_code(s: &mut State, tx: &mut Tx, view: View) {
         }
     }
     if view != View::Threads {
-        s.sidebar.closed = false;
+        s.sidebar.reveal();
     }
     s.show_view(view, tx);
 }

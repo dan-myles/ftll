@@ -408,7 +408,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let archive = s.sidebar.view == crate::sidebar::View::Threads
         && s.sidebar.pane == crate::sidebar::Pane::Archived
-        && !s.sidebar.closed;
+        && !s.sidebar.hidden();
     if (projects || archive || s.pulls.open.is_some())
         && !s.palette.open
         && !s.sidebar.settings

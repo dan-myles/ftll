@@ -26,7 +26,7 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
     // history so the trailing key does not take another tab's title away.
     let tabs_width = (tabs::TAB_WIDTH + space::X1) * s.sidebar.tabs.len() as f32;
     let show_key =
-        s.sidebar.closed && tabs_width + TOGGLE_X + 3. * size::CONTROL + tabs::TAB_WIDTH <= window.0;
+        s.sidebar.show_tabs() && tabs_width + TOGGLE_X + 3. * size::CONTROL + tabs::TAB_WIDTH <= window.0;
     let left = row()
         .key("bar-left")
         .h_full()
@@ -36,18 +36,18 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .child(if show_key {
             el().w(size::CONTROL)
         } else {
-            toggle(th, s.sidebar.closed)
+            toggle(th, s.sidebar.hidden())
         })
         .child(back)
         .child(forward);
-    let open_width = parts::l_side_width(s.appearance.look, !s.sidebar.closed);
+    let open_width = parts::l_side_width(s.appearance.look, !s.sidebar.hidden());
     let mut bar = row()
         .key("top-bar")
         .window_drag()
         .w_full()
         .h(parts::L_BAR)
         .center_y();
-    if s.sidebar.closed {
+    if s.sidebar.show_tabs() {
         // Closed: the tabs run from past the cluster, then the main column's own buttons.
         bar = bar
             .child(left)
@@ -74,22 +74,26 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
     } else {
         // Open: the cluster spans the rail and the sidebar; the title row sits over the main
         // column, its left edge on the column's.
-        bar = bar.child(
-            left.w(open_width)
-                .child(motion::appear(
-                    el().key("bar-rule")
-                        .pin(None, Some(0.), Some(0.), Some(0.))
-                        .w(1.)
-                        .fill(th.line),
-                ))
-                .child(el().grow(1.0))
-                .child(
-                    parts::icon_button(th, &icon::SQUARE_PEN, th.tr("New thread"))
-                        .key("brand-new-thread")
-                        .mr(space::X3)
-                        .on_press(|s: &mut State| s.new_thread_here()),
-                ),
-        );
+        bar = if s.sidebar.hidden() {
+            bar.child(left)
+        } else {
+            bar.child(
+                left.w(open_width)
+                    .child(motion::appear(
+                        el().key("bar-rule")
+                            .pin(None, Some(0.), Some(0.), Some(0.))
+                            .w(1.)
+                            .fill(th.line),
+                    ))
+                    .child(el().grow(1.0))
+                    .child(
+                        parts::icon_button(th, &icon::SQUARE_PEN, th.tr("New thread"))
+                            .key("brand-new-thread")
+                            .mr(space::X3)
+                            .on_press(|s: &mut State| s.new_thread_here()),
+                    ),
+            )
+        };
         // Swap the ink at full contrast while the sidebar moves. A fade through
         // the bar background would blink where a tab and the title share a line.
         let titles = row()

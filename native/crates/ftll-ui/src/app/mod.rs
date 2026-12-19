@@ -24,6 +24,7 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     if s.onboarding.open {
         return crate::onboarding::view(s, &th, window);
     }
+    s.sidebar.fit(s.appearance.look, window.0);
     let column = col().key("main-column").grow(1.0).shrink().w(0.0).h_full();
     // Motion (A1): the build where the side panel docks or undocks reflows the conversation to
     // its new width at once, a deliberate cut, while the panel slides (git::panel::view).
@@ -80,7 +81,10 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
             motion::screen(content)
         }
     };
-    let column = column.children(banner(s, &th)).child(page);
+    let mut column = column.children(banner(s, &th)).child(page);
+    if crate::terminal::visible(s) {
+        column = column.child(crate::terminal::view::dock(s, &th, window));
+    }
     // git and design: the right panel beside the main column.
     let main = row()
         .key("main-row")

@@ -1,6 +1,6 @@
 //! The right panel's shell: `ftll-design`'s `parts::panel` (a 48 pt head with the tab strip and
 //! its actions, a hairline, the body) around the tabs the app has. The tabs and what they show
-//! belong to their areas: Diff, Terminal, Files and Plan to [`crate::git`]. Whether the panel is
+//! belong to their areas: Changes, Files and Plan to [`crate::git`]. Whether the panel is
 //! open, which tab it shows and when it docks or floats are [`crate::git::GitState`]'s, so ⌘D,
 //! the bar's panel button and the tab strip all change one state.
 //!
@@ -80,7 +80,15 @@ impl State {
     /// Opens the panel on the tab it last showed, or closes it.
     pub fn panel_toggle(&mut self) {
         let tab = self.git.tab;
-        if self.git.open {
+        if tab == Tab::Terminal {
+            let last = self
+                .panel
+                .saved
+                .map(|(tab, _)| tab)
+                .filter(|tab| crate::git::panel::tabs(self).contains(tab))
+                .unwrap_or(Tab::Diff);
+            self.toggle_panel(last);
+        } else if self.git.open {
             self.git.open = false;
         } else {
             self.toggle_panel(tab);
@@ -89,8 +97,10 @@ impl State {
 
     /// The next (or previous) of the thread's tabs, opening the panel when closed.
     pub fn panel_step(&mut self, by: isize) {
-        let tabs = crate::git::panel::tabs(self);
-        if tabs.is_empty() || self.selected.is_none() {
+        let mut tabs = crate::git::panel::tabs(self);
+        // Keep the terminal in keyboard navigation, beside the Code inspector.
+        tabs.push(Tab::Terminal);
+        if self.selected.is_none() {
             return;
         }
         let at = tabs.iter().position(|t| *t == self.git.tab).unwrap_or(0) as isize;
@@ -105,7 +115,7 @@ impl State {
 
 /// Saves the tab and width when they changed (a drag saves once it ends). Every frame.
 pub fn poll(s: &mut State) -> bool {
-    if s.panel.dragging {
+    if s.panel.dragging || s.git.tab == Tab::Terminal {
         return false;
     }
     let now = (s.git.tab, s.panel.width.map(|w| w.round() as u32));
@@ -240,7 +250,6 @@ pub fn shell(s: &State, th: &Theme, width: f32) -> El {
     let mut actions = crate::git::panel::tools(s, th);
     actions.push(close);
     let body = match s.git.tab {
-        Tab::Terminal => crate::terminal::view::view(s, th, width),
         // Files panel
         Tab::Files => crate::files::view::tab(s, th, width),
         _ => crate::git::panel::body(s, th, width),

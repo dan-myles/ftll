@@ -243,33 +243,40 @@ diff --git a/native/crates/ftll-opencode/src/session.rs b/native/crates/ftll-ope
 "#;
 
 /// A later turn in the same checkout as the first three boards.
-pub(super) fn completed(s: &mut State, seconds: i64, bodies: Vec<TurnItemBody>) {
+pub(crate) fn completed(s: &mut State, seconds: i64, bodies: Vec<TurnItemBody>) {
+    history(s, vec![(seconds, seconds, bodies)]);
+}
+
+pub(crate) fn history(s: &mut State, turns: Vec<(i64, i64, Vec<TurnItemBody>)>) {
     idle(s);
     let thread = s.current_thread().unwrap().clone();
-    let started_at = SCENE_EPOCH - seconds * 1000;
-    let items = bodies
-        .into_iter()
-        .enumerate()
-        .map(|(i, body)| {
+    let mut items = Vec::new();
+    let mut runs = Vec::new();
+    for (index, (age, seconds, bodies)) in turns.into_iter().enumerate() {
+        let started_at = SCENE_EPOCH - age * 1000;
+        let run = Run {
+            id: format!("r{}", index + 1).as_str().into(),
+            thread: thread.id.clone(),
+            login: None,
+            status: RunStatus::Completed,
+            started_at,
+            ended_at: Some(started_at + seconds * 1000),
+        };
+        for body in bodies {
+            let i = items.len();
             let mut message = item(&format!("later-{i}"), i as u64, ItemStatus::Completed, body);
             message.started_at = Some(started_at);
-            message
-        })
-        .collect();
-    let run = Run {
-        id: "r1".into(),
-        thread: thread.id.clone(),
-        login: None,
-        status: RunStatus::Completed,
-        started_at,
-        ended_at: Some(SCENE_EPOCH),
-    };
+            message.run = Some(run.id.clone());
+            items.push(message);
+        }
+        runs.push(run);
+    }
     s.apply(Update::Stream {
         topic: Topic::Thread(thread.id.clone()),
         item: StreamItem::Thread(ThreadSnapshot {
             seq: Seq(11),
             thread,
-            runs: vec![run],
+            runs,
             items,
             log: None,
             queue: vec![],
@@ -317,6 +324,12 @@ pub fn changes(s: &mut State) {
             ),
         ],
     );
+    changes_in_checkout(s);
+    s.git.open = true;
+    s.git.tab = crate::git::Tab::Diff;
+}
+
+pub(crate) fn changes_in_checkout(s: &mut State) {
     let id = s.selected.clone().unwrap();
     s.store.git.get_mut(&id).unwrap().unstaged = 2;
     s.git.actions.forge.insert(
@@ -326,23 +339,39 @@ pub fn changes(s: &mut State) {
         },
     );
     crate::git::scenes::working_tree(s, EDITS);
-    s.git.open = true;
-    s.git.tab = crate::git::Tab::Diff;
 }
 
 pub fn pull_request(s: &mut State) {
     use crate::thread::scenes::{command, reply, user};
-    completed(
+    history(
         s,
-        18,
         vec![
-            user("Push the branch and open a pull request. Let me know when it’s ready to merge."),
-            command("git push -u origin feat/first-token", "Branch pushed", Some(0)),
-            command("gh pr create", "https://github.com/you/ftll/pull/128", Some(0)),
-            reply(
-                "I opened #128 against main. I’ll watch the checks and let you know if anything needs attention.\n\nAll three checks passed and the review is approved. The branch is up to date with main.",
+            (
+                381,
+                18,
+                vec![
+                    user("Push the branch and open a pull request.\nLet me know when it’s ready to merge."),
+                    command("git push -u origin feat/first-token", "Branch pushed", Some(0)),
+                    command("gh pr create", "https://github.com/you/ftll/pull/128", Some(0)),
+                    reply(
+                        "I opened #128 against main. I’ll watch the checks and let you know if anything needs attention.",
+                    ),
+                ],
+            ),
+            (
+                3,
+                3,
+                vec![reply(
+                    "All three checks passed and the review is approved. The branch is up to date with main.",
+                )],
             ),
         ],
     );
     crate::git::actions_scenes::ready_to_merge(s, crate::git::scenes::files(EDITS));
+}
+
+pub fn narrow(s: &mut State) {
+    changes(s);
+    s.git.open = false;
+    s.toggle("tool-later-3");
 }

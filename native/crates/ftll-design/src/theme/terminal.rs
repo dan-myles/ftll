@@ -5,10 +5,10 @@ use rune::{Color, TextStyle, oklch};
 
 use super::{Theme, brand, mix};
 
-/// Numbered shell tabs in the terminal strip.
-pub const SHELL: TextStyle = super::files::META;
-pub const OTHER_TAB: TextStyle = brand::geist(14., 400., 21.);
-pub const TAB_RADIUS: f32 = 5.;
+/// The terminal sits below the checkout footer in Code mode.
+pub const DOCK_HEIGHT: f32 = 302.;
+pub const STRIP_HEIGHT: f32 = 40.;
+pub const SHELL: TextStyle = brand::geist(13., 450., 20.);
 
 /// The PTY, selection and cursor all use this cell size.
 pub const TEXT: TextStyle = brand::CODE;
@@ -88,10 +88,10 @@ pub fn palette(th: &Theme) -> Palette {
         ]
     };
     Palette {
-        ground: p.well,
+        ground: th.base,
         fg: p.foreground,
         cursor: p.foreground,
-        on_cursor: p.well,
+        on_cursor: th.base,
         selection: p.live.alpha(0.30),
         ansi,
     }

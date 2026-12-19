@@ -1,4 +1,4 @@
-//! The right panel's Terminal tab: a thread's terminals, as tabs, each split into panes.
+//! A thread's terminals dock under the composer. Each tab can split into panes.
 //!
 //! Terminals run on the thread's machine (`ftll-satellite`'s `terminal`); here they are drawn
 //! and typed into, through `ftll-client`. Nothing here touches this machine.
@@ -9,7 +9,7 @@
 //! - [`view`]: the tab strip, the split panes and the cell grid.
 //! - [`scenes`]: snapshots for `--snap`.
 //!
-//! ⌘J (Ctrl+J elsewhere) toggles the panel. In a terminal, use ⌘ on macOS and Ctrl+Shift
+//! ⌘J (Ctrl+J elsewhere) toggles the terminal. In a terminal, use ⌘ on macOS and Ctrl+Shift
 //! elsewhere with T or N for a tab, W to close, C to copy, V to paste and D to split beside.
 //! Split below with ⇧⌘D or Ctrl+Shift+E. Cycle tabs with ⇧⌘[ and ⇧⌘] or Ctrl+Alt+[ and
 //! Ctrl+Alt+]. Shift+PageUp and Shift+PageDown scroll through history.
@@ -376,17 +376,20 @@ impl State {
         }
     }
 
-    /// Shows the Terminal tab focused, or hides the panel when it is showing.
+    /// Focus the terminal or hide the dock without closing the shell.
     pub fn terminal_toggle(&mut self, tx: &mut Tx) {
-        if self.selected.is_none() {
+        if self.selected.is_none()
+            || self.chief_visible()
+            || (!crate::home::conversation_visible(self) && self.hub.open.is_none())
+        {
             return;
         }
         if self.git.open && self.git.tab == PanelTab::Terminal {
             self.git.open = false;
+            tx.focus("composer-input", false);
             return;
         }
-        self.git.open = true;
-        self.git.tab = PanelTab::Terminal;
+        self.toggle_panel(PanelTab::Terminal);
         let focus = self
             .terminal_thread()
             .and_then(|t| self.terminal.threads.get(&t))
@@ -552,16 +555,22 @@ fn drop_pane(group: &mut Group, pane: PaneId) {
     }
 }
 
+pub(crate) fn visible(s: &State) -> bool {
+    s.git.open
+        && s.git.tab == PanelTab::Terminal
+        && s.selected.is_some()
+        && !s.chief_visible()
+        && (crate::home::conversation_visible(s) || s.hub.open.is_some())
+}
+
 /// Starts loading the selected thread's terminals once its Terminal tab shows, takes finished
 /// lists, refreshes screens with something new, and lets go of terminals that closed and of
 /// threads that are gone. True when anything drawn changed.
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
     // The Terminal tab showing a thread whose terminals aren't loaded: ask the machine.
-    if s.git.open
-        && s.git.tab == PanelTab::Terminal
-        && let Some(thread) = s.selected.clone()
-    {
+    let showing = visible(s);
+    if showing && let Some(thread) = s.selected.clone() {
         let group = s.terminal.threads.entry(thread.clone()).or_default();
         if !group.loaded && group.listing.is_none() {
             match s.outbox.as_ref().and_then(|o| o.terminals(thread.clone())) {
@@ -593,8 +602,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.terminal_listed(thread.clone(), listed);
         // A delayed list mustn't take focus back from the draft or a script.
         if initial
-            && s.git.open
-            && s.git.tab == PanelTab::Terminal
+            && showing
             && s.selected.as_ref() == Some(&thread)
             && let Some(focus) = s
                 .terminal
@@ -619,11 +627,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             drop_pane(group, pane);
             changed = true;
         }
-        if group.tabs.len() < tabs
-            && s.git.open
-            && s.git.tab == PanelTab::Terminal
-            && s.selected.as_ref() == Some(thread)
-        {
+        if group.tabs.len() < tabs && showing && s.selected.as_ref() == Some(thread) {
             tx.animated();
         }
     }

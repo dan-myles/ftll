@@ -130,15 +130,28 @@ pub fn checkout_footer(s: &State, th: &Theme, measure: f32) -> Option<El> {
     } else {
         &info.workspace
     };
-    let workspace = bar_button(
-        th,
-        "git-workspace",
-        info.workspace.clone(),
-        &icon::GIT_BRANCH,
-        name,
-        false,
-    )
-    .on_press(State::open_workspace_menu);
+    let workspace = if s.sidebar.compact() && info.branch.is_some() {
+        row()
+            .shrink()
+            .min_w(0.)
+            .center_y()
+            .child(control(th, &info))
+            .child(
+                parts::icon_button(th, &icon::FOLDER, &info.workspace)
+                    .key("git-workspace")
+                    .on_press(State::open_workspace_menu),
+            )
+    } else {
+        bar_button(
+            th,
+            "git-workspace",
+            info.workspace.clone(),
+            &icon::GIT_BRANCH,
+            name,
+            false,
+        )
+        .on_press(State::open_workspace_menu)
+    };
     let mut line = row()
         .key("git-control")
         .h(24.)
