@@ -81,10 +81,6 @@ struct Running {
     input: mpsc::Sender<Vec<u8>>,
 }
 
-fn failed(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -152,7 +148,7 @@ impl Term {
             return Ok(());
         }
         if let Some(running) = lock(&self.running).as_ref() {
-            pty::resize(running.master.as_ref(), size).map_err(failed)?;
+            pty::resize(running.master.as_ref(), size).map_err(RpcError::internal)?;
         }
         info.size = size;
         self.state.send_modify(|state| {
@@ -423,8 +419,8 @@ async fn start(
         let shell = config.shell.clone();
         tokio::task::spawn_blocking(move || pty::spawn(&shell, &dir, size, term))
             .await
-            .map_err(failed)?
-            .map_err(failed)?
+            .map_err(RpcError::internal)?
+            .map_err(RpcError::internal)?
     };
     if label.is_none() {
         lock(&term.info).label = spawned.label.clone();

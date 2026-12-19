@@ -25,10 +25,6 @@ impl Handler for CanvasTool {
     }
 }
 
-fn failed(error: impl std::fmt::Display) -> Done {
-    Done::fresh(ToolResult::error(format!("FTLL's construct failed: {error}")))
-}
-
 async fn run(ctx: &Ctx, args: Args) -> Done {
     let thread = ctx.caller.id().clone();
     let chief = ctx
@@ -38,7 +34,7 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
     match chief {
         Ok(true) => {}
         Ok(false) => return Done::fresh(ToolResult::error("ftll_canvas is Construct's own tool.")),
-        Err(error) => return failed(error),
+        Err(error) => return Done::failed(error),
     }
     match args {
         Args::Describe => match ctx
@@ -47,7 +43,7 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
             .await
         {
             Ok((_, text)) => Done::fresh(ToolResult::ok(text)),
-            Err(error) => failed(error),
+            Err(error) => Done::failed(error),
         },
         Args::Apply { source } => match ctx
             .commander
@@ -59,7 +55,7 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
                 "refused": refused,
                 "note": "Drawn. In a reply, write the ```canvas block in your message instead: it paints line by line while Dan reads.",
             }))),
-            Err(error) => failed(error),
+            Err(error) => Done::failed(error),
         },
         Args::Clear => match ctx
             .commander
@@ -76,7 +72,7 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
         {
             Ok(Ok(patch)) => Done::kept(ToolResult::json(&json!({ "revision": patch.revision }))),
             Ok(Err(why)) => Done::kept(ToolResult::error(why)),
-            Err(error) => failed(error),
+            Err(error) => Done::failed(error),
         },
     }
 }

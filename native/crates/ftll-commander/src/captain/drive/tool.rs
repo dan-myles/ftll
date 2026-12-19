@@ -30,10 +30,6 @@ impl Handler for DriveTool {
     }
 }
 
-fn refused(text: impl Into<String>) -> Done {
-    Done::fresh(ToolResult::error(text.into()))
-}
-
 const CREW_ONLY: &str = "As one of the swarm's threads you may read CREW.md and skills/ only; the \
 orchestrator keeps the rest.";
 
@@ -47,12 +43,12 @@ async fn run(ctx: &Ctx, action: Action) -> Done {
                 Ok(Some(Part::Captain(id))) => (id, false),
                 Ok(Some(Part::Crew(id))) => (id, true),
                 Ok(None) => {
-                    return refused(
+                    return Done::refused(
                         "You are in no named swarm, so you have no Drive. Use project_memory for your project's \
                          memory.",
                     );
                 }
-                Err(error) => return refused(format!("FTLL's construct failed: {error}")),
+                Err(error) => return Done::failed(error),
             };
             let conn = core.conn();
             let answer = |result: Result<serde_json::Value, ftll_protocol::RpcError>| match result {
@@ -74,7 +70,7 @@ async fn run(ctx: &Ctx, action: Action) -> Done {
                 ),
                 Action::Read { path, revision } => {
                     if crew && !crew_reads(&path) {
-                        return refused(CREW_ONLY);
+                        return Done::refused(CREW_ONLY);
                     }
                     answer(
                         super::read(conn, &captain, &path, revision)
@@ -83,10 +79,10 @@ async fn run(ctx: &Ctx, action: Action) -> Done {
                 }
                 Action::History { path } => {
                     if crew && !crew_reads(&path) {
-                        return refused(CREW_ONLY);
+                        return Done::refused(CREW_ONLY);
                     }
                     if let Err(error) = ftll_protocol::captain::check_path(&path) {
-                        return refused(error);
+                        return Done::refused(error);
                     }
                     answer(
                         super::history(conn, &captain, &path)
@@ -126,7 +122,7 @@ fn change(
     expected: Option<u64>,
 ) -> Done {
     if crew {
-        return refused(CREW_ONLY);
+        return Done::refused(CREW_ONLY);
     }
     let signed = Signed {
         captain,

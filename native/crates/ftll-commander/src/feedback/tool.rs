@@ -31,12 +31,8 @@ impl Handler for IssueTool {
     }
 }
 
-fn refused(text: impl Into<String>) -> Done {
-    Done::fresh(ToolResult::error(text.into()))
-}
-
 fn checked(what: &str, text: &str, max: usize) -> Result<(), Done> {
-    wire::check_text(what, text, max).map_err(|why| refused(format!("{why}. {USAGE}")))
+    wire::check_text(what, text, max).map_err(|why| Done::refused(format!("{why}. {USAGE}")))
 }
 
 /// What the agent reads back of a change.
@@ -56,7 +52,7 @@ fn answered(outcome: Result<Outcome, ftll_protocol::RpcError>) -> Done {
             "fixed": format!("#{seq}"), "pr": pr,
             "note": "This fix merged. If you reproduced the problem after the merge, report it with regression set to true.",
         }))),
-        Ok(Outcome::Configured) => refused("Only a person can change cleanup."),
+        Ok(Outcome::Configured) => Done::refused("Only a person can change cleanup."),
         Ok(Outcome::Changed { seq }) => Done::kept(ToolResult::json(&json!({ "issue": format!("#{seq}") }))),
         Ok(Outcome::Refused { message }) => Done::kept(ToolResult::error(message)),
         Err(error) => Done::fresh(ToolResult::error(error.message)),
@@ -67,7 +63,7 @@ fn answered(outcome: Result<Outcome, ftll_protocol::RpcError>) -> Done {
 async fn known(ctx: &Ctx) -> Result<Known, Done> {
     scrub::known(&ctx.commander)
         .await
-        .map_err(|error| refused(error.message))
+        .map_err(|error| Done::refused(error.message))
 }
 
 pub async fn run(ctx: &Ctx, args: Args) -> Done {
@@ -107,7 +103,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                         "match": (score * 100.0).round() / 100.0,
                     })).collect::<Vec<_>>(),
                 }))),
-                Err(error) => refused(format!("FTLL's construct failed: {error}")),
+                Err(error) => Done::failed(error),
             }
         }
         Args::Report {
@@ -137,7 +133,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                 return done;
             }
             if priority.is_some_and(|p| p > wire::LOWEST) {
-                return refused("`priority` is 0 (urgent) to 3 (low).");
+                return Done::refused("`priority` is 0 (urgent) to 3 (low).");
             }
             let known = match known(ctx).await {
                 Ok(known) => known,
@@ -147,7 +143,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
             // Normalizing first could change a case-sensitive secret before the scrubber sees it.
             let tags = match wire::tags(&tags.iter().map(|tag| clean(tag)).collect::<Vec<_>>()) {
                 Ok(tags) => tags,
-                Err(why) => return refused(why),
+                Err(why) => return Done::refused(why),
             };
             let workaround = workaround
                 .filter(|text| !text.trim().is_empty())
@@ -197,7 +193,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
         }
         Args::Comment { issue, body } | Args::Workaround { issue, body } if body.trim().is_empty() => {
             let _ = issue;
-            refused("`body` is empty.")
+            Done::refused("`body` is empty.")
         }
         Args::Comment { issue, body } => comment(ctx, issue.0, &body, false).await,
         Args::Workaround { issue, body } => comment(ctx, issue.0, &body, true).await,
@@ -208,7 +204,9 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
             tags,
         } => {
             let status = match status.as_deref().map(|text| wire::Status::parse(text.trim())) {
-                Some(None) => return refused("`status` is triage, todo, in_progress, blocked or closed."),
+                Some(None) => {
+                    return Done::refused("`status` is triage, todo, in_progress, blocked or closed.");
+                }
                 Some(Some(status)) => Some(status),
                 None => None,
             };
@@ -223,11 +221,13 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
             })
             .validate()
             {
-                return refused(why);
+                return Done::refused(why);
             }
             triaged(ctx, Op::Triage { seq: issue.0, triage }).await
         }
-        Args::Merge { issue, into } if issue == into => refused("An issue can't be merged into itself."),
+        Args::Merge { issue, into } if issue == into => {
+            Done::refused("An issue can't be merged into itself.")
+        }
         Args::Merge { issue, into } => {
             triaged(
                 ctx,

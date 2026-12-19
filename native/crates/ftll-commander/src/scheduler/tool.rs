@@ -34,14 +34,6 @@ pub async fn run(ctx: &Ctx, args: TimerArgs) -> Done {
         .await
 }
 
-fn refused(text: impl Into<String>) -> Done {
-    Done::fresh(ToolResult::error(text.into()))
-}
-
-fn failed(error: impl std::fmt::Display) -> Done {
-    Done::fresh(ToolResult::error(format!("FTLL's construct failed: {error}")))
-}
-
 fn timer(row: &Row) -> Timer {
     let next = row
         .next_at
@@ -139,7 +131,7 @@ fn schedule_timer(
     }
     let schedule = match when(&asked, now) {
         Ok(schedule) => schedule,
-        Err(error) => return refused(error),
+        Err(error) => return Done::refused(error),
     };
     let cancel_on = asked
         .cancel_on
@@ -149,18 +141,18 @@ fn schedule_timer(
     if let Some(key) = cancel_on
         && let Err(error) = cancel_key(core, caller, key)
     {
-        return refused(error);
+        return Done::refused(error);
     }
     // A swarm's orchestrator is woken with its note (a named swarm's too); any other thread gets
     // it as a message.
     let orchestrator = match crate::hub::pm_project(core.conn(), caller.id()) {
         Ok(project) => project.is_some(),
-        Err(error) => return failed(error),
+        Err(error) => return Done::failed(error),
     };
     // Batches (H10): a named swarm's chat is woken as its swarm, not sent a message.
     let named = match crate::captain::captain_of(core.conn(), caller.id()) {
         Ok(captain) => captain,
-        Err(error) => return failed(error),
+        Err(error) => return Done::failed(error),
     };
     let action = if orchestrator || named.is_some() {
         Action::WakeSwarm {
@@ -196,7 +188,7 @@ fn schedule_timer(
         action,
     };
     if let Err(error) = super::check(core, caller.project(), &draft) {
-        return refused(format!("{} {USAGE}", error.message));
+        return Done::refused(format!("{} {USAGE}", error.message));
     }
     let id = super::id_for(request);
     let new = New {
@@ -207,7 +199,7 @@ fn schedule_timer(
         cancel_on: cancel_on.map(str::to_owned),
     };
     if let Err(error) = insert(core, new, None, now) {
-        return refused(error.message);
+        return Done::refused(error.message);
     }
     core.scheduler_signal().bump();
     match load(core.conn(), &id) {
@@ -215,8 +207,8 @@ fn schedule_timer(
             "scheduled": timer(&row),
             "next": "Nothing to do until it fires: FTLL sends you the note then.",
         }))),
-        Ok(None) => failed("the timer vanished"),
-        Err(error) => failed(error),
+        Ok(None) => Done::failed("the timer vanished"),
+        Err(error) => Done::failed(error),
     }
 }
 
@@ -232,7 +224,7 @@ fn list(core: &Core, caller: &Caller) -> Done {
         Ok(rows) => Done::fresh(ToolResult::json(&json!({
             "timers": rows.iter().map(timer).collect::<Vec<_>>(),
         }))),
-        Err(error) => failed(error),
+        Err(error) => Done::failed(error),
     }
 }
 
@@ -240,7 +232,7 @@ fn cancel(core: &mut Core, caller: &Caller, id: &AutomationId, now: Millis) -> D
     match load(core.conn(), id) {
         Ok(Some(row)) if row.owner.as_ref() == Some(caller.id()) => {
             if let Err(error) = super::delete(core, id, "cancelled by the agent that set it", now) {
-                return failed(error);
+                return Done::failed(error);
             }
             core.scheduler_signal().bump();
             Done::kept(ToolResult::json(&json!({ "cancelled": id })))
@@ -249,6 +241,6 @@ fn cancel(core: &mut Core, caller: &Caller, id: &AutomationId, now: Millis) -> D
         Ok(_) => Done::kept(ToolResult::json(
             &json!({ "cancelled": id, "note": "no such timer of yours now" }),
         )),
-        Err(error) => failed(error),
+        Err(error) => Done::failed(error),
     }
 }

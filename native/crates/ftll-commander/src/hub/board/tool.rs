@@ -29,17 +29,9 @@ impl Handler for BoardTool {
     }
 }
 
-fn failed(error: impl std::fmt::Display) -> Done {
-    Done::fresh(ToolResult::error(format!("FTLL's construct failed: {error}")))
-}
-
-fn refused(text: impl Into<String>) -> Done {
-    Done::fresh(ToolResult::error(text.into()))
-}
-
 fn status(text: &str) -> Result<TaskStatus, Done> {
     TaskStatus::parse(text.trim()).ok_or_else(|| {
-        refused(format!(
+        Done::refused(format!(
             "{text:?} is not a status: todo, in_progress, in_review, done or cancelled"
         ))
     })
@@ -93,7 +85,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                         "counts": page.counts.iter().map(|(s, n)| (s.name(), n)).collect::<std::collections::BTreeMap<_, _>>(),
                     })))
                 }
-                Err(error) => failed(error),
+                Err(error) => Done::failed(error),
             };
         }
         Args::GetTask { task } => {
@@ -103,8 +95,8 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                 .await;
             return match read {
                 Ok(Some(detail)) => Done::fresh(ToolResult::json(&detail)),
-                Ok(None) => refused(format!("There is no task #{} on this Board.", task.0)),
-                Err(error) => failed(error),
+                Ok(None) => Done::refused(format!("There is no task #{} on this Board.", task.0)),
+                Err(error) => Done::failed(error),
             };
         }
         Args::Channels => {
@@ -121,7 +113,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                     }
                     Done::fresh(ToolResult::json(&json!({ "channels": channels })))
                 }
-                Err(error) => failed(error),
+                Err(error) => Done::failed(error),
             };
         }
         Args::ReadChannel {
@@ -143,7 +135,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                         "next_offset": (shown < total).then_some(shown),
                     })))
                 }
-                Err(error) => failed(error),
+                Err(error) => Done::failed(error),
             };
         }
         Args::CreateTask {
@@ -191,10 +183,10 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                     || depends_on.is_some()
                     || artifacts.is_some()
                 {
-                    return refused("Change `status` in a call of its own.");
+                    return Done::refused("Change `status` in a call of its own.");
                 }
                 if !matches!(to, TaskStatus::Todo | TaskStatus::Cancelled) {
-                    return refused(
+                    return Done::refused(
                         "update_task sets status to todo or cancelled; use claim_task, complete_task or land_task for the rest.",
                     );
                 }
@@ -250,7 +242,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                 Some(k) => match PostKind::parse(k) {
                     Some(k) => k,
                     None => {
-                        return refused(format!(
+                        return Done::refused(format!(
                             "{k:?} is not a post kind: note, status, decision, handoff, question or review"
                         ));
                     }

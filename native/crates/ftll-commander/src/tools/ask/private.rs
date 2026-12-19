@@ -62,7 +62,7 @@ impl Handler for RequestSecret {
                         .with(move |inner| super::asked(&mut inner.core, question, run))
                         .await
                     {
-                        return super::internal(error);
+                        return Done::failed(error);
                     }
                     (id, true)
                 }

@@ -340,7 +340,7 @@ impl<B: Backend> Orchestrator<B> {
         if let Some(job) = self
             .with(move |inner, _| load(inner.store.conn(), &known))
             .await
-            .map_err(failed)?
+            .map_err(RpcError::internal)?
         {
             if job.url != url {
                 return Err(RpcError::new(
@@ -359,7 +359,7 @@ impl<B: Backend> Orchestrator<B> {
         let made = parent.clone();
         tokio::task::spawn_blocking(move || std::fs::create_dir_all(&made))
             .await
-            .map_err(failed)?
+            .map_err(RpcError::internal)?
             .map_err(|e| {
                 RpcError::new(
                     ErrorCode::BadRequest,
@@ -406,7 +406,7 @@ impl<B: Backend> Orchestrator<B> {
         let saved = job.clone();
         if let Err(error) = self.with(move |inner, _| save(inner.store.conn(), &saved)).await {
             remove_folder(&path).await;
-            return Err(failed(error));
+            return Err(RpcError::internal(error));
         }
         let (deliver, source) = oneshot::channel();
         let (cancel, cancelled) = watch::channel(false);
@@ -414,7 +414,7 @@ impl<B: Backend> Orchestrator<B> {
         {
             let mut jobs = lock(&self.clones.jobs);
             if self.clones.stopping.load(Ordering::Acquire) {
-                return Err(failed("the satellite is stopping"));
+                return Err(RpcError::internal("the satellite is stopping"));
             }
             jobs.insert(
                 id.clone(),
@@ -427,7 +427,7 @@ impl<B: Backend> Orchestrator<B> {
             );
         }
         let Some(me) = self.me.upgrade() else {
-            return Err(failed("the satellite is stopping"));
+            return Err(RpcError::internal("the satellite is stopping"));
         };
         let git = config.git.unwrap_or_else(|| PathBuf::from("git"));
         tokio::spawn(async move {
@@ -731,7 +731,7 @@ impl<B: Backend> Orchestrator<B> {
         let ended = self
             .with(|inner, _| ended_jobs(inner.store.conn()))
             .await
-            .map_err(failed)?;
+            .map_err(RpcError::internal)?;
         let running: Vec<String> = jobs.iter().map(|j| j.id.clone()).collect();
         jobs.extend(ended.into_iter().filter(|e| !running.contains(&e.id)));
         Ok(jobs)
@@ -760,11 +760,7 @@ impl<B: Backend> Orchestrator<B> {
         let id = job.clone();
         self.with(move |inner, _| load(inner.store.conn(), &id))
             .await
-            .map_err(failed)?
+            .map_err(RpcError::internal)?
             .ok_or_else(|| not_found(format!("clone {job}")))
     }
-}
-
-fn failed(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
 }

@@ -34,10 +34,6 @@ fn not_found(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::NotFound, message)
 }
 
-fn bad_request(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 /// Folds `project` from `machine` into `merged`: the earliest-made copy names it.
 fn merge(merged: &mut Project, project: Project, machine: MachineId) {
     let checkout = Checkout {
@@ -256,7 +252,7 @@ impl Core {
             .iter()
             .find(|h| h.project.git == Some(false) && !h.project.sidebar.scratch)
         {
-            return Err(bad_request(format!(
+            return Err(RpcError::bad_request(format!(
                 "{} isn't a git repo. Make it a repo, or remove it from FTLL.",
                 found.project.name
             )));
@@ -275,18 +271,18 @@ impl Core {
         match on {
             Place::Machine { machine } => {
                 let found = held.iter().find(|h| &h.machine == machine).ok_or_else(|| {
-                    bad_request(format!(
+                    RpcError::bad_request(format!(
                         "{machine} needs a checkout of every repository in this project"
                     ))
                 })?;
                 // A machine picked by name that is full takes the thread, which waits there for a
                 // slot.
                 match takes(found) {
-                    Err(Closed::Draining) => Err(bad_request(format!(
+                    Err(Closed::Draining) => Err(RpcError::bad_request(format!(
                         "{} is draining: it takes no new threads until it's turned back on, on the Machines screen.",
                         name(machine)
                     ))),
-                    Err(Closed::NoThreads) => Err(bad_request(format!(
+                    Err(Closed::NoThreads) => Err(RpcError::bad_request(format!(
                         "{} doesn't run threads: it's set up for builds and simulators. Turn on Runs threads for it on the Machines screen, or pick another machine.",
                         name(machine)
                     ))),
@@ -299,7 +295,7 @@ impl Core {
                     .filter(|h| matches!(takes(h), Ok(()) | Err(Closed::Full)))
                     .peekable();
                 if eligible.peek().is_none() {
-                    return Err(bad_request(
+                    return Err(RpcError::bad_request(
                         "No machine holding this project runs threads. Turn on Runs threads for one on the Machines screen.",
                     ));
                 }
@@ -353,7 +349,7 @@ impl Core {
                 ErrorCode::Unreachable,
                 "no machine has joined this construct yet",
             )),
-            _ => Err(bad_request(
+            _ => Err(RpcError::bad_request(
                 "this construct has several machines and no home one: name a machine with placement.project_add",
             )),
         }

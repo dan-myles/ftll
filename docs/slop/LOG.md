@@ -2,6 +2,42 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-19, run 6
+
+**Since run 5.** The generative canvas: the new `ftll-canvas` crate (the language, catalog and Rune
+renderer), Construct mode in `ftll-ui/src/chief`, and the commander's `canvas` module, protocol 156.
+
+**Scope.** Main from `4fa744598` to `8e7007eb5` (70 commits, about 13,000 lines). Deep area:
+`ftll-design`.
+
+**Found.**
+- The guards held. Copied Rust is 0.43%, and `cargo machete` is clean on the new crate.
+- `ftll-canvas` and `chief` are in good shape: 0.35% copied between them, every colour and radius
+  from tokens, one lint suppression (with a reason, in an example), no TODOs. Clippy pedantic finds
+  only casts and `#[must_use]`, as everywhere else. The functions that may panic are scene fixtures.
+- The canvas's new MCP tool copied `failed` from its neighbours: 7 identical `failed` (one named
+  `internal`) and 4 `refused` helpers for the commander tools' `Done`, a second `failure` for a bare
+  `ToolResult`, and the "FTLL's construct failed" text built inline 13 more times.
+- Check 5's ban was being dodged by renaming: 9 copies of `RpcError::internal` and `bad_request`
+  named `failed`, `io` and `bad_request` in the satellite (build, clone, create, git restore,
+  manage, terminal, transfer) and the commander's placement.
+- Prompt text names the user: the `ftll_canvas` tool's note ("while Dan reads"), the Construct's
+  system text ("where Dan decides") and the canvas `skill.md` call the person at the machine Dan,
+  so every user's Iris would. That changes what the model reads, so it went to the coordinator.
+- `ftll-design`: no copies or suppressions; `gallery/screens.rs` is the biggest file (1,266 lines).
+
+**Fixed.** `Done::failed` and `Done::refused` constructors and one `tools::failure`; the 12 helper
+copies and 13 inline texts use them. The 9 renamed `RpcError` copies call `RpcError::internal` and
+`RpcError::bad_request`. No message changes: every replacement has the same body.
+
+**Guards.** Check 5 matches the copied body under any function name, for `RpcError`, `Done` and
+`ToolResult` (PATTERNS 7).
+
+**Research.** The Rust API Guidelines, C-CTOR (PATTERNS 7).
+
+**For later.** 11 closures `let internal = |e| RpcError::new(ErrorCode::Internal, e.to_string())`
+in the commander and satellite could be `map_err(RpcError::internal)`. Check 5 doesn't see closures.
+
 ## 2026-12-18, run 5
 
 **Since run 4.** The prototype phase: a deletion swarm cut the tests from 2,382 to 154, and

@@ -49,12 +49,16 @@ if ! $jscpd --min-tokens 70 --min-lines 8 --format rust --threshold 0.6 --report
     fail "More than 0.6% of the Rust is copied; run jscpd with --reporters console to see where:"
 fi
 
-# 5. RpcError's constructors, not a module's own copy: modules each defined
-#    `fn internal(error) -> RpcError` and `fn bad(message) -> RpcError` (60 copies on 2026-12-16,
-#    none since 2026-12-17). Use `RpcError::internal` and `RpcError::bad_request`.
-copies=$(git grep -nE 'fn (internal\(error: impl std::fmt::Display\) -> RpcError|bad\(message: impl Into<String>\) -> RpcError)' -- '*.rs')
+# 5. Shared constructors, not a module's own copy. Modules each defined `fn internal(error) -> RpcError`
+#    and `fn bad(message) -> RpcError` (60 copies on 2026-12-16, none since 2026-12-17); then the same
+#    bodies came back under other names (`failed`, `refused`) for RpcError and the commander's tool
+#    `Done` (21 on 2026-12-19). So this matches the body, whatever the function is called. Use
+#    `RpcError::internal`, `RpcError::bad_request`, `tools::failure`, `Done::failed`, `Done::refused`.
+copies=$(git grep -n -A1 -E 'fn [a-z_]+\((error: impl std::fmt::Display|message: impl Into<String>|text: impl Into<String>)\) -> (RpcError|Done|ToolResult) \{' \
+    -- '*.rs' ':!native/crates/ftll-commander/src/tools/mod.rs' |
+    grep -E -- '-[0-9]+- +(RpcError::new\(ErrorCode::(Internal, error\.to_string\(\)|BadRequest, message)\)|(Done::fresh\()?ToolResult::error\((format!\("FTLL.s construct failed: \{error\}"\)|text\.into\(\))\)\)?)$')
 if [ -n "$copies" ]; then
-    fail "A module defines its own RpcError constructor; use RpcError::internal or RpcError::bad_request:"
+    fail "A module copies a shared constructor's body (RpcError::internal or bad_request, tools::failure, Done::failed or refused):"
     echo "$copies" >&2
 fi
 

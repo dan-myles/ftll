@@ -207,6 +207,16 @@ impl Done {
     pub fn fresh(result: ToolResult) -> Self {
         Self { result, keep: false }
     }
+
+    /// A failure on FTLL's side, run again on a resend.
+    pub fn failed(error: impl std::fmt::Display) -> Self {
+        Self::fresh(failure(error))
+    }
+
+    /// A call refused as it stands, with the reason the agent reads.
+    pub fn refused(text: impl Into<String>) -> Self {
+        Self::fresh(ToolResult::error(text.into()))
+    }
 }
 
 impl From<ToolResult> for Done {
@@ -575,12 +585,13 @@ impl Tools {
 /// Waits for the attempt running under the same request id.
 async fn joined(mut waiting: watch::Receiver<Option<ToolResult>>) -> ToolResult {
     match waiting.wait_for(Option::is_some).await {
-        Ok(result) => result.clone().unwrap_or_else(|| internal("no result")),
+        Ok(result) => result.clone().unwrap_or_else(|| failure("no result")),
         Err(_) => ToolResult::error("FTLL stopped this call before it finished. Call again."),
     }
 }
 
-fn internal(error: impl std::fmt::Display) -> ToolResult {
+/// A failure on FTLL's side, for the agent.
+pub(crate) fn failure(error: impl std::fmt::Display) -> ToolResult {
     ToolResult::error(format!("FTLL's construct failed: {error}"))
 }
 
@@ -603,7 +614,7 @@ async fn kept(commander: &Commander, request: &RequestId) -> Result<Option<ToolR
     commander
         .read(move |core| receipt(core, &request))
         .await
-        .map_err(internal)
+        .map_err(failure)
 }
 
 fn keep(

@@ -135,7 +135,7 @@ async fn caller_owner(act: &Act) -> Result<(ProjectId, Owner), ToolResult> {
             Ok::<_, crate::Error>((part, pm))
         })
         .await
-        .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))?;
+        .map_err(crate::tools::failure)?;
     match found {
         // The Chief of Staff (C1): its batches run in the project it names, owned by that
         // project's swarm.
@@ -357,7 +357,7 @@ pub async fn status(act: &Act, arguments: &Value) -> Done {
             }
             ToolResult::json(&json!({ "batches": shown })).into()
         }
-        Err(error) => ToolResult::error(format!("FTLL's construct failed: {error}")).into(),
+        Err(error) => Done::failed(error),
     }
 }
 

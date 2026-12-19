@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 
 use super::access::{self, Need};
 use super::agent::{self, Act, Agent, AgentTool};
-use super::{BoxFuture, Done, output, talk};
+use super::{BoxFuture, Done, failure, output, talk};
 use crate::Commander;
 use crate::core::Core;
 use crate::outbox::State;
@@ -112,14 +112,6 @@ impl AgentTool for ThreadTool {
             }
         })
     }
-}
-
-fn failed(error: impl std::fmt::Display) -> Done {
-    Done::fresh(ToolResult::error(format!("FTLL's construct failed: {error}")))
-}
-
-fn failure(error: impl std::fmt::Display) -> ToolResult {
-    ToolResult::error(format!("FTLL's construct failed: {error}"))
 }
 
 /// A routed command's error, for the agent.
@@ -368,7 +360,7 @@ async fn launch(act: &Act, launch: Launch) -> Result<Launched, Done> {
     let commander = &act.commander;
     let thread = match router::command(commander, act.derived("create"), create, Delivery::Now).await {
         Ok(Reply::Thread { thread }) => thread,
-        Ok(other) => return Err(failed(format!("thread.create answered {other:?}"))),
+        Ok(other) => return Err(Done::failed(format!("thread.create answered {other:?}"))),
         Err(error) if error.code == ErrorCode::Unreachable => {
             return Err(Done::fresh(ToolResult::error(format!(
                 "{machine} is offline, so no thread was started. Launch again without `machine` to let FTLL \
@@ -387,7 +379,7 @@ async fn launch(act: &Act, launch: Launch) -> Result<Launched, Done> {
         };
         match router::command(commander, act.derived("login"), set, Delivery::Now).await {
             Ok(Reply::Accepted) => {}
-            Ok(_) => return Err(failed("the machine did not confirm the child's login")),
+            Ok(_) => return Err(Done::failed("the machine did not confirm the child's login")),
             Err(error) => return Err(refused(error)),
         }
     }
@@ -427,7 +419,7 @@ async fn launch(act: &Act, launch: Launch) -> Result<Launched, Done> {
         })
         .await;
     if let Err(error) = recorded {
-        return Err(failed(error));
+        return Err(Done::failed(error));
     }
     if let Some(mode) = launch.runtime_mode {
         let set = Command::ThreadRuntimeModeSet {
@@ -484,7 +476,7 @@ async fn started(
             Noted::Queued(id.to_string()),
             (None, "queued behind its current turn"),
         ),
-        other => return Err(failed(format!("message.send answered {other:?}"))),
+        other => return Err(Done::failed(format!("message.send answered {other:?}"))),
     };
     let thread = thread.clone();
     act.commander
@@ -502,7 +494,7 @@ async fn started(
             note(&inner.core, &waiter, &thread, noted)
         })
         .await
-        .map_err(failed)?;
+        .map_err(Done::failed)?;
     Ok(said)
 }
 
@@ -963,7 +955,7 @@ async fn list(act: &Act, scope: ListScope, limit: Option<u32>) -> Done {
         .await;
     match listed {
         Ok(listed) => ToolResult::json(&json!({ "threads": listed })).into(),
-        Err(error) => failed(error),
+        Err(error) => Done::failed(error),
     }
 }
 
@@ -979,7 +971,7 @@ async fn search(act: &Act, search: Search) -> Done {
     };
     let hits = match router::command(&act.commander, act.derived("search"), command, Delivery::Now).await {
         Ok(Reply::SearchResults { hits, .. }) => hits,
-        Ok(other) => return failed(format!("thread.search answered {other:?}")),
+        Ok(other) => return Done::failed(format!("thread.search answered {other:?}")),
         Err(error) => return refused(error),
     };
     // A thread's agent finds only its own project's threads; the Construct's conversation finds
@@ -1329,7 +1321,7 @@ async fn send(act: &Act, send: Send) -> Done {
                 stopped(commander, &send.thread).await;
             }
             Ok(None) => {}
-            Err(error) => return failed(error),
+            Err(error) => return Done::failed(error),
         }
     }
     let mut text = format!("{}{}", talk::attribution(&act.agent, hop), send.text);
@@ -1341,7 +1333,7 @@ async fn send(act: &Act, send: Send) -> Done {
         .with(move |inner| note(&inner.core, &waiter, &thread, Noted::Schema(schema.as_ref())))
         .await
     {
-        return failed(error);
+        return Done::failed(error);
     }
     let delivery = match send.mode {
         SendMode::Steer | SendMode::Restart => ftll_protocol::composer::Delivery::Steer,
@@ -1438,7 +1430,7 @@ async fn interrupt(act: &Act, thread: &ThreadId) -> Done {
         Ok(None) => {
             return ToolResult::json(&json!({ "thread": thread, "status": "nothing was running" })).into();
         }
-        Err(error) => return failed(error),
+        Err(error) => return Done::failed(error),
     };
     let command = Command::RunInterrupt {
         thread: thread.clone(),
@@ -1474,7 +1466,7 @@ async fn relocate(act: &Act, movement: Move) -> Done {
     });
     let started = match router::command(&act.commander, act.derived("move"), command, Delivery::Now).await {
         Ok(Reply::Transfer(ftll_protocol::transfer::Reply::Moving { transfer })) => transfer,
-        Ok(other) => return failed(format!("the move was answered with {other:?}")),
+        Ok(other) => return Done::failed(format!("the move was answered with {other:?}")),
         Err(error) => return refused(error),
     };
     let ended = crate::transfer::wait(&act.commander, &started, MOVE_WAIT).await;

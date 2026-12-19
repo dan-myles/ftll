@@ -110,12 +110,12 @@ async fn ask(
         )));
     };
     let payload = ftll_link::Payload::json(&ClientRequest::new(act.derived(step), request))
-        .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))?;
+        .map_err(crate::tools::failure)?;
     match linked.link.request_raw(payload, ASK).await {
         Ok(reply) => reply
             .decode::<Reply>()
             .map(|reply| (linked.link.clone(), reply))
-            .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}"))),
+            .map_err(crate::tools::failure),
         Err(LinkError::Remote(error)) => Err(agent::refused(error)),
         Err(error) => Err(agent::refused(RpcError::new(
             ErrorCode::Unreachable,
@@ -216,7 +216,7 @@ async fn attach(
     };
     let lane = match link.accept_lane(&ticket).await {
         Ok(lane) => lane,
-        Err(error) => return ToolResult::error(format!("FTLL's construct failed: {error}")).into(),
+        Err(error) => return Done::failed(error),
     };
     let (mut tx, mut rx) = lane.split();
     let mut screen = Screen::new(from);

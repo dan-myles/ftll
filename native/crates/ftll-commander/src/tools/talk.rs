@@ -154,7 +154,7 @@ pub async fn next_hop(act: &Act) -> Result<u32, ToolResult> {
             act.commander
                 .read(move |core| hop_of(core, &caller))
                 .await
-                .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))?
+                .map_err(crate::tools::failure)?
         }
         Agent::Outside(_) => 0,
     };
@@ -170,7 +170,6 @@ pub async fn next_hop(act: &Act) -> Result<u32, ToolResult> {
 
 /// Counts one message from `sender` to `target` against their limit, or says it is over.
 pub fn count(core: &Core, sender: &str, target: &str, now: Millis) -> Result<(), ToolResult> {
-    let internal = |error: rusqlite::Error| ToolResult::error(format!("FTLL's construct failed: {error}"));
     let sent: u32 = core
         .conn()
         .query_row(
@@ -178,7 +177,7 @@ pub fn count(core: &Core, sender: &str, target: &str, now: Millis) -> Result<(),
             params![sender, target, now - PAIR_WINDOW],
             |row| row.get(0),
         )
-        .map_err(internal)?;
+        .map_err(crate::tools::failure)?;
     if sent >= PAIR_LIMIT {
         return Err(ToolResult::error(format!(
             "FTLL held this back: you've sent {target} {sent} messages in the last {} minutes, the most it allows. \
@@ -191,10 +190,10 @@ pub fn count(core: &Core, sender: &str, target: &str, now: Millis) -> Result<(),
             "INSERT INTO agent_messages (sender, target, at) VALUES (?1, ?2, ?3)",
             params![sender, target, now],
         )
-        .map_err(internal)?;
+        .map_err(crate::tools::failure)?;
     core.conn()
         .execute("DELETE FROM agent_messages WHERE at < ?1", [now - KEEP_MAIL])
-        .map_err(internal)?;
+        .map_err(crate::tools::failure)?;
     Ok(())
 }
 
@@ -236,9 +235,8 @@ pub async fn mail(act: &Act, to: &ThreadId, text: String) -> Done {
         .with(move |inner| {
             let core = &inner.core;
             let now = ftll_store::now();
-            let internal = |error: rusqlite::Error| ToolResult::error(format!("FTLL's construct failed: {error}"));
             if !may_answer(core, caller.id(), &address, now)
-                .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))?
+                .map_err(crate::tools::failure)?
             {
                 return Err(ToolResult::error(format!(
                     "There is no {address} you can answer: an agent outside FTLL gets messages only from the threads \
@@ -261,14 +259,14 @@ pub async fn mail(act: &Act, to: &ThreadId, text: String) -> Done {
                         now
                     ],
                 )
-                .map_err(internal)?;
+                .map_err(crate::tools::failure)?;
             core.conn()
                 .execute(
                     "DELETE FROM agent_mail WHERE agent = ?1 AND (at < ?2 OR seq <= (
                          SELECT seq FROM agent_mail WHERE agent = ?1 ORDER BY seq DESC LIMIT 1 OFFSET ?3))",
                     params![agent, now - KEEP_MAIL, MAILBOX_MAX],
                 )
-                .map_err(internal)?;
+                .map_err(crate::tools::failure)?;
             let seq: i64 = core
                 .conn()
                 .query_row(
@@ -276,7 +274,7 @@ pub async fn mail(act: &Act, to: &ThreadId, text: String) -> Done {
                     [request.as_str()],
                     |row| row.get(0),
                 )
-                .map_err(internal)?;
+                .map_err(crate::tools::failure)?;
             Ok(seq)
         })
         .await;
@@ -398,5 +396,5 @@ async fn read(act: &Act, agent: &str, after: Option<i64>, limit: u32) -> Result<
             Ok::<_, crate::Error>(mail)
         })
         .await
-        .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))
+        .map_err(crate::tools::failure)
 }

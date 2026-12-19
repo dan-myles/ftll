@@ -90,10 +90,6 @@ fn conflict(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::Conflict, message)
 }
 
-fn io(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn sql(error: rusqlite::Error) -> RpcError {
     internal(error.into())
 }
@@ -398,16 +394,18 @@ async fn store_file(dir: &Path, path: PathBuf) -> Result<(BlobId, u64), RpcError
         Ok((blob, size))
     })
     .await
-    .map_err(io)?
-    .map_err(io)
+    .map_err(RpcError::internal)?
+    .map_err(RpcError::internal)
 }
 
 /// Stores `bytes` as a blob in `dir`.
 async fn store_bytes(dir: &Path, bytes: Vec<u8>) -> Result<(BlobId, u64), RpcError> {
     let staging = dir.join("tmp");
-    tokio::fs::create_dir_all(&staging).await.map_err(io)?;
+    tokio::fs::create_dir_all(&staging)
+        .await
+        .map_err(RpcError::internal)?;
     let temp = staging.join(format!("transfer-{}", uuid::Uuid::new_v4().simple()));
-    tokio::fs::write(&temp, bytes).await.map_err(io)?;
+    tokio::fs::write(&temp, bytes).await.map_err(RpcError::internal)?;
     store_file(dir, temp).await
 }
 
@@ -420,7 +418,7 @@ async fn read_blob(dir: &Path, blob: &BlobId) -> Result<Vec<u8>, RpcError> {
     if size > MAX_BLOB {
         return Err(RpcError::bad_request("the move's manifest is too large"));
     }
-    tokio::fs::read(&path).await.map_err(io)
+    tokio::fs::read(&path).await.map_err(RpcError::internal)
 }
 
 async fn rev(dir: &Path, what: &str) -> Option<String> {
@@ -508,7 +506,9 @@ async fn export_git(
             .filter(|out| !out.is_empty() && (*out != head || edits.is_some())),
         _ => None,
     };
-    tokio::fs::create_dir_all(staging).await.map_err(io)?;
+    tokio::fs::create_dir_all(staging)
+        .await
+        .map_err(RpcError::internal)?;
     let file = staging.join(format!("bundle-{transfer}-{}", uuid::Uuid::new_v4().simple()));
     let mut args = vec![
         "bundle".to_owned(),
@@ -691,7 +691,7 @@ impl<B: Backend> Orchestrator<B> {
             .map_err(sql)?
             .flatten();
         if let Some(exported) = exported {
-            let reply: TransferReply = serde_json::from_str(&exported).map_err(io)?;
+            let reply: TransferReply = serde_json::from_str(&exported).map_err(RpcError::internal)?;
             return Ok(Reply::Transfer(reply));
         }
         let t = thread.clone();
@@ -782,7 +782,7 @@ impl<B: Backend> Orchestrator<B> {
             group,
             thread: snapshot.thread,
         };
-        let bytes = serde_json::to_vec(&manifest).map_err(io)?;
+        let bytes = serde_json::to_vec(&manifest).map_err(RpcError::internal)?;
         if bytes.len() as u64 > MAX_BLOB {
             return Err(RpcError::bad_request("This thread is too large to move."));
         }
@@ -793,7 +793,10 @@ impl<B: Backend> Orchestrator<B> {
             bundle,
             bundle_size,
         };
-        let (saved, t) = (serde_json::to_string(&reply).map_err(io)?, thread.clone());
+        let (saved, t) = (
+            serde_json::to_string(&reply).map_err(RpcError::internal)?,
+            thread.clone(),
+        );
         self.with(move |inner, _| {
             inner.store.conn().execute(
                 "UPDATE transfer_out SET exported = ?3 WHERE thread = ?1 AND transfer = ?2",
@@ -1071,7 +1074,7 @@ impl<B: Backend> Orchestrator<B> {
         if let (Some(path), Some(_)) = (recorded("worktree").await, recorded("branch").await)
             && tokio::fs::try_exists(&path).await.unwrap_or(false)
         {
-            return tokio::fs::canonicalize(&path).await.map_err(io);
+            return tokio::fs::canonicalize(&path).await.map_err(RpcError::internal);
         }
         let bundle = file.to_string_lossy().into_owned();
         let verified = git(&root, ["bundle", "verify", "--quiet", bundle.as_str()])
@@ -1181,8 +1184,12 @@ impl<B: Backend> Orchestrator<B> {
                 let leaf = if leaf.is_empty() { "moved".to_owned() } else { leaf };
                 let name = Some(workspace::slug(&project.name)).filter(|s| !s.is_empty());
                 let folder = worktrees.join(name.unwrap_or_else(|| "project".into()));
-                tokio::fs::create_dir_all(&folder).await.map_err(io)?;
-                let folder = tokio::fs::canonicalize(&folder).await.map_err(io)?;
+                tokio::fs::create_dir_all(&folder)
+                    .await
+                    .map_err(RpcError::internal)?;
+                let folder = tokio::fs::canonicalize(&folder)
+                    .await
+                    .map_err(RpcError::internal)?;
                 let mut free = None;
                 for n in 1..=100u32 {
                     let candidate = if n == 1 {
@@ -1232,7 +1239,7 @@ impl<B: Backend> Orchestrator<B> {
                 .await
                 .map_err(git_error)?;
         }
-        tokio::fs::canonicalize(&path).await.map_err(io)
+        tokio::fs::canonicalize(&path).await.map_err(RpcError::internal)
     }
 
     async fn release(&self, request: RequestId, thread: ThreadId, transfer: String) -> Outcome {

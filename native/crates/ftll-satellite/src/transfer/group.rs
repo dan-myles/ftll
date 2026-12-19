@@ -16,8 +16,8 @@ impl Staging {
     async fn new(parent: PathBuf) -> Result<Self, RpcError> {
         tokio::task::spawn_blocking(move || tempfile::tempdir_in(parent).map(|t| Self(t.keep())))
             .await
-            .map_err(io)?
-            .map_err(io)
+            .map_err(RpcError::internal)?
+            .map_err(RpcError::internal)
     }
 }
 
@@ -129,29 +129,33 @@ impl<B: Backend> Orchestrator<B> {
         }
         let mut parts = Vec::new();
         let staging = blobs.join("tmp");
-        fs::create_dir_all(&staging).await.map_err(io)?;
+        fs::create_dir_all(&staging).await.map_err(RpcError::internal)?;
         let staging = Staging::new(staging).await?;
         let packed = staging.0.join("group");
-        let mut output = fs::File::create(&packed).await.map_err(io)?;
+        let mut output = fs::File::create(&packed).await.map_err(RpcError::internal)?;
         let mut size = 0;
         for target in &set.members {
             no_ignored(&target.dir).await?;
             let (part, path) = export_git(&target.dir, transfer, true, &staging.0, !history.is_empty())
                 .await?
                 .ok_or_else(|| conflict("Every repository needs a commit to move"))?;
-            let mut input = fs::File::open(&path).await.map_err(io)?;
-            let n = input.metadata().await.map_err(io)?.len();
+            let mut input = fs::File::open(&path).await.map_err(RpcError::internal)?;
+            let n = input.metadata().await.map_err(RpcError::internal)?.len();
             if n == 0 || n > MAX_BLOB - size {
                 return Err(conflict("The repositories exceed the move size limit"));
             }
-            if tokio::io::copy(&mut input, &mut output).await.map_err(io)? != n {
+            if tokio::io::copy(&mut input, &mut output)
+                .await
+                .map_err(RpcError::internal)?
+                != n
+            {
                 return Err(conflict("Incomplete Git bundle"));
             }
-            fs::remove_file(path).await.map_err(io)?;
+            fs::remove_file(path).await.map_err(RpcError::internal)?;
             parts.push((part, n));
             size += n;
         }
-        output.sync_all().await.map_err(io)?;
+        output.sync_all().await.map_err(RpcError::internal)?;
         drop(output);
         let (blob, bytes) = store_file(blobs, packed).await?;
         Ok((Group { parts, history }, blob, bytes))
@@ -174,8 +178,8 @@ impl<B: Backend> Orchestrator<B> {
             return Err(RpcError::bad_request("Incomplete repository set"));
         }
         let projects = self.projects_for(&owner.id, layout).await?;
-        let mut source = fs::File::open(file).await.map_err(io)?;
-        let mut left = source.metadata().await.map_err(io)?.len();
+        let mut source = fs::File::open(file).await.map_err(RpcError::internal)?;
+        let mut left = source.metadata().await.map_err(RpcError::internal)?.len();
         if left > MAX_BLOB {
             return Err(RpcError::bad_request("This move exceeds the blob limit"));
         }
@@ -199,15 +203,15 @@ impl<B: Backend> Orchestrator<B> {
         for (i, (project, (part, n))) in projects.iter().zip(&group.parts).enumerate() {
             let dir = Path::new(&project.path);
             let bundle = staging.0.join(format!("{i}.bundle"));
-            let mut output = fs::File::create(&bundle).await.map_err(io)?;
+            let mut output = fs::File::create(&bundle).await.map_err(RpcError::internal)?;
             if tokio::io::copy(&mut (&mut source).take(*n), &mut output)
                 .await
-                .map_err(io)?
+                .map_err(RpcError::internal)?
                 != *n
             {
                 return Err(RpcError::bad_request("Incomplete bundle"));
             }
-            output.sync_all().await.map_err(io)?;
+            output.sync_all().await.map_err(RpcError::internal)?;
             drop(output);
             let path = bundle.to_string_lossy();
             git(dir, ["bundle", "verify", "--quiet", &path])
@@ -305,10 +309,10 @@ impl<B: Backend> Orchestrator<B> {
         let bytes = match fs::read(&intent).await {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(io(e)),
+            Err(e) => return Err(RpcError::internal(e)),
         };
         let (layout, branch, _): (Vec<ftll_protocol::git::Repository>, String, Vec<String>) =
-            serde_json::from_slice(&bytes).map_err(io)?;
+            serde_json::from_slice(&bytes).map_err(RpcError::internal)?;
         let owner = layout
             .first()
             .ok_or_else(|| RpcError::bad_request("Missing repository owner"))?;
@@ -330,11 +334,11 @@ impl<B: Backend> Orchestrator<B> {
         }
         let _held = crate::git::group::lock_all(&self.git, commons.iter().map(PathBuf::as_path)).await;
         let retired = home.join(format!(".retired-{tag}"));
-        if fs::try_exists(&root).await.map_err(io)? {
+        if fs::try_exists(&root).await.map_err(RpcError::internal)? {
             crate::git::retire::managed(&ws).await?;
             for (i, member) in ws.repositories.iter().enumerate() {
                 let path = root.join(&member.folder);
-                if fs::try_exists(&path).await.map_err(io)? {
+                if fs::try_exists(&path).await.map_err(RpcError::internal)? {
                     crate::git::group::verify(&path, &commons[i]).await?;
                     let name = git(&path, ["symbolic-ref", "HEAD"])
                         .output()
@@ -345,9 +349,9 @@ impl<B: Backend> Orchestrator<B> {
                     }
                 }
             }
-            fs::rename(&root, &retired).await.map_err(io)?;
+            fs::rename(&root, &retired).await.map_err(RpcError::internal)?;
         }
         crate::git::retire::finish_retirement(&ws, &retired, &projects, &commons).await?;
-        fs::remove_file(intent).await.map_err(io)
+        fs::remove_file(intent).await.map_err(RpcError::internal)
     }
 }

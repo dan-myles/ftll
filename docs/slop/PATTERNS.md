@@ -129,3 +129,23 @@ test calls) is safer than one an environment variable or a file in the data fold
 **Left.** Moving the remaining satellite seam (the scripted GitHub CLI for `git::`'s pull-request
 tests) to a separate crate or a `#[cfg(test)]`-only path. It's reachable only through a method
 call, and the test that uses it is one of the 154 kept.
+
+## 7. A shared constructor lives on its type; a guard matches the body, not the name (2026-12-19)
+
+**Found.** Check 5 banned module copies of `RpcError::internal` and `bad_request` by their old
+names. The same bodies came back as `failed`, `io` and `bad_request` in nine satellite and
+commander modules, and the commander's MCP tools each copied `failed` and `refused` for their
+`Done` result (11 copies), plus the "FTLL's construct failed" text built inline in 13 more places.
+
+**Source.** The Rust API Guidelines, [C-CTOR](https://rust-lang.github.io/api-guidelines/predictability.html#c-ctor):
+"Constructors are static (no self) inherent methods for the type that they construct."
+
+**Took.** `Done::failed` and `Done::refused` sit beside `Done::kept` and `Done::fresh`, so a tool
+writes `Done::failed(error)` without a local helper to copy, the same way `RpcError::internal`
+already works. Where the result is a bare `ToolResult` (`map_err` in a closure that returns one),
+`tools::failure` is the one place the text lives. Check 5 now matches the one-line body under any
+`fn` name, which is what a copy keeps when it gets renamed.
+
+**Left.** A constructor on `ToolResult` itself: it lives in `ftll-protocol`, and the wording names
+the construct, which is the commander's to say. An ast-grep rule would match by syntax rather than
+text, but it would add a tool to the checks for one rule, and the text form found every copy.

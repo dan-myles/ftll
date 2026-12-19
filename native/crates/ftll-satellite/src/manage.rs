@@ -111,10 +111,6 @@ const SEARCH_BUDGET: Duration = Duration::from_millis(250);
 /// SQLite steps between checks for a newer search or an exhausted budget.
 const SEARCH_CHECK_EVERY: i32 = 2_000;
 
-fn bad_request(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 fn conflict(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::Conflict, message)
 }
@@ -127,7 +123,7 @@ fn clean_title(title: &str) -> Result<String, RpcError> {
     let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
     let title: String = title.chars().take(TITLE_LIMIT).collect();
     if title.is_empty() {
-        return Err(bad_request("a title can't be empty"));
+        return Err(RpcError::bad_request("a title can't be empty"));
     }
     Ok(title)
 }
@@ -470,7 +466,7 @@ impl<B: Backend> Orchestrator<B> {
             // Thread groups (N1): a name, or none; the same one again changes nothing.
             Command::ThreadGroupSet { thread, group } => {
                 let group = match group {
-                    Some(name) => ftll_protocol::sidebar::group_name(&name).map_err(bad_request)?,
+                    Some(name) => ftll_protocol::sidebar::group_name(&name).map_err(RpcError::bad_request)?,
                     None => None,
                 };
                 self.with(move |inner, live| {
@@ -502,7 +498,7 @@ impl<B: Backend> Orchestrator<B> {
                 self.with(move |inner, live| {
                     update_project(inner, live, request, &project, |p| {
                         if !p.sidebar.scratch {
-                            return Err(bad_request(format!("{} is already a project", p.name)));
+                            return Err(RpcError::bad_request(format!("{} is already a project", p.name)));
                         }
                         p.sidebar.scratch = false;
                         Ok(())
@@ -520,7 +516,7 @@ impl<B: Backend> Orchestrator<B> {
                 self.with(move |inner, live| {
                     update_project(inner, live, request, &project, |p| {
                         p.name = ftll_protocol::sidebar::project_name(&name)
-                            .map_err(bad_request)?
+                            .map_err(RpcError::bad_request)?
                             .to_owned();
                         p.sidebar.icon = icon;
                         if let Some(color) = color {

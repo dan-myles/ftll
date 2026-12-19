@@ -202,7 +202,7 @@ impl<B: Backend> Orchestrator<B> {
                     .optional()
             })
             .await
-            .map_err(failed)?
+            .map_err(RpcError::internal)?
             .ok_or_else(|| {
                 RpcError::new(ErrorCode::NotFound, "No restore of this thread saved those files")
             })?;
@@ -243,7 +243,7 @@ impl<B: Backend> Orchestrator<B> {
                     .optional()
             })
             .await
-            .map_err(failed)?;
+            .map_err(RpcError::internal)?;
         let undoes = match &goal {
             Goal::Undo { kept } => Some(kept.clone()),
             Goal::Before { .. } => None,
@@ -277,7 +277,7 @@ impl<B: Backend> Orchestrator<B> {
                                 )
                             })
                             .await
-                            .map_err(failed)?;
+                            .map_err(RpcError::internal)?;
                         if undone == 1 {
                             return Err(conflict("This restore was already undone"));
                         }
@@ -323,7 +323,7 @@ impl<B: Backend> Orchestrator<B> {
                         )
                     })
                     .await
-                    .map_err(failed)?
+                    .map_err(RpcError::internal)?
                     + 1;
                 let kept = format!("{RESTORE_REFS}{}/{n}", ref_safe(thread.as_str()));
                 // The versions replaced are saved before any file changes.
@@ -358,7 +358,7 @@ impl<B: Backend> Orchestrator<B> {
                     )
                 })
                 .await
-                .map_err(failed)?;
+                .map_err(RpcError::internal)?;
                 (kept, now, to)
             }
         };
@@ -373,7 +373,7 @@ impl<B: Backend> Orchestrator<B> {
             let conn = inner.store.conn();
             let done: i64 = conn
                 .query_row("SELECT done FROM git_restores WHERE request = ?1", [&key], |row| row.get(0))
-                .map_err(failed)?;
+                .map_err(RpcError::internal)?;
             if done == 1 {
                 return Ok(());
             }
@@ -381,10 +381,10 @@ impl<B: Backend> Orchestrator<B> {
                 "UPDATE git_restores SET done = 1, files = ?2 WHERE request = ?1",
                 params![key, files as i64],
             )
-            .map_err(failed)?;
+            .map_err(RpcError::internal)?;
             if let Some(undone) = &undoes {
                 conn.execute("UPDATE git_restores SET undone = 1 WHERE kept = ?1", [undone])
-                    .map_err(failed)?;
+                    .map_err(RpcError::internal)?;
             }
             let n = |count: usize| format!("{count} {}", if count == 1 { "file" } else { "files" });
             let message = match &undoes {
@@ -444,7 +444,7 @@ impl<B: Backend> Orchestrator<B> {
         let root = set.root.clone();
         let pending = tokio::task::spawn_blocking(move || stage(&root))
             .await
-            .map_err(failed)??;
+            .map_err(RpcError::internal)??;
         let mut count = 0;
         let result = async {
             for (i, target) in set.members.iter().enumerate() {
@@ -479,7 +479,7 @@ impl<B: Backend> Orchestrator<B> {
             Ok(count)
         })
         .await
-        .map_err(failed)?
+        .map_err(RpcError::internal)?
     }
 
     /// Makes the files in `target` what `to` holds, where they differ from `from`.
@@ -519,7 +519,7 @@ impl<B: Backend> Orchestrator<B> {
             }
         })
         .await
-        .map_err(failed)?;
+        .map_err(RpcError::internal)?;
         Ok(back.len() + gone.len())
     }
 }
@@ -554,9 +554,9 @@ fn stage(root: &Path) -> Result<tempfile::TempDir, RpcError> {
     let pending = tempfile::Builder::new()
         .prefix(".restore-")
         .tempdir_in(root.parent().ok_or_else(|| conflict("No worktree parent"))?)
-        .map_err(failed)?;
-    let open = |p: &Path| Dir::open_ambient_dir(p, cap_std::ambient_authority()).map_err(failed);
-    copy(&open(root)?, &open(pending.path())?, 0).map_err(failed)?;
+        .map_err(RpcError::internal)?;
+    let open = |p: &Path| Dir::open_ambient_dir(p, cap_std::ambient_authority()).map_err(RpcError::internal);
+    copy(&open(root)?, &open(pending.path())?, 0).map_err(RpcError::internal)?;
     Ok(pending)
 }
 
@@ -597,8 +597,4 @@ fn ref_safe(id: &str) -> String {
             }
         })
         .collect()
-}
-
-fn failed(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
 }

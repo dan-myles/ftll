@@ -349,7 +349,7 @@ command and your reason. You'll hear their answer as an inbox event; don't ask a
             }
             Ok(Some(Err(why))) => return Err(ToolResult::error(why)),
             Ok(None) => {}
-            Err(error) => return Err(ToolResult::error(format!("FTLL's construct failed: {error}"))),
+            Err(error) => return Err(crate::tools::failure(error)),
         }
     }
     if need == Scope::Admin {

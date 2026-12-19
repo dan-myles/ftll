@@ -16,10 +16,6 @@ use ftll_protocol::{ErrorCode, RpcError};
 use super::pack;
 use crate::git::run::{self, git};
 
-fn failed(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 /// A file under `blobs/tmp` that is removed unless it was stored.
 pub(super) struct Staged(PathBuf);
 
@@ -108,13 +104,13 @@ pub async fn snapshot(dir: &Path, blobs: &Path) -> Result<Snapshot, RpcError> {
                 "The uncommitted changes come to more than {} MB. Commit some of them first.",
                 MAX_DIRTY >> 20
             )),
-            other => failed(other),
+            other => RpcError::internal(other),
         })?;
     let listed = git(dir, ["ls-files", "--others", "--exclude-standard", "-z"])
         .deadline(run::WRITE)
         .bytes()
         .await
-        .map_err(failed)?;
+        .map_err(RpcError::internal)?;
     let untracked: Vec<String> = listed
         .split(|b| *b == 0)
         .filter(|p| !p.is_empty())
@@ -125,12 +121,13 @@ pub async fn snapshot(dir: &Path, blobs: &Path) -> Result<Snapshot, RpcError> {
         let diff = (!diff.is_empty())
             .then(|| store_bytes(&blobs, "diff", &diff))
             .transpose()
-            .map_err(failed)?;
+            .map_err(RpcError::internal)?;
         let untracked = if untracked.is_empty() {
             None
         } else {
-            let file = Staged::new(&blobs, "untracked").map_err(failed)?;
-            let mut out = std::io::BufWriter::new(std::fs::File::create(&file.0).map_err(failed)?);
+            let file = Staged::new(&blobs, "untracked").map_err(RpcError::internal)?;
+            let mut out =
+                std::io::BufWriter::new(std::fs::File::create(&file.0).map_err(RpcError::internal)?);
             pack::pack(&dir, &untracked, &mut out, MAX_DIRTY).map_err(|error| {
                 if error.kind() == std::io::ErrorKind::FileTooLarge {
                     RpcError::bad_request(format!(
@@ -138,12 +135,12 @@ pub async fn snapshot(dir: &Path, blobs: &Path) -> Result<Snapshot, RpcError> {
                         MAX_DIRTY >> 20
                     ))
                 } else {
-                    failed(error)
+                    RpcError::internal(error)
                 }
             })?;
-            std::io::Write::flush(&mut out).map_err(failed)?;
+            std::io::Write::flush(&mut out).map_err(RpcError::internal)?;
             drop(out);
-            Some(store(&blobs, &file).map_err(failed)?)
+            Some(store(&blobs, &file).map_err(RpcError::internal)?)
         };
         Ok(Snapshot {
             commit,
@@ -152,7 +149,7 @@ pub async fn snapshot(dir: &Path, blobs: &Path) -> Result<Snapshot, RpcError> {
         })
     })
     .await
-    .map_err(failed)?
+    .map_err(RpcError::internal)?
 }
 
 /// A bundle of `commit` without what `not` (commits the host holds) reaches, as a blob.
@@ -175,8 +172,8 @@ pub async fn bundle(
     git(dir, ["update-ref", "--no-deref", &name, commit])
         .output()
         .await
-        .map_err(failed)?;
-    let file = Staged::new(blobs, "bundle").map_err(failed)?;
+        .map_err(RpcError::internal)?;
+    let file = Staged::new(blobs, "bundle").map_err(RpcError::internal)?;
     let mut args = vec![
         "bundle".to_owned(),
         "create".to_owned(),
@@ -199,12 +196,12 @@ pub async fn bundle(
         .output()
         .await;
     let _ = git(dir, ["update-ref", "-d", &name]).output().await;
-    made.map_err(failed)?;
+    made.map_err(RpcError::internal)?;
     let blobs = blobs.to_owned();
     tokio::task::spawn_blocking(move || store(&blobs, &file))
         .await
-        .map_err(failed)?
-        .map_err(failed)
+        .map_err(RpcError::internal)?
+        .map_err(RpcError::internal)
 }
 
 /// Writes `files` (blobs in `blobs`) under `into` in the checkout `root`, confined to it.
@@ -223,7 +220,7 @@ pub async fn place(
     }
     let (root, blobs, into) = (root.to_owned(), blobs.to_owned(), into.to_owned());
     tokio::task::spawn_blocking(move || -> Result<Vec<(String, u64)>, RpcError> {
-        let root = std::fs::canonicalize(&root).map_err(failed)?;
+        let root = std::fs::canonicalize(&root).map_err(RpcError::internal)?;
         // The folder itself, made without following a symlink out of the checkout.
         let marker = format!("{into}/.ftll");
         let folder = place_parents(&root, &marker)?;
@@ -234,21 +231,21 @@ pub async fn place(
             let mut reader = std::fs::File::open(&source)
                 .map_err(|_| RpcError::new(ErrorCode::NotFound, format!("{} hasn't arrived", file.path)))?;
             if file.dir {
-                let unpacked = pack::unpack(&folder, &mut reader).map_err(failed)?;
+                let unpacked = pack::unpack(&folder, &mut reader).map_err(RpcError::internal)?;
                 written.push((file.path.clone(), unpacked.len() as u64));
             } else {
                 let name = Path::new(&file.path)
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .ok_or_else(|| RpcError::bad_request(format!("{} has no file name", file.path)))?;
-                pack::write_one(&folder, &name, 0o755, &mut reader, file.size).map_err(failed)?;
+                pack::write_one(&folder, &name, 0o755, &mut reader, file.size).map_err(RpcError::internal)?;
                 written.push((format!("{into}/{name}"), file.size));
             }
         }
         Ok(written)
     })
     .await
-    .map_err(failed)?
+    .map_err(RpcError::internal)?
 }
 
 /// Creates the folders above `path` in `root` and refuses a symlink among them.
@@ -271,7 +268,7 @@ fn place_parents(root: &Path, path: &str) -> Result<PathBuf, RpcError> {
                     at.display()
                 )));
             }
-            Err(_) => std::fs::create_dir(&at).map_err(failed)?,
+            Err(_) => std::fs::create_dir(&at).map_err(RpcError::internal)?,
         }
     }
     Ok(root.join(rel))

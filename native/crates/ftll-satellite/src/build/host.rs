@@ -41,10 +41,6 @@ const KEEP_SYNCED: usize = 32;
 /// The most entries an artifact search looks at.
 const MAX_WALK: usize = 500_000;
 
-fn failed(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -152,7 +148,7 @@ impl Host {
         )
         .output()
         .await
-        .map_err(failed)?;
+        .map_err(RpcError::internal)?;
         Ok((has, heads.lines().map(str::to_owned).collect()))
     }
 
@@ -202,7 +198,7 @@ impl Host {
             if error.kind() == std::io::ErrorKind::AlreadyExists {
                 return self.status(&start.build).await;
             }
-            return Err(failed(error));
+            return Err(RpcError::internal(error));
         }
         let host = self.clone();
         let build = start.build.clone();
@@ -250,7 +246,7 @@ impl Host {
             });
         }
         match tokio::fs::read(run.join("result.json")).await {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(failed),
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(RpcError::internal),
             Err(_) if tokio::fs::try_exists(&run).await.unwrap_or(false) => Ok(HostStatus {
                 build: build.to_owned(),
                 running: false,
@@ -293,7 +289,7 @@ impl Host {
     ) -> Result<ftll_protocol::lane::LaneTicket, RpcError> {
         // Its status says whether it is known at all.
         self.status(build).await?;
-        let (ticket, pending) = link.open_lane(LaneKind::Tail, None).map_err(failed)?;
+        let (ticket, pending) = link.open_lane(LaneKind::Tail, None).map_err(RpcError::internal)?;
         let host = self.clone();
         let build = build.to_owned();
         tokio::spawn(async move {
@@ -478,11 +474,13 @@ impl Host {
         let guard = self.mirror_lock(&start.project);
         let _held = guard.lock().await;
         if !tokio::fs::try_exists(mirror.join("HEAD")).await.unwrap_or(false) {
-            tokio::fs::create_dir_all(&mirror).await.map_err(failed)?;
+            tokio::fs::create_dir_all(&mirror)
+                .await
+                .map_err(RpcError::internal)?;
             git(&mirror, ["init", "--bare", "--quiet"])
                 .output()
                 .await
-                .map_err(failed)?;
+                .map_err(RpcError::internal)?;
         }
         let synced = format!("refs/ftll/synced/{}", start.commit);
         if let Some(bundle) = &start.bundle {
@@ -494,7 +492,7 @@ impl Host {
             ))
             .output()
             .await
-            .map_err(|error| failed(format!("the bundle didn't apply: {error}")))?;
+            .map_err(|error| RpcError::internal(format!("the bundle didn't apply: {error}")))?;
         }
         if git(
             &mirror,
@@ -504,7 +502,7 @@ impl Host {
         .await
         .is_err()
         {
-            return Err(failed(format!(
+            return Err(RpcError::internal(format!(
                 "this machine doesn't have commit {}",
                 start.commit
             )));
@@ -512,7 +510,7 @@ impl Host {
         git(&mirror, ["update-ref", &synced, &start.commit])
             .output()
             .await
-            .map_err(failed)?;
+            .map_err(RpcError::internal)?;
         // Only the newest synced commits keep refs.
         if let Ok(old) = git(
             &mirror,
@@ -547,7 +545,7 @@ impl Host {
             ))
             .output()
             .await
-            .map_err(failed)?;
+            .map_err(RpcError::internal)?;
         } else {
             slow(git(
                 &slot,
@@ -555,11 +553,11 @@ impl Host {
             ))
             .output()
             .await
-            .map_err(failed)?;
+            .map_err(RpcError::internal)?;
             slow(git(&slot, ["clean", "-ffdq"]))
                 .output()
                 .await
-                .map_err(failed)?;
+                .map_err(RpcError::internal)?;
         }
         if let Some(diff) = &start.diff {
             let file = self.blobs.join(diff.as_str());
@@ -574,7 +572,7 @@ impl Host {
             ))
             .output()
             .await
-            .map_err(|error| failed(format!("the uncommitted changes didn't apply: {error}")))?;
+            .map_err(|error| RpcError::internal(format!("the uncommitted changes didn't apply: {error}")))?;
         }
         if let Some(untracked) = &start.untracked {
             let (file, root) = (self.blobs.join(untracked.as_str()), slot.clone());
@@ -583,8 +581,8 @@ impl Host {
                 pack::unpack(&root, &mut reader)
             })
             .await
-            .map_err(failed)?
-            .map_err(|error| failed(format!("the untracked files didn't unpack: {error}")))?;
+            .map_err(RpcError::internal)?
+            .map_err(|error| RpcError::internal(format!("the untracked files didn't unpack: {error}")))?;
         }
         Ok(slot)
     }

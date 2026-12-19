@@ -78,7 +78,7 @@ impl Handler for AskTool {
                         .await
                     {
                         Ok(()) => (id, true),
-                        Err(error) => return internal(error),
+                        Err(error) => return Done::failed(error),
                     }
                 }
                 Ask::Wait(id) => (id, false),
@@ -86,10 +86,6 @@ impl Handler for AskTool {
             wait(ctx, id, asked_now, Duration::from_secs(WAIT_SECS)).await
         })
     }
-}
-
-fn internal(error: impl std::fmt::Display) -> Done {
-    Done::fresh(ToolResult::error(format!("FTLL's construct failed: {error}")))
 }
 
 /// Waits up to `limit` for question `id`'s answer. The answer is kept for the call that asked,
@@ -114,7 +110,7 @@ async fn wait(ctx: &Ctx, id: QuestionId, asked_now: bool, limit: Duration) -> Do
             })
             .await;
         if let Err(error) = bound {
-            return internal(error);
+            return Done::failed(error);
         }
     }
     let deadline = Instant::now() + limit;
@@ -128,7 +124,7 @@ async fn wait(ctx: &Ctx, id: QuestionId, asked_now: bool, limit: Duration) -> Do
                 return ToolResult::error(format!("There is no question {id} from this thread. {USAGE}"))
                     .into();
             }
-            Err(error) => return internal(error),
+            Err(error) => return Done::failed(error),
         };
         if let Some(answer) = question.answer {
             let result = ToolResult::ok(format!("The user answered: {answer}"));

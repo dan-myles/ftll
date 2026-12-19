@@ -2,7 +2,7 @@
 //! subscriptions still name that address and cannot follow the conversation into another
 //! project's checkout. The new session uses the destination's trust and starts without grants.
 
-use super::{bad_request, conflict, load};
+use super::{conflict, load};
 use crate::orchestrator::{Inner, Orchestrator, backend_error, internal, not_found};
 use crate::store::{Batch, Outcome, now};
 use crate::threads;
@@ -62,7 +62,7 @@ impl<B: Backend> Orchestrator<B> {
             .with(move |inner, _| {
                 let before = idle(inner, &old)?;
                 if before.project == project {
-                    return Err(bad_request("Choose another project."));
+                    return Err(ftll_protocol::RpcError::bad_request("Choose another project."));
                 }
                 Ok((before, destination(inner, &project)?))
             })
@@ -147,7 +147,8 @@ impl<B: Backend> Orchestrator<B> {
                     runs,
                     items,
                 };
-                if ftll_protocol::encoded_len(&imported).map_err(|e| bad_request(e.to_string()))?
+                if ftll_protocol::encoded_len(&imported)
+                    .map_err(|e| ftll_protocol::RpcError::bad_request(e.to_string()))?
                     > ftll_protocol::link::MAX_FRAME as usize / 2
                 {
                     return Err(conflict("This conversation is too large to move in one update."));

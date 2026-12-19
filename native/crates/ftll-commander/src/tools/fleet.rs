@@ -49,10 +49,6 @@ impl FleetTool {
     ];
 }
 
-fn failed(error: impl std::fmt::Display) -> Done {
-    Done::fresh(ToolResult::error(format!("FTLL's construct failed: {error}")))
-}
-
 impl AgentTool for FleetTool {
     fn name(&self) -> &'static str {
         self.name
@@ -140,7 +136,7 @@ async fn peers(act: &Act) -> Done {
     match result {
         Ok(Some(list)) => ToolResult::json(&list).into(),
         Ok(None) => denied().into(),
-        Err(e) => failed(e),
+        Err(e) => Done::failed(e),
     }
 }
 
@@ -153,7 +149,7 @@ async fn swarms(act: &Act) -> Done {
         Ok(hubs) => {
             ToolResult::json(&agent::redacted(serde_json::to_value(&hubs).unwrap_or_default())).into()
         }
-        Err(error) => failed(error),
+        Err(error) => Done::failed(error),
     }
 }
 
@@ -166,7 +162,7 @@ async fn queue(act: &Act) -> Done {
         Ok((queue, _)) => {
             ToolResult::json(&agent::redacted(serde_json::to_value(&queue).unwrap_or_default())).into()
         }
-        Err(error) => failed(error),
+        Err(error) => Done::failed(error),
     }
 }
 
@@ -177,7 +173,7 @@ async fn automations(act: &Act) -> Done {
         .await
     {
         Ok(all) => ToolResult::json(&agent::redacted(serde_json::to_value(&all).unwrap_or_default())).into(),
-        Err(error) => failed(error),
+        Err(error) => Done::failed(error),
     }
 }
 
@@ -387,7 +383,7 @@ async fn accounts(act: &Act, arguments: &Value) -> Done {
             }))
             .into()
         }
-        Ok(other) => failed(format!("provider.list answered {other:?}")),
+        Ok(other) => Done::failed(format!("provider.list answered {other:?}")),
         Err(error) => agent::refused(error).into(),
     }
 }

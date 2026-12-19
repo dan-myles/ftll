@@ -50,10 +50,7 @@ pub fn target(core: &Core, caller: &Caller, thread: &ThreadId, need: Need) -> Re
     let Some((found, machine)) = found else {
         return Err(unknown(thread));
     };
-    let child = parent(core, thread)
-        .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))?
-        .as_ref()
-        == Some(caller.id());
+    let child = parent(core, thread).map_err(crate::tools::failure)?.as_ref() == Some(caller.id());
     let allowed = match need {
         // The Chief of Staff (C1): its own sessions read every thread.
         Need::Read => {

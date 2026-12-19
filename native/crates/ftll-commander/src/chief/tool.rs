@@ -25,10 +25,6 @@ impl Handler for ChiefTool {
     }
 }
 
-fn failed(error: impl std::fmt::Display) -> Done {
-    Done::fresh(ToolResult::error(format!("FTLL's construct failed: {error}")))
-}
-
 async fn run(ctx: &Ctx, args: Args) -> Done {
     let thread = ctx.caller.id().clone();
     let chief = ctx
@@ -38,12 +34,12 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
     match chief {
         Ok(true) => {}
         Ok(false) => return Done::fresh(ToolResult::error("ftll_chief is Construct's own tool.")),
-        Err(error) => return failed(error),
+        Err(error) => return Done::failed(error),
     }
     match args {
         Args::Today => match ctx.commander.read(|core| super::today(core, core.now())).await {
             Ok(today) => Done::fresh(ToolResult::json(&today)),
-            Err(error) => failed(error),
+            Err(error) => Done::failed(error),
         },
         Args::Errand(spec) => match super::errand::start(&ctx.commander, ctx.request.clone(), spec).await {
             Ok(id) => Done::kept(ToolResult::json(
@@ -59,7 +55,7 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
                 .await;
             match rows {
                 Ok(rows) => Done::fresh(ToolResult::json(&json!({ "activity": rows }))),
-                Err(error) => failed(error),
+                Err(error) => Done::failed(error),
             }
         }
         Args::FollowUp {
@@ -90,7 +86,7 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
                 .await;
             match added {
                 Ok(id) => Done::kept(ToolResult::json(&json!({ "follow_up": id }))),
-                Err(error) => failed(error),
+                Err(error) => Done::failed(error),
             }
         }
         Args::FollowUps => {
@@ -114,7 +110,7 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
                 .await;
             match rows {
                 Ok(rows) => Done::fresh(ToolResult::json(&json!({ "follow_ups": rows }))),
-                Err(error) => failed(error),
+                Err(error) => Done::failed(error),
             }
         }
         Args::CloseFollowUp { id } => {
@@ -138,7 +134,7 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
                 .await;
             match closed {
                 Ok(_) => Done::kept(ToolResult::json(&json!({ "closed": id }))),
-                Err(error) => failed(error),
+                Err(error) => Done::failed(error),
             }
         }
         Args::Decide {

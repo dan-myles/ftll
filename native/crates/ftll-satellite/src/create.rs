@@ -27,10 +27,6 @@ fn conflict(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::Conflict, message)
 }
 
-fn io(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 /// Whether `folder` may become the new project: missing, empty, or holding only what a create
 /// writes.
 async fn ours_or_free(folder: &Path) -> Result<bool, RpcError> {
@@ -39,9 +35,9 @@ async fn ours_or_free(folder: &Path) -> Result<bool, RpcError> {
         Err(_) => Ok(true),
         Ok(meta) if !meta.is_dir() => Ok(false),
         Ok(_) => {
-            let entries = std::fs::read_dir(&folder).map_err(io)?;
+            let entries = std::fs::read_dir(&folder).map_err(RpcError::internal)?;
             for entry in entries {
-                let name = entry.map_err(io)?.file_name();
+                let name = entry.map_err(RpcError::internal)?.file_name();
                 if !OURS.iter().any(|ours| name == *ours) {
                     return Ok(false);
                 }
@@ -50,7 +46,7 @@ async fn ours_or_free(folder: &Path) -> Result<bool, RpcError> {
         }
     })
     .await
-    .map_err(io)?
+    .map_err(RpcError::internal)?
 }
 
 impl<B: Backend> Orchestrator<B> {
@@ -88,7 +84,9 @@ impl<B: Backend> Orchestrator<B> {
         tokio::fs::create_dir_all(&folder)
             .await
             .map_err(|error| conflict(format!("Couldn't make {}: {error}", folder.display())))?;
-        let folder = tokio::fs::canonicalize(&folder).await.map_err(io)?;
+        let folder = tokio::fs::canonicalize(&folder)
+            .await
+            .map_err(RpcError::internal)?;
         if common_dir(&folder).await?.as_deref() != Some(folder.join(".git").as_path()) {
             git(&folder, ["init", "--quiet", "--initial-branch=main"])
                 .deadline(run::WRITE)
