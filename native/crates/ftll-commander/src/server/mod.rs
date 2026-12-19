@@ -198,6 +198,15 @@ impl Commander {
         let data = dir.clone();
         let at_home = home.clone();
         let (core, trust, provision, secrets) = tokio::task::spawn_blocking(move || {
+            // AWS-LC seeds its random source on first use. Start that work during migrations
+            // so a new TLS identity doesn't have to wait for it.
+            if !dir
+                .join(crate::auth::TLS)
+                .join(ftll_link::tls::CERTIFICATE)
+                .exists()
+            {
+                tokio::task::spawn_blocking(|| aws_lc_rs::rand::fill(&mut [0]));
+            }
             let mut core = Core::open(&dir).map_err(std::io::Error::other)?;
             crate::chief::decide::recover(&mut core)
                 .inspect_err(|error| tracing::error!(%error, "could not recover interrupted decisions"))
