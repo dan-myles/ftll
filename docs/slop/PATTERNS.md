@@ -149,3 +149,21 @@ already works. Where the result is a bare `ToolResult` (`map_err` in a closure t
 **Left.** A constructor on `ToolResult` itself: it lives in `ftll-protocol`, and the wording names
 the construct, which is the commander's to say. An ast-grep rule would match by syntax rather than
 text, but it would add a tool to the checks for one rule, and the text form found every copy.
+
+## 8. A repeated warning shows once, then as a count (2026-12-19)
+
+**Found.** One Construct's log held 74,876 copies of `swarm_discovery::socket: error sending mDNS:
+No route to host` in eight hours: iroh's mDNS lookup warns on every failed send, and a Mac with an
+interface that has no route fails every send.
+
+**Source.** rsyslog's repeated-message reduction ("last message repeated N times") and journald's
+`RateLimitIntervalSec`/`RateLimitBurst` (systemd's journald.conf). Both are input, not gospel.
+
+**Took.** rsyslog's shape: the first line of each distinct message shows, and later copies become
+a count. FTLL's version is a `tracing_subscriber` layer in the CLI (`noise.rs`) keyed by target and
+message text, with a summary line every 10 minutes. It only covers the warnings listed in it, so a
+new kind of failure, or another warning from the same crate, still shows at once.
+
+**Left.** journald's volume limit: it drops whatever comes after the burst, real errors included.
+Raising the crate's level to `error` would have hidden its socket and actor failures too. A
+rate-limit crate would add a dependency for one table of one entry.

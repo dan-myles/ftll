@@ -40,6 +40,7 @@ mod doctor;
 mod fleet;
 mod loadout;
 mod mcp;
+mod noise;
 mod trace;
 // Organize (N1): the `ftll` command in a terminal.
 mod path;
@@ -244,6 +245,7 @@ fn commander_tracing() {
     use tracing_subscriber::prelude::*;
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
     tracing_subscriber::registry()
+        .with(noise::Noise)
         .with(tracing_subscriber::fmt::layer().with_filter(filter))
         .with(ftll_otlp::layer())
         .init();
@@ -302,14 +304,23 @@ fn satellite_role(args: Vec<String>) -> ExitCode {
     };
     // With `--stdio`, stdout carries the protocol, so logs go to stderr.
     let stdio = config.listen == ftll_satellite::Listen::Stdio;
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
-    if stdio {
-        tracing_subscriber::fmt()
-            .with_env_filter(filter)
-            .with_writer(std::io::stderr)
+    {
+        use tracing_subscriber::fmt::writer::BoxMakeWriter;
+        use tracing_subscriber::prelude::*;
+        let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+        let writer = if stdio {
+            BoxMakeWriter::new(std::io::stderr)
+        } else {
+            BoxMakeWriter::new(std::io::stdout)
+        };
+        tracing_subscriber::registry()
+            .with(noise::Noise)
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_writer(writer)
+                    .with_filter(filter),
+            )
             .init();
-    } else {
-        tracing_subscriber::fmt().with_env_filter(filter).init();
     }
     service::rotate::spawn();
     shell_path::find_opencode(&mut config.opencode);

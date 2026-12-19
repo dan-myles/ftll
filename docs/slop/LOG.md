@@ -2,6 +2,35 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-19, run 7
+
+**Since run 6.** Two commits: the swarm's refused-thread retry (`aced055a2`) and a sooner OpenCode
+readiness check (`5b0a10a67`). Nothing to fix in either.
+
+**Scope.** Main from `8e7007eb5` to `aced055a2`. Deep area: `ftll-keychain`.
+
+**Found.**
+- Log spam in the real Construct log (8 hours, 82,468 lines): 74,876 are one warning,
+  `swarm_discovery::socket: error sending mDNS: No route to host (os error 65)`, about 2.6 a
+  second. iroh's mDNS lookup warns on every failed send; the crate's multi-interface path already
+  says "not repeated while it persists", the single-socket path doesn't.
+- The other repeats are real failures, not noise: 5,413 `captain::wake` "could not make the named
+  swarm's thread yet" and 2,124 `ftll_opencode::session` "could not read the session" lines, all
+  `LocationNotFoundError` on a deleted scratch folder. `8e7007eb5` fixed the cause; they stop at
+  14:34 and 08:31. They stay visible.
+- `ftll-keychain`: one 460-line file, no copies or TODOs. Its three `#[allow(unused_variables)]`
+  carry a reason and must stay `allow`, since they only fire on a platform with neither keychain.
+
+**Fixed.** `native/apps/cli/src/noise.rs`: a layer ahead of the output layers in `ftll up`,
+`ftll commander` and `ftll satellite` shows the first of each distinct "error sending mDNS"
+message, then logs `repeated: <message> count=N minutes=10` once per 10 minutes. The crate's other
+warnings and any new error text pass straight through. Applied this way, the log above would hold
+about 50 summary lines instead of 74,876.
+
+**Guards.** The layer's table (`REPEATS`) is where the next expected repeat goes (PATTERNS 8).
+
+**Research.** rsyslog's repeated-message reduction and journald's rate limit (PATTERNS 8).
+
 ## 2026-12-19, run 6 follow-up (coordinator decision)
 
 **Fixed.** The owner's first name in what Iris reads and in the docs about the product: 18 in
