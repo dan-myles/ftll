@@ -171,7 +171,12 @@ pub fn checkout_footer(s: &State, th: &Theme, measure: f32) -> Option<El> {
     if info.changed == 0
         && let Some(pr) = pr
     {
-        let number = format!("#{}  {}", pr.number, th.tr(super::actions::state_text(pr.state)));
+        let state = if s.merge_ready() {
+            localized!(th, "Ready to merge", "Listo para fusionar")
+        } else {
+            th.tr(super::actions::state_text(pr.state)).to_owned()
+        };
+        let number = format!("#{}  {state}", pr.number);
         line = line.child(
             action
                 .label(number.clone())
@@ -199,10 +204,7 @@ pub fn checkout_footer(s: &State, th: &Theme, measure: f32) -> Option<El> {
             }))
             .children((count > 0).then(|| icon::small(&icon::PANEL_RIGHT, th.ink3)))
             .on_press(|s: &mut State| {
-                s.git.overview = None;
-                s.git.open = true;
-                s.git.tab = super::Tab::Diff;
-                s.choose_diff(super::Choice::Uncommitted);
+                s.show_changes(super::Choice::Uncommitted);
             });
         line = line.child(motion::hover(button, th.hover));
     }

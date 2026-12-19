@@ -71,9 +71,8 @@ impl State {
         self.panel
             .width
             .unwrap_or(match self.panel.opened_on.get().unwrap_or(self.git.tab) {
-                Tab::Files | Tab::Diff | Tab::Terminal | Tab::Device | Tab::Scene | Tab::Builds => {
-                    ftll_design::theme::files::PANEL
-                }
+                Tab::Files | Tab::Diff | Tab::Pr => ftll_design::theme::code::INSPECTOR,
+                Tab::Terminal | Tab::Device | Tab::Scene | Tab::Builds => ftll_design::theme::files::PANEL,
                 _ => size::PANEL,
             })
     }
@@ -146,7 +145,7 @@ pub fn spec(tab: Tab) -> PanelTab {
     match tab {
         Tab::Diff => PanelTab {
             key: "diff",
-            name: "Diff",
+            name: "Changes",
             icon: &icon::FILE_DIFF,
         },
         Tab::Terminal => PanelTab {
@@ -157,7 +156,7 @@ pub fn spec(tab: Tab) -> PanelTab {
         Tab::Files => PanelTab {
             key: "files",
             name: "Files",
-            icon: &icon::FILES,
+            icon: &icon::FOLDER,
         },
         Tab::Plan => PanelTab {
             key: "plan",
@@ -220,25 +219,21 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
 /// Close, a hairline, then the open tab's body.
 pub fn shell(s: &State, th: &Theme, width: f32) -> El {
     let tabs = crate::git::panel::tabs(s);
-    let specs: Vec<PanelTab> = tabs
-        .iter()
-        .map(|t| {
-            let mut tab = spec(*t);
-            tab.name = th.tr(tab.name);
-            tab
-        })
-        .collect();
-    let on = tabs.iter().position(|t| *t == s.git.tab).unwrap_or(0);
-    // Narrow, the tabs keep their icons and drop their names.
-    let compact = s.git.tab == Tab::Diff || width < parts::PANEL_TABS_FULL;
-    let strip = parts::panel_tabs(th, &specs, on, compact, |tab, n| {
-        let target = tabs[n];
-        tab.on_press(move |s: &mut State| {
-            if s.git.tab != target {
-                s.toggle_panel(target);
-            }
-        })
-    });
+    let mut strip = rune::row().key("panel-tabs").role("tablist").h_full().center_y();
+    let compact = width < 480. || tabs.len() > 5;
+    for target in tabs {
+        let selected = target == s.git.tab;
+        let named =
+            (selected && width >= 410.) || (!compact && matches!(target, Tab::Files | Tab::Diff | Tab::Pr));
+        let tab = spec(target);
+        let button = ftll_design::theme::code::tab(th, tab.key, th.tr(tab.name), tab.icon, named, selected)
+            .on_press(move |s: &mut State| {
+                if s.git.tab != target {
+                    s.toggle_panel(target);
+                }
+            });
+        strip = strip.child(button);
+    }
     let close = parts::icon_button(th, &icon::X, th.tr("Close the panel, ⌘D"))
         .key("panel-close")
         .on_press(|s: &mut State| s.git.open = false);

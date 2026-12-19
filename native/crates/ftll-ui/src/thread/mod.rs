@@ -969,6 +969,11 @@ fn transcript(s: &State, th: &Theme, from: usize, tail: Option<El>) -> El {
                             .w_full()
                             .fold_glide(theme::motion::SNAP)
                             .child(row)
+                            .children(
+                                (last && !running && !s.chief_selected())
+                                    .then(|| crate::git::actions_view::linked_card(s, &theme))
+                                    .flatten(),
+                            )
                             .children(last.then(|| crate::git::autopilot::activity(s, &theme)).flatten())
                             .children((running && last).then(|| live(s, &theme)))
                     },
@@ -997,8 +1002,18 @@ fn live(s: &State, th: &Theme) -> El {
     let elapsed = s
         .thread()
         .and_then(|view| view.runs.last())
-        .filter(|run| run.ended_at.is_none() && run.status == ftll_protocol::RunStatus::Running)
-        .map(|run| s.sidebar.now().saturating_sub(run.started_at).max(0) / 1_000);
+        .filter(|run| {
+            run.started_at > 0 && run.ended_at.is_none() && run.status == ftll_protocol::RunStatus::Running
+        })
+        .map(|run| {
+            let now = s.sidebar.now();
+            let seconds = now.saturating_sub(run.started_at).max(0) / 1_000;
+            if seconds < 60 {
+                format!("{seconds}s")
+            } else {
+                crate::sidebar::threads::ago(th.language, now, run.started_at)
+            }
+        });
     let resuming = recovery::resuming(s);
     let starting = s
         .thread()
@@ -1065,9 +1080,7 @@ fn live(s: &State, th: &Theme) -> El {
             },
         ))
         .children(
-            elapsed.map(|seconds| {
-                text::line(th, format!("{seconds}s"), brand::mono(12., 400., 20.)).color(th.ink3)
-            }),
+            elapsed.map(|duration| text::line(th, duration, brand::mono(12., 400., 20.)).color(th.ink3)),
         )
         .child(
             parts::thinking(
@@ -1240,6 +1253,7 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
         (
             recovery,
             paused,
+            matches!(*row_,Row::TurnEnd(at) if timeline.changes.contains_key(&at)),
             chief.is_some(),
             author,
             s.chief_thread() == Some(&view.thread.id),

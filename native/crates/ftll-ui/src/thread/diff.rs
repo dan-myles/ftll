@@ -181,56 +181,61 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
     let (added, removed) = files
         .iter()
         .fold((0, 0), |(a, d), f| (a + f.additions, d + f.deletions));
-    let noun = th.tr(if files.len() == 1 { "file" } else { "files" });
     let fold = format!("changes-fold-{}", run.id);
     let folded = s.transcript.is_expanded(&fold);
-    let label = localized!(th, "Edited {} {noun}", "Edición de {} {noun}", files.len());
-    let names = files
-        .iter()
-        .take(2)
-        .map(|f| name_and_folder(f.path).0)
-        .collect::<Vec<_>>();
-    let overview = match files.len() {
-        0 => None,
-        1 | 2 => Some(names.join(", ")),
-        n => Some(localized!(
-            th,
-            "{}, and {} more",
-            "{} y {} más",
-            names.join(", "),
-            n - 2
-        )),
+    let label = match files.len() {
+        1 => localized!(th, "1 file changed", "1 archivo modificado"),
+        n => localized!(th, "{n} files changed", "{n} archivos modificados"),
     };
-    let mut card = col().key(format!("changes-{}", run.id)).w_full().child(
-        motion::hover(
-            row()
-                .key("changes-head")
-                .role("button")
-                .label(label.clone())
-                .expanded(!folded)
-                .focusable(true)
-                .hit()
-                .w_full()
-                .min_h(70.)
-                .border_sides(glass::TOP, th.line)
-                .gap(13.)
-                .center_y(),
-            th.hover,
-        )
-        .child(icon::icon(&icon::FILE_DIFF, th.action))
+    let id = run.id.clone();
+    let header = motion::hover(
+        row()
+            .key(format!("changes-head-{id}"))
+            .role("button")
+            .label(label.clone())
+            .expanded(!folded)
+            .focusable(true)
+            .hit()
+            .shrink()
+            .min_w(0.)
+            .gap(9.)
+            .center_y()
+            .h(45.)
+            .child(crate::sidebar::projects::chevron(th, !folded))
+            .child(
+                text::clipped(th, label, brand::geist(14., 500., 22.))
+                    .color(th.ink)
+                    .shrink(),
+            )
+            .child(counts(th, added, removed)),
+        th.hover,
+    )
+    .on_press(move |s: &mut State| s.toggle(&fold));
+    let mut card = col()
+        .key(format!("changes-{}", run.id))
+        .w_full()
+        .radius(brand::RADIUS_PROJECT)
+        .border(1., th.line)
+        .fill(ftll_design::theme::code::bar(th))
+        .pb(if folded { 0. } else { 8. })
         .child(
-            col()
-                .grow(1.)
-                .shrink()
-                .gap(3.)
-                .child(text::clipped(th, label, text::TURN_TITLE).color(th.ink))
-                .children(overview.map(|names| text::clipped(th, names, text::TURN_DETAIL).color(th.ink3))),
-        )
-        .child(counts(th, added, removed))
-        .child(parts::change_ratio(th, added, removed))
-        .child(crate::sidebar::projects::chevron(th, !folded))
-        .on_press(move |s: &mut State| s.toggle(&fold)),
-    );
+            row()
+                .w_full()
+                .px(12.)
+                .gap(8.)
+                .center_y()
+                .border_sides(glass::BOTTOM, th.line)
+                .child(header)
+                .child(rune::el().grow(1.))
+                .child(crate::scripts::view::restore_button(th, run))
+                .child(
+                    parts::Button::new(th.tr("Review"))
+                        .tone(parts::Tone::Secondary)
+                        .build_paper(th)
+                        .key(format!("review-turn-{id}"))
+                        .on_press(move |s: &mut State| s.show_changes(crate::git::Choice::Turn(id.clone()))),
+                ),
+        );
     if folded {
         return card;
     }
@@ -239,30 +244,25 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
         let key = first.map(|(item, index, _)| format!("file-{}-{index}", item.id));
         let open = key.as_ref().is_some_and(|k| s.transcript.is_expanded(k));
         let shown = tools::in_workspace(s, file.item, file.path);
-        let (name, folder) = name_and_folder(&shown);
+        let (name, _) = name_and_folder(&shown);
         let mut line = row()
             .key(
                 key.clone()
                     .map_or_else(|| format!("file-{}", file.path), |k| format!("row-{k}")),
             )
             .w_full()
-            .h(size::ROW + space::X1)
-            .px(space::X2)
+            .h(32.)
+            .px(14.)
             .gap(space::X2)
             .center_y()
             .hover_group()
-            .border_sides(glass::BOTTOM, th.line)
-            .child(icon::small(&icon::FILE_TEXT, th.ink3))
+            .child(icon::small(&icon::FILE_TEXT, brand::palette(th).copper))
             .child(
-                text::clipped(th, name.to_owned(), brand::CODE)
+                text::clipped(th, name, brand::mono(13., 450., 20.))
                     .color(th.ink)
+                    .help(shown.clone())
                     .shrink(),
             )
-            .children(folder.map(|f| {
-                text::clipped(th, f.to_owned(), text::CODE)
-                    .color(th.ink3)
-                    .shrink()
-            }))
             .child(rune::el().grow(1.0))
             // Open diff, for the diff pane: shown under the pointer.
             .children(first.map(|(item, index, patch)| {
@@ -280,10 +280,7 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
                         )
                     })
             }))
-            .children((!file.patches.is_empty()).then(|| counts(th, file.additions, file.deletions)))
-            .children(
-                (!file.patches.is_empty()).then(|| parts::change_ratio(th, file.additions, file.deletions)),
-            );
+            .children((!file.patches.is_empty()).then(|| counts(th, file.additions, file.deletions)));
         if let Some(key) = key {
             line = motion::hover(
                 line.role("button")

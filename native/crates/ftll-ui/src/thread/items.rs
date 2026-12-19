@@ -848,7 +848,10 @@ pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, at: usize, paused: boo
         .children(crate::speech::read_button(s, th, &run.id))
         .children(fork)
         // Projects and scripts: the turn's files put back, after a confirmation.
-        .child(crate::scripts::view::restore_button(th, run))
+        .children(
+            (!s.transcript.timeline.changes.contains_key(&at))
+                .then(|| crate::scripts::view::restore_button(th, run)),
+        )
         .children((!facts.is_empty()).then(|| {
             text::caption(th, facts.join(" · "))
                 .key("turn-facts")

@@ -16,7 +16,7 @@ use super::{Choice, Load, Tab};
 use crate::app::State;
 use crate::theme::Status;
 use crate::theme::parts::{self, Tone};
-use crate::theme::{self, Theme, glass, icon, kit, motion, radius, size, space, text};
+use crate::theme::{self, Theme, glass, icon, kit, motion, size, space, text};
 
 /// The panel's key, for focus checks.
 pub const PANEL: &str = "git-panel";
@@ -31,7 +31,7 @@ pub const OVERLAY_GLASS: &str = "side-overlay";
 /// conversation narrows and reflows down to it (at 1180 pt the panel docks); below it the panel
 /// floats over a scrim instead of covering words.
 pub const MAIN_ROOM: f32 = size::MAIN_MIN;
-/// Paper 16 keeps 430 points for the transcript beside a 670-point inspector.
+/// Keep a readable column beside a docked diff.
 const DIFF_ROOM: f32 = 430.;
 
 /// How wide the panel docks in a window `width` points wide beside a sidebar `side` points wide
@@ -147,8 +147,8 @@ pub fn tools(s: &State, th: &Theme) -> Vec<El> {
         );
     }
     tools.push(
-        theme::button(th, "diff-refresh", th.tr("Refresh"), Tone::Quiet)
-            .px(space::X1)
+        parts::icon_button(th, &icon::rail::REFRESH, th.tr("Refresh"))
+            .key("diff-refresh")
             .on_press(|s: &mut State| s.git_reload()),
     );
     tools
@@ -176,13 +176,14 @@ pub fn body(s: &State, th: &Theme, width: f32) -> El {
 
 /// The tabs this thread has: Plan only once the agent made one.
 pub fn tabs(s: &State) -> Vec<Tab> {
-    let mut tabs = vec![Tab::Diff, Tab::Terminal, Tab::Files];
-    if latest_plan(s).is_some() {
-        tabs.push(Tab::Plan);
-    }
+    let mut tabs = vec![Tab::Files, Tab::Diff];
     // A missing CLI or sign-in has a recovery action in the same tab.
     if s.thread_pr().is_some() || !matches!(s.thread_forge(), ftll_protocol::git::Forge::Unknown) {
         tabs.push(Tab::Pr);
+    }
+    tabs.push(Tab::Terminal);
+    if latest_plan(s).is_some() {
+        tabs.push(Tab::Plan);
     }
     // Build hosts and device mirrors (F1): while the thread holds a device.
     if s.thread_lease().is_some() {
@@ -284,42 +285,133 @@ fn plan(s: &State, th: &Theme) -> El {
     list
 }
 
-fn mode(th: &Theme, split: bool, narrow: bool) -> El {
-    let p = brand::palette(th);
-    let mut group = row()
-        .key("diff-mode")
-        .role("radiogroup")
-        .h(36.)
-        .padding(3.)
-        .radius(brand::RADIUS_FIELD)
-        .fill(p.well)
-        .border(1., p.input);
-    for (value, name) in [(false, "Unified"), (true, "Split")] {
-        let selected = value == split;
-        let button = row()
-            .key(format!("diff-mode-{name}"))
-            .role("radio")
-            .label(th.tr(name))
-            .a11y_selected(selected)
-            .focusable(true)
+fn mode(th: &Theme, file: usize, split: bool) -> El {
+    let next = if split { "Unified" } else { "Split" };
+    motion::hover(
+        row()
+            .key(format!("diff-mode-{file}"))
+            .role("button")
+            .label(th.tr(next))
+            .help(th.tr(next))
             .hit()
+            .focusable(true)
+            .center_y()
+            .gap(7.)
+            .px(6.)
             .h(28.)
-            .w(if narrow { 68. } else { 98. })
-            .center()
-            .radius(radius::CHECKBOX)
-            .child(text::line(th, th.tr(name), text::BAR_TITLE).color(if selected {
-                p.foreground
-            } else {
-                p.muted_foreground
-            }))
-            .on_press(move |s: &mut State| s.set_split(value));
-        group = group.child(if selected {
-            button.fill(p.card)
-        } else {
-            motion::hover(button, p.accent)
+            .child(
+                text::line(
+                    th,
+                    th.tr(if split { "Split" } else { "Unified" }),
+                    brand::geist(13., 400., 20.),
+                )
+                .color(th.ink2),
+            )
+            .child(icon::small(&icon::CHEVRON_DOWN, th.ink3)),
+        th.hover,
+    )
+    .on_press(move |s: &mut State| s.set_split(!split))
+}
+
+/// Keep the file index bounded even for a very large diff.
+fn changed_files(s: &State, th: &Theme) -> El {
+    let files = s.git.diff.files();
+    let count = files.len();
+    let folder = files
+        .first()
+        .and_then(|f| f.path().rsplit_once('/').map(|(dir, _)| dir))
+        .filter(|dir| {
+            count <= 12
+                && files
+                    .iter()
+                    .all(|file| file.path().rsplit_once('/').is_some_and(|(d, _)| d == *dir))
         });
-    }
-    group
+    let short = folder.is_some();
+    let theme = *th;
+    col()
+        .key("changed-files")
+        .w_full()
+        .children(folder.map(|dir| {
+            row()
+                .h(28.)
+                .px(18.)
+                .gap(9.)
+                .center_y()
+                .child(icon::small(&icon::FOLDER, th.ink3))
+                .child(
+                    text::clipped(th, dir, brand::mono(12., 400., 20.))
+                        .color(th.ink3)
+                        .shrink(),
+                )
+        }))
+        .child(
+            col()
+                .w_full()
+                .h((count.min(4) as f32) * 32.)
+                .scroll(rune::ScrollSpec { stick_bottom: false })
+                .child(col().w_full().growth(rune::GrowthSpec::default()).virtual_rows(
+                    count,
+                    32.,
+                    |_: &State, i| format!("changed-{i}").into(),
+                    move |s: &State, i| {
+                        let th = &theme;
+                        let Some(file) = s.git.diff.files().get(i) else {
+                            return el();
+                        };
+                        let path = file.path();
+                        let name = if short {
+                            path.rsplit('/').next().unwrap_or(path)
+                        } else {
+                            path
+                        };
+                        use rune_kit::diff::FileStatus;
+                        let letter = match file.status {
+                            FileStatus::Added => "A",
+                            FileStatus::Deleted => "D",
+                            FileStatus::Renamed => "R",
+                            FileStatus::Copied => "C",
+                            FileStatus::Modified => "M",
+                        };
+                        let selected = s.git.diff.visible_file() == i;
+                        let (adds, dels) = s.git.counts[i];
+                        let button = row()
+                            .key(format!("diff-file-{i}"))
+                            .role("button")
+                            .label(path.to_owned())
+                            .help(path.to_owned())
+                            .focusable(true)
+                            .hit()
+                            .w_full()
+                            .h(32.)
+                            .px(18.)
+                            .gap(10.)
+                            .center_y()
+                            .child(icon::small(&icon::FILE_TEXT, brand::palette(th).copper))
+                            .child(
+                                text::clipped(th, name, brand::geist(13., 450., 20.))
+                                    .color(th.ink)
+                                    .grow(1.)
+                                    .shrink(),
+                            )
+                            .child(crate::thread::diff::counts(th, adds, dels))
+                            .child(
+                                text::line(th, letter, brand::mono(12., 400., 20.))
+                                    .color(brand::palette(th).copper),
+                            )
+                            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                                if i < s.git.diff.files().len() {
+                                    s.git.diff.set_collapsed(i, false);
+                                    s.git.diff.scroll_to_file(i, tx);
+                                }
+                            });
+                        if selected {
+                            button.fill(th.select)
+                        } else {
+                            motion::hover(button, th.hover)
+                        }
+                    },
+                )),
+        )
 }
 
 fn scope(s: &State, th: &Theme, choice: &Choice) -> String {
@@ -342,9 +434,9 @@ fn scope(s: &State, th: &Theme, choice: &Choice) -> String {
     }
 }
 
-fn diff_tab(s: &State, th: &Theme, width: f32) -> El {
+fn diff_tab(s: &State, th: &Theme, _width: f32) -> El {
     let choice = s.git_choice();
-    let narrow = width < 470.;
+
     let p = brand::palette(th);
     let title = scope(s, th, &choice);
     let picker = motion::hover(
@@ -354,43 +446,53 @@ fn diff_tab(s: &State, th: &Theme, width: f32) -> El {
             .label(title.clone())
             .focusable(true)
             .hit()
-            .h(37.)
-            .w(200.)
+            .h(33.)
             .shrink()
             .min_w(0.)
             .center_y()
-            .gap(12.)
-            .px(12.)
-            .radius(brand::RADIUS_CARD)
-            .border(1., p.input),
-        p.accent,
+            .gap(10.)
+            .px(6.)
+            .child(
+                text::clipped(th, title, brand::geist(14., 500., 22.))
+                    .color(th.ink)
+                    .shrink(),
+            )
+            .child(icon::small(&icon::CHEVRON_DOWN, th.ink3)),
+        th.hover,
     )
-    .child(
-        text::clipped(th, title, text::ACTIVITY)
-            .color(p.foreground)
-            .grow(1.)
-            .shrink(),
-    )
-    .child(icon::small(&icon::CHEVRON_DOWN, p.muted_foreground))
-    .on_press(|s: &mut State| s.open_turns_menu());
-    let has_files =
-        s.git.shown.as_ref().is_some_and(|d| d.files > 0) && !matches!(s.git.load, Load::Failed(_));
+    .on_press(State::open_turns_menu);
+    let shown = s
+        .git
+        .shown
+        .as_ref()
+        .filter(|d| d.files > 0 && !matches!(s.git.load, Load::Failed(_)));
+    let has_files = shown.is_some();
     let toolbar = row()
         .key("diff-kind")
         .w_full()
+        .h(46.)
+        .px(12.)
         .gap(10.)
         .center_y()
         .child(picker)
         .child(el().grow(1.))
-        .children(has_files.then(|| mode(th, s.git.split(), narrow)));
+        .children(shown.map(|d| {
+            let count = match d.files {
+                1 => localized!(th, "1 file", "1 archivo"),
+                n => localized!(th, "{n} files", "{n} archivos"),
+            };
+            row()
+                .center_y()
+                .gap(10.)
+                .child(text::line(th, count, brand::geist(13., 400., 20.)).color(th.ink3))
+                .child(crate::thread::diff::counts(th, d.additions, d.deletions))
+        }));
     let mut tab = col()
         .key("diff-tab")
         .w_full()
         .grow(1.)
         .shrink()
         .min_h(0.)
-        .padding(if narrow { 12. } else { 24. })
-        .gap(if narrow { 12. } else { 18. })
         .child(toolbar);
     if s.git.find.is_some() && has_files {
         tab = tab.child(find_bar(s, th));
@@ -485,7 +587,7 @@ fn diff_tab(s: &State, th: &Theme, width: f32) -> El {
                 .color(p.muted_foreground),
         );
     }
-    tab = tab.child(content(s, th, &choice));
+    tab = tab.child(changed_files(s, th)).child(content(s, th, &choice));
     if partial {
         return tab;
     }
@@ -498,7 +600,8 @@ fn diff_tab(s: &State, th: &Theme, width: f32) -> El {
             .w_full()
             .center_y()
             .gap(9.)
-            .pt(18.)
+            .h(54.)
+            .px(16.)
             .border_sides(glass::TOP, p.border)
             .child(el().grow(1.));
         let reviewable = shown.files > shown.too_large.len() && (shown.additions > 0 || shown.deletions > 0);
@@ -511,11 +614,11 @@ fn diff_tab(s: &State, th: &Theme, width: f32) -> El {
                 theme::button(
                     th,
                     "diff-commit",
-                    &localized!(th, "Commit changes", "Confirmar cambios"),
+                    &localized!(th, "Commit…", "Confirmar…"),
                     Tone::Primary,
                 )
                 .radius(brand::RADIUS_CARD)
-                .min_h(37.)
+                .min_h(30.)
                 .on_press(|s: &mut State| s.git_act(GitAction::Commit)),
             );
         }
@@ -523,19 +626,7 @@ fn diff_tab(s: &State, th: &Theme, width: f32) -> El {
             return tab.child(actions);
         }
     }
-    tab.child(
-        row()
-            .key("diff-stat")
-            .w_full()
-            .gap(10.)
-            .center_y()
-            .child(
-                text::clipped(th, count, text::ACTIVITY)
-                    .color(p.muted_foreground)
-                    .shrink(),
-            )
-            .child(crate::thread::diff::counts(th, shown.additions, shown.deletions)),
-    )
+    tab
 }
 
 fn review(s: &mut State, tx: &mut Tx) {
@@ -659,40 +750,74 @@ fn content(s: &State, th: &Theme, choice: &Choice) -> El {
     }
     let theme_copy = *th;
     let view = kit::diff_view(th, DIFF, |s: &State| &s.git.diff, |s: &mut State| &mut s.git.diff)
-        .code_font(th.text(if s.git.split() {
-            brand::mono(12., 400., 23.)
-        } else {
-            text::PATCH
-        }))
+        .code_font(th.text(brand::mono(12., 400., 23.)))
+        .fold_row(rune_kit::diff::FoldRow::Summary)
         .header_height(FILE_HEADER_HEIGHT)
         .file_header(move |s: &State, i, collapsed| {
             let file = &s.git.diff.files()[i];
             let th = &theme_copy;
-            let (added, removed) = s.git.counts[i];
+            let path = file.path();
             row()
                 .w_full()
                 .h_full()
                 .center_y()
                 .px(14.)
                 .gap(12.)
-                .border_sides(glass::BOTTOM, th.line)
-                .hit()
-                .on_press(move |s: &mut State| s.git.diff.set_collapsed(i, !collapsed))
-                .child(icon::small(
-                    if collapsed {
-                        &icon::CHEVRON_RIGHT
-                    } else {
-                        &icon::CHEVRON_DOWN
-                    },
-                    th.ink3,
-                ))
+                .border_sides([1., 0., 1., 0.], th.line)
                 .child(
-                    text::clipped(th, file.path(), brand::CODE)
-                        .color(th.ink)
+                    row()
+                        .key(format!("diff-fold-{i}"))
+                        .role("button")
+                        .label(path.to_owned())
+                        .expanded(!collapsed)
+                        .focusable(true)
                         .grow(1.)
-                        .shrink(),
+                        .shrink()
+                        .min_w(0.)
+                        .center_y()
+                        .gap(10.)
+                        .h_full()
+                        .hit()
+                        .on_press(move |s: &mut State| s.git.diff.set_collapsed(i, !collapsed))
+                        .child(icon::small(
+                            if collapsed {
+                                &icon::CHEVRON_RIGHT
+                            } else {
+                                &icon::CHEVRON_DOWN
+                            },
+                            th.ink3,
+                        ))
+                        .child(
+                            text::clipped(
+                                th,
+                                path.rsplit('/').next().unwrap_or(path),
+                                brand::geist(13., 500., 21.),
+                            )
+                            .help(path.to_owned())
+                            .color(th.ink)
+                            .grow(1.)
+                            .shrink(),
+                        ),
                 )
-                .child(crate::thread::diff::counts(th, added, removed))
+                .child(mode(th, i, s.git.split()))
+                .children([false, true].map(|forward| {
+                    let (glyph, label) = if forward {
+                        (
+                            &icon::CHEVRON_DOWN,
+                            localized!(th, "Next change", "Cambio siguiente"),
+                        )
+                    } else {
+                        (
+                            &icon::rail::UP,
+                            localized!(th, "Previous change", "Cambio anterior"),
+                        )
+                    };
+                    parts::icon_button(th, glyph, &label)
+                        .key(format!("hunk-{i}-{forward}"))
+                        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                            s.git.diff.next_hunk(forward, tx);
+                        })
+                }))
         })
         .text_highlights(move |s: &State, file, at| s.git.highlights(&theme_copy, file, at))
         // Projects and scripts: comments on lines, for the composer.
@@ -741,16 +866,7 @@ fn content(s: &State, th: &Theme, choice: &Choice) -> El {
             ),
         );
     }
-    out.child(
-        col()
-            .w_full()
-            .grow(1.)
-            .shrink()
-            .min_h(0.)
-            .border(1., th.line)
-            .radius(brand::RADIUS_FIELD)
-            .child(view),
-    )
+    out.child(col().w_full().grow(1.).shrink().min_h(0.).child(view))
 }
 
 fn commits(s: &State, th: &Theme) -> El {

@@ -851,6 +851,7 @@ impl State {
     }
 
     pub fn refresh_pr(&mut self) {
+        self.git.inspector = None;
         self.pr_change(|thread| Command::GitPrRefresh { thread });
     }
 

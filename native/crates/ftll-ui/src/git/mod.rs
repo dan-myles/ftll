@@ -18,6 +18,7 @@ pub mod actions_view;
 // Autopilot (AP1)
 pub mod autopilot;
 mod branches;
+mod inspector;
 pub mod panel;
 mod preview;
 pub mod repositories;
@@ -235,6 +236,7 @@ pub struct GitState {
     intents_seen: usize,
     // Git actions
     pub actions: actions::Actions,
+    inspector: Option<inspector::Inspector>,
     /// Motion (A1): whether the panel was docked when the window was last built, so the build
     /// where it docks or undocks reflows the conversation as one deliberate cut.
     pub docked: std::cell::Cell<bool>,
@@ -277,6 +279,7 @@ impl Default for GitState {
             reveal: None,
             intents_seen: 0,
             actions: actions::Actions::default(),
+            inspector: None,
             docked: std::cell::Cell::new(false),
         }
     }
@@ -460,6 +463,21 @@ impl State {
         }
     }
 
+    pub(crate) fn show_changes(&mut self, choice: Choice) {
+        self.git.overview = None;
+        self.git.open = true;
+        self.git.tab = Tab::Diff;
+        self.choose_diff(choice);
+    }
+
+    pub(crate) fn merge_ready(&self) -> bool {
+        use ftll_protocol::git::{PrChecks, PrReview, PrState};
+        inspector::page(self).is_some_and(crate::pulls::ready)
+            && self.thread_pr().is_some_and(|pr| {
+                pr.state == PrState::Open && pr.checks == PrChecks::Passing && pr.review == PrReview::Approved
+            })
+    }
+
     pub fn choose_diff(&mut self, choice: Choice) {
         self.git_follow_selection();
         self.git.menu = None;
@@ -601,6 +619,9 @@ impl State {
     /// Notes what an update means for git, before the store applies it.
     pub fn git_update(&mut self, update: &Update) {
         // Git actions: replies to its own requests.
+        if let Some(panel) = &mut self.git.inspector {
+            panel.update(update);
+        }
         self.actions_update(update);
         self.overview_update(update);
         self.git.remove_edits.update(update);
@@ -856,6 +877,7 @@ impl State {
         self.git_follow_selection();
         // Git actions: whether this thread's machine can open pull requests, asked once.
         self.ask_forge();
+        inspector::poll(self);
         let mut changed = self.git_intents();
         if self.git.load == Load::Shown
             && let Some(path) = self.git.reveal.take()

@@ -202,3 +202,147 @@ fn conversation(s: &mut State, status: ThreadStatus) {
         s.composer.set_draft(followup);
     }
 }
+
+const EDITS: &str = r#"diff --git a/native/crates/ftll-opencode/src/coalesce.rs b/native/crates/ftll-opencode/src/coalesce.rs
+--- a/native/crates/ftll-opencode/src/coalesce.rs
++++ b/native/crates/ftll-opencode/src/coalesce.rs
+@@ -14,4 +14,5 @@
+ #[derive(Debug, Default)]
+ pub struct Coalescer {
+     pending: Vec<BackendEvent>,
++    started: HashSet<RunId>,
+ }
+@@ -37,5 +38,9 @@ impl Coalescer
+     match event {
+         (BackendEventKind::TextDelta { .. }, None) => {
+-            self.pending.push(event);
+-            Vec::new()
++            if self.first_text(&event) {
++                vec![event]
++            } else {
++                self.pending.push(event);
++                Vec::new()
++            }
+         }
+@@ -45,1 +50,5 @@ impl Coalescer
+     }
++    fn first_text(&mut self, event: &BackendEvent) -> bool {
++        event.run.clone()
++            .is_some_and(|id| self.started.insert(id))
++    }
+diff --git a/native/crates/ftll-opencode/src/session.rs b/native/crates/ftll-opencode/src/session.rs
+--- a/native/crates/ftll-opencode/src/session.rs
++++ b/native/crates/ftll-opencode/src/session.rs
+@@ -1140,3 +1140,5 @@
+     fn finish(&mut self, run: &RunId) {
+-        self.flush()
++        self.flush();
++        self.coalescer.finish(run);
++        self.notify(run);
+     }
+"#;
+
+/// A later turn in the same checkout as the first three boards.
+pub(super) fn completed(s: &mut State, seconds: i64, bodies: Vec<TurnItemBody>) {
+    idle(s);
+    let thread = s.current_thread().unwrap().clone();
+    let started_at = SCENE_EPOCH - seconds * 1000;
+    let items = bodies
+        .into_iter()
+        .enumerate()
+        .map(|(i, body)| {
+            let mut message = item(&format!("later-{i}"), i as u64, ItemStatus::Completed, body);
+            message.started_at = Some(started_at);
+            message
+        })
+        .collect();
+    let run = Run {
+        id: "r1".into(),
+        thread: thread.id.clone(),
+        login: None,
+        status: RunStatus::Completed,
+        started_at,
+        ended_at: Some(SCENE_EPOCH),
+    };
+    s.apply(Update::Stream {
+        topic: Topic::Thread(thread.id.clone()),
+        item: StreamItem::Thread(ThreadSnapshot {
+            seq: Seq(11),
+            thread,
+            runs: vec![run],
+            items,
+            log: None,
+            queue: vec![],
+            usage: None,
+            session_from: None,
+            undelivered: vec![],
+        }),
+    });
+    crate::composer::scenes::code_account(s);
+    s.composer.set_draft("");
+}
+
+pub fn changes(s: &mut State) {
+    use crate::thread::scenes::{command, reply, tool, user};
+    let diffs: Vec<_> = crate::git::scenes::files(EDITS)
+        .into_iter()
+        .map(|file| ftll_protocol::FilePatch {
+            path: file.path,
+            patch: file.patch.unwrap(),
+            additions: file.additions,
+            deletions: file.deletions,
+        })
+        .collect();
+    completed(
+        s,
+        32,
+        vec![
+            user("Send the first token right away and keep batching the rest."),
+            tool(
+                "read",
+                serde_json::json!({"filePath":"session.rs"}),
+                "fn finish(&mut self, run: &RunId)",
+            ),
+            TurnItemBody::FileChange {
+                path: diffs[0].path.clone(),
+                diffs,
+            },
+            command(
+                "cargo test -p ftll-opencode coalesce",
+                "test result: ok. 5 passed; 0 failed; 0 ignored; 110 filtered out",
+                Some(0),
+            ),
+            reply(
+                "The first token of each run now goes straight to the transcript. Later tokens still flush every 33 ms.\n\nI added tests for the first token and for the ones that follow. All five coalescer tests passed.",
+            ),
+        ],
+    );
+    let id = s.selected.clone().unwrap();
+    s.store.git.get_mut(&id).unwrap().unstaged = 2;
+    s.git.actions.forge.insert(
+        id,
+        ftll_protocol::git::Forge::Ready {
+            login: Some("you".into()),
+        },
+    );
+    crate::git::scenes::working_tree(s, EDITS);
+    s.git.open = true;
+    s.git.tab = crate::git::Tab::Diff;
+}
+
+pub fn pull_request(s: &mut State) {
+    use crate::thread::scenes::{command, reply, user};
+    completed(
+        s,
+        18,
+        vec![
+            user("Push the branch and open a pull request. Let me know when it’s ready to merge."),
+            command("git push -u origin feat/first-token", "Branch pushed", Some(0)),
+            command("gh pr create", "https://github.com/you/ftll/pull/128", Some(0)),
+            reply(
+                "I opened #128 against main. I’ll watch the checks and let you know if anything needs attention.\n\nAll three checks passed and the review is approved. The branch is up to date with main.",
+            ),
+        ],
+    );
+    crate::git::actions_scenes::ready_to_merge(s, crate::git::scenes::files(EDITS));
+}

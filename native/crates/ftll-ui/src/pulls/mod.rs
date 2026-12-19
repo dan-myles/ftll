@@ -187,7 +187,7 @@ pub struct Pulls {
     pub confirm_close: bool,
 }
 
-fn ready(page: &pulls::View) -> bool {
+pub(crate) fn ready(page: &pulls::View) -> bool {
     use ftll_protocol::git::{PrChecks, PrReview, PrState};
     page.row.state == PrState::Open
         && page.row.review == PrReview::Approved
@@ -391,6 +391,44 @@ impl State {
             self.pulls.confirm_close = false;
         }
         self.pulls_select(number);
+    }
+
+    /// The project behind a linked GitHub PR must match before using a
+    /// project-scoped page or carrying its head into a merge confirmation.
+    pub(crate) fn linked_repository(&self, project: &ProjectId, pr: &ftll_protocol::git::ThreadPr) -> bool {
+        self.store
+            .shell
+            .projects
+            .iter()
+            .find(|p| &p.id == project)
+            .and_then(list_state::github_repo)
+            .is_some_and(|repo| {
+                pr.url
+                    .eq_ignore_ascii_case(&format!("https://github.com/{repo}/pull/{}", pr.number))
+            })
+    }
+
+    pub(crate) fn open_linked_files(&mut self, project: ProjectId, number: u64) {
+        self.pulls.kind = Kind::Pulls;
+        self.open_pulls(project);
+        self.open_pull(number);
+        self.pulls_tab(Tab::Files);
+    }
+
+    pub(crate) fn open_linked_merge(&mut self, project: ProjectId, page: pulls::View) {
+        if !ready(&page)
+            || self.pulls.acting.is_some()
+            || !self
+                .thread_pr()
+                .is_some_and(|pr| pr.url == page.url && self.linked_repository(&project, pr))
+        {
+            return;
+        }
+        self.pulls.kind = Kind::Pulls;
+        self.open_pulls(project);
+        self.open_pull(page.row.number);
+        self.pulls.page = Some(Box::new(page));
+        self.pulls_ask_merge(true);
     }
 
     /// Opens pull request `number` at the right and reads its page.

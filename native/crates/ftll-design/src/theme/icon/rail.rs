@@ -59,3 +59,6 @@ glyph!(
     ACCOUNT,
     r#"<circle cx="10" cy="6" r="3"/><path d="M4 18v-1a6 5 0 0 1 12 0v1"/>"#
 );
+
+glyph!(REFRESH, r#"<path d="M16.5 8A7 7 0 1 0 16 14M16.5 3V8H11.5"/>"#);
+glyph!(UP, r#"<path d="m5 12 5-5 5 5"/>"#);

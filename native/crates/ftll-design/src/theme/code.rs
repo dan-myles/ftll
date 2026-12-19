@@ -105,3 +105,29 @@ pub fn approval(th: &Theme, card: El) -> El {
         .fill(fill)
         .border(1., edge)
 }
+
+pub const INSPECTOR: f32 = 540.;
+
+pub fn tab(th: &Theme, key: &str, name: &str, glyph: &'static rune::Icon, named: bool, selected: bool) -> El {
+    use super::{icon, motion, text};
+    let ink = if selected { th.ink } else { th.ink3 };
+    let button = rune::row()
+        .key(format!("panel-tab-{key}"))
+        .role("tab")
+        .label(name.to_owned())
+        .help(name.to_owned())
+        .a11y_selected(selected)
+        .focusable(true)
+        .hit()
+        .h_full()
+        .px(if named { 10. } else { 6. })
+        .gap(7.)
+        .center_y()
+        .child(icon::small(glyph, ink))
+        .children(named.then(|| text::line(th, name, brand::geist(13., 450., 20.)).color(ink)));
+    if selected {
+        button.border_sides([0., 0., 2., 0.], brand::palette(th).copper)
+    } else {
+        motion::hover(button, th.hover)
+    }
+}

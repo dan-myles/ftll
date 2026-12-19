@@ -7,8 +7,8 @@ use ftll_design::theme::brand;
 use ftll_protocol::git::{Forge, GitAction, PrChecks, PrReview, PrState};
 use rune::{El, Tx, col, el, row, text_input};
 
-use super::Tab;
 use super::actions::{self, Facts};
+use super::{Tab, inspector};
 use crate::app::State;
 use crate::theme::glass::{self, Admission, BlurSlot};
 use crate::theme::parts::{self, Keys, Look, Tone};
@@ -1029,13 +1029,12 @@ fn check_row(th: &Theme, key: &str, mark: Status, name: &str, detail: String) ->
     row()
         .key(key.to_owned())
         .w_full()
-        .min_h(47.)
-        .border_sides(glass::TOP, th.line)
+        .min_h(34.)
         .gap(10.)
         .center_y()
         .child(parts::mark(th, mark))
         .child(
-            text::clipped(th, name, brand::geist(14., 400., 21.))
+            text::clipped(th, name, brand::geist(13., 400., 21.))
                 .color(th.ink)
                 .grow(1.)
                 .shrink(),
@@ -1161,39 +1160,126 @@ fn unlinked(s: &State, th: &Theme) -> El {
 }
 
 /// The linked PR from the last sync. Nothing here starts an extra GitHub read on mount.
+pub(crate) fn linked_card(s: &State, th: &Theme) -> Option<El> {
+    let pr = s.thread_pr()?;
+    let p = brand::palette(th);
+    let number = format!("#{}", pr.number);
+    let state = if s.merge_ready() {
+        localized!(th, "Ready to merge", "Listo para fusionar")
+    } else {
+        th.tr(actions::state_text(pr.state)).to_owned()
+    };
+    let files = inspector::page(s).map(|page| (page.files.len(), page.row.additions, page.row.deletions));
+    Some(
+        motion::hover(
+            col()
+                .key("linked-pr")
+                .role("button")
+                .hit()
+                .focusable(true)
+                .label(format!("{number} {}", pr.title))
+                .w_full()
+                .mt(16.)
+                .px(16.)
+                .py(12.)
+                .gap(8.)
+                .radius(brand::RADIUS_PROJECT)
+                .border(1., th.line)
+                .fill(ftll_design::theme::code::bar(th))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(9.)
+                        .center_y()
+                        .child(icon::icon(&icon::GIT_PULL_REQUEST, p.sage))
+                        .child(text::line(th, number, text::UI).color(p.sage))
+                        .child(
+                            text::clipped(th, &pr.title, brand::geist(14., 500., 22.))
+                                .color(th.ink)
+                                .grow(1.)
+                                .shrink(),
+                        )
+                        .child(icon::small(&icon::CHEVRON_RIGHT, th.ink3)),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .pl(25.)
+                        .center_y()
+                        .gap(10.)
+                        .child(
+                            text::clipped(th, state, text::UI)
+                                .color(th.ink2)
+                                .grow(1.)
+                                .shrink(),
+                        )
+                        .children(files.map(|(n, adds, dels)| {
+                            row()
+                                .gap(9.)
+                                .center_y()
+                                .child(
+                                    text::line(th, localized!(th, "{n} files", "{n} archivos"), text::UI)
+                                        .color(th.ink3),
+                                )
+                                .child(crate::thread::diff::counts(th, adds, dels))
+                        })),
+                ),
+            th.hover,
+        )
+        .on_press(|s: &mut State| s.toggle_panel(Tab::Pr)),
+    )
+}
+
 pub fn tab(s: &State, th: &Theme) -> El {
-    let language = th.language;
     let mut out = col()
         .key("pr-tab")
         .scroll(Default::default())
         .w_full()
         .grow(1.)
-        .padding(space::X6)
-        .gap(18.);
+        .shrink()
+        .min_h(0.)
+        .px(22.)
+        .py(15.);
     let Some(pr) = s.thread_pr() else {
         return out.child(unlinked(s, th));
     };
     if let Some(settings) = super::autopilot::settings_panel(s, th) {
         return out.child(settings);
     }
-    let mut branch = format!("#{}", pr.number);
-    if pr.state != PrState::Open {
-        branch.push_str(&format!(" · {}", th.tr(actions::state_text(pr.state))));
-    }
-    if !pr.head.is_empty() {
-        branch.push_str(&format!(" · {} → {}", pr.head, pr.base));
-    }
+    let page = inspector::page(s);
     out = out
-        .child(
-            text::para(th, pr.title.clone(), brand::geist(24., 480., 36.))
-                .key("pr-head")
-                .color(th.ink),
-        )
-        .child(
-            text::clipped(th, branch, brand::mono(12., 400., 18.))
-                .key("pr-branch")
-                .color(th.ink2),
+        .child(inspector::header(th, pr))
+        .children(page.map(|page| inspector::summary(th, page)));
+    let (mark, state) = checks_of(pr.checks);
+    let count = pr.check_rows.len();
+    if count > 0 {
+        let title = if pr.more_checks == 0
+            && pr.checks == PrChecks::Passing
+            && count > 1
+            && pr
+                .check_rows
+                .iter()
+                .all(|c| c.outcome == ftll_protocol::pulls::CheckOutcome::Passed)
+        {
+            localized!(
+                th,
+                "All {count} checks passed",
+                "Se superaron las {count} comprobaciones"
+            )
+        } else {
+            format!("{} · {}", th.tr("Checks"), th.tr(state))
+        };
+        out = out.child(
+            row()
+                .w_full()
+                .h(48.)
+                .gap(10.)
+                .center_y()
+                .border_sides(glass::TOP, th.line)
+                .child(parts::mark(th, mark))
+                .child(text::line(th, title, brand::geist(14., 500., 22.)).color(th.ink)),
         );
+    }
     let now = s.sidebar.now();
     for (i, check) in pr.check_rows.iter().enumerate() {
         let (mark, detail) = check_detail(th, check, now);
@@ -1215,84 +1301,115 @@ pub fn tab(s: &State, th: &Theme) -> El {
         PrReview::None if requested => (Status::Running, "Review requested"),
         PrReview::None => (Status::Idle, review_of(pr.review)),
     };
-    let url = pr.url.clone();
+    let value = if requested {
+        format!("{} · {}", th.tr(title), pr.requested.join(", "))
+    } else {
+        th.tr(title).to_owned()
+    };
     out = out.child(
-        row()
+        inspector::status(th, th.tr("Review"), &value, mark)
             .key("pr-review")
-            .w_full()
-            .min_h(70.)
-            .border_sides(glass::TOP, th.line)
-            .gap(space::X3)
-            .center_y()
-            .child(parts::mark(th, mark))
-            .child(
-                col()
-                    .grow(1.)
-                    .shrink()
-                    .child(text::para(th, th.tr(title), brand::geist(15., 500., 23.)).color(th.ink))
-                    .children(requested.then(|| {
-                        let names = pr.requested.join(", ");
-                        text::clipped(
-                            th,
-                            localized!(th, "Waiting for {names}", "Esperando a {names}"),
-                            brand::geist(13., 400., 20.),
-                        )
-                        .color(th.ink2)
-                    })),
-            )
-            .child(
-                theme::button(th, "pr-open", th.tr("Open PR"), Tone::Secondary).on_press_tx(
-                    move |s: &mut State, tx: &mut Tx| {
-                        if tx.open_url(&url).is_err() {
-                            tx.copy(url.clone());
-                            s.transcript.toast = Some(localized!(language, "Copied {url}", "Se copió {url}"));
-                        }
-                    },
-                ),
-            ),
+            .mt(12.),
     );
+    if let Some(status) = s.git_status() {
+        let (mark, label) = if status.changed() == 0 {
+            (Status::Done, localized!(th, "Clean", "Limpio"))
+        } else {
+            (
+                Status::Idle,
+                localized!(th, "{} changed", "{} con cambios", status.changed()),
+            )
+        };
+        out = out.child(inspector::status(
+            th,
+            &localized!(th, "Working tree", "Árbol de trabajo"),
+            &label,
+            mark,
+        ));
+    }
+    if let Some(page) = page {
+        use ftll_protocol::pulls::Mergeable;
+        let (mark, label) = match page.mergeable {
+            Mergeable::Clean => (Status::Done, localized!(th, "None", "Ninguno")),
+            Mergeable::Conflicting => (Status::Failed, localized!(th, "Conflicts", "Conflictos")),
+            Mergeable::Behind => (Status::Idle, localized!(th, "Behind base", "Rama atrasada")),
+            Mergeable::Blocked => (Status::Idle, localized!(th, "Blocked", "Bloqueado")),
+            Mergeable::Unknown => (Status::Idle, localized!(th, "Unknown", "Desconocido")),
+        };
+        out = out.child(inspector::status(
+            th,
+            &localized!(th, "Merge conflicts", "Conflictos de fusión"),
+            &label,
+            mark,
+        ));
+    }
     let number = pr.number;
     let mut actions = row()
         .key("pr-actions")
         .w_full()
         .center_y()
-        .gap(space::X2)
+        .gap(4.)
+        .flex_wrap()
         .border_sides(glass::TOP, th.line)
-        .pt(18.)
-        .child(el().grow(1.))
+        .pt(8.)
         .child(
             theme::button(th, "pr-files", th.tr("View files"), Tone::Quiet).on_press(move |s: &mut State| {
-                s.pulls.kind = crate::pulls::Kind::Pulls;
-                s.open_pulls_here();
-                s.pulls_select(number);
-                s.pulls_tab(crate::pulls::Tab::Files);
+                if let Some(project) = s.current_project() {
+                    s.open_linked_files(project, number);
+                }
             }),
         );
     if !super::autopilot::active(s) && (pr.state.is_open() || pr.watch) {
         let label = if pr.watch { "Stop watching" } else { "Watch checks" };
         actions = actions.child(
-            theme::button(th, "pr-watch", th.tr(label), Tone::Primary)
+            theme::button(th, "pr-watch", th.tr(label), Tone::Quiet)
                 .label(th.tr("Send failing checks and new comments to the agent"))
                 .on_press(State::toggle_pr_watch),
         );
     }
-    out.child(actions).children(super::autopilot::panel(s, th)).child(
-        row()
-            .w_full()
-            .gap(space::X1)
-            .center_y()
+    actions = actions
+        .child(
+            theme::button(th, "pr-all", th.tr("All pull requests"), Tone::Quiet).on_press(|s: &mut State| {
+                s.pulls.kind = crate::pulls::Kind::Pulls;
+                s.open_pulls_here();
+            }),
+        )
+        .child(theme::button(th, "pr-unlink", th.tr("Unlink"), Tone::Quiet).on_press(State::unlink_pr));
+    out = out.child(actions).children(super::autopilot::panel(s, th));
+    let can_merge = s.merge_ready();
+    let mut foot = row()
+        .w_full()
+        .min_h(66.)
+        .px(16.)
+        .gap(8.)
+        .center_y()
+        .border_sides(glass::TOP, th.line);
+    if can_merge {
+        foot = foot
+            .child(icon::icon(&icon::GIT_BRANCH, brand::palette(th).sage))
             .child(
-                theme::button(th, "pr-all", th.tr("All pull requests"), Tone::Quiet).on_press(
-                    |s: &mut State| {
-                        s.pulls.kind = crate::pulls::Kind::Pulls;
-                        s.open_pulls_here();
-                    },
-                ),
-            )
-            .child(el().grow(1.))
-            .child(theme::button(th, "pr-refresh", th.tr("Refresh"), Tone::Quiet).on_press(State::refresh_pr))
-            .child(theme::button(th, "pr-unlink", th.tr("Unlink"), Tone::Quiet).on_press(State::unlink_pr)),
-    )
+                text::clipped(
+                    th,
+                    localized!(th, "Ready to merge", "Listo para fusionar"),
+                    brand::geist(14., 500., 22.),
+                )
+                .color(th.ink)
+                .shrink(),
+            );
+    }
+    foot = foot
+        .child(el().grow(1.))
+        .child(theme::button(th, "pr-refresh", th.tr("Refresh"), Tone::Quiet).on_press(State::refresh_pr));
+    if can_merge {
+        foot = foot.child(
+            parts::Button::new(localized!(th, "Merge pull request…", "Fusionar solicitud…"))
+                .tone(Tone::Primary)
+                .build_paper(th)
+                .key("pr-merge")
+                .on_press(inspector::review),
+        );
+    }
+    col().w_full().grow(1.).min_h(0.).child(out).child(foot)
 }
 
 fn connect(s: &State, th: &Theme) -> El {

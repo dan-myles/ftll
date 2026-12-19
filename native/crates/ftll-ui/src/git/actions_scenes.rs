@@ -379,3 +379,73 @@ pub fn commit_changes(s: &mut State) {
         .collect();
     s.git.actions.sheet = Some(sheet);
 }
+
+pub(crate) fn ready_to_merge(s: &mut State, files: Vec<ftll_protocol::git::DiffFile>) {
+    use ftll_protocol::git::ThreadCheck;
+    use ftll_protocol::pulls::{CheckOutcome, File, Mergeable};
+    github(s);
+    let thread: ThreadId = THREAD.into();
+    s.git.actions.forge.insert(thread.clone(), ready());
+    let mut linked = pr(PrChecks::Passing, false);
+    linked.review = PrReview::Approved;
+    linked.title = "Show the first reply token immediately".into();
+    linked.head = "feat/first-token".into();
+    linked.check_rows = ["Formatting", "Clippy", "Tests"]
+        .map(|name| ThreadCheck {
+            name: name.into(),
+            outcome: CheckOutcome::Passed,
+            started: None,
+            completed: None,
+        })
+        .into();
+    link(s, Some(linked.clone()));
+    let mut page = crate::pulls::scenes::page();
+    page.row.number = linked.number;
+    page.row.head = linked.head.clone();
+    page.row.base = linked.base.clone();
+    page.row.title = linked.title.clone();
+    page.row.state = linked.state;
+    page.row.checks = linked.checks;
+    page.row.review = linked.review;
+    page.url = linked.url.clone();
+    page.body = concat!(
+        "Send the first text delta of each run immediately. ",
+        "Keep batching later deltas every 33 ms to limit redraws."
+    )
+    .into();
+    page.mergeable = Mergeable::Clean;
+    page.files = files
+        .into_iter()
+        .map(|f| File {
+            path: f.path,
+            change: f.change,
+            additions: f.additions,
+            deletions: f.deletions,
+        })
+        .collect();
+    page.row.additions = page.files.iter().map(|f| f.additions).sum();
+    page.row.deletions = page.files.iter().map(|f| f.deletions).sum();
+    page.requested.clear();
+    page.remarks.clear();
+    page.checks = linked
+        .check_rows
+        .iter()
+        .map(|c| ftll_protocol::pulls::Check {
+            name: c.name.clone(),
+            outcome: c.outcome,
+            started: c.started,
+            completed: c.completed,
+            summary: None,
+            url: None,
+        })
+        .collect();
+    s.git.open = true;
+    s.git.tab = Tab::Pr;
+    s.git.inspector = Some(super::inspector::Inspector {
+        thread,
+        project: s.current_project().unwrap(),
+        link: linked,
+        reading: None,
+        page: Some(Box::new(page)),
+    });
+}

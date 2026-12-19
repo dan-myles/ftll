@@ -394,7 +394,7 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
     // A new thread can still choose its host.
     chips = chips.children(crate::machines::host::chip(s, th));
     // Approvals: the thread's runtime mode, the access chip (its keys in its tooltip), its menu.
-    let access = crate::approvals::picker(s, th, !roomy(size::MEASURE_MIN));
+    let access = crate::approvals::picker(s, th, !roomy(390.));
     let mut bar = row()
         .w_full()
         .gap(space::X1)
