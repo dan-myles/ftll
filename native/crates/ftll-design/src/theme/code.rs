@@ -1,0 +1,64 @@
+//! Code mode and the window controls shared with Construct.
+use super::{Texture, Theme, brand, glass, size, swatch};
+use rune::{Color, El, ImageFilter, Pixels, Shadow, el};
+use std::sync::LazyLock;
+
+pub const KEY: f32 = 44.;
+pub const RAIL_WIDTH: f32 = 58.;
+pub const KEY_RADIUS: f32 = 8.;
+pub const GAP: f32 = 6.;
+
+pub fn bar(th: &Theme) -> Color {
+    if th.dark { swatch("#101215") } else { th.panel }
+}
+
+pub fn selected(th: &Theme) -> (Color, Color, Color) {
+    if th.dark {
+        (swatch("#48352A"), swatch("#77523D"), swatch("#F1B28B"))
+    } else {
+        (swatch("#F5E2D5"), swatch("#C2977B"), swatch("#843E1D"))
+    }
+}
+
+pub fn frost(th: &Theme, e: El, lights: bool) -> El {
+    let (fill, edge, r, blur, opacity) = if lights {
+        ("#171B21", "#3B4149", 20., 26., 0.76)
+    } else {
+        ("#1C2026", "#3C424B", 12., 24., 0.65)
+    };
+    let (fill, edge) = if th.dark {
+        (swatch(fill), swatch(edge))
+    } else {
+        (th.raised, th.line_strong)
+    };
+    let e = e.radius(r).border(1., edge).box_shadow(Shadow {
+        y: if lights { 12. } else { 10. },
+        blur: if lights { 34. } else { 28. },
+        color: th.shadow.alpha(if th.dark { 0.25 } else { 0.11 }),
+        ..Default::default()
+    });
+    if th.solid {
+        e.fill(fill)
+    } else {
+        e.fill(fill.alpha(opacity)).backdrop_blur(blur)
+    }
+}
+
+pub fn channel(th: &Theme) -> El {
+    static DITHER: LazyLock<Pixels> =
+        LazyLock::new(|| brand::decode(include_bytes!("../../assets/brand/code-channel.png")));
+    let e = el()
+        .w(size::RAIL)
+        .h_full()
+        .border_sides(glass::RIGHT, th.line)
+        .fill(if th.dark { swatch("#0F1114") } else { th.panel });
+    if th.solid || th.texture == Texture::Off {
+        return e;
+    }
+    e.child(
+        el().w_full()
+            .h_full()
+            .pixels(&DITHER)
+            .image_filter(ImageFilter::Nearest),
+    )
+}

@@ -1,20 +1,17 @@
-//! The rail stays put when the thread list folds away.
+//! The shared mode switch and the destinations that stay available with the sidebar hidden.
 use crate::app::State;
 use crate::i18n::Translate;
-use crate::theme::{Theme, glass, icon, motion, radius, size, space, text};
+use crate::theme::{Theme, icon, motion, size, space, text};
+use ftll_design::theme::{brand, code};
 use rune::{Current, El, Tx, col, el};
 
 use super::View;
 
-const KEY: f32 = 36.;
-const GAP: f32 = 6.;
-const TOP: f32 = 10.;
-const FOOT: f32 = 14.;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Destination {
+    Construct,
+    Code,
     Inbox,
-    Threads,
     Swarms,
     Issues,
     Machines,
@@ -24,10 +21,12 @@ enum Destination {
 
 use Destination::*;
 
-const KEYS: [Destination; 6] = [Inbox, Threads, Swarms, Issues, Machines, Search];
+const KEYS: [Destination; 7] = [Construct, Code, Swarms, Machines, Issues, Inbox, Search];
 
 fn active(s: &State) -> Destination {
-    if s.sidebar.settings {
+    if s.chief_visible() {
+        Construct
+    } else if s.sidebar.settings {
         Settings
     } else if s.machines.open {
         Machines
@@ -38,107 +37,117 @@ fn active(s: &State) -> Destination {
     } else {
         match s.sidebar.view {
             View::Inbox => Inbox,
-            View::Threads => Threads,
+            View::Threads => Code,
             View::Search => Search,
         }
     }
 }
 
+fn show_code(s: &mut State, tx: &mut Tx, view: View) {
+    let chief = s.chief_selected();
+    s.show_thread_pane();
+    if chief {
+        let previous = s
+            .sidebar
+            .back
+            .iter()
+            .rev()
+            .chain(s.sidebar.tabs.iter().rev())
+            .find(|id| Some(*id) != s.chief_thread() && s.sidebar_thread(id).is_some())
+            .cloned();
+        if let Some(thread) = previous {
+            s.open_thread(thread);
+        } else {
+            s.deselect();
+        }
+    }
+    if view != View::Threads {
+        s.sidebar.closed = false;
+    }
+    s.show_view(view, tx);
+}
+
 fn button(th: &Theme, key: Destination, on: bool, waiting: usize) -> El {
     let (id, glyph, name) = match key {
-        Inbox => ("rail-inbox", &icon::rail::INBOX, "Inbox"),
-        Threads => ("rail-threads", &icon::rail::THREADS, "Threads"),
-        Swarms => ("rail-swarms", &icon::rail::SWARMS, "Swarms"),
-        Issues => ("rail-issues", &icon::rail::ISSUES, "Issues agents filed"),
-        Machines => ("rail-machines", &icon::rail::MACHINES, "Machines"),
-        Search => ("rail-search", &icon::rail::SEARCH, "Search"),
-        Settings => ("rail-settings", &icon::rail::SETTINGS, "Settings"),
+        Construct => ("rail-construct", None, "Construct"),
+        Code => ("rail-threads", Some(&icon::rail::CODE), "Code"),
+        Inbox => ("rail-inbox", Some(&icon::rail::INBOX), "Inbox"),
+        Swarms => ("rail-swarms", Some(&icon::rail::SWARMS), "Swarms"),
+        Issues => ("rail-issues", Some(&icon::rail::ISSUES), "Issues agents filed"),
+        Machines => ("rail-machines", Some(&icon::rail::MACHINES), "Machines"),
+        Search => ("rail-search", Some(&icon::rail::SEARCH), "Search"),
+        Settings => ("rail-settings", Some(&icon::rail::SETTINGS), "Settings"),
     };
     let label = match (key, waiting) {
         (Inbox, 1) => localized!(th, "Inbox, 1 waiting", "Bandeja, 1 pendiente"),
         (Inbox, n) if n > 1 => localized!(th, "Inbox, {n} waiting", "Bandeja, {n} pendientes"),
         _ => th.tr(name).to_owned(),
     };
+    let (fill, edge, ink) = code::selected(th);
     let base = el()
         .key(id)
-        .size(KEY, KEY)
-        .radius(radius::CONTROL)
+        .size(code::KEY, if key == Settings { size::THREAD } else { code::KEY })
+        .radius(code::KEY_RADIUS)
         .role("button")
         .help(label.clone())
         .label(label)
         .focusable(true)
         .hit()
         .center()
-        .child(rune::icon(glyph, icon::RAIL).color(if on { th.on_action } else { th.ink3 }));
-    let base = if on { base } else { motion::hover(base, th.hover) };
-    let base = match key {
-        Inbox | Threads | Search if on => base.current(Current::Page),
-        Inbox | Threads | Search => base,
-        _ => base.expanded(on),
+        .child(match glyph {
+            None => brand::construct(th, size::ROW),
+            Some(glyph) => {
+                rune::icon(glyph, icon::RAIL).color(if on { ink } else { brand::palette(th).silver })
+            }
+        });
+    let base = if on {
+        base.fill(fill).border(1., edge).current(Current::Page)
+    } else {
+        motion::hover(base, th.hover)
     };
-    let base = motion::press(base);
-    base.children((key == Inbox && waiting > 0).then(|| {
-        el().pin(None, Some(-3.), Some(-3.), None)
-            .key("rail-inbox-badge")
-            .h(text::FIGURE.line_height)
-            .min_w(text::FIGURE.line_height)
-            .px(space::X1)
-            .radius(radius::CONTROL)
-            .fill(ftll_design::theme::brand::palette(th).signal_fill)
-            .center()
-            .child(motion::count(
-                th,
-                "rail-inbox-count",
-                waiting,
-                text::READING,
-                th.on_signal,
-            ))
-    }))
-    .on_press_tx(move |s: &mut State, tx: &mut Tx| match key {
-        Inbox => s.show_view(View::Inbox, tx),
-        Threads => s.show_view(View::Threads, tx),
-        Search => s.show_view(View::Search, tx),
-        Swarms => s.toggle_swarms(),
-        Issues => s.toggle_feedback(),
-        Machines => s.toggle_machines(),
-        Settings => s.toggle_settings(),
-    })
+    motion::press(base)
+        .children((key == Inbox && waiting > 0).then(|| {
+            el().pin(None, Some(0.), Some(0.), None)
+                .key("rail-inbox-badge")
+                .child(motion::count(
+                    th,
+                    "rail-inbox-count",
+                    waiting,
+                    text::FIGURE,
+                    th.signal,
+                ))
+        }))
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| match key {
+            Construct if !s.chief_visible() => s.open_chief(),
+            Construct => (),
+            Code => show_code(s, tx, View::Threads),
+            Inbox => show_code(s, tx, View::Inbox),
+            Search => show_code(s, tx, View::Search),
+            Swarms => s.toggle_swarms(),
+            Issues => s.toggle_feedback(),
+            Machines => s.toggle_machines(),
+            Settings => s.toggle_settings(),
+        })
 }
 
 pub fn view(s: &State, th: &Theme, inbox: usize, bar: f32) -> El {
-    buttons(s, th, inbox, bar + TOP)
-        .fill(th.rail)
-        .child(el().absolute(size::RAIL - 1., bar).w(1.).h_full().fill(th.line))
+    el().w(size::RAIL).h_full().pt(bar).child(chrome(s, th, inbox))
 }
 
 pub fn chrome(s: &State, th: &Theme, inbox: usize) -> El {
-    buttons(s, th, inbox, TOP).border_sides(glass::RIGHT, th.line)
-}
-
-fn buttons(s: &State, th: &Theme, inbox: usize, top: f32) -> El {
     let active = active(s);
-    let x = (size::RAIL - KEY) / 2.;
-    // One highlight travels behind the keys, including the separate Settings key at the foot.
-    let lit = el()
-        .key("rail-lit")
-        .size(KEY, KEY)
-        .radius(radius::CONTROL)
-        .fill(th.action)
-        .motion(motion::SNAP);
-    let lit = match KEYS.iter().position(|k| *k == active) {
-        Some(i) => lit.absolute(x, top + i as f32 * (KEY + GAP)),
-        None => lit.pin(Some(x), None, None, Some(FOOT)),
-    };
-    col()
+    let rail = col()
         .key("rail")
+        .w(code::RAIL_WIDTH)
+        .py(code::GAP)
+        .gap(code::GAP)
+        .items_center()
+        .children(KEYS.map(|key| button(th, key, key == active, inbox)))
+        .child(el().w(space::X6).h(1.).fill(th.line_strong))
+        .child(button(th, Settings, active == Settings, inbox));
+    el().absolute(0., 0.)
         .w(size::RAIL)
         .h_full()
-        .pt(top)
-        .pb(FOOT)
-        .gap(GAP)
-        .items_center()
-        .child(lit)
-        .children(KEYS.map(|key| button(th, key, key == active, inbox)))
-        .child(el().grow(1.))
-        .child(button(th, Settings, active == Settings, inbox))
+        .center()
+        .child(code::frost(th, rail, false))
 }

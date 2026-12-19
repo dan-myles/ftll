@@ -43,3 +43,9 @@ glyph!(
     SETTINGS,
     r#"<path d="M3 6H6M10 6H17M3 14H11M15 14H17M6 4H10V8H6ZM11 12H15V16H11Z"/>"#
 );
+
+pub static CODE: Icon = Icon {
+    name: "ftll-rail-code",
+    view: super::GRID,
+    body: r#"<path d="M7 6L1.5 12L7 18M17 6L22.5 12L17 18M14.5 3L9.5 21" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};

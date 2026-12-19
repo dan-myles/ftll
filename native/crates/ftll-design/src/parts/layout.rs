@@ -176,7 +176,7 @@ pub struct LFrame {
 }
 
 /// The L frame's top bar: the traffic lights' row, its centre line theirs.
-pub const L_BAR: f32 = size::BAR;
+pub const L_BAR: f32 = 50.;
 /// The rail, list and header meet at a square joint.
 pub const L_CORNER: f32 = radius::PIXEL;
 
@@ -272,19 +272,26 @@ pub fn l_frame(th: &Theme, look: WindowLook, window_size: (f32, f32), f: LFrame)
         col()
             .w_full()
             .h_full()
-            .child(f.bar.w_full().h(L_BAR).border_sides(glass::BOTTOM, th.line))
+            .child(
+                f.bar
+                    .w_full()
+                    .h(L_BAR)
+                    .fill(crate::theme::code::bar(th))
+                    .border_sides(glass::BOTTOM, th.line),
+            )
             .child(
                 row()
                     .w_full()
                     .grow(1.0)
                     .shrink()
                     .min_h(0.0)
-                    .child(f.rail.w(size::RAIL).h_full())
+                    .child(crate::theme::code::channel(th))
                     .child(inset),
             ),
     )
+    .child(f.rail)
     .children(f.overlays)
-    .children(crate::window::stand_ins())
+    .child(crate::window::traffic_lights(th))
 }
 
 /// What a window `width` points wide has room for. The main column always keeps

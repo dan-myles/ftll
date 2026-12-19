@@ -4,6 +4,7 @@
 
 pub mod backdrop;
 pub mod brand;
+pub mod code;
 pub mod connection;
 pub mod dither;
 pub mod elevation;
@@ -62,13 +63,13 @@ pub mod size {
     pub const CONTROL_LG: f32 = 38.0;
     /// The title row of a region: the sidebar's and the main column's bars, a pane's head.
     pub const BAR: f32 = 44.0;
-    pub const SIDEBAR: f32 = 288.0;
+    pub const SIDEBAR: f32 = 252.0;
     /// Two lines at the default greeting size, beside the observatory.
     pub const GREETING: f32 = 440.0;
     /// Minimum width of a machine column and its load meter.
     pub const MACHINE: f32 = 300.0;
-    /// The icon rail beside the sidebar's list: a 36 pt button and 8 on either side.
-    pub const RAIL: f32 = 52.0;
+    /// The mode rail and its margins.
+    pub const RAIL: f32 = 84.0;
     /// Home and Inbox in Paper.
     pub const INBOX_ROW: f32 = 62.;
     pub const HOME_WIDTH: f32 = 836.;
