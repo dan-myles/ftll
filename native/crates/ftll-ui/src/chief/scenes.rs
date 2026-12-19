@@ -578,6 +578,11 @@ pub fn construct_live(s: &mut State) {
     s.chief.opening = true;
 }
 
+/// The Inbox on a live link (`--realtime`): its first entry opens once the queue arrives.
+pub fn inbox_live(s: &mut State) {
+    s.enter_inbox();
+}
+
 /// Nothing needs Dan: G3's gallery 08, a calm line centred on the canvas.
 pub fn canvas_quiet(s: &mut State) {
     today(s);
