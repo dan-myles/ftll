@@ -1,6 +1,6 @@
 //! The construct's wake loops (hubs, captains, batches): plan, do each planned action at most once
-//! at a time, hold back an action that failed for a while, and plan again on the hub's signal or
-//! at the time the plan names.
+//! at a time, hold back an action that failed for a while, longer each time it fails again, and
+//! plan again on the hub's signal or at the time the plan names.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -12,7 +12,9 @@ use tokio::time::Instant;
 use crate::hub::Signal;
 
 /// How long an action that failed waits before it is done again, and the plan after a failed plan.
+/// Each failure in a row doubles an action's wait, up to [`MAX_BACKOFF`].
 const BACKOFF: Duration = Duration::from_secs(5);
+const MAX_BACKOFF: Duration = Duration::from_secs(300);
 /// How long a loop sleeps with nothing planned and no signal.
 const IDLE: Duration = Duration::from_secs(30);
 
@@ -44,11 +46,39 @@ pub(crate) trait Wake: 'static {
     fn execute(host: &Arc<Self::Host>, action: Self::Action) -> impl Future<Output = bool> + Send;
 }
 
-/// What a loop is doing and when it may try a failed action again.
+/// What a loop is doing, and when it may try a failed action again with how many times in a
+/// row it failed.
 #[derive(Default)]
 struct Doing {
     running: HashSet<String>,
-    later: HashMap<String, Instant>,
+    later: HashMap<String, (Instant, u32)>,
+}
+
+impl Doing {
+    /// Records how `key`'s action went: a failure holds it back for [`backoff`], and success
+    /// forgets its failures.
+    fn finished(&mut self, key: String, went: bool) {
+        self.running.remove(&key);
+        if went {
+            self.later.remove(&key);
+        } else {
+            let failures = self.later.get(&key).map_or(0, |(_, n)| *n).saturating_add(1);
+            self.later
+                .insert(key, (Instant::now() + backoff(failures), failures));
+        }
+    }
+
+    /// Forgets failures whose action wasn't planned again for well past its longest wait: done or
+    /// gone.
+    fn prune(&mut self, now: Instant) {
+        self.later.retain(|_, (at, _)| *at + MAX_BACKOFF * 2 > now);
+    }
+}
+
+/// The wait after `failures` failures in a row: [`BACKOFF`], doubled for each after the first.
+fn backoff(failures: u32) -> Duration {
+    let doublings = failures.saturating_sub(1).min(16);
+    BACKOFF.saturating_mul(1 << doublings).min(MAX_BACKOFF)
 }
 
 /// Runs `W`'s loop for as long as its host lives.
@@ -63,6 +93,10 @@ pub(crate) async fn run<W: Wake>(host: Weak<W::Host>) {
         let mut sleep = IDLE;
         match W::plan(&strong).await {
             Ok(plan) => {
+                doing
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .prune(Instant::now());
                 if plan.changed {
                     W::signal(&strong).bump();
                 }
@@ -77,25 +111,21 @@ pub(crate) async fn run<W: Wake>(host: Weak<W::Host>) {
                         if doing.running.contains(&key) {
                             continue;
                         }
-                        if let Some(at) = doing.later.get(&key) {
-                            if *at > Instant::now() {
-                                sleep = sleep.min(*at - Instant::now());
-                                continue;
-                            }
-                            doing.later.remove(&key);
+                        if let Some((at, _)) = doing.later.get(&key)
+                            && *at > Instant::now()
+                        {
+                            sleep = sleep.min(*at - Instant::now());
+                            continue;
                         }
                         doing.running.insert(key.clone());
                     }
                     let (host, doing) = (strong.clone(), doing.clone());
                     tokio::spawn(async move {
                         let went = W::execute(&host, action).await;
-                        {
-                            let mut held = doing.lock().unwrap_or_else(PoisonError::into_inner);
-                            held.running.remove(&key);
-                            if !went {
-                                held.later.insert(key, Instant::now() + BACKOFF);
-                            }
-                        }
+                        doing
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .finished(key, went);
                         W::signal(&host).bump();
                     });
                 }

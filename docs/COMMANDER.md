@@ -1631,7 +1631,8 @@ As built (H1):
 - **Breaker** (`hub/breaker.rs`): as §3.3; sources are named by title in the alert. Trips stop the
   loop (with an `until` for churn and the hourly cap); Resume is `hub.reset`.
 - **PM threads and the profile.** Placed once per request id (`hub/<project>/pm/<n>`, machine
-  fixed before sending): the pinned machine, else `Core::place` (home with a checkout, else the
+  fixed before sending; after a refusal, which the satellite keeps as the id's outcome, the next
+  try goes under `hub/<project>/pm/<n>/<try>`): the pinned machine, else `Core::place` (home with a checkout, else the
   least busy online one). `ftll-captain` is applied as the session's own permission rules (FTLL's
   fixed rules, then deny `shell` and `edit`), not an OpenCode agent: 2.4.6 fixes a session's agent
   at creation and applies session rules over the agent's, so an agent's denies would never hold.
@@ -1830,8 +1831,9 @@ profile denies it).
 - **The hub's machinery, scoped to a crew.** Its own tables mirror the hub's (`captains`,
   `captain_sessions`, `captain_inbox`, `captain_wakes`, `captain_feeds`); the steps are the hub's
   (`captain/wake.rs`), with the hub's breaker, rotation and wake message, under
-  `captain/<id>/thread/<n>` and `captain/<id>/wake/<wake>/<try>`. A second driver
-  (`captain::run`) runs beside the hub's on the same signal. Captains ride `subscribe_hub`
+  `captain/<id>/thread/<n>` (`/<try>` after a refusal) and `captain/<id>/wake/<wake>/<try>`. A
+  second driver (`captain::run`) runs beside the hub's on the same signal. Both drivers hold back
+  an action that failed for 5 s, doubling for each failure in a row up to 5 minutes. Captains ride `subscribe_hub`
   (`Hubs::captains`), one stream for the Swarms section.
 - **Crew.** A thread one of its threads launched with `ftll_thread` is in its crew from the launch's
   own record (`tool_children`), so a crash can't leave a launch out of it. A person adds a thread

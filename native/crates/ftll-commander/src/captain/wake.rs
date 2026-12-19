@@ -4,7 +4,8 @@
 //!
 //! 1. A stopping alert holds everything until a person resets it or its time passes.
 //! 2. With no orchestrator thread (or one being made), it is placed and made under a request id
-//!    fixed before it is sent (`captain/<id>/thread/<n>`), on a machine fixed with it.
+//!    fixed before it is sent (`captain/<id>/thread/<n>`), on a machine fixed with it. A refusal
+//!    tries again under the next (`captain/<id>/thread/<n>/<try>`).
 //! 3. While the captain works, nothing goes to it.
 //! 4. A wake claimed and not yet taken is sent again under the same id
 //!    (`captain/<id>/wake/<wake>/<try>`); a refusal tries again under the next.
@@ -82,8 +83,8 @@ impl Plan {
     }
 }
 
-fn thread_request(captain: &CaptainId, n: u32) -> RequestId {
-    RequestId(format!("captain/{captain}/thread/{n}"))
+fn thread_request(captain: &CaptainId, n: u32, attempt: u32) -> RequestId {
+    crate::hub::attempt_request(format!("captain/{captain}/thread/{n}"), attempt)
 }
 
 fn wake_request(captain: &CaptainId, wake: i64, attempt: u32) -> RequestId {
@@ -211,10 +212,11 @@ fn plan_one(core: &mut Core, mut row: Row, now: Millis, plan: &mut Plan) -> crat
             return Ok(());
         };
         let placing = Placing {
-            request: thread_request(&id, row.sessions + 1),
+            request: thread_request(&id, row.sessions + 1, 0),
             machine,
             model: row.settings.model.clone(),
             reason: "start".into(),
+            attempt: 0,
         };
         let json = serde_json::to_string(&placing)?;
         core.write(Vec::new(), |tx| {
@@ -451,10 +453,11 @@ fn claim(
             Rotate::Age => row.model.clone().or_else(|| row.settings.model.clone()),
         };
         placing = Some(Placing {
-            request: thread_request(&id, row.sessions + 1),
+            request: thread_request(&id, row.sessions + 1, 0),
             machine: machine.clone(),
             model,
             reason: rotate.reason().into(),
+            attempt: 0,
         });
     }
     let ids: Vec<i64> = waiting
@@ -567,6 +570,18 @@ pub fn started(
                 tx.execute(
                     "UPDATE captains SET placing = NULL WHERE id = ?1",
                     [captain.as_str()],
+                )?;
+                Ok(())
+            })?;
+        }
+        // The machine keeps a refusal for its request id: the next try goes under the next id.
+        Err(error) if Placing::refused(&error) => {
+            let next = placing.retry(|attempt| thread_request(captain, row.sessions + 1, attempt));
+            let (captain, json) = (captain.clone(), serde_json::to_string(&next)?);
+            core.write(Vec::new(), move |tx| {
+                tx.execute(
+                    "UPDATE captains SET placing = ?2 WHERE id = ?1",
+                    params![captain.as_str(), json],
                 )?;
                 Ok(())
             })?;

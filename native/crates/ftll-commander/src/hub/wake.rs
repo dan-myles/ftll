@@ -73,8 +73,8 @@ impl Plan {
     }
 }
 
-fn pm_request(project: &ProjectId, n: u32) -> RequestId {
-    RequestId(format!("hub/{project}/pm/{n}"))
+fn pm_request(project: &ProjectId, n: u32, attempt: u32) -> RequestId {
+    super::attempt_request(format!("hub/{project}/pm/{n}"), attempt)
 }
 
 fn wake_request(project: &ProjectId, wake: i64, attempt: u32) -> RequestId {
@@ -161,10 +161,11 @@ fn plan_one(core: &mut Core, mut row: Row, now: Millis, plan: &mut Plan) -> crat
             return Ok(());
         };
         let placing = Placing {
-            request: pm_request(&project, row.sessions + 1),
+            request: pm_request(&project, row.sessions + 1, 0),
             machine,
             model: row.settings.model.clone(),
             reason: "start".into(),
+            attempt: 0,
         };
         set_placing(core, &project, &placing)?;
         plan.changed = true;
@@ -393,10 +394,11 @@ fn claim(
             Rotate::Age => row.model.clone().or_else(|| row.settings.model.clone()),
         };
         placing = Some(Placing {
-            request: pm_request(&project, row.sessions + 1),
+            request: pm_request(&project, row.sessions + 1, 0),
             machine: machine.clone(),
             model,
             reason: rotate.reason().into(),
+            attempt: 0,
         });
     }
     let ids: Vec<i64> = waiting
@@ -451,8 +453,9 @@ fn claim(
 }
 
 /// Records how making the PM thread `placing` describes went. A thread made becomes the PM, and
-/// wakes waiting for one go to it. A machine gone offline gets the PM placed again; any other
-/// failure is tried again under the same id.
+/// wakes waiting for one go to it. A machine gone offline gets the PM placed again; a refusal is
+/// tried again under the next id, since the machine answers its id with the refusal from then
+/// on; any other failure is tried again under the same id.
 pub fn pm_outcome(
     core: &mut Core,
     project: &ProjectId,
@@ -520,6 +523,10 @@ pub fn pm_outcome(
                 )?;
                 Ok(())
             })?;
+        }
+        Err(error) if Placing::refused(&error) => {
+            let next = placing.retry(|attempt| pm_request(project, row.sessions + 1, attempt));
+            set_placing(core, project, &next)?;
         }
         Err(_) => {}
     }

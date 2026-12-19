@@ -257,6 +257,43 @@ pub struct Placing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     pub reason: String,
+    /// How many times the machine refused to make it. The satellite keeps a refusal as the
+    /// request's outcome and answers every repeat of the id with it, so each try after a refusal
+    /// goes under the next id ([`Placing::refused`]).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub attempt: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+impl Placing {
+    /// Whether `error` is the machine's answer, which it keeps for the request id: anything but
+    /// a link that went while sending (`Unreachable`, it may have run) or a reply that couldn't
+    /// be read (`Internal`, it may hold a thread). Neither leaves a refusal to replay.
+    pub fn refused(error: &RpcError) -> bool {
+        !matches!(error.code, ErrorCode::Unreachable | ErrorCode::Internal)
+    }
+
+    /// The same placing, to be tried again under `request`, the id for the next attempt.
+    pub fn retry(&self, request: impl FnOnce(u32) -> RequestId) -> Self {
+        let attempt = self.attempt + 1;
+        Self {
+            request: request(attempt),
+            attempt,
+            ..self.clone()
+        }
+    }
+}
+
+/// `base` for a placing's first attempt, and `base/<attempt>` for each one after a refusal.
+pub(crate) fn attempt_request(base: String, attempt: u32) -> RequestId {
+    if attempt == 0 {
+        RequestId(base)
+    } else {
+        RequestId(format!("{base}/{attempt}"))
+    }
 }
 
 /// One row of `hubs`.
