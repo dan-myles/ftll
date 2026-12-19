@@ -354,7 +354,8 @@ impl Server {
                 Ok(Err(error)) => tracing::debug!(probes, %error, "opencode serve isn't answering yet"),
                 Err(_) => tracing::debug!(probes, "an opencode serve probe timed out"),
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            let delay_ms = if probes <= 3 { 33 } else { 100 };
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
         }
     }
 
