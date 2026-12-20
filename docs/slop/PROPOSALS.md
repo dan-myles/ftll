@@ -124,7 +124,7 @@ with Paper's value winning where a role moves a pixel. Done as 14 roles in `ftll
 the count at zero. Fourteen rather than eight, because Paper's own boards separate these steps
 (12/13/14/15 pt text, the Construct's 18 pt question, a 17 pt headline, a 21 pt heading).
 
-## P8. `ftll-mcp`'s coverage table has no reader (open, 2026-12-20)
+## P8. `ftll-mcp`'s coverage table has no reader (done, 2026-12-20)
 
 **What.** `ftll_mcp::coverage` (646 lines) names, for every protocol command, request kind and app
 action, the agent tool action that reaches it or the reason it's left out. The tests that read it
@@ -136,7 +136,14 @@ PARITY.md's MCP row still say a test holds it, and common.md's "MCP coverage" ru
 record of what agents are kept from, with the claims rewritten to say no test checks it. Re-adding a
 check is out under the prototype rules. Check 9 exempts the file until this is decided.
 
-## P9. `ftll-design`'s rendered lint has no caller (open, 2026-12-20)
+**Decision.** Delete, from the coordinator, after checking that no value-carrying command it excluded
+(secrets, keys, sign-in, pairing, the vault: 23 commands) has an `ftll_*` tool action. None does:
+`request_secret` takes only a name, `build` names vault secrets as `secret:NAME` for the construct
+to inject, and the `vault` row is `account.list` (names and states). Done: the table, its exemption
+in check 9 and the claims in COMMANDER.md, PARITY.md and CONTRIBUTING.md are gone; common.md's rule
+now asks for the action or a reason in the commit.
+
+## P9. `ftll-design`'s rendered lint has no caller (done, 2026-12-20)
 
 **What.** `audit::render` (691 lines) has `lint`, `amber`, `layout`, `rows_aligned`, `min_readable`
 and `Problem`, the DESIGN-v3 §9.4 rendered checks, and no test or code calls them since the UI tests
@@ -146,3 +153,9 @@ Its sibling `audit::source` went this run, once its last entry point did.
 **Proposal.** Move `MAX_BLUR_SPAN` and the trace names to `theme` (they're tokens), delete the rest of
 `audit::render`, and reword about eight comments that say "the rendered lint" does something. This
 drops a design check the prototype phase isn't running, so it wants a yes.
+
+**Decision.** Yes, from the coordinator. Done: `MAX_BLUR_SPAN` is in `theme::glass` and the eight
+row trace names in the new `theme::trace`; `audit::render` is gone, with `Theme::roles` and the two
+role lists only it read. `audit` keeps `contrast`. The comments and design docs (v2-glass §8.3,
+DESIGN.md's audit lines) say the lints aren't run in the prototype phase.
+

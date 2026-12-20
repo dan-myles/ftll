@@ -2,6 +2,22 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-20, run 9 follow-up (coordinator decisions)
+
+**Fixed.**
+- P8: `ftll_mcp::coverage` is deleted. First, its 23 value-carrying exclusions (secrets, keys,
+  sign-in, pairing, the vault) were checked against every `ftll_*` tool, by command name and by
+  protocol variant: none is a tool action. Check 9's exemption and the claims that a test holds
+  coverage (the module doc, COMMANDER.md, PARITY.md, CONTRIBUTING.md) are gone.
+- P9: `audit::render` is deleted; `MAX_BLUR_SPAN` moved to `theme::glass` and the row trace names to
+  `theme::trace`. `Theme::roles`, `Palette::roles` and `syntax::roles` went with it (only the lint
+  read them). Comments and the design docs say the lints aren't run in the prototype phase.
+- No screen or behaviour change: the constants keep their values and the rows their trace names.
+
+**For later.** Eight `pub` constants in `ftll-design` that nothing names (`PANEL_TABS_FULL`,
+`CHIP_ALPHA`, `ICON_TILE`, `HERO_GAP`, `mark::BRAND`, `text::AUTHOR`, `SCATTER_SERIES`,
+`FONT_LICENSE`). Check 9 only reads functions; these predate the lint's removal.
+
 ## 2026-12-20, run 9
 
 **Since run 8.** Three commits after the type scale: the monogram's weight, the canvas's confirms
