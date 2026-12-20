@@ -26,6 +26,8 @@ pub const LEAD: TextStyle = geist(18., 450., 25.);
 pub const SUBHEAD: TextStyle = geist(17., 530., 24.);
 /// A screen's heading, and the Construct's voice.
 pub const HEADING: TextStyle = geist(21., 450., 28.);
+/// A heading that carries weight: a canvas headline, a monogram.
+pub const HEADING_STRONG: TextStyle = geist(21., 540., 28.);
 /// The one large line on an empty or first-run screen.
 pub const DISPLAY: TextStyle = geist(30., 480., 45.);
 

@@ -126,7 +126,7 @@ pub(super) fn details(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
             .to_string();
         let mark = match project.sidebar.icon {
             Some(icon) => rune::icon(glyph(icon), icon::RAIL).color(p.background),
-            None => text::line(th, monogram, font::HEADING).color(p.background),
+            None => text::line(th, monogram, font::HEADING_STRONG).color(p.background),
         };
         // origin can include credentials. Show a shareable address or only its repository key.
         let remote = match project.remote.as_deref() {
