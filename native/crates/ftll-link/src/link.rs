@@ -955,6 +955,16 @@ async fn put<W: AsyncWrite + Unpin>(writer: &mut W, bytes: &[u8], limit: Duratio
     }
 }
 
+async fn flush<W: AsyncWrite + Unpin>(writer: &mut W, limit: Duration) -> std::io::Result<()> {
+    match tokio::time::timeout(limit, writer.flush()).await {
+        Ok(result) => result,
+        Err(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "a flush stalled",
+        )),
+    }
+}
+
 async fn write_loop(
     shared: Arc<Shared>,
     writer: BoxWrite,
@@ -1008,15 +1018,7 @@ async fn write_loop(
                     Err(_) => break,
                 }
             }
-            match tokio::time::timeout(limit, writer.flush()).await {
-                Ok(result) => result?,
-                Err(_) => {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "a flush stalled",
-                    ));
-                }
-            }
+            flush(&mut writer, limit).await?;
         }
     }
     .await;
@@ -1383,15 +1385,7 @@ pub(crate) async fn lane_write_loop(
                     Err(_) => break,
                 }
             }
-            match tokio::time::timeout(limit, writer.flush()).await {
-                Ok(result) => result?,
-                Err(_) => {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "a flush stalled",
-                    ));
-                }
-            }
+            flush(&mut writer, limit).await?;
         }
     }
     .await;
