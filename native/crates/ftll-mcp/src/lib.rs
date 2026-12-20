@@ -18,7 +18,6 @@
 //! `ftll_thread`, `machine` is `ftll_machine`, `ask_user` is `ftll_ask_user`.
 
 // MCP for everything
-pub mod coverage;
 pub mod http;
 pub mod registry;
 pub mod rpc;

@@ -6,7 +6,6 @@
 //!
 //! Actions that need more than one command, or read the commander's own state (`thread wait`,
 //! `machine status`, `queue list`), are typed in their tool's module instead.
-//! [`crate::coverage`] holds both to the full list of commands and app actions.
 
 use serde_json::{Map, Value, json};
 

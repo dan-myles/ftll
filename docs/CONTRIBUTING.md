@@ -167,7 +167,7 @@ ftll/
 | `native/crates/ftll-store` | The event log, its projections and receipts, per-subject migrations |
 | `native/crates/ftll-keychain` | Device tokens in the macOS Keychain, the Secret Service, or a private file |
 | `native/crates/ftll-secrets` | Secrets kept by reference, and the stores that resolve them |
-| `native/crates/ftll-mcp` | FTLL's MCP server: agent tools, their registry, the loopback endpoint, coverage |
+| `native/crates/ftll-mcp` | FTLL's MCP server: agent tools, their registry, the loopback endpoint |
 | `native/crates/ftll-backend` | The interface agent backends implement |
 | `native/crates/ftll-opencode` | OpenCode as a backend |
 | `native/crates/ftll-chart` | Agents' charts: the spec, its bounds and layout |

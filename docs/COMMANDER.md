@@ -1092,7 +1092,7 @@ endpoint), `ftll-satellite/src/mcp.rs` (hosting, caller identity, forwarding),
   names centrally.
 
 **As built (unit M1, "MCP for everything").** Code: `native/crates/ftll-mcp/src/tools/{commands,fleet,
-thread,machines}.rs` and `coverage.rs`; `ftll-commander/src/tools/{agent,talk,output,fleet,
+thread,machines}.rs`; `ftll-commander/src/tools/{agent,talk,output,fleet,
 terminal,outside,thread,machines}.rs`, `server/agents.rs`; `native/apps/cli/src/agent.rs`. How to use it:
 [MCP.md](MCP.md).
 
@@ -1106,10 +1106,10 @@ terminal,outside,thread,machines}.rs`, `server/agents.rs`; `native/apps/cli/src/
   (`config.secret_set`, `tool.secret_answer`, `account.add_key`, `account.add_endpoint`, `automation.rotate_secret`),
   sign-in, changing accounts (agents list them by name and state only), pairing and trust, onboarding, the app's own view and look; any `secret`-like field in a
   reply is blanked.
-- **Coverage, kept true.** `ftll_mcp::coverage` names, for every command a client may send, every
-  request kind and every action in the app's registry, the tool action that does it or why agents
-  don't get it. Its tests read `ftll-protocol`'s source for every command name, and `ftll-ui`'s
-  test walks `keys::registry()`, so a new command or app action with neither fails the tests.
+- **Coverage, by hand.** A unit that adds a client command or app action adds its tool action, or
+  says in the commit why agents don't get it. No test checks this in the prototype phase (the
+  `ftll_mcp::coverage` table and its tests are gone). Commands that carry a value (keys, secrets,
+  sign-in codes, pairing) are never tool actions.
 - **Who may do what.** A thread's agent reads its own project's threads, changes itself and the
   threads it launched (not delete, clear, rewind or compact itself), messages any thread it may
   read, and launches in its own project with a runtime mode no looser than its own. Admin changes
@@ -1265,8 +1265,7 @@ ftll call TOOL '{json}' | ftll tools  every agent tool from the shell (M1; `ftll
     refused, unknown or changed host key, an unsupported system, no build for that system, a
     newer `ftll` there, a name another machine of the fleet has, and never joining; each with
     what to do and what `ssh` said.
-  - **Agents** can't add or unlink machines: like pairing, it is a person's trust decision
-    (`ftll_mcp::coverage`).
+  - **Agents** can't add or unlink machines: like pairing, it is a person's trust decision.
   - An SSH link doesn't need the construct reachable at all, since the construct dials out.
 - The app's first run: connect to `127.0.0.1:7420`; if nothing answers, start the embedded
   `ftll up` detached (as it starts `ftlld` today). "Connect to a construct…" takes a pairing link
