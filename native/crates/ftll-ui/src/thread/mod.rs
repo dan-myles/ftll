@@ -796,8 +796,10 @@ fn transcript(s: &State, th: &Theme, from: usize, tail: Option<El>) -> El {
         } else {
             space::X6
         })
+        // The canvas's own blocks keep their inset from the chat's edge, so the words and the
+        // confirms under them may run to it: two of Paper's confirm chips side by side.
         .pr(if canvas {
-            space::X6
+            0.
         } else if s.chief_selected() {
             48.
         } else {

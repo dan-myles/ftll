@@ -81,7 +81,7 @@ impl Canvas {
                 .key("canvas.confirms")
                 .w_full()
                 .flex_wrap()
-                .gaps(space::X3, space::X3)
+                .gaps(space::X2, space::X2)
                 .children(chips.into_iter().map(|(shown, node, press)| {
                     let armed_at = self.armed_at(&node.id);
                     let key = match press {
@@ -89,7 +89,10 @@ impl Canvas {
                         Press::Node => format!("canvas.confirm.{}", node.id),
                     };
                     let (node, queue) = (node.clone(), queue.to_vec());
+                    // A step tighter than on the field, so the pick and an alternative share
+                    // the row under the composer (Paper's study 01).
                     blocks::decision::chip_on(theme, shown, true)
+                        .px(space::X3)
                         .key(key)
                         .on_press(move |s: &mut S| {
                             let armed = Instant::now() >= armed_at;
