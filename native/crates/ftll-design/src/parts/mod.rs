@@ -275,12 +275,6 @@ pub fn label(th: &Theme, s: impl Into<String>, c: Color) -> El {
     text::label(th, s).color(c)
 }
 
-/// A label as it decodes, `step` of [`motion::DECODE_STEPS`] in ([`motion::Decode`] keeps the
-/// step). Only for short labels.
-pub fn decode_label(th: &Theme, s: &str, c: Color, step: u32) -> El {
-    label(th, motion::decoded(s, motion::decode_step(th, step)), c)
-}
-
 /// The terminal block cursor: where text will appear.
 pub fn cursor(th: &Theme, h: f32) -> El {
     el().key("cursor").size(size::CURSOR, h).fill(th.ink)

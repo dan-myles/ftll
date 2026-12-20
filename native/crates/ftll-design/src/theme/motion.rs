@@ -252,12 +252,6 @@ pub fn folded(e: El) -> El {
         .motion_intent(rune::MotionIntent::CUT)
 }
 
-/// A mark that leads a line and pushes its words along (a role becoming unavailable): it shows
-/// once the words have moved out of its way, and clears before they move back over its place.
-pub fn lead_mark(e: El) -> El {
-    between(e)
-}
-
 /// An item that lands where another is still moving out of (the newest take at a full
 /// filmstrip's end, as the take before moves along): it shows over the end of a glide, once the
 /// place is clear, and leaves at once. A cut either way, for the motion checks.

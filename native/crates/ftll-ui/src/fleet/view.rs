@@ -325,19 +325,6 @@ pub fn channels(s: &State, th: &Theme, member: &FleetMachine, host: &Host, admin
     channels
 }
 
-/// A channel's lamp, `size::MARK` square: filled when on (live while busy), an open square when
-/// off, and the status mark when it is installing, failed or unavailable. Shared with Settings ›
-/// Worker tools, so a cell there reads as the tile's channel.
-pub fn channel_lamp(th: &Theme, c: &Channel) -> El {
-    match c.mark {
-        Some(status) => parts::mark(th, status),
-        None if c.on => el()
-            .size(size::MARK, size::MARK)
-            .fill(if c.busy { th.live } else { th.ink }),
-        None => el().size(size::MARK, size::MARK).border(1.0, th.ink3),
-    }
-}
-
 /// Cross-fade changes to a lamp in place. The label and figure stay on their baselines.
 fn channel_lamp_moving(th: &Theme, c: &Channel, key: &str) -> El {
     let state = match c.mark {

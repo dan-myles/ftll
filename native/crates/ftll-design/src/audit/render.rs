@@ -570,48 +570,6 @@ pub fn layout(elements: &[ElementInfo], viewport: (f32, f32)) -> Vec<Problem> {
     out
 }
 
-/// Text that runs under a docked side pane: any text outside the element keyed `side-pane` (and
-/// off every float) whose drawn rect reaches into it. A docked pane takes its own width; the column beside it must
-/// re-centre and narrow, never slide under it.
-pub fn under_panel(elements: &[ElementInfo]) -> Vec<Problem> {
-    let Some((pane_at, pane)) = elements
-        .iter()
-        .enumerate()
-        .find(|(_, e)| e.key.as_deref() == Some("side-pane"))
-    else {
-        return Vec::new();
-    };
-    // Inside the pane, or on a float (a toast, a menu) that sits above both columns by design.
-    let inside = |e: &ElementInfo| {
-        std::iter::successors(e.parent, |&i| elements.get(i).and_then(|p| p.parent)).any(|i| {
-            i == pane_at
-                || elements
-                    .get(i)
-                    .and_then(Surface::of)
-                    .is_some_and(|s| s.material() == crate::theme::glass::Material::Float)
-        })
-    };
-    elements
-        .iter()
-        .filter(|e| e.text.as_deref().is_some_and(|t| !t.trim().is_empty()))
-        .filter(|e| e.opacity > 0.0 && e.visible[2] > 0.5 && e.visible[3] > 0.5)
-        .filter(|e| !inside(e))
-        .filter(|e| intersect(e.visible, pane.rect).is_some_and(|r| r[2] > 0.5 && r[3] > 0.5))
-        .map(|e| Problem {
-            path: e.path.clone(),
-            what: format!(
-                "text {:?} runs under the docked panel",
-                e.text
-                    .as_deref()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(24)
-                    .collect::<String>()
-            ),
-        })
-        .collect()
-}
-
 /// The trace name every thread row in the sidebar carries, for [`rows_aligned`].
 pub const ROW_TRACE: &str = "sidebar-row";
 
@@ -726,44 +684,6 @@ fn family_aligned(elements: &[ElementInfo], trace: &str, trailing: bool) -> Vec<
             out.push(Problem {
                 path: e.path.clone(),
                 what: format!("sidebar row out of line: {}", what.join("; ")),
-            });
-        }
-    }
-    out
-}
-
-/// The sidebar's sections open alike: the gap from each section's header (`*-heading`) to its
-/// first row is one size (`size::SECTION_GAP`), to within half a point. `sections` pairs each
-/// header's key with the key prefix its rows carry, or alternatives as `a|b`.
-pub fn section_gaps(elements: &[ElementInfo], sections: &[(&str, &str)]) -> Vec<Problem> {
-    let mut out = Vec::new();
-    for (heading, rows) in sections {
-        let Some(h) = elements.iter().find(|e| e.key.as_deref() == Some(*heading)) else {
-            continue;
-        };
-        let bottom = h.rect[1] + h.rect[3];
-        let first = elements
-            .iter()
-            // `rows` may name alternatives, `a|b`: the first row is whichever comes first.
-            .filter(|e| {
-                e.key
-                    .as_deref()
-                    .is_some_and(|k| rows.split('|').any(|p| k.starts_with(p)))
-                    && e.rect[1] >= bottom - 0.5
-            })
-            .map(|e| e.rect[1])
-            .fold(f32::INFINITY, f32::min);
-        if !first.is_finite() {
-            continue;
-        }
-        let gap = first - bottom;
-        if (gap - crate::theme::size::SECTION_GAP).abs() > 0.5 {
-            out.push(Problem {
-                path: h.path.clone(),
-                what: format!(
-                    "{heading} sits {gap} pt over its first row, not {}",
-                    crate::theme::size::SECTION_GAP
-                ),
             });
         }
     }

@@ -22,7 +22,7 @@ use std::collections::HashMap;
 
 use ftll_client::Update;
 use ftll_protocol::fleet::{Activity, Build, Host, Lease, Tool};
-use ftll_protocol::{MachineId, RequestId, ThreadId};
+use ftll_protocol::{MachineId, RequestId};
 use serde_json::Value;
 
 use crate::app::State;
@@ -140,17 +140,6 @@ pub struct Setup {
 impl Setup {
     pub fn running(&self, machine: &MachineId, tool: Tool) -> bool {
         self.asked.values().any(|(m, t)| m == machine && *t == tool)
-    }
-}
-
-impl Fleet {
-    /// `thread`'s builds, newest first.
-    pub fn builds_of<'a>(&'a self, thread: &'a ThreadId) -> impl Iterator<Item = &'a Build> + 'a {
-        self.activity
-            .builds
-            .iter()
-            .rev()
-            .filter(move |b| &b.thread == thread)
     }
 }
 

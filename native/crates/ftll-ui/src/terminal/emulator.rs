@@ -489,25 +489,6 @@ impl Emulator {
             hash: h.finish(),
         }
     }
-
-    /// The viewport as plain text, one line per row with trailing blanks trimmed. For tests.
-    pub fn screen_text(&self) -> String {
-        (0..self.size.rows as usize)
-            .map(|row| {
-                let mut line = String::new();
-                for run in self.row(row).runs {
-                    while line.chars().count() < run.col as usize {
-                        line.push(' ');
-                    }
-                    line.push_str(&run.text);
-                }
-                line
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-            .trim_end()
-            .to_owned()
-    }
 }
 
 fn same_style(a: &Run, b: &Run) -> bool {

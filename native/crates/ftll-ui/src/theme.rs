@@ -1,7 +1,6 @@
 //! The design system the app draws in, from `ftll-design`: every colour, radius, type style,
 //! spring and dither comes from there. This module only re-exports it and adds the two small
-//! helpers every area needs. The source lint (`tests::source_uses_tokens_only`) holds the rest of
-//! the crate to it.
+//! helpers every area needs. The rest of the crate takes its look from here.
 
 pub use ftll_design::theme::{
     Language, Status, Texture, Theme, dither, font, glass, icon, instrument, motion, radius, sheet,

@@ -556,33 +556,6 @@ pub fn threads(s: &mut State) {
     s.show_threads(true);
 }
 
-/// S5: a swarm whose agents started 60 threads, of which its snapshot lists the newest 50 (as
-/// the commander caps it), and one thread of the user's. The ten oldest launches were touched
-/// last, so they lead the Idle group.
-pub fn sixty_agents(s: &mut State) {
-    let mut hub = hub();
-    let id = |n: usize| format!("t-a{n:02}");
-    hub.workers = (10..60)
-        .rev()
-        .map(|n| worker(&id(n), &format!("Agent task {n}"), "studio", ThreadStatus::Idle))
-        .collect();
-    base(s, hub);
-    for n in 0..60 {
-        let mut thread =
-            crate::scenes::scene_thread(&id(n), PROJECT, &format!("Agent task {n}"), ThreadStatus::Idle);
-        thread.updated_at = SCENE_EPOCH - if n < 10 { n as i64 } else { 1_000 + n as i64 } * 60_000;
-        s.store.shell.threads.push(thread);
-    }
-    let mut mine = crate::scenes::scene_thread("t-mine", PROJECT, "My own question", ThreadStatus::Idle);
-    mine.updated_at = SCENE_EPOCH;
-    s.store.shell.threads.push(mine);
-    let agents: Vec<ThreadId> = (0..60).map(|n| ThreadId(id(n))).collect();
-    launched(s, &agents);
-    s.open_hub(PROJECT.into());
-    chat(s);
-    s.show_threads(true);
-}
-
 /// The sidebar's Swarms section with the live swarm, an ordinary thread open.
 pub fn sidebar(s: &mut State) {
     crate::scenes::streaming(s);

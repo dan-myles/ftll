@@ -640,20 +640,6 @@ impl State {
         }
     }
 
-    /// Runs the quick action, or opens the menu when it can't run (its reasons are there).
-    pub fn git_quick(&mut self) {
-        match self.action_facts().map(|f| quick(&f)) {
-            Some(Quick {
-                action: Some(action), ..
-            }) => self.git_act(action),
-            _ => self.git.actions.menu = true,
-        }
-    }
-
-    pub fn toggle_actions_menu(&mut self) {
-        self.git.actions.menu = !self.git.actions.menu;
-    }
-
     pub fn close_actions_menu(&mut self) {
         self.git.actions.menu = false;
     }

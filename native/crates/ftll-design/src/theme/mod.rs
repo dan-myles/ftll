@@ -1,6 +1,5 @@
 //! Lookout, the FTLL theme. Every colour, radius, shadow, blur, type style, spring and dither parameter the UI
-//! uses comes from this module; the source lint (`audit::source`) fails any other file that names
-//! one.
+//! uses comes from this module; no other file names one of its own.
 
 pub mod backdrop;
 pub mod brand;

@@ -317,11 +317,6 @@ impl Palette {
         self.built = None;
     }
 
-    /// Number of threads in the index, including those outside the current results.
-    pub fn indexed_threads(&self) -> usize {
-        self.threads.len()
-    }
-
     fn index_threads(&mut self, shell: &ftll_client::Shell, now: ThreadSource) {
         if self.indexed == Some(now) {
             return;

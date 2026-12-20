@@ -113,11 +113,6 @@ pub fn welcome(s: &mut State) {
     s.store.connection = Connection::default();
 }
 
-/// The welcome on a Mac already linked to its own commander: setup run again, or resumed.
-pub fn welcome_here(s: &mut State) {
-    base(s, Step::Welcome, &[]);
-}
-
 pub fn welcome_commander(s: &mut State) {
     welcome(s);
     s.onboarding.pick = Some(ftll_client::role::Role::Commander);

@@ -223,10 +223,6 @@ impl Session {
             handle.close();
         }
     }
-
-    pub fn is_live(&self) -> bool {
-        self.handle.is_some()
-    }
 }
 
 fn parse(

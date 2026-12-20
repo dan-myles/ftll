@@ -1017,31 +1017,6 @@ pub fn updates_followed(s: &mut State) {
     }
 }
 
-/// The last update failed, and cleared.
-pub fn updates_failed(s: &mut State) {
-    use ftll_protocol::update::Phase;
-    if let Some(status) = update_status(s) {
-        status.phase = match status.phase {
-            Phase::Failed { .. } => Phase::Idle,
-            _ => Phase::Failed {
-                error: "the download's checksum didn't match".into(),
-            },
-        };
-    }
-}
-
-/// Following Nightly, and back on Stable.
-pub fn updates_channel(s: &mut State) {
-    if let Some(status) = update_status(s) {
-        status.channel = if status.channel == "nightly" {
-            "stable"
-        } else {
-            "nightly"
-        }
-        .into();
-    }
-}
-
 /// Updates while an update goes through: Check now checking and finding 0.1.1, its download,
 /// ready, waiting for turns and applying, the commander back on 0.1.1, and its machines
 /// following, each in turn.
