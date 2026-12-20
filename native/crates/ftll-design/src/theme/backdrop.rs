@@ -456,7 +456,7 @@ pub fn row_wash(b: Backdrop, th: &Theme) -> Option<rune::Color> {
         if reads(mid) { hi = mid } else { lo = mid }
     }
     // Round up to a step of 0.05 (more wash only reads better), and past the float tint's alpha:
-    // a wash is not glass, and the render audit flags the float tint drawn without a blur.
+    // a wash is not glass, and the float tint drawn without a blur would read as broken glass.
     let mut a = (hi * 20.0).ceil() / 20.0;
     if (a - th.float.a).abs() < 0.02 {
         a = (a + 0.05).min(1.0);

@@ -794,7 +794,7 @@ fn channel(th: &Theme, key: String, title: &str, status: Option<Status>, meta: S
     let detail = status.is_some();
     row()
         .key(key)
-        .trace_name(ftll_design::audit::render::HOME_ROW_TRACE)
+        .trace_name(ftll_design::theme::trace::HOME_ROW_TRACE)
         .w_full()
         .h(if detail {
             size::HOME_DETAIL

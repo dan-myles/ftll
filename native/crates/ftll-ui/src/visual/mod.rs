@@ -1013,7 +1013,7 @@ fn viewer(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     };
     let chrome =
         2. * (28. + 21. + 1.) + th.text(text::IMAGE_TITLE).line_height.max(size::ICON_BUTTON) + size::CONTROL;
-    let solid = width * (body + chrome) >= ftll_design::audit::render::MAX_BLUR_SPAN * window.0 * window.1;
+    let solid = width * (body + chrome) >= ftll_design::theme::glass::MAX_BLUR_SPAN * window.0 * window.1;
     let close = |s: &mut State| s.expand_visual(None);
     Some(
         glass::dialog(

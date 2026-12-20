@@ -619,6 +619,10 @@ Applied to the PNGs. Any fail blocks the merge.
 
 ### 8.3 Automated tests for D1 (`native/crates/ftll-ui/src/theme/tests.rs`)
 
+In the prototype phase none of these run. The source lint and the rendered lint were deleted on
+2026-12-20 with the tests that ran them; the contrast math is still `ftll_design::audit::contrast`,
+and the rows keep their trace names (`ftll_design::theme::trace`). Check screens with `--snap`.
+
 1. **Token-only source lint.** Walk `native/crates/ftll-ui/src/**/*.rs` outside `theme/`. Fail on: `oklch(`,
    `oklcha(`, `hex(`, `Color::rgb`, `Color::WHITE`, `Color::BLACK`, `rune::tok`, `Kit::neutral`,
    `.backdrop_blur(`, `.system_material(`, `.blur(`, `.box_shadow(`, `.shadow(`, `Shadow {`,

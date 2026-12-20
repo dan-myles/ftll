@@ -602,9 +602,9 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         .trace_name(if renaming {
             "sidebar-row-editing"
         } else if located {
-            ftll_design::audit::render::LOCATION_ROW_TRACE
+            ftll_design::theme::trace::LOCATION_ROW_TRACE
         } else {
-            ftll_design::audit::render::ROW_TRACE
+            ftll_design::theme::trace::ROW_TRACE
         })
         .role("button")
         .label(label)

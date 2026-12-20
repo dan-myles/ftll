@@ -24,12 +24,3 @@ pub fn syntax(th: &Theme) -> Syntax {
         plain: th.ink2,
     }
 }
-
-pub(super) fn roles(th: &Theme) -> Vec<(&'static str, Color)> {
-    let s = syntax(th);
-    vec![
-        ("syntax.string", s.string),
-        ("syntax.number", s.number),
-        ("syntax.type", s.type_),
-    ]
-}

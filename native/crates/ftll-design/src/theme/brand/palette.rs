@@ -126,30 +126,3 @@ fn resolve(dark: bool) -> Palette {
         sage: pair("#BCD7AE", "#3D6B38"),
     }
 }
-
-impl Palette {
-    // The rendered audit only needs the distinct colours. Aliases share a swatch.
-    pub(crate) fn roles(&self) -> [(&'static str, Color); 19] {
-        [
-            ("launch-background", NIGHT.background),
-            ("pink", self.pink),
-            ("background", self.background),
-            ("foreground", self.foreground),
-            ("sidebar", self.sidebar),
-            ("card", self.card),
-            ("well", self.well),
-            ("border", self.border),
-            ("input", self.input),
-            ("muted-foreground", self.muted_foreground),
-            ("faint-foreground", self.faint_foreground),
-            ("signal", self.signal),
-            ("signal-fill", self.signal_fill),
-            ("live", self.live),
-            ("destructive", self.destructive),
-            ("chart-3", self.chart_3),
-            ("popover", self.popover),
-            ("accent", self.accent),
-            ("ring", self.ring),
-        ]
-    }
-}

@@ -356,7 +356,7 @@ fn thread_row(s: &State, th: &Theme, group: Group, thread: &Thread) -> El {
             mark(group, thread).unwrap_or(Status::Idle),
             th.tr(group.name()),
         ));
-    let row = row.trace_name(ftll_design::audit::render::SWARM_THREAD_TRACE);
+    let row = row.trace_name(ftll_design::theme::trace::SWARM_THREAD_TRACE);
     motion::hover(
         motion::enter(row)
             .press_fill(th.select)

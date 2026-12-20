@@ -139,8 +139,8 @@ pub fn wallpaper(w: Wallpaper) -> El {
     .h_full()
 }
 
-/// The trace name of an emulated behind-window blur: the render lint lets it persist, since in the
-/// app the OS draws it.
+/// The trace name of an emulated behind-window blur, which may persist, since in the app the OS
+/// draws it.
 pub const EMULATED: &str = "emulated-vibrancy";
 
 /// How a glass panel is drawn: by the OS, or emulated over the wallpaper fixture.

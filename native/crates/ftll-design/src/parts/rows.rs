@@ -515,7 +515,7 @@ pub fn two_line_row(
 ) -> El {
     row()
         .key(key.to_owned())
-        .trace_name(crate::audit::render::PANE_ROW_TRACE)
+        .trace_name(crate::theme::trace::PANE_ROW_TRACE)
         .border_sides(glass::BOTTOM, th.line)
         .label(title.to_owned())
         .w_full()
@@ -605,7 +605,7 @@ pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
     );
     row()
         .key(r.key.to_owned())
-        .trace_name(crate::audit::render::ROW_TRACE)
+        .trace_name(crate::theme::trace::ROW_TRACE)
         .label(label)
         .w_full()
         .h(size::THREAD_TWO)

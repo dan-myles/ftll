@@ -21,7 +21,7 @@ use crate::theme::{self, Status, Theme, glass, icon, motion, parts, size, space,
 /// A Board row: the sidebar's two-line anatomy, aligned as a family of its own.
 fn board_row(th: &Theme, key: &str, title: &str, mark: Option<Status>, meta: El, tail: Option<String>) -> El {
     parts::two_line_row(th, key, title, mark, meta, tail)
-        .trace_name(ftll_design::audit::render::BOARD_ROW_TRACE)
+        .trace_name(ftll_design::theme::trace::BOARD_ROW_TRACE)
 }
 
 /// The same reading width as the other workspace tabs.

@@ -23,6 +23,7 @@ pub mod station;
 pub mod syntax;
 pub mod terminal;
 pub mod text;
+pub mod trace;
 // Agents' visuals (V1)
 pub mod visual;
 pub mod wallpaper;
@@ -636,94 +637,6 @@ impl Theme {
             dither_lo: oklcha(0.60, 0.005, 90.0, 0.50),
             dither_hi: oklcha(0.40, 0.007, 90.0, 0.75),
         }
-    }
-
-    /// Every colour role, by name: what the rendered lint accepts as a fill or text colour,
-    /// alone or composited.
-    pub fn roles(&self) -> Vec<(&'static str, Color)> {
-        let mut roles = vec![
-            ("base", self.base),
-            ("raised", self.raised),
-            ("well", self.well),
-            ("bubble", self.bubble),
-            ("panel", self.panel),
-            ("line", self.line),
-            ("line_strong", self.line_strong),
-            ("ink", self.ink),
-            ("ink2", self.ink2),
-            ("ink3", self.ink3),
-            ("signal", self.signal),
-            ("signal_mark", self.signal_mark),
-            ("on_signal", self.on_signal),
-            ("signal_wash", self.signal_wash),
-            ("live", self.live),
-            ("fail", self.fail),
-            ("merged", self.merged),
-            ("ok", self.ok),
-            ("action", self.action),
-            ("on_action", self.on_action),
-            ("hover", self.hover),
-            ("press", self.press),
-            ("select", self.select),
-            ("text_select", self.text_select),
-            ("add_bg", self.add_bg),
-            ("del_bg", self.del_bg),
-            ("scrim", self.scrim),
-            ("rail", self.rail),
-            ("float", self.float),
-            ("shadow", self.shadow),
-            ("dither_lo", self.dither_lo),
-            ("dither_hi", self.dither_hi),
-        ];
-        roles.extend(brand::palette(self).roles());
-        roles.extend(
-            [
-                "project_mint",
-                "project_blue",
-                "project_coral",
-                "project_gold",
-                "project_mauve",
-                "project_slate",
-            ]
-            .into_iter()
-            .zip(brand::project_colors(self)),
-        );
-        roles.extend(syntax::roles(self));
-        // The fleet map (V2): each traffic kind.
-        for (i, c) in self.flow.into_iter().enumerate() {
-            roles.push((
-                [
-                    "flow_turns",
-                    "flow_files",
-                    "flow_logs",
-                    "flow_terminals",
-                    "flow_devices",
-                    "flow_3d",
-                ][i],
-                c,
-            ));
-        }
-        // Agents' visuals (V1): the chart series.
-        for (i, c) in visual::series(self).into_iter().enumerate() {
-            roles.push((["series_1", "series_2", "series_3", "series_4"][i], c));
-        }
-        // Glass: each tint, and meta text lifted for it.
-        roles.push(("ink3_on_glass", self.on_glass().ink3));
-        for (name, g) in [
-            ("glass_frosted", wallpaper::Glass::Frosted),
-            ("glass_smoked", wallpaper::Glass::Smoked),
-            ("glass_clear", wallpaper::Glass::Clear),
-        ] {
-            roles.push((name, g.tint(self)));
-        }
-        // The row wash over the theme's own backdrop, and the hover and selection laid over it.
-        if let Some(wash) = backdrop::row_wash(backdrop::Backdrop::Default, self) {
-            let washed = self.with_row_ground(wash);
-            roles.push(("row_ground", washed.row_ground));
-            roles.push(("hover_on_wash", washed.hover));
-            roles.push(("select_on_wash", washed.select));
-        }
-        roles
     }
 
     /// The colour a status mark draws in.

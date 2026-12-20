@@ -16,8 +16,7 @@ pub const TEXT: TextStyle = brand::CODE;
 pub const TEXT_BOLD: TextStyle = brand::mono(13., 600., 20.);
 /// Geist Mono's advance, in ems: every glyph is 600 units of 1000 wide.
 pub const ADVANCE: f32 = 0.6;
-/// What the rendered lint knows terminal output by: its colours are the program's, so they are
-/// checked against no role.
+/// The trace name terminal output carries: its colours are the program's, not theme roles.
 pub const TRACE: &str = "terminal";
 
 /// Terminal text in a cell's style, at the theme's text scale.

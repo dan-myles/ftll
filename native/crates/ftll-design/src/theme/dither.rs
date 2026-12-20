@@ -13,9 +13,10 @@
 //!   in ticks, like a terminal.
 //! - At rest, zero frames.
 //!
-//! A pixel field always means a machine thing. Fields never sit behind text you read: the
-//! rendered lint (`audit::render`) fails text over a slot unless an opaque surface lies between or
-//! the slot's hole covers it, and in-app fields together cover under 10% of the window.
+//! A pixel field always means a machine thing. Fields never sit behind text you read: an opaque
+//! surface lies between text and a slot, or the slot's hole covers it, and in-app fields together
+//! cover under 10% of the window. (The rendered lint that checked this isn't run in the prototype
+//! phase.)
 //! The photo mask only covers the existing print with its own opaque panel colour.
 
 use std::cell::RefCell;

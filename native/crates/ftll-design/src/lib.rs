@@ -8,7 +8,7 @@
 //!   selects, text input, buttons). Views never build a `Kit` of their own.
 //! - [`parts`]: the components of DESIGN-v3 section 9.3, built from the tokens.
 //! - [`window`]: fonts, chrome, the dither compositor and window translucency for a host's `App`.
-//! - [`audit`]: the rendered lint and contrast, and the trace names rows carry for them.
+//! - [`audit`]: WCAG contrast, for legible ink over the backdrop.
 //!
 //! The gallery binary (`ftll-gallery`) renders every component state and the reference screens
 //! as `--snap` scenes.

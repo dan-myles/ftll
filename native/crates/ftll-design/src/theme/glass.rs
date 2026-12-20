@@ -90,6 +90,10 @@ impl Surface {
     }
 }
 
+/// No blurred surface spans this share of the window or more: a screen that would draws its
+/// surface solid instead.
+pub const MAX_BLUR_SPAN: f32 = 0.5;
+
 /// Which sides of a region carry its hairline, in Rune's `border_sides` order: `[top, right,
 /// bottom, left]`.
 pub type Sides = [f32; 4];

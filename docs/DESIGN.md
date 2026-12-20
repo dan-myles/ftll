@@ -56,8 +56,8 @@ Use these checks as each screen moves to the shared parts.
 | Swarms, Board, Construct and Studio | Check dense lists, empty states and existing documents. |
 | Settings, menus, sheets and dialogs | Check disabled actions, error copy, reduced transparency and large text. |
 
-Compare each change with dark and light snapshots. Run the layout and motion audits
-and measure frame times and idle wakes on the affected screens. Retire the old roles
+Compare each change with dark and light snapshots, and measure frame times and idle wakes
+on the affected screens. The layout and motion audits aren't run in the prototype phase. Retire the old roles
 when the last screen has moved.
 
 ## Window frame
@@ -609,8 +609,8 @@ Five patterns cover most of the app.
    The activity timer stops when the window is hidden, the reader scrolls past the mark,
    another page covers the thread or Reduce Motion is on. While a run waits for an approval
    or an answer, Stop remains available and the sweep rests until work resumes.
-   The design audit checks the tick of each live effect Rune draws against the window clock.
-   The motion tests check that still scenes draw nothing and schedule no wake.
+   Each live effect Rune draws should tick on the window clock, and still scenes should draw
+   nothing and schedule no wake; no audit or test checks either in the prototype phase.
 
 ### 20.3 Beats: when the machine changes something
 

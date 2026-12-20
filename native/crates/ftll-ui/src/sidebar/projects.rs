@@ -274,7 +274,7 @@ pub fn fold(s: &State, th: &Theme, count: usize, fold: Fold) -> Option<El> {
     let head = motion::hover(
         row()
             .key(format!("fold-{slug}"))
-            .trace_name(ftll_design::audit::render::TOP_ROW_TRACE)
+            .trace_name(ftll_design::theme::trace::TOP_ROW_TRACE)
             .role("button")
             .label(format!("{name}, {count}"))
             .expanded(open)

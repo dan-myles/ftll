@@ -452,7 +452,7 @@ fn results(s: &State, th: &Theme, batch: &Batch, now: i64) -> Vec<El> {
             .w_full()
             .gap(space::X3)
             .center_y()
-            .trace_name(ftll_design::audit::render::BATCH_ROW_TRACE)
+            .trace_name(ftll_design::theme::trace::BATCH_ROW_TRACE)
             .border_sides(glass::TOP, p.border)
             .child(motion::swap(
                 "worker-mark",
