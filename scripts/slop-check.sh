@@ -89,4 +89,15 @@ if [ -n "$hits" ]; then
     echo "$hits" >&2
 fi
 
+# 8. App screens set text in a type role, not numbers. ftll-ui had 580 numbered `brand::geist` and
+#    `brand::mono` calls in 104 combinations on 2026-12-19; they moved to `ftll_design::theme::font`
+#    (docs/slop P7). A new size goes there as a role, from Paper, never inline. Geist Pixel (the
+#    wordmark) is brand art and stays in `brand`.
+hits=$(git grep -nE 'brand::(geist|mono)\(|TextStyle::new\(|(^|[^[:alnum:]_.:])(geist|mono)\([[:space:]]*([0-9]|$)' \
+    -- 'native/crates/ftll-ui/src')
+if [ -n "$hits" ]; then
+    fail "Numbered type in ftll-ui; use a role from ftll_design::theme::font (crate::theme::font):"
+    echo "$hits" >&2
+fi
+
 exit $failed
