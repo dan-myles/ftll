@@ -102,7 +102,7 @@ caller. The client, commander and CLI keep theirs, since they word text for othe
 changes a few messages slightly (the "?." case, and capitals in create's), so it wants a yes.
 Onboarding's copy is identical to accounts' and goes first, once O2's sweep lands.
 
-## P7. A type scale for `ftll-ui` (open, 2026-12-19)
+## P7. A type scale for `ftll-ui` (done, 2026-12-19)
 
 **What.** `ftll-ui` (outside scenes) calls `brand::geist` and `brand::mono` with inline numbers 524
 times, in 101 distinct size, weight and line-height combinations, 57 of them used once. Sizes run
@@ -117,4 +117,10 @@ use most, and every inline spec moved onto the nearest role. Half-point sizes an
 go. This moves pixels on most screens, so it is a design call for the coordinator. Once it lands,
 check 8 in `scripts/slop-check.sh` would fail on an inline `brand::geist(` or `brand::mono(` with
 numbers outside `ftll-design`, as a ratchet on the count (PATTERNS 5).
+
+**Decision.** Yes, from the coordinator: roles from Paper's Code mode boards and Construct study 01,
+with Paper's value winning where a role moves a pixel. Done as 14 roles in `ftll_design::theme::font`
+(11 Geist, 3 Geist Mono); all 577 Geist and Geist Mono specs in `ftll-ui` use them, and check 8 holds
+the count at zero. Fourteen rather than eight, because Paper's own boards separate these steps
+(12/13/14/15 pt text, the Construct's 18 pt question, a 17 pt headline, a 21 pt heading).
 

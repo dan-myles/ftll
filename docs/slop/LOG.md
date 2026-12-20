@@ -2,6 +2,23 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-19, run 8 follow-up (coordinator decisions)
+
+**Fixed.**
+- Search left the mode rail the same way Inbox did: Paper's rail has neither. The sidebar's search
+  button, ⌘⇧F and the command palette stay. The rail's `SEARCH` glyph and the unused `THREADS`
+  glyph are gone.
+- P7: `ftll_design::theme::font` holds 14 type roles from Paper's Code mode boards and Construct
+  study 01. The 577 numbered `brand::geist` and `brand::mono` specs in `ftll-ui` (104 combinations)
+  use them, in four batches (mono, 12 and 13 pt, 14 and 15 pt, headings). Geist Pixel, the
+  wordmark, stays in `brand`.
+- Visible changes, checked with snaps of code-idle, code-approval, code-changes, construct-live and
+  canvas-decision, dark and light: the changes panel's diff rows go from 23 to 20 pt, Paper's
+  value on board 04; elsewhere lines move by 1 or 2 pt. Screens outside those scenes, where
+  24 to 26 pt headings become 21 pt, weren't snapped.
+
+**Guards.** Check 8 in `scripts/slop-check.sh` fails on numbered type in `ftll-ui`.
+
 ## 2026-12-19, run 8
 
 **Since run 7.** C1's Code mode shell (the sidebar, the floating mode rail, the composer, the thread
