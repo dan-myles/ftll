@@ -576,11 +576,7 @@ fn bar(th: &Theme, b: Bar) -> El {
                     if offline { th.ink3 } else { brand::palette(th).sage },
                 ))
                 .help(name.clone())
-                .children((!b.tight).then(|| {
-                    text::clipped(th, name, brand::geist(13., 450., 22.))
-                        .max_w(120.)
-                        .color(th.ink)
-                }))
+                .children((!b.tight).then(|| text::clipped(th, name, font::UI).max_w(120.).color(th.ink)))
                 .children((!b.tight).then(|| icon::small(&icon::CHEVRON_DOWN, th.ink2)))
                 .on_press(move |s: &mut State| s.ask_move(b.thread.clone()));
             if b.moving {
@@ -868,7 +864,7 @@ fn transcript(s: &State, th: &Theme, from: usize, tail: Option<El>) -> El {
                     .gap(8.)
                     .child(parts::lamp(th, parts::Lamp::Signal, 7.))
                     .child(
-                        text::para(th, description, ftll_design::theme::brand::geist(13., 400., 20.))
+                        text::para(th, description, font::UI)
                             .color(th.ink2)
                             .shrink()
                             .wrap_anywhere(),
@@ -1204,9 +1200,8 @@ impl Byline<'_> {
                     .map(|at| text::line(th, crate::sidebar::threads::clock(at), font::META).color(th.ink3)),
             )
             .children(
-                self.elapsed.map(|ms| {
-                    text::line(th, tools::format_ms(ms), brand::geist(12., 400., 19.)).color(th.ink3)
-                }),
+                self.elapsed
+                    .map(|ms| text::line(th, tools::format_ms(ms), font::CAPTION).color(th.ink3)),
             );
         let Some(minutes) = self.pause_minutes else {
             return byline;
@@ -1225,7 +1220,7 @@ impl Byline<'_> {
                     .center_y()
                     .gap(14.)
                     .child(line())
-                    .child(text::line(th, when, brand::geist(12., 400., 20.)).color(th.ink3))
+                    .child(text::line(th, when, font::CAPTION).color(th.ink3))
                     .child(line()),
             )
             .child(byline)

@@ -2,6 +2,7 @@
 //! on the left. Drive and Board use the full workspace width.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::MachineId;
 use ftll_protocol::captain::{Captain, RunsOn};
@@ -295,7 +296,7 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
                 .color(colors.foreground)
         }))
         .child(
-            text::para(th, standing.join(" · "), brand::geist(13., 400., 20.))
+            text::para(th, standing.join(" · "), font::UI)
                 .key("hub-state")
                 .color(colors.muted_foreground),
         );

@@ -1,3 +1,4 @@
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::MachineId;
 use ftll_protocol::settings::{Level, Page};
@@ -137,7 +138,7 @@ pub(super) fn page(s: &State, th: &Theme) -> Vec<El> {
                     .shrink()
                     .gap(3.)
                     .child(text::line(th, "Boat", brand::geist(15., 500., 23.)).color(th.ink))
-                    .child(text::para(th, detail, brand::geist(13., 400., 20.)).color(th.ink2)),
+                    .child(text::para(th, detail, font::UI).color(th.ink2)),
             )
             .child(
                 theme::button(th, "settings-boat-manage", th.tr("Manage"), Tone::Secondary)

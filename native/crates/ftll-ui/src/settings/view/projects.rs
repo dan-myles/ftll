@@ -45,11 +45,7 @@ fn branches(s: &State, th: &Theme) -> El {
         .key("setting-git.branch_prefix")
         .child(text::line(th, th.tr(prefix.title), brand::geist(14., 500., 21.)).color(th.ink))
         .child(control(s, th, prefix).0)
-        .child(
-            text::para(th, detail, brand::geist(13., 400., 20.))
-                .color(th.ink2)
-                .wrap_anywhere(),
-        )
+        .child(text::para(th, detail, font::UI).color(th.ink2).wrap_anywhere())
         .children(origin(s, th, prefix));
     let toggle = preference(
         th,

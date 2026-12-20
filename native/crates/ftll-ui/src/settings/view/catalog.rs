@@ -6,6 +6,7 @@ use super::{
 use crate::app::State;
 use crate::i18n::Translate;
 use crate::settings::{providers as prov, tools};
+use crate::theme::font;
 use crate::theme::{
     self, Theme, glass, parts,
     parts::{Look, Tone},
@@ -349,7 +350,7 @@ fn server(s: &State, th: &Theme, entry: &Catalogued, here: &str) -> El {
                 .wrap_anywhere(),
         )
         .child(
-            text::para(th, facts, brand::geist(13., 400., 20.))
+            text::para(th, facts, font::UI)
                 .color(th.ink2)
                 .key(format!("tool-facts-{name}"))
                 .wrap_anywhere(),

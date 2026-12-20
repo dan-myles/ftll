@@ -407,7 +407,7 @@ fn location(s: &State, th: &Theme, thread: &Thread) -> El {
         |id| crate::machines::name_of(s, id),
     );
     let mut detail = row().w_full().center_y().gap(4.);
-    let meta = brand::geist(12., 400., 18.);
+    let meta = font::CAPTION;
     if !s.sidebar.filtering()
         && let Some(project) = working_project(s, thread)
     {
@@ -567,11 +567,11 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                         21.,
                     )
                 } else if selected || thread.sidebar.unread {
-                    brand::geist(13.5, 500., 20.)
+                    font::UI_STRONG
                 } else if settled {
                     brand::geist(14., 410., 21.)
                 } else {
-                    brand::geist(13., 425., 20.)
+                    font::UI
                 },
             )
             .key(format!("title-{}.{}", thread.id, thread.title))

@@ -1034,12 +1034,7 @@ fn check_row(th: &Theme, key: &str, mark: Status, name: &str, detail: String) ->
         .gap(10.)
         .center_y()
         .child(parts::mark(th, mark))
-        .child(
-            text::clipped(th, name, brand::geist(13., 400., 21.))
-                .color(th.ink)
-                .grow(1.)
-                .shrink(),
-        )
+        .child(text::clipped(th, name, font::UI).color(th.ink).grow(1.).shrink())
         .child(text::line(th, detail, font::META).color(th.ink2))
 }
 

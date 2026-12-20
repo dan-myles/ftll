@@ -265,7 +265,7 @@ pub fn footer(s: &State, th: &Theme) -> El {
             parts::lamp(th, light, 7.)
         })
         .child(
-            text::clipped(th, route, brand::geist(13., 450., 20.))
+            text::clipped(th, route, font::UI)
                 .color(th.ink2)
                 .grow(1.)
                 .shrink(),
@@ -414,7 +414,7 @@ pub fn card(s: &State, th: &Theme, (w, h): (f32, f32)) -> Option<El> {
         rows.push((localized!(th, "Fingerprint", "Huella digital"), key));
     }
     let p = brand::palette(th);
-    let label = brand::geist(13., 400., 20.);
+    let label = font::UI;
     let items = rows.into_iter().map(|(name, value)| {
         motion::unfold_late(
             row()

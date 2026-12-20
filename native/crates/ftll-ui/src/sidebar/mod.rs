@@ -404,7 +404,7 @@ pub(super) fn section_heading(
                         } else {
                             name
                         },
-                        brand::geist(13., 500., 20.),
+                        font::UI_STRONG,
                     )
                     .key("all-projects")
                     .role("button")

@@ -247,7 +247,7 @@ pub fn lease_row(s: &State, th: &Theme, lease: &Lease) -> El {
                         text::clipped(
                             th,
                             localized!(th, "{os} · Leased on {host}", "{os} · Asignado en {host}"),
-                            brand::geist(13., 400., 20.),
+                            font::UI,
                         )
                         .color(p.muted_foreground),
                     ),
@@ -379,7 +379,7 @@ pub fn tab(s: &State, th: &Theme) -> El {
         .child(parts::lamp(th, lamp, 7.))
         .child(theme::motion::words(
             th,
-            text::para(th, status.clone(), brand::geist(13., 400., 20.))
+            text::para(th, status.clone(), font::UI)
                 .key(format!("device-stream.{status}"))
                 .color(p.muted_foreground)
                 .grow(1.)

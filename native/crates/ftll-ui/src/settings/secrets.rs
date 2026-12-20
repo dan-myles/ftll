@@ -243,11 +243,11 @@ impl State {
 }
 
 fn indicator(th: &Theme, lamp: parts::Lamp, words: &str) -> El {
-    row().gap(8.).center_y().child(parts::lamp(th, lamp, 7.)).child(
-        text::para(th, words, brand::geist(13., 400., 20.))
-            .color(th.ink2)
-            .shrink(),
-    )
+    row()
+        .gap(8.)
+        .center_y()
+        .child(parts::lamp(th, lamp, 7.))
+        .child(text::para(th, words, font::UI).color(th.ink2).shrink())
 }
 
 fn status_line(th: &Theme, overview: &Overview) -> String {
@@ -375,11 +375,7 @@ fn secret_row(s: &State, th: &Theme, info: &Info) -> El {
                                 .color(th.ink)
                                 .wrap_anywhere(),
                         )
-                        .child(
-                            text::para(th, about, brand::geist(13., 400., 20.))
-                                .color(th.ink2)
-                                .wrap_anywhere(),
-                        ),
+                        .child(text::para(th, about, font::UI).color(th.ink2).wrap_anywhere()),
                 )
                 .child(
                     text::para(
@@ -599,7 +595,7 @@ fn moved(s: &State, th: &Theme, host: &wire::PreviousHost) -> [El; 2] {
                     .color(th.ink),
                 )
                 .child(
-                    text::para(th, last_use(s, th, host), brand::geist(13., 400., 20.))
+                    text::para(th, last_use(s, th, host), font::UI)
                         .key("secrets-last-use")
                         .wrap_anywhere()
                         .color(th.ink2),
@@ -982,11 +978,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         out.push(vault_options(secrets, th, vault));
     }
     if !names.is_empty() {
-        let label = |title: &str, width: f32| {
-            text::line(th, title, brand::geist(13., 450., 20.))
-                .color(th.ink2)
-                .w(width)
-        };
+        let label = |title: &str, width: f32| text::line(th, title, font::UI).color(th.ink2).w(width);
         let titles = row()
             .w_full()
             .gap(12.)

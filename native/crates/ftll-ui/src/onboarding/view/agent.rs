@@ -1,5 +1,6 @@
 //! Startup and the local agent check. Only a successful report can advance setup.
 use super::*;
+use crate::theme::font;
 use parts::Lamp;
 
 pub(super) fn line(th: &Theme, light: Lamp, name: &str, detail: &str) -> El {
@@ -11,12 +12,7 @@ pub(super) fn line(th: &Theme, light: Lamp, name: &str, detail: &str) -> El {
         .border_sides(glass::BOTTOM, th.line)
         .child(parts::lamp(th, light, 7.))
         .child(text::para(th, name, brand::BODY).color(th.ink).grow(1.).min_w(0.))
-        .child(
-            text::para(th, detail, brand::geist(13., 400., 18.))
-                .color(th.ink2)
-                .shrink()
-                .min_w(0.),
-        )
+        .child(text::para(th, detail, font::UI).color(th.ink2).shrink().min_w(0.))
 }
 
 pub(super) fn starting(s: &State, th: &Theme, since: f64) -> El {

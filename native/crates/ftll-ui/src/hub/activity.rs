@@ -1,6 +1,7 @@
 //! Recent runs and messages from the swarm. A wake is a point in time. Only a run
 //! with a known start draws a span, and only a running one extends to now.
 
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{
     ItemStatus, RunStatus, ThreadId, TurnItemBody,
@@ -17,7 +18,7 @@ use crate::{
 
 const WINDOW: i64 = 15 * 60_000;
 const HISTORY: usize = 64;
-const SMALL: rune::TextStyle = brand::geist(12., 400., 18.);
+const SMALL: rune::TextStyle = font::CAPTION;
 
 #[derive(Default)]
 struct Legend {

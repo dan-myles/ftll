@@ -253,7 +253,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                                         .help(m.machine.display_name())
                                         .color(th.ink),
                                 )
-                                .child(text::clipped(th, role, brand::geist(12., 400., 18.)).color(th.ink2)),
+                                .child(text::clipped(th, role, font::CAPTION).color(th.ink2)),
                         ),
                 ),
             );
@@ -282,7 +282,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                     text::para(
                         th,
                         localized!(th, "Unavailable on this machine", "No disponible en este equipo"),
-                        brand::geist(13., 400., 20.),
+                        font::UI,
                     )
                     .color(th.ink2),
                 )
@@ -364,7 +364,7 @@ fn cell(
     // while a count still changes at once.
     let words = theme::motion::words(
         th,
-        text::line(th, figure.clone(), brand::geist(13., 400., 20.))
+        text::line(th, figure.clone(), font::UI)
             .key(format!("{key}-figure.{on}.{figure}"))
             .color(if on { th.ink } else { th.ink2 }),
     );

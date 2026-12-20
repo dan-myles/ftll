@@ -5,6 +5,7 @@
 //! between leaves an extra empty thread, never none.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_protocol::placement::Place;
 use ftll_protocol::{Command, MachineId, ProjectId, Reply, RequestId, ThreadId};
 use rune::{Align, El, Side, col, row};
@@ -168,7 +169,7 @@ pub fn menu(s: &State, th: &Theme) -> Option<El> {
         text::line(
             th,
             localized!(th, "Run this thread on", "Ejecutar este hilo en"),
-            brand::geist(12., 540., 18.),
+            font::UI_STRONG,
         )
         .color(th.ink3)
         .px(10.)

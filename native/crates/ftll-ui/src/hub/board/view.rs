@@ -5,6 +5,7 @@
 //! no agent was asked.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::ProjectId;
 use ftll_protocol::hub::board::{
@@ -374,15 +375,12 @@ fn columns(th: &Theme, page: &BoardPage) -> El {
                     .w_full()
                     .center_y()
                     .gap(10.)
-                    .child(
-                        text::line(th, format!("#{seq}"), brand::geist(12., 400., 18.))
-                            .color(p.muted_foreground),
-                    )
+                    .child(text::line(th, format!("#{seq}"), font::CAPTION).color(p.muted_foreground))
                     .child(el().grow(1.))
                     .children(waiting.then(|| parts::mark(th, Status::Waiting))),
             )
             .child(text::para(th, task.title.clone(), brand::geist(16., 400., 25.)).color(p.foreground))
-            .child(text::para(th, meta, brand::geist(13., 400., 20.)).color(p.muted_foreground));
+            .child(text::para(th, meta, font::UI).color(p.muted_foreground));
         // Changing lanes gives the task a new parent. Clear its old copy
         // at once and let the rows below make room for it.
         lanes[lane].push(motion::above_controls(
@@ -420,7 +418,7 @@ fn columns(th: &Theme, page: &BoardPage) -> El {
                                 th,
                                 format!("board-count-{title}"),
                                 lane.len(),
-                                brand::geist(12., 400., 18.),
+                                font::CAPTION,
                                 p.muted_foreground,
                             )),
                     )
@@ -466,7 +464,7 @@ fn post_row(th: &Theme, post: &Post, now: i64) -> El {
                 .min_w(0.)
                 .gap(3.)
                 .child(text::clipped(th, first, brand::geist(15., 500., 23.)).color(th.ink))
-                .child(text::clipped(th, meta.join(" · "), brand::geist(13., 400., 20.)).color(th.ink3)),
+                .child(text::clipped(th, meta.join(" · "), font::UI).color(th.ink3)),
         )
         .children(post.waiting.then(|| parts::mark(th, Status::Waiting)))
         .child(
@@ -768,11 +766,7 @@ fn detail(s: &State, th: &Theme, d: &TaskDetail, now: i64) -> El {
                     .border_sides(glass::TOP, palette(th).border)
                     .child(text::line(th, title, brand::geist(14., 400., 21.)).color(th.ink3))
                     .child(el().grow(1.))
-                    .child(
-                        text::clipped(th, value, brand::geist(13., 400., 20.))
-                            .shrink()
-                            .color(th.ink),
-                    ),
+                    .child(text::clipped(th, value, font::UI).shrink().color(th.ink)),
             );
         }
         body.push(motion::above_controls(

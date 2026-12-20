@@ -510,7 +510,7 @@ fn channel(th: &Theme, machine: &MachineId, c: &Channel, rule: bool, wide: bool)
         .pb(10.)
         .gap(8.)
         .child(
-            text::clipped(th, c.name.clone(), brand::geist(13., 400., 16.))
+            text::clipped(th, c.name.clone(), font::UI)
                 .key(format!("{key}-name"))
                 .color(th.ink2),
         )
@@ -744,7 +744,7 @@ fn focused(s: &State, th: &Theme, lease: &Lease, height: f32) -> El {
                             .child(parts::lamp(th, lamp, 7.))
                             .child(theme::motion::words(
                                 th,
-                                text::clipped(th, caption.clone(), brand::geist(13., 400., 20.))
+                                text::clipped(th, caption.clone(), font::UI)
                                     .key(format!("device-focus-status.{status}"))
                                     .help(caption)
                                     .shrink()

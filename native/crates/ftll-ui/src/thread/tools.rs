@@ -266,7 +266,7 @@ pub fn line_row(
         .child(lead(th, item, status))
         .child(motion::words(
             th,
-            text::line(th, verb.to_owned(), brand::geist(13., 500., 20.))
+            text::line(th, verb.to_owned(), font::UI_STRONG)
                 .key(format!("line-{}-verb", item.id))
                 .color(if active { th.status(status) } else { th.ink }),
         ))

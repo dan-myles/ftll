@@ -132,7 +132,7 @@ pub(super) fn button(th: &Theme, key: String, label: String) -> El {
         .center()
         .border(1., p.input)
         .radius(brand::RADIUS_CARD)
-        .child(text::line(th, label, brand::geist(13., 500., 20.)).color(p.foreground));
+        .child(text::line(th, label, font::UI_STRONG).color(p.foreground));
     motion::press(motion::hover(control, p.accent))
 }
 
@@ -326,7 +326,7 @@ pub(super) fn view(s: &State, th: &Theme) -> Option<El> {
                         text::line(
                             th,
                             localized!(th, "Checking GitHub…", "Consultando GitHub…"),
-                            brand::geist(13., 400., 20.),
+                            font::UI,
                         )
                         .color(p.muted_foreground),
                     )

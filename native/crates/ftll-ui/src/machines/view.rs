@@ -885,7 +885,7 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine, width:
     // Keep the hardware alongside the name when there is room beside Details and the menu.
     let inline = !inspector && width >= 480.;
     let system_line = || {
-        text::clipped(th, kind.clone(), brand::geist(13., 400., 20.))
+        text::clipped(th, kind.clone(), font::UI)
             .help(kind.clone())
             .color(th.ink2)
             .shrink()
@@ -1107,7 +1107,7 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine, width:
         ));
     }
     let figures = figures.child(el().grow(1.)).child(
-        text::line(th, load_words, brand::geist(13., 400., 20.))
+        text::line(th, load_words, font::UI)
             .key(format!("machine-load-{id}"))
             .color(th.ink2),
     );

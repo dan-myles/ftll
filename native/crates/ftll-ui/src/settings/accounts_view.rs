@@ -5,6 +5,7 @@
 
 mod sheets;
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::{brand, provider};
 use ftll_protocol::credential::{Account, Applied, Kind, State as Standing, Where};
 use ftll_protocol::provider::Provider;
@@ -333,7 +334,7 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
                 .w_full()
                 .key(format!("reading-{}", rune::memo::digest(&usage).0))
                 .child(motion::cut(
-                    text::para(th, usage, brand::geist(13., 400., 18.))
+                    text::para(th, usage, font::UI)
                         .key(if s.settings.accounts.usage_request.is_some() {
                             format!("account-usage-pending-{}", a.id)
                         } else {
@@ -353,7 +354,7 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
                 .center_y()
                 .children(mark.map(|m| parts::mark(th, m)))
                 .child(
-                    text::para(th, w, brand::geist(13., 400., 18.))
+                    text::para(th, w, font::UI)
                         .key(format!("account-state-{}", a.id))
                         .color(th.ink2)
                         .shrink(),
@@ -450,7 +451,7 @@ fn labelled(th: &Theme, name: &str, input: El) -> El {
     col()
         .w_full()
         .gap(space::X1)
-        .child(text::para(th, name, brand::geist(13., 480., 20.)).color(th.ink2))
+        .child(text::para(th, name, font::UI_STRONG).color(th.ink2))
         .child(input)
 }
 

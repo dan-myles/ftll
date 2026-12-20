@@ -116,7 +116,7 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
                             .color(p.sidebar_foreground)
                             .help(what.clone()),
                     )
-                    .child(text::clipped(th, meta, brand::geist(12., 400., 18.)).color(p.muted_foreground)),
+                    .child(text::clipped(th, meta, font::CAPTION).color(p.muted_foreground)),
             )
             .child(text::line(th, ago(th.language, now, e.at), font::META_SMALL).color(p.muted_foreground));
         let row = if open { base } else { motion::hover(base, th.hover) };
@@ -205,7 +205,7 @@ pub fn inbox_head(s: &State, th: &Theme) -> Option<El> {
         .gap(space::X2)
         .px(size::LIST_INSET)
         .pt(space::X3)
-        .child(text::line(th, th.tr("Inbox"), brand::geist(12., 540., 18.)).color(th.ink3));
+        .child(text::line(th, th.tr("Inbox"), font::UI_STRONG).color(th.ink3));
     if let Some(held) = s.store.queue.as_ref().and_then(|q| q.held) {
         let left = left(s.sidebar.now(), held.until());
         let dnd = matches!(held, ftll_protocol::hub::outbox::Held::Dnd { .. });

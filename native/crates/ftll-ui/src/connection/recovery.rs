@@ -1,5 +1,6 @@
 //! Connection state over an open transcript. Leave the draft and its selections in place.
 use super::*;
+use crate::theme::font;
 
 pub(crate) fn banner(s: &State, th: &Theme) -> Option<El> {
     let name = s.disconnected_commander()?;
@@ -98,11 +99,7 @@ pub(crate) fn banner(s: &State, th: &Theme) -> Option<El> {
                         .color(th.ink)
                         .wrap_anywhere(),
                 )
-                .child(
-                    text::para(th, caption, brand::geist(13., 400., 18.))
-                        .color(th.ink2)
-                        .wrap_anywhere(),
-                ),
+                .child(text::para(th, caption, font::UI).color(th.ink2).wrap_anywhere()),
         ))
         .child(actions);
     let more = s.offline.details.then(|| {

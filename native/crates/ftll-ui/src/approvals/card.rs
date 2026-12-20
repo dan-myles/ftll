@@ -2,6 +2,7 @@
 //! or expired, it shrinks to what happened.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{
     ApprovalDecision, ApprovalId, ApprovalKind, ItemStatus, Question, TurnItem, TurnItemBody,
@@ -458,7 +459,7 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
                     .shrink()
             }))
             .children(machine.map(|name| {
-                text::clipped(th, name, brand::geist(12., 400., 22.))
+                text::clipped(th, name, font::CAPTION)
                     .color(p.muted_foreground)
                     .shrink()
             })),
@@ -526,7 +527,7 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
         let key = format!("always-{id}");
         let label = th.tr("Always in this thread");
         rule = Some(
-            text::para(th, &scope, brand::geist(12., 400., 20.))
+            text::para(th, &scope, font::CAPTION)
                 .color(th.ink2)
                 .wrap_anywhere()
                 .min_w(190.)
@@ -547,7 +548,7 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
                 .radius(brand::RADIUS_CARD)
                 .border(1., if remembered { p.copper } else { p.input })
                 .child(choice_mark(th, true, remembered))
-                .child(text::line(th, label, brand::geist(13., 500., 21.)).color(p.foreground))
+                .child(text::line(th, label, font::UI_STRONG).color(p.foreground))
                 .children(answers_keys.then(|| parts::key_cap(th, keys::ALWAYS)))
                 .help(localized!(
                     th,

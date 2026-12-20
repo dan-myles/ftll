@@ -12,6 +12,7 @@
 //! - Answers are used only while they still fit: the same swarm.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use std::collections::HashMap;
 
 use ftll_client::Update;
@@ -534,7 +535,7 @@ fn run_row(s: &State, th: &Theme, run: &Run) -> El {
                 .gap(3.)
                 .child(text::line(th, title, brand::geist(15., 500., 23.)).color(th.ink))
                 .child(
-                    text::clipped(th, summary.clone(), brand::geist(13., 400., 20.))
+                    text::clipped(th, summary.clone(), font::UI)
                         .color(th.ink3)
                         .help(summary),
                 ),

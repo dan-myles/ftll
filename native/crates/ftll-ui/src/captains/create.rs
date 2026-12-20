@@ -5,6 +5,7 @@
 //! opens once the commander's stream has the swarm.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_client::Update;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::captain::{self as wire, CaptainId, RunsOn};
@@ -473,7 +474,7 @@ fn repositories(s: &State, th: &Theme, create: &Create, extra: &[ProjectId]) -> 
                     text::line(
                         th,
                         localized!(th, "Home repo", "Repositorio principal"),
-                        brand::geist(12., 400., 18.),
+                        font::CAPTION,
                     )
                     .color(p.muted_foreground)
                 }));

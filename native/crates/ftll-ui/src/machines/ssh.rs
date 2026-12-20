@@ -624,7 +624,7 @@ fn joined(s: &State, th: &Theme, job: &SshJob) -> El {
                     7.,
                 ))
                 .child(
-                    text::line(th, status, brand::geist(13., 400., 20.))
+                    text::line(th, status, font::UI)
                         .key("ssh-status")
                         .color(p.muted_foreground),
                 ),

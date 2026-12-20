@@ -793,7 +793,7 @@ pub(crate) fn step(th: &Theme, key: &str, lamp: Lamp, label: String, words: Stri
         )
         .child(motion::words(
             th,
-            text::line(th, words.clone(), brand::geist(12., 400., 18.))
+            text::line(th, words.clone(), font::CAPTION)
                 .key(format!("{key}-{words}"))
                 .color(p.muted_foreground),
         ))

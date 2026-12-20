@@ -2,6 +2,7 @@
 //! The orchestrator conversation keeps the same thread when switching views.
 
 use super::activity;
+use crate::theme::font;
 use crate::{
     app::State,
     i18n::Translate,
@@ -21,7 +22,7 @@ use ftll_protocol::{
 };
 use rune::{El, ScrollSpec, col, el, row};
 
-const META: rune::TextStyle = brand::geist(13., 400., 20.);
+const META: rune::TextStyle = font::UI;
 const LABEL: rune::TextStyle = brand::geist(14., 400., 21.);
 const NAME: rune::TextStyle = brand::geist(15., 500., 23.);
 

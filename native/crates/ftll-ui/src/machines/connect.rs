@@ -137,7 +137,7 @@ fn waiting(s: &State, th: &Theme, ask: &Asking) -> El {
                 .w_full()
                 .child(parts::lamp(th, Lamp::Signal, 7.))
                 .child(
-                    text::clipped(th, status, brand::geist(13., 400., 20.))
+                    text::clipped(th, status, font::UI)
                         .grow(1.)
                         .shrink()
                         .color(p.muted_foreground),
@@ -215,7 +215,7 @@ fn nearby(th: &Theme, c: &Connect) -> El {
                                 .color(p.foreground),
                         )
                         .child(
-                            text::line(th, detail, brand::geist(13., 400., 20.))
+                            text::line(th, detail, font::UI)
                                 .key(format!("connect-lan-{id}"))
                                 .color(p.muted_foreground),
                         ),

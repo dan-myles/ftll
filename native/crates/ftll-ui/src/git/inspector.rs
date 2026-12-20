@@ -192,12 +192,7 @@ pub(super) fn summary(th: &Theme, page: &pulls::View) -> El {
                     .gap(10.)
                     .h(24.)
                     .child(icon::small(&icon::FILE_TEXT, brand::palette(th).copper))
-                    .child(
-                        text::clipped(th, name, brand::geist(13., 450., 20.))
-                            .color(th.ink)
-                            .shrink()
-                            .grow(1.),
-                    )
+                    .child(text::clipped(th, name, font::UI).color(th.ink).shrink().grow(1.))
                     .child(crate::thread::diff::counts(th, file.additions, file.deletions)),
             );
         }
@@ -222,7 +217,7 @@ pub(super) fn status(th: &Theme, title: &str, value: &str, mark: Status) -> El {
         .child(row().grow(1.))
         .child(parts::mark(th, mark))
         .child(
-            text::clipped(th, value, brand::geist(13., 450., 21.))
+            text::clipped(th, value, font::UI)
                 .color(if mark == Status::Done {
                     brand::palette(th).sage
                 } else {

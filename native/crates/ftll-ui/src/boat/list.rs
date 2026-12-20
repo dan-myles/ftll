@@ -1,3 +1,4 @@
+use crate::theme::font;
 use ftll_design::theme::brand::{self, MachineIcon};
 use ftll_protocol::provision::{Rent, Rented};
 use rune::{El, col, el, row};
@@ -109,17 +110,12 @@ fn table(s: &State, th: &Theme, rent: &Rent, width: f32) -> El {
             slot.w([0., 125., 142., 115., 90.][i] * scale)
         }
     };
-    let head = row()
-        .w_full()
-        .h(42.)
-        .center_y()
-        .gap(15.)
-        .children(labels.iter().enumerate().map(|(i, label)| {
-            cell(
-                i,
-                text::clipped(th, label, brand::geist(13., 400., 20.)).color(p.muted_foreground),
-            )
-        }));
+    let head = row().w_full().h(42.).center_y().gap(15.).children(
+        labels
+            .iter()
+            .enumerate()
+            .map(|(i, label)| cell(i, text::clipped(th, label, font::UI).color(p.muted_foreground))),
+    );
     col()
         .w_full()
         .children((!narrow).then_some(head))
@@ -144,7 +140,7 @@ fn table(s: &State, th: &Theme, rent: &Rent, width: f32) -> El {
                 .shrink()
                 .child(parts::lamp(th, lamp, 7.))
                 .child(
-                    text::clipped(th, state.clone(), brand::geist(13., 400., 20.))
+                    text::clipped(th, state.clone(), font::UI)
                         .help(state.clone())
                         .key(format!("boat-state-{id}.{state}"))
                         .shrink()
@@ -275,7 +271,7 @@ pub(crate) fn page(s: &State, th: &Theme, rent: &Rent, width: f32) -> El {
                     )
                     .color(p.foreground),
                 )
-                .child(text::clipped(th, account, brand::geist(13., 400., 20.)).color(p.muted_foreground)),
+                .child(text::clipped(th, account, font::UI).color(p.muted_foreground)),
         )
         .child(
             theme::button(th, "boat-account-settings", th.tr("Settings"), Tone::Secondary).on_press(

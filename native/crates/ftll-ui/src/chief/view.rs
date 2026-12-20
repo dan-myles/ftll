@@ -413,8 +413,7 @@ pub(super) fn signature(th: &Theme, at: Option<i64>) -> El {
         .child(brand::construct(th, 34.))
         .child(text::line(th, th.tr("Construct"), brand::SECTION).color(palette(th).foreground))
         .children(at.map(|at| {
-            text::line(th, date(at, "%-I:%M %p"), brand::geist(12., 400., 18.))
-                .color(palette(th).muted_foreground)
+            text::line(th, date(at, "%-I:%M %p"), font::CAPTION).color(palette(th).muted_foreground)
         }))
 }
 
@@ -863,8 +862,7 @@ fn activity(s: &State, th: &Theme) -> El {
             .gap(4.)
             .child(text::para(th, name, brand::geist(14., 500., 21.)).color(colors.foreground));
         if let Some(context) = activity_context(th, entry) {
-            detail = detail
-                .child(text::para(th, context, brand::geist(13., 400., 20.)).color(colors.muted_foreground));
+            detail = detail.child(text::para(th, context, font::UI).color(colors.muted_foreground));
         }
         body = body.child(
             row()

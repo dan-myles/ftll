@@ -1,5 +1,6 @@
 //! Add a GitHub repository, then choose where its first thread works.
 use super::*;
+use crate::theme::font;
 
 pub(super) fn page(s: &State, th: &Theme) -> Page {
     let ob = &s.onboarding;
@@ -32,13 +33,13 @@ pub(super) fn page(s: &State, th: &Theme) -> Page {
                     .gap(6.)
                     .py(14.)
                     .border_sides([1., 0., 1., 0.], th.line)
-                    .child(text::line(th, repo, brand::geist(13., 400., 18.)).color(th.ink2))
+                    .child(text::line(th, repo, font::UI).color(th.ink2))
                     .child(text::para(th, short, brand::CODE).color(th.ink)),
             )
             .child(
                 col()
                     .gap(9.)
-                    .child(text::line(th, th.tr("New threads"), brand::geist(13., 400., 18.)).color(th.ink2))
+                    .child(text::line(th, th.tr("New threads"), font::UI).color(th.ink2))
                     .child(row().child(parts::segmented_on(
                         th,
                         "project-workspace",
@@ -80,7 +81,7 @@ pub(super) fn page(s: &State, th: &Theme) -> Page {
         col()
             .w_full()
             .gap(8.)
-            .child(text::line(th, repo, brand::geist(13., 400., 18.)).color(th.ink2))
+            .child(text::line(th, repo, font::UI).color(th.ink2))
             .child(field),
         Some((th.tr("Add repo").to_owned(), !ob.repo.text.trim().is_empty())),
     )

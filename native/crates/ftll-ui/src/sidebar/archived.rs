@@ -1,5 +1,6 @@
 //! Archived threads stay readable even after their worktree has been cleaned up.
 
+use crate::theme::font;
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -58,7 +59,7 @@ pub(super) fn head(s: &State, th: &Theme) -> El {
                     )
                     .on_press(|s: &mut State| s.show_pane(Pane::Threads)),
                 )
-                .child(text::line(th, th.tr("Archived"), geist(12., 540., 18.)).color(th.ink2)),
+                .child(text::line(th, th.tr("Archived"), font::UI_STRONG).color(th.ink2)),
         )
         .child(search::view::field(
             th,
@@ -203,7 +204,7 @@ fn thread_row(s: &State, th: &Theme, thread: &Thread) -> El {
                     )
                     .color(th.ink),
                 )
-                .child(text::clipped(th, detail, geist(12., 400., 18.)).color(th.ink2))
+                .child(text::clipped(th, detail, font::CAPTION).color(th.ink2))
                 .on_press(move |s: &mut State| {
                     s.show_thread_pane();
                     s.open_thread(id.clone());

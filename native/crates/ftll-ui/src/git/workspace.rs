@@ -180,7 +180,7 @@ pub fn checkout_footer(s: &State, th: &Theme, measure: f32) -> Option<El> {
         .px(6.)
         .h_full()
         .radius(brand::RADIUS_CARD);
-    let label = brand::geist(12., 400., 20.);
+    let label = font::CAPTION;
     let mono = font::META;
     if info.changed == 0
         && let Some(pr) = pr

@@ -1,4 +1,5 @@
 //! The command palette. Only the visible results need text, icons and shortcuts.
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::SearchField;
 use rune::{El, GrowthSpec, Span, Tx, col, row, text_input};
@@ -115,7 +116,7 @@ fn words(s: &State, th: &Theme, item: &Item, local: Option<&ftll_protocol::Threa
                 .collect();
         }
         words = words.child(
-            text::clipped(th, detail, brand::geist(13., 400., 20.))
+            text::clipped(th, detail, font::UI)
                 .w_full()
                 .color(palette.muted_foreground)
                 .spans(spans),

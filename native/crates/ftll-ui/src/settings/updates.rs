@@ -7,6 +7,7 @@
 //! request never replaces a newer one.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use std::collections::HashMap;
 
 use ftll_client::Update;
@@ -331,11 +332,7 @@ fn control(th: &Theme, updates: &Updates) -> El {
             .center_y()
             .gap(10.)
             .child(parts::lamp(th, Lamp::On, 7.))
-            .child(
-                text::para(th, label, brand::geist(13., 400., 20.))
-                    .color(th.ink2)
-                    .shrink(),
-            )
+            .child(text::para(th, label, font::UI).color(th.ink2).shrink())
     };
     let applying = status.is_some_and(|status| matches!(status.phase, Phase::Applying { .. }));
     let (form, child) = if updates.pending(Ask::Now) || applying {
@@ -453,11 +450,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 .center_y()
                 .gap(10.)
                 .child(parts::lamp(th, mark, 7.))
-                .child(
-                    text::para(th, &label, brand::geist(13., 400., 20.))
-                        .color(th.ink2)
-                        .shrink(),
-                ),
+                .child(text::para(th, &label, font::UI).color(th.ink2).shrink()),
         ),
         _ => control(th, updates),
     };

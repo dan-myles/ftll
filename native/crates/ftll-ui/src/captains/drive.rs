@@ -4,6 +4,7 @@
 //! Drive moved past is refused, and the editor keeps the text and says so.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
@@ -709,7 +710,7 @@ fn reader(s: &State, th: &Theme) -> Vec<El> {
                 text::para(
                     th,
                     localized!(th, "Updated by {who} · {when}", "Actualizó {who} · {when}"),
-                    brand::geist(13., 400., 20.),
+                    font::UI,
                 )
                 .color(th.ink3),
             );

@@ -1,3 +1,4 @@
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::fleet::BuildState;
 use ftll_protocol::machine::{Fleet, FleetMachine, MachineStatus};
@@ -144,7 +145,7 @@ pub(super) fn header(s: &State, th: &Theme, f: &Fleet, title: String, line: Stri
                         .w(0.)
                         .grow(1.)
                         .gap(3.)
-                        .child(text::line(th, label, brand::geist(13., 400., 20.)).color(p.muted_foreground))
+                        .child(text::line(th, label, font::UI).color(p.muted_foreground))
                         .child(motion::words(
                             th,
                             text::line(th, value.clone(), text::RESULT_VALUE)
@@ -251,8 +252,8 @@ fn machine(s: &State, th: &Theme, m: &FleetMachine) -> El {
                         .help(name.to_owned())
                         .color(p.foreground),
                 )
-                .child(text::clipped(th, subtitle, brand::geist(13., 400., 20.)).color(p.muted_foreground))
-                .children(warning.map(|w| text::para(th, w, brand::geist(13., 400., 20.)).color(th.fail))),
+                .child(text::clipped(th, subtitle, font::UI).color(p.muted_foreground))
+                .children(warning.map(|w| text::para(th, w, font::UI).color(th.fail))),
         )
         .child(
             row()
@@ -266,7 +267,7 @@ fn machine(s: &State, th: &Theme, m: &FleetMachine) -> El {
                     7.,
                 ))
                 .child(
-                    text::clipped(th, reading, brand::geist(13., 400., 20.))
+                    text::clipped(th, reading, font::UI)
                         .key(format!("machine-route-{id}"))
                         .help(route)
                         .color(p.muted_foreground)

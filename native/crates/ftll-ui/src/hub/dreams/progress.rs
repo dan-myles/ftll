@@ -1,6 +1,7 @@
 //! The current dream on the Dreams tab. Show the revisions the Construct reports,
 //! including any that were saved before the time limit.
 
+use crate::theme::font;
 use ftll_design::theme::{
     brand::{self, palette},
     dither,
@@ -117,7 +118,7 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
         body = body
             .child(motion::words(
                 th,
-                text::line(th, count, brand::geist(13., 400., 20.))
+                text::line(th, count, font::UI)
                     .key(format!("dream-count-{done}-{total}"))
                     .color(th.ink3)
                     .pb(8.),
@@ -176,7 +177,7 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
             )
             .child(motion::words(
                 th,
-                text::line(th, meta, brand::geist(12., 400., 18.))
+                text::line(th, meta, font::CAPTION)
                     .key(format!("dream-progress-{:?}", step.state))
                     .color(th.ink3),
             ));

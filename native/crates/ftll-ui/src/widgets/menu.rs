@@ -1,6 +1,7 @@
 //! A context menu at a point: items that act on the state, separators, and headings. It is the
 //! `Float` glass, blurring what lies beneath while it is the window's one transient blur.
 
+use crate::theme::font;
 use rune::{Align, El, Side, Tx, col, row};
 
 use crate::theme::parts::hairline;
@@ -206,7 +207,7 @@ fn fill<S: 'static>(
                     if style == Style::Standard {
                         text::FIGURE
                     } else {
-                        geist(12., 400., 18.)
+                        font::CAPTION
                     },
                 )
                 .color(th.ink3)
@@ -221,7 +222,7 @@ fn fill<S: 'static>(
                 .padding(10.)
                 .gap(5.)
                 .child(text::line(th, label, geist(14., 400., 21.)).color(th.ink2))
-                .child(text::para(th, why, geist(12., 400., 18.)).color(th.ink2).w_full()),
+                .child(text::para(th, why, font::CAPTION).color(th.ink2).w_full()),
             Entry::Separator => col().w_full().py(space::X1).child(hairline(th)),
             Entry::Disabled { key, label, why } => col()
                 .key(key)

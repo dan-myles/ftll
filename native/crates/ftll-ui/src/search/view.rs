@@ -12,7 +12,7 @@ use ftll_design::theme::brand;
 pub(crate) const QUERY: TextStyle = brand::geist(15., 400., 23.);
 pub(crate) const TITLE: TextStyle = brand::geist(14., 410., 21.);
 pub(crate) const KEY: TextStyle = font::META;
-const META: TextStyle = brand::geist(12., 400., 18.);
+const META: TextStyle = font::CAPTION;
 
 pub(crate) fn field(th: &Theme, input: El, clear: Option<El>, hint: Option<&str>) -> El {
     let p = brand::palette(th);
@@ -32,11 +32,12 @@ pub(crate) fn field(th: &Theme, input: El, clear: Option<El>, hint: Option<&str>
 }
 
 pub(crate) fn heading(th: &Theme, label: &str) -> El {
-    row().w_full().px(10.).pt(12.).pb(6.).child(
-        text::clipped(th, label, brand::geist(12., 540., 18.))
-            .color(th.ink3)
-            .shrink(),
-    )
+    row()
+        .w_full()
+        .px(10.)
+        .pt(12.)
+        .pb(6.)
+        .child(text::clipped(th, label, font::UI_STRONG).color(th.ink3).shrink())
 }
 
 fn lines(th: &Theme, title: El, detail: &str) -> El {

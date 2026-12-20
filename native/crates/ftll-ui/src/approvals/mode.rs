@@ -1,6 +1,7 @@
 //! The runtime mode picker: a button in the composer's toolbar and the menu above it.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{PermissionGrant, ProjectTrust, RuntimeMode};
 use rune::{Align, El, Side, col, row};
@@ -82,11 +83,7 @@ pub fn picker(s: &State, th: &Theme, compact: bool) -> El {
                 .px(space::X2)
                 .h(size::PILL)
                 .child(icon::small(&icon::SHIELD, th.ink2))
-                .child(
-                    text::clipped(th, name, brand::geist(13., 450., 21.))
-                        .color(th.ink)
-                        .shrink(),
-                )
+                .child(text::clipped(th, name, font::UI).color(th.ink).shrink())
                 .child(icon::small(&icon::CHEVRON_DOWN, th.ink3)),
             th.hover,
         )
@@ -132,7 +129,7 @@ fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
         text::line(
             th,
             localized!(th, "Permission mode", "Modo de permisos"),
-            brand::geist(12., 540., 18.),
+            font::UI_STRONG,
         )
         .color(p.muted_foreground)
         .px(10.)

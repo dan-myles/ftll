@@ -1,3 +1,4 @@
+use crate::theme::font;
 use std::collections::{HashMap, HashSet};
 
 use ftll_design::theme::brand::{self, geist, palette};
@@ -93,7 +94,7 @@ fn heading(th: &Theme, repos: usize, machines: usize, narrow: bool) -> El {
 }
 
 fn columns(th: &Theme) -> El {
-    let label = |words: String| text::clipped(th, words, geist(13., 400., 20.)).color(th.ink2);
+    let label = |words: String| text::clipped(th, words, font::UI).color(th.ink2);
     row()
         .w_full()
         .h(42.)
@@ -160,7 +161,7 @@ fn project_row(th: &Theme, entry: Entry<'_>, narrow: bool) -> El {
         );
         return base.py(10.).child(
             col().gap(3.).w_full().child(line(&project.name).w_full()).child(
-                text::para(th, detail, geist(13., 400., 20.))
+                text::para(th, detail, font::UI)
                     .wrap_anywhere()
                     .w_full()
                     .color(th.ink2),
@@ -213,7 +214,7 @@ fn archived(s: &State, th: &Theme, project: &Project) -> El {
                         .color(th.ink),
                 )
                 .child(
-                    text::para(th, detail, geist(13., 400., 20.))
+                    text::para(th, detail, font::UI)
                         .w_full()
                         .wrap_anywhere()
                         .color(th.ink2),

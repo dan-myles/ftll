@@ -367,7 +367,7 @@ fn labels(th: &Theme, name: &str, about: &str) -> El {
         .shrink()
         .gap(3.)
         .child(text::line(th, name, brand::geist(15., 500., 23.)).color(th.ink))
-        .child(text::para(th, about, brand::geist(13., 400., 20.)).color(th.ink2))
+        .child(text::para(th, about, font::UI).color(th.ink2))
 }
 
 fn activity(th: &Theme, name: &str, about: &str) -> El {

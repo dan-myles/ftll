@@ -2,6 +2,7 @@
 //! the line that ends a turn.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_client::ThreadView;
 use ftll_design::theme::brand;
 use ftll_protocol::{ItemStatus, Run, RunStatus, TodoStatus, TokenUsage, TurnItem, TurnItemBody};
@@ -226,13 +227,9 @@ pub(super) fn view(
                 .children(filename.map(|name| filename_well(th, item, name)))
                 .children(item.started_at.filter(|_| chief).map(|at| {
                     let time = crate::chief::view::date(at, "%-I:%M %p");
-                    text::line(
-                        th,
-                        localized!(th, "You · {time}", "Tú · {time}"),
-                        ftll_design::theme::brand::geist(12., 400., 18.),
-                    )
-                    .pt(8.)
-                    .color(th.ink3)
+                    text::line(th, localized!(th, "You · {time}", "Tú · {time}"), font::CAPTION)
+                        .pt(8.)
+                        .color(th.ink3)
                 }))
                 // Composer: delivery status and "Edit from here".
                 .child(crate::composer::sent_footer(item, view, th).motion(motion::GLIDE))

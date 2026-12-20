@@ -240,7 +240,7 @@ fn build_row(s: &State, th: &Theme, b: &Build) -> El {
                 )
                 .child(motion::words(
                     th,
-                    text::clipped(th, meta, brand::geist(13., 400., 20.))
+                    text::clipped(th, meta, font::UI)
                         .key(format!("build-meta-{id}.{:?}", b.state))
                         .color(p.muted_foreground),
                 )),

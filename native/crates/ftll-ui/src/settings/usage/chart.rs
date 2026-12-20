@@ -187,7 +187,7 @@ pub(super) fn report(s: &State, th: &Theme, models: &[Spending], daily: &[Day]) 
                         .min_w(140.)
                         .w(0.)
                         .gap(3.)
-                        .child(text::para(th, label, brand::geist(13., 400., 20.)).color(th.ink2))
+                        .child(text::para(th, label, font::UI).color(th.ink2))
                         .child(
                             text::line(th, value, text::RESULT_VALUE)
                                 .key(format!("usage-total-{i}"))
@@ -201,7 +201,7 @@ pub(super) fn report(s: &State, th: &Theme, models: &[Spending], daily: &[Day]) 
     }
     let line = |name: String, values: [String; 4], header: bool| {
         let (style, color) = if header {
-            (brand::geist(13., 400., 20.), th.ink2)
+            (font::UI, th.ink2)
         } else {
             (brand::geist(14., 400., 22.), th.ink)
         };

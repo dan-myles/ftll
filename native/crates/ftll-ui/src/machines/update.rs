@@ -279,7 +279,7 @@ pub(super) fn page(s: &State, th: &Theme, fleet: &ftll_protocol::machine::Fleet)
                                 .color(p.foreground),
                         )
                         .child(
-                            text::para(th, label, brand::geist(13., 400., 20.))
+                            text::para(th, label, font::UI)
                                 .key(format!("build-status-{id}"))
                                 .color(p.muted_foreground),
                         ),

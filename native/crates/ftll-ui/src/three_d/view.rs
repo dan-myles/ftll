@@ -43,7 +43,7 @@ pub fn tab(s: &State, th: &Theme) -> El {
             Some(
                 row().key("scene-take").w_full().child(motion::words(
                     th,
-                    text::clipped(th, &take.summary, brand::geist(13., 400., 20.))
+                    text::clipped(th, &take.summary, font::UI)
                         .key(format!("scene-summary-{}", take.n))
                         .color(brand::palette(th).muted_foreground)
                         .shrink()
@@ -95,9 +95,7 @@ pub(crate) fn scene_row(s: &State, th: &Theme) -> Option<El> {
                             .help(name.clone())
                             .color(p.foreground),
                     )
-                    .child(
-                        text::clipped(th, &byline, brand::geist(13., 400., 20.)).color(p.muted_foreground),
-                    ),
+                    .child(text::clipped(th, &byline, font::UI).color(p.muted_foreground)),
             )
             .child(motion::words(
                 th,
@@ -227,7 +225,7 @@ fn status(th: &Theme, w: &Watch) -> El {
         )))
         .child(motion::words(
             th,
-            text::para(th, &doing, brand::geist(13., 400., 20.))
+            text::para(th, &doing, font::UI)
                 .key(format!("scene-doing.{doing}"))
                 .grow(1.)
                 .shrink()

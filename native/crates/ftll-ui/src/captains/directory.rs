@@ -1,4 +1,5 @@
 //! The named swarms and the project swarms the user can open or start.
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{Project, ThreadStatus, captain::Captain};
 use rune::{El, ScrollSpec, col, row};
@@ -24,7 +25,7 @@ fn line(th: &Theme, name: &str, meta: String, action: El, height: f32) -> El {
                 .gap(3.)
                 .child(text::clipped(th, name, brand::geist(15., 500., 23.)).color(p.foreground))
                 .child(
-                    text::clipped(th, meta.clone(), brand::geist(13., 400., 20.))
+                    text::clipped(th, meta.clone(), font::UI)
                         .color(p.muted_foreground)
                         .help(meta),
                 ),

@@ -1,5 +1,6 @@
 //! Local access and the one-use link to add a thread host.
 use super::*;
+use crate::theme::font;
 use ftll_protocol::machine::Reach;
 
 fn network(s: &State, th: &Theme) -> El {
@@ -54,7 +55,7 @@ fn network(s: &State, th: &Theme) -> El {
                                 .color(th.ink),
                         )
                         .child(
-                            text::para(th, detail, brand::geist(13., 400., 18.))
+                            text::para(th, detail, font::UI)
                                 .color(th.ink2)
                                 .key("machine-reach-needed"),
                         ),
@@ -158,7 +159,7 @@ fn invitation(s: &State, th: &Theme) -> El {
                     s.appearance.pacer.tick(),
                     th.ink2,
                 ))
-                .child(text::para(th, expiry, brand::geist(13., 400., 18.)).color(th.ink2)),
+                .child(text::para(th, expiry, font::UI).color(th.ink2)),
         )
         .children(
             pairing

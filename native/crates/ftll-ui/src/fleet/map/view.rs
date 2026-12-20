@@ -684,20 +684,21 @@ fn bar(s: &State, th: &Theme, w: f32, h: f32) -> El {
                     && (link.peer != super::Peer::Viewer || crate::machines::remote_commander(s).is_some())
             })
         });
-    let legend =
-        |stroke: Stroke, words: &'static str, ink| {
-            let c = Curve {
-                points: vec![[0., 4.], [32., 4.]],
-                lengths: vec![0., 32.],
-            };
-            let mut mark = c.stroke(Shape::new(), stroke, 1., ink);
-            if stroke == Stroke::Solid {
-                mark = dot(mark, [22., 4.], 2.5, ink);
-            }
-            row().gap(10.).center_y().child(canvas(mark).size(32., 8.)).child(
-                text::line(th, th.tr(words), brand::geist(13., 400., 20.)).color(palette.muted_foreground),
-            )
+    let legend = |stroke: Stroke, words: &'static str, ink| {
+        let c = Curve {
+            points: vec![[0., 4.], [32., 4.]],
+            lengths: vec![0., 32.],
         };
+        let mut mark = c.stroke(Shape::new(), stroke, 1., ink);
+        if stroke == Stroke::Solid {
+            mark = dot(mark, [22., 4.], 2.5, ink);
+        }
+        row()
+            .gap(10.)
+            .center_y()
+            .child(canvas(mark).size(32., 8.))
+            .child(text::line(th, th.tr(words), font::UI).color(palette.muted_foreground))
+    };
     let zoom = |key: &str, words: &str, help: &str, act: fn(&mut State)| {
         theme::motion::hover(
             row()

@@ -550,11 +550,7 @@ fn status_cell(s: &State, th: &Theme, p: &Participant, live: bool, detail: bool)
             .gap(9.)
             .shrink()
             .child(parts::lamp(th, lamp, 6.))
-            .child(
-                text::para(th, label, brand::geist(13., 430., 20.))
-                    .color(th.ink2)
-                    .shrink(),
-            ),
+            .child(text::para(th, label, font::UI).color(th.ink2).shrink()),
     )
 }
 
@@ -631,7 +627,7 @@ pub(super) fn list(s: &State, th: &Theme, status: &Status) -> El {
                         .wrap_anywhere(),
                 )
                 .child(
-                    text::para(th, role, brand::geist(13., 430., 20.))
+                    text::para(th, role, font::UI)
                         .w(180.)
                         .shrink()
                         .color(th.ink2)
@@ -713,11 +709,7 @@ fn table_row(
                         .color(th.ink)
                         .wrap_anywhere(),
                 )
-                .child(
-                    text::para(th, role, brand::geist(13., 430., 20.))
-                        .color(th.ink2)
-                        .wrap_anywhere(),
-                ),
+                .child(text::para(th, role, font::UI).color(th.ink2).wrap_anywhere()),
         )
         .child(
             row()
@@ -895,7 +887,7 @@ pub(crate) fn sheet(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
             (th.tr("Status"), 222.),
         ]
         .map(|(label, w)| {
-            text::para(th, label, brand::geist(13., 490., 20.))
+            text::para(th, label, font::UI_STRONG)
                 .color(th.ink2)
                 .w(w * width / 786.)
         }),
@@ -972,7 +964,7 @@ pub(crate) fn sheet(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
                             "This app reconnects automatically.",
                             "Esta aplicación se vuelve a conectar automáticamente."
                         ),
-                        brand::geist(13., 430., 20.),
+                        font::UI,
                     )
                     .color(th.ink2)
                     .grow(1.)

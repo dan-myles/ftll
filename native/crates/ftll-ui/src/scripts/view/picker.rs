@@ -194,14 +194,14 @@ fn address(s: &State, th: &Theme, d: &CloneDialog) -> El {
                             if let Some(branch) = &repo.default_branch {
                                 detail.push_str(&format!(" · {branch}"));
                             }
-                            text::clipped(th, detail, geist(13., 400., 20.)).color(th.ink3)
+                            text::clipped(th, detail, font::UI).color(th.ink3)
                         })),
                 )
                 .children(found.map(|_| {
                     text::clipped(
                         th,
                         localized!(th, "Accessible on {host}", "Accesible en {host}"),
-                        geist(13., 400., 20.),
+                        font::UI,
                     )
                     .color(th.live)
                     .shrink()
@@ -335,11 +335,7 @@ fn github(s: &State, th: &Theme, d: &CloneDialog) -> El {
                 .shrink()
                 .w(0.),
         )
-        .child(
-            text::clipped(th, detail, geist(13., 400., 20.))
-                .color(th.ink3)
-                .shrink(),
-        )
+        .child(text::clipped(th, detail, font::UI).color(th.ink3).shrink())
         .on_press(move |s: &mut State| s.pick_repo(url.clone()))
     });
     col()

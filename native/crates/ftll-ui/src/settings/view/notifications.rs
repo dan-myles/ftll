@@ -26,7 +26,7 @@ fn editor(s: &State, th: &Theme, def: &'static Def) -> El {
                 .flex_wrap()
                 .center_y()
                 .gap(12.)
-                .child(text::para(th, th.tr(def.about), brand::geist(13., 400., 20.)).color(th.ink2))
+                .child(text::para(th, th.tr(def.about), font::UI).color(th.ink2))
                 .child(action),
         );
     };

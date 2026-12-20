@@ -2,6 +2,7 @@
 //! scroll independently in a short window or at a larger system text size.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::{brand, onboarding as paper, onboarding::Diagram};
 use ftll_protocol::executor::{self, PINNED};
 use ftll_protocol::setup::{Check, Fix, Found, Step, Verdict};
@@ -407,7 +408,7 @@ fn connecting(s: &State, th: &Theme, name: &str) -> El {
                     "You can remove this Mac in Machines.",
                     "Puedes quitar este Mac en Equipos."
                 ),
-                brand::geist(13., 400., 18.),
+                font::UI,
             )
             .color(th.ink2),
         )
@@ -445,7 +446,7 @@ fn declined(th: &Theme, name: &str, failure: &str) -> El {
                 .py(14.)
                 .border_sides(glass::BOTTOM, th.line)
                 .child(text::para(th, name, brand::BODY).color(th.ink))
-                .child(text::para(th, failure, brand::geist(13., 400., 18.)).color(th.ink2)),
+                .child(text::para(th, failure, font::UI).color(th.ink2)),
         )
         .child(
             row()
@@ -661,7 +662,7 @@ fn pair(s: &State, th: &Theme) -> El {
                 } else {
                     localized!(th, "Constructs on this network", "Constructos en esta red")
                 },
-                brand::geist(13., 400., 18.),
+                font::UI,
             )
             .color(th.ink2)
             .pb(space::X2),
@@ -694,7 +695,7 @@ fn pair(s: &State, th: &Theme) -> El {
                     .center_y()
                     .help(hint)
                     .child(text::line(th, ms, brand::pixel(16., 400., 16.)).color(th.ink2))
-                    .child(text::line(th, "ms", brand::geist(12.5, 400., 16.)).color(th.ink2))
+                    .child(text::line(th, "ms", font::CAPTION).color(th.ink2))
             });
             let show_key = duplicate || time.is_none();
             let ask = motion::hover(
@@ -1806,7 +1807,7 @@ fn login_page(s: &State, th: &Theme) -> El {
                                         "Keep {name} available after a restart.",
                                         "Mantén {name} disponible tras reiniciar."
                                     ),
-                                    brand::geist(13., 400., 18.),
+                                    font::UI,
                                 )
                                 .color(th.ink2),
                             ),
@@ -1822,7 +1823,7 @@ fn login_page(s: &State, th: &Theme) -> El {
             )
             .child(motion::above_controls(
                 th,
-                prose(th, &detail, brand::geist(13., 400., 18.), th.ink2)
+                prose(th, &detail, font::UI, th.ink2)
                     .wrap()
                     .key(format!("login-detail-{on}")),
             )),

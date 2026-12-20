@@ -12,6 +12,7 @@
 //!   The hub's memory summary moving (an agent wrote) reads the list and the open file again.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
@@ -977,7 +978,7 @@ fn file_view(s: &State, th: &Theme, path: &str, listing: Option<&Listing>) -> Ve
                 text::para(
                     th,
                     localized!(th, "Updated by {who} · {when}", "Actualizó {who} · {when}"),
-                    brand::geist(13., 400., 20.),
+                    font::UI,
                 )
                 .color(th.ink3),
             );
@@ -1160,7 +1161,7 @@ fn item_row(th: &Theme, key: String, words: &str, meta: String, actions: Vec<El>
                 .min_w(0.0)
                 .gap(space::X1)
                 .child(text::para(th, words.to_owned(), brand::geist(15., 500., 23.)).color(th.ink))
-                .child(text::para(th, meta, brand::geist(13., 400., 20.)).color(th.ink3)),
+                .child(text::para(th, meta, font::UI).color(th.ink3)),
         )
         .child(row().gap(space::X2).flex_wrap().shrink().children(actions))
 }

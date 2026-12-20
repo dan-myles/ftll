@@ -4,6 +4,7 @@
 //! says back.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::hub::{self, Settings};
 use ftll_protocol::{Command, ProjectId};
@@ -30,7 +31,7 @@ impl State {
 /// One row per project. Configuring a stopped swarm preserves its settings for the next start.
 pub fn page(s: &State, th: &Theme) -> Vec<El> {
     let projects = &s.store.shell.projects;
-    let title = |title: &str| text::line(th, title, brand::geist(13., 400., 20.)).color(th.ink2);
+    let title = |title: &str| text::line(th, title, font::UI).color(th.ink2);
     let mut swarms = col().w_full().child(
         row()
             .w_full()

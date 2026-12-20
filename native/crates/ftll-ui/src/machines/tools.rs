@@ -61,7 +61,7 @@ fn line(th: &Theme, lamp: Lamp, title: &str, detail: &str) -> El {
                 .w(0.)
                 .gap(3.)
                 .child(text::clipped(th, title, brand::geist(15., 500., 23.)).color(p.foreground))
-                .child(text::para(th, detail, brand::geist(13., 400., 20.)).color(p.muted_foreground)),
+                .child(text::para(th, detail, font::UI).color(p.muted_foreground)),
         )
 }
 
@@ -99,11 +99,7 @@ pub(crate) fn progress(s: &State, th: &Theme, id: &MachineId) -> Option<El> {
             .center_y()
             .gap(8.)
             .child(parts::lamp(th, lamp, 7.))
-            .child(
-                text::para(th, words, brand::geist(13., 400., 20.))
-                    .shrink()
-                    .color(th.ink2),
-            ),
+            .child(text::para(th, words, font::UI).shrink().color(th.ink2)),
     )
 }
 

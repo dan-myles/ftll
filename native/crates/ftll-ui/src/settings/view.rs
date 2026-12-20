@@ -509,7 +509,7 @@ pub(super) fn fleet_rows(s: &State, th: &Theme, interactive: bool) -> Option<El>
                                 .color(th.ink)
                                 .help(name.to_owned()),
                         )
-                        .child(text::line(th, role, brand::geist(13., 400., 20.)).color(th.ink2)),
+                        .child(text::line(th, role, font::UI).color(th.ink2)),
                 );
             if !interactive {
                 return line.w_full().child(text::caption(th, route).color(th.ink2));
@@ -530,7 +530,7 @@ pub(super) fn fleet_rows(s: &State, th: &Theme, interactive: bool) -> Option<El>
                         7.,
                     ))
                     .child(
-                        text::clipped(th, &route, brand::geist(13., 400., 20.))
+                        text::clipped(th, &route, font::UI)
                             .key(format!("settings-link-{id}"))
                             .color(th.ink2)
                             .shrink()
@@ -721,7 +721,7 @@ fn search_results(th: &Theme, found: &[&Def], language: bool) -> El {
                     .min_w(0.)
                     .gap(3.)
                     .child(text::para(th, title, brand::geist(15., 500., 23.)).color(th.ink))
-                    .child(text::line(th, th.tr(page.title()), brand::geist(13., 400., 20.)).color(th.ink2)),
+                    .child(text::line(th, th.tr(page.title()), font::UI).color(th.ink2)),
             )
             .child(
                 theme::button(th, &format!("open-setting-{key}"), th.tr("Open"), Tone::Secondary)
@@ -1338,7 +1338,7 @@ fn provider_row(s: &State, th: &Theme, p: &Provider, off: &[String]) -> El {
                 .gap(3.0)
                 .child(text::clipped(th, &p.name, brand::geist(15., 500., 23.)).color(th.ink))
                 .child(
-                    text::para(th, words, brand::geist(13., 400., 20.))
+                    text::para(th, words, font::UI)
                         .key(format!("provider-state-{}", p.id))
                         .color(th.ink3),
                 ),

@@ -1,6 +1,7 @@
 //! The project's display name and mark, edited together from its menu or the swarm title.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand::{self, geist, palette};
 use ftll_protocol::sidebar::{ProjectColor, ProjectIcon, project_name};
 use ftll_protocol::{Command, ProjectId};
@@ -103,7 +104,7 @@ fn detail(th: &Theme, label: &str, value: &str) -> El {
         .border_sides(theme::glass::TOP, palette(th).border)
         .child(text::line(th, label, geist(15., 500., 23.)).color(th.ink))
         .child(
-            text::para(th, value, geist(13., 400., 20.))
+            text::para(th, value, font::UI)
                 .wrap_anywhere()
                 .w_full()
                 .color(th.ink2),
@@ -167,7 +168,7 @@ pub(super) fn details(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
                             .color(th.ink),
                     )
                     .child(
-                        text::para(th, remote, geist(12., 400., 18.))
+                        text::para(th, remote, font::CAPTION)
                             .key("identity-remote")
                             .wrap_anywhere()
                             .w_full()

@@ -10,6 +10,7 @@
 //! design's springs rather than snapping.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::transfer::{self, Carried, Move, Step};
 use ftll_protocol::{Command, MachineId, ThreadId, flows::Peer, machine::MachineStatus};
@@ -226,11 +227,7 @@ fn choice(s: &State, th: &Theme, id: &MachineId, current: bool, selected: bool) 
                 .min_w(0.),
         )
         .child(el().size(6., 6.).radius(3.).fill(status))
-        .child(
-            text::line(th, detail, brand::geist(13., 400., 20.))
-                .min_w(82.)
-                .color(status),
-        )
+        .child(text::line(th, detail, font::UI).min_w(82.).color(status))
         .child(
             el().size(16., 16.)
                 .children(selected.then(|| icon::icon(&icon::CHECK, th.ink))),
@@ -285,7 +282,7 @@ fn branch(s: &State, th: &Theme, thread: &ThreadId) -> Option<El> {
                     .center_y()
                     .gap(7.)
                     .child(icon::small(&icon::CHECK, p.sage))
-                    .child(text::line(th, th.tr("Up to date"), brand::geist(13., 450., 20.)).color(p.sage))
+                    .child(text::line(th, th.tr("Up to date"), font::UI).color(p.sage))
             })),
     )
 }
@@ -372,7 +369,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     ),
             )
             .children(note.map(|line| {
-                text::para(th, line, brand::geist(13., 400., 20.))
+                text::para(th, line, font::UI)
                     .wrap_anywhere()
                     .px(18.)
                     .py(4.)
@@ -474,11 +471,7 @@ fn progress(s: &State, th: &Theme, m: &Move, to: &str) -> El {
                 .center_y()
                 .gap(8.)
                 .child(parts::lamp(th, parts::Lamp::Live, 7.))
-                .child(
-                    text::para(th, title, brand::geist(13., 400., 20.))
-                        .color(p.muted_foreground)
-                        .shrink(),
-                ),
+                .child(text::para(th, title, font::UI).color(p.muted_foreground).shrink()),
         )
         .child(
             row()

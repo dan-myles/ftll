@@ -96,7 +96,7 @@ pub(super) fn choose(s: &State, th: &Theme) -> El {
                         .min_w(0.)
                         .gap(1.)
                         .child(text::para(th, title, brand::geist(15., 480., 23.)).color(th.ink))
-                        .child(text::para(th, detail, brand::geist(13., 400., 20.)).color(th.ink2)),
+                        .child(text::para(th, detail, font::UI).color(th.ink2)),
                 );
             let item = if on {
                 item.fill(brand::palette(th).input)

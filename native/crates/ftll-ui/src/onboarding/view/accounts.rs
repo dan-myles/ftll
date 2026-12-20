@@ -5,6 +5,7 @@ use crate::settings::{
     accounts::{self as acc, login_label as label, subscription_name as name},
     providers,
 };
+use crate::theme::font;
 use ftll_design::theme::provider;
 use ftll_protocol::credential::{Account, Applied, Kind, Scope, State as Standing};
 
@@ -112,7 +113,7 @@ fn usage(s: &State, th: &Theme, a: &Account) -> El {
     } else {
         (reading.clone(), th.ink2)
     };
-    let detail = text::para(th, words.clone(), brand::geist(13., 400., 18.))
+    let detail = text::para(th, words.clone(), font::UI)
         .key(format!("ob-usage-{}", a.id))
         .label(if available(a) {
             reading.clone()
@@ -207,7 +208,7 @@ pub(super) fn picker(s: &State, th: &Theme) -> El {
                     th,
                     &p.id,
                     name(&p.id, p.name.clone()),
-                    text::para(th, method.label.clone(), brand::geist(13., 400., 18.)).color(th.ink2),
+                    text::para(th, method.label.clone(), font::UI).color(th.ink2),
                     action,
                 )
                 .key(format!("ob-provider-{}", p.id)),
@@ -330,7 +331,7 @@ pub(super) fn browser(s: &State, th: &Theme) -> Option<El> {
                         text::line(
                             th,
                             localized!(th, "Account name", "Nombre de la cuenta"),
-                            brand::geist(13., 400., 18.),
+                            font::UI,
                         )
                         .color(th.ink2),
                     )
@@ -441,12 +442,7 @@ pub(super) fn ready(s: &State, th: &Theme) -> (El, El) {
                 },
                 7.,
             ))
-            .child(
-                text::para(th, detail, brand::geist(13., 400., 18.))
-                    .color(th.ink2)
-                    .shrink()
-                    .min_w(0.),
-            );
+            .child(text::para(th, detail, font::UI).color(th.ink2).shrink().min_w(0.));
         motion::unfold_late(fact)
     };
     let mut rows = col().key("done-facts").w_full().border_sides(glass::TOP, th.line);

@@ -303,14 +303,7 @@ fn mode(th: &Theme, file: usize, split: bool) -> El {
             .gap(7.)
             .px(6.)
             .h(28.)
-            .child(
-                text::line(
-                    th,
-                    th.tr(if split { "Split" } else { "Unified" }),
-                    brand::geist(13., 400., 20.),
-                )
-                .color(th.ink2),
-            )
+            .child(text::line(th, th.tr(if split { "Split" } else { "Unified" }), font::UI).color(th.ink2))
             .child(icon::small(&icon::CHEVRON_DOWN, th.ink3)),
         th.hover,
     )
@@ -387,12 +380,7 @@ fn changed_files(s: &State, th: &Theme) -> El {
                             .gap(10.)
                             .center_y()
                             .child(icon::small(&icon::FILE_TEXT, brand::palette(th).copper))
-                            .child(
-                                text::clipped(th, name, brand::geist(13., 450., 20.))
-                                    .color(th.ink)
-                                    .grow(1.)
-                                    .shrink(),
-                            )
+                            .child(text::clipped(th, name, font::UI).color(th.ink).grow(1.).shrink())
                             .child(crate::thread::diff::counts(th, adds, dels))
                             .child(text::line(th, letter, font::META).color(brand::palette(th).copper))
                             .on_press_tx(move |s: &mut State, tx: &mut Tx| {
@@ -481,7 +469,7 @@ fn diff_tab(s: &State, th: &Theme, _width: f32) -> El {
             row()
                 .center_y()
                 .gap(10.)
-                .child(text::line(th, count, brand::geist(13., 400., 20.)).color(th.ink3))
+                .child(text::line(th, count, font::UI).color(th.ink3))
                 .child(crate::thread::diff::counts(th, d.additions, d.deletions))
         }));
     let mut tab = col()
@@ -785,15 +773,11 @@ fn content(s: &State, th: &Theme, choice: &Choice) -> El {
                             th.ink3,
                         ))
                         .child(
-                            text::clipped(
-                                th,
-                                path.rsplit('/').next().unwrap_or(path),
-                                brand::geist(13., 500., 21.),
-                            )
-                            .help(path.to_owned())
-                            .color(th.ink)
-                            .grow(1.)
-                            .shrink(),
+                            text::clipped(th, path.rsplit('/').next().unwrap_or(path), font::UI_STRONG)
+                                .help(path.to_owned())
+                                .color(th.ink)
+                                .grow(1.)
+                                .shrink(),
                         ),
                 )
                 .child(mode(th, i, s.git.split()))

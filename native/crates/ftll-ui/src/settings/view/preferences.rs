@@ -32,11 +32,10 @@ pub(super) fn preference_row(th: &Theme, title: &str, detail: &str, action: El, 
                         .color(th.ink)
                         .wrap_anywhere(),
                 )
-                .children((!detail.is_empty()).then(|| {
-                    text::para(th, detail, brand::geist(13., 400., 20.))
-                        .color(th.ink2)
-                        .wrap_anywhere()
-                })),
+                .children(
+                    (!detail.is_empty())
+                        .then(|| text::para(th, detail, font::UI).color(th.ink2).wrap_anywhere()),
+                ),
         )
         .child(action)
 }

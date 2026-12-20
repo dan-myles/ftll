@@ -182,7 +182,7 @@ pub(super) fn directory(s: &State, th: &Theme, edit: &TextEdit, available: (f32,
             .w((width + 12.) / columns - 12.)
             .gap(3.)
             .child(
-                text::line(th, name, brand::geist(12., 540., 18.))
+                text::line(th, name, font::UI_STRONG)
                     .color(th.ink2)
                     .mt(12.)
                     .mb(6.)

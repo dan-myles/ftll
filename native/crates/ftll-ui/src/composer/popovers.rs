@@ -2,6 +2,7 @@
 //! finds threads, projects, models and workspace files, `$` lists the backend's skills (U6).
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::{FileMatch, RequestId, SlashCommand};
 use rune::{Align, El, Key, KeyEvent, Side, col};
@@ -472,7 +473,7 @@ fn entry_row(
 }
 
 pub(super) fn group(th: &Theme, label: &str) -> El {
-    text::clipped(th, label.to_owned(), brand::geist(12., 540., 18.))
+    text::clipped(th, label.to_owned(), font::UI_STRONG)
         .color(th.ink3)
         .w_full()
         .pt(space::X3)

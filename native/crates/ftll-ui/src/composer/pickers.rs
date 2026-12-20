@@ -2,6 +2,7 @@
 //! slot for the approvals unit's permission mode, the context window, and send. The model
 //! picker is Cmd/Ctrl+Shift+M; the effort picker Cmd/Ctrl+Shift+E.
 
+use crate::theme::font;
 use std::borrow::Cow;
 
 use crate::i18n::Translate;
@@ -683,7 +684,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     )
                 };
                 list = list.key(format!("picker-{key}")).child(
-                    text::para(th, hint, ftll_design::theme::brand::geist(12., 540., 18.))
+                    text::para(th, hint, font::UI_STRONG)
                         .key(key)
                         .role("status")
                         .color(th.ink2)

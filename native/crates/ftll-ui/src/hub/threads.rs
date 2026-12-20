@@ -7,6 +7,7 @@
 //! asks the commander for nothing.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -348,10 +349,7 @@ fn thread_row(s: &State, th: &Theme, group: Group, thread: &Thread) -> El {
                 .min_w(0.)
                 .gap(3.)
                 .child(text::clipped(th, title, brand::geist(15., 500., 23.)).color(p.foreground))
-                .child(
-                    text::clipped(th, details.join(" · "), brand::geist(13., 400., 20.))
-                        .color(p.muted_foreground),
-                ),
+                .child(text::clipped(th, details.join(" · "), font::UI).color(p.muted_foreground)),
         )
         .child(parts::state(
             th,

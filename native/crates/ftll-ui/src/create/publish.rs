@@ -1,5 +1,6 @@
 //! Publish a checkout through the Construct. Hook review is a separate, explicit decision.
 
+use crate::theme::font;
 use ftll_design::theme::{
     brand::{self, geist, palette},
     onboarding,
@@ -115,7 +116,7 @@ fn form(s: &State, th: &Theme, d: &Publish) -> El {
             })
             .on_submit(|s: &mut State, _| s.submit_publish())
     };
-    let style = geist(13., 500., 18.);
+    let style = font::UI_STRONG;
     let choices = [(true, th.tr("Private")), (false, th.tr("Public"))];
     let width = choices
         .iter()
