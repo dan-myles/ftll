@@ -1,3 +1,4 @@
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{issues, pulls};
 use rune::{El, TextEdit, Tx, col, row, text_input};
@@ -250,7 +251,7 @@ pub(super) fn search(s: &State, th: &Theme) -> El {
         .children(
             s.keys
                 .label("thread.find")
-                .map(|hint| text::line(th, hint, brand::mono(12., 400., 18.)).color(p.muted_foreground)),
+                .map(|hint| text::line(th, hint, font::META).color(p.muted_foreground)),
         )
 }
 

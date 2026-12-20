@@ -1,6 +1,7 @@
 //! New project and Publish, as sheets over the window.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use rune::{El, Key, KeyEvent, Tx, col, row, text_input};
 
 use crate::app::State;
@@ -152,7 +153,7 @@ fn new_project(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
             None => &mut s.git.scratch,
         })
         .on_submit(|s: &mut State, _| s.submit_new_project());
-    let path_style = brand::mono(14., 400., 22.);
+    let path_style = font::CODE;
     let folder = text_input(&d.folder, th.text(path_style))
         .key("new-project-folder")
         .label(localized!(th, "Parent folder", "Carpeta superior"))

@@ -10,6 +10,7 @@ mod projects;
 pub(crate) use preferences::preference;
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::provider::Provider;
 use ftll_protocol::settings::{self, Control, Def, Level, Page, Scope};
@@ -1101,11 +1102,7 @@ fn field(s: &State, th: &Theme, def: &'static Def, placeholder: &str, value: &Va
         .unwrap_or_else(|| rune::TextEdit::new(shown.clone()));
     let changed = edit.text.trim() != shown;
     let prefix = key == "git.branch_prefix";
-    let font = if prefix {
-        brand::mono(14., 400., 22.)
-    } else {
-        text::CODE
-    };
+    let font = if prefix { font::CODE } else { text::CODE };
     let input = text_input(&edit, th.text(font))
         .key(format!("field-{key}"))
         .label(th.tr(def.title))
@@ -1933,7 +1930,7 @@ fn tool_form(s: &State, th: &Theme, form: &tools::Form) -> El {
             th.text(if key == "tool-form-name" {
                 brand::geist(14., 400., 22.)
             } else {
-                brand::mono(14., 400., 22.)
+                font::CODE
             }),
         )
         .key(key.to_owned())

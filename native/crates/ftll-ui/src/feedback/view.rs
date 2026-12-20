@@ -2,6 +2,7 @@
 //! side panel, or one issue's page. Every value comes from the design tokens.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_protocol::feedback::{Cleanup, Issue, Report, Scope, Sort, Stats, Status, Summary, Triage};
 use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
@@ -834,11 +835,7 @@ fn block(th: &Theme, key: &str, title: &str, body: &str, mono: bool) -> El {
             .fill(p.well)
             .border(1., p.border)
             .radius(brand::RADIUS_CARD)
-            .child(
-                text::para(th, body, brand::mono(14., 400., 21.))
-                    .color(p.foreground)
-                    .w_full(),
-            )
+            .child(text::para(th, body, font::CODE).color(p.foreground).w_full())
     } else {
         text::para(th, body, BODY).color(p.foreground).w_full()
     };

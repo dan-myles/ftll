@@ -1,6 +1,7 @@
 //! The return brief and a decision in Construct chat both point at the live
 //! queue. Opening an option drafts a choice. Only Submit sends it.
 
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{TurnItemBody, queue::Line};
 use rune::{El, ScrollSpec, col, el, row};
@@ -233,7 +234,7 @@ pub(crate) fn request(s: &State, th: &Theme) -> Option<El> {
                             .shrink(),
                     )
                     .child(
-                        text::clipped(th, crate::queue::place(s, entry), brand::mono(12., 400., 18.))
+                        text::clipped(th, crate::queue::place(s, entry), font::META)
                             .color(p.muted_foreground)
                             .shrink(),
                     ),

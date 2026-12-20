@@ -2,6 +2,7 @@
 //! progress, retry attempts and logs. Closing the sheet never stops a rollout.
 
 use super::*;
+use crate::theme::font;
 use crate::{machines, theme::icon};
 use wire::{Fleet, Participant, Progress, Target};
 
@@ -639,7 +640,7 @@ pub(super) fn list(s: &State, th: &Theme, status: &Status) -> El {
                 .child(
                     col().grow(1.).shrink().min_w(0.).child(motion::words(
                         th,
-                        text::para(th, version, brand::mono(13., 420., 19.))
+                        text::para(th, version, font::CODE)
                             .key(format!("update-{id}-{version}"))
                             .color(th.ink2)
                             .wrap_anywhere(),
@@ -726,13 +727,13 @@ fn table_row(
                 .center_y()
                 .flex_wrap()
                 .child(
-                    text::para(th, current, brand::mono(13., 420., 19.))
+                    text::para(th, current, font::CODE)
                         .color(th.ink2)
                         .wrap_anywhere()
                         .shrink(),
                 )
                 .children(arrow.then(|| {
-                    text::para(th, format!("→ {version}"), brand::mono(13., 420., 19.))
+                    text::para(th, format!("→ {version}"), font::CODE)
                         .color(th.ink)
                         .wrap_anywhere()
                         .shrink()

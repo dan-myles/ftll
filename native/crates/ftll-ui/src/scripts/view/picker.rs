@@ -1,6 +1,7 @@
 //! Paper 06. Both sources share the destination, the submit action and one GitHub list.
 
-use ftll_design::theme::brand::{self, geist, mono, palette};
+use crate::theme::font;
+use ftll_design::theme::brand::{self, geist, palette};
 use ftll_protocol::repos::RepoKey;
 use rune::{El, ScrollSpec, col, el, row, text_input};
 
@@ -149,7 +150,7 @@ pub(super) fn field(th: &Theme) -> El {
 
 fn address(s: &State, th: &Theme, d: &CloneDialog) -> El {
     let label = localized!(th, "Repository URL", "URL del repositorio");
-    let edit = text_input(&d.url, th.text(mono(14., 400., 22.)))
+    let edit = text_input(&d.url, th.text(font::CODE))
         .key("clone-url")
         .autofocus()
         .label(label.clone())

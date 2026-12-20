@@ -3,6 +3,7 @@
 //! request, and the line saying how an action went. Every value comes from the design tokens.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::git::{Forge, GitAction, PrChecks, PrReview, PrState};
 use rune::{El, Tx, col, el, row, text_input};
@@ -1039,7 +1040,7 @@ fn check_row(th: &Theme, key: &str, mark: Status, name: &str, detail: String) ->
                 .grow(1.)
                 .shrink(),
         )
-        .child(text::line(th, detail, brand::mono(12., 400., 18.)).color(th.ink2))
+        .child(text::line(th, detail, font::META).color(th.ink2))
 }
 
 fn check_detail(th: &Theme, check: &ftll_protocol::git::ThreadCheck, now: i64) -> (Status, String) {

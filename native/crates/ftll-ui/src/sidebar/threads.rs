@@ -2,6 +2,7 @@
 //! drag to reorder within its section.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use std::rc::Rc;
 
 use ftll_design::theme::{brand, code};
@@ -691,7 +692,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         ago(th.language, now, thread.updated_at)
     };
     let meta = has_meta(s, thread);
-    let time = text::line(th, when, brand::mono(11., 400., 18.)).color(th.ink3);
+    let time = text::line(th, when, font::META_SMALL).color(th.ink3);
     // On one line with no state mark, the time takes the trailing slot.
     let pilot = crate::git::autopilot::status(s, &thread.id)
         .filter(|v| thread.pr.as_ref().is_some_and(|pr| pr.number == v.number));
@@ -783,7 +784,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                     .center_y()
                     .child(icon::small(&icon::GIT_BRANCH, brand::palette(th).copper))
                     .child(
-                        text::clipped(th, name.to_owned(), brand::mono(11.5, 400., 19.))
+                        text::clipped(th, name.to_owned(), font::META_SMALL)
                             .color(code::branch(th))
                             .shrink(),
                     )

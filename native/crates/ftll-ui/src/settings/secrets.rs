@@ -5,6 +5,7 @@ mod access;
 pub(super) use access::Editor;
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use std::collections::HashMap;
 
 use ftll_client::Update;
@@ -605,7 +606,7 @@ fn moved(s: &State, th: &Theme, host: &wire::PreviousHost) -> [El; 2] {
                 ),
         )
         .child(
-            text::line(th, th.tr("Locked"), brand::mono(12., 400., 18.))
+            text::line(th, th.tr("Locked"), font::META)
                 .color(th.ink2)
                 .px(8.)
                 .py(3.)
@@ -713,10 +714,7 @@ fn vault_status(th: &Theme, overview: &Overview, name: &str, blocked: usize) -> 
                                     .shrink(),
                             )
                             .child(parts::lamp(th, parts::Lamp::Live, 7.))
-                            .child(
-                                text::line(th, th.tr("Ready"), brand::mono(12., 400., 18.))
-                                    .color(brand::palette(th).live),
-                            ),
+                            .child(text::line(th, th.tr("Ready"), font::META).color(brand::palette(th).live)),
                     )
                     .child(
                         text::para(th, &why, brand::geist(14., 400., 21.))

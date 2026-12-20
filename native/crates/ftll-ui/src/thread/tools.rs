@@ -3,6 +3,7 @@
 //! its output as it streams.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::{ItemStatus, TurnItem, TurnItemBody, TurnItemId};
 use rune::{El, col, row};
@@ -184,7 +185,7 @@ pub fn in_workspace(s: &State, item: &TurnItem, text: &str) -> String {
 /// Use values reported by the tool. An input limit alone says nothing about
 /// how many lines were actually returned.
 fn result(th: &Theme, item: &TurnItem) -> Option<El> {
-    let stat = |words: String| text::line(th, words, brand::mono(12., 400., 20.)).color(th.ink3);
+    let stat = |words: String| text::line(th, words, font::META).color(th.ink3);
     match &item.body {
         TurnItemBody::Tool { name, metadata, .. } if matches!(name.as_str(), "grep" | "search") => {
             if let Some(n) = metadata.get("matches").and_then(Value::as_u64) {
@@ -271,7 +272,7 @@ pub fn line_row(
         ))
         // The target follows its verb as one line: what, then on what, in mono.
         .child(
-            text::clipped(th, target, brand::mono(12.5, 400., 19.))
+            text::clipped(th, target, font::META)
                 .help(detail.clone())
                 .key(format!("line-{}-detail", item.id))
                 // The mark says it failed; the path stays readable.

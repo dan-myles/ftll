@@ -1,6 +1,7 @@
 //! The private field has its own command. Neither the input nor the reference is an Inbox answer.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{Command, config::SecretValue, queue::Entry, tool};
 use rune::{El, TextEdit, col, row, text_input};
@@ -65,7 +66,7 @@ pub(super) fn card(s: &State, th: &Theme, e: &Entry, name: &str) -> El {
     } else {
         name
     };
-    let field = text_input(&input.value, th.text(brand::mono(14., 400., 22.)))
+    let field = text_input(&input.value, th.text(font::CODE))
         .key("secret-input")
         .label(label)
         .placeholder(

@@ -2,6 +2,7 @@
 //! Failures stay visible. Details holds load history and healthy services.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand::{self, MachineIcon};
 use ftll_protocol::link::Role;
 use ftll_protocol::machine::{Device, DeviceStatus, FleetMachine, MachineStatus, Route};
@@ -944,7 +945,7 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine, width:
         // tile doesn't hold the room that lines up plain tiles' feet.
         let (reading, route) = route_reading(s, th, machine, home);
         figures = figures.child(
-            text::clipped(th, reading, brand::mono(12., 400., 18.))
+            text::clipped(th, reading, font::META)
                 .key(format!("machine-route-{id}"))
                 .help(route)
                 .color(th.ink2)

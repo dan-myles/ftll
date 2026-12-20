@@ -1,6 +1,7 @@
 //! Branch selection in the thread bar, workspace and change summary below the composer.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use rune::{Align, El, Side, Tx, col, el, memo, row, text_input};
 
@@ -180,7 +181,7 @@ pub fn checkout_footer(s: &State, th: &Theme, measure: f32) -> Option<El> {
         .h_full()
         .radius(brand::RADIUS_CARD);
     let label = brand::geist(12., 400., 20.);
-    let mono = brand::mono(12., 450., 20.);
+    let mono = font::META;
     if info.changed == 0
         && let Some(pr) = pr
     {

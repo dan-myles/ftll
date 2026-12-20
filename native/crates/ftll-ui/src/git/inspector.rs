@@ -2,6 +2,7 @@
 //! without changing the user's selection or pending edits in that screen.
 use crate::app::State;
 use crate::i18n::Translate;
+use crate::theme::font;
 use crate::theme::{Status, Theme, glass, icon, parts, text};
 use ftll_client::Update;
 use ftll_design::theme::brand;
@@ -174,11 +175,7 @@ pub(super) fn summary(th: &Theme, page: &pulls::View) -> El {
                     .gap(9.)
                     .center_y()
                     .child(icon::small(&icon::FOLDER, th.ink3))
-                    .child(
-                        text::clipped(th, dir, brand::mono(12., 400., 20.))
-                            .color(th.ink3)
-                            .shrink(),
-                    ),
+                    .child(text::clipped(th, dir, font::META).color(th.ink3).shrink()),
             );
         }
         for (i, file) in page.files.iter().take(4).enumerate() {
@@ -284,16 +281,12 @@ pub(super) fn header(th: &Theme, pr: &ThreadPr) -> El {
                 .center_y()
                 .gap(10.)
                 .child(
-                    text::clipped(th, &head, brand::mono(13., 400., 20.))
+                    text::clipped(th, &head, font::CODE)
                         .color(brand::palette(th).copper)
                         .shrink(),
                 )
                 .child(text::line(th, "→", text::UI).color(th.ink3))
-                .child(
-                    text::clipped(th, &pr.base, brand::mono(13., 400., 20.))
-                        .color(th.ink)
-                        .shrink(),
-                )
+                .child(text::clipped(th, &pr.base, font::CODE).color(th.ink).shrink())
                 .child(row().grow(1.))
                 .child(
                     parts::icon_button(th, &icon::COPY, th.tr("Copy branch name"))

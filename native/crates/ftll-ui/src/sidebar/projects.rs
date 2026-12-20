@@ -2,6 +2,7 @@
 //! quiet snoozed and settled folds at the end of the list.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -302,7 +303,7 @@ pub fn fold(s: &State, th: &Theme, count: usize, fold: Fold) -> Option<El> {
     )
     .child(text::line(th, name, brand::geist(14., 410., 21.)).color(if open { th.ink } else { th.ink3 }))
     .child(rune::el().grow(1.0))
-    .child(text::line(th, count.to_string(), brand::mono(11., 400., 17.)).color(th.ink3));
+    .child(text::line(th, count.to_string(), font::META_SMALL).color(th.ink3));
     Some(
         col()
             .key(format!("fold-{slug}-group"))

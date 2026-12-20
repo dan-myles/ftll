@@ -1,5 +1,6 @@
 //! Review access to the open revision. The URL stays out of the rendered tree.
 
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::hub::artifact::Share;
 use rune::{El, Tx, col, row};
@@ -53,7 +54,7 @@ pub(crate) fn sheet(s: &State, th: &Theme) -> El {
 fn field(th: &Theme, title: String, value: String, mono: bool) -> El {
     let p = palette(th);
     let style = if mono {
-        brand::mono(14., 400., 22.)
+        font::CODE
     } else {
         brand::geist(14., 400., 22.)
     };

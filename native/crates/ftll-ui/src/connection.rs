@@ -10,6 +10,7 @@
 mod recovery;
 pub(crate) use recovery::banner;
 
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::machine::Route;
 use rune::{El, col, row};
@@ -269,9 +270,7 @@ pub fn footer(s: &State, th: &Theme) -> El {
                 .grow(1.)
                 .shrink(),
         )
-        .children(
-            rtt.map(|ms| text::line(th, format!("{ms} ms"), brand::mono(11., 400., 20.)).color(th.ink3)),
-        );
+        .children(rtt.map(|ms| text::line(th, format!("{ms} ms"), font::META_SMALL).color(th.ink3)));
     col()
         .w_full()
         .px(space::X4)

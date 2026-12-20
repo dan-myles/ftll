@@ -9,6 +9,7 @@
 //! - [`state`]: what the transcript remembers, and the [`Intent`]s it raises for other panes.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 pub mod diff;
 pub mod find;
 mod goal;
@@ -1097,9 +1098,7 @@ fn live(s: &State, th: &Theme) -> El {
                     )
             },
         ))
-        .children(
-            elapsed.map(|duration| text::line(th, duration, brand::mono(12., 400., 20.)).color(th.ink3)),
-        )
+        .children(elapsed.map(|duration| text::line(th, duration, font::META).color(th.ink3)))
         .child(
             parts::thinking(
                 th,
@@ -1189,29 +1188,26 @@ fn backend_name(backend: &str) -> &str {
 impl Byline<'_> {
     fn view(self, th: &Theme, key: &str) -> El {
         let name = backend_name(self.backend);
-        let byline =
-            row()
-                .key(format!("byline-{key}"))
-                .w_full()
-                .center_y()
-                .gap(9.)
-                .children(ftll_design::theme::provider::mark(th, self.backend, 18.))
-                .child(
-                    text::clipped(th, name, brand::geist(14., 550., 21.))
-                        .color(th.ink)
-                        .shrink(),
-                )
-                .children(self.started.map(|at| {
-                    text::line(
-                        th,
-                        crate::sidebar::threads::clock(at),
-                        brand::mono(12., 400., 19.),
-                    )
-                    .color(th.ink3)
-                }))
-                .children(self.elapsed.map(|ms| {
+        let byline = row()
+            .key(format!("byline-{key}"))
+            .w_full()
+            .center_y()
+            .gap(9.)
+            .children(ftll_design::theme::provider::mark(th, self.backend, 18.))
+            .child(
+                text::clipped(th, name, brand::geist(14., 550., 21.))
+                    .color(th.ink)
+                    .shrink(),
+            )
+            .children(
+                self.started
+                    .map(|at| text::line(th, crate::sidebar::threads::clock(at), font::META).color(th.ink3)),
+            )
+            .children(
+                self.elapsed.map(|ms| {
                     text::line(th, tools::format_ms(ms), brand::geist(12., 400., 19.)).color(th.ink3)
-                }));
+                }),
+            );
         let Some(minutes) = self.pause_minutes else {
             return byline;
         };

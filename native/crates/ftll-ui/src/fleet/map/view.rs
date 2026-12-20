@@ -1,6 +1,7 @@
 //! The Machines map. Link geometry, live traffic and keyboard focus all use
 //! the same endpoints. The camera moves independently of the inspector.
 
+use crate::theme::font;
 use ftll_protocol::flows::{FlowKind, LinkFlow};
 use ftll_protocol::machine::Route;
 use rune::{El, Key, KeyEvent, LineCap, Shape, Tx, canvas, canvas_with_live, col, el, row};
@@ -727,7 +728,7 @@ fn bar(s: &State, th: &Theme, w: f32, h: f32) -> El {
                 .on_press(State::map_fit),
         )
         .child(
-            text::line(th, scale, brand::mono(12., 400., 18.))
+            text::line(th, scale, font::META)
                 .key("map-scale")
                 .color(palette.muted_foreground),
         )

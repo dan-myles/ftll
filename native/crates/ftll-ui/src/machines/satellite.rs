@@ -1,3 +1,4 @@
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::fleet::CapState;
 use ftll_protocol::machine::{FleetMachine, MachineStatus};
@@ -27,7 +28,7 @@ fn tools(th: &Theme, m: &FleetMachine) -> El {
                         .shrink()
                         .color(p.foreground),
                 )
-                .child(text::line(th, status, brand::mono(12., 400., 18.)).color(p.muted_foreground)),
+                .child(text::line(th, status, font::META).color(p.muted_foreground)),
         );
     };
     let online = m.machine.status == MachineStatus::Online;
@@ -176,7 +177,7 @@ pub(super) fn page(s: &State, th: &Theme, m: &FleetMachine) -> El {
                 .child(el().grow(1.))
                 .child(motion::words(
                     th,
-                    text::clipped(th, value.clone(), brand::mono(13., 400., 20.))
+                    text::clipped(th, value.clone(), font::CODE)
                         .key(format!("satellite-{key}.{value}"))
                         .help(hint)
                         .shrink()

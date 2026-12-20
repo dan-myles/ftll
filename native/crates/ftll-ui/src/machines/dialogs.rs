@@ -3,6 +3,7 @@
 //! device, and connecting this app to another commander by pasting a link.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand::{self, MachineIcon};
 use ftll_protocol::link::Role;
 use rune::{El, Key, KeyEvent, Tx, col, el, row, text_input};
@@ -204,10 +205,7 @@ fn pair_field(th: &Theme, pairing: &ftll_protocol::machine::Pairing, remaining: 
                 .radius(brand::RADIUS_FIELD)
                 .fill(p.well)
                 .border(1., p.input)
-                .child(
-                    text::line(th, "ftll://••••••••••••••••", brand::mono(14., 400., 22.))
-                        .color(p.foreground),
-                ),
+                .child(text::line(th, "ftll://••••••••••••••••", font::CODE).color(p.foreground)),
         )
     };
     let how = if app {

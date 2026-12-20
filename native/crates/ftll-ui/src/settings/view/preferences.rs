@@ -1,6 +1,7 @@
 use super::{context_picker, control, current, picker, source, unit_for};
 use crate::app::State;
 use crate::i18n::Translate;
+use crate::theme::font;
 use crate::theme::{self, Status, Theme, glass, motion, parts, parts::Tone, text};
 use ftll_design::theme::brand;
 use ftll_protocol::settings::{self, Control, Def, Level, Page, Scope};
@@ -179,7 +180,7 @@ pub(super) fn general(s: &State, th: &Theme) -> Vec<El> {
             "Usa este editor cuando esté disponible."
         ),
     );
-    let label = |word: &str| text::line(th, word, brand::mono(12., 400., 18.)).color(th.ink2);
+    let label = |word: &str| text::line(th, word, font::META).color(th.ink2);
     let synced = match status {
         Status::Online if s.settings.commander.is_some() => {
             (parts::Lamp::Live, localized!(th, "Synced", "Sincronizado"))
@@ -539,7 +540,7 @@ fn preview(s: &State, th: &Theme) -> El {
         .shrink()
         .min_w(0.)
         .child(
-            text::clipped(th, &detail, brand::mono(12., 400., 18.))
+            text::clipped(th, &detail, font::META)
                 .key("appearance-preview-link")
                 .shrink()
                 .color(th.ink2)

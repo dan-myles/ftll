@@ -2,6 +2,7 @@
 //! machine's tile says about its roles.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::MachineId;
 use ftll_protocol::fleet::{self, Host, Lease, Tool};
@@ -105,7 +106,7 @@ pub fn switch(s: &State, th: &Theme) -> Option<El> {
             )
             .child(el().grow(1.))
             .child(
-                text::clipped(th, summary.clone(), brand::mono(12., 400., 18.))
+                text::clipped(th, summary.clone(), font::META)
                     .key("fleet-summary")
                     .help(summary)
                     .shrink()
@@ -521,7 +522,7 @@ fn channel(th: &Theme, machine: &MachineId, c: &Channel, rule: bool, wide: bool)
                 .child(lamp)
                 .child(theme::motion::words(
                     th,
-                    text::clipped(th, c.figure.clone(), brand::mono(11., 500., 17.))
+                    text::clipped(th, c.figure.clone(), font::META_SMALL)
                         .key(format!("{key}-figure.{}", c.figure))
                         .shrink()
                         .color(ink),

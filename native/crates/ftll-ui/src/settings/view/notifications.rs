@@ -3,6 +3,7 @@ use super::{card, control, current, picker, setting_row, source, unit_for};
 use crate::app::State;
 use crate::i18n::Translate;
 use crate::settings::{resolved, saving};
+use crate::theme::font;
 use crate::theme::{self, Theme, motion, parts::Tone, text};
 use ftll_design::theme::brand;
 use ftll_protocol::settings::{self, Control, Def, Level, Page};
@@ -71,7 +72,7 @@ fn time(s: &State, th: &Theme, def: &'static Def) -> El {
             .py(3.)
             .radius(theme::radius::EXCERPT)
             .border(1., brand::palette(th).input)
-            .child(text::line(th, label, brand::mono(12., 400., 18.)).color(th.ink)),
+            .child(text::line(th, label, font::META).color(th.ink)),
         th.hover,
     )
     .on_press(move |s: &mut State| s.settings.toggle_preference(key))

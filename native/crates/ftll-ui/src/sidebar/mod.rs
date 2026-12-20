@@ -8,6 +8,7 @@
 //! - [`actions`]: what the user can do. Its keys are `crate::keys`'.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 mod actions;
 mod archived;
 pub(crate) use archived::archive_date;
@@ -837,17 +838,13 @@ fn navigation(s: &State, th: &Theme) -> El {
                 .children(
                     s.keys
                         .label("thread.new")
-                        .map(|hint| text::line(th, hint, brand::mono(12., 400., 20.)).color(th.ink3)),
+                        .map(|hint| text::line(th, hint, font::META).color(th.ink3)),
                 )
                 .on_press(State::new_thread_here),
         )
         .child(
             action("sidebar-inbox", &icon::rail::INBOX, th.tr("Inbox"))
-                .children(
-                    (inbox > 0).then(|| {
-                        text::line(th, inbox.to_string(), brand::mono(12., 500., 20.)).color(p.copper)
-                    }),
-                )
+                .children((inbox > 0).then(|| text::line(th, inbox.to_string(), font::META).color(p.copper)))
                 .on_press_tx(|s: &mut State, tx| {
                     s.show_view(
                         if s.sidebar.view == View::Inbox {

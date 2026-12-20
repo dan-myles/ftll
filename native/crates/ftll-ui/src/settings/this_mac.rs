@@ -3,6 +3,7 @@
 //! (`this_mac`), through the window's connector, never on the UI thread.
 
 use crate::connection::{self, Phase};
+use crate::theme::font;
 use ftll_client::role::Role;
 use ftll_client::this_mac::Footprint;
 use ftll_design::theme::brand::{self, MachineIcon};
@@ -177,7 +178,7 @@ fn line(th: &Theme, key: &str, label: String, value: String, measure: Option<Str
                 .min_w(0.)
                 .wrap_anywhere(),
         )
-        .children(measure.map(|number| text::line(th, number, brand::mono(12., 400., 18.)).color(th.ink2)))
+        .children(measure.map(|number| text::line(th, number, font::META).color(th.ink2)))
 }
 
 fn title(s: &State, th: &Theme, footprint: &Footprint) -> El {
@@ -319,7 +320,7 @@ fn identity(s: &State, th: &Theme, footprint: &Footprint) -> El {
                         },
                         7.,
                     ))
-                    .child(text::line(th, route, brand::mono(12., 400., 18.)).color(th.status(status))),
+                    .child(text::line(th, route, font::META).color(th.status(status))),
                 th.hover,
             )
             .on_press(|s: &mut State| s.settings.this_mac.details = !s.settings.this_mac.details),

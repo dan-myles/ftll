@@ -9,6 +9,7 @@
 //! switch (`crate::fleet::view::unavailable_line`).
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::fleet::{self, CapState, Capability, Host};
 use ftll_protocol::machine::{FleetMachine, MachineStatus};
@@ -286,13 +287,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                     .color(th.ink2),
                 )
                 .child(el().grow(1.))
-                .child(
-                    text::line(th, total, brand::mono(12., 400., 18.)).color(if online > 0 {
-                        th.live
-                    } else {
-                        th.ink2
-                    }),
-                ),
+                .child(text::line(th, total, font::META).color(if online > 0 { th.live } else { th.ink2 })),
         ),
     ]
 }

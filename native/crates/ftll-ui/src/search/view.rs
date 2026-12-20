@@ -1,5 +1,6 @@
 //! The shared query field and headings, and the two lines of a sidebar result.
 
+use crate::theme::font;
 use ftll_protocol::{SearchField, SearchHit};
 use rune::{El, Span, TextStyle, col, row};
 
@@ -10,7 +11,7 @@ use ftll_design::theme::brand;
 
 pub(crate) const QUERY: TextStyle = brand::geist(15., 400., 23.);
 pub(crate) const TITLE: TextStyle = brand::geist(14., 410., 21.);
-pub(crate) const KEY: TextStyle = brand::mono(12., 400., 18.);
+pub(crate) const KEY: TextStyle = font::META;
 const META: TextStyle = brand::geist(12., 400., 18.);
 
 pub(crate) fn field(th: &Theme, input: El, clear: Option<El>, hint: Option<&str>) -> El {

@@ -1,3 +1,4 @@
+use crate::theme::font;
 use ftll_design::theme::brand;
 use rune::{El, ScrollSpec, col, row, text_input};
 
@@ -118,7 +119,7 @@ fn waiting(s: &State, th: &Theme, ask: &Asking) -> El {
                         text::para(
                             th,
                             words.split_whitespace().collect::<Vec<_>>().join("   "),
-                            brand::mono(13., 400., 20.),
+                            font::CODE,
                         )
                         .color(p.foreground),
                     ),
@@ -292,7 +293,7 @@ pub(super) fn sheet(s: &State, th: &Theme) -> Option<El> {
         )
     };
     let style = if found {
-        brand::mono(14., 400., 22.)
+        font::CODE
     } else {
         brand::geist(14., 400., 22.)
     };

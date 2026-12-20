@@ -2,6 +2,7 @@
 //! numbers, and "Open diff" for the Git pane.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::{FilePatch, ItemStatus, TurnItem};
 use rune::{El, col, row};
@@ -258,7 +259,7 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
             .hover_group()
             .child(icon::small(&icon::FILE_TEXT, brand::palette(th).copper))
             .child(
-                text::clipped(th, name, brand::mono(13., 450., 20.))
+                text::clipped(th, name, font::CODE)
                     .color(th.ink)
                     .help(shown.clone())
                     .shrink(),

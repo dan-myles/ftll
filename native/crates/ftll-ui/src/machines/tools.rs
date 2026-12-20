@@ -1,6 +1,7 @@
 //! A device host's tools. The controls tile and this page share one Simlock
 //! offer, the same machine confirmation and the result of the same request.
 
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::MachineId;
 use ftll_protocol::fleet::{self, CapState, Host, Tool};
@@ -37,7 +38,7 @@ pub(super) fn missing(host: &Host) -> bool {
 
 fn badge(th: &Theme, label: &str, online: bool) -> El {
     let p = brand::palette(th);
-    text::line(th, label, brand::mono(12., 400., 18.))
+    text::line(th, label, font::META)
         .color(if online { th.live } else { p.muted_foreground })
         .px(8.)
         .py(3.)

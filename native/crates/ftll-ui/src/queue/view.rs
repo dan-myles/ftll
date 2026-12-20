@@ -4,6 +4,7 @@
 //! decision card), the brief's page, and do-not-disturb on the Notifications settings page.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::queue::{Brief, Entry, Kind, Line};
 use rune::{El, ScrollSpec, col, memo, row};
@@ -117,10 +118,7 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
                     )
                     .child(text::clipped(th, meta, brand::geist(12., 400., 18.)).color(p.muted_foreground)),
             )
-            .child(
-                text::line(th, ago(th.language, now, e.at), brand::mono(11., 400., 17.))
-                    .color(p.muted_foreground),
-            );
+            .child(text::line(th, ago(th.language, now, e.at), font::META_SMALL).color(p.muted_foreground));
         let row = if open { base } else { motion::hover(base, th.hover) };
         let entry = e.key.clone();
         row.on_press(move |s: &mut State| s.open_entry(entry.clone()))

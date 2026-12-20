@@ -1,5 +1,6 @@
 //! Machines and the thread panel share one selection and log reader.
 
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::build::LOG_PAGE;
 use ftll_protocol::fleet::{Build, BuildState};
@@ -193,7 +194,7 @@ fn build_row(s: &State, th: &Theme, b: &Build) -> El {
     };
     let meta = source(s, th, b);
     let hint = format!("{} · {}\n{}", view::thread_title(s, &b.thread), meta, b.command);
-    let time = text::line(th, state, brand::mono(12., 400., 18.)).color(ink);
+    let time = text::line(th, state, font::META).color(ink);
     let badge = if b.state.is_done() {
         row()
             .px(8.)
@@ -289,7 +290,7 @@ fn page_view(th: &Theme, b: &Build, page: &LogPage) -> El {
                         s.fleet.page_request = None;
                     }),
                 )
-                .child(text::line(th, range, brand::mono(12., 400., 18.)).color(p.muted_foreground))
+                .child(text::line(th, range, font::META).color(p.muted_foreground))
                 .child(el().grow(1.))
                 .children((page.from > page.base).then(|| {
                     theme::button(th, "build-log-previous", th.tr("Previous"), Tone::Secondary)
@@ -350,7 +351,7 @@ fn detail(s: &State, th: &Theme, b: &Build, thread: bool) -> El {
                 .shrink(),
         )
         .child(
-            text::clipped(th, host, brand::mono(12., 400., 18.))
+            text::clipped(th, host, font::META)
                 .shrink()
                 .color(p.muted_foreground),
         );

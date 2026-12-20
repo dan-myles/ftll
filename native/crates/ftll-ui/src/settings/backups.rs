@@ -3,6 +3,7 @@
 //! Only the native save panel supplies the local path.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use std::collections::HashMap;
 
 use ftll_client::Update;
@@ -491,9 +492,9 @@ fn progress(th: &Theme, host: &str, step: Option<wire::Progress>) -> El {
                         &localized!(th, "Backing up to {host}", "Guardando en {host}"),
                         &detail,
                     ))
-                    .children(percent.map(|value| {
-                        text::line(th, format!("{value}%"), brand::mono(12., 400., 18.)).color(th.ink2)
-                    })),
+                    .children(
+                        percent.map(|value| text::line(th, format!("{value}%"), font::META).color(th.ink2)),
+                    ),
             )
             .child(bar),
     )

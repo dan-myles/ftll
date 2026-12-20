@@ -1,6 +1,7 @@
 //! A destination on the selected machine and the job that fills it.
 
-use ftll_design::theme::brand::{self, geist, mono};
+use crate::theme::font;
+use ftll_design::theme::brand::{self, geist};
 use ftll_protocol::{MachineId, machine::MachineStatus, repo, repos::RepoKey};
 use rune::{El, ScrollSpec, col, row, text_input};
 
@@ -118,7 +119,7 @@ pub(super) fn destination(s: &State, th: &Theme, d: &CloneDialog, window: (f32, 
             format!("~/Developer/{name}"),
         ),
     ] {
-        let input = text_input(edit, th.text(mono(14., 400., 22.)))
+        let input = text_input(edit, th.text(font::CODE))
             .key(key)
             .label(label)
             .placeholder(placeholder, th.ink3)
@@ -205,7 +206,7 @@ pub(super) fn progress(s: &State, th: &Theme, id: &str, window: (f32, f32)) -> E
         let machine = machine_name(s, job.machine.as_ref());
         let repo = RepoKey::remote(&job.url).map_or(name, |k| k.short().to_owned());
         body = body.child(
-            text::clipped(th, format!("{repo} → {machine}"), mono(12., 400., 18.))
+            text::clipped(th, format!("{repo} → {machine}"), font::META)
                 .w_full()
                 .color(th.ink3),
         );
@@ -222,7 +223,7 @@ pub(super) fn progress(s: &State, th: &Theme, id: &str, window: (f32, f32)) -> E
                     .child(text::line(th, stage, brand::SECTION).color(th.ink).grow(1.))
                     .children(
                         job.percent
-                            .map(|n| text::line(th, format!("{n}%"), mono(12., 400., 18.)).color(th.ink3)),
+                            .map(|n| text::line(th, format!("{n}%"), font::META).color(th.ink3)),
                     ),
             )
             .child(

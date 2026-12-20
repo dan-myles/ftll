@@ -1,5 +1,6 @@
 //! Live readings come from the link and fleet. Only a completed doctor check can
 //! say whether a database passed. A missing result never counts as a pass.
+use crate::theme::font;
 use ftll_client::Connection;
 use ftll_design::theme::brand;
 use ftll_protocol::fleet::CapState;
@@ -157,7 +158,7 @@ fn reading(th: &Theme, key: &str, title: &'static str, (lamp, words): Reading) -
                 .color(th.ink),
         )
         .child(
-            text::para(th, words, brand::mono(12., 400., 18.))
+            text::para(th, words, font::META)
                 .key(format!("diagnostics-{key}-{state}"))
                 .shrink()
                 .wrap_anywhere()

@@ -6,6 +6,7 @@
 //! file headers, hunk gaps and lines, so a frame costs what is on screen, never the diff's size.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::git::GitAction;
 use ftll_protocol::{TodoStatus, TurnItemBody};
@@ -341,11 +342,7 @@ fn changed_files(s: &State, th: &Theme) -> El {
                 .gap(9.)
                 .center_y()
                 .child(icon::small(&icon::FOLDER, th.ink3))
-                .child(
-                    text::clipped(th, dir, brand::mono(12., 400., 20.))
-                        .color(th.ink3)
-                        .shrink(),
-                )
+                .child(text::clipped(th, dir, font::META).color(th.ink3).shrink())
         }))
         .child(
             col()
@@ -397,10 +394,7 @@ fn changed_files(s: &State, th: &Theme) -> El {
                                     .shrink(),
                             )
                             .child(crate::thread::diff::counts(th, adds, dels))
-                            .child(
-                                text::line(th, letter, brand::mono(12., 400., 20.))
-                                    .color(brand::palette(th).copper),
-                            )
+                            .child(text::line(th, letter, font::META).color(brand::palette(th).copper))
                             .on_press_tx(move |s: &mut State, tx: &mut Tx| {
                                 if i < s.git.diff.files().len() {
                                     s.git.diff.set_collapsed(i, false);
@@ -753,7 +747,7 @@ fn content(s: &State, th: &Theme, choice: &Choice) -> El {
     }
     let theme_copy = *th;
     let view = kit::diff_view(th, DIFF, |s: &State| &s.git.diff, |s: &mut State| &mut s.git.diff)
-        .code_font(th.text(brand::mono(12., 400., 23.)))
+        .code_font(th.text(font::META))
         .fold_row(rune_kit::diff::FoldRow::Summary)
         .header_height(FILE_HEADER_HEIGHT)
         .file_header(move |s: &State, i, collapsed| {

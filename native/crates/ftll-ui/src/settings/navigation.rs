@@ -1,6 +1,7 @@
 //! All settings opens the four groups. Each page keeps its neighbours in reach.
 use crate::app::State;
 use crate::i18n::Translate;
+use crate::theme::font;
 use crate::theme::{Theme, glass, icon, motion, parts, radius, text};
 use ftll_design::theme::brand;
 use ftll_protocol::settings::Page;
@@ -160,7 +161,7 @@ fn field(th: &Theme, edit: &TextEdit, directory: bool) -> El {
                 })
                 .flatten(),
         )
-        .child(text::line(th, "Esc", brand::mono(12., 400., 18.)).color(th.ink2))
+        .child(text::line(th, "Esc", font::META).color(th.ink2))
 }
 
 pub(super) fn search(th: &Theme, edit: &TextEdit) -> El {

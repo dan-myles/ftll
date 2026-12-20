@@ -1,11 +1,12 @@
 //! The file picker and the guide share viewed marks for the current head.
 use super::{Pulls, Tab, detail, review};
+use crate::theme::font;
 use crate::{
     app::State,
     i18n::Translate,
     theme::{Theme, glass, icon, motion, parts, size, space, text},
 };
-use ftll_design::theme::brand::{self, palette};
+use ftll_design::theme::brand::palette;
 use rune::{Align, El, GrowthSpec, ScrollSpec, Side, Tx, col, el, row};
 use rune_kit::diff::DiffMode;
 
@@ -18,7 +19,7 @@ pub(super) struct Files {
 
 fn counts(th: &Theme, added: u32, removed: u32) -> El {
     let colors = palette(th);
-    let style = brand::mono(13., 400., 20.);
+    let style = font::CODE;
     row()
         .gap(10.)
         .child(text::line(th, format!("+{added}"), style).color(colors.live))

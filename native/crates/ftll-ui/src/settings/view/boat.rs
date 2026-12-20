@@ -1,3 +1,4 @@
+use crate::theme::font;
 use ftll_design::theme::brand::{self, MachineIcon};
 use ftll_protocol::provision::{Provider, Rent};
 use rune::{El, col, row, text_input};
@@ -116,10 +117,7 @@ fn key_field(s: &State, th: &Theme, replacing: bool) -> El {
             brand::geist(14., 400., 22.),
         )
     } else {
-        (
-            localized!(th, "Boat API key", "Clave de API de Boat"),
-            brand::mono(14., 400., 22.),
-        )
+        (localized!(th, "Boat API key", "Clave de API de Boat"), font::CODE)
     };
     let palette = brand::palette(th);
     let input = text_input(&s.boat.key, th.text(style))

@@ -10,6 +10,7 @@
 //! The sheet follows the job of the target it asked for that started after it asked: a finished
 //! job of the same target from before is never shown as this one's outcome.
 
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::machine::{self, Fleet, SshAdd, SshJob, SshStep, StepState, Transfer};
 use ftll_protocol::{Command, Millis};
@@ -215,7 +216,7 @@ fn actions(th: &Theme, key: &'static str, label: String, enabled: bool) -> El {
 fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
     let p = brand::palette(th);
     let label = localized!(th, "SSH destination", "Destino SSH");
-    let field = text_input(&sheet.target, th.text(brand::mono(14., 400., 22.)))
+    let field = text_input(&sheet.target, th.text(font::CODE))
         .key("ssh-target")
         .single_line()
         .label(label.clone())
@@ -463,7 +464,7 @@ fn failed(th: &Theme, sheet: &SshSheet, job: &SshJob, failure: &machine::SshFail
                 )
                 .child(text::para(th, hint, brand::geist(14., 400., 21.)).color(p.muted_foreground)),
         );
-    let code = brand::mono(13., 400., 20.);
+    let code = font::CODE;
     let said = failure.said.as_deref().map(|said| {
         let lines: Vec<_> = said.lines().filter(|s| !s.trim().is_empty()).collect();
         let tail = lines[lines.len().saturating_sub(SAID_LINES)..].join("\n");

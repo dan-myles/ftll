@@ -4,6 +4,7 @@
 //! its own after a rollback, which the commander's answer and the build it announces show).
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::machine::{Machine, MachineStatus};
 use ftll_protocol::update::build_of;
@@ -256,10 +257,7 @@ pub(super) fn page(s: &State, th: &Theme, fleet: &ftll_protocol::machine::Fleet)
                     .py(3.)
                     .radius(theme::radius::EXCERPT)
                     .border(1., p.border)
-                    .child(
-                        text::line(th, th.tr("Up to date"), brand::mono(12., 400., 18.))
-                            .color(p.muted_foreground),
-                    )
+                    .child(text::line(th, th.tr("Up to date"), font::META).color(p.muted_foreground))
             })
         });
         rows = rows.child(

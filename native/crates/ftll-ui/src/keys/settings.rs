@@ -5,6 +5,7 @@
 
 use crate::i18n::Translate;
 use crate::settings::view::notice;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use rune::{Chord, El, Key, KeyEvent, Tx, col, row, text_input};
 
@@ -136,13 +137,11 @@ fn caps(s: &State, th: &Theme, action: usize) -> El {
                 .py(3.)
                 .border(1., th.line)
                 .radius(theme::radius::EXCERPT)
-                .child(
-                    text::line(th, chord.label(), brand::mono(12., 400., 18.)).color(if conflict {
-                        brand::palette(th).signal
-                    } else {
-                        th.ink2
-                    }),
-                )
+                .child(text::line(th, chord.label(), font::META).color(if conflict {
+                    brand::palette(th).signal
+                } else {
+                    th.ink2
+                }))
         }))
 }
 
@@ -346,7 +345,7 @@ fn filter(s: &State, th: &Theme) -> El {
                 } else {
                     "Ctrl F"
                 },
-                brand::mono(12., 400., 18.),
+                font::META,
             )
             .color(th.ink2),
         )

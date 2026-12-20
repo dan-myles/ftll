@@ -2,6 +2,7 @@
 //! (drag to turn it), what that take changed, and the filmstrip of takes.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand;
 use rune::{Drag, El, Phase, SurfaceFit, col, el, row};
 
@@ -100,7 +101,7 @@ pub(crate) fn scene_row(s: &State, th: &Theme) -> Option<El> {
             )
             .child(motion::words(
                 th,
-                text::line(th, count, brand::mono(12., 400., 18.))
+                text::line(th, count, font::META)
                     .key(format!("scene-total-{n}"))
                     .color(p.muted_foreground),
             )),
@@ -240,7 +241,7 @@ fn status(th: &Theme, w: &Watch) -> El {
                 text::line(
                     th,
                     localized!(th, "Take {n} of {total}", "Toma {n} de {total}"),
-                    brand::mono(12., 400., 18.),
+                    font::META,
                 )
                 .key(format!("scene-caption-{n}-{total}"))
                 .color(p.muted_foreground),
@@ -443,13 +444,11 @@ fn strip(th: &Theme, watch: &Watch) -> Option<El> {
                 .h(70.)
                 .pixels_fit(frame.image.pixels(), SurfaceFit::Fit), // design: a take's own render, not texture
         );
-        thumb = thumb.child(
-            text::line(th, take.to_string(), brand::mono(12., 400., 18.)).color(if chosen {
-                p.foreground
-            } else {
-                p.muted_foreground
-            }),
-        );
+        thumb = thumb.child(text::line(th, take.to_string(), font::META).color(if chosen {
+            p.foreground
+        } else {
+            p.muted_foreground
+        }));
         // Motion (A1): one outline. When you step or pick, it moves to the take shown; when a new
         // take arrives while you follow the newest, it lands with that take's thumb.
         if chosen {

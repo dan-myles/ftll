@@ -6,6 +6,7 @@
 //! touch maps back onto the device through the same fit ([`fit`]).
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_protocol::fleet::{Button, Lease, Platform};
 use rune::{El, col, el, row};
 
@@ -252,12 +253,8 @@ pub fn lease_row(s: &State, th: &Theme, lease: &Lease) -> El {
                     ),
             )
             .child(
-                text::line(
-                    th,
-                    format!("{:02}:{:02}", secs / 60, secs % 60),
-                    brand::mono(12., 400., 18.),
-                )
-                .color(p.muted_foreground),
+                text::line(th, format!("{:02}:{:02}", secs / 60, secs % 60), font::META)
+                    .color(p.muted_foreground),
             ),
         th.hover,
     ))
@@ -409,7 +406,7 @@ pub fn tab(s: &State, th: &Theme) -> El {
         .center_y()
         .gap(10.)
         .child(
-            text::clipped(th, caption.clone(), brand::mono(12., 400., 18.))
+            text::clipped(th, caption.clone(), font::META)
                 .key("device-caption")
                 .help(caption.clone())
                 .grow(1.)

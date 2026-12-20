@@ -1,4 +1,5 @@
 //! The provider table and the daily bars describe the same finished runs.
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::usage::{Day, Spending};
 use rune::{El, col, el, row};
@@ -103,7 +104,7 @@ fn bars(th: &Theme, days: &[Day]) -> El {
             }
             bar
         }));
-    let label = |i: usize| text::line(th, date(th, &days[i]), brand::mono(12., 400., 18.)).color(th.ink2);
+    let label = |i: usize| text::line(th, date(th, &days[i]), font::META).color(th.ink2);
     let mut dates = row().w_full().justify_center().child(label(0));
     if days.len() > 1 {
         dates = dates
@@ -117,7 +118,7 @@ fn bars(th: &Theme, days: &[Day]) -> El {
             .gap(5.)
             .center_y()
             .child(el().size(7., 7.).fill(color))
-            .child(text::line(th, word, brand::mono(12., 400., 18.)).color(th.ink2))
+            .child(text::line(th, word, font::META).color(th.ink2))
     };
     col()
         .key("usage-daily")

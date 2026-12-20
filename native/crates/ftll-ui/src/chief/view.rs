@@ -1,5 +1,6 @@
 //! The conversation and its trailing inspector, after Paper's Construct page.
 
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{ThreadStatus, chief as wire};
 use rune::{El, ScrollSpec, col, el, row, text_input};
@@ -314,7 +315,7 @@ fn heading(th: &Theme, label: &str) -> El {
 }
 
 fn data(th: &Theme, value: impl Into<String>) -> El {
-    text::line(th, value, brand::mono(12., 400., 18.)).color(palette(th).muted_foreground)
+    text::line(th, value, font::META).color(palette(th).muted_foreground)
 }
 
 fn title(th: &Theme, label: &str, tail: impl Into<String>) -> El {

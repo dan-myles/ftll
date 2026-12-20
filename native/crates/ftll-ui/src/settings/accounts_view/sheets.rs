@@ -1,6 +1,7 @@
 //! The Accounts dialogs. The method picker comes before any provider request.
 use super::*;
 use crate::settings::providers::{self, Flow, Step};
+use crate::theme::font;
 use crate::theme::icon;
 use rune::Tx;
 
@@ -226,7 +227,7 @@ pub(crate) fn sign_in(s: &State, th: &Theme, flow: &Flow) -> El {
                 let code = code.clone();
                 body=body.child(description(th,localized!(th,"Enter the code in the {provider} sign-in window. Return to FTLL when you’re done.","Escribe el código en la ventana de {provider}. Vuelve a FTLL cuando termines.")))
                     .child(row().w_full().center_y().gap(12.).px(16.).py(14.).fill(th.well).radius(brand::RADIUS_CARD)
-                        .child(text::para(th,code.clone(),brand::mono(20.,500.,28.)).key("sign-in-code").color(th.ink).grow(1.).min_w(0.).wrap_anywhere())
+                        .child(text::para(th,code.clone(),font::HEADING.mono()).key("sign-in-code").color(th.ink).grow(1.).min_w(0.).wrap_anywhere())
                         .child(theme::button(th,"sign-in-copy",&localized!(th,"Copy code","Copiar código"),Tone::Secondary)
                             .on_press_tx(move |_:&mut State,tx:&mut Tx|tx.copy(code.clone()))));
             } else if !login.instructions.is_empty() {

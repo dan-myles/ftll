@@ -1,5 +1,6 @@
 //! Keep an override's controls beside the project or machine they change.
 
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::git::WorkspaceChoice;
 use ftll_protocol::settings::{self, Def, Level, Page};
@@ -345,11 +346,7 @@ fn preview(th: &Theme, split: bool) -> El {
         .center_y()
         .border_sides(glass::BOTTOM, th.line)
         .child(icon::icon(&icon::FILE_DIFF, th.ink2))
-        .child(
-            text::line(th, "git/panel.rs", brand::mono(13., 400., 20.))
-                .color(th.ink)
-                .grow(1.),
-        )
+        .child(text::line(th, "git/panel.rs", font::CODE).color(th.ink).grow(1.))
         .child(diff::counts(th, count(LineKind::Added), count(LineKind::Removed)));
     let pane = |old: bool| {
         let mut body = col().grow(1.).w(0.).min_w(375. * th.text_scale);
@@ -392,13 +389,15 @@ fn preview(th: &Theme, split: bool) -> El {
                 _ if line.text.starts_with("fn ") => (brand::palette(th).chart_3, line.text.to_owned()),
                 _ => (th.ink, line.text.to_owned()),
             };
-            body =
-                body.child(
-                    item.child(row().w(30. * th.text_scale).justify_end().child(
-                        text::line(th, number.to_string(), brand::mono(12., 400., 18.)).color(th.ink2),
-                    ))
-                    .child(text::line(th, code, brand::mono(13., 400., 23.)).color(ink)),
-                );
+            body = body.child(
+                item.child(
+                    row()
+                        .w(30. * th.text_scale)
+                        .justify_end()
+                        .child(text::line(th, number.to_string(), font::META).color(th.ink2)),
+                )
+                .child(text::line(th, code, font::CODE).color(ink)),
+            );
         }
         body
     };

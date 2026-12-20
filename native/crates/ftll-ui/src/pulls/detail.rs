@@ -1,6 +1,7 @@
 use super::{Tab, guide, list_state::button, ready, stack, view};
 use crate::app::State;
 use crate::i18n::Translate;
+use crate::theme::font;
 use crate::theme::{Theme, glass, motion, parts, text};
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::git::{PrChecks, PrReview, PrState};
@@ -380,11 +381,7 @@ fn overview(s: &State, th: &Theme, page: &View) -> El {
                         .border_sides(glass::TOP, p.border)
                         .child(text::line(th, label, text::ACTIVITY).color(p.muted_foreground))
                         .child(el().grow(1.))
-                        .child(
-                            text::clipped(th, value, brand::mono(13., 400., 20.))
-                                .shrink()
-                                .color(p.foreground),
-                        )
+                        .child(text::clipped(th, value, font::CODE).shrink().color(p.foreground))
                 }),
             )
         }))
