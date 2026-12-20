@@ -4,8 +4,8 @@
 //! the crate to it.
 
 pub use ftll_design::theme::{
-    Language, Status, Texture, Theme, dither, glass, icon, instrument, motion, radius, sheet, sheet_fade,
-    size, space, text, tint, visual,
+    Language, Status, Texture, Theme, dither, font, glass, icon, instrument, motion, radius, sheet,
+    sheet_fade, size, space, text, tint, visual,
 };
 pub use ftll_design::{kit, parts};
 
