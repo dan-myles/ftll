@@ -137,7 +137,7 @@ pub fn header(s: &State, th: &Theme, _window: (f32, f32)) -> El {
         .center_y()
         .gap(12.)
         .child(
-            text::line(th, th.tr("Construct"), brand::geist(14., 540., 21.))
+            text::line(th, th.tr("Construct"), font::LABEL)
                 .color(palette(th).foreground)
                 .grow(1.),
         )
@@ -252,16 +252,13 @@ fn inspector(s: &State, th: &Theme, narrow: bool) -> El {
                 .focusable(true)
                 .hit()
                 .child(
-                    text::line(
-                        th,
-                        label,
-                        brand::geist(14., if selected { 550. } else { 400. }, 21.),
-                    )
-                    .color(if selected {
-                        p.foreground
-                    } else {
-                        p.muted_foreground
-                    }),
+                    text::line(th, label, if selected { font::LABEL } else { font::TEXT }).color(
+                        if selected {
+                            p.foreground
+                        } else {
+                            p.muted_foreground
+                        },
+                    ),
                 );
             let button = if selected {
                 button.current(rune::Current::Page).child(
@@ -357,7 +354,7 @@ fn link(th: &Theme, key: String, label: &str, tail: &str, mark: Option<Status>) 
             .label(th.tr(m.name()))
     }))
     .child(
-        text::clipped(th, label, brand::geist(14., 400., 21.))
+        text::clipped(th, label, font::TEXT)
             .color(palette(th).foreground)
             .grow(1.)
             .shrink(),
@@ -380,7 +377,7 @@ pub(crate) const GUTTER: f32 = 56.0;
 /// Iris's words, and yours.
 pub(crate) const VOICE: rune::TextStyle = brand::geist(21., 450., 29.);
 pub(crate) const ASKED: rune::TextStyle = brand::geist(18., 450., 25.);
-const YOU: rune::TextStyle = brand::geist(15., 525., 22.);
+const YOU: rune::TextStyle = font::BODY_STRONG;
 
 /// Only Construct’s own replies carry its mark. A nested agent speaks for itself. The time is
 /// its tooltip.
@@ -647,13 +644,9 @@ fn notes(th: &Theme, file: &str, saved: Option<i64>) -> El {
             _ => (None, paragraph),
         };
         if let Some(title) = title {
-            note =
-                note.child(text::para(th, title, brand::geist(15., 500., 23.)).color(palette(th).foreground));
+            note = note.child(text::para(th, title, font::BODY_STRONG).color(palette(th).foreground));
         }
-        list =
-            list.child(note.child(
-                text::para(th, body, brand::geist(14., 400., 22.)).color(palette(th).muted_foreground),
-            ));
+        list = list.child(note.child(text::para(th, body, font::TEXT).color(palette(th).muted_foreground)));
     }
     // Drive timestamps belong to the whole file. Do not invent a date per note.
     list.children(saved.map(|at| {
@@ -860,7 +853,7 @@ fn activity(s: &State, th: &Theme) -> El {
             .grow(1.)
             .shrink()
             .gap(4.)
-            .child(text::para(th, name, brand::geist(14., 500., 21.)).color(colors.foreground));
+            .child(text::para(th, name, font::LABEL).color(colors.foreground));
         if let Some(context) = activity_context(th, entry) {
             detail = detail.child(text::para(th, context, font::UI).color(colors.muted_foreground));
         }

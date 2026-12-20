@@ -111,7 +111,7 @@ fn caps(s: &State, th: &Theme, action: usize) -> El {
                 text::line(
                     th,
                     localized!(th, "Press keys…", "Pulsa las teclas…"),
-                    brand::geist(14., 500., 21.),
+                    font::LABEL,
                 )
                 .color(th.ink),
             )
@@ -159,7 +159,7 @@ fn action_row(s: &State, th: &Theme, index: usize) -> El {
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .child(text::clipped(th, th.tr(a.title), brand::geist(15., 500., 23.)).color(th.ink));
+        .child(text::clipped(th, th.tr(a.title), font::BODY_STRONG).color(th.ink));
     // A shared key isn't a failure (the first binding wins), so it is said plainly, with the
     // one fix beside it.
     if !conflicts.is_empty() {
@@ -282,7 +282,7 @@ fn heading(s: &State, th: &Theme) -> El {
                 .grow(1.)
                 .gap(6.)
                 .child(text::line(th, th.tr("Keybindings"), brand::PAGE_TITLE).color(th.ink))
-                .child(text::para(th, about, brand::geist(15., 400., 23.)).color(th.ink2)),
+                .child(text::para(th, about, font::BODY).color(th.ink2)),
         )
         .child(
             parts::Button::new(localized!(
@@ -318,7 +318,7 @@ fn filter(s: &State, th: &Theme) -> El {
         .center_y()
         .child(rune::icon(&icon::SEARCH, icon::QUERY).color(th.ink2))
         .child(
-            text_input(edit, th.text(brand::geist(15., 400., 23.)))
+            text_input(edit, th.text(font::BODY))
                 .key("keys-filter")
                 .label(&hint)
                 .placeholder(hint, th.ink2)

@@ -1,5 +1,6 @@
 //! An external link can offer a draft. Only a person can open it.
 
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use rune::{El, ScrollSpec, col, row};
 
@@ -65,7 +66,7 @@ pub(crate) fn sheet(s: &State, th: &Theme) -> El {
                         col()
                             .w_full()
                             .gap(8.)
-                            .child(text::line(th, message, brand::geist(14., 500., 21.)).color(p.foreground))
+                            .child(text::line(th, message, font::LABEL).color(p.foreground))
                             .child(
                                 col()
                                     .key("prompt-preview")
@@ -79,13 +80,13 @@ pub(crate) fn sheet(s: &State, th: &Theme) -> El {
                                     .fill(p.well)
                                     .border(1., p.input)
                                     .child(
-                                        text::para(th, prompt, brand::geist(14., 400., 22.))
+                                        text::para(th, prompt, font::TEXT)
                                             .color(p.foreground)
                                             .selectable(true),
                                     ),
                             ),
                     )
-                    .child(text::para(th, review, brand::geist(14., 400., 21.)).color(p.muted_foreground))
+                    .child(text::para(th, review, font::TEXT).color(p.muted_foreground))
                     .child(
                         row()
                             .w_full()

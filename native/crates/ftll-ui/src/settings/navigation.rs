@@ -59,7 +59,7 @@ pub(super) fn bar(s: &State, th: &Theme) -> El {
         .min_h(30.)
         .border_sides(glass::RIGHT, th.line)
         .child(menu)
-        .child(text::line(th, all(th), brand::geist(14., 400., 21.)).color(th.ink))
+        .child(text::line(th, all(th), font::TEXT).color(th.ink))
         .on_press(|s: &mut State| {
             s.keys.recording = None;
             s.settings.directory = Some(TextEdit::default());
@@ -83,8 +83,11 @@ pub(super) fn bar(s: &State, th: &Theme) -> El {
                 .h_full()
                 .center_y()
                 .child(
-                    text::line(th, title, brand::geist(14., if on { 550. } else { 420. }, 21.))
-                        .color(if on { th.ink } else { th.ink2 }),
+                    text::line(th, title, if on { font::LABEL } else { font::TEXT }).color(if on {
+                        th.ink
+                    } else {
+                        th.ink2
+                    }),
                 )
                 .on_press(move |s: &mut State| s.settings_page(page));
             if on {
@@ -130,7 +133,7 @@ fn field(th: &Theme, edit: &TextEdit, directory: bool) -> El {
     } else {
         "settings-search"
     };
-    let input = text_input(edit, th.text(brand::geist(15., 400., 23.)))
+    let input = text_input(edit, th.text(font::BODY))
         .key(key)
         .label(th.tr("Search settings"))
         .placeholder(localized!(th, "Find a setting", "Buscar un ajuste"), th.ink2)
@@ -203,11 +206,7 @@ pub(super) fn directory(s: &State, th: &Theme, edit: &TextEdit, available: (f32,
                     .focusable(true)
                     .hit()
                     .radius(radius::EXCERPT)
-                    .child(
-                        text::para(th, title, brand::geist(14., 400., 22.))
-                            .color(th.ink)
-                            .shrink(),
-                    )
+                    .child(text::para(th, title, font::TEXT).color(th.ink).shrink())
                     .on_press(move |s: &mut State| s.settings_page(page));
                 if on {
                     button.fill(th.select)

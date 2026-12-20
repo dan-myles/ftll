@@ -1,6 +1,7 @@
 //! The undo toast: one at a time, five seconds, Undo or mod+z.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_protocol::{Command, RequestId, ThreadId};
 use rune::{El, Tx, col, row};
 
@@ -8,7 +9,6 @@ use crate::app::State;
 use crate::appearance::TOAST_GLASS;
 use crate::theme::{self, Theme, glass, icon, motion, parts, space, text};
 use crate::widgets;
-use ftll_design::theme::brand;
 
 /// How long a toast stays, in seconds.
 pub const TOAST_SECONDS: f64 = 5.0;
@@ -127,7 +127,7 @@ fn archive(s: &State, th: &Theme, width: f32, title: &str, confirmed: bool) -> E
                     .shrink()
                     .gap(2.)
                     .child(
-                        text::clipped(th, message, brand::geist(14., 400., 22.))
+                        text::clipped(th, message, font::TEXT)
                             .key("archive-status")
                             .color(th.ink),
                     )

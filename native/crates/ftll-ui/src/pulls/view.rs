@@ -3,6 +3,7 @@
 //! Conversation, Checks and Files tabs). Every value comes from the design tokens.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_protocol::git::{PrChecks, PrReview, PrState};
 use ftll_protocol::pulls::{Act, CheckOutcome, Filter, Mergeable, Method, Verdict};
 use rune::{Align, El, ScrollSpec, Side, Tx, col, el, row, text_input};
@@ -50,7 +51,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
             } else {
                 project.name.clone()
             };
-            text::clipped(th, label, ftll_design::theme::brand::geist(14., 530., 21.))
+            text::clipped(th, label, font::LABEL)
                 .key("pulls-project")
                 .color(th.ink)
                 .shrink()

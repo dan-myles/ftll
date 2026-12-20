@@ -1,6 +1,7 @@
 //! One recovery step for the latest failed turn. Never rerun a prompt on the user's behalf.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_client::ThreadView;
 use ftll_protocol::{Millis, RunStatus, ThreadStatus, TurnItem};
 use rune::{El, Tx, col, row};
@@ -239,13 +240,13 @@ pub(super) fn view(s: &State, th: &Theme, item: &TurnItem, message: &str, curren
                         .gap(3.)
                         .child(motion::words(
                             th,
-                            text::para(th, &heading, brand::geist(15., 510., 23.))
+                            text::para(th, &heading, font::BODY_STRONG)
                                 .key(format!("recovery-title-{}", rune::memo::digest(&heading).0))
                                 .color(th.ink),
                         ))
                         .child(motion::words(
                             th,
-                            text::para(th, &hint, brand::geist(14., 400., 21.))
+                            text::para(th, &hint, font::TEXT)
                                 .key(format!("recovery-hint-{}", rune::memo::digest(&hint).0))
                                 .color(th.ink2)
                                 .wrap_anywhere(),

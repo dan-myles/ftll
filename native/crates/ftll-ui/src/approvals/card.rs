@@ -126,7 +126,7 @@ fn settled(
         .border_sides(glass::TOP, p.border)
         .child(lead)
         .child(
-            text::line(th, outcome, brand::geist(14., 400., 21.))
+            text::line(th, outcome, font::TEXT)
                 .key(outcome_key)
                 .color(p.foreground),
         )
@@ -448,7 +448,7 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
             .gap(8.)
             .child(icon::icon(&icon::SHIELD, p.copper))
             .child(
-                text::para(th, ask_words, brand::geist(15., 550., 24.))
+                text::para(th, ask_words, font::BODY_STRONG)
                     .color(p.foreground)
                     .shrink(),
             )
@@ -711,7 +711,7 @@ fn pending_question(
         let typed = draft.and_then(|d| d.typed.get(&question.key)).unwrap_or(&empty);
         let (request, prompt, submit_request) = (id.clone(), question.clone(), id.clone());
         block = block.child(
-            text_input(typed, th.text(brand::geist(14., 400., 22.)))
+            text_input(typed, th.text(font::TEXT))
                 // Spellcheck (U6)
                 .spellcheck(crate::settings::spellcheck(s))
                 .key(format!("typed-{id}-{index}"))

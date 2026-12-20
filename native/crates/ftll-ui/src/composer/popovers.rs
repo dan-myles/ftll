@@ -467,7 +467,7 @@ fn entry_row(
                 .shrink()
                 .min_w(0.)
                 .gap(1.)
-                .child(text::clipped(th, title, brand::geist(15., 480., 23.)).color(th.ink))
+                .child(text::clipped(th, title, font::BODY_STRONG).color(th.ink))
                 .children(detail.map(|d| text::clipped(th, d, text::TURN_DETAIL).color(th.ink3))),
         )
 }

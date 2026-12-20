@@ -1,3 +1,4 @@
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::provision::{Provider, Rented};
 use rune::{El, Key, KeyEvent, ScrollSpec, col, el, row, text_input};
@@ -61,7 +62,7 @@ fn field(th: &Theme, label: String, control: El) -> El {
     col()
         .w_full()
         .gap(8.)
-        .child(text::line(th, label, brand::geist(14., 500., 21.)).color(brand::palette(th).foreground))
+        .child(text::line(th, label, font::LABEL).color(brand::palette(th).foreground))
         .child(control)
 }
 
@@ -94,11 +95,7 @@ fn picker(th: &Theme, which: Picker, label: String, value: String, options: Opti
             .label(value.clone())
             .press_on_return()
             .focusable(true)
-            .child(
-                text::line(th, value, brand::geist(14., 400., 22.))
-                    .grow(1.)
-                    .color(p.foreground),
-            )
+            .child(text::line(th, value, font::TEXT).grow(1.).color(p.foreground))
             .child(icon::small(&icon::CHEVRON_DOWN, p.muted_foreground))
             .on_press(move |s: &mut State| s.toggle_boat_picker(which)),
     );
@@ -182,7 +179,7 @@ fn add(s: &State, th: &Theme, form: &AddForm, provider: &Provider) -> El {
     let label = localized!(th, "Machine name", "Nombre de la máquina");
     let name = well(
         th,
-        text_input(&s.boat.name, th.text(brand::geist(14., 400., 22.)))
+        text_input(&s.boat.name, th.text(font::TEXT))
             .key("boat-name")
             .label(label.clone())
             .color(p.foreground)
@@ -442,7 +439,7 @@ fn delete_stopped(th: &Theme, m: &Rented) -> El {
         localized!(th, "Delete {name}?", "¿Eliminar {name}?"),
     )
     .child(
-        text::para(th, body, brand::geist(15., 400., 23.))
+        text::para(th, body, font::BODY)
             .key(format!("boat-confirm-{id}"))
             .color(brand::palette(th).foreground),
     )

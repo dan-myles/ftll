@@ -486,7 +486,6 @@ fn trigger_word(trigger: Trigger) -> &'static str {
 
 /// Keep earlier runs compact until the user asks to see the revisions and proposals.
 fn run_row(s: &State, th: &Theme, run: &Run) -> El {
-    use ftll_design::theme::brand;
     let id = run.id;
     let target = (run.project.clone(), id);
     let open = s.hub.dreams.expanded.as_ref() == Some(&target);
@@ -533,7 +532,7 @@ fn run_row(s: &State, th: &Theme, run: &Run) -> El {
                 .min_w(0.)
                 .shrink()
                 .gap(3.)
-                .child(text::line(th, title, brand::geist(15., 500., 23.)).color(th.ink))
+                .child(text::line(th, title, font::BODY_STRONG).color(th.ink))
                 .child(
                     text::clipped(th, summary.clone(), font::UI)
                         .color(th.ink3)

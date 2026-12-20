@@ -23,7 +23,7 @@ fn line(th: &Theme, name: &str, meta: String, action: El, height: f32) -> El {
                 .shrink()
                 .min_w(0.)
                 .gap(3.)
-                .child(text::clipped(th, name, brand::geist(15., 500., 23.)).color(p.foreground))
+                .child(text::clipped(th, name, font::BODY_STRONG).color(p.foreground))
                 .child(
                     text::clipped(th, meta.clone(), font::UI)
                         .color(p.muted_foreground)
@@ -125,7 +125,7 @@ pub(crate) fn view(s: &State, th: &Theme) -> El {
                     text::para(
                         th,
                         localized!(th, "Across your projects", "En tus proyectos"),
-                        brand::geist(15., 400., 23.),
+                        font::BODY,
                     )
                     .color(p.muted_foreground),
                 ),

@@ -3,6 +3,7 @@
 //! value comes from the design tokens.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use rune::{El, ScrollSpec, col, el, row};
 
 use super::{Filter, belongs, repo_of, running};
@@ -14,7 +15,7 @@ use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::swarm::BatchState;
 
 const TITLE: rune::TextStyle = brand::PAGE_TITLE;
-const LABEL: rune::TextStyle = brand::geist(14., 400., 21.);
+const LABEL: rune::TextStyle = font::TEXT;
 
 /// What a swarm is, in one line (K2's words, C1).
 pub const SWARM: &str =
@@ -28,7 +29,7 @@ pub fn bar_title(_: &State, th: &Theme) -> El {
         .h_full()
         .px(space::X4)
         .center_y()
-        .child(text::line(th, th.tr("Swarms"), brand::geist(14., 540., 21.)).color(palette(th).foreground))
+        .child(text::line(th, th.tr("Swarms"), font::LABEL).color(palette(th).foreground))
 }
 
 pub fn view(s: &State, th: &Theme, width: f32) -> El {
@@ -128,7 +129,7 @@ fn head(s: &State, th: &Theme) -> El {
                             "Coordinate work across repos and machines.",
                             "Coordina el trabajo entre repositorios y equipos."
                         ),
-                        brand::geist(15., 400., 23.),
+                        font::BODY,
                     )
                     .color(p.muted_foreground),
                 ),
@@ -274,10 +275,7 @@ fn list(s: &State, th: &Theme, wide: bool) -> El {
                 let color = if on { p.foreground } else { p.muted_foreground };
                 let tab = if on { tab } else { motion::hover(tab, p.accent) };
                 tab.press_fill(th.select)
-                    .child(
-                        text::line(th, label, if on { brand::geist(14., 550., 21.) } else { LABEL })
-                            .color(color),
-                    )
+                    .child(text::line(th, label, if on { font::LABEL } else { LABEL }).color(color))
                     .child(motion::count(
                         th,
                         format!("swarms-count-{filter:?}"),

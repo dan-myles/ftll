@@ -1,6 +1,7 @@
 //! The pull opened from a search result. Keep the results alongside one page,
 //! even when the repository has thousands of changed files.
 
+use crate::theme::font;
 use ftll_design::theme::brand;
 use ftll_protocol::pulls::{CheckOutcome, File, View};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row};
@@ -143,7 +144,7 @@ fn file_row(th: &Theme, file: &File) -> El {
         .border_sides(glass::TOP, p.border)
         .child(rune::icon(&icon::FILE_TEXT, icon::SIZE).color(p.muted_foreground))
         .child(
-            text::clipped(th, &file.path, brand::geist(15., 500., 23.))
+            text::clipped(th, &file.path, font::BODY_STRONG)
                 .color(th.ink)
                 .grow(1.)
                 .shrink()

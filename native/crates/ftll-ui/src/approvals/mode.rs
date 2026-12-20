@@ -2,7 +2,7 @@
 
 use crate::i18n::Translate;
 use crate::theme::font;
-use ftll_design::theme::brand::{self, palette};
+use ftll_design::theme::brand::palette;
 use ftll_protocol::{PermissionGrant, ProjectTrust, RuntimeMode};
 use rune::{Align, El, Side, col, row};
 
@@ -160,7 +160,7 @@ fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
                     .shrink()
                     .w(0.)
                     .gap(1.)
-                    .child(text::line(th, name, brand::geist(15., 480., 23.)).color(p.foreground))
+                    .child(text::line(th, name, font::BODY_STRONG).color(p.foreground))
                     .child(text::para(th, detail, text::NEW_THREAD_META).color(p.muted_foreground)),
             )
             .children(chosen.then(|| icon::small(&icon::CHECK, p.foreground)))
@@ -205,7 +205,7 @@ fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
                                 text::line(
                                     th,
                                     localized!(th, "Saved permissions", "Permisos guardados"),
-                                    brand::geist(15., 500., 23.),
+                                    font::BODY_STRONG,
                                 )
                                 .color(p.foreground),
                             )

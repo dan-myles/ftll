@@ -203,11 +203,7 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
             .center_y()
             .h(45.)
             .child(crate::sidebar::projects::chevron(th, !folded))
-            .child(
-                text::clipped(th, label, brand::geist(14., 500., 22.))
-                    .color(th.ink)
-                    .shrink(),
-            )
+            .child(text::clipped(th, label, font::LABEL).color(th.ink).shrink())
             .child(counts(th, added, removed)),
         th.hover,
     )

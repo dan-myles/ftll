@@ -9,8 +9,8 @@ use crate::i18n::Translate;
 use crate::theme::{Theme, icon, motion, text};
 use ftll_design::theme::brand;
 
-pub(crate) const QUERY: TextStyle = brand::geist(15., 400., 23.);
-pub(crate) const TITLE: TextStyle = brand::geist(14., 410., 21.);
+pub(crate) const QUERY: TextStyle = font::BODY;
+pub(crate) const TITLE: TextStyle = font::TEXT;
 pub(crate) const KEY: TextStyle = font::META;
 const META: TextStyle = font::CAPTION;
 
@@ -57,11 +57,7 @@ pub(crate) fn summary(th: &Theme, title: &str, detail: &str) -> El {
 
 pub(crate) fn hit_row(s: &State, th: &Theme, hit: &SearchHit, current: bool) -> El {
     let (title, marks) = super::headline(hit);
-    let style = if current {
-        brand::geist(14., 540., 21.)
-    } else {
-        TITLE
-    };
+    let style = if current { font::LABEL } else { TITLE };
     let headline = text::clipped(th, title, style).spans(
         marks
             .into_iter()

@@ -437,11 +437,7 @@ fn diff_tab(s: &State, th: &Theme, _width: f32) -> El {
             .center_y()
             .gap(10.)
             .px(6.)
-            .child(
-                text::clipped(th, title, brand::geist(14., 500., 22.))
-                    .color(th.ink)
-                    .shrink(),
-            )
+            .child(text::clipped(th, title, font::LABEL).color(th.ink).shrink())
             .child(icon::small(&icon::CHEVRON_DOWN, th.ink3)),
         th.hover,
     )

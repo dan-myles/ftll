@@ -125,7 +125,7 @@ fn header(s: &State, th: &Theme) -> El {
                     text::line(
                         th,
                         localized!(th, "{hosts} · {running} running", "{hosts} · {running} en curso"),
-                        brand::geist(15., 400., 23.),
+                        font::BODY,
                     )
                     .key("build-summary")
                     .color(p.muted_foreground),
@@ -234,7 +234,7 @@ fn build_row(s: &State, th: &Theme, b: &Build) -> El {
                 .min_w(0.)
                 .gap(3.)
                 .child(
-                    text::clipped(th, title(b), brand::geist(15., 500., 23.))
+                    text::clipped(th, title(b), font::BODY_STRONG)
                         .key(format!("build-title-{id}"))
                         .color(p.foreground),
                 )

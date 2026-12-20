@@ -1,6 +1,7 @@
 //! An Inbox approval is a draft until the user confirms it. The queue entry
 //! includes the thread too, so switching requests cannot carry over consent.
 
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{ApprovalDecision, ApprovalId, ApprovalKind, TurnItem, TurnItemBody};
 use rune::{El, col, row};
@@ -120,7 +121,7 @@ pub(super) fn approval(s: &State, th: &Theme, item: &TurnItem, key: String, diff
             reason
                 .as_ref()
                 .filter(|why| !why.is_empty())
-                .map(|why| text::para(th, why, brand::geist(14., 400., 21.)).color(p.muted_foreground)),
+                .map(|why| text::para(th, why, font::TEXT).color(p.muted_foreground)),
         )
         .child(
             col()

@@ -69,12 +69,7 @@ pub(super) fn tab_control(th: &Theme, key: String, label: String, selected: bool
         .h(54.)
         .center_y()
         .child(
-            text::line(
-                th,
-                label,
-                brand::geist(14., if selected { 550. } else { 400. }, 21.),
-            )
-            .color(if selected {
+            text::line(th, label, if selected { font::LABEL } else { font::TEXT }).color(if selected {
                 p.foreground
             } else {
                 p.muted_foreground
@@ -172,7 +167,7 @@ pub(super) fn control(th: &Theme, key: &str, label: String, style: Button) -> El
         .radius(brand::RADIUS_CARD)
         .min_h(if small { 30. } else { 40. })
         .px(if small { 12. } else { 18. })
-        .child(text::line(th, label, brand::geist(if small { 13. } else { 14. }, 500., 20.)).color(ink))
+        .child(text::line(th, label, if small { font::UI_STRONG } else { font::LABEL }).color(ink))
         .children((primary && !small).then(|| text::line(th, "↵", text::TURN_META).color(ink)));
     if primary {
         let item = if small { item } else { item.default_button() };

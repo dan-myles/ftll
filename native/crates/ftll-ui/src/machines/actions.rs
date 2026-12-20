@@ -1,3 +1,4 @@
+use crate::theme::font;
 use std::{borrow::Cow, collections::HashSet, rc::Rc};
 
 use ftll_design::theme::brand;
@@ -68,7 +69,7 @@ fn item(th: &Theme, key: String, label: String) -> El {
             .gap(12.)
             .center_y()
             .radius(radius::EXCERPT)
-            .child(text::line(th, label, brand::geist(14., 450., 21.)).color(p.foreground)),
+            .child(text::line(th, label, font::TEXT).color(p.foreground)),
         p.input,
     )
 }
@@ -235,7 +236,7 @@ pub(super) fn buttons(th: &Theme, cancel: String, accept: String, label: &str) -
 
 pub(super) fn sheet(s: &State, th: &Theme) -> Option<El> {
     let p = brand::palette(th);
-    let note = brand::geist(14., 400., 21.);
+    let note = font::TEXT;
     Some(match s.machines.action.as_ref()? {
         Action::Menu(_) => return None,
         Action::Threads(id) => threads(s, th, id),
@@ -254,9 +255,9 @@ pub(super) fn sheet(s: &State, th: &Theme) -> Option<El> {
                 col()
                     .w_full()
                     .gap(8.)
-                    .child(text::line(th, label.clone(), brand::geist(14., 500., 21.)).color(p.foreground))
+                    .child(text::line(th, label.clone(), font::LABEL).color(p.foreground))
                     .child(
-                        text_input(edit, th.text(brand::geist(14., 400., 22.)))
+                        text_input(edit, th.text(font::TEXT))
                             .key(format!("rename-field-{id}"))
                             .label(label)
                             .single_line()

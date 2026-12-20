@@ -220,7 +220,7 @@ fn choice(s: &State, th: &Theme, id: &MachineId, current: bool, selected: bool) 
         .radius(brand::RADIUS_FIELD)
         .child(icon::icon(glyph, if available { th.ink2 } else { th.ink3 }))
         .child(
-            text::clipped(th, name, brand::geist(14., 500., 22.))
+            text::clipped(th, name, font::LABEL)
                 .color(if available { th.ink } else { th.ink3 })
                 .grow(1.)
                 .shrink()
@@ -340,7 +340,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .pr(12.)
                     .gap(8.)
                     .child(
-                        text::para(th, title, brand::geist(15., 550., 22.))
+                        text::para(th, title, font::BODY_STRONG)
                             .color(th.ink)
                             .grow(1.)
                             .shrink(),
@@ -441,7 +441,7 @@ pub(super) fn notice(th: &Theme, key: &str, lamp: parts::Lamp, title: String, de
                 .shrink()
                 .min_w(0.)
                 .gap(3.)
-                .child(text::para(th, title, brand::geist(15., 510., 23.)).color(p.foreground))
+                .child(text::para(th, title, font::BODY_STRONG).color(p.foreground))
                 .children(
                     (!detail.is_empty())
                         .then(|| text::para(th, detail, text::ACTIVITY).color(p.muted_foreground)),

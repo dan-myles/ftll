@@ -463,7 +463,7 @@ fn post_row(th: &Theme, post: &Post, now: i64) -> El {
                 .shrink()
                 .min_w(0.)
                 .gap(3.)
-                .child(text::clipped(th, first, brand::geist(15., 500., 23.)).color(th.ink))
+                .child(text::clipped(th, first, font::BODY_STRONG).color(th.ink))
                 .child(text::clipped(th, meta.join(" · "), font::UI).color(th.ink3)),
         )
         .children(post.waiting.then(|| parts::mark(th, Status::Waiting)))
@@ -697,7 +697,7 @@ fn detail(s: &State, th: &Theme, d: &TaskDetail, now: i64) -> El {
                                     "Round {round} needs your grant",
                                     "La ronda {round} necesita autorización"
                                 ),
-                                brand::geist(15., 510., 23.),
+                                font::BODY_STRONG,
                             )
                             .color(th.ink),
                         )
@@ -713,7 +713,7 @@ fn detail(s: &State, th: &Theme, d: &TaskDetail, now: i64) -> El {
                                         th.tr("The worker needs permission for one more review round.")
                                             .to_owned()
                                     }),
-                                brand::geist(14., 400., 21.),
+                                font::TEXT,
                             )
                             .color(th.ink3),
                         ),
@@ -764,7 +764,7 @@ fn detail(s: &State, th: &Theme, d: &TaskDetail, now: i64) -> El {
                     .min_h(46.)
                     .center_y()
                     .border_sides(glass::TOP, palette(th).border)
-                    .child(text::line(th, title, brand::geist(14., 400., 21.)).color(th.ink3))
+                    .child(text::line(th, title, font::TEXT).color(th.ink3))
                     .child(el().grow(1.))
                     .child(text::clipped(th, value, font::UI).shrink().color(th.ink)),
             );
@@ -928,7 +928,7 @@ fn empty(th: &Theme, active: bool) -> El {
                 } else {
                     th.tr("Create a task to track work in this project.")
                 },
-                brand::geist(15., 400., 23.),
+                font::BODY,
             )
             .color(th.ink3),
         )

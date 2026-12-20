@@ -112,10 +112,7 @@ fn limits(th: &Theme, p: &Provider) -> El {
 
 fn key_field(s: &State, th: &Theme, replacing: bool) -> El {
     let (label, style) = if replacing {
-        (
-            localized!(th, "New API key", "Nueva clave de API"),
-            brand::geist(14., 400., 22.),
-        )
+        (localized!(th, "New API key", "Nueva clave de API"), font::TEXT)
     } else {
         (localized!(th, "Boat API key", "Clave de API de Boat"), font::CODE)
     };
@@ -146,7 +143,7 @@ fn key_field(s: &State, th: &Theme, replacing: bool) -> El {
         .key("boat-key-form")
         .w_full()
         .gap(8.)
-        .child(text::line(th, label, brand::geist(14., 500., 21.)).color(th.ink))
+        .child(text::line(th, label, font::LABEL).color(th.ink))
         .child(if replacing { input.autofocus() } else { input })
 }
 
@@ -205,7 +202,7 @@ pub(super) fn replace_sheet(s: &State, th: &Theme) -> El {
                 "FTLL checks the new key before replacing the current one.",
                 "FTLL comprueba la nueva clave antes de reemplazar la actual."
             ),
-            brand::geist(14., 400., 21.),
+            font::TEXT,
         )
         .color(th.ink2),
     )
@@ -385,7 +382,7 @@ pub(super) fn page(s: &State, th: &Theme, rent: &Rent) -> Vec<El> {
                             "Rent build machines and run them as satellites.",
                             "Alquila equipos de compilación y úsalos como satélites."
                         ),
-                        brand::geist(15., 400., 23.),
+                        font::BODY,
                     )
                     .color(th.ink2),
                 ),
@@ -414,7 +411,7 @@ pub(super) fn page(s: &State, th: &Theme, rent: &Rent) -> Vec<El> {
                 .child(text::line(th, "Boat", text::FLEET_HEAD).color(th.ink))
                 .child(motion::words(
                     th,
-                    text::para(th, &line, brand::geist(14., 400., 21.))
+                    text::para(th, &line, font::TEXT)
                         .key(format!("boat-connection-line.{line}"))
                         .color(th.ink2),
                 )),
@@ -446,7 +443,7 @@ pub(super) fn page(s: &State, th: &Theme, rent: &Rent) -> Vec<El> {
                     "Your construct keeps this key in its vault.",
                     "Tu constructo guarda esta clave en su almacén."
                 ),
-                brand::geist(14., 400., 21.),
+                font::TEXT,
             )
             .color(th.ink2),
         );

@@ -165,12 +165,7 @@ fn line(th: &Theme, key: &str, label: String, value: String, measure: Option<Str
         .gap(12.)
         .center_y()
         .border_sides(glass::TOP, th.line)
-        .child(
-            text::para(th, label, brand::geist(14., 400., 21.))
-                .color(th.ink2)
-                .w(165.)
-                .shrink(),
-        )
+        .child(text::para(th, label, font::TEXT).color(th.ink2).w(165.).shrink())
         .child(
             text::para(th, value, brand::CODE)
                 .color(th.ink)
@@ -193,9 +188,10 @@ fn title(s: &State, th: &Theme, footprint: &Footprint) -> El {
                 .min_w(0.)
                 .gap(6.)
                 .child(text::line(th, th.tr("This Mac"), brand::PAGE_TITLE).color(th.ink))
-                .children((!footprint.device.is_empty()).then(|| {
-                    text::para(th, footprint.device.clone(), brand::geist(15., 400., 23.)).color(th.ink2)
-                })),
+                .children(
+                    (!footprint.device.is_empty())
+                        .then(|| text::para(th, footprint.device.clone(), font::BODY).color(th.ink2)),
+                ),
         )
         .children(
             (!mac.changing && !mac.confirming && !matches!(mac.removed, Some(Ok(_)))).then(|| {
@@ -294,7 +290,7 @@ fn identity(s: &State, th: &Theme, footprint: &Footprint) -> El {
                 .gap(5.)
                 .child(text::para(th, title, text::DEVICE_TITLE).color(th.ink))
                 .child(
-                    text::para(th, detail, brand::geist(14., 400., 21.))
+                    text::para(th, detail, font::TEXT)
                         .key("this-mac-agents")
                         .color(th.ink2),
                 ),
@@ -479,11 +475,11 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
                             text::para(
                                 th,
                                 localized!(th, "Remove FTLL from this Mac", "Quitar FTLL de este Mac"),
-                                brand::geist(15., 500., 23.),
+                                font::BODY_STRONG,
                             )
                             .color(th.ink),
                         )
-                        .child(text::para(th, what, brand::geist(14., 400., 21.)).color(th.ink2)),
+                        .child(text::para(th, what, font::TEXT).color(th.ink2)),
                 )
                 .child(
                     Button::new(localized!(th, "Remove FTLL…", "Quitar FTLL…"))

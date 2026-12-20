@@ -23,8 +23,8 @@ use ftll_protocol::{
 use rune::{El, ScrollSpec, col, el, row};
 
 const META: rune::TextStyle = font::UI;
-const LABEL: rune::TextStyle = brand::geist(14., 400., 21.);
-const NAME: rune::TextStyle = brand::geist(15., 500., 23.);
+const LABEL: rune::TextStyle = font::TEXT;
+const NAME: rune::TextStyle = font::BODY_STRONG;
 
 #[derive(Debug, Default)]
 pub(super) enum Page {
@@ -208,7 +208,7 @@ fn notice(th: &Theme, entry: &Entry, answering: bool) -> El {
                 .shrink()
                 .min_w(0.)
                 .gap(3.)
-                .child(text::para(th, &entry.title, brand::geist(15., 510., 23.)).color(p.foreground))
+                .child(text::para(th, &entry.title, font::BODY_STRONG).color(p.foreground))
                 .children(
                     (!summary.is_empty()).then(|| text::para(th, summary, LABEL).color(p.muted_foreground)),
                 ),

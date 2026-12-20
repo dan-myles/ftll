@@ -359,12 +359,7 @@ fn connecting(s: &State, th: &Theme, name: &str) -> El {
             .gap(12.)
             .border_sides(glass::BOTTOM, th.line)
             .child(parts::glyph(parts::Glyph::Check, th.live))
-            .child(
-                text::para(th, label, brand::geist(15., 400., 20.))
-                    .color(th.ink)
-                    .grow(1.)
-                    .min_w(0.),
-            )
+            .child(text::para(th, label, font::BODY).color(th.ink).grow(1.).min_w(0.))
             .children(value.map(|v| text::line(th, v, brand::CODE).color(th.ink2)))
     };
     col()

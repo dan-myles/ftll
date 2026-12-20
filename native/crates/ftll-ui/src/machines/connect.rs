@@ -210,7 +210,7 @@ fn nearby(th: &Theme, c: &Connect) -> El {
                         .min_w(0.)
                         .gap(1.)
                         .child(
-                            text::clipped(th, name, brand::geist(15., 480., 23.))
+                            text::clipped(th, name, font::BODY_STRONG)
                                 .w_full()
                                 .color(p.foreground),
                         )
@@ -292,11 +292,7 @@ pub(super) fn sheet(s: &State, th: &Theme) -> Option<El> {
             "Pega un enlace de emparejamiento de tu constructo"
         )
     };
-    let style = if found {
-        font::CODE
-    } else {
-        brand::geist(14., 400., 22.)
-    };
+    let style = if found { font::CODE } else { font::TEXT };
     let field = text_input(&c.link, th.text(style))
         .key("connect-link")
         .single_line()
@@ -317,7 +313,7 @@ pub(super) fn sheet(s: &State, th: &Theme) -> Option<El> {
     let input = col()
         .w_full()
         .gap(8.)
-        .child(text::line(th, label, brand::geist(14., 500., 21.)).color(p.foreground))
+        .child(text::line(th, label, font::LABEL).color(p.foreground))
         .child(field);
     let ask = found && c.link.text.trim().is_empty();
     let selected = c.selected_index();
@@ -343,7 +339,7 @@ pub(super) fn sheet(s: &State, th: &Theme) -> Option<El> {
             "On the machine running your construct, open Machines and choose Pair a machine, then App.",
             "En el equipo donde se ejecuta tu constructo, abre Equipos y elige Emparejar un equipo y luego App."
         );
-        text::para(th, lead, brand::geist(14., 400., 21.))
+        text::para(th, lead, font::TEXT)
             .key("connect-nearby-none")
             .color(p.muted_foreground)
     });

@@ -348,7 +348,7 @@ fn thread_row(s: &State, th: &Theme, group: Group, thread: &Thread) -> El {
                 .shrink()
                 .min_w(0.)
                 .gap(3.)
-                .child(text::clipped(th, title, brand::geist(15., 500., 23.)).color(p.foreground))
+                .child(text::clipped(th, title, font::BODY_STRONG).color(p.foreground))
                 .child(text::clipped(th, details.join(" · "), font::UI).color(p.muted_foreground)),
         )
         .child(parts::state(

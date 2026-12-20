@@ -60,7 +60,7 @@ fn line(th: &Theme, lamp: Lamp, title: &str, detail: &str) -> El {
                 .grow(1.)
                 .w(0.)
                 .gap(3.)
-                .child(text::clipped(th, title, brand::geist(15., 500., 23.)).color(p.foreground))
+                .child(text::clipped(th, title, font::BODY_STRONG).color(p.foreground))
                 .child(text::para(th, detail, font::UI).color(p.muted_foreground)),
         )
 }
@@ -135,10 +135,7 @@ pub(super) fn page(s: &State, th: &Theme, m: &FleetMachine, host: &Host) -> El {
                 .grow(1.)
                 .gap(4.)
                 .child(text::clipped(th, machine.display_name(), text::FLEET_HEAD).color(p.foreground))
-                .child(
-                    text::line(th, format!("{role} · {os}"), brand::geist(14., 400., 21.))
-                        .color(p.muted_foreground),
-                ),
+                .child(text::line(th, format!("{role} · {os}"), font::TEXT).color(p.muted_foreground)),
         )
         .child(
             theme::button(
@@ -276,7 +273,7 @@ pub(super) fn sheet(s: &State, th: &Theme, id: &MachineId) -> Option<El> {
         .child(text::para(th, localized!(th,
             "npm installs Simlock {version} and sets it to start at login. It needs Node 22 or later.",
             "npm instala Simlock {version} y lo inicia al abrir sesión. Necesita Node 22 o posterior."),
-            brand::geist(14., 400., 21.)).color(th.ink2))
+            font::TEXT).color(th.ink2))
         .child(line(th, Lamp::Live, name, &format!("{os} · {arch}")).min_h(70.)
             .child(badge(th, th.tr("Online"), true)))
         .child(actions::buttons(th, format!("simlock-cancel-{id}"), format!("simlock-go-{id}"),

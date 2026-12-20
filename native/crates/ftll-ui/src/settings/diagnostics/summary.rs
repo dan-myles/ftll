@@ -152,11 +152,7 @@ fn reading(th: &Theme, key: &str, title: &'static str, (lamp, words): Reading) -
         .center_y()
         .border_sides(glass::TOP, th.line)
         .child(parts::lamp(th, lamp, 7.))
-        .child(
-            text::line(th, th.tr(title), brand::geist(14., 400., 21.))
-                .grow(1.)
-                .color(th.ink),
-        )
+        .child(text::line(th, th.tr(title), font::TEXT).grow(1.).color(th.ink))
         .child(
             text::para(th, words, font::META)
                 .key(format!("diagnostics-{key}-{state}"))
@@ -191,14 +187,7 @@ pub(super) fn page(s: &State, th: &Theme) -> Vec<El> {
                 .grow(1.)
                 .gap(6.)
                 .child(text::line(th, th.tr("Diagnostics"), brand::PAGE_TITLE).color(th.ink))
-                .child(
-                    text::para(
-                        th,
-                        th.tr("Health checks on each machine."),
-                        brand::geist(15., 400., 23.),
-                    )
-                    .color(th.ink2),
-                ),
+                .child(text::para(th, th.tr("Health checks on each machine."), font::BODY).color(th.ink2)),
         )
         .child(
             theme::button(th, "diagnostics-run", button, Tone::Primary)

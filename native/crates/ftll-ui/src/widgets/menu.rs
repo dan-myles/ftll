@@ -150,17 +150,11 @@ fn fill<S: 'static>(
     dismiss: fn(&mut S),
     style: Style,
 ) -> El {
-    use ftll_design::theme::brand::{self, geist, palette};
+    use ftll_design::theme::brand::{self, palette};
     let (height, inset, rounding, label_style, hover) = match style {
         Style::Standard => (size::ROW, space::X2, radius::CONTROL, text::UI, th.hover),
         Style::Thread | Style::Project => (34., 11., radius::EXCERPT, text::SCRIPT_MENU, palette(th).input),
-        Style::Older => (
-            43.,
-            12.,
-            brand::RADIUS_CARD,
-            geist(15., 480., 23.),
-            palette(th).input,
-        ),
+        Style::Older => (43., 12., brand::RADIUS_CARD, font::BODY_STRONG, palette(th).input),
     };
     for entry in entries {
         list = list.child(match entry {
@@ -221,7 +215,7 @@ fn fill<S: 'static>(
                 .w_full()
                 .padding(10.)
                 .gap(5.)
-                .child(text::line(th, label, geist(14., 400., 21.)).color(th.ink2))
+                .child(text::line(th, label, font::TEXT).color(th.ink2))
                 .child(text::para(th, why, font::CAPTION).color(th.ink2).w_full()),
             Entry::Separator => col().w_full().py(space::X1).child(hairline(th)),
             Entry::Disabled { key, label, why } => col()

@@ -8,6 +8,7 @@
 //! - [`prefs`]: the settings kept on this machine.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 mod attachments;
 // Context chips (U6)
 pub mod context;
@@ -670,13 +671,7 @@ fn construct(s: &State, th: &Theme) -> El {
             .px(space::X1)
             .radius(theme::radius::CONTROL)
             .center()
-            .child(
-                text::line(th, "Aa", ftll_design::theme::brand::geist(15., 510., 22.)).color(if tools {
-                    th.ink
-                } else {
-                    th.ink3
-                }),
-            ),
+            .child(text::line(th, "Aa", font::BODY_STRONG).color(if tools { th.ink } else { th.ink3 })),
         th.hover,
     ))
     .on_press(State::toggle_chief_composer_tools);

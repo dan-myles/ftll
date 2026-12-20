@@ -787,7 +787,7 @@ fn navigation(s: &State, th: &Theme) -> El {
                 .radius(brand::RADIUS_FIELD)
                 .child(rune::icon(glyph, icon::QUERY).color(th.ink2))
                 .child(
-                    text::line(th, label.to_owned(), brand::geist(14., 500., 22.))
+                    text::line(th, label.to_owned(), font::LABEL)
                         .grow(1.)
                         .color(th.ink),
                 ),

@@ -118,9 +118,9 @@ pub(super) fn summary(th: &Theme, page: &pulls::View) -> El {
             .take(420)
             .collect();
         details = details
-            .child(text::line(th, th.tr("Summary"), brand::geist(14., 500., 22.)).color(th.ink))
+            .child(text::line(th, th.tr("Summary"), font::LABEL).color(th.ink))
             .child(
-                text::para(th, summary, brand::geist(14., 400., 23.))
+                text::para(th, summary, font::TEXT)
                     .wrap_anywhere()
                     .max_h(92.)
                     .clip_rounded(0.)
@@ -148,7 +148,7 @@ pub(super) fn summary(th: &Theme, page: &pulls::View) -> El {
                 .gap(10.)
                 .h(43.)
                 .border_sides(glass::TOP, th.line)
-                .child(text::line(th, count, brand::geist(14., 500., 22.)).color(th.ink))
+                .child(text::line(th, count, font::LABEL).color(th.ink))
                 .child(crate::thread::diff::counts(th, pr.additions, pr.deletions))
                 .child(row().grow(1.))
                 .child(
@@ -213,7 +213,7 @@ pub(super) fn status(th: &Theme, title: &str, value: &str, mark: Status) -> El {
         .h(44.)
         .gap(8.)
         .border_sides(glass::TOP, th.line)
-        .child(text::line(th, title, brand::geist(14., 400., 21.)).color(th.ink2))
+        .child(text::line(th, title, font::TEXT).color(th.ink2))
         .child(row().grow(1.))
         .child(parts::mark(th, mark))
         .child(
@@ -246,7 +246,7 @@ pub(super) fn header(th: &Theme, pr: &ThreadPr) -> El {
                 .gap(9.)
                 .center_y()
                 .child(icon::icon(&icon::GIT_PULL_REQUEST, color))
-                .child(text::line(th, state, brand::geist(14., 500., 22.)).color(color))
+                .child(text::line(th, state, font::LABEL).color(color))
                 .child(text::line(th, format!("#{}", pr.number), text::UI).color(th.ink3))
                 .child(row().grow(1.))
                 .child(

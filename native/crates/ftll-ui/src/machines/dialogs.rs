@@ -179,7 +179,7 @@ fn pair_field(th: &Theme, pairing: &ftll_protocol::machine::Pairing, remaining: 
             .w_full()
             .center_y()
             .child(
-                text::line(th, th.tr("Pairing link"), brand::geist(14., 500., 21.))
+                text::line(th, th.tr("Pairing link"), font::LABEL)
                     .color(p.foreground)
                     .grow(1.),
             )
@@ -222,7 +222,7 @@ fn pair_field(th: &Theme, pairing: &ftll_protocol::machine::Pairing, remaining: 
         )
     };
     col().w_full().gap(12.).child(field).child(
-        text::para(th, format!("{how} {expires}"), brand::geist(14., 400., 21.))
+        text::para(th, format!("{how} {expires}"), font::TEXT)
             .key("pair-expires")
             .color(p.muted_foreground),
     )
@@ -772,7 +772,7 @@ pub(crate) fn checkbox(th: &Theme, key: &str, name: String, on: bool) -> El {
         .gap(10.)
         .center_y()
         .child(check)
-        .child(text::line(th, name, brand::geist(14., 400., 22.)).color(p.foreground))
+        .child(text::line(th, name, font::TEXT).color(p.foreground))
 }
 
 pub(crate) fn step(th: &Theme, key: &str, lamp: Lamp, label: String, words: String) -> El {
@@ -786,7 +786,7 @@ pub(crate) fn step(th: &Theme, key: &str, lamp: Lamp, label: String, words: Stri
         .border_sides(glass::TOP, p.border)
         .child(parts::lamp(th, lamp, 7.))
         .child(
-            text::clipped(th, label, brand::geist(14., 400., 21.))
+            text::clipped(th, label, font::TEXT)
                 .grow(1.)
                 .shrink()
                 .color(p.foreground),

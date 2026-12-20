@@ -5,6 +5,7 @@ use super::{
     view::{action, note},
 };
 use crate::i18n::Translate;
+use crate::theme::font;
 use crate::{
     app::State,
     theme::{self, Theme, glass, icon, motion, parts::Tone, radius, space, text, tint},
@@ -451,7 +452,7 @@ fn excerpt(th: &Theme, p: &Pulls, patch: &FileDiff) -> (El, Option<LineRef>) {
         .border_sides(glass::BOTTOM, colors.border)
         .child(icon::icon(&icon::FILE_TEXT, colors.muted_foreground))
         .child(
-            text::clipped(th, path.to_owned(), brand::geist(14., 500., 21.))
+            text::clipped(th, path.to_owned(), font::LABEL)
                 .grow(1.)
                 .shrink()
                 .color(colors.foreground),

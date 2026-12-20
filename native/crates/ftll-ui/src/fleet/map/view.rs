@@ -272,7 +272,7 @@ pub fn view(s: &State, th: &Theme) -> El {
                     .children((room > 420.).then(|| {
                         row()
                             .fill(th.base)
-                            .child(text::line(th, label, brand::geist(15., 400., 23.)).color(th.ink2))
+                            .child(text::line(th, label, font::BODY).color(th.ink2))
                     }))
                     .child(
                         theme::button(th, "map-node-ghost", th.tr("Pair a machine"), Tone::Secondary)

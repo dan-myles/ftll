@@ -2,6 +2,7 @@
 //! the length limit, and turning the draft into a command.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_protocol::composer::Delivery;
 use ftll_protocol::composer::MAX_PROMPT_CHARS;
 use ftll_protocol::{Attachment, Command, TurnItemBody, TurnItemId};
@@ -125,7 +126,7 @@ pub fn field(s: &State, th: &Theme, frost: bool) -> El {
 /// The field, `slim` for Construct's pill (G1): one 22 pt line high until the draft wraps.
 pub(super) fn field_at(s: &State, th: &Theme, frost: bool, slim: bool) -> El {
     const MAX_HEIGHT: f32 = 260.;
-    let style = ftll_design::theme::brand::geist(15., 400., 23.);
+    let style = font::BODY;
     let field = text_input(&s.composer.draft, th.text(style))
         // Spellcheck (U6)
         .spellcheck(crate::settings::spellcheck(s))

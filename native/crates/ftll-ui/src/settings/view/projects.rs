@@ -43,7 +43,7 @@ fn branches(s: &State, th: &Theme) -> El {
         .w_full()
         .gap(8.)
         .key("setting-git.branch_prefix")
-        .child(text::line(th, th.tr(prefix.title), brand::geist(14., 500., 21.)).color(th.ink))
+        .child(text::line(th, th.tr(prefix.title), font::LABEL).color(th.ink))
         .child(control(s, th, prefix).0)
         .child(text::para(th, detail, font::UI).color(th.ink2).wrap_anywhere())
         .children(origin(s, th, prefix));

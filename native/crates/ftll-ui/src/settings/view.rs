@@ -85,7 +85,7 @@ pub fn bar_title(_s: &State, th: &Theme) -> El {
         .h_full()
         .px(space::X5)
         .center_y()
-        .child(text::line(th, th.tr("Settings"), brand::geist(14., 530., 21.)).color(th.ink))
+        .child(text::line(th, th.tr("Settings"), font::LABEL).color(th.ink))
 }
 
 /// Keep a scroll offset per page. Changing sections starts at the top.
@@ -267,11 +267,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
                 .w_full()
                 .gap(6.)
                 .child(text::line(th, title, brand::PAGE_TITLE).color(th.ink))
-                .child(
-                    text::para(th, about, brand::geist(15., 400., 23.))
-                        .color(th.ink2)
-                        .wrap_anywhere(),
-                ),
+                .child(text::para(th, about, font::BODY).color(th.ink2).wrap_anywhere()),
         );
     }
     if let Some(sheet) = &s.git.actions.sheet {
@@ -680,7 +676,7 @@ fn search_results(th: &Theme, found: &[&Def], language: bool) -> El {
                         text::line(
                             th,
                             localized!(th, "No matching settings", "Ningún ajuste coincide"),
-                            brand::geist(15., 510., 23.),
+                            font::BODY_STRONG,
                         )
                         .color(th.ink),
                     )
@@ -688,7 +684,7 @@ fn search_results(th: &Theme, found: &[&Def], language: bool) -> El {
                         text::para(
                             th,
                             localized!(th, "Try “theme” or “editor”.", "Prueba con «tema» o «editor»."),
-                            brand::geist(14., 400., 21.),
+                            font::TEXT,
                         )
                         .color(th.ink2),
                     ),
@@ -720,7 +716,7 @@ fn search_results(th: &Theme, found: &[&Def], language: bool) -> El {
                     .grow(1.)
                     .min_w(0.)
                     .gap(3.)
-                    .child(text::para(th, title, brand::geist(15., 500., 23.)).color(th.ink))
+                    .child(text::para(th, title, font::BODY_STRONG).color(th.ink))
                     .child(text::line(th, th.tr(page.title()), font::UI).color(th.ink2)),
             )
             .child(
@@ -1272,7 +1268,7 @@ pub(super) fn picker(th: &Theme, key: &str, value: &str) -> El {
         th.hover,
     )
     .child(
-        text::clipped(th, value, brand::geist(14., 400., 21.))
+        text::clipped(th, value, font::TEXT)
             .grow(1.)
             .shrink()
             .color(th.ink)
@@ -1336,7 +1332,7 @@ fn provider_row(s: &State, th: &Theme, p: &Provider, off: &[String]) -> El {
                 .grow(1.0)
                 .shrink()
                 .gap(3.0)
-                .child(text::clipped(th, &p.name, brand::geist(15., 500., 23.)).color(th.ink))
+                .child(text::clipped(th, &p.name, font::BODY_STRONG).color(th.ink))
                 .child(
                     text::para(th, words, font::UI)
                         .key(format!("provider-state-{}", p.id))
@@ -1614,15 +1610,11 @@ pub(crate) fn notice(th: &Theme, lamp: parts::Lamp, title: &str, detail: &str, a
                 .grow(1.)
                 .gap(3.)
                 .child(
-                    text::para(th, title, brand::geist(15., 510., 23.))
+                    text::para(th, title, font::BODY_STRONG)
                         .color(th.ink)
                         .wrap_anywhere(),
                 )
-                .child(
-                    text::para(th, detail, brand::geist(14., 400., 21.))
-                        .color(th.ink2)
-                        .wrap_anywhere(),
-                ),
+                .child(text::para(th, detail, font::TEXT).color(th.ink2).wrap_anywhere()),
         )
         .child(action)
 }
@@ -1928,7 +1920,7 @@ fn tool_form(s: &State, th: &Theme, form: &tools::Form) -> El {
         text_input(
             edit,
             th.text(if key == "tool-form-name" {
-                brand::geist(14., 400., 22.)
+                font::TEXT
             } else {
                 font::CODE
             }),
@@ -1950,7 +1942,7 @@ fn tool_form(s: &State, th: &Theme, form: &tools::Form) -> El {
         col()
             .w_full()
             .gap(8.)
-            .child(text::line(th, label, brand::geist(14., 500., 21.)).color(th.ink))
+            .child(text::line(th, label, font::LABEL).color(th.ink))
             .child(control)
             .disabled(saving)
     };
@@ -2046,7 +2038,7 @@ fn tool_form(s: &State, th: &Theme, form: &tools::Form) -> El {
                                 })),
                         )
                         .child(
-                            text::clipped(th, name, brand::geist(14., 400., 22.))
+                            text::clipped(th, name, font::TEXT)
                                 .color(th.ink)
                                 .grow(1.)
                                 .shrink()

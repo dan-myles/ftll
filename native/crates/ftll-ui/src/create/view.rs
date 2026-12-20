@@ -8,7 +8,7 @@ use crate::app::State;
 use crate::theme::parts;
 use crate::theme::{Status, Theme, glass, icon, motion, space, text};
 use crate::widgets;
-use ftll_design::theme::brand::{self, geist, palette};
+use ftll_design::theme::brand::{self, palette};
 
 pub(super) fn field(th: &Theme) -> El {
     row()
@@ -26,7 +26,7 @@ pub(super) fn labelled(th: &Theme, label: String, field: El) -> El {
     col()
         .w_full()
         .gap(space::X2)
-        .child(text::line(th, label, geist(14., 500., 21.)).color(th.ink))
+        .child(text::line(th, label, font::LABEL).color(th.ink))
         .child(field)
 }
 
@@ -70,7 +70,7 @@ fn machines(s: &State, th: &Theme, dialog: &super::NewProject) -> El {
         .key("new-project-machines")
         .label(name.clone())
         .child(
-            text::clipped(th, name, geist(14., 400., 22.))
+            text::clipped(th, name, font::TEXT)
                 .key("new-project-machine")
                 .grow(1.)
                 .shrink()
@@ -138,7 +138,7 @@ fn new_project(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
         Some(slug) => format!("{}/{slug}", parent.trim_end_matches('/')),
         None => "~/Developer".into(),
     };
-    let name = text_input(&d.name, th.text(geist(14., 400., 22.)))
+    let name = text_input(&d.name, th.text(font::TEXT))
         .key("new-project-name")
         .label(th.tr("Project name"))
         .placeholder(th.tr("My app"), th.ink3)
@@ -199,7 +199,7 @@ fn new_project(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
                     text::line(
                         th,
                         localized!(th, "Creates a Git repository", "Crea un repositorio Git"),
-                        geist(14., 500., 21.),
+                        font::LABEL,
                     )
                     .color(th.ink),
                 )

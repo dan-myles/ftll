@@ -514,7 +514,7 @@ pub fn card(s: &State, th: &Theme, (w, h): (f32, f32)) -> Option<El> {
         .children(detail.map(|v| {
             motion::above_controls(
                 th,
-                text::para(th, v, brand::geist(14., 400., 21.))
+                text::para(th, v, font::TEXT)
                     .key("connection-explanation")
                     .color(p.muted_foreground)
                     .wrap_anywhere(),

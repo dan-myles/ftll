@@ -2,7 +2,7 @@
 
 use crate::theme::font;
 use ftll_design::theme::{
-    brand::{self, geist, palette},
+    brand::{self, palette},
     onboarding,
 };
 use ftll_protocol::git::{HookChoice, PushHooks};
@@ -94,7 +94,7 @@ pub(super) fn open(s: &mut State, tx: &mut Tx) {
 
 fn form(s: &State, th: &Theme, d: &Publish) -> El {
     let label = localized!(th, "Repository name", "Nombre del repositorio");
-    let style = geist(14., 400., 22.);
+    let style = font::TEXT;
     let name = if d.sending.is_some() {
         text::clipped(th, d.name.text.clone(), style)
             .color(th.ink)
@@ -208,7 +208,7 @@ fn owners(th: &Theme, d: &Publish) -> El {
             .focusable(true)
             .disabled(d.sending.is_some())
             .child(
-                text::clipped(th, owner.to_owned(), geist(14., 400., 22.))
+                text::clipped(th, owner.to_owned(), font::TEXT)
                     .key(format!("publish-owner-{owner}"))
                     .color(th.ink)
                     .grow(1.)

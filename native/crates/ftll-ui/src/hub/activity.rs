@@ -282,7 +282,7 @@ pub(super) fn events(s: &State, th: &Theme, hub: &Hub, full: bool) -> El {
             .gap(12.)
             .border_sides(glass::TOP, p.border)
             .child(
-                text::para(th, &title, brand::geist(14., 400., 21.))
+                text::para(th, &title, font::TEXT)
                     .color(p.foreground)
                     .grow(1.)
                     .shrink()

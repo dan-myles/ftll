@@ -1,7 +1,7 @@
 //! A destination on the selected machine and the job that fills it.
 
 use crate::theme::font;
-use ftll_design::theme::brand::{self, geist};
+use ftll_design::theme::brand::{self};
 use ftll_protocol::{MachineId, machine::MachineStatus, repo, repos::RepoKey};
 use rune::{El, ScrollSpec, col, row, text_input};
 
@@ -43,7 +43,7 @@ fn labeled(th: &Theme, label: &'static str, field: El) -> El {
     col()
         .w_full()
         .gap(space::X2)
-        .child(text::line(th, label, geist(14., 500., 21.)).color(th.ink))
+        .child(text::line(th, label, font::LABEL).color(th.ink))
         .child(field)
 }
 
@@ -65,7 +65,7 @@ fn machines(s: &State, th: &Theme, d: &CloneDialog) -> El {
             .focusable(true)
             .hit()
             .child(
-                text::clipped(th, machine_name(s, d.machine.as_ref()), geist(14., 400., 22.))
+                text::clipped(th, machine_name(s, d.machine.as_ref()), font::TEXT)
                     .grow(1.)
                     .shrink()
                     .color(th.ink),
@@ -230,7 +230,7 @@ pub(super) fn progress(s: &State, th: &Theme, id: &str, window: (f32, f32)) -> E
                 text::para(
                     th,
                     th.tr("The repo will appear in your sidebar when the clone finishes."),
-                    geist(14., 400., 21.),
+                    font::TEXT,
                 )
                 .color(th.ink3),
             );

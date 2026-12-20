@@ -28,7 +28,7 @@ pub(super) fn preference_row(th: &Theme, title: &str, detail: &str, action: El, 
                 .grow(1.)
                 .gap(3.)
                 .child(
-                    text::para(th, title, brand::geist(15., 500., 23.))
+                    text::para(th, title, font::BODY_STRONG)
                         .color(th.ink)
                         .wrap_anywhere(),
                 )
@@ -126,7 +126,7 @@ pub(super) fn general(s: &State, th: &Theme) -> Vec<El> {
                         .color(th.ink)
                         .wrap_anywhere(),
                 )
-                .child(text::para(th, detail, brand::geist(14., 400., 21.)).color(th.ink2)),
+                .child(text::para(th, detail, font::TEXT).color(th.ink2)),
         )
         .child(
             theme::button(

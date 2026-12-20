@@ -1,6 +1,7 @@
 //! The Artifacts tab drawn: the index in the overview's column, the reader, and the comment rail.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use std::hash::{Hash, Hasher};
 
@@ -105,10 +106,7 @@ fn row_for(s: &State, th: &Theme, artifact: &Artifact) -> El {
                 .shrink()
                 .w(0.)
                 .gap(1.)
-                .child(
-                    text::clipped(th, artifact.title.clone(), brand::geist(15., 480., 23.))
-                        .color(p.foreground),
-                )
+                .child(text::clipped(th, artifact.title.clone(), font::BODY_STRONG).color(p.foreground))
                 .child(
                     text::clipped(th, format!("{kind} · {extra}"), text::NEW_THREAD_META)
                         .color(p.muted_foreground),
@@ -511,7 +509,7 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
                                 .gap(8.)
                                 .children(live.then(|| parts::lamp(th, Lamp::Live, 7.)))
                                 .child(
-                                    text::clipped(th, meta, brand::geist(14., 400., 21.))
+                                    text::clipped(th, meta, font::TEXT)
                                         .key("artifact-meta")
                                         .shrink()
                                         .color(palette(th).muted_foreground),
@@ -587,7 +585,7 @@ fn studio_line(th: &Theme, glyph: El, title: String, detail: String, action: El)
                 .w(0.)
                 .gap(3.)
                 .child(text::para(th, title, text::HOME_ROW).color(p.foreground))
-                .child(text::para(th, detail, brand::geist(14., 400., 21.)).color(p.muted_foreground)),
+                .child(text::para(th, detail, font::TEXT).color(p.muted_foreground)),
         )
         .child(action)
 }

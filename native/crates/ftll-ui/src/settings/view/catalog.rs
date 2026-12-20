@@ -230,7 +230,7 @@ pub(super) fn servers(s: &State, th: &Theme) -> Vec<El> {
                                 "MCP servers shared by your construct.",
                                 "Servidores MCP compartidos por tu constructo."
                             ),
-                            brand::geist(15., 400., 23.),
+                            font::BODY,
                         )
                         .color(th.ink2),
                     ),
@@ -345,7 +345,7 @@ fn server(s: &State, th: &Theme, entry: &Catalogued, here: &str) -> El {
         .grow(1.)
         .gap(3.)
         .child(
-            text::para(th, name, brand::geist(15., 500., 23.))
+            text::para(th, name, font::BODY_STRONG)
                 .color(th.ink)
                 .wrap_anywhere(),
         )

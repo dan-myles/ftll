@@ -1,13 +1,14 @@
 //! The organize dialogs over the window: Snooze until a time the user types.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use rune::{El, Key, KeyEvent, Tx, col, row, text_input};
 
 use crate::app::State;
 use crate::theme::parts::{self, Tone};
 use crate::theme::{Theme, glass, motion, space, text};
 use crate::widgets;
-use ftll_design::theme::brand::{geist, palette};
+use ftll_design::theme::brand::palette;
 
 /// Examples the field suggests, each a press that fills it in.
 const EXAMPLES: [&str; 4] = ["2h", "tomorrow 9am", "friday 17:00", "dec 24"];
@@ -15,7 +16,7 @@ const EXAMPLES: [&str; 4] = ["2h", "tomorrow 9am", "friday 17:00", "dec 24"];
 fn custom_snooze(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let dialog = s.organize.snooze.as_ref()?;
     let typed = !dialog.field.text.trim().is_empty();
-    let field = text_input(&dialog.field, th.text(geist(14., 400., 22.)))
+    let field = text_input(&dialog.field, th.text(font::TEXT))
         .key("snooze-custom-field")
         .placeholder(th.tr("2h, tomorrow 9am, friday 17:00"), th.ink3)
         .on_edit(|s: &mut State| match &mut s.organize.snooze {

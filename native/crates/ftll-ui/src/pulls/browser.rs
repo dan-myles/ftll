@@ -1,6 +1,7 @@
 //! GitHub's list can be read without fetching any individual PR. Split view keeps
 //! the management controls beside the selected conversation.
 use super::{Pulls, detail, list_state, saved, stack, view};
+use crate::theme::font;
 use crate::{
     app::State,
     i18n::Translate,
@@ -21,7 +22,7 @@ fn header(s: &State, th: &Theme, repo: &str) -> El {
         .shrink()
         .min_w(0.)
         .child(text::para(th, th.tr("Pull requests"), brand::PAGE_TITLE).color(p.foreground))
-        .child(text::clipped(th, repo, brand::geist(15., 400., 23.)).color(p.muted_foreground));
+        .child(text::clipped(th, repo, font::BODY).color(p.muted_foreground));
     row()
         .w_full()
         .gap(10.)

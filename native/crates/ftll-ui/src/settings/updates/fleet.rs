@@ -246,15 +246,11 @@ fn notice(th: &Theme, title: String, detail: String, action: Option<El>) -> El {
                     .gap(4.)
                     .child(motion::words(
                         th,
-                        text::para(th, &title, brand::geist(15., 530., 23.))
+                        text::para(th, &title, font::BODY_STRONG)
                             .key(format!("notice-{title}"))
                             .color(th.ink),
                     ))
-                    .child(
-                        text::para(th, detail, brand::geist(14., 430., 21.))
-                            .color(th.ink2)
-                            .wrap_anywhere(),
-                    ),
+                    .child(text::para(th, detail, font::TEXT).color(th.ink2).wrap_anywhere()),
             )
             .children(action),
     )
@@ -595,7 +591,7 @@ pub(super) fn list(s: &State, th: &Theme, status: &Status) -> El {
                     )
                     .color(th.ink),
                 )
-                .child(text::para(th, detail, brand::geist(14., 430., 21.)).color(th.ink2)),
+                .child(text::para(th, detail, font::TEXT).color(th.ink2)),
         )
         .child(
             theme::button(
@@ -620,7 +616,7 @@ pub(super) fn list(s: &State, th: &Theme, status: &Status) -> El {
                 .gap(11.)
                 .py(6.)
                 .child(
-                    text::para(th, name, brand::geist(14., 510., 21.))
+                    text::para(th, name, font::LABEL)
                         .w(128.)
                         .shrink()
                         .color(th.ink)
@@ -704,11 +700,7 @@ fn table_row(
                 .w(width * 256. / 786.)
                 .gap(1.)
                 .pr(9.)
-                .child(
-                    text::para(th, name, brand::geist(14., 520., 21.))
-                        .color(th.ink)
-                        .wrap_anywhere(),
-                )
+                .child(text::para(th, name, font::LABEL).color(th.ink).wrap_anywhere())
                 .child(text::para(th, role, font::UI).color(th.ink2).wrap_anywhere()),
         )
         .child(
@@ -732,7 +724,7 @@ fn table_row(
                 })),
         )
         .child(
-            text::para(th, channel_name(th, channel), brand::geist(14., 430., 21.))
+            text::para(th, channel_name(th, channel), font::TEXT)
                 .color(th.ink2)
                 .w(width * 118. / 786.),
         )
@@ -759,15 +751,11 @@ fn failure(s: &State, th: &Theme, fleet: &Fleet, p: &Participant, review: &Revie
             text::para(
                 th,
                 localized!(th, "{name} couldn’t update", "No se pudo actualizar {name}"),
-                brand::geist(14., 530., 21.),
+                font::LABEL,
             )
             .color(th.ink),
         )
-        .child(
-            text::para(th, reason, brand::geist(14., 430., 21.))
-                .wrap_anywhere()
-                .color(th.ink2),
-        );
+        .child(text::para(th, reason, font::TEXT).wrap_anywhere().color(th.ink2));
     let action = theme::button(
         th,
         &format!("update-logs-{id}"),
@@ -918,7 +906,7 @@ pub(crate) fn sheet(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
                                 .on_press(|s: &mut State| s.settings.updates.review = None),
                         ),
                 )
-                .child(text::para(th, subtitle, brand::geist(14., 430., 21.)).color(th.ink2)),
+                .child(text::para(th, subtitle, font::TEXT).color(th.ink2)),
         )
         .children(
             u.error
@@ -940,8 +928,8 @@ pub(crate) fn sheet(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
         let name = crate::connection::commander(s);
         body = body.child(row().key("update-order").w_full().gap(12.).center_y().child(icon::info(th.ink2))
             .child(col().grow(1.).min_w(0.).gap(3.)
-                .child(text::para(th, localized!(th,"Each machine waits for running threads and builds to finish","Cada equipo espera a que terminen los hilos y las compilaciones"),brand::geist(14.,530.,21.)).color(th.ink))
-                .child(text::para(th,localized!(th,"{name} updates first, then idle satellites. Other Macs ask before restarting the app.","Primero se actualiza {name} y luego los satélites libres. Los demás Mac piden permiso antes de reiniciar la aplicación."),brand::geist(14.,430.,21.)).color(th.ink2))));
+                .child(text::para(th, localized!(th,"Each machine waits for running threads and builds to finish","Cada equipo espera a que terminen los hilos y las compilaciones"),font::LABEL).color(th.ink))
+                .child(text::para(th,localized!(th,"{name} updates first, then idle satellites. Other Macs ask before restarting the app.","Primero se actualiza {name} y luego los satélites libres. Los demás Mac piden permiso antes de reiniciar la aplicación."),font::TEXT).color(th.ink2))));
     }
     let can_start = !changed && !live && count > 0 && (version == &st.current || st.unsupported.is_none());
     let action = wire::Command::Fleet {

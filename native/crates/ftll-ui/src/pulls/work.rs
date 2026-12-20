@@ -3,6 +3,7 @@ use super::{
     detail::{self, Button},
     review,
 };
+use crate::theme::font;
 use crate::{
     app::State,
     git::actions::{Work, WorkSetup},
@@ -98,7 +99,7 @@ pub(crate) fn body(th: &Theme, work: &Work, setup: &WorkSetup) -> El {
         col()
             .w_full()
             .gap(8.)
-            .child(text::line(th, th.tr("Workspace"), brand::geist(14., 500., 21.)).color(p.foreground))
+            .child(text::line(th, th.tr("Workspace"), font::LABEL).color(p.foreground))
             .child(motion::hover(
                 row()
                     .key("work-choose-tree")

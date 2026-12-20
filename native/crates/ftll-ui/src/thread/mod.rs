@@ -381,7 +381,7 @@ struct Bar {
 /// the tool filter and Find. A drag region, a hairline below.
 fn bar(th: &Theme, b: Bar) -> El {
     let language = th.language;
-    let title_style = brand::geist(15., 550., 24.);
+    let title_style = font::BODY_STRONG;
     let natural = rune::text::measure(&b.title, &[], th.text(title_style), None).0;
     let has_title = !b.title.is_empty();
     let filtered = b.mode != ToolVisibility::All;
@@ -403,11 +403,7 @@ fn bar(th: &Theme, b: Bar) -> El {
                 .shrink()
                 .min_w(0.0)
                 .child(icon::icon(&icon::FOLDER, th.ink3))
-                .child(
-                    text::clipped(th, name, brand::geist(14., 500., 22.))
-                        .color(th.ink3)
-                        .shrink(),
-                )
+                .child(text::clipped(th, name, font::LABEL).color(th.ink3).shrink())
                 .children(has_title.then(|| icon::small(&icon::CHEVRON_RIGHT, th.ink3)))
         }))
         // With the sidebar closed the open tab names the thread, so the bar doesn't repeat it.
@@ -756,7 +752,6 @@ fn start(s: &State, th: &Theme, height: f32, current: &ftll_protocol::Thread, pr
 
 /// Both a project’s first thread and an unavailable transcript have a single action.
 pub(crate) fn thread_placeholder(th: &Theme, title: String, detail: String, action: El) -> El {
-    use ftll_design::theme::brand;
     col()
         .grow(1.)
         .w_full()
@@ -767,7 +762,7 @@ pub(crate) fn thread_placeholder(th: &Theme, title: String, detail: String, acti
         .child(rune::icon(&icon::GIT_BRANCH, icon::RAIL).color(th.ink2))
         .child(text::para(th, title, text::CONTACT).color(th.ink).wrap_anywhere())
         .child(
-            text::para(th, detail, brand::geist(15., 400., 23.))
+            text::para(th, detail, font::BODY)
                 .max_w(505.)
                 .color(th.ink2)
                 .wrap_anywhere()
@@ -1190,11 +1185,7 @@ impl Byline<'_> {
             .center_y()
             .gap(9.)
             .children(ftll_design::theme::provider::mark(th, self.backend, 18.))
-            .child(
-                text::clipped(th, name, brand::geist(14., 550., 21.))
-                    .color(th.ink)
-                    .shrink(),
-            )
+            .child(text::clipped(th, name, font::LABEL).color(th.ink).shrink())
             .children(
                 self.started
                     .map(|at| text::line(th, crate::sidebar::threads::clock(at), font::META).color(th.ink3)),

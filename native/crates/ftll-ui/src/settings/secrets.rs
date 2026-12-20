@@ -371,7 +371,7 @@ fn secret_row(s: &State, th: &Theme, info: &Info) -> El {
                         .min_w(156.)
                         .gap(4.)
                         .child(
-                            text::para(th, &info.name, brand::geist(15., 510., 23.))
+                            text::para(th, &info.name, font::BODY_STRONG)
                                 .color(th.ink)
                                 .wrap_anywhere(),
                         )
@@ -425,7 +425,7 @@ pub(super) fn replace_sheet(s: &State, th: &Theme, name: &str) -> El {
         .filter(|l| !l.is_empty())
         .unwrap_or(name);
     let title = localized!(th, "Replace secret", "Reemplazar secreto");
-    let caption = |label: &str| text::line(th, label, brand::geist(14., 500., 21.)).color(th.ink);
+    let caption = |label: &str| text::line(th, label, font::LABEL).color(th.ink);
     let well = |e: El| {
         e.w_full()
             .min_h(44.)
@@ -435,7 +435,7 @@ pub(super) fn replace_sheet(s: &State, th: &Theme, name: &str) -> El {
             .fill(th.well)
             .border(1., th.line_strong)
     };
-    let style = brand::geist(14., 400., 22.);
+    let style = font::TEXT;
     let cancel = |s: &mut State| s.replace_secret(None);
     super::view::panel(th, "secret-replace", title.clone(), cancel)
         .child(
@@ -478,7 +478,7 @@ pub(super) fn replace_sheet(s: &State, th: &Theme, name: &str) -> El {
                     "Only the name and status will appear in Settings.",
                     "En Ajustes solo aparecerán el nombre y el estado."
                 ),
-                brand::geist(14., 400., 21.),
+                font::TEXT,
             )
             .color(th.ink2),
         )
@@ -590,7 +590,7 @@ fn moved(s: &State, th: &Theme, host: &wire::PreviousHost) -> [El; 2] {
                     text::line(
                         th,
                         localized!(th, "Previous host", "Equipo anterior"),
-                        brand::geist(15., 500., 23.),
+                        font::BODY_STRONG,
                     )
                     .color(th.ink),
                 )
@@ -712,11 +712,7 @@ fn vault_status(th: &Theme, overview: &Overview, name: &str, blocked: usize) -> 
                             .child(parts::lamp(th, parts::Lamp::Live, 7.))
                             .child(text::line(th, th.tr("Ready"), font::META).color(brand::palette(th).live)),
                     )
-                    .child(
-                        text::para(th, &why, brand::geist(14., 400., 21.))
-                            .color(th.ink2)
-                            .wrap_anywhere(),
-                    ),
+                    .child(text::para(th, &why, font::TEXT).color(th.ink2).wrap_anywhere()),
             )
             .child(change_vault(th))
     } else {
@@ -783,7 +779,7 @@ fn vault_status(th: &Theme, overview: &Overview, name: &str, blocked: usize) -> 
                     .child(check_vault(th)),
             )
             .child(
-                text::para(th, format!("{detail}{instruction}"), brand::geist(14., 400., 22.))
+                text::para(th, format!("{detail}{instruction}"), font::TEXT)
                     .max_w(610.)
                     .color(th.ink2)
                     .wrap_anywhere(),
@@ -897,7 +893,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                     .min_w(0.)
                     .gap(6.)
                     .child(text::line(th, th.tr("Secrets"), brand::PAGE_TITLE).color(th.ink))
-                    .child(text::para(th, about, brand::geist(15., 400., 23.)).color(th.ink2)),
+                    .child(text::para(th, about, font::BODY).color(th.ink2)),
             )
             .children(add),
     ];
@@ -1026,7 +1022,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 .center_y()
                 .child(parts::lamp(th, parts::Lamp::Signal, 7.))
                 .child(
-                    text::para(th, warning, brand::geist(14., 400., 21.))
+                    text::para(th, warning, font::TEXT)
                         .color(th.ink2)
                         .grow(1.)
                         .shrink(),

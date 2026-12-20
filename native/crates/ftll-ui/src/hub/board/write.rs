@@ -1,5 +1,6 @@
 //! Compose on the Board. Bind drafts to the post or review the person actually saw.
 
+use crate::theme::font;
 use ftll_client::Update;
 use ftll_design::theme::brand;
 use ftll_protocol::hub::board::{self, Post, PostKind, Task, TaskStatus};
@@ -249,7 +250,7 @@ impl Form {
 }
 
 fn field(th: &Theme, key: &str, edit: &TextEdit, name: &str, multiline: bool) -> El {
-    text_input(edit, th.text(brand::geist(14., 400., 22.)))
+    text_input(edit, th.text(font::TEXT))
         .key(key.to_owned())
         .label(name.to_owned())
         .placeholder(name.to_owned(), th.ink3)
@@ -415,7 +416,7 @@ pub(super) fn review(s: &State, th: &Theme, task: &Task) -> Option<El> {
         .w_full()
         .gap(8.)
         .key("board-review-notes")
-        .child(text::line(th, th.tr("Reply"), brand::geist(14., 500., 21.)).color(th.ink))
+        .child(text::line(th, th.tr("Reply"), font::LABEL).color(th.ink))
         .child(
             field(
                 th,

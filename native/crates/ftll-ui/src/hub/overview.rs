@@ -3,6 +3,7 @@
 //! session. Panel sections and rows from `ftll-design`; amber only for what waits on you.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_protocol::hub::WakeState;
 use ftll_protocol::{ProjectId, ThreadStatus};
 use rune::{El, ScrollSpec, col, row};
@@ -70,14 +71,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         .gap(12.)
         .center_y()
         .border_sides(glass::BOTTOM, palette.border)
-        .child(
-            text::line(
-                th,
-                th.tr("Overview"),
-                ftll_design::theme::brand::geist(15., 520., 23.),
-            )
-            .color(palette.foreground),
-        )
+        .child(text::line(th, th.tr("Overview"), font::BODY_STRONG).color(palette.foreground))
         .child(rune::el().grow(1.))
         .child(
             theme::button(th, "hub-full-overview", th.tr("Open overview"), Tone::Quiet)

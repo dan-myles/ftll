@@ -90,7 +90,7 @@ pub(crate) fn scene_row(s: &State, th: &Theme) -> Option<El> {
                     .grow(1.)
                     .gap(3.)
                     .child(
-                        text::clipped(th, &name, brand::geist(15., 500., 23.))
+                        text::clipped(th, &name, font::BODY_STRONG)
                             .key("scene-name")
                             .help(name.clone())
                             .color(p.foreground),
@@ -135,7 +135,7 @@ fn empty(th: &Theme) -> El {
                     "Ask the agent to build a 3D scene with Baku.",
                     "Pídele al agente que cree una escena 3D con Baku."
                 ),
-                brand::geist(15., 400., 23.),
+                font::BODY,
             )
             .max_w(505.)
             .color(p.muted_foreground),
@@ -265,7 +265,7 @@ fn controls(th: &Theme, w: &Watch) -> El {
         .center_y()
         .child(col().grow(1.).w(0.).children((!w.orbited).then(|| {
             motion::appear(
-                text::para(th, hint, brand::geist(14., 400., 21.))
+                text::para(th, hint, font::TEXT)
                     .key("scene-hint")
                     .color(p.muted_foreground),
             )

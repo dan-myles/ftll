@@ -1,7 +1,7 @@
 use crate::theme::font;
 use std::collections::{HashMap, HashSet};
 
-use ftll_design::theme::brand::{self, geist, palette};
+use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{Project, Shelf};
 use rune::{El, Key, PointerPress, ScrollSpec, Tx, col, el, row, text_input};
 
@@ -68,7 +68,7 @@ fn heading(th: &Theme, repos: usize, machines: usize, narrow: bool) -> El {
         .min_w(0.)
         .shrink()
         .child(text::line(th, th.tr("Projects"), brand::PAGE_TITLE).color(th.ink))
-        .child(text::line(th, subtitle, geist(15., 400., 23.)).color(th.ink2));
+        .child(text::line(th, subtitle, font::BODY).color(th.ink2));
     let actions = row()
         .center_y()
         .gap(10.)
@@ -131,7 +131,7 @@ fn project_row(th: &Theme, entry: Entry<'_>, narrow: bool) -> El {
         "project-row-{id}-{}",
         location.machine.as_ref().map_or("local", |m| m.as_str())
     );
-    let line = |value: &str| text::clipped(th, value, geist(14., 400., 22.)).color(th.ink);
+    let line = |value: &str| text::clipped(th, value, font::TEXT).color(th.ink);
     let base = motion::hover(
         row()
             .key(key)
@@ -209,7 +209,7 @@ fn archived(s: &State, th: &Theme, project: &Project) -> El {
                 .shrink()
                 .gap(3.)
                 .child(
-                    text::clipped(th, &project.name, geist(15., 500., 23.))
+                    text::clipped(th, &project.name, font::BODY_STRONG)
                         .w_full()
                         .color(th.ink),
                 )

@@ -203,7 +203,7 @@ pub(super) fn report(s: &State, th: &Theme, models: &[Spending], daily: &[Day]) 
         let (style, color) = if header {
             (font::UI, th.ink2)
         } else {
-            (brand::geist(14., 400., 22.), th.ink)
+            (font::TEXT, th.ink)
         };
 
         let table = row()

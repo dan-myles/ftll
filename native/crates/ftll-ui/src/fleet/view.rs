@@ -58,7 +58,7 @@ pub fn switch(s: &State, th: &Theme) -> Option<El> {
         .fill(ink.foreground)
         .motion(theme::motion::SNAP);
     let mut choices = Vec::new();
-    let selected = brand::geist(14., 550., 21.);
+    let selected = font::LABEL;
     for tab in shown {
         let name = th.tr(tab.name());
         let on = tab == active;
@@ -67,11 +67,7 @@ pub fn switch(s: &State, th: &Theme) -> Option<El> {
             rule = rule.absolute(x, 52.).w(width);
         }
         x += width + 24.;
-        let style = if on {
-            selected
-        } else {
-            brand::geist(14., 400., 21.)
-        };
+        let style = if on { selected } else { font::TEXT };
         let button = row()
             .w(width)
             .h_full()
@@ -680,7 +676,7 @@ fn device_card(s: &State, th: &Theme, lease: &Lease, height: f32) -> El {
                 .center()
                 .gap(10.)
                 .child(
-                    text::clipped(th, thread.clone(), brand::geist(14., 400., 21.))
+                    text::clipped(th, thread.clone(), font::TEXT)
                         .help(thread)
                         .shrink()
                         .color(p.muted_foreground),

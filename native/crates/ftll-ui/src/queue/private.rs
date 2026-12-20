@@ -156,13 +156,13 @@ pub(super) fn card(s: &State, th: &Theme, e: &Entry, name: &str) -> El {
             col()
                 .w_full()
                 .gap(8.)
-                .child(text::line(th, label, brand::geist(14., 500., 21.)).color(p.foreground))
+                .child(text::line(th, label, font::LABEL).color(p.foreground))
                 .child(if waiting {
                     text::line(th, th.tr("Saving…"), text::UI).color(p.muted_foreground)
                 } else {
                     field
                 }),
         )
-        .child(text::para(th, explanation, brand::geist(14., 400., 21.)).color(p.muted_foreground))
+        .child(text::para(th, explanation, font::TEXT).color(p.muted_foreground))
         .child(actions)
 }

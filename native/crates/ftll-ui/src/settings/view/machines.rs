@@ -73,7 +73,7 @@ pub(super) fn page(s: &State, th: &Theme) -> Vec<El> {
                                 "Equipos conectados a tu constructo."
                             )
                         },
-                        brand::geist(15., 400., 23.),
+                        font::BODY,
                     )
                     .color(th.ink2),
                 ),
@@ -137,7 +137,7 @@ pub(super) fn page(s: &State, th: &Theme) -> Vec<El> {
                     .w(0.)
                     .shrink()
                     .gap(3.)
-                    .child(text::line(th, "Boat", brand::geist(15., 500., 23.)).color(th.ink))
+                    .child(text::line(th, "Boat", font::BODY_STRONG).color(th.ink))
                     .child(text::para(th, detail, font::UI).color(th.ink2)),
             )
             .child(

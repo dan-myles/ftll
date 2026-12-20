@@ -23,7 +23,7 @@ fn tools(th: &Theme, m: &FleetMachine) -> El {
                 .border_sides(glass::TOP, p.border)
                 .child(parts::lamp(th, Lamp::Live, 7.))
                 .child(
-                    text::clipped(th, name, brand::geist(14., 400., 21.))
+                    text::clipped(th, name, font::TEXT)
                         .grow(1.)
                         .shrink()
                         .color(p.foreground),
@@ -173,7 +173,7 @@ pub(super) fn page(s: &State, th: &Theme, m: &FleetMachine) -> El {
                 .h(46.)
                 .gap(12.)
                 .border_sides(glass::TOP, p.border)
-                .child(text::line(th, label, brand::geist(14., 400., 21.)).color(p.muted_foreground))
+                .child(text::line(th, label, font::TEXT).color(p.muted_foreground))
                 .child(el().grow(1.))
                 .child(motion::words(
                     th,

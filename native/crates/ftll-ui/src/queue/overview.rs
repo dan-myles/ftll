@@ -1,5 +1,6 @@
 //! Inbox pages that describe the queue as a whole.
 
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::hub::outbox::Held;
 use ftll_protocol::queue::{Entry, Kind};
@@ -226,7 +227,7 @@ pub(super) fn held(s: &State, th: &Theme) -> El {
                     .gap(3.)
                     .border_sides(glass::BOTTOM, p.border)
                     .child(text::line(th, title, text::HOME_ROW).color(p.foreground))
-                    .child(text::para(th, detail, brand::geist(14., 400., 21.)).color(p.muted_foreground)),
+                    .child(text::para(th, detail, font::TEXT).color(p.muted_foreground)),
             ),
         )
         .children(waiting.then(|| {

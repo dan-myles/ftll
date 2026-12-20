@@ -36,8 +36,8 @@ fn line(th: &Theme, name: String, meta: String, action: Option<El>) -> El {
                 .shrink()
                 .min_w(0.)
                 .gap(3.)
-                .child(text::para(th, name, brand::geist(15., 510., 23.)).color(th.ink))
-                .child(text::para(th, meta, brand::geist(14., 400., 21.)).color(th.ink3)),
+                .child(text::para(th, name, font::BODY_STRONG).color(th.ink))
+                .child(text::para(th, meta, font::TEXT).color(th.ink3)),
         )
         .children(action.map(motion::cut))
 }
@@ -169,7 +169,7 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
             .gap(10.)
             .border_sides(glass::TOP, palette(th).border)
             .child(
-                text::clipped(th, name, brand::geist(14., 400., 21.))
+                text::clipped(th, name, font::TEXT)
                     .grow(1.)
                     .shrink()
                     .min_w(0.)

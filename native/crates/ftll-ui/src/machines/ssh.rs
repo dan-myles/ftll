@@ -250,7 +250,7 @@ fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
             col()
                 .gap(8.)
                 .w_full()
-                .child(text::line(th, label, brand::geist(14., 500., 21.)).color(p.foreground))
+                .child(text::line(th, label, font::LABEL).color(p.foreground))
                 .child(field)
                 .children(
                     sheet
@@ -289,13 +289,13 @@ fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
                     text::para(
                         th,
                         th.tr("It dials back on its own and keeps running after the SSH session ends."),
-                        brand::geist(14., 400., 21.),
+                        font::TEXT,
                     )
                     .key("ssh-install-detail")
                     .color(p.muted_foreground)
                 })),
         )
-        .child(text::para(th, config, brand::geist(14., 400., 21.)).color(p.muted_foreground))
+        .child(text::para(th, config, font::TEXT).color(p.muted_foreground))
         .child(actions(
             th,
             "ssh-add",
@@ -458,11 +458,11 @@ fn failed(th: &Theme, sheet: &SshSheet, job: &SshJob, failure: &machine::SshFail
                 .shrink()
                 .gap(3.)
                 .child(
-                    text::para(th, message, brand::geist(15., 510., 23.))
+                    text::para(th, message, font::BODY_STRONG)
                         .key("ssh-problem")
                         .color(p.foreground),
                 )
-                .child(text::para(th, hint, brand::geist(14., 400., 21.)).color(p.muted_foreground)),
+                .child(text::para(th, hint, font::TEXT).color(p.muted_foreground)),
         );
     let code = font::CODE;
     let said = failure.said.as_deref().map(|said| {
@@ -513,7 +513,7 @@ fn failed(th: &Theme, sheet: &SshSheet, job: &SshJob, failure: &machine::SshFail
                 .gap(8.)
                 .key("ssh-run")
                 .children(auth.then(|| {
-                    text::para(th, failure.fix.clone(), brand::geist(14., 400., 21.))
+                    text::para(th, failure.fix.clone(), font::TEXT)
                         .key("ssh-fix")
                         .color(p.muted_foreground)
                 }))

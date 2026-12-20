@@ -199,13 +199,11 @@ pub fn menu(s: &State, th: &Theme) -> Option<El> {
                     .shrink()
                     .min_w(0.)
                     .gap(1.)
-                    .child(
-                        text::clipped(th, name, brand::geist(15., 480., 23.)).color(if offline {
-                            th.ink3
-                        } else {
-                            th.ink
-                        }),
-                    )
+                    .child(text::clipped(th, name, font::BODY_STRONG).color(if offline {
+                        th.ink3
+                    } else {
+                        th.ink
+                    }))
                     .child(text::clipped(th, detail, text::TURN_DETAIL).color(th.ink3)),
             )
             .children(chosen.then(|| icon::small(&icon::CHECK, th.ink)));

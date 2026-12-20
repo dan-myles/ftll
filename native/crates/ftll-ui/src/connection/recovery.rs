@@ -94,7 +94,7 @@ pub(crate) fn banner(s: &State, th: &Theme) -> Option<El> {
                 .min_w(0.)
                 .gap(2.)
                 .child(
-                    text::para(th, title, brand::geist(14., 500., 20.))
+                    text::para(th, title, font::LABEL)
                         .key("connection-strip")
                         .color(th.ink)
                         .wrap_anywhere(),

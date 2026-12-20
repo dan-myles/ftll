@@ -5,7 +5,6 @@
 
 use crate::i18n::Translate;
 use crate::theme::font;
-use ftll_design::theme::brand;
 use ftll_protocol::hub::{self, Settings};
 use ftll_protocol::{Command, ProjectId};
 use rune::{El, col, row};
@@ -129,7 +128,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             })
             .disabled(hub.is_none())
             .on_press(move |s: &mut State| s.swarm_accepts_messages(toggle.clone(), !accepts));
-        let mut name = text::clipped(th, &project.name, brand::geist(14., 400., 22.))
+        let mut name = text::clipped(th, &project.name, font::TEXT)
             .color(th.ink)
             .grow(1.)
             .min_w(136.)
@@ -152,11 +151,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                         .gap(8.)
                         .center_y()
                         .child(parts::lamp(th, lamp, 7.))
-                        .child(
-                            text::para(th, activity, brand::geist(14., 400., 22.))
-                                .color(th.ink2)
-                                .shrink(),
-                        ),
+                        .child(text::para(th, activity, font::TEXT).color(th.ink2).shrink()),
                 )
                 .child(row().w(167.).child(messages))
                 .child(control.w(152.).flex_wrap().justify_end()),

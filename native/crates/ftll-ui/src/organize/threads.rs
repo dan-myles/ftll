@@ -1,9 +1,10 @@
 //! Thread menu sheets keep their original target even if the selection changes.
 
+use crate::theme::font;
 use std::borrow::Cow;
 
 use ftll_design::theme::{
-    brand::{self, geist, palette},
+    brand::{self, palette},
     onboarding,
 };
 use ftll_protocol::{Shelf, ThreadId};
@@ -124,7 +125,7 @@ impl State {
 pub(super) fn dialog(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let sheet = match &s.organize.action {
         Some(ThreadAction::Rename(_, edit)) => {
-            let field = text_input(edit, th.text(geist(14., 400., 22.)))
+            let field = text_input(edit, th.text(font::TEXT))
                 .key("thread-name")
                 .on_edit(|s: &mut State| match &mut s.organize.action {
                     Some(ThreadAction::Rename(_, field)) => field,
@@ -182,7 +183,7 @@ pub(super) fn labelled(th: &Theme, label: String, input: El) -> El {
     col()
         .w_full()
         .gap(space::X2)
-        .child(text::line(th, label.clone(), geist(14., 500., 21.)).color(th.ink))
+        .child(text::line(th, label.clone(), font::LABEL).color(th.ink))
         .child(
             input
                 .label(label)
@@ -238,7 +239,7 @@ fn group(s: &State, th: &Theme, dialog: &GroupDialog) -> FormSheet {
             )
         }
     };
-    let field = text_input(&dialog.field, th.text(geist(14., 400., 22.)))
+    let field = text_input(&dialog.field, th.text(font::TEXT))
         .key("group-field")
         .placeholder(th.tr("Group name"), th.ink3)
         .on_edit(|s: &mut State| match &mut s.organize.group {
@@ -334,7 +335,7 @@ fn choice(th: &Theme, thread: ThreadId, name: &str, count: usize) -> El {
                 .grow(1.)
                 .shrink()
                 .gap(1.)
-                .child(text::clipped(th, name.to_owned(), geist(15., 480., 23.)).color(th.ink))
+                .child(text::clipped(th, name.to_owned(), font::BODY_STRONG).color(th.ink))
                 .child(text::line(th, detail, text::TURN_DETAIL).color(th.ink2)),
         )
         .on_press(move |s: &mut State| s.join_group(thread.clone(), pick.clone()));

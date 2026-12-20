@@ -44,7 +44,7 @@ pub(crate) fn catch_up(s: &State, th: &Theme) -> Option<El> {
                 .child(
                     text::line(th, th.tr("Since you left"), brand::geist(34., 450., 51.)).color(p.foreground),
                 )
-                .child(text::line(th, span, brand::geist(14., 400., 21.)).color(p.muted_foreground)),
+                .child(text::line(th, span, font::TEXT).color(p.muted_foreground)),
         )
         .child(super::view::signature(th, Some(end)).key("chief-brief-signature"))
         .child(
@@ -145,14 +145,12 @@ fn fact(th: &Theme, label: &str, value: &str, waiting: bool, action: El) -> El {
                 .grow(1.)
                 .shrink()
                 .gap(6.)
-                .child(
-                    text::line(th, label, brand::geist(14., 500., 21.)).color(if waiting {
-                        p.signal
-                    } else {
-                        p.muted_foreground
-                    }),
-                )
-                .child(text::para(th, value, brand::geist(15., 400., 23.)).color(p.foreground)),
+                .child(text::line(th, label, font::LABEL).color(if waiting {
+                    p.signal
+                } else {
+                    p.muted_foreground
+                }))
+                .child(text::para(th, value, font::BODY).color(p.foreground)),
         )
         .child(action)
 }
@@ -228,7 +226,7 @@ pub(crate) fn request(s: &State, th: &Theme) -> Option<El> {
                     .center_y()
                     .gap(12.)
                     .child(
-                        text::clipped(th, crate::queue::asker(s, entry), brand::geist(14., 520., 21.))
+                        text::clipped(th, crate::queue::asker(s, entry), font::LABEL)
                             .color(p.signal)
                             .grow(1.)
                             .shrink(),

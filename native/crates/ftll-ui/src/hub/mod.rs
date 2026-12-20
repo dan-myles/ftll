@@ -12,6 +12,7 @@
 
 // Artifacts (H5)
 use crate::i18n::Translate;
+use crate::theme::font;
 pub mod artifacts;
 // Automations
 pub mod automation;
@@ -709,7 +710,7 @@ fn start(s: &State, th: &Theme, project: &ProjectId) -> El {
                     "Describe the work. FTLL routes each task to an available agent and machine.",
                     "Describe el trabajo. FTLL asigna cada tarea a un agente y un equipo disponibles."
                 ),
-                geist(15., 400., 23.),
+                font::BODY,
             )
             .color(p.muted_foreground),
         )

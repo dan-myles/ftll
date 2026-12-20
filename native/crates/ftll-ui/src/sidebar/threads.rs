@@ -557,19 +557,15 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                 th,
                 thread.title.clone(),
                 if located {
-                    brand::geist(
-                        14.,
-                        if selected || thread.sidebar.unread {
-                            540.
-                        } else {
-                            410.
-                        },
-                        21.,
-                    )
+                    if selected || thread.sidebar.unread {
+                        font::LABEL
+                    } else {
+                        font::TEXT
+                    }
                 } else if selected || thread.sidebar.unread {
                     font::UI_STRONG
                 } else if settled {
-                    brand::geist(14., 410., 21.)
+                    font::TEXT
                 } else {
                     font::UI
                 },

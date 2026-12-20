@@ -671,16 +671,13 @@ pub fn tabs(s: &State, th: &Theme, width: f32) -> El {
                 .h(54.)
                 .center_y()
                 .child(
-                    text::line(
-                        th,
-                        spec.name,
-                        ftll_design::theme::brand::geist(14., if selected { 550. } else { 400. }, 21.),
-                    )
-                    .color(if selected {
-                        p.foreground
-                    } else {
-                        p.muted_foreground
-                    }),
+                    text::line(th, spec.name, if selected { font::LABEL } else { font::TEXT }).color(
+                        if selected {
+                            p.foreground
+                        } else {
+                            p.muted_foreground
+                        },
+                    ),
                 );
             let tab = if selected {
                 tab.border_sides([0., 0., 2., 0.], p.foreground)
@@ -814,7 +811,7 @@ pub(crate) fn tab(th: &Theme, key: String, name: &str, selected: bool) -> El {
             text::line(
                 th,
                 name.to_owned(),
-                brand::geist(14., if selected { 550. } else { 400. }, 21.),
+                if selected { font::LABEL } else { font::TEXT },
             )
             .color(if selected {
                 p.foreground
@@ -889,11 +886,7 @@ pub(super) fn reader_head(th: &Theme, name: &str, meta: String, action: Option<E
                 .min_w(0.0)
                 .gap(space::X1)
                 .child(text::clipped(th, name.to_owned(), brand::PAGE_TITLE).color(th.ink))
-                .child(
-                    text::para(th, meta, brand::geist(15., 400., 23.))
-                        .key("memory-meta")
-                        .color(th.ink3),
-                ),
+                .child(text::para(th, meta, font::BODY).key("memory-meta").color(th.ink3)),
         )
         .children(action.map(motion::screen))
 }
@@ -967,7 +960,7 @@ fn file_view(s: &State, th: &Theme, path: &str, listing: Option<&Listing>) -> Ve
             text::line(
                 th,
                 localized!(th, "Revision {n}", "Revisión {n}"),
-                brand::geist(15., 500., 23.),
+                font::BODY_STRONG,
             )
             .color(th.ink),
         );
@@ -1160,7 +1153,7 @@ fn item_row(th: &Theme, key: String, words: &str, meta: String, actions: Vec<El>
                 .shrink()
                 .min_w(0.0)
                 .gap(space::X1)
-                .child(text::para(th, words.to_owned(), brand::geist(15., 500., 23.)).color(th.ink))
+                .child(text::para(th, words.to_owned(), font::BODY_STRONG).color(th.ink))
                 .child(text::para(th, meta, font::UI).color(th.ink3)),
         )
         .child(row().gap(space::X2).flex_wrap().shrink().children(actions))

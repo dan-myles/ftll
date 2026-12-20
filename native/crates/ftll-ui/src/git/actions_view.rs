@@ -1088,11 +1088,7 @@ fn unlinked(s: &State, th: &Theme) -> El {
         .pb(space::X10)
         .child(icon::icon(&icon::GIT_PULL_REQUEST, th.ink2).size(icon::RAIL, icon::RAIL))
         .child(text::para(th, th.tr(title), brand::PAGE_TITLE).color(th.ink))
-        .child(
-            text::para(th, th.tr(hint), brand::geist(15., 400., 23.))
-                .color(th.ink2)
-                .max_w(505.),
-        );
+        .child(text::para(th, th.tr(hint), font::BODY).color(th.ink2).max_w(505.));
     if !forge.ready() {
         return body.child(
             theme::button(th, "pr-recheck", th.tr("Check again"), Tone::Secondary)
@@ -1190,7 +1186,7 @@ pub(crate) fn linked_card(s: &State, th: &Theme) -> Option<El> {
                         .child(icon::icon(&icon::GIT_PULL_REQUEST, p.sage))
                         .child(text::line(th, number, text::UI).color(p.sage))
                         .child(
-                            text::clipped(th, &pr.title, brand::geist(14., 500., 22.))
+                            text::clipped(th, &pr.title, font::LABEL)
                                 .color(th.ink)
                                 .grow(1.)
                                 .shrink(),
@@ -1273,7 +1269,7 @@ pub fn tab(s: &State, th: &Theme) -> El {
                 .center_y()
                 .border_sides(glass::TOP, th.line)
                 .child(parts::mark(th, mark))
-                .child(text::line(th, title, brand::geist(14., 500., 22.)).color(th.ink)),
+                .child(text::line(th, title, font::LABEL).color(th.ink)),
         );
     }
     let now = s.sidebar.now();
@@ -1387,7 +1383,7 @@ pub fn tab(s: &State, th: &Theme) -> El {
                 text::clipped(
                     th,
                     localized!(th, "Ready to merge", "Listo para fusionar"),
-                    brand::geist(14., 500., 22.),
+                    font::LABEL,
                 )
                 .color(th.ink)
                 .shrink(),
@@ -1495,10 +1491,7 @@ fn commit_form(s: &State, th: &Theme, sheet: &actions::Sheet) -> El {
                 row()
                     .w_full()
                     .center_y()
-                    .child(
-                        text::line(th, th.tr("Commit message"), brand::geist(14., 500., 21.))
-                            .color(p.foreground),
-                    )
+                    .child(text::line(th, th.tr("Commit message"), font::LABEL).color(p.foreground))
                     .child(el().grow(1.))
                     .child(
                         theme::button(th, "git-details", th.tr("Details"), Tone::Quiet).on_press(

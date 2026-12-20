@@ -242,7 +242,7 @@ pub fn lease_row(s: &State, th: &Theme, lease: &Lease) -> El {
                     .w(0.)
                     .grow(1.)
                     .gap(3.)
-                    .child(text::clipped(th, &lease.model, brand::geist(15., 500., 23.)).color(p.foreground))
+                    .child(text::clipped(th, &lease.model, font::BODY_STRONG).color(p.foreground))
                     .child(
                         text::clipped(
                             th,
@@ -285,7 +285,7 @@ fn stream_status(th: &Theme, picture: &Picture, host: &str, lease: &Lease) -> (L
             (
                 Lamp::Signal,
                 localized!(th, "Waiting for the first frame", "Esperando el primer fotograma"),
-                Some(text::para(th, message, brand::geist(14., 400., 21.)).color(p.muted_foreground)),
+                Some(text::para(th, message, font::TEXT).color(p.muted_foreground)),
             )
         }
         Picture::Live {
@@ -316,7 +316,7 @@ fn stream_status(th: &Theme, picture: &Picture, host: &str, lease: &Lease) -> (L
                         .w(0.)
                         .gap(3.)
                         .child(
-                            text::para(th, title, brand::geist(15., 510., 23.))
+                            text::para(th, title, font::BODY_STRONG)
                                 .key(key)
                                 .color(p.foreground),
                         )
@@ -328,7 +328,7 @@ fn stream_status(th: &Theme, picture: &Picture, host: &str, lease: &Lease) -> (L
                                     "The preview will resume when a fresh frame arrives.",
                                     "La vista previa se reanudará cuando llegue otro fotograma."
                                 ),
-                                brand::geist(14., 400., 21.),
+                                font::TEXT,
                             )
                             .color(p.muted_foreground),
                         ),

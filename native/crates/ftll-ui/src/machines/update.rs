@@ -275,8 +275,7 @@ pub(super) fn page(s: &State, th: &Theme, fleet: &ftll_protocol::machine::Fleet)
                         .grow(1.)
                         .gap(3.)
                         .child(
-                            text::clipped(th, machine.display_name(), brand::geist(15., 500., 23.))
-                                .color(p.foreground),
+                            text::clipped(th, machine.display_name(), font::BODY_STRONG).color(p.foreground),
                         )
                         .child(
                             text::para(th, label, font::UI)

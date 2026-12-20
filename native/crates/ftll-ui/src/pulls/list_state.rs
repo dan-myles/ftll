@@ -8,7 +8,7 @@ use crate::app::State;
 use crate::i18n::Translate;
 use crate::theme::{Theme, glass, icon, motion, parts, space, text};
 
-const BODY: rune::TextStyle = brand::geist(15., 400., 23.);
+const BODY: rune::TextStyle = font::BODY;
 
 enum ResultState {
     Checking,
@@ -276,7 +276,7 @@ fn no_matches(th: &Theme, kind: Kind) -> El {
                     text::para(
                         th,
                         localized!(th, "No matches", "Sin resultados"),
-                        brand::geist(15., 510., 23.),
+                        font::BODY_STRONG,
                     )
                     .key(format!("{prefix}-no-matches"))
                     .color(p.foreground),
@@ -289,7 +289,7 @@ fn no_matches(th: &Theme, kind: Kind) -> El {
                             "Try another author or remove a label.",
                             "Prueba con otro autor o quita una etiqueta."
                         ),
-                        brand::geist(14., 400., 21.),
+                        font::TEXT,
                     )
                     .color(p.muted_foreground),
                 ),

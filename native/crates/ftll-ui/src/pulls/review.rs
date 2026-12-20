@@ -3,6 +3,7 @@ use super::{
     Pulls,
     detail::{self, Button},
 };
+use crate::theme::font;
 use crate::{
     app::State,
     i18n::Translate,
@@ -136,9 +137,9 @@ pub(crate) fn field(
     col()
         .w_full()
         .gap(8.)
-        .child(text::line(th, label.clone(), brand::geist(14., 500., 21.)).color(colors.foreground))
+        .child(text::line(th, label.clone(), font::LABEL).color(colors.foreground))
         .child(
-            text_input(draft, th.text(brand::geist(15., 400., 23.)))
+            text_input(draft, th.text(font::BODY))
                 .key(key.to_owned())
                 .label(label)
                 .w_full()

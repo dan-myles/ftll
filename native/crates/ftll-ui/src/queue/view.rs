@@ -112,7 +112,7 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
                     .w(0.)
                     .gap(3.)
                     .child(
-                        text::clipped(th, &what, brand::geist(14., 410., 21.))
+                        text::clipped(th, &what, font::TEXT)
                             .color(p.sidebar_foreground)
                             .help(what.clone()),
                     )

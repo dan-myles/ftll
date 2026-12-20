@@ -1,6 +1,7 @@
 //! Habits and file conflicts use the same sheet. A conflict keeps the draft open until
 //! the person cancels the edit or saves against the exact revision shown in the sheet.
 
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::hub::memory::{self as wire, HabitState};
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, col, el, row, text_input};
@@ -285,7 +286,7 @@ fn conflict(s: &State, th: &Theme, editing: &Editing) -> El {
                         text::line(
                             th,
                             localized!(th, "Revision {n} is newer", "La revisión {n} es más reciente"),
-                            brand::geist(15., 510., 23.),
+                            font::BODY_STRONG,
                         )
                         .color(th.ink),
                     )
@@ -309,7 +310,7 @@ fn conflict(s: &State, th: &Theme, editing: &Editing) -> El {
             col()
                 .w_full()
                 .gap(8.)
-                .child(text::line(th, label, brand::geist(14., 500., 21.)).color(th.ink))
+                .child(text::line(th, label, font::LABEL).color(th.ink))
                 .child(
                     col()
                         .key(key)
@@ -324,7 +325,7 @@ fn conflict(s: &State, th: &Theme, editing: &Editing) -> El {
                         .scroll(ScrollSpec { stick_bottom: false })
                         .child(motion::words(
                             th,
-                            text::para(th, value, brand::geist(14., 400., 22.))
+                            text::para(th, value, font::TEXT)
                                 .key(format!("{key}-full-{}", editing.full))
                                 .color(th.ink),
                         )),

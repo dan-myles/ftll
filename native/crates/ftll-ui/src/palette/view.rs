@@ -83,7 +83,7 @@ fn words(s: &State, th: &Theme, item: &Item, local: Option<&ftll_protocol::Threa
         .map(|r| Span::new(r.start, r.end).weight(text::UI_STRONG.weight))
         .collect::<Vec<_>>();
     let mut words = col().grow(1.).shrink().min_w(0.).gap(1.).child(
-        text::clipped(th, &item.label, brand::geist(15., 480., 23.))
+        text::clipped(th, &item.label, font::BODY_STRONG)
             .color(th.ink)
             .w_full()
             .spans(marks),

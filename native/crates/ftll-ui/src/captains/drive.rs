@@ -577,11 +577,7 @@ fn head(th: &Theme, name: &str, meta: String, actions: Vec<El>) -> El {
                 .min_w(0.0)
                 .gap(space::X1)
                 .child(text::clipped(th, name.to_owned(), brand::PAGE_TITLE).color(th.ink))
-                .child(
-                    text::para(th, meta, brand::geist(15., 400., 23.))
-                        .key("drive-meta")
-                        .color(th.ink3),
-                ),
+                .child(text::para(th, meta, font::BODY).key("drive-meta").color(th.ink3)),
         )
         .children(actions)
 }
@@ -699,7 +695,7 @@ fn reader(s: &State, th: &Theme) -> Vec<El> {
             text::line(
                 th,
                 localized!(th, "Revision {rev}", "Revisión {rev}"),
-                brand::geist(15., 500., 23.),
+                font::BODY_STRONG,
             )
             .color(th.ink),
         );

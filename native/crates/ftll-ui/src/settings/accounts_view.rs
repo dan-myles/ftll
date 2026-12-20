@@ -85,7 +85,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 .min_w(200.)
                 .gap(6.)
                 .child(text::line(th, title, brand::PAGE_TITLE).color(th.ink))
-                .child(text::para(th, detail, brand::geist(15., 400., 23.)).color(th.ink2)),
+                .child(text::para(th, detail, font::BODY).color(th.ink2)),
         )
         .children(populated.then(add));
     let mut out = vec![header];
@@ -178,11 +178,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                     .pt(23.)
                     .gap(9.)
                     .child(text::para(th, heading, brand::geist(16., 520., 24.)).color(th.ink))
-                    .child(
-                        text::para(th, detail, brand::geist(14., 400., 22.))
-                            .max_w(680.)
-                            .color(th.ink2),
-                    )
+                    .child(text::para(th, detail, font::TEXT).max_w(680.).color(th.ink2))
                     .child(row().child(switch())),
             );
         } else {
@@ -1023,7 +1019,7 @@ fn import_form(s: &State, th: &Theme) -> El {
                                     .shrink()
                                     .min_w(0.0)
                                     .child(
-                                        text::para(th, label, brand::geist(15., 480., 23.))
+                                        text::para(th, label, font::BODY_STRONG)
                                             .color(th.ink)
                                             .wrap_anywhere(),
                                     )

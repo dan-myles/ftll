@@ -95,7 +95,7 @@ pub(super) fn choose(s: &State, th: &Theme) -> El {
                         .grow(1.)
                         .min_w(0.)
                         .gap(1.)
-                        .child(text::para(th, title, brand::geist(15., 480., 23.)).color(th.ink))
+                        .child(text::para(th, title, font::BODY_STRONG).color(th.ink))
                         .child(text::para(th, detail, font::UI).color(th.ink2)),
                 );
             let item = if on {
@@ -165,9 +165,7 @@ pub(super) fn provider_line(th: &Theme, id: &str, name: &str) -> El {
 }
 
 fn description(th: &Theme, words: String) -> El {
-    text::para(th, words, brand::geist(15., 400., 23.))
-        .color(th.ink2)
-        .wrap_anywhere()
+    text::para(th, words, font::BODY).color(th.ink2).wrap_anywhere()
 }
 
 fn signal(th: &Theme, words: String) -> El {

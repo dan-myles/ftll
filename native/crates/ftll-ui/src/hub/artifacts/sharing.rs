@@ -53,15 +53,11 @@ pub(crate) fn sheet(s: &State, th: &Theme) -> El {
 
 fn field(th: &Theme, title: String, value: String, mono: bool) -> El {
     let p = palette(th);
-    let style = if mono {
-        font::CODE
-    } else {
-        brand::geist(14., 400., 22.)
-    };
+    let style = if mono { font::CODE } else { font::TEXT };
     col()
         .w_full()
         .gap(8.)
-        .child(text::line(th, title, brand::geist(14., 500., 21.)).color(p.foreground))
+        .child(text::line(th, title, font::LABEL).color(p.foreground))
         .child(
             row()
                 .w_full()
@@ -212,7 +208,7 @@ fn content(s: &State, th: &Theme, panel: &SharePanel, open: &Opened) -> El {
                     .focusable(true)
                     .hit()
                     .child(crate::approvals::choice_mark(th, true, selected))
-                    .child(text::line(th, label, brand::geist(14., 400., 22.)).color(p.foreground))
+                    .child(text::line(th, label, font::TEXT).color(p.foreground))
                     .on_press(move |s: &mut State| {
                         if let Some(panel) = s.hub.artifacts.share.as_mut() {
                             panel.through = (!selected).then_some(last);

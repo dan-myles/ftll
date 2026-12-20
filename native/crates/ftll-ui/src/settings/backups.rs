@@ -366,7 +366,7 @@ fn labels(th: &Theme, name: &str, about: &str) -> El {
         .grow(1.)
         .shrink()
         .gap(3.)
-        .child(text::line(th, name, brand::geist(15., 500., 23.)).color(th.ink))
+        .child(text::line(th, name, font::BODY_STRONG).color(th.ink))
         .child(text::para(th, about, font::UI).color(th.ink2))
 }
 
@@ -376,8 +376,8 @@ fn activity(th: &Theme, name: &str, about: &str) -> El {
         .grow(1.)
         .shrink()
         .gap(3.)
-        .child(text::line(th, name, brand::geist(15., 510., 23.)).color(th.ink))
-        .child(text::para(th, about, brand::geist(14., 400., 21.)).color(th.ink2))
+        .child(text::line(th, name, font::BODY_STRONG).color(th.ink))
+        .child(text::para(th, about, font::TEXT).color(th.ink2))
 }
 
 fn line(th: &Theme) -> El {
@@ -662,7 +662,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 .shrink()
                 .gap(6.)
                 .child(text::line(th, th.tr("Backups"), brand::PAGE_TITLE).color(th.ink))
-                .child(text::para(th, about, brand::geist(15., 400., 23.)).color(th.ink2)),
+                .child(text::para(th, about, font::BODY).color(th.ink2)),
         )
         .children((!first).then(|| control(th, backups.running(), false)));
     let mut out = vec![header, schedule(s, th, first)];

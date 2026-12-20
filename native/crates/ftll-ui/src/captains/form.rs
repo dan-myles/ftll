@@ -1,4 +1,5 @@
 //! Fields shared by the New swarm and Start a batch sheets.
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use rune::{Align, El, ScrollSpec, Side, TextEdit, col, row, text_input};
 
@@ -6,7 +7,7 @@ use crate::app::State;
 use crate::theme::{Theme, icon, motion, parts, space, text};
 
 pub(super) fn label(th: &Theme, words: &str) -> El {
-    text::line(th, words, brand::geist(14., 500., 21.)).color(palette(th).foreground)
+    text::line(th, words, font::LABEL).color(palette(th).foreground)
 }
 
 pub(super) fn field(
@@ -19,7 +20,7 @@ pub(super) fn field(
     submit: fn(&mut State),
 ) -> El {
     let p = palette(th);
-    text_input(edit, th.text(brand::geist(14., 400., 22.)))
+    text_input(edit, th.text(font::TEXT))
         .key(key.to_owned())
         .label(name.to_owned())
         .placeholder(hint.to_owned(), p.muted_foreground)
@@ -68,7 +69,7 @@ pub(super) fn select(
         .radius(brand::RADIUS_CARD)
         .child(motion::words(
             th,
-            text::clipped(th, current, brand::geist(14., 400., 22.))
+            text::clipped(th, current, font::TEXT)
                 .key(format!("{key}-value-{}", rune::memo::digest(current).0))
                 .color(p.foreground)
                 .grow(1.)

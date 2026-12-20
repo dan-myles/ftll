@@ -77,7 +77,7 @@ pub(crate) fn page_header(th: &Theme, art: El, title: &str, subtitle: String) ->
                     .help(title.to_owned())
                     .color(p.foreground),
             )
-            .child(text::para(th, subtitle, brand::geist(14., 400., 21.)).color(p.muted_foreground)),
+            .child(text::para(th, subtitle, font::TEXT).color(p.muted_foreground)),
     )
 }
 
@@ -126,7 +126,7 @@ pub(super) fn header(s: &State, th: &Theme, f: &Fleet, title: String, line: Stri
                                 .color(p.foreground),
                         )
                         .child(
-                            text::para(th, line, brand::geist(14., 400., 21.))
+                            text::para(th, line, font::TEXT)
                                 .key("machines-line")
                                 .color(p.muted_foreground),
                         ),

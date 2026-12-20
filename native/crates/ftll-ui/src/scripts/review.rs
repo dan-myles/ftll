@@ -7,6 +7,7 @@
 //! that loads again (a turn ended, another kind chosen) shows them where they still apply.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use std::collections::HashMap;
 
 use ftll_protocol::ThreadId;
@@ -516,7 +517,7 @@ pub(super) fn comments(s: &State, th: &Theme) -> Option<El> {
                 col()
                     .w_full()
                     .gap(8.)
-                    .child(text::line(th, note, brand::geist(14., 500., 21.)).color(th.ink))
+                    .child(text::line(th, note, font::LABEL).color(th.ink))
                     .child(glass::well(th, row().w_full(), brand::RADIUS_FIELD).child(input)),
             )
             .children(

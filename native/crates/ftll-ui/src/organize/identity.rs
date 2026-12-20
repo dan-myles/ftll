@@ -102,7 +102,7 @@ fn detail(th: &Theme, label: &str, value: &str) -> El {
         .justify_center()
         .gap(3.)
         .border_sides(theme::glass::TOP, palette(th).border)
-        .child(text::line(th, label, geist(15., 500., 23.)).color(th.ink))
+        .child(text::line(th, label, font::BODY_STRONG).color(th.ink))
         .child(
             text::para(th, value, font::UI)
                 .wrap_anywhere()
@@ -242,7 +242,7 @@ pub(super) fn dialog(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
         })
         .unwrap_or_default();
     let name = localized!(th, "Display name", "Nombre visible");
-    let field = text_input(&edit.name, th.text(geist(14., 400., 22.)))
+    let field = text_input(&edit.name, th.text(font::TEXT))
         .key("identity-name")
         .autofocus()
         .label(name.clone())
@@ -373,7 +373,7 @@ pub(super) fn dialog(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
                     row()
                         .w_full()
                         .gap(space::X3)
-                        .child(text::line(th, name, geist(14., 500., 21.)).color(th.ink))
+                        .child(text::line(th, name, font::LABEL).color(th.ink))
                         .children(error.map(|e| {
                             motion::screen(
                                 text::para(th, e, text::UI)
@@ -418,7 +418,7 @@ pub(super) fn dialog(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
                     "Changing the display name leaves the folder and remote unchanged.",
                     "Cambiar el nombre visible no cambia la carpeta ni el remoto."
                 ),
-                geist(14., 400., 21.),
+                font::TEXT,
             )
             .w_full()
             .color(th.ink2),

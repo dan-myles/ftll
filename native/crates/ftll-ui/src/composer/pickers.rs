@@ -594,7 +594,7 @@ fn model_rows(th: &Theme, models: Vec<ModelInfo>, selected: usize, current: Opti
                 } else {
                     // The model row owns its provider line. A filter can make
                     // this the first visible row without replacing its label.
-                    let owner = text::clipped(&th, model.provider_name.clone(), brand::geist(15., 480., 23.))
+                    let owner = text::clipped(&th, model.provider_name.clone(), font::BODY_STRONG)
                         .key(format!("picker-provider-{}", model.provider))
                         .color(th.ink)
                         .shrink();

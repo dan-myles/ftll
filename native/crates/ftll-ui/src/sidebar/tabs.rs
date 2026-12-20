@@ -3,6 +3,7 @@
 //! the open one); a press opens it, ⌘W closes the open one, and more tabs than fit scroll.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_protocol::Thread;
 use rune::{El, col, el, row};
 
@@ -177,7 +178,7 @@ fn tab(s: &State, th: &Theme, thread: &Thread) -> El {
                 th,
                 title,
                 if project.is_some() {
-                    ftll_design::theme::brand::geist(14., 530., 21.)
+                    font::LABEL
                 } else {
                     text::BAR_TITLE
                 },

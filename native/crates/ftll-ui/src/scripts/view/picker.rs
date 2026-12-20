@@ -106,29 +106,31 @@ pub(super) fn sheet(s: &State, th: &Theme, dialog: &CloneDialog, window: (f32, f
 }
 
 fn tab(th: &Theme, key: &'static str, name: String, selected: bool, github: bool) -> El {
-    let button =
-        row()
-            .key(key)
-            .role("tab")
-            .label(name.clone())
-            .a11y_selected(selected)
-            .focusable(true)
-            .hit()
-            .center_y()
-            .h_full()
-            .child(
-                text::line(th, name, geist(14., if selected { 550. } else { 400. }, 21.))
-                    .color(if selected { th.ink } else { th.ink3 }),
-            )
-            .on_press(move |s: &mut State| {
-                if let Some(d) = &mut s.scripts.clone
-                    && d.github != github
-                    && d.starting.is_none()
-                {
-                    d.github = github;
-                    d.error = None;
-                }
-            });
+    let button = row()
+        .key(key)
+        .role("tab")
+        .label(name.clone())
+        .a11y_selected(selected)
+        .focusable(true)
+        .hit()
+        .center_y()
+        .h_full()
+        .child(
+            text::line(th, name, if selected { font::LABEL } else { font::TEXT }).color(if selected {
+                th.ink
+            } else {
+                th.ink3
+            }),
+        )
+        .on_press(move |s: &mut State| {
+            if let Some(d) = &mut s.scripts.clone
+                && d.github != github
+                && d.starting.is_none()
+            {
+                d.github = github;
+                d.error = None;
+            }
+        });
     if selected {
         button.child(el().pin(Some(0.), None, Some(0.), Some(0.)).h(2.).fill(th.ink))
     } else {
@@ -209,14 +211,14 @@ fn address(s: &State, th: &Theme, d: &CloneDialog) -> El {
         });
     col().w_full().gap(GAP)
         .child(col().w_full().gap(space::X2)
-            .child(text::line(th,label,geist(14.,500.,21.)).color(th.ink))
+            .child(text::line(th,label,font::LABEL).color(th.ink))
             .child(field(th).child(edit)))
         .children(preview)
         .children(d.retry_at.and_then(|_| note(s,th,d)))
         .child(text::para(th,localized!(th,
             "{host} keeps a mirror of this repo. Other machines fetch it from {host} when a thread starts.",
             "{host} guarda una copia de este repositorio. Los demás equipos la obtienen de {host} al iniciar un hilo."
-        ),geist(14.,400.,21.)).key("clone-where").color(th.ink3))
+        ),font::TEXT).key("clone-where").color(th.ink3))
 }
 
 fn visibility(th: &Theme, private: bool) -> &'static str {
@@ -275,7 +277,7 @@ fn github(s: &State, th: &Theme, d: &CloneDialog) -> El {
     let today = jiff::Timestamp::from_millisecond(s.sidebar.now())
         .ok()
         .map(|now| now.to_zoned(jiff::tz::TimeZone::system()));
-    let query = text_input(&d.query, th.text(geist(14., 400., 22.)))
+    let query = text_input(&d.query, th.text(font::TEXT))
         .key("clone-query")
         .autofocus()
         .label(hint.clone())
@@ -329,7 +331,7 @@ fn github(s: &State, th: &Theme, d: &CloneDialog) -> El {
         )
         .child(radio)
         .child(
-            text::clipped(th, name, geist(15., 500., 23.))
+            text::clipped(th, name, font::BODY_STRONG)
                 .color(th.ink)
                 .grow(1.)
                 .shrink()

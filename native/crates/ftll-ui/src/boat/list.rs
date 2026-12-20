@@ -125,7 +125,7 @@ fn table(s: &State, th: &Theme, rent: &Rent, width: f32) -> El {
             let value = |key: &str, words: String| {
                 motion::words(
                     th,
-                    text::clipped(th, words.clone(), brand::geist(14., 400., 22.))
+                    text::clipped(th, words.clone(), font::TEXT)
                         .key(format!("boat-{key}-{id}.{words}"))
                         .help(words)
                         .shrink()
@@ -267,7 +267,7 @@ pub(crate) fn page(s: &State, th: &Theme, rent: &Rent, width: f32) -> El {
                     text::line(
                         th,
                         localized!(th, "Boat account", "Cuenta de Boat"),
-                        brand::geist(15., 500., 23.),
+                        font::BODY_STRONG,
                     )
                     .color(p.foreground),
                 )

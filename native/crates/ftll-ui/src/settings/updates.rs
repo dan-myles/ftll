@@ -409,8 +409,8 @@ fn preferences(s: &State, th: &Theme) -> El {
                     .grow(1.)
                     .min_w(180.)
                     .gap(4.)
-                    .child(text::para(th, title, brand::geist(15., 500., 23.)).color(th.ink))
-                    .child(text::para(th, about, brand::geist(14., 400., 21.)).color(th.ink2))
+                    .child(text::para(th, title, font::BODY_STRONG).color(th.ink))
+                    .child(text::para(th, about, font::TEXT).color(th.ink2))
                     .children(source.then(|| super::view::source(s, th, def))),
             )
             .child(super::view::control(s, th, def).0)
@@ -476,7 +476,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                     .child(text::line(th, th.tr("Updates"), brand::PAGE_TITLE).color(th.ink))
                     .child(motion::words(
                         th,
-                        text::para(th, &detail, brand::geist(15., 400., 23.))
+                        text::para(th, &detail, font::BODY)
                             .key(format!("update-commander-line.{detail}"))
                             .color(th.ink2)
                             .wrap_anywhere(),

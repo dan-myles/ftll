@@ -46,7 +46,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .px(space::X5)
         .gap(space::X3)
         .center_y()
-        .child(text::line(th, th.tr("Machines"), brand::geist(14., 540., 21.)).color(th.ink))
+        .child(text::line(th, th.tr("Machines"), font::LABEL).color(th.ink))
         .child(el().grow(1.))
         .children(
             (!first_worker(s) && !overview::shown(s))

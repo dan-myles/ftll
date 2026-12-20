@@ -6,7 +6,6 @@ use crate::theme::font;
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use ftll_design::theme::brand;
 use ftll_protocol::{Thread, ThreadId};
 use rune::{El, GrowthSpec, PointerPress, ScrollSpec, Tx, col, row};
 
@@ -198,11 +197,7 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
     .on_press(move |s: &mut State| s.toggle_collapsed(toggle.clone()))
     .child(chevron(th, !collapsed))
     .child(mark)
-    .child(
-        text::clipped(th, title, brand::geist(14., 550., 22.))
-            .color(th.ink)
-            .shrink(),
-    )
+    .child(text::clipped(th, title, font::LABEL).color(th.ink).shrink())
     .child(rune::el().grow(1.0))
     .child(rune::el().w(48.));
     let actions = row()
@@ -301,7 +296,7 @@ pub fn fold(s: &State, th: &Theme, count: usize, fold: Fold) -> Option<El> {
             .center()
             .child(chevron(th, open)),
     )
-    .child(text::line(th, name, brand::geist(14., 410., 21.)).color(if open { th.ink } else { th.ink3 }))
+    .child(text::line(th, name, font::TEXT).color(if open { th.ink } else { th.ink3 }))
     .child(rune::el().grow(1.0))
     .child(text::line(th, count.to_string(), font::META_SMALL).color(th.ink3));
     Some(

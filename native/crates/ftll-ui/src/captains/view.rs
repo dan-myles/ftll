@@ -241,7 +241,7 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
         .center_y()
         .px(20.)
         .border_sides(glass::BOTTOM, colors.border)
-        .child(text::line(th, th.tr("Overview"), brand::geist(15., 520., 23.)).color(colors.foreground));
+        .child(text::line(th, th.tr("Overview"), font::BODY_STRONG).color(colors.foreground));
     let mut sections = Vec::new();
     let waiting = s.store.queue.iter().flat_map(|q| &q.entries).filter(|entry| {
         entry.thread.as_ref().is_some_and(|thread| {
@@ -267,12 +267,9 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
                         .shrink()
                         .min_w(0.)
                         .gap(3.)
+                        .child(text::para(th, &entry.title, font::BODY_STRONG).color(colors.foreground))
                         .child(
-                            text::para(th, &entry.title, brand::geist(15., 510., 23.))
-                                .color(colors.foreground),
-                        )
-                        .child(
-                            text::clipped(th, entry.detail.replace('`', ""), brand::geist(14., 400., 21.))
+                            text::clipped(th, entry.detail.replace('`', ""), font::TEXT)
                                 .color(colors.muted_foreground),
                         ),
                 )
@@ -291,7 +288,7 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
         .w_full()
         .gap(4.)
         .children(goal.map(|goal| {
-            text::para(th, goal, brand::geist(15., 400., 23.))
+            text::para(th, goal, font::BODY)
                 .key("hub-goal")
                 .color(colors.foreground)
         }))

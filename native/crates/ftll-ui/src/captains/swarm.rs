@@ -12,6 +12,7 @@
 //! `swarm.launch`, a cancel `swarm.cancel`, and the report `swarm.report`.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 mod rollup;
 pub(super) use rollup::overview;
 pub mod scenes;
@@ -360,7 +361,7 @@ fn waiting(s: &State, th: &Theme, item: &wire::Item) -> Option<El> {
                         text::clipped(
                             th,
                             localized!(th, "{} needs you", "{} te necesita", item.key),
-                            brand::geist(14., 500., 21.),
+                            font::LABEL,
                         )
                         .color(p.signal),
                     )
@@ -459,7 +460,7 @@ fn results(s: &State, th: &Theme, batch: &Batch, now: i64) -> Vec<El> {
                 parts::mark(th, mark),
             ))
             .child(
-                text::clipped(th, &title, brand::geist(14., 500., 21.))
+                text::clipped(th, &title, font::LABEL)
                     .color(p.foreground)
                     .w(0.)
                     .grow(1.),
@@ -470,7 +471,7 @@ fn results(s: &State, th: &Theme, batch: &Batch, now: i64) -> Vec<El> {
                     .w(76.),
             )
             .child(motion::screen(
-                text::clipped(th, meta, brand::geist(14., 400., 21.))
+                text::clipped(th, meta, font::TEXT)
                     .key(format!("{key}-meta-{word}"))
                     .w(0.)
                     .grow(1.5)
@@ -637,7 +638,7 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
         .pt(space::X4)
         .pb(space::X2)
         .gap(space::X1)
-        .child(text::clipped(th, policy.join(" · "), brand::geist(14., 400., 21.)).color(p.muted_foreground))
+        .child(text::clipped(th, policy.join(" · "), font::TEXT).color(p.muted_foreground))
         .child(standing);
     let mut rows = results(s, th, batch, now);
     if batch.settled() && batch.report {

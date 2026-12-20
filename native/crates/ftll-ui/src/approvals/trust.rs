@@ -2,6 +2,7 @@
 //! runs, or run it without its config. Shown when the satellite held a new thread or a message for it.
 
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{Command, ProjectTrust};
 use rune::{El, col, row};
@@ -121,7 +122,7 @@ pub fn card(s: &State, th: &Theme) -> El {
                             )
                     }))
                     .child(
-                        text::para(th, note, brand::geist(14., 400., 21.))
+                        text::para(th, note, font::TEXT)
                             .key("trust-note")
                             .color(p.muted_foreground),
                     )

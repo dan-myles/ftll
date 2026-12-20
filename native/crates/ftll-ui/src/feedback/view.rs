@@ -15,13 +15,13 @@ use ftll_design::theme::brand::{self, palette};
 // Paper 08, Open issues and Simulator image missing.
 const TITLE: rune::TextStyle = brand::PAGE_TITLE;
 const HEADING: rune::TextStyle = brand::SECTION;
-const LABEL: rune::TextStyle = brand::geist(14., 400., 21.);
-const INPUT: rune::TextStyle = brand::geist(14., 400., 22.);
-const BODY: rune::TextStyle = brand::geist(15., 400., 23.);
+const LABEL: rune::TextStyle = font::TEXT;
+const INPUT: rune::TextStyle = font::TEXT;
+const BODY: rune::TextStyle = font::BODY;
 
 /// The screen's title row in the top bar.
 pub fn bar_title(s: &State, th: &Theme) -> El {
-    let title = text::line(th, th.tr("Issues"), brand::geist(14., 540., 21.)).color(palette(th).foreground);
+    let title = text::line(th, th.tr("Issues"), font::LABEL).color(palette(th).foreground);
     let mut bar = row()
         .key("issues-title")
         .h_full()
@@ -315,8 +315,11 @@ fn filters(s: &State, th: &Theme) -> El {
                 .h(54.)
                 .center_y()
                 .child(
-                    text::line(th, label, if on { brand::geist(14., 550., 21.) } else { LABEL })
-                        .color(if on { p.foreground } else { p.muted_foreground }),
+                    text::line(th, label, if on { font::LABEL } else { LABEL }).color(if on {
+                        p.foreground
+                    } else {
+                        p.muted_foreground
+                    }),
                 );
             let tab = if on {
                 tab.border_sides([0., 0., 2., 0.], p.foreground)
@@ -1218,15 +1221,11 @@ fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
                             text::para(
                                 th,
                                 localized!(th, "Task created", "Tarea creada"),
-                                brand::geist(15., 510., 23.),
+                                font::BODY_STRONG,
                             )
                             .color(th.ink),
                         )
-                        .child(
-                            text::para(th, body, brand::geist(14., 400., 21.))
-                                .color(th.ink2)
-                                .wrap_anywhere(),
-                        ),
+                        .child(text::para(th, body, font::TEXT).color(th.ink2).wrap_anywhere()),
                 )
                 .child(
                     theme::button(

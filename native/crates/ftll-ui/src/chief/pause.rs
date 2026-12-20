@@ -1,5 +1,6 @@
 //! Set an absolute deadline on the host so closing the window cannot strand a pause.
 
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::chief::Command;
 use rune::{El, col, el, row};
@@ -83,7 +84,7 @@ fn choices(s: &State, th: &Theme) -> El {
         .w(408.)
         .gap(18.)
         .child(text::line(th, title, brand::geist(24., 500., 36.)).color(colors.foreground))
-        .child(text::para(th, body, brand::geist(15., 400., 23.)).color(colors.muted_foreground))
+        .child(text::para(th, body, font::BODY).color(colors.muted_foreground))
         .child(
             col()
                 .role("radiogroup")
@@ -118,9 +119,7 @@ fn choices(s: &State, th: &Theme) -> El {
                                         el().size(9., 9.).radius(radius::pill(9.)).border(1.5, ink)
                                     })),
                             )
-                            .child(
-                                text::line(th, name, brand::geist(15., 400., 23.)).color(colors.foreground),
-                            ),
+                            .child(text::line(th, name, font::BODY).color(colors.foreground)),
                         colors.accent,
                     )
                     .on_press(move |s: &mut State| s.chief.duration = duration)
@@ -132,7 +131,7 @@ fn choices(s: &State, th: &Theme) -> El {
                 .center_y()
                 .gap(12.)
                 .child(
-                    text::line(th, label, brand::geist(14., 400., 21.))
+                    text::line(th, label, font::TEXT)
                         .grow(1.)
                         .color(colors.foreground),
                 )

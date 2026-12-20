@@ -6,6 +6,7 @@ mod chart;
 use super::view::{action_row, card};
 use crate::app::State;
 use crate::i18n::Translate;
+use crate::theme::font;
 use crate::theme::{self, Theme, parts, parts::Tone, space, text};
 use ftll_client::Update;
 use ftll_design::theme::brand;
@@ -206,7 +207,7 @@ pub(super) fn editor(s: &State, th: &Theme, edit: &Edit, window: (f32, f32)) -> 
     .map(|(i, name)| {
         col()
             .gap(space::X1)
-            .child(text::para(th, &name, brand::geist(14., 500., 21.)).color(th.ink))
+            .child(text::para(th, &name, font::LABEL).color(th.ink))
             .child(
                 text_input(&edit.fields[i], th.text(text::UI))
                     .key(format!("price-{i}"))
@@ -268,7 +269,7 @@ pub(super) fn editor(s: &State, th: &Theme, edit: &Edit, window: (f32, f32)) -> 
             col()
                 .gap(8.)
                 .w_full()
-                .child(text::line(th, th.tr("Model"), brand::geist(14., 500., 21.)).color(th.ink))
+                .child(text::line(th, th.tr("Model"), font::LABEL).color(th.ink))
                 .child(picker)
                 .children(choices),
         )
@@ -279,7 +280,7 @@ pub(super) fn editor(s: &State, th: &Theme, edit: &Edit, window: (f32, f32)) -> 
                 .gap(12.)
                 .children(fields.map(|field| field.w(0.).grow(1.).shrink())),
         )
-        .child(text::para(th, details, brand::geist(14., 400., 21.)).color(th.ink2))
+        .child(text::para(th, details, font::TEXT).color(th.ink2))
         .children(
             s.settings
                 .error
@@ -436,7 +437,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                             "Finished runs across all machines. Costs are estimates.",
                             "Ejecuciones terminadas en todos los equipos. Los costes son estimados."
                         ),
-                        brand::geist(15., 400., 23.),
+                        font::BODY,
                     )
                     .color(th.ink2),
                 ),

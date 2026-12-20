@@ -2,8 +2,8 @@
 //! the fork's copy of the conversation, frozen at the point it branched.
 use crate::app::State;
 use crate::i18n::Translate;
+use crate::theme::font;
 use crate::theme::{Theme, glass, icon, motion, space, text};
-use ftll_design::theme::brand;
 use rune::{El, ScrollSpec, col, row};
 
 pub(super) fn split(s: &State, window: (f32, f32)) -> bool {
@@ -100,7 +100,7 @@ pub(super) fn heading(s: &State, th: &Theme) -> El {
                     text::line(
                         th,
                         localized!(th, "Side conversation", "Conversación aparte"),
-                        brand::geist(15., 520., 23.),
+                        font::BODY_STRONG,
                     )
                     .color(th.ink),
                 ),

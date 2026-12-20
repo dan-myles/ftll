@@ -464,7 +464,7 @@ fn repositories(s: &State, th: &Theme, create: &Create, extra: &[ProjectId]) -> 
                 .label(repo.name.clone())
                 .child(check)
                 .child(
-                    text::clipped(th, &repo.name, brand::geist(14., 400., 22.))
+                    text::clipped(th, &repo.name, font::TEXT)
                         .color(p.foreground)
                         .grow(1.)
                         .shrink()

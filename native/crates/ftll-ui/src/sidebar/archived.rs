@@ -4,7 +4,7 @@ use crate::theme::font;
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use ftll_design::theme::brand::{self, geist, palette};
+use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{Shelf, Thread};
 use rune::{El, GrowthSpec, Key, TextEdit, col, row, text_input};
 
@@ -23,7 +23,7 @@ fn clear(s: &mut State) {
 pub(super) fn head(s: &State, th: &Theme) -> El {
     let edit = &s.sidebar.archive_query;
     let label = localized!(th, "Find archived threads", "Buscar hilos archivados");
-    let input = text_input(edit, th.text(geist(15., 400., 23.)))
+    let input = text_input(edit, th.text(font::BODY))
         .key("archive-search")
         .label(label.clone())
         .placeholder(label, th.ink2)
@@ -200,7 +200,7 @@ fn thread_row(s: &State, th: &Theme, thread: &Thread) -> El {
                     text::clipped(
                         th,
                         thread.title.clone(),
-                        geist(14., if selected { 540. } else { 410. }, 21.),
+                        if selected { font::LABEL } else { font::TEXT },
                     )
                     .color(th.ink),
                 )

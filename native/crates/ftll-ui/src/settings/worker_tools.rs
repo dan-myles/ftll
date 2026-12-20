@@ -136,7 +136,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         .w_full()
         .min_h(44.)
         .center_y()
-        .child(names().child(text::line(th, th.tr("Machine"), brand::geist(14., 480., 21.)).color(th.ink2)));
+        .child(names().child(text::line(th, th.tr("Machine"), font::LABEL).color(th.ink2)));
     let mut defaults = row()
         .key("worker-tools-defaults")
         .w_full()
@@ -149,7 +149,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 text::para(
                     th,
                     localized!(th, "Fleet defaults", "Valores de la flota"),
-                    brand::geist(15., 540., 23.),
+                    font::BODY_STRONG,
                 )
                 .pl(14.)
                 .color(th.ink),
@@ -161,7 +161,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         head = head.child(
             column()
                 .key(format!("tools-{}", tool.key))
-                .child(text::para(th, th.tr(tool.name), brand::geist(14., 480., 21.)).color(th.ink2)),
+                .child(text::para(th, th.tr(tool.name), font::LABEL).color(th.ink2)),
         );
         defaults = defaults.child(
             column().child(
@@ -179,14 +179,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                             ))
                             .on_press(move |s: &mut State| s.set_tool_default(key, !on))
                     }))
-                    .child(
-                        text::line(
-                            th,
-                            th.tr(if on { "On" } else { "Off" }),
-                            brand::geist(14., 400., 21.),
-                        )
-                        .color(th.ink),
-                    ),
+                    .child(text::line(th, th.tr(if on { "On" } else { "Off" }), font::TEXT).color(th.ink)),
             ),
         );
     }
@@ -248,7 +241,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                                 .shrink()
                                 .gap(3.)
                                 .child(
-                                    text::clipped(th, m.machine.display_name(), brand::geist(15., 530., 23.))
+                                    text::clipped(th, m.machine.display_name(), font::BODY_STRONG)
                                         .key(format!("worker-tools-name-{id}"))
                                         .help(m.machine.display_name())
                                         .color(th.ink),
