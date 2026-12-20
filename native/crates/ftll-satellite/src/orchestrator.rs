@@ -490,30 +490,6 @@ impl<B: Backend> Orchestrator<B> {
         }))
     }
 
-    /// Like [`Orchestrator::new`], but store work runs on the calling task: no threads, so a
-    /// simulation on a single-threaded runtime replays exactly from its seed.
-    pub fn new_inline(store: Store, backend: Option<Arc<B>>) -> Result<Arc<Self>, StoreError> {
-        Self::build(store, backend, Options::default(), true)
-    }
-
-    /// For simulations: stops this daemon as a crash would, mid-flight. Work it still has going
-    /// finds a blank store, no sessions and no runs, so nothing it does lands anywhere.
-    #[doc(hidden)]
-    pub fn halt(&self) {
-        let mut inner = lock(&self.inner);
-        if let Ok(blank) = Store::open_in_memory() {
-            inner.slots.clear();
-            inner.store = blank;
-        }
-        inner.sessions.clear();
-        inner.active.clear();
-        inner.activity = activity::Activity::default();
-        inner.waiting.clear();
-        inner.unsent.clear();
-        inner.reserved.clear();
-        inner.interrupted.clear();
-    }
-
     pub fn log(&self) -> &LogId {
         &self.log
     }

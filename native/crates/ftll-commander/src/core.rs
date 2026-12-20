@@ -350,12 +350,6 @@ impl Core {
         self.clock.unwrap_or_else(ftll_store::now)
     }
 
-    /// Makes [`Core::now`] say `at` (`None`: the system's clock again). For simulations.
-    #[doc(hidden)]
-    pub fn set_clock(&mut self, at: Option<Millis>) {
-        self.clock = at;
-    }
-
     /// The commander's database, for its subjects' reads and row writes.
     pub(crate) fn conn(&self) -> &rusqlite::Connection {
         self.store.conn()
@@ -909,20 +903,6 @@ impl Core {
             .get(log)
             .ok_or_else(|| Error::NoMirror(log.clone()))?;
         Ok(mirror.store()?.events_after(after, Some(thread))?)
-    }
-
-    /// Where `log`'s replication feed resumes.
-    pub fn mirror_cursor(&self, log: &LogId) -> Option<Seq> {
-        self.mirrors.get(log).map(|mirror| mirror.last)
-    }
-
-    /// Every event in the mirror of `log`, in order, for checks.
-    pub fn mirror_events(&self, log: &LogId) -> Result<Vec<EventRecord>> {
-        let mirror = self
-            .mirrors
-            .get(log)
-            .ok_or_else(|| Error::NoMirror(log.clone()))?;
-        Ok(mirror.store()?.log_after(Seq(0), usize::MAX)?)
     }
 
     /// Every mirror's database file, for reads on connections of their own.

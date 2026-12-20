@@ -872,15 +872,6 @@ impl Store {
         )
     }
 
-    /// Remembers the backend's id for the user message `item`.
-    pub fn set_message_ref(&self, item: &TurnItemId, backend: &str) -> Result<()> {
-        self.conn().execute(
-            "INSERT OR REPLACE INTO message_refs (item, backend) VALUES (?1, ?2)",
-            params![item.as_str(), backend],
-        )?;
-        Ok(())
-    }
-
     pub fn message_ref(&self, item: &TurnItemId) -> Result<Option<String>> {
         Ok(self
             .conn()

@@ -80,17 +80,6 @@ pub fn spawn(command: Command, prefix: &'static str, what: &str) -> std::io::Res
     spawn_with(command, prefix, what, None)
 }
 
-/// As [`spawn`], handing the process `listener` on stdin to take instead of binding its port, so
-/// no other process can take the port between the test choosing it and the process starting.
-pub fn spawn_on(
-    command: Command,
-    prefix: &'static str,
-    what: &str,
-    listener: &TcpListener,
-) -> std::io::Result<(Child, SocketAddr)> {
-    spawn_with(command, prefix, what, Some(listener))
-}
-
 /// As [`spawn`]; with `listener`, the process takes that listener instead of binding its port.
 fn spawn_with(
     mut command: Command,
@@ -268,20 +257,6 @@ impl Satellite {
         self.child.kill()?;
         self.child.wait()
     }
-
-    /// SIGKILL, then starts it again on its data folder and port. It held the port meanwhile, so
-    /// no other process can take it; connections made while it was down wait in the backlog.
-    pub fn kill_and_restart(mut self) -> std::io::Result<Self> {
-        self.child.kill()?;
-        self.child.wait()?;
-        Self::launch_on(
-            &self.launcher,
-            &self.data_dir,
-            &self.name,
-            self.listener.try_clone()?,
-            self.commander,
-        )
-    }
 }
 
 /// A failed assertion mustn't leave a satellite running behind the test.
@@ -405,17 +380,6 @@ impl Fleet {
     pub fn launch_with(mut self, launcher: Launcher) -> Self {
         self.launcher = launcher;
         self
-    }
-
-    /// Starts satellite `sat-N` in `root/sat-N` and returns its index.
-    pub fn add_satellite(&mut self) -> std::io::Result<usize> {
-        let index = self.satellites.len();
-        let name = format!("sat-{index}");
-        let data_dir = self.root.join(&name);
-        let commander = self.commander.as_ref().map(|commander| commander.addr);
-        self.satellites
-            .push(Satellite::launch(&self.launcher, &data_dir, &name, 0, commander)?);
-        Ok(index)
     }
 
     pub fn satellite(&self, index: usize) -> &Satellite {

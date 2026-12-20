@@ -809,14 +809,6 @@ impl Mapper {
         out
     }
 
-    /// `child`'s period was read back over.
-    pub fn child_done(&mut self, child: &str) {
-        if let Some(child) = self.children.get_mut(child) {
-            child.done = true;
-            child.dirty = false;
-        }
-    }
-
     /// The stream (or the server) went: children still running may lose events in the gap.
     pub fn gap(&mut self) {
         self.card_clock += 1;
@@ -1052,35 +1044,6 @@ impl Mapper {
 
     fn open_body(&self, key: &str, fallback: &str) -> TurnItemBody {
         self.known(key).unwrap_or_else(|| tool_body(fallback))
-    }
-
-    /// Whether `event`, of the root session itself, is about an item that isn't known yet: the
-    /// first word of work this mapper hasn't seen begin.
-    pub fn is_new_item(&self, event: &Value) -> bool {
-        let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
-        let data = event.get("data").unwrap_or(&Value::Null);
-        let Some(session) = str_at(data, &["sessionID"]) else {
-            return false;
-        };
-        let text_key = |prefix: &str| {
-            let message = str_at(data, &["assistantMessageID"]).unwrap_or_default();
-            let ordinal = data.get("ordinal").and_then(Value::as_u64).unwrap_or(0);
-            format!("{prefix}:{message}:{ordinal}")
-        };
-        let key = match kind {
-            k if k.starts_with("session.text.") => text_key("text"),
-            k if k.starts_with("session.reasoning.") => text_key("reasoning"),
-            k if k.starts_with("session.tool.") => {
-                format!("tool:{}", str_at(data, &["id"]).unwrap_or_default())
-            }
-            "permission.asked" => format!("approval:{}", str_at(data, &["id"]).unwrap_or_default()),
-            "permission.replied" => {
-                format!("approval:{}", str_at(data, &["requestID"]).unwrap_or_default())
-            }
-            _ => return false,
-        };
-        let slot = ik(session, &key);
-        !self.items.contains_key(&slot) && !self.settled.contains_key(&slot)
     }
 
     fn map_session(

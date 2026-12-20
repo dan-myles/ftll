@@ -385,16 +385,6 @@ impl OpenCode {
         self.native.shared.client()
     }
 
-    /// The client for the server `session` lives on, and its id there: for checks against it.
-    pub async fn client_for(&self, session: &SessionId) -> Result<(http::Client, SessionId)> {
-        let (instance, session) = self.route(session).await?;
-        let client = instance
-            .shared
-            .client()
-            .ok_or_else(|| BackendError::Other("no server of its own".into()))?;
-        Ok((client, session))
-    }
-
     /// The server that reads no project config, started now if it isn't running.
     async fn restricted(&self) -> Result<&Instance> {
         let restricted = self.restricted.as_ref().ok_or(BackendError::Unsupported {

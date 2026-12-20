@@ -163,14 +163,6 @@ pub enum Reach {
 impl Reach {
     pub const ALL: [Reach; 2] = [Reach::ThisMachine, Reach::Lan];
 
-    /// The name `--listen` takes for it.
-    pub fn listen_name(self) -> &'static str {
-        match self {
-            Reach::ThisMachine => "loopback",
-            Reach::Lan => "lan",
-        }
-    }
-
     /// Whether another machine can reach the commander this way.
     pub fn outside(self) -> bool {
         self != Reach::ThisMachine

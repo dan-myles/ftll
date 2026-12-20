@@ -27,11 +27,6 @@ pub fn rows(core: &Core) -> crate::Result<BTreeMap<AccountId, Row>> {
     store::accounts(core.conn())
 }
 
-/// The active account per provider, everywhere (`None`) or per machine.
-pub fn actives(core: &Core) -> crate::Result<BTreeMap<(String, Option<MachineId>), AccountId>> {
-    store::active(core.conn())
-}
-
 /// The machines the commander knows.
 fn known(core: &Core) -> Vec<MachineId> {
     core.machines().into_iter().map(|m| m.id).collect()

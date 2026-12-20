@@ -363,13 +363,6 @@ impl Applier {
     }
 
     // Deadbolt
-    /// Uses `deadbolt` (a stand-in, in tests) for `deadbolt://` references.
-    pub fn use_deadbolt(&self, deadbolt: deadbolt::Deadbolt) {
-        *self
-            .deadbolt
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = deadbolt;
-    }
 
     fn deadbolt(&self) -> deadbolt::Deadbolt {
         self.deadbolt

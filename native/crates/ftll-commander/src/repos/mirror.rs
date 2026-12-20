@@ -124,12 +124,6 @@ impl Mirrors {
             .join(format!("{repo}.git"))
     }
 
-    #[doc(hidden)]
-    /// For tests: run `program` as the upstream's `git-upload-pack`, to count fetches.
-    pub fn set_upload_pack(&self, program: Option<String>) {
-        *lock(&self.upload_pack) = program;
-    }
-
     pub(super) fn placement(&self, key: &RepoKey) -> Arc<tokio::sync::Mutex<()>> {
         lock(&self.placements).entry(key.clone()).or_default().clone()
     }

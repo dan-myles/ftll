@@ -488,11 +488,6 @@ pub async fn command(
     }))
 }
 
-/// Whether a loadout item is the built-in `executor` server.
-pub fn is_executor(item: &Item) -> bool {
-    matches!(item, Item::Mcp(server) if server.transport == Transport::Executor)
-}
-
 /// For `ftll doctor` and the CLI: the config reference of the built-in item.
 pub fn reference() -> String {
     format!("{}:{}", config::Kind::Mcp, protocol::SERVER)

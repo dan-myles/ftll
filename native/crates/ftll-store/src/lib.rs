@@ -284,15 +284,6 @@ impl Store {
         })
     }
 
-    /// Appends `events` in one transaction.
-    pub fn append_events(&mut self, events: Vec<Event>) -> Result<Vec<EventRecord>> {
-        let mut append = self.begin()?;
-        for event in events {
-            append.event(event)?;
-        }
-        append.commit()
-    }
-
     pub fn receipt(&self, request: &RequestId) -> Result<Option<Outcome>> {
         let text = self
             .conn

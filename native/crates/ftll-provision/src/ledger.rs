@@ -369,13 +369,6 @@ impl Ledger {
         Ok(Self { conn })
     }
 
-    pub fn in_memory() -> Result<Self> {
-        let mut conn = Connection::open_in_memory()?;
-        ftll_store::migrations::migrate(&mut conn, &[&ftll_store::LOG, &SUBJECT])
-            .map_err(|e| LedgerError::Store(e.to_string()))?;
-        Ok(Self { conn })
-    }
-
     /// Calls `changed` after any write to this ledger's tables (SQLite's update hook), so a
     /// screen showing machines can follow every step of a flow.
     pub fn on_change(&self, changed: impl Fn() + Send + 'static) {

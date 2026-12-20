@@ -692,17 +692,6 @@ impl Shared {
             .count()
     }
 
-    /// The sessions whose tasks run now.
-    pub fn task_ids(&self) -> Vec<SessionId> {
-        let mut ids: Vec<SessionId> = lock(&self.sessions)
-            .iter()
-            .filter(|(_, inbox)| !inbox.is_closed())
-            .map(|(id, _)| id.clone())
-            .collect();
-        ids.sort();
-        ids
-    }
-
     /// Session task wake-ups so far.
     pub fn wakeups(&self) -> u64 {
         self.wakeups.load(Ordering::Relaxed)

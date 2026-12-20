@@ -152,24 +152,6 @@ impl Provision {
         })
     }
 
-    /// Uses `make` for provider calls from now on (tests: a mock provider).
-    pub fn set_provider(&self, make: MakeProvider) {
-        *self.make.lock().unwrap_or_else(|e| e.into_inner()) = make;
-    }
-
-    /// Pins releases with `pinner` from now on (tests: a stand-in GitHub).
-    pub fn set_pinner(&self, pinner: Arc<dyn Pinner>) {
-        *self.pinner.lock().unwrap_or_else(|e| e.into_inner()) = pinner;
-    }
-
-    /// Where the setup puts things on a new machine (tests: a throwaway folder, no service).
-    pub fn set_layout(&self, layout: Layout) {
-        if let Some(driver) = self.driver() {
-            *driver.layout.lock().unwrap_or_else(|e| e.into_inner()) = layout.clone();
-        }
-        *self.layout.lock().unwrap_or_else(|e| e.into_inner()) = layout;
-    }
-
     pub fn ledger(&self) -> &Arc<Mutex<Ledger>> {
         &self.ledger
     }

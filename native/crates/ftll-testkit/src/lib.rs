@@ -421,15 +421,6 @@ impl Scripted {
         });
     }
 
-    /// An event about the session as a whole, not one run of it (a rename, say).
-    pub fn emit_any(&self, session: &SessionId, kind: BackendEventKind) {
-        let _ = self.sink.send(BackendEvent {
-            session: session.clone(),
-            run: None,
-            kind,
-        });
-    }
-
     // Transcript
     /// A subagent card, its child's read under it, then the card closing. An `orphan` child
     /// reports first, before the card it belongs to exists, then again once it does.
@@ -1737,18 +1728,6 @@ impl Client {
         self.request(Request::Command(command)).await
     }
 
-    /// As [`Client::command`], or `None` when the link closes before the answer: the other side
-    /// hung up, as a commander does when it restarts on an update.
-    pub async fn try_command(&mut self, command: Command) -> Option<std::result::Result<Reply, RpcError>> {
-        let id = self.id();
-        let payload = Payload::json(&ClientRequest::new(id, Request::Command(command))).unwrap();
-        match self.link.request_raw(payload, WAIT).await {
-            Ok(reply) => Some(Ok(reply.decode().expect("a readable reply"))),
-            Err(LinkError::Remote(error)) => Some(Err(error)),
-            Err(_) => None,
-        }
-    }
-
     pub async fn next_item(&mut self) -> StreamItem {
         self.next_item_within(WAIT).await
     }
@@ -1834,97 +1813,4 @@ impl tokio::io::AsyncWrite for Killable {
         self.check()?;
         std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
     }
-}
-
-/// The features `backend` claims in its [`Capabilities`] but answers "unsupported" for, asked
-/// once each against `session` in `directory`. Empty for an honest backend. For test doubles: it
-/// really compacts, rewinds and titles the session it is given.
-pub async fn unserved_claims<B: Backend>(
-    backend: &B,
-    session: &SessionId,
-    directory: &str,
-) -> Vec<&'static str> {
-    use ftll_backend::BackendError::Unsupported;
-    let can = backend.capabilities();
-    let run = RunId("claims".into());
-    let message = backend.new_message_ref();
-    let mut unserved = Vec::new();
-    let mut check = |claimed: bool, name: &'static str, unsupported: bool| {
-        if claimed && unsupported {
-            unserved.push(name);
-        }
-    };
-    check(
-        can.generate_title,
-        "generate_title",
-        matches!(backend.generate_title(session).await, Err(Unsupported { .. })),
-    );
-    check(
-        can.fork,
-        "fork",
-        matches!(
-            backend.fork_session(session, ForkPoint::default()).await,
-            Err(Unsupported { .. })
-        ),
-    );
-    check(
-        can.generate_text,
-        "generate_text",
-        matches!(
-            backend.generate_text(session, "a line", None).await,
-            Err(Unsupported { .. })
-        ),
-    );
-    check(
-        can.session_context,
-        "session_context",
-        matches!(backend.set_context(session, None).await, Err(Unsupported { .. })),
-    );
-    check(
-        can.providers,
-        "providers",
-        matches!(backend.providers().await, Err(Unsupported { .. })),
-    );
-    check(
-        can.compact,
-        "compact",
-        matches!(backend.compact(session, &run).await, Err(Unsupported { .. })),
-    );
-    check(
-        can.rewind,
-        "rewind",
-        matches!(backend.rewind(session, &message).await, Err(Unsupported { .. })),
-    );
-    check(
-        can.slash_commands,
-        "slash_commands (commands)",
-        matches!(backend.commands(directory).await, Err(Unsupported { .. })),
-    );
-    check(
-        can.slash_commands,
-        "slash_commands (run_command)",
-        matches!(
-            backend.run_command(session, &run, "review", "").await,
-            Err(Unsupported { .. })
-        ),
-    );
-    check(
-        can.usage_limits,
-        "usage_limits",
-        matches!(backend.usage_limits(directory).await, Err(Unsupported { .. })),
-    );
-    check(
-        can.credentials,
-        "credentials",
-        matches!(
-            backend.credentials(ftll_backend::CredentialOp::List).await,
-            Err(Unsupported { .. })
-        ),
-    );
-    check(
-        can.session_transfer,
-        "session_transfer",
-        matches!(backend.export_session(session).await, Err(Unsupported { .. })),
-    );
-    unserved
 }

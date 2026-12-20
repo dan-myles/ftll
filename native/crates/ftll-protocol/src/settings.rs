@@ -177,10 +177,6 @@ impl Page {
         }
     }
 
-    pub fn from_slug(slug: &str) -> Option<Page> {
-        Page::ALL.into_iter().find(|page| page.slug() == slug)
-    }
-
     /// The line under the page's title.
     pub fn about(self) -> &'static str {
         match self {

@@ -229,20 +229,6 @@ impl Prs {
         self.reads.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// How long until `thread`'s pull request is read next, if it is scheduled.
-    pub fn due_in(&self, thread: &ThreadId) -> Option<Duration> {
-        lock(&self.due)
-            .get(thread)
-            .map(|d| d.at.saturating_duration_since(Instant::now()))
-    }
-
-    /// Makes `thread`'s next read due now, keeping its failures: for tests of backoff.
-    pub fn due_now(&self, thread: &ThreadId) {
-        if let Some(due) = lock(&self.due).get_mut(thread) {
-            due.at = Instant::now();
-        }
-    }
-
     /// Whether GitHub's rate limit has paused every read.
     pub fn paused(&self) -> bool {
         lock(&self.paused_until).is_some_and(|until| until > Instant::now())

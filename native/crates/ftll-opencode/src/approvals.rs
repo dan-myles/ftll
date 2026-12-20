@@ -237,16 +237,6 @@ impl Client {
             .map(str::to_owned))
     }
 
-    /// What OpenCode sends the model on `session`'s next turn, tool definitions and the Code Mode
-    /// catalog included: for checking FTLL's tool denies against the live server.
-    pub async fn model_context(&self, session: &SessionId) -> Result<Value> {
-        let path = format!("/api/experimental/session/{session}/context/raw");
-        let request = self
-            .request(Method::GET, &path)
-            .query(&[("includePrompt", "true")]);
-        self.json("session.context", request).await
-    }
-
     /// The rules OpenCode holds for `session`.
     pub async fn permissions(&self, session: &SessionId) -> Result<Value> {
         let path = format!("/api/session/{session}");
@@ -258,82 +248,6 @@ impl Client {
             .await
             .map_err(|e| BackendError::Other(format!("opencode session.get: {e}")))?;
         Ok(info.pointer("/data/permissions").cloned().unwrap_or(Value::Null))
-    }
-
-    /// Asks for permission the way a tool does, and returns the request's id and the effect
-    /// OpenCode's rules gave it (`allow`, `ask` or `deny`). For checking rules against OpenCode.
-    pub async fn ask_permission(
-        &self,
-        session: &SessionId,
-        action: &str,
-        resources: &[&str],
-    ) -> Result<(ApprovalId, String)> {
-        let path = format!("/api/session/{session}/permission");
-        let request = self
-            .request(Method::POST, &path)
-            .json(&json!({ "action": action, "resources": resources, "save": resources }));
-        let reply: Value = self
-            .send("permission.create", request)
-            .await
-            .map_err(Failure::into_error)?
-            .bounded_json()
-            .await
-            .map_err(|e| BackendError::Other(format!("opencode permission.create: {e}")))?;
-        let field = |name: &str| reply.pointer(&format!("/data/{name}")).and_then(Value::as_str);
-        match (field("id"), field("effect")) {
-            (Some(id), Some(effect)) => Ok((ApprovalId(id.to_owned()), effect.to_owned())),
-            _ => Err(BackendError::Other(
-                "opencode permission.create returned no effect".into(),
-            )),
-        }
-    }
-
-    /// Raises a permission request as OpenCode 2.4.6's MCP tool wrapper does for a call of tool
-    /// `action` (`<server>_<tool>`) with `input`: `*`, saved as `*`, the input in its metadata.
-    /// Returns its id and the effect OpenCode's rules gave it.
-    pub async fn ask_tool_permission(
-        &self,
-        session: &SessionId,
-        action: &str,
-        input: Value,
-    ) -> Result<(ApprovalId, String)> {
-        let path = format!("/api/session/{session}/permission");
-        let request = self.request(Method::POST, &path).json(&json!({
-            "action": action, "resources": ["*"], "save": ["*"], "metadata": { "input": input },
-        }));
-        let reply: Value = self
-            .send("permission.create", request)
-            .await
-            .map_err(Failure::into_error)?
-            .bounded_json()
-            .await
-            .map_err(|e| BackendError::Other(format!("opencode permission.create: {e}")))?;
-        let field = |name: &str| reply.pointer(&format!("/data/{name}")).and_then(Value::as_str);
-        match (field("id"), field("effect")) {
-            (Some(id), Some(effect)) => Ok((ApprovalId(id.to_owned()), effect.to_owned())),
-            _ => Err(BackendError::Other(
-                "opencode permission.create returned no effect".into(),
-            )),
-        }
-    }
-
-    /// A subagent session under `parent`, as OpenCode's subagent tool starts one.
-    pub async fn create_child(&self, parent: &SessionId) -> Result<SessionId> {
-        let request = self
-            .request(Method::POST, "/api/session")
-            .json(&json!({ "parentID": parent.0, "agent": "general" }));
-        let reply: Value = self
-            .send("session.create", request)
-            .await
-            .map_err(Failure::into_error)?
-            .bounded_json()
-            .await
-            .map_err(|e| BackendError::Other(format!("opencode session.create: {e}")))?;
-        reply
-            .pointer("/data/id")
-            .and_then(Value::as_str)
-            .map(|id| SessionId(id.to_owned()))
-            .ok_or_else(|| BackendError::Other("opencode session.create returned no id".into()))
     }
 
     /// The sessions directly under `session`, every page of them.

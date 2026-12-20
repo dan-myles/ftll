@@ -85,10 +85,6 @@ pub struct Scope {
 }
 
 impl Scope {
-    pub fn is_fleet_wide(&self) -> bool {
-        self.projects.is_empty() && self.machines.is_empty() && self.kinds.is_empty()
-    }
-
     /// The scope as bound into a seal: canonical (sorted, no duplicates) JSON.
     fn canonical(&self) -> String {
         let mut scope = self.clone();

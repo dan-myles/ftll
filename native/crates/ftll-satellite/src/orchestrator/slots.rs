@@ -31,10 +31,6 @@ impl Slots {
         self.waiting.iter().any(|(_, queued)| queued == id)
     }
 
-    pub(super) fn clear(&mut self) {
-        self.waiting.clear();
-    }
-
     /// Publish only changes to the thread's wait, including when one ticket replaces another.
     pub(super) fn report(&self, events: &mut Vec<Event>) {
         let mut changed = HashMap::new();

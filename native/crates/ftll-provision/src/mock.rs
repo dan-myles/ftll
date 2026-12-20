@@ -77,17 +77,8 @@ impl MockProvider {
         Self::default()
     }
 
-    pub fn with_exec(mut self, hook: ExecHook) -> Self {
-        self.exec_hook = Some(hook);
-        self
-    }
-
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    pub fn set_faults(&self, faults: Faults) {
-        self.lock().faults = faults;
     }
 
     pub fn faults(&self) -> Faults {
@@ -109,45 +100,6 @@ impl MockProvider {
 
     pub fn creates(&self) -> usize {
         self.lock().keys.len()
-    }
-
-    /// Puts a VM there that FTLL didn't make (another commander's, or untagged).
-    pub fn insert_foreign(&self, labels: BTreeMap<String, String>, state: VmState) -> String {
-        let mut st = self.lock();
-        st.next += 1;
-        let id = mock_id(st.next);
-        let vm = Vm {
-            id: id.clone(),
-            state,
-            status: format!("{state:?}").to_lowercase(),
-            labels: labels.clone(),
-            size: None,
-            stops_at: None,
-            cost_micro_dollars: None,
-            reason: None,
-        };
-        let spec = Spec {
-            satellite: None,
-            size: crate::provider::Size::Small,
-            ttl_secs: 3600,
-            name: "foreign".into(),
-            labels,
-        };
-        st.vms.insert(
-            id.clone(),
-            MockVm {
-                vm,
-                reads_left: 0,
-                never_ready: false,
-                spec,
-            },
-        );
-        id
-    }
-
-    /// Deletes a VM as if someone did it in the provider's dashboard.
-    pub fn delete_outside(&self, id: &str) {
-        self.lock().vms.remove(id);
     }
 
     /// Stops a VM as its auto-stop would.

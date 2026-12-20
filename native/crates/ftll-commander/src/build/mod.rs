@@ -126,10 +126,6 @@ impl Live {
         self.logged.send_modify(|n| *n = n.wrapping_add(1));
     }
 
-    pub fn log_changes(&self) -> watch::Receiver<u64> {
-        self.logged.subscribe()
-    }
-
     /// Whether a stop for build `id` is yet to be sent by this commander; marks it sent.
     pub(crate) fn stopping(&self, id: &str) -> bool {
         self.stopped

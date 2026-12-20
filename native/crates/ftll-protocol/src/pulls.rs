@@ -373,12 +373,6 @@ impl Act {
             _ => None,
         }
     }
-
-    /// Whether it may change what's on the user's base branch or close the pull request: the
-    /// page asks before it sends one.
-    pub fn weighty(&self) -> bool {
-        matches!(self, Act::Merge { .. } | Act::Close)
-    }
 }
 
 /// One reading stop. The satellite only accepts paths in the patch it supplied.

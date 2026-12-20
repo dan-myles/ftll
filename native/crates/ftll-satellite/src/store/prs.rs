@@ -123,15 +123,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Every follow-up ever recorded for `thread`, delivered or not, oldest first: for tests.
-    pub fn pr_wakes_of(&self, thread: &ThreadId) -> Result<Vec<(String, bool)>> {
-        let mut statement = self
-            .conn()
-            .prepare_cached("SELECT text, done FROM git_pr_wakes WHERE thread = ?1 ORDER BY at, id")?;
-        let rows = statement.query_map([thread.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
     /// A recently closed PR can reopen. A merge is final.
     pub fn threads_with_live_prs(&self, since: i64) -> Result<Vec<ftll_protocol::Thread>> {
         let mut statement = self.conn().prepare_cached(
