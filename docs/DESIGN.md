@@ -269,9 +269,9 @@ history and New thread. Over the conversation, the project comes before the titl
 state stays beside the tools at the far end. Tabs take the title's place with the sidebar
 closed. The alternative frames in the scene catalogue remain available for comparison.
 
-A 52 pt rail holds 36 pt keys for Inbox, Threads, Swarms, Issues, Machines and Search.
-Settings sits at the foot. Inbox counts unanswered requests. The rail stays in place
-when the 288 pt list folds away. The title bar and rail
+The rail holds keys for Construct, Code, Swarms, Machines, Issues and Search, with
+Settings at the foot. Inbox and its count of unanswered requests sit in the Code sidebar
+below New thread, not on the rail. The rail stays in place when the list folds away. The title bar and rail
 share a ground and meet at a square joint. The sidebar shows the connected construct beside the wordmark.
 
 A new install starts with a solid panel. The optional Match theme setting prints Pillars of Creation in dark mode and Sounion at sunset in light mode.
@@ -574,7 +574,7 @@ A view says what kind of change it makes and never picks a duration. Helpers liv
 | **Enter** | `ENTER` 0.22 s; cards `SETTLE`; floats `FLOAT_IN` 0.24 s | opacity, and a short rise: 4 pt for a row (`ROW_RISE`), 8 for a card (`RISE`), 8 into the dock; a float seats from 0.985 scale and 4 pt | `enter`, `appear`, `arrive`, `rise`, `float_in` | sidebar and Inbox rows, Board tasks and posts, swarm agents, the stop button, a dream's files |
 | **Exit** | `EXIT` 0.14 s | opacity only, where it stood, quicker than any entrance | built into the above, `swap`, `screen` | a settled row, an answered approval |
 | **Move** | `SNAP` 0.20 s in a list or control; `GLIDE` 0.34 s for panes | place, springing from where it was drawn | `moves`, matched shapes | rows reordering, corner ticks, the selected tab's pill (`GLIDE` keeps its first step short across several tabs) |
-| **Emphasise** | `PRESS` 0.18 s | a press releasing (to 0.98 scale and back), a count rolling | `press`, `count` | buttons, the rail's Inbox count, section counts, a dream's and a batch's tally |
+| **Emphasise** | `PRESS` 0.18 s | a press releasing (to 0.98 scale and back), a count rolling | `press`, `count` | buttons, section counts, a dream's and a batch's tally |
 | **Settle** | `SETTLE` 0.28 s | a shape resolving into its rest form | `settle`, `swap` | a dream ending, a batch into its summary |
 
 Five patterns cover most of the app.

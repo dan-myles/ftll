@@ -1,7 +1,7 @@
 //! The shared mode switch and the destinations that stay available with the sidebar hidden.
 use crate::app::State;
 use crate::i18n::Translate;
-use crate::theme::{Theme, icon, motion, size, space, text};
+use crate::theme::{Theme, icon, motion, size, space};
 use ftll_design::theme::{brand, code};
 use rune::{Current, El, Tx, col, el};
 
@@ -11,7 +11,6 @@ use super::View;
 enum Destination {
     Construct,
     Code,
-    Inbox,
     Swarms,
     Issues,
     Machines,
@@ -21,7 +20,7 @@ enum Destination {
 
 use Destination::*;
 
-const KEYS: [Destination; 7] = [Construct, Code, Swarms, Machines, Issues, Inbox, Search];
+const KEYS: [Destination; 6] = [Construct, Code, Swarms, Machines, Issues, Search];
 
 fn active(s: &State) -> Destination {
     if s.chief_visible() {
@@ -36,8 +35,7 @@ fn active(s: &State) -> Destination {
         Swarms
     } else {
         match s.sidebar.view {
-            View::Inbox => Inbox,
-            View::Threads => Code,
+            View::Inbox | View::Threads => Code,
             View::Search => Search,
         }
     }
@@ -67,22 +65,17 @@ fn show_code(s: &mut State, tx: &mut Tx, view: View) {
     s.show_view(view, tx);
 }
 
-fn button(th: &Theme, key: Destination, on: bool, waiting: usize) -> El {
+fn button(th: &Theme, key: Destination, on: bool) -> El {
     let (id, glyph, name) = match key {
         Construct => ("rail-construct", None, "Construct"),
         Code => ("rail-threads", Some(&icon::rail::CODE), "Code"),
-        Inbox => ("rail-inbox", Some(&icon::rail::INBOX), "Inbox"),
         Swarms => ("rail-swarms", Some(&icon::rail::SWARMS), "Swarms"),
         Issues => ("rail-issues", Some(&icon::rail::ISSUES), "Issues agents filed"),
         Machines => ("rail-machines", Some(&icon::rail::MACHINES), "Machines"),
         Search => ("rail-search", Some(&icon::rail::SEARCH), "Search"),
         Settings => ("rail-settings", Some(&icon::rail::SETTINGS), "Settings"),
     };
-    let label = match (key, waiting) {
-        (Inbox, 1) => localized!(th, "Inbox, 1 waiting", "Bandeja, 1 pendiente"),
-        (Inbox, n) if n > 1 => localized!(th, "Inbox, {n} waiting", "Bandeja, {n} pendientes"),
-        _ => th.tr(name).to_owned(),
-    };
+    let label = th.tr(name).to_owned();
     let (fill, edge, ink) = code::selected(th);
     let base = el()
         .key(id)
@@ -105,36 +98,23 @@ fn button(th: &Theme, key: Destination, on: bool, waiting: usize) -> El {
     } else {
         motion::hover(base, th.hover)
     };
-    motion::press(base)
-        .children((key == Inbox && waiting > 0).then(|| {
-            el().pin(None, Some(0.), Some(0.), None)
-                .key("rail-inbox-badge")
-                .child(motion::count(
-                    th,
-                    "rail-inbox-count",
-                    waiting,
-                    text::FIGURE,
-                    th.signal,
-                ))
-        }))
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| match key {
-            Construct if !s.chief_visible() => s.open_chief(),
-            Construct => (),
-            Code => show_code(s, tx, View::Threads),
-            Inbox => show_code(s, tx, View::Inbox),
-            Search => show_code(s, tx, View::Search),
-            Swarms => s.toggle_swarms(),
-            Issues => s.toggle_feedback(),
-            Machines => s.toggle_machines(),
-            Settings => s.toggle_settings(),
-        })
+    motion::press(base).on_press_tx(move |s: &mut State, tx: &mut Tx| match key {
+        Construct if !s.chief_visible() => s.open_chief(),
+        Construct => (),
+        Code => show_code(s, tx, View::Threads),
+        Search => show_code(s, tx, View::Search),
+        Swarms => s.toggle_swarms(),
+        Issues => s.toggle_feedback(),
+        Machines => s.toggle_machines(),
+        Settings => s.toggle_settings(),
+    })
 }
 
-pub fn view(s: &State, th: &Theme, inbox: usize, bar: f32) -> El {
-    el().w(size::RAIL).h_full().pt(bar).child(chrome(s, th, inbox))
+pub fn view(s: &State, th: &Theme, bar: f32) -> El {
+    el().w(size::RAIL).h_full().pt(bar).child(chrome(s, th))
 }
 
-pub fn chrome(s: &State, th: &Theme, inbox: usize) -> El {
+pub fn chrome(s: &State, th: &Theme) -> El {
     let active = active(s);
     let rail = col()
         .key("rail")
@@ -142,9 +122,9 @@ pub fn chrome(s: &State, th: &Theme, inbox: usize) -> El {
         .py(code::GAP)
         .gap(code::GAP)
         .items_center()
-        .children(KEYS.map(|key| button(th, key, key == active, inbox)))
+        .children(KEYS.map(|key| button(th, key, key == active)))
         .child(el().w(space::X6).h(1.).fill(th.line_strong))
-        .child(button(th, Settings, active == Settings, inbox));
+        .child(button(th, Settings, active == Settings));
     el().absolute(0., 0.)
         .w(size::RAIL)
         .h_full()

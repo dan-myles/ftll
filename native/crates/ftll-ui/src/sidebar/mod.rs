@@ -868,7 +868,7 @@ pub const BRAND_ROW: f32 = 57.0;
 
 /// The rail as the L frame's left leg.
 pub fn rail_chrome(s: &State, th: &Theme) -> El {
-    rail::chrome(s, th, list::waiting_on_you(s))
+    rail::chrome(s, th)
 }
 
 /// The sidebar, or nothing while it is closed.
@@ -903,20 +903,16 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         el().w_full()
             .h_full()
             .child(
-                row()
-                    .w_full()
-                    .h_full()
-                    .child(rail::view(s, th, list::waiting_on_you(s), bar))
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .shrink()
-                            .w(0.0)
-                            .h_full()
-                            .child(el().w_full().h(bar))
-                            .child(crate::chief::view::nav(s, th))
-                            .child(build(s, th).w_full().grow(1.0).shrink().min_h(0.0)),
-                    ),
+                row().w_full().h_full().child(rail::view(s, th, bar)).child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .w(0.0)
+                        .h_full()
+                        .child(el().w_full().h(bar))
+                        .child(crate::chief::view::nav(s, th))
+                        .child(build(s, th).w_full().grow(1.0).shrink().min_h(0.0)),
+                ),
             )
             .child(title.absolute(0.0, 0.0))
     }))
