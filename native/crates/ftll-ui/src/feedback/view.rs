@@ -526,7 +526,7 @@ fn issue_row(s: &State, th: &Theme, issue: &Summary) -> El {
                 .shrink()
                 .gap(6.)
                 .child(
-                    text::clipped(th, &issue.title, brand::geist(16., 510., 24.))
+                    text::clipped(th, &issue.title, font::SUBHEAD)
                         .w_full()
                         .color(p.foreground),
                 )

@@ -519,18 +519,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
     let heading = row()
         .w_full()
         .center_y()
-        .child(
-            text::line(
-                th,
-                title,
-                if across {
-                    brand::geist(24., 480., 36.)
-                } else {
-                    brand::geist(25., 510., 37.)
-                },
-            )
-            .color(palette(th).foreground),
-        )
+        .child(text::line(th, title, font::HEADING).color(palette(th).foreground))
         .child(el().grow(1.))
         .child(
             parts::icon_button(th, &icon::X, th.tr("Cancel"))

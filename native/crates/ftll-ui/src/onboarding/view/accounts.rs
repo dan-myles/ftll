@@ -22,7 +22,7 @@ fn line(th: &Theme, id: &str, title: String, detail: El, action: El) -> El {
                 .grow(1.)
                 .min_w(0.)
                 .gap(3.)
-                .child(text::para(th, title, brand::geist(16., 500., 22.)).color(th.ink))
+                .child(text::para(th, title, font::SUBHEAD).color(th.ink))
                 .child(detail),
         )
         // Centre the action on the row's layout spring. The button's shorter

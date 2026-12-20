@@ -533,7 +533,7 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
             .gap(space::X2)
             .child(theme::motion::words(
                 th,
-                text::para(th, line.clone(), brand::geist(16., 400., 24.))
+                text::para(th, line.clone(), font::BODY)
                     .key(format!("machines-line.{line}"))
                     .color(th.ink2),
             ))
@@ -865,7 +865,7 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine, width:
     let id = machine.id.clone();
     let online = machine.status == MachineStatus::Online;
     let home = super::home(s) == Some(&machine.id);
-    let name = text::clipped(th, machine.display_name(), brand::geist(18., 550., 27.))
+    let name = text::clipped(th, machine.display_name(), font::SUBHEAD)
         .key(format!("machine-name-{id}"))
         .color(if online { th.ink } else { th.ink2 })
         .shrink();

@@ -264,7 +264,7 @@ pub(super) fn header(th: &Theme, pr: &ThreadPr) -> El {
                 ),
         )
         .child(
-            text::para(th, pr.title.clone(), brand::geist(18., 550., 26.))
+            text::para(th, pr.title.clone(), font::SUBHEAD)
                 .key("pr-head")
                 .wrap_anywhere()
                 .color(th.ink),

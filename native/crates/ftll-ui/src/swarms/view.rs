@@ -387,7 +387,7 @@ fn entry(s: &State, th: &Theme, a: &Activity<'_>, wide: bool) -> El {
         .min_w(0.)
         .gap(space::X1)
         .child(
-            text::clipped(th, &swarm.name, brand::geist(17., 520., 26.))
+            text::clipped(th, &swarm.name, font::SUBHEAD)
                 .w_full()
                 .color(p.foreground),
         )

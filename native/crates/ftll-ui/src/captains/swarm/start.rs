@@ -5,8 +5,9 @@
 
 use crate::captains::form::{field, label, select};
 use crate::i18n::Translate;
+use crate::theme::font;
 use ftll_client::Update;
-use ftll_design::theme::brand::{self, palette};
+use ftll_design::theme::brand::palette;
 use ftll_protocol::MachineId;
 use ftll_protocol::captain::{Captain, RunsOn};
 use ftll_protocol::swarm::{self as wire, BatchId, Collect, ItemSpec, Owner, Placement, Retry};
@@ -612,7 +613,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
     let heading = row()
         .w_full()
         .center_y()
-        .child(text::line(th, th.tr("Start a batch"), brand::geist(25., 510., 37.)).color(p.foreground))
+        .child(text::line(th, th.tr("Start a batch"), font::HEADING).color(p.foreground))
         .child(el().grow(1.))
         .child(
             parts::icon_button(th, &icon::X, th.tr("Cancel"))

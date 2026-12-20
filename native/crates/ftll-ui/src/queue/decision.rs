@@ -1,6 +1,7 @@
 //! A single reading order for the morning brief and the open decision.
 //! The original request below it still owns the answer and its keyboard focus.
 
+use crate::theme::font;
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::queue::{Diagram, Entry, Evidence};
 use rune::{El, col, row};
@@ -159,10 +160,7 @@ pub(super) fn summary(s: &State, th: &Theme, entry: &Entry) -> Option<El> {
                     .shrink()
                     .min_w(220.)
                     .gap(space::X1)
-                    .child(
-                        text::para(th, &option.label, brand::geist(18., 500., 26.))
-                            .color(palette(th).foreground),
-                    )
+                    .child(text::para(th, &option.label, font::SUBHEAD).color(palette(th).foreground))
                     .child(
                         text::para(th, &option.consequence, brand::BODY).color(palette(th).muted_foreground),
                     ),
@@ -195,9 +193,10 @@ pub(super) fn summary(s: &State, th: &Theme, entry: &Entry) -> Option<El> {
                 .gap(space::X2)
                 .border_sides(glass::TOP, palette(th).border)
                 .pt(space::X3)
-                .children(recommendation.map(|line| {
-                    text::para(th, line, brand::geist(18., 500., 26.)).color(palette(th).foreground)
-                }))
+                .children(
+                    recommendation
+                        .map(|line| text::para(th, line, font::SUBHEAD).color(palette(th).foreground)),
+                )
                 .child(text::para(th, &card.why_human, brand::BODY).color(palette(th).muted_foreground)),
         ),
     )

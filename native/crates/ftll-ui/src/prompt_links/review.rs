@@ -1,7 +1,7 @@
 //! An external link can offer a draft. Only a person can open it.
 
 use crate::theme::font;
-use ftll_design::theme::brand::{self, palette};
+use ftll_design::theme::brand::palette;
 use rune::{El, ScrollSpec, col, row};
 
 use super::Pending;
@@ -53,7 +53,7 @@ pub(crate) fn sheet(s: &State, th: &Theme) -> El {
                     .label(title.clone())
                     .w(504.)
                     .gap(21.)
-                    .child(text::line(th, title, brand::geist(24., 480., 36.)).color(p.foreground))
+                    .child(text::line(th, title, font::HEADING).color(p.foreground))
                     .child(
                         text::clipped(
                             th,

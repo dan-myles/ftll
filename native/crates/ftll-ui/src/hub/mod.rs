@@ -680,7 +680,7 @@ fn memory_open(s: &State, project: &ProjectId) -> bool {
 
 /// A swarm set up but never started: what it does, and the one way to begin.
 fn start(s: &State, th: &Theme, project: &ProjectId) -> El {
-    use ftll_design::theme::brand::{geist, palette};
+    use ftll_design::theme::brand::palette;
     let p = palette(th);
     let name = project_name(s, project);
     let project = project.clone();
@@ -698,7 +698,7 @@ fn start(s: &State, th: &Theme, project: &ProjectId) -> El {
             text::para(
                 th,
                 localized!(th, "Start a swarm for {name}", "Inicia un enjambre para {name}"),
-                geist(30., 480., 45.),
+                font::DISPLAY,
             )
             .color(p.foreground),
         )

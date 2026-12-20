@@ -1,7 +1,7 @@
 //! Paper 06. Both sources share the destination, the submit action and one GitHub list.
 
 use crate::theme::font;
-use ftll_design::theme::brand::{self, geist, palette};
+use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::repos::RepoKey;
 use rune::{El, ScrollSpec, col, el, row, text_input};
 
@@ -190,7 +190,7 @@ fn address(s: &State, th: &Theme, d: &CloneDialog) -> El {
                         .shrink()
                         .w(0.)
                         .gap(space::X1)
-                        .child(text::clipped(th, name, geist(16., 520., 24.)).color(th.ink))
+                        .child(text::clipped(th, name, font::SUBHEAD).color(th.ink))
                         .children(found.map(|repo| {
                             let mut detail = visibility(th, repo.private).to_owned();
                             if let Some(branch) = &repo.default_branch {

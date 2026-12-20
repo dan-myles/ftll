@@ -264,7 +264,7 @@ pub(super) fn editor(s: &State, th: &Theme, edit: &Edit, window: (f32, f32)) -> 
         .label(title.clone())
         .w(width)
         .gap(18.)
-        .child(text::line(th, title, brand::geist(24., 480., 36.)).color(th.ink))
+        .child(text::line(th, title, font::HEADING).color(th.ink))
         .child(
             col()
                 .gap(8.)

@@ -156,7 +156,7 @@ pub(super) fn provider_line(th: &Theme, id: &str, name: &str) -> El {
         .center_y()
         .children(provider::mark(th, id, 36.))
         .child(
-            text::para(th, name, brand::geist(16., 500., 22.))
+            text::para(th, name, font::SUBHEAD)
                 .color(th.ink)
                 .grow(1.)
                 .min_w(0.)
@@ -356,11 +356,7 @@ pub(crate) fn sign_in(s: &State, th: &Theme, flow: &Flow) -> El {
                             .grow(1.)
                             .min_w(0.)
                             .gap(3.)
-                            .child(
-                                text::para(th, title, brand::geist(16., 500., 22.))
-                                    .color(th.ink)
-                                    .wrap_anywhere(),
-                            )
+                            .child(text::para(th, title, font::SUBHEAD).color(th.ink).wrap_anywhere())
                             .child(description(th, detail)),
                     ),
             )

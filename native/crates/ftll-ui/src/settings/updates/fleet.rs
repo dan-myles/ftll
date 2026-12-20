@@ -587,7 +587,7 @@ pub(super) fn list(s: &State, th: &Theme, status: &Status) -> El {
                     text::line(
                         th,
                         localized!(th, "Fleet versions", "Versiones de la flota"),
-                        brand::geist(18., 490., 27.),
+                        font::SUBHEAD,
                     )
                     .color(th.ink),
                 )
@@ -895,7 +895,7 @@ pub(crate) fn sheet(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
                         .w_full()
                         .center_y()
                         .child(
-                            text::para(th, title, brand::geist(24., 490., 33.))
+                            text::para(th, title, font::HEADING)
                                 .color(th.ink)
                                 .grow(1.)
                                 .shrink(),

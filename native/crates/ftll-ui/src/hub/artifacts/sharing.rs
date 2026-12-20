@@ -86,7 +86,7 @@ fn content(s: &State, th: &Theme, panel: &SharePanel, open: &Opened) -> El {
         .gap(21.)
         .role("dialog")
         .label(title.clone())
-        .child(text::clipped(th, title, brand::geist(24., 480., 36.)).color(p.foreground));
+        .child(text::clipped(th, title, font::HEADING).color(p.foreground));
     let cancel = theme::button(th, "share-cancel", th.tr("Cancel"), Tone::Quiet)
         .press_on_return()
         .on_press(close);

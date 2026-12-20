@@ -2,7 +2,7 @@
 
 use crate::i18n::Translate;
 use crate::theme::font;
-use ftll_design::theme::brand::{self, geist, palette};
+use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::sidebar::{ProjectColor, ProjectIcon, project_name};
 use ftll_protocol::{Command, ProjectId};
 use rune::{El, TextEdit, col, el, row, text_input};
@@ -126,7 +126,7 @@ pub(super) fn details(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
             .to_string();
         let mark = match project.sidebar.icon {
             Some(icon) => rune::icon(glyph(icon), icon::RAIL).color(p.background),
-            None => text::line(th, monogram, geist(21., 600., 32.)).color(p.background),
+            None => text::line(th, monogram, font::HEADING).color(p.background),
         };
         // origin can include credentials. Show a shareable address or only its repository key.
         let remote = match project.remote.as_deref() {

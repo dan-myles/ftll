@@ -726,7 +726,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             text::line(
                 th,
                 localized!(th, "Stored on this Mac", "Guardado en este Mac"),
-                brand::geist(18., 520., 27.),
+                font::SUBHEAD,
             )
             .color(th.ink),
         )

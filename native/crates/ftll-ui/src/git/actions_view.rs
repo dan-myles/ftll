@@ -532,7 +532,7 @@ fn sheet(s: &State, th: &Theme) -> El {
                     if review {
                         text::IMAGE_TITLE
                     } else if create {
-                        brand::geist(24., 480., 36.)
+                        font::HEADING
                     } else {
                         text::TITLE
                     },

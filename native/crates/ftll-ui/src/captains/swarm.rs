@@ -365,7 +365,7 @@ fn waiting(s: &State, th: &Theme, item: &wire::Item) -> Option<El> {
                         )
                         .color(p.signal),
                     )
-                    .child(text::clipped(th, question, brand::geist(16., 400., 24.)).color(p.foreground)),
+                    .child(text::clipped(th, question, font::BODY).color(p.foreground)),
             )
             .child(
                 theme::button(th, "batch-review", th.tr("Review"), Tone::Primary).on_press(
@@ -405,7 +405,7 @@ fn results(s: &State, th: &Theme, batch: &Batch, now: i64) -> Vec<El> {
             .h(56.)
             .w_full()
             .center_y()
-            .child(text::line(th, title, brand::geist(17., 520., 26.)).color(p.foreground))
+            .child(text::line(th, title, font::SUBHEAD).color(p.foreground))
             .child(el().grow(1.))
             .children((n > 6).then(|| {
                 let label = if all {
@@ -610,7 +610,7 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
                     "batch-view-landed",
                     rollup.landed(),
                     rollup.total(),
-                    brand::geist(34., 450., 51.).features("'tnum' 1"),
+                    font::DISPLAY.features("'tnum' 1"),
                     p.foreground,
                 ))
                 .child(

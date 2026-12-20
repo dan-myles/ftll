@@ -433,10 +433,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                         .w_full()
                         .max_w(940.)
                         .gap(4.)
-                        .child(
-                            text::line(th, th.tr("Threads"), brand::geist(32., 450., 40.))
-                                .color(p.foreground),
-                        )
+                        .child(text::line(th, th.tr("Threads"), font::DISPLAY).color(p.foreground))
                         .child(
                             text::line(
                                 th,

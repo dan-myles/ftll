@@ -248,7 +248,7 @@ fn machine(s: &State, th: &Theme, m: &FleetMachine) -> El {
                 .grow(1.)
                 .gap(3.)
                 .child(
-                    text::clipped(th, name, brand::geist(16., 510., 24.))
+                    text::clipped(th, name, font::SUBHEAD)
                         .help(name.to_owned())
                         .color(p.foreground),
                 )

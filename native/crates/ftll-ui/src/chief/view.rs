@@ -304,7 +304,7 @@ fn stack() -> El {
 
 fn heading(th: &Theme, label: &str) -> El {
     row().w_full().center_y().gap(12.).child(
-        text::line(th, label, brand::geist(26., 480., 39.))
+        text::line(th, label, font::HEADING)
             .color(palette(th).foreground)
             .grow(1.)
             .shrink(),
@@ -321,7 +321,7 @@ fn title(th: &Theme, label: &str, tail: impl Into<String>) -> El {
         .center_y()
         .gap(12.)
         .child(
-            text::line(th, label, brand::geist(16., 550., 24.))
+            text::line(th, label, font::SUBHEAD)
                 .color(palette(th).foreground)
                 .grow(1.),
         )
@@ -375,8 +375,8 @@ fn section(th: &Theme) -> El {
 /// The speaker's gutter.
 pub(crate) const GUTTER: f32 = 56.0;
 /// Iris's words, and yours.
-pub(crate) const VOICE: rune::TextStyle = brand::geist(21., 450., 29.);
-pub(crate) const ASKED: rune::TextStyle = brand::geist(18., 450., 25.);
+pub(crate) const VOICE: rune::TextStyle = font::HEADING;
+pub(crate) const ASKED: rune::TextStyle = font::LEAD;
 const YOU: rune::TextStyle = font::BODY_STRONG;
 
 /// Only Construct’s own replies carry its mark. A nested agent speaks for itself. The time is
@@ -673,7 +673,7 @@ fn memory(s: &State, th: &Theme) -> El {
                 .w_full()
                 .center_y()
                 .child(
-                    text::line(th, label, brand::geist(18., 540., 27.))
+                    text::line(th, label, font::SUBHEAD)
                         .color(palette(th).foreground)
                         .grow(1.),
                 )

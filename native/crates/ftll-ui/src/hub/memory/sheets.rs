@@ -131,7 +131,7 @@ fn sheet(th: &Theme, key: &str, heading: &str) -> El {
                 .center_y()
                 .gap(12.)
                 .child(
-                    text::para(th, heading.to_owned(), brand::geist(24., 480., 36.))
+                    text::para(th, heading.to_owned(), font::HEADING)
                         .color(th.ink)
                         .grow(1.)
                         .min_w(0.)

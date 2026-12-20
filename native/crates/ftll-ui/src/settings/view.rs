@@ -501,7 +501,7 @@ pub(super) fn fleet_rows(s: &State, th: &Theme, interactive: bool) -> Option<El>
                         .w(0.)
                         .gap(3.)
                         .child(
-                            text::clipped(th, name, brand::geist(16., 510., 24.))
+                            text::clipped(th, name, font::SUBHEAD)
                                 .color(th.ink)
                                 .help(name.to_owned()),
                         )
@@ -1965,7 +1965,7 @@ fn tool_form(s: &State, th: &Theme, form: &tools::Form) -> El {
                 .center_y()
                 .gap(12.)
                 .child(
-                    text::para(th, title, brand::geist(24., 480., 36.))
+                    text::para(th, title, font::HEADING)
                         .color(th.ink)
                         .grow(1.)
                         .shrink()

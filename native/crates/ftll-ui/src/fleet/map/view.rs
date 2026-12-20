@@ -711,7 +711,7 @@ fn bar(s: &State, th: &Theme, w: f32, h: f32) -> El {
                 .focusable(true)
                 .press_on_return()
                 .hit()
-                .child(text::line(th, words, brand::geist(18., 400., 21.)).color(palette.muted_foreground)),
+                .child(text::line(th, words, font::LEAD).color(palette.muted_foreground)),
             th.hover,
         )
         .on_press(act)

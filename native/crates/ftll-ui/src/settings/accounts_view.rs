@@ -177,7 +177,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                     .border_sides(glass::TOP, th.line)
                     .pt(23.)
                     .gap(9.)
-                    .child(text::para(th, heading, brand::geist(16., 520., 24.)).color(th.ink))
+                    .child(text::para(th, heading, font::SUBHEAD).color(th.ink))
                     .child(text::para(th, detail, font::TEXT).max_w(680.).color(th.ink2))
                     .child(row().child(switch())),
             );
@@ -252,7 +252,7 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
         .center_y()
         .flex_wrap()
         .child(
-            text::para(th, acc::login_label(s, a), brand::geist(16., 500., 22.))
+            text::para(th, acc::login_label(s, a), font::SUBHEAD)
                 .color(th.ink)
                 .wrap_anywhere()
                 .shrink(),

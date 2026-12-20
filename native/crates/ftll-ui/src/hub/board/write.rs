@@ -318,7 +318,7 @@ pub(crate) fn overlay(s: &State, th: &Theme) -> El {
                     row()
                         .w_full()
                         .center_y()
-                        .child(text::line(th, heading, brand::geist(24., 480., 36.)).color(th.ink))
+                        .child(text::line(th, heading, font::HEADING).color(th.ink))
                         .child(el().grow(1.))
                         .child(
                             parts::icon_button(th, &icon::X, th.tr("Cancel"))

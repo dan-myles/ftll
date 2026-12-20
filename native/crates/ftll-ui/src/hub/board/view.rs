@@ -379,7 +379,7 @@ fn columns(th: &Theme, page: &BoardPage) -> El {
                     .child(el().grow(1.))
                     .children(waiting.then(|| parts::mark(th, Status::Waiting))),
             )
-            .child(text::para(th, task.title.clone(), brand::geist(16., 400., 25.)).color(p.foreground))
+            .child(text::para(th, task.title.clone(), font::BODY).color(p.foreground))
             .child(text::para(th, meta, font::UI).color(p.muted_foreground));
         // Changing lanes gives the task a new parent. Clear its old copy
         // at once and let the rows below make room for it.
@@ -649,13 +649,9 @@ fn detail(s: &State, th: &Theme, d: &TaskDetail, now: i64) -> El {
             theme::button(th, "board-back", th.tr("All tasks"), Tone::Quiet)
                 .on_press(|s: &mut State| s.board_open(None)),
         ),
-        text::para(
-            th,
-            format!("#{} {}", task.seq, task.title),
-            brand::geist(24., 480., 36.),
-        )
-        .key("board-detail-title")
-        .color(th.ink),
+        text::para(th, format!("#{} {}", task.seq, task.title), font::HEADING)
+            .key("board-detail-title")
+            .color(th.ink),
         row()
             .key("board-detail-facts")
             .gap(space::X2)
@@ -919,7 +915,7 @@ fn empty(th: &Theme, active: bool) -> El {
         .center()
         .gap(16.)
         .pb(40.)
-        .child(text::line(th, th.tr("No tasks on the board"), brand::geist(30., 480., 45.)).color(th.ink))
+        .child(text::line(th, th.tr("No tasks on the board"), font::DISPLAY).color(th.ink))
         .child(
             text::para(
                 th,

@@ -2,7 +2,7 @@
 //! queue. Opening an option drafts a choice. Only Submit sends it.
 
 use crate::theme::font;
-use ftll_design::theme::brand::{self, palette};
+use ftll_design::theme::brand::palette;
 use ftll_protocol::{TurnItemBody, queue::Line};
 use rune::{El, ScrollSpec, col, el, row};
 
@@ -41,19 +41,13 @@ pub(crate) fn catch_up(s: &State, th: &Theme) -> Option<El> {
             col()
                 .w_full()
                 .gap(9.)
-                .child(
-                    text::line(th, th.tr("Since you left"), brand::geist(34., 450., 51.)).color(p.foreground),
-                )
+                .child(text::line(th, th.tr("Since you left"), font::DISPLAY).color(p.foreground))
                 .child(text::line(th, span, font::TEXT).color(p.muted_foreground)),
         )
         .child(super::view::signature(th, Some(end)).key("chief-brief-signature"))
         .child(
-            text::para(
-                th,
-                crate::queue::view::counts(th, brief, queue.total),
-                brand::geist(16., 400., 26.),
-            )
-            .color(p.foreground),
+            text::para(th, crate::queue::view::counts(th, brief, queue.total), font::BODY)
+                .color(p.foreground),
         );
     if let Some(entry) = queue
         .entries
@@ -237,7 +231,7 @@ pub(crate) fn request(s: &State, th: &Theme) -> Option<El> {
                             .shrink(),
                     ),
             )
-            .child(text::para(th, &entry.title, brand::geist(17., 500., 26.)).color(p.foreground))
+            .child(text::para(th, &entry.title, font::SUBHEAD).color(p.foreground))
             .child(actions),
     )
 }

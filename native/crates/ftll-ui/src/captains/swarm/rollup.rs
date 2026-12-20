@@ -1,5 +1,6 @@
 //! The named swarm's batch sidebar. Count actual worker threads by their assigned
 //! machines. Queued tasks don't yet belong to a machine.
+use crate::theme::font;
 use std::collections::BTreeMap;
 
 use ftll_design::theme::brand::{self, palette};
@@ -68,7 +69,7 @@ pub(in crate::captains) fn overview(s: &State, th: &Theme, captain: &Captain, ba
                 .w_full()
                 .gap(10.)
                 .child(text::line(th, th.tr("Goal"), text::ACTIVITY).color(p.muted_foreground))
-                .child(text::para(th, goal, brand::geist(20., 530., 30.)).color(p.foreground))
+                .child(text::para(th, goal, font::HEADING).color(p.foreground))
                 .children((!batch.settled()).then(|| {
                     motion::words(
                         th,

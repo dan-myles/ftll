@@ -121,11 +121,7 @@ pub(super) fn general(s: &State, th: &Theme) -> Vec<El> {
                 .min_w(140.)
                 .grow(1.)
                 .gap(4.)
-                .child(
-                    text::para(th, &home, brand::geist(29., 480., 43.))
-                        .color(th.ink)
-                        .wrap_anywhere(),
-                )
+                .child(text::para(th, &home, font::DISPLAY).color(th.ink).wrap_anywhere())
                 .child(text::para(th, detail, font::TEXT).color(th.ink2)),
         )
         .child(

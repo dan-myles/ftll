@@ -105,7 +105,7 @@ pub fn card(s: &State, th: &Theme) -> El {
                     .gap(21.)
                     .role("dialog")
                     .label(title.clone())
-                    .child(text::line(th, title, brand::geist(24., 480., 36.)).color(p.foreground))
+                    .child(text::line(th, title, font::HEADING).color(p.foreground))
                     .child(text::para(th, warning, brand::BODY).color(p.foreground))
                     .children(path.map(|path| {
                         col()

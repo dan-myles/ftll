@@ -145,7 +145,7 @@ fn heading(s: &State, th: &Theme, hub: &Hub) -> El {
                 .shrink()
                 .min_w(0.)
                 .gap(4.)
-                .child(text::para(th, goal, brand::geist(29., 480., 43.)).color(p.foreground))
+                .child(text::para(th, goal, font::DISPLAY).color(p.foreground))
                 .child(motion::words(
                     th,
                     text::para(th, facts.join(" · "), LABEL)

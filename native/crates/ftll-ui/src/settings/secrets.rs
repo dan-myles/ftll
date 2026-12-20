@@ -704,11 +704,7 @@ fn vault_status(th: &Theme, overview: &Overview, name: &str, blocked: usize) -> 
                             .gap(9.)
                             .center_y()
                             .flex_wrap()
-                            .child(
-                                text::para(th, store_name, brand::geist(17., 540., 26.))
-                                    .color(th.ink)
-                                    .shrink(),
-                            )
+                            .child(text::para(th, store_name, font::SUBHEAD).color(th.ink).shrink())
                             .child(parts::lamp(th, parts::Lamp::Live, 7.))
                             .child(text::line(th, th.tr("Ready"), font::META).color(brand::palette(th).live)),
                     )
@@ -771,7 +767,7 @@ fn vault_status(th: &Theme, overview: &Overview, name: &str, blocked: usize) -> 
                     .gap(12.)
                     .child(parts::lamp(th, parts::Lamp::Signal, 7.))
                     .child(
-                        text::para(th, title, brand::geist(18., 520., 27.))
+                        text::para(th, title, font::SUBHEAD)
                             .color(th.ink)
                             .grow(1.)
                             .shrink(),
