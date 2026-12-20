@@ -137,6 +137,10 @@ impl Core {
             &dir.join(DATABASE),
             &[
                 &COMMANDER,
+                // SQLite reparses the schema on each ADD COLUMN. Run these independent
+                // migrations while a new database still has few tables.
+                &crate::feedback::ISSUES,
+                &crate::chief::CHIEF,
                 &crate::repos::edits::SUBJECT,
                 &crate::repos::create::SUBJECT,
                 &crate::auth::TRUST,
@@ -181,12 +185,8 @@ impl Core {
                 &crate::provision::SUBJECT,
                 // Portable secrets (K2)
                 &crate::secrets::SECRETS,
-                // Issues agents file (I1)
-                &crate::feedback::ISSUES,
                 // Autopilot (AP1)
                 &crate::autopilot::SUBJECT,
-                // The Chief of Staff (C1)
-                &crate::chief::CHIEF,
                 // The generative canvas (G1)
                 &crate::canvas::CANVAS,
             ],
