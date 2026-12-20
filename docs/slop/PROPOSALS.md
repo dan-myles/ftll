@@ -102,3 +102,19 @@ caller. The client, commander and CLI keep theirs, since they word text for othe
 changes a few messages slightly (the "?." case, and capitals in create's), so it wants a yes.
 Onboarding's copy is identical to accounts' and goes first, once O2's sweep lands.
 
+## P7. A type scale for `ftll-ui` (open, 2026-12-19)
+
+**What.** `ftll-ui` (outside scenes) calls `brand::geist` and `brand::mono` with inline numbers 524
+times, in 101 distinct size, weight and line-height combinations, 57 of them used once. Sizes run
+11, 11.5, 12, 12.5, 13, 13.5, 14 and on up to 34 (20 sizes), and there are 15 weights (400, 425,
+450, 480, 500, 510, 550 and more). Code mode's new files added 65 of these. `ftll-design` already
+names a few per subject (`theme::files`, `theme::terminal`, `theme::text`), but most screens pick
+their own.
+
+**Proposal.** A hand-picked scale of about eight roles in `ftll_design::theme::text` (body, body
+strong, label, meta mono, code, title, heading, figure), taken from the combinations Paper's boards
+use most, and every inline spec moved onto the nearest role. Half-point sizes and in-between weights
+go. This moves pixels on most screens, so it is a design call for the coordinator. Once it lands,
+check 8 in `scripts/slop-check.sh` would fail on an inline `brand::geist(` or `brand::mono(` with
+numbers outside `ftll-design`, as a ratchet on the count (PATTERNS 5).
+

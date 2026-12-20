@@ -2,6 +2,40 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-19, run 8
+
+**Since run 7.** C1's Code mode shell (the sidebar, the floating mode rail, the composer, the thread
+and `theme/code.rs`), G1's full-screen Construct mode (`chief/shell.rs`), docked terminals, the
+review inspector, and two canvas confirm fixes.
+
+**Scope.** Main from `aced055a2` to `7d75f5696` (11 commits, about 4,000 lines). Deep area:
+`ftll-link`.
+
+**Found.**
+- The guards held: `scripts/slop-check.sh` passes, and copied Rust is 0.43%. The new UI is 0.16%
+  copied, with no TODOs and no off-token colours (the swatches all live in `theme/code.rs`).
+- Inbox was offered twice in Code mode: a row in the sidebar under New thread, with its count, and
+  a key on the mode rail, with the same count as a badge. Paper's Code boards (`code-mode/01` to
+  `07`) draw Inbox only in the sidebar, and its Construct board (`construct-mode/overnight`, 01)
+  has no Inbox on the rail. The `view.inbox` key and the menu still reach it from Construct mode.
+- The type scale has drifted: 101 distinct inline type specs in `ftll-ui`, 65 of them added by Code
+  mode (P7).
+- Search is also both a rail key and a sidebar icon, and Paper's rail doesn't show it either. That
+  one wasn't asked about, so it went to the coordinator.
+- DESIGN.md §17 still described the old six-key rail with Inbox at the top.
+- `ftll-link`: no TODOs, one `#[expect]` with a reason, 0.53% copied. The copy was the timed flush
+  in the link's and a lane's write loops.
+
+**Fixed.**
+- The rail's Inbox key and its badge are gone (`sidebar/rail.rs`), and DESIGN.md §17 and the
+  motion table describe the rail as built. Snaps before and after, Code and Construct, dark and
+  light, are in the worktree's `.snaps/`.
+- `ftll-link`: one `flush` helper beside `put`, the same message ("a flush stalled") for both loops.
+
+**Guards.** None this run. P7 names the check that would follow a type scale.
+
+**Research.** Refactoring UI on type scales (PATTERNS 9).
+
 ## 2026-12-19, run 7
 
 **Since run 6.** Two commits: the swarm's refused-thread retry (`aced055a2`) and a sooner OpenCode

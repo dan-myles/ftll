@@ -7,10 +7,10 @@ in the same pull request as its log entry.
 
 | | |
 | --- | --- |
-| Last run | 2026-12-19 (run 7) |
-| Main reviewed up to | `aced055a2` |
-| This run's deep area | `native/crates/ftll-keychain` |
-| Next deep area | `native/crates/ftll-link` |
+| Last run | 2026-12-19 (run 8) |
+| Main reviewed up to | `7d75f5696` |
+| This run's deep area | `native/crates/ftll-link` |
+| Next deep area | `native/crates/ftll-mcp` |
 
 ## Rotation
 

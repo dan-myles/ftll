@@ -167,3 +167,18 @@ new kind of failure, or another warning from the same crate, still shows at once
 **Left.** journald's volume limit: it drops whatever comes after the burst, real errors included.
 Raising the crate's level to `error` would have hidden its socket and actor failures too. A
 rate-limit crate would add a dependency for one table of one entry.
+
+## 9. Pick a type scale by hand, before the screens (2026-12-19)
+
+**Found.** 101 distinct inline type specs in `ftll-ui` (P7).
+
+**Source.** Refactoring UI (Wathan and Schoger), "Establish a type scale": most interfaces use too
+many font sizes. Define a restrictive scale in advance, and for interfaces pick the values by hand
+rather than from a ratio. Input, not gospel.
+
+**Took.** A small hand-picked scale, defined once in `ftll-design`, that screens choose from by role.
+
+**Left.** The modular (ratio) scale the book also describes: it produces fractional sizes, and
+Paper's boards already settle on whole points. The book's example values too: FTLL's sizes come from
+Paper, not from the book.
+
