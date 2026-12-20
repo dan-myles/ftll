@@ -269,9 +269,9 @@ history and New thread. Over the conversation, the project comes before the titl
 state stays beside the tools at the far end. Tabs take the title's place with the sidebar
 closed. The alternative frames in the scene catalogue remain available for comparison.
 
-The rail holds keys for Construct, Code, Swarms, Machines, Issues and Search, with
-Settings at the foot. Inbox and its count of unanswered requests sit in the Code sidebar
-below New thread, not on the rail. The rail stays in place when the list folds away. The title bar and rail
+The rail holds keys for Construct, Code, Swarms, Machines and Issues, with Settings at
+the foot. Inbox and its count of unanswered requests sit in the Code sidebar below New
+thread, and Search is the sidebar's search button and ⌘⇧F; neither is on the rail. The rail stays in place when the list folds away. The title bar and rail
 share a ground and meet at a square joint. The sidebar shows the connected construct beside the wordmark.
 
 A new install starts with a solid panel. The optional Match theme setting prints Pillars of Creation in dark mode and Sounion at sunset in light mode.

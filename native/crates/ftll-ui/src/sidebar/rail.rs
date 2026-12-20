@@ -14,13 +14,12 @@ enum Destination {
     Swarms,
     Issues,
     Machines,
-    Search,
     Settings,
 }
 
 use Destination::*;
 
-const KEYS: [Destination; 6] = [Construct, Code, Swarms, Machines, Issues, Search];
+const KEYS: [Destination; 5] = [Construct, Code, Swarms, Machines, Issues];
 
 fn active(s: &State) -> Destination {
     if s.chief_visible() {
@@ -34,14 +33,11 @@ fn active(s: &State) -> Destination {
     } else if s.swarms.open {
         Swarms
     } else {
-        match s.sidebar.view {
-            View::Inbox | View::Threads => Code,
-            View::Search => Search,
-        }
+        Code
     }
 }
 
-fn show_code(s: &mut State, tx: &mut Tx, view: View) {
+fn show_code(s: &mut State, tx: &mut Tx) {
     let chief = s.chief_selected();
     s.show_thread_pane();
     if chief {
@@ -59,10 +55,7 @@ fn show_code(s: &mut State, tx: &mut Tx, view: View) {
             s.deselect();
         }
     }
-    if view != View::Threads {
-        s.sidebar.reveal();
-    }
-    s.show_view(view, tx);
+    s.show_view(View::Threads, tx);
 }
 
 fn button(th: &Theme, key: Destination, on: bool) -> El {
@@ -72,7 +65,6 @@ fn button(th: &Theme, key: Destination, on: bool) -> El {
         Swarms => ("rail-swarms", Some(&icon::rail::SWARMS), "Swarms"),
         Issues => ("rail-issues", Some(&icon::rail::ISSUES), "Issues agents filed"),
         Machines => ("rail-machines", Some(&icon::rail::MACHINES), "Machines"),
-        Search => ("rail-search", Some(&icon::rail::SEARCH), "Search"),
         Settings => ("rail-settings", Some(&icon::rail::SETTINGS), "Settings"),
     };
     let label = th.tr(name).to_owned();
@@ -101,8 +93,7 @@ fn button(th: &Theme, key: Destination, on: bool) -> El {
     motion::press(base).on_press_tx(move |s: &mut State, tx: &mut Tx| match key {
         Construct if !s.chief_visible() => s.open_chief(),
         Construct => (),
-        Code => show_code(s, tx, View::Threads),
-        Search => show_code(s, tx, View::Search),
+        Code => show_code(s, tx),
         Swarms => s.toggle_swarms(),
         Issues => s.toggle_feedback(),
         Machines => s.toggle_machines(),
