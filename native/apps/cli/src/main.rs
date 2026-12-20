@@ -252,7 +252,7 @@ fn commander_tracing() {
 }
 
 fn up_role(args: Vec<String>) -> ExitCode {
-    let mut config = match up::config(args) {
+    let config = match up::config(args) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("ftll: {error}");
@@ -261,9 +261,6 @@ fn up_role(args: Vec<String>) -> ExitCode {
     };
     commander_tracing();
     service::rotate::spawn();
-    shell_path::find_opencode(&mut config.satellite.opencode);
-    // Diagnostics (N3/S5)
-    config.satellite.doctor = doctor::for_satellite(&config.parent, config.satellite.opencode.as_ref());
     match run_up(config) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

@@ -85,6 +85,13 @@ pub fn config(args: Vec<String>) -> std::io::Result<Up> {
 /// Runs the commander and the home satellite until either stops. `listening` is told the
 /// commander's address once it is bound, before the satellite starts its agents.
 pub async fn run(mut up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
+    let mut opencode = up.satellite.opencode.take();
+    let parent = up.parent.clone();
+    let lookup = tokio::task::spawn_blocking(move || {
+        crate::shell_path::find_opencode(&mut opencode);
+        let doctor = crate::doctor::for_satellite(&parent, opencode.as_ref());
+        (opencode, doctor)
+    });
     // A window from before the swap can still run the newly installed binary.
     if std::env::var_os(crate::service::rotate::LOG_VAR).is_none() {
         let root = up.parent.clone();
@@ -116,6 +123,7 @@ pub async fn run(mut up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Res
     let commander =
         ftll_commander::Commander::open_with(&commander_dir, up.satellite.machine.clone(), Some(home))
             .await?;
+    (up.satellite.opencode, up.satellite.doctor) = lookup.await.map_err(std::io::Error::other)?;
     // Auto-updates (U7)
     let home = ftll_satellite::update::Home::default();
     commander.set_updater(std::sync::Arc::new(crate::release::CommanderApply {
