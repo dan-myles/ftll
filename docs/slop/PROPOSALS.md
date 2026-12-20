@@ -124,3 +124,25 @@ with Paper's value winning where a role moves a pixel. Done as 14 roles in `ftll
 the count at zero. Fourteen rather than eight, because Paper's own boards separate these steps
 (12/13/14/15 pt text, the Construct's 18 pt question, a 17 pt headline, a 21 pt heading).
 
+## P8. `ftll-mcp`'s coverage table has no reader (open, 2026-12-20)
+
+**What.** `ftll_mcp::coverage` (646 lines) names, for every protocol command, request kind and app
+action, the agent tool action that reaches it or the reason it's left out. The tests that read it
+(against `ftll-protocol`'s source and `ftll-ui`'s action registry) went in the 2026-12-17 small-crates
+cut, so nothing reads the table now and it drifts silently. Its module doc, COMMANDER.md §1109 and
+PARITY.md's MCP row still say a test holds it, and common.md's "MCP coverage" rule leans on it.
+
+**Proposal.** Either delete it and the claims (git keeps the reasons), or keep it as the written
+record of what agents are kept from, with the claims rewritten to say no test checks it. Re-adding a
+check is out under the prototype rules. Check 9 exempts the file until this is decided.
+
+## P9. `ftll-design`'s rendered lint has no caller (open, 2026-12-20)
+
+**What.** `audit::render` (691 lines) has `lint`, `amber`, `layout`, `rows_aligned`, `min_readable`
+and `Problem`, the DESIGN-v3 §9.4 rendered checks, and no test or code calls them since the UI tests
+were cut. What is used: `MAX_BLUR_SPAN` (two screens size a blur by it) and eight row trace names.
+Its sibling `audit::source` went this run, once its last entry point did.
+
+**Proposal.** Move `MAX_BLUR_SPAN` and the trace names to `theme` (they're tokens), delete the rest of
+`audit::render`, and reword about eight comments that say "the rendered lint" does something. This
+drops a design check the prototype phase isn't running, so it wants a yes.

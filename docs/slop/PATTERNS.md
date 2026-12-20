@@ -182,3 +182,23 @@ rather than from a ratio. Input, not gospel.
 Paper's boards already settle on whole points. The book's example values too: FTLL's sizes come from
 Paper, not from the book.
 
+## 10. In a closed workspace, a `pub` item with no caller is dead; rustc won't say so (2026-12-20)
+
+**Found.** 61 `pub fn`s with no caller anywhere in `native/`, left by the 2026-12-18 test cut.
+`cargo check` was silent about all of them.
+
+**Source.** The rustc lint listing, `unreachable_pub`: it fires for "`pub` items not reachable from
+other crates", and is allow-by-default. The neighbouring `dead_code_pub_in_binary` states the rule
+behind the silence: "In library crates, public items are considered part of the crate's API and are
+not reported."
+
+**Took.** FTLL's crates have no users outside the workspace, so a reachable `pub fn` that nothing in
+`native/` names is dead even though rustc counts it as API. Check 9 in `scripts/slop-check.sh` finds
+them by name: a `pub fn` whose name is written only once in `native/`. Removing them then lets
+`dead_code` find the private helpers that only they used (a second round found 3 more, and a third
+emptied `audit::source`).
+
+**Left.** Turning on `unreachable_pub` workspace-wide: it would flag thousands of `pub` items inside
+private modules and ask for `pub(crate)` on each, a large churn for a different question (visibility,
+not use). Most of the 61 were reachable from their crate's root, so the lint wouldn't have found
+them anyway.

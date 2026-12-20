@@ -7,10 +7,10 @@ in the same pull request as its log entry.
 
 | | |
 | --- | --- |
-| Last run | 2026-12-19 (run 8) |
-| Main reviewed up to | `7d75f5696` |
-| This run's deep area | `native/crates/ftll-link` |
-| Next deep area | `native/crates/ftll-mcp` |
+| Last run | 2026-12-20 (run 9) |
+| Main reviewed up to | `48280bc49` |
+| This run's deep area | `native/crates/ftll-mcp` |
+| Next deep area | `native/crates/ftll-opencode` |
 
 ## Rotation
 
@@ -53,4 +53,5 @@ A crate added since the list was written goes in at its alphabetical place.
 | jscpd 5.4.3 | copied Rust, 0.6% ratchet | check 4 of `scripts/slop-check.sh` |
 | `#[expect]` sweep | stale lint suppressions | every `#[allow]` as `#[expect]` for one clippy run, in a scratch worktree |
 | `wc -l`, grep | size outliers, stale names, em dashes | by hand |
+| uncalled `pub fn` | dead code rustc counts as API | check 9 of `scripts/slop-check.sh` |
 | `deslop-ui`, `unslop` skills | UI snapshots and copy | over each run's changed screens and docs |

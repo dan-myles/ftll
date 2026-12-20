@@ -2,6 +2,35 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-20, run 9
+
+**Since run 8.** Three commits after the type scale: the monogram's weight, the canvas's confirms
+sharing a row under the composer (`8a7508f11`), and the Construct's migrations reordered for a faster
+first launch (`48280bc49`, each subject's steps unchanged). Nothing to fix.
+
+**Scope.** Main from `7d75f5696` to `48280bc49`. Deep area: `ftll-mcp`.
+
+**Found.**
+- `ftll-mcp`'s tools are clean: 0.17% copied, no TODOs, no suppressions. Its biggest file,
+  `coverage.rs`, has no reader since the 2026-12-17 test cut, and three docs still say a test holds
+  it (P8).
+- Across `native/`: 61 `pub fn`s whose name is written only at their definition, in 11 crates.
+  Test seams (`Core::set_clock`, `Provision::set_provider`, `set_pinner`, `set_layout`, the
+  provision mock's `with_exec`, `set_faults`, `insert_foreign`, `delete_outside`, `Ledger::in_memory`,
+  six `ftll-testkit` helpers), test-only entry points (`serve_stream`, `run_with_tools`,
+  `Store::append_events`), four scene functions no registry lists, and `audit::source`'s
+  `lint_crate`. rustc can't see them: a library's reachable `pub` items count as API (PATTERNS 10).
+- `audit::render`'s lints are test-only too, apart from one constant and the trace names (P9).
+
+**Fixed.** The 60 outside `coverage.rs` are gone (`lint_text` turned up once `lint_crate` went),
+with what only they used: two private helpers, an import, an empty `impl`, and then the rest of
+`audit::source`, which no caller was left for. Its three citations in comments now say what holds.
+914 lines out of `native/`, no behaviour change.
+
+**Guards.** Check 9 in `scripts/slop-check.sh`: a `pub fn` whose name appears only once in `native/`.
+
+**Research.** rustc's `unreachable_pub` and `dead_code_pub_in_binary` (PATTERNS 10).
+
 ## 2026-12-19, run 8 follow-up (coordinator decisions)
 
 **Fixed.**
