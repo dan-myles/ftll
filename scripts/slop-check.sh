@@ -100,4 +100,21 @@ if [ -n "$hits" ]; then
     echo "$hits" >&2
 fi
 
+# 9. A public function something calls. The 2026-12-18 test cut left 61 `pub fn`s whose name appeared
+#    nowhere else in native/: setters and mocks for deleted tests, unregistered scenes, a source lint
+#    (docs/slop PATTERNS 6). This fails on a `pub fn` whose name is written only at its definition.
+#    `ftll-mcp`'s coverage table waits on the coordinator (docs/slop P8).
+hits=$({
+    git grep -ohwE '[a-z_][a-z0-9_]*' -- 'native/*.rs' | sort | uniq -c | awk '$1 == 1 { print $2 }'
+    echo '--'
+    git grep -nE '^[[:space:]]*pub(\([a-z]+\))? (const |async )?fn [a-z_][a-z0-9_]*' \
+        -- 'native/*.rs' ':!native/crates/ftll-mcp/src/coverage.rs'
+} | awk '$0 == "--" { defs = 1; next }
+    !defs { once[$0] = 1; next }
+    { name = $0; sub(/.*fn /, "", name); sub(/[^a-z0-9_].*/, "", name); if (name in once) print }')
+if [ -n "$hits" ]; then
+    fail "A public function nothing calls; delete it with the code that needed it:"
+    echo "$hits" >&2
+fi
+
 exit $failed
