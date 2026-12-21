@@ -76,7 +76,7 @@ impl Ui {
         self.revision += 1;
     }
 
-    /// Motion (A1): whether `request` is an approval answered or a decision made.
+    /// Motion: whether `request` is an approval answered or a decision made.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
         self.answering.contains_key(request) || self.deciding.as_ref().is_some_and(|(id, _)| id == request)
     }

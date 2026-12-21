@@ -4,7 +4,7 @@
 mod supervise;
 
 /// A sink for a backend under test, and what it reports of the transcript: everything but its
-/// checkpoints (S4), which are bookkeeping and come between transcript events.
+/// checkpoints, which are bookkeeping and come between transcript events.
 pub fn transcript_events() -> (
     ftll_backend::EventSink,
     tokio::sync::mpsc::UnboundedReceiver<ftll_backend::BackendEvent>,

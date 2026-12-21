@@ -1,4 +1,4 @@
-//! Issues agents file (I1): friction a worker hit while it worked, written once, deduplicated and
+//! Issues agents file: friction a worker hit while it worked, written once, deduplicated and
 //! triaged by a person or a captain. Not Board tasks (project work an orchestrator assigns), and
 //! not GitHub issues (`crate::issues`, N3): these stay on the commander.
 //!

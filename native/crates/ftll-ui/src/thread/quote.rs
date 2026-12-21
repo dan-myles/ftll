@@ -1,4 +1,4 @@
-//! Cite a selection (N2): text selected in the transcript gets a small toolbar over it, and Quote
+//! Cite a selection: text selected in the transcript gets a small toolbar over it, and Quote
 //! brings it into the composer as a chip that goes with the next message as a block quote.
 //!
 //! The toolbar shows once a drag lets go (never while it moves), below the selected lines

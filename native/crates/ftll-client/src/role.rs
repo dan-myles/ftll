@@ -1,4 +1,4 @@
-//! What this Mac is for, as its user chose it (O2): a client of a commander elsewhere, or the
+//! What this Mac is for, as its user chose it: a client of a commander elsewhere, or the
 //! commander itself. Until a role is chosen the app starts nothing, makes no folder and probes
 //! nothing: [`crate::app_launch`] hands the window no connection at all.
 //!

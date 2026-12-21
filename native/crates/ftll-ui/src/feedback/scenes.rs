@@ -1,4 +1,4 @@
-//! Issues agents file (I1): the Issues screen's scenes, with a fleet's worth of made-up issues.
+//! Issues agents file: the Issues screen's scenes, with a fleet's worth of made-up issues.
 
 use std::collections::BTreeMap;
 

@@ -57,7 +57,7 @@ impl std::fmt::Debug for Remote {
 }
 
 impl Remote {
-    /// Connection lamp (O2): the commander's key, short, as the lamp's card shows it: its iroh key,
+    /// Connection lamp: the commander's key, short, as the lamp's card shows it: its iroh key,
     /// or its certificate's pinned fingerprint.
     pub fn key(&self) -> String {
         match &self.via {
@@ -597,7 +597,7 @@ pub fn ask_blocking(
     ))
 }
 
-/// Roles (O2): watches the LAN for commanders on a thread of its own, telling `seen` each
+/// Roles: watches the LAN for commanders on a thread of its own, telling `seen` each
 /// change, until `stop` is set (checked twice a second). Nothing is announced.
 pub fn watch_nearby(
     seen: impl Fn(ftll_link::nearby::Seen) + Send + 'static,

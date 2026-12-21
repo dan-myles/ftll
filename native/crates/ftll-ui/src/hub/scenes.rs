@@ -152,7 +152,7 @@ pub(crate) fn with_hubs(s: &mut State, hubs: Vec<Hub>) {
     });
 }
 
-/// The commander's word that an agent started each of `threads` (S5), as live shell events
+/// The commander's word that an agent started each of `threads`, as live shell events
 /// after what the shell holds.
 pub(crate) fn launched<'a>(s: &mut State, threads: impl IntoIterator<Item = &'a ThreadId>) {
     for thread in threads {

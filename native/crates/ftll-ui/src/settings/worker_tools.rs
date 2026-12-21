@@ -76,7 +76,7 @@ fn column() -> El {
     col().w(0.).grow(195.).min_w(0.).shrink().pl(16.).gap(7.)
 }
 
-/// Motion (A1): how far behind the row above a row's switches follow a default that flips, and
+/// Motion: how far behind the row above a row's switches follow a default that flips, and
 /// the most any row waits, so a long fleet still settles in a beat.
 const ROW_TURN: f32 = 0.04;
 const MOST_WAIT: f32 = 0.24;

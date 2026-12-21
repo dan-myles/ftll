@@ -81,7 +81,7 @@ pub struct Watch {
     pub orbited: bool,
     serial: u64,
     decoded: Option<u64>,
-    /// Motion (A1): the take drawn now, and the one drawn before it, which stays under the new
+    /// Motion: the take drawn now, and the one drawn before it, which stays under the new
     /// one while it fades in, so a change of take never shows the empty well between.
     pub drawn: Option<u32>,
     pub behind: Option<u32>,

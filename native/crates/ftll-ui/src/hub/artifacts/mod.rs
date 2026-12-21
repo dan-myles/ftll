@@ -58,7 +58,7 @@ pub struct Opened {
     pub version: Version,
     pub text: Option<String>,
     pub comments: Vec<Comment>,
-    /// The Board tasks that link it (S5).
+    /// The Board tasks that link it.
     pub tasks: Vec<ftll_protocol::hub::board::TaskRef>,
 }
 

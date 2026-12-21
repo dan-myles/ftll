@@ -113,9 +113,9 @@ const RECOVERY_RETRY: Backoff = Backoff {
 const SNAPSHOT_TRIES: u32 = 4;
 /// How long a run whose server died waits for the next server to say how it ended.
 const ORPHAN_LIMIT: Duration = Duration::from_secs(120);
-/// Server deaths a task remembers to split the periods replays find (S4), at most.
+/// Server deaths a task remembers to split the periods replays find, at most.
 const DEATHS_KEPT: usize = 16;
-/// Later prompts of periods a replay settled, kept for their own replays (S4), at most.
+/// Later prompts of periods a replay settled, kept for their own replays, at most.
 const STEERED_IN_KEPT: usize = 256;
 /// Subagent starts a task remembers for its Stops, at most; past it only the latest periods'.
 const BIRTHS_KEPT: usize = 4096;
@@ -375,7 +375,7 @@ impl Options {
     }
 }
 
-/// A session the daemon keeps, with the mark its last [`BackendEventKind::Checkpoint`] gave (S4).
+/// A session the daemon keeps, with the mark its last [`BackendEventKind::Checkpoint`] gave.
 pub type Known = (SessionId, Option<String>);
 
 /// Where a session's events have been accounted up to; kept after its task is evicted.
@@ -1226,9 +1226,9 @@ struct Session {
     /// has the period's work.
     steered_in: HashSet<String>,
     /// When servers this session ran on died, on their clocks, newest last: a period one killed
-    /// ends there, and what is stored after is a later period's (S4).
+    /// ends there, and what is stored after is a later period's.
     deaths: Vec<f64>,
-    /// Withdrawals out with no answer yet, by prompt id (S4).
+    /// Withdrawals out with no answer yet, by prompt id.
     withdrawals_out: BTreeSet<String>,
 }
 

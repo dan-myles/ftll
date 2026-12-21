@@ -135,7 +135,7 @@ pub struct Onboarding {
     pub installing: Ask,
     // Project
     pub project: Option<Project>,
-    /// Repos, not folders (G1): the address typed for the first project.
+    /// Repos, not folders: the address typed for the first project.
     pub repo: rune::TextEdit,
     /// Keep the first choice until another repository finishes cloning.
     another_repo: bool,
@@ -173,7 +173,7 @@ pub struct Onboarding {
 }
 
 impl Onboarding {
-    /// Motion (A1): whether `request` is one the step on screen waits on: the doctor's check, a
+    /// Motion: whether `request` is one the step on screen waits on: the doctor's check, a
     /// fix, a scan, an apply, an install, an agent added, a pairing link, the machines that
     /// joined. Not `setup.state`, the first value the steps are built from.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
@@ -192,7 +192,7 @@ impl Onboarding {
         .any(|ask| ask.is(request))
     }
 
-    /// Dogfood follow-ups (F3): the commander's FTLL folder, as the commander named it; the
+    /// Dogfood follow-ups: the commander's FTLL folder, as the commander named it; the
     /// default until it answered.
     pub fn folder(&self) -> &str {
         self.folder.as_deref().unwrap_or("~/.ftll")
@@ -204,7 +204,7 @@ impl Onboarding {
         self.open && self.joining_from.as_ref().is_some_and(|from| *from != machine.0)
     }
 
-    /// BYOK (K1): whether "Connect an account" shows ([`Step::Accounts`], after the agent check).
+    /// BYOK: whether "Connect an account" shows ([`Step::Accounts`], after the agent check).
     pub fn connect(&self) -> bool {
         self.step == Step::Accounts
     }
@@ -430,7 +430,7 @@ impl State {
         })
     }
 
-    /// Changing role (O2): setup opens on its Connect step for a Mac that just became a client;
+    /// Changing role: setup opens on its Connect step for a Mac that just became a client;
     /// whichever commander answers next is the one it joined.
     pub fn onboard_as_client(&mut self) {
         let ob = &mut self.onboarding;
@@ -447,7 +447,7 @@ impl State {
         self.open_connect();
     }
 
-    /// Changing role (O2): setup waits for the commander this Mac just started, then goes on as
+    /// Changing role: setup waits for the commander this Mac just started, then goes on as
     /// the welcome's "This Mac is the commander" does.
     pub fn onboard_starting_commander(&mut self) {
         let ob = &mut self.onboarding;
@@ -921,7 +921,7 @@ impl State {
         }
     }
 
-    /// Dogfood follow-ups (F3): keeps every found item, or none.
+    /// Dogfood follow-ups: keeps every found item, or none.
     pub fn keep_all(&mut self, keep: bool) {
         if self.onboarding.applying.busy() || self.onboarding.imported.is_some() {
             return;
@@ -932,7 +932,7 @@ impl State {
         };
     }
 
-    /// Dogfood follow-ups (F3): keeps every item found in the tool named `source`, or none of
+    /// Dogfood follow-ups: keeps every item found in the tool named `source`, or none of
     /// them; the other tools' stay as they are.
     pub fn keep_group(&mut self, source: &str, keep: bool) {
         if self.onboarding.applying.busy() || self.onboarding.imported.is_some() {
@@ -1018,7 +1018,7 @@ impl State {
 
     // Project
 
-    /// Repos, not folders (G1): the first project is a repository, added by its address. The
+    /// Repos, not folders: the first project is a repository, added by its address. The
     /// commander clones it on the home machine from its own copy.
     pub fn onboarding_repo(&mut self) {
         if self.onboarding.adding.busy() {

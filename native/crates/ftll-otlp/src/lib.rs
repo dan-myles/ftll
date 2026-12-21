@@ -1,4 +1,4 @@
-//! Local-only OpenTelemetry export (N3/S5). FTLL collects nothing about how it is used; this is
+//! Local-only OpenTelemetry export. FTLL collects nothing about how it is used; this is
 //! for a person who runs their own collector (Jaeger, an OpenTelemetry Collector, Grafana Alloy)
 //! on the commander's machine and wants to see what the commander does.
 //!

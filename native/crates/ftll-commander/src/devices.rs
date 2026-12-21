@@ -410,7 +410,7 @@ async fn finish_release(commander: &Arc<Commander>, row: &Row) -> Result<(), Rpc
     Ok(())
 }
 
-/// Sets `tool` up on `machine`: Simlock on an online device host, or (B1) Baku on a machine
+/// Sets `tool` up on `machine`: Simlock on an online device host, or Baku on a machine
 /// Baku has a build for.
 pub async fn setup(
     commander: &Arc<Commander>,

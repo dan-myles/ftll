@@ -1,4 +1,4 @@
-//! Dogfood follow-ups (F3): the default model after the first account.
+//! Dogfood follow-ups: the default model after the first account.
 //!
 //! A fresh install starts new threads on OpenCode's free fallback (`opencode/big-pickle`). When
 //! the first account is connected (in onboarding or Settings) and the default is still that

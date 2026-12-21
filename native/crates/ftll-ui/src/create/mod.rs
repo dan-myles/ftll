@@ -1,4 +1,4 @@
-//! New and publish (N1): a project from nothing (a folder, `git init`, a README and a first
+//! New and publish: a project from nothing (a folder, `git init`, a README and a first
 //! commit, on the machine the person picks), and a project's repository made on GitHub and
 //! pushed, through the Construct's mirror. Both are asked of the commander; nothing here touches a
 //! machine.

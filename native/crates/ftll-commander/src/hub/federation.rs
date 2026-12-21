@@ -1,4 +1,4 @@
-//! Swarms talking across projects (H11): `list_hubs` and `message_project`.
+//! Swarms talking across projects: `list_hubs` and `message_project`.
 //!
 //! - **Who.** Any agent may list the swarms. Only a swarm's orchestrator, as its link names it,
 //!   messages another project's; a project that turned messages off (`accept_messages: false`)

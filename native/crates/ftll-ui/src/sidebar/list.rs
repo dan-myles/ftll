@@ -1,4 +1,4 @@
-//! The sidebar's list, virtualised: with 10,000 threads an overlay frame took ~690 ms (U1),
+//! The sidebar's list, virtualised: with 10,000 threads an overlay frame took ~690 ms,
 //! because the sidebar built and drew every row whatever was open.
 //!
 //! [`Index`] flattens what [`Layout`] lists (headings, swarms, project headers, thread rows) into
@@ -368,7 +368,7 @@ impl Keep {
     /// The list after the event moved a thread in a closed fold (Snoozed, Settled) to the top of
     /// the shell: it has no row, so no row or key changes. Every place it passed shifts by one and
     /// it leads its fold, in the list kept, whose version stays: Rune keeps every row's key, and
-    /// nothing is built again (Q2). A long-lived swarm settles thousands of threads, and a PR or an
+    /// nothing is built again. A long-lived swarm settles thousands of threads, and a PR or an
     /// unread mark still moves one. `Err` gives the event back when it isn't such a move.
     fn refolded(self, s: &State) -> Result<(), Keep> {
         let shell = &s.store.shell;
@@ -648,7 +648,7 @@ impl Keep {
 /// How many things wait on you: threads asking for an approval or an answer, and swarms with an
 /// agent asking or a brake tripped. The one number behind the rail's badge, the dock's badge and
 /// the home's headline. A failed thread isn't waiting on you. When the commander's decision queue
-/// (H4) is in the store, this counts its entries.
+/// is in the store, this counts its entries.
 pub fn waiting_on_you(s: &State) -> usize {
     // Outbox and the decision queue: with a commander's queue, the count is its total: approvals,
     // questions, swarm notices, alerts, and (Board) review rounds and questions only you can settle.

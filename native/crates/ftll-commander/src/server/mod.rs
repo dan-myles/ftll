@@ -103,7 +103,7 @@ pub struct Commander {
     fleet: crate::fleet::Live,
     // Hub core
     hub: crate::hub::Signal,
-    /// The hubs' last snapshot, shared by every client watching them (Q2).
+    /// The hubs' last snapshot, shared by every client watching them.
     hub_shared: crate::hub::Shared,
     // Outbox and the decision queue
     queue: crate::hub::Signal,
@@ -417,7 +417,7 @@ impl Commander {
         &self.loadouts
     }
 
-    /// Agents' visuals (V1).
+    /// Agents' visuals.
     pub fn visuals(&self) -> &crate::visual::Visuals {
         &self.visuals
     }

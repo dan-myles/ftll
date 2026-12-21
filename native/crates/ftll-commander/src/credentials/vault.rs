@@ -379,7 +379,7 @@ pub fn broken(
     Ok(true)
 }
 
-/// Runs on `machine` used these accounts (S5). Only accounts in its scope count, and never a time
+/// Runs on `machine` used these accounts. Only accounts in its scope count, and never a time
 /// later than `now`.
 pub fn used(
     core: &mut Core,

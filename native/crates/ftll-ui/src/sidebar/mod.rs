@@ -145,7 +145,7 @@ pub struct Sidebar {
     // Design hill-climb
     /// How the threads are grouped. Lasts as long as the window.
     pub grouping: layout::Grouping,
-    /// Working section (N1): running threads gather at the top. A device setting.
+    /// Working section: running threads gather at the top. A device setting.
     pub working: bool,
     /// The time rows measure "ago" from, in ms; `None` reads the clock. Scenes and tests set it.
     pub clock: Option<i64>,

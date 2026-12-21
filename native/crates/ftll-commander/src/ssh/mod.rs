@@ -1,4 +1,4 @@
-//! SSH bootstrap (P2): adding a machine over SSH (`machine.ssh_add`, `ftll machines add --ssh`,
+//! SSH bootstrap: adding a machine over SSH (`machine.ssh_add`, `ftll machines add --ssh`,
 //! the Machines screen's "Add over SSH").
 //!
 //! An add is a job the Machines screen follows in [`Fleet::ssh`](ftll_protocol::machine::Fleet),

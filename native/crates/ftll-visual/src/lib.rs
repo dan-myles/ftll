@@ -1,4 +1,4 @@
-//! Agents' visuals (V1), rendered on the commander: FTLL's stylesheet, an agent's HTML made safe,
+//! Agents' visuals, rendered on the commander: FTLL's stylesheet, an agent's HTML made safe,
 //! and Blitz drawing it to a PNG off the async threads. Charts come as data (`ftll-chart`) and
 //! are drawn as SVG the same way. The app shows the PNG; it never runs Stylo or Blitz.
 //!

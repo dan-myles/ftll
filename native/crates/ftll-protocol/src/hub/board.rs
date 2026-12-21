@@ -21,7 +21,7 @@ pub const MAX_LABELS: usize = 10;
 pub const MAX_LABEL: usize = 40;
 /// The most tasks one task depends on.
 pub const MAX_DEPS: usize = 20;
-/// The most artifacts one task links (S5).
+/// The most artifacts one task links.
 pub const MAX_TASK_ARTIFACTS: usize = 16;
 /// The most tasks a project's Board holds.
 pub const MAX_TASKS: u64 = 100_000;
@@ -182,7 +182,7 @@ pub struct Task {
     pub artifacts: Vec<String>,
 }
 
-/// An artifact a task links, as its detail shows it (S5).
+/// An artifact a task links, as its detail shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkedArtifact {
     pub slug: String,
@@ -394,7 +394,7 @@ pub enum Command {
         labels: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         depends_on: Vec<u64>,
-        /// The swarm's artifacts it links, by slug (S5).
+        /// The swarm's artifacts it links, by slug.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         artifacts: Vec<String>,
     },
@@ -424,7 +424,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         channel: Option<String>,
         /// `post_kind` on the wire: `Request`'s own tag is `kind`, and a command's fields sit
-        /// beside it in one object (S5).
+        /// beside it in one object.
         #[serde(rename = "post_kind")]
         kind: PostKind,
         body: String,

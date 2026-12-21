@@ -102,7 +102,7 @@ pub(super) fn watch_band(s: &State, reader: El, top: f32) -> El {
 }
 
 impl DreamsUi {
-    /// Motion (A1): whether `request` is a dream started, reverted or configured: every ask is.
+    /// Motion: whether `request` is a dream started, reverted or configured: every ask is.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
         self.asked.contains_key(request)
     }

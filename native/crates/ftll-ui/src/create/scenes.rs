@@ -1,4 +1,4 @@
-//! New and publish scenes (N1): New project filled in on a fleet of two, Publish asked and
+//! New and publish scenes: New project filled in on a fleet of two, Publish asked and
 //! done.
 
 use rune::TextEdit;

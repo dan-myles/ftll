@@ -1,4 +1,4 @@
-//! Thread transfer (H9): a session moving to another machine's `opencode serve`.
+//! Thread transfer: a session moving to another machine's `opencode serve`.
 //!
 //! - **Export** is `GET /api/experimental/session/{id}/export`: the session's info and every
 //!   message, as OpenCode projects them (`SessionTransfer.Data`). FTLL carries the JSON as it came.

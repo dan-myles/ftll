@@ -1,4 +1,4 @@
-//! A swarm's Threads tab (H11): every thread of its project but its orchestrator's, in six groups,
+//! A swarm's Threads tab: every thread of its project but its orchestrator's, in six groups,
 //! most urgent first: waiting on you, working, idle, with a reminder set, and settled. A thread is
 //! in exactly one, settled first: a settled thread waiting on you is settled until new activity
 //! wakes it. Archived threads start folded. Pressing a row opens the thread.
@@ -370,7 +370,7 @@ fn thread_row(s: &State, th: &Theme, group: Group, thread: &Thread) -> El {
 }
 
 /// The Threads tab of `project`'s swarm. A long-lived swarm's Settled group holds thousands of
-/// threads: the rows are virtual, so a rebuild of the tab costs the rows in view (Q2).
+/// threads: the rows are virtual, so a rebuild of the tab costs the rows in view.
 pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
     let entries = Rc::new(entries(s, project));
     let count = entries

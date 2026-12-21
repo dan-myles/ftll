@@ -1,4 +1,4 @@
-//! Thread transfer (H9): moving a thread to another machine (`docs/COMMANDER.md` §2.4).
+//! Thread transfer: moving a thread to another machine (`docs/COMMANDER.md` §2.4).
 //!
 //! A client asks its commander `thread.move { thread, to }`. The commander runs the move as steps,
 //! each a command to one satellite under a request id derived from the move's id, so a step sent

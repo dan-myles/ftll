@@ -1,4 +1,4 @@
-//! Self-update (U6): which build of FTLL this process is. Every build says `ftll 0.1.0`, so the
+//! Self-update: which build of FTLL this process is. Every build says `ftll 0.1.0`, so the
 //! version alone can't tell two apart; the SHA-256 of the running binary can. A link announces
 //! [`software`], and a commander offers to update a machine whose build isn't its own.
 
@@ -47,7 +47,7 @@ pub fn digest() -> Option<&'static str> {
 }
 
 /// Starts finding [`software`] on a thread of its own, so the first link that announces it
-/// doesn't wait on an async worker while the binary is read (Q2). Called as a process starts.
+/// doesn't wait on an async worker while the binary is read. Called as a process starts.
 pub fn warm() {
     // The binary's path now, before anything could replace it; its digest on a thread.
     exe();
@@ -65,7 +65,7 @@ static DIGEST_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 
 /// A file's SHA-256, hex. Blocking: it reads the whole file. AWS-LC's SHA-256 uses the CPU's
 /// SHA instructions (`sha2` 0.10 uses them on aarch64 only with its `asm` feature): a 120 MB
-/// binary in about 60 ms, not 230 (Q2).
+/// binary in about 60 ms, not 230.
 pub fn file_digest(path: &std::path::Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Context::new(&SHA256);

@@ -1,4 +1,4 @@
-//! Every request survives the wire (S5). `Request` is tagged by `kind`, and a command's fields sit
+//! Every request survives the wire. `Request` is tagged by `kind`, and a command's fields sit
 //! beside that tag in one JSON object (`Request::Command` and the untagged sub-commands under it),
 //! so a command with a field named `kind`, or `command` (the commands' own tag), can be sent but
 //! never read: serde refuses the duplicate key. `board.post` did that until its field went out

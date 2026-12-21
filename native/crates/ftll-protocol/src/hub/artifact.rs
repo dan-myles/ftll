@@ -667,7 +667,7 @@ pub enum Reply {
         text: Option<String>,
         /// Every comment, anchored to the version read, oldest first.
         comments: Vec<Comment>,
-        /// The Board tasks that link it (S5).
+        /// The Board tasks that link it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tasks: Vec<crate::hub::board::TaskRef>,
     },

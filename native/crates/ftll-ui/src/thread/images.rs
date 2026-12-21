@@ -6,7 +6,7 @@
 //! size decodes at full resolution. A row's memo includes whether its images are ready, and
 //! [`Images::poll`] tells the app when a decode finishes so the row redraws.
 //!
-//! Images in messages (U6): a sent message carries only what was attached, so its images go by
+//! Images in messages: a sent message carries only what was attached, so its images go by
 //! a `sent:` name ([`sent_uri`]) whose bytes come from the machine with `attachment.read`, asked
 //! for only when a row draws one ([`Images::want`], sent from the app's poll), and kept within
 //! [`SENT_BUDGET`].

@@ -1,4 +1,4 @@
-//! New and publish (N1): a project from nothing, and a project's repository made on GitHub.
+//! New and publish: a project from nothing, and a project's repository made on GitHub.
 //!
 //! - `project.create` makes `parent/<slug>`, runs `git init` on `main`, writes a README and makes
 //!   the first commit, then adds the folder as a project. A try that died halfway (the folder

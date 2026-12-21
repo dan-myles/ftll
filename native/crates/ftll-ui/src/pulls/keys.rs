@@ -1,4 +1,4 @@
-//! Pull requests (N3) in the one action registry (`crate::keys::actions`): open the project's
+//! Pull requests in the one action registry (`crate::keys::actions`): open the project's
 //! pull requests from ⌘K, the app menu or a key the user binds.
 
 use crate::app::State;

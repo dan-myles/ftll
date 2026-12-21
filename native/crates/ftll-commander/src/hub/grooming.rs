@@ -1,4 +1,4 @@
-//! Board grooming (H11): `groom_board` reads a project's Board and suggests what to tidy. It
+//! Board grooming: `groom_board` reads a project's Board and suggests what to tidy. It
 //! changes nothing; the orchestrator applies what it agrees with through `project_board`.
 //!
 //! - **Stale:** a task to do or in progress that nothing touched for [`STALE_DAYS`].

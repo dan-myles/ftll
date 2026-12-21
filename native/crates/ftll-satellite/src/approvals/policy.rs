@@ -179,7 +179,7 @@ pub const READS: &[&str] = &[
 /// trusted project's config runs outside FTLL's modes anyway.
 /// `ftll_machine`'s actions that change anything need the admin scope, which a thread's agent
 /// never has (MCP for everything), so for an agent in a thread it only reads.
-/// Dreaming (H8): `ftll_project_memory` passes too. It changes nothing but the swarm's memory
+/// Dreaming: `ftll_project_memory` passes too. It changes nothing but the swarm's memory
 /// files, each change a revision a person can revert, and the commander keeps `INSTRUCTIONS.md`
 /// (the rules) the user's alone; a dream's worker, which never waits on a person, needs it.
 /// Construct's own tools pass too, so Construct's thread never waits on a prompt for its own work

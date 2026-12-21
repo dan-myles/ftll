@@ -83,7 +83,7 @@ pub trait Connector {
     /// Stops this Mac's commander and makes it a client; the outcome comes back through
     /// [`State::became_client`].
     fn become_client(&self, found: ftll_client::this_mac::Footprint);
-    /// Connection lamp (O2): forgets the commander this client is paired with and closes the
+    /// Connection lamp: forgets the commander this client is paired with and closes the
     /// link. The app then picks one again.
     fn disconnect(&self);
     /// The paired commander's key, short (its iroh key or pinned fingerprint), for the card.
@@ -191,7 +191,7 @@ pub struct Asking {
     pub failed: Option<String>,
 }
 
-/// Roles (O2): an ask waits for someone on the commander, so the waiting line moves.
+/// Roles: an ask waits for someone on the commander, so the waiting line moves.
 pub fn asking_live(s: &State) -> bool {
     s.machines
         .connect
@@ -220,7 +220,7 @@ pub fn fleet(s: &State) -> Option<&Fleet> {
     s.store.fleet.as_ref()
 }
 
-/// The commander this app is a client of, when it isn't this machine's own (O2).
+/// The commander this app is a client of, when it isn't this machine's own.
 pub fn remote_commander(s: &State) -> Option<String> {
     s.machines.connector.as_ref().and_then(|c| c.remote())
 }
@@ -257,7 +257,7 @@ pub fn ago(language: crate::theme::Language, now: i64, then: i64) -> String {
 }
 
 impl Machines {
-    /// Motion (A1): whether `request` is an act the Machines screen waits on. Every one it asks
+    /// Motion: whether `request` is an act the Machines screen waits on. Every one it asks
     /// is: pairing, approving or revoking a device, a rename, an SSH add, a remirror, an update.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
         self.asked.contains_key(request)

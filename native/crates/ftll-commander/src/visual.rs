@@ -1,4 +1,4 @@
-//! Agents' visuals (V1): the `ftll_visual` tool, rendering visuals for the app, and the pages a
+//! Agents' visuals: the `ftll_visual` tool, rendering visuals for the app, and the pages a
 //! browser opens. See `docs/VISUALS.md`.
 //!
 //! - **The tool.** An agent calls `ftll_visual`; the call is the transcript item that shows the
@@ -15,7 +15,7 @@
 //! - **`visual.open`.** The page as a browser shows it, kept for [`LINK_TTL`] under an
 //!   unguessable token and served read-only at `GET /visual/<token>` on the commander's own port
 //!   (beside the webhooks), under a policy that runs and loads nothing.
-//! - **Collecting renders (S5).** A transcript names a visual by its source, never by a render,
+//! - **Collecting renders.** A transcript names a visual by its source, never by a render,
 //!   so a render is a cache: each one is recorded (`visual_renders`) with when it was last
 //!   rendered or served, and [`collect`] removes those unused for [`RETAIN`], every
 //!   [`COLLECT_EVERY`] and when the commander opens. A render an artifact version or a loadout
@@ -89,7 +89,7 @@ struct Page {
 struct State {
     done: HashMap<[u8; 32], Outcome>,
     order: VecDeque<[u8; 32]>,
-    /// Renders stored or served since the last collection, with when (S5).
+    /// Renders stored or served since the last collection, with when.
     uses: HashMap<ftll_protocol::lane::BlobId, Millis>,
     running: HashMap<[u8; 32], watch::Receiver<Option<Outcome>>>,
     links: HashMap<String, Page>,

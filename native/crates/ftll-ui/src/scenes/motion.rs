@@ -1,6 +1,6 @@
-//! Motion scenes (A1): a screen, then a scripted feed of what a commander would send, so a
+//! Motion scenes: a screen, then a scripted feed of what a commander would send, so a
 //! strip or a test sees each beat move (`cargo desktop -- --scene motion-sidebar --strip ...`).
-//! Every feed ends, and the window rests after its last beat. The dream (H8) and the batch (H10)
+//! Every feed ends, and the window rests after its last beat. The dream and the batch
 //! play real runs, in `hub::dreams::scenes` and `captains::swarm::scenes`.
 
 use ftll_client::{Topic, Update};
@@ -362,7 +362,7 @@ pub fn onboarding(s: &mut State) {
     ]));
 }
 
-/// A named swarm made (H7): Create closes the sheet, and the commander's next swarms bring its row
+/// A named swarm made: Create closes the sheet, and the commander's next swarms bring its row
 /// into the sidebar.
 pub fn named_swarm(s: &mut State) {
     crate::captains::scenes::create(s);
@@ -398,7 +398,7 @@ pub fn swarm(s: &mut State) {
     ]));
 }
 
-/// Adding a machine over SSH (P2): the copy lands, the link starts and lands, the machine comes
+/// Adding a machine over SSH: the copy lands, the link starts and lands, the machine comes
 /// online, and the sheet says it joined. Each step the commander reports through the fleet.
 pub fn ssh(s: &mut State) {
     use ftll_protocol::machine::{SshLine, SshStep, StepState};
@@ -484,7 +484,7 @@ pub fn ssh(s: &mut State) {
     ]));
 }
 
-/// A batch's view open while its agents land and it settles (H10): the landed count rolls, items'
+/// A batch's view open while its agents land and it settles: the landed count rolls, items'
 /// words cross-fade, the summary takes the standing line's place, the Batch crumb lit.
 pub fn batch_view(s: &mut State) {
     crate::captains::swarm::scenes::motion(s);
@@ -493,7 +493,7 @@ pub fn batch_view(s: &mut State) {
     }
 }
 
-/// A thread moving to another machine (H9): the move starts, steps through, and lands; each as the
+/// A thread moving to another machine: the move starts, steps through, and lands; each as the
 /// fleet reports it.
 pub fn moving(s: &mut State) {
     use ftll_protocol::transfer::{Carried, Move, Step as Stage};
@@ -530,7 +530,7 @@ pub fn moving(s: &mut State) {
     ]));
 }
 
-/// Export, import, backup (P3): "Back up now" gives way to "Backing up" in place, then the
+/// Export, import, backup: "Back up now" gives way to "Backing up" in place, then the
 /// commander's next listing brings the new backup's row in at the top of the kept list.
 pub fn backup(s: &mut State) {
     crate::settings::scenes::backups(s);
@@ -691,7 +691,7 @@ fn diagnosis(s: &State, fixed: bool) -> Option<Update> {
     })
 }
 
-/// Pull requests (N3): a review approved, then the pull request merged, each through GitHub's
+/// Pull requests: a review approved, then the pull request merged, each through GitHub's
 /// answer and the page and list read again after it. "Approving" gives way to "Approved", the
 /// review lands in the conversation, the merge card opens and closes, and the merged pull
 /// request leaves the open list.
@@ -781,7 +781,7 @@ fn pulls_merged(view: &mut ftll_protocol::pulls::View) {
     view.row.state = ftll_protocol::git::PrState::Merged;
 }
 
-/// Publish (N1): the sheet asks whose account the repository lands under, and the answer fills
+/// Publish: the sheet asks whose account the repository lands under, and the answer fills
 /// it in; Publish is pressed, and GitHub's answer turns the form into the published result.
 pub fn publish(s: &mut State) {
     crate::scenes::streaming(s);
@@ -834,7 +834,7 @@ fn published(s: &State) -> Option<Update> {
     })
 }
 
-/// Working section (N1): a thread starts working and moves up out of its project into Working,
+/// Working section: a thread starts working and moves up out of its project into Working,
 /// then one finishes and goes back down to its project, each one row flying to its place.
 pub fn working(s: &mut State) {
     crate::organize::scenes::working(s);
@@ -845,7 +845,7 @@ pub fn working(s: &mut State) {
     ]));
 }
 
-/// Thread groups (N1): a thread joins a group and flies up out of its project into it, then
+/// Thread groups: a thread joins a group and flies up out of its project into it, then
 /// one leaves its group and goes back down to its project, each lifted as it crosses.
 pub fn groups(s: &mut State) {
     crate::organize::scenes::groups(s);
@@ -901,7 +901,7 @@ pub fn search(s: &mut State) {
     ]));
 }
 
-/// Builds (F2): a thread's build log growing in its panel as pages arrive, then the build
+/// Builds: a thread's build log growing in its panel as pages arrive, then the build
 /// cancelled and the fleet saying so.
 pub fn builds(s: &mut State) {
     crate::fleet::scenes::thread_builds(s);

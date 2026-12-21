@@ -15,8 +15,8 @@
 //!   repeated failures.
 //! - [`context`]: the block each thread of a hub project gets on its session, asked for by its
 //!   satellite before every turn (`hub.context`).
-//! - [`memory`]: the swarm's memory files, their revisions, requests and habits (H2).
-//! - [`dream`]: dreams, the runs that consolidate that memory while the user is away (H8).
+//! - [`memory`]: the swarm's memory files, their revisions, requests and habits.
+//! - [`dream`]: dreams, the runs that consolidate that memory while the user is away.
 //! - H11: [`federation`] (`list_hubs`, `message_project`), [`bootstrap`] (`bootstrap_project`),
 //!   [`grooming`] (`groom_board`) and [`usage`] (spending by role, the overview's numbers).
 //!
@@ -239,7 +239,7 @@ impl Signal {
     }
 }
 
-/// The hubs as the last snapshot read them, shared by every client watching hubs (Q2): each reads
+/// The hubs as the last snapshot read them, shared by every client watching hubs: each reads
 /// them again after every change and every `RECHECK`, under the commander's lock, so one read per
 /// change serves them all instead of one each. A snapshot is kept for the signal's value it was
 /// read at, and for at most `RECHECK`, so what moves silently (an alert running out, the day's

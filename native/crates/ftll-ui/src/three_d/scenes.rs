@@ -1,4 +1,4 @@
-//! Stand-in scenes for the 3D tab (B1): a thread whose agent built a low-poly lighthouse on a
+//! Stand-in scenes for the 3D tab: a thread whose agent built a low-poly lighthouse on a
 //! rock in Baku, one edit a take. The frames are Baku's own, rendered by FTLL's viewport camera
 //! (`ftll_satellite::baku::scene` tests, `a_lighthouse_takes_shape_one_frame_a_take`).
 
@@ -121,7 +121,7 @@ pub fn empty(s: &mut State) {
     s.toggle_panel(crate::git::Tab::Scene);
 }
 
-/// Motion (A1): the scene growing take by take while you watch: two new takes fading in over the
+/// Motion: the scene growing take by take while you watch: two new takes fading in over the
 /// last, a step back to an earlier take and forward, back to live, the camera turned (the hint
 /// fades), two more takes, the filmstrip moving along to the newest, and the 3D tab coming back to
 /// the strip of tabs.

@@ -1,4 +1,4 @@
-//! Accessibility and input (N2): what a screen reader hears as threads change, the window's title
+//! Accessibility and input: what a screen reader hears as threads change, the window's title
 //! saying where things stand, and F6 moving the keyboard between the window's regions.
 //!
 //! Announcements come from the same fold the notifications do ([`crate::notify`]): a thread that

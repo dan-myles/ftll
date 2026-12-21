@@ -211,7 +211,7 @@ pub fn today(core: &Core, now: Millis) -> crate::Result<Today> {
 }
 
 /// The hub stream announces placement, rotation, pauses and new revisions.
-/// How Iris draws, in its per-turn instructions so it can start drawing at once (G1): the canvas
+/// How Iris draws, in its per-turn instructions so it can start drawing at once: the canvas
 /// first, from what it already knows, then refined as tools return. The rest is in `describe`.
 const CANVAS_BRIEF: &str = "Draw first: start your reply with a ```canvas block whose first line is `clear`, \
 before any tool call or long thought, framing the decision from what you know (each line paints as it ends); refine \

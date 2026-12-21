@@ -1,4 +1,4 @@
-//! Settings › This Mac (O2): what this Mac is for, whether it runs agents, everything FTLL has put
+//! Settings › This Mac: what this Mac is for, whether it runs agents, everything FTLL has put
 //! on it, and "Remove FTLL from this Mac". The survey and the removal run in `ftll-client`
 //! (`this_mac`), through the window's connector, never on the UI thread.
 

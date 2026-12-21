@@ -1,7 +1,7 @@
 //! The context block every thread of a hub project gets on its session before each turn, built
 //! here from the commander's state when its satellite asks (`hub.context`). A thread whose project
 //! has no hub on gets none. Capped at [`CONTEXT_CAP`] characters; what is cut says which tool call
-//! reads the rest. Memory (H2) reads each file's current revision, never the disk; the Board joins
+//! reads the rest. Memory reads each file's current revision, never the disk; the Board joins
 //! it as its unit lands.
 //!
 //! [`CONTEXT_CAP`]: ftll_protocol::hub::project::CONTEXT_CAP

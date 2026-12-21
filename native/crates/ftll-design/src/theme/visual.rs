@@ -1,4 +1,4 @@
-//! Agents' visuals (V1): the chart series palette, and FTLL's tokens as CSS custom properties.
+//! Agents' visuals: the chart series palette, and FTLL's tokens as CSS custom properties.
 //!
 //! The commander renders an agent's HTML with Blitz (`ftll-visual`), which can't link Rune, so it
 //! reads the tokens as text: [`css_tokens`] writes them, the files under

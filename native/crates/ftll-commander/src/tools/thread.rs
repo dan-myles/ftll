@@ -603,7 +603,7 @@ async fn placed(
 
 /// Notes that an agent started `thread`. The first time, with `thread.launched` in the same
 /// transaction, so every client learns it is an agent's thread however the thread's own creation
-/// and this interleave (S5).
+/// and this interleave.
 pub(crate) fn record_child(
     core: &mut Core,
     thread: &ThreadId,
@@ -886,7 +886,7 @@ pub(crate) fn last_message(store: &ftll_store::Store, thread: &ThreadId) -> crat
     }))
 }
 
-/// Whether the caller is the Construct's own conversation (C1), which reads construct-wide.
+/// Whether the caller is the Construct's own conversation, which reads construct-wide.
 async fn chief(act: &Act) -> bool {
     let Some(caller) = act.agent.thread() else {
         return false;

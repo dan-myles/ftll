@@ -1,4 +1,4 @@
-//! Usage limits (U6): the account's allowance where the project runs, when its agent harness
+//! Usage limits: the account's allowance where the project runs, when its agent harness
 //! reports one (OpenCode 2.4.6: its own Console's meters and budgets). The toolbar shows the
 //! fullest meter, above the field, once it passes [`SHOWN_FROM`]; used up, it says when it
 //! resets, and a thread whose run failed on it can be set to resume then: its machine keeps the

@@ -232,7 +232,7 @@ impl Network {
         lock(&self.relay).clone()
     }
 
-    /// Dogfood follow-ups (F3): moves the endpoint, and the relay with it, to `place` for
+    /// Dogfood follow-ups: moves the endpoint, and the relay with it, to `place` for
     /// `listen`, on the same UDP port. Links on the old endpoint reconnect to the new one on
     /// their own, as after `auto` switches relays.
     pub async fn rebind(

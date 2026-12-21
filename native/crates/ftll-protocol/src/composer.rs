@@ -94,7 +94,7 @@ pub enum AttachmentKind {
     File,
     /// A path on the daemon's machine, sent by reference.
     Path,
-    /// A skill the agent loads with the message (U6).
+    /// A skill the agent loads with the message.
     Skill,
 }
 

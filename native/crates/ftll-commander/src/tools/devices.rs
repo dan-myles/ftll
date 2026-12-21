@@ -1,4 +1,4 @@
-//! `ftll_device` (F1): simulators and emulators leased to the calling thread through its device
+//! `ftll_device`: simulators and emulators leased to the calling thread through its device
 //! hosts' Simlock ([`crate::devices`]). The caller is the thread the call comes from.
 
 use ftll_mcp::tools::devices::{Action, NAME, action};

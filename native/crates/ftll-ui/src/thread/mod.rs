@@ -59,7 +59,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     view_with(s, th, window, None)
 }
 
-/// [`view`], with `tail` under the composer: the generative canvas's (G1) decision confirms.
+/// [`view`], with `tail` under the composer: the generative canvas's decision confirms.
 pub fn view_with(s: &State, th: &Theme, window: (f32, f32), tail: Option<El>) -> El {
     if s.selected.is_none() {
         return crate::home::view(s, th);
@@ -1361,7 +1361,7 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
     })
 }
 
-/// The generative canvas (G1): where the conversation starts on the canvas, clear of the traffic
+/// The generative canvas: where the conversation starts on the canvas, clear of the traffic
 /// lights (Paper's Construct study 01 starts it a fifth of the way down).
 const CANVAS_TOP: f32 = 168.0;
 

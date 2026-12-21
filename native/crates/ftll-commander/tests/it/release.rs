@@ -1,4 +1,4 @@
-//! Auto-updates (U7): the commander downloads and verifies its channel's release, and applies it
+//! Auto-updates: the commander downloads and verifies its channel's release, and applies it
 //! during a quiet window or, for an explicit rollout, once its own work finishes.
 
 use std::path::{Path, PathBuf};

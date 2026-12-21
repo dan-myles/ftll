@@ -150,7 +150,7 @@ pub struct Network {
 // Dogfood follow-ups (F3)
 /// Who can reach the commander: this machine alone (loopback), or other machines (every
 /// interface; iroh finds a direct path over any of them, else relays through the commander).
-/// `tailnet`, from before protocol 91, reads as `lan` (T1).
+/// `tailnet`, from before protocol 91, reads as `lan`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reach {

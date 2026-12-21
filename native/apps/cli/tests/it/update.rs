@@ -1,4 +1,4 @@
-//! Self-update (U6): a real commander and satellite as two processes. The satellite, running
+//! Self-update: a real commander and satellite as two processes. The satellite, running
 //! build A from a folder of its own, is updated to build B (A with its stamp patched), then back to
 //! A, and then handed a build that never comes back, which its watchdog rolls back to A.
 

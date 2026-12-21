@@ -6,7 +6,7 @@
 //! | [`Need::Operate`] (`steer`, `interrupt`, `organize`, git, files, terminals) | the caller itself and the threads it launched |
 //! | launching | the caller's own project |
 //!
-//! Cross-project calls need a project manager's role, which arrives with the hub (H1); until then
+//! Cross-project calls need a project manager's role, which arrives with the hub; until then
 //! there is none. The thread an agent names is checked against the caller the link gave, so a
 //! forged `thread` argument reaches nothing the caller couldn't reach anyway.
 

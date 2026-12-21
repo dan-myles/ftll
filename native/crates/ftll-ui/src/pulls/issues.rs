@@ -1,4 +1,4 @@
-//! Issues (N3): the screen's second kind. A project's issues with their filters and search, the
+//! Issues: the screen's second kind. A project's issues with their filters and search, the
 //! open one's page (body, comments, labels, assignees, the threads working on it), acting on it,
 //! and starting a thread on it: a new thread in the project whose composer holds the issue's
 //! brief, linked to the issue once the machine made it.

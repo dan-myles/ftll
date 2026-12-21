@@ -1,4 +1,4 @@
-//! Dogfood follow-ups (F3): who can reach the commander, chosen in the app (`machine.reach`)
+//! Dogfood follow-ups: who can reach the commander, chosen in the app (`machine.reach`)
 //! and changed while it runs.
 //!
 //! - **This machine only** listens on loopback; **Other machines** on every interface

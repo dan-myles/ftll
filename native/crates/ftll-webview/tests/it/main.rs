@@ -1,4 +1,4 @@
-//! The studio's sandbox and bridge in the real system webview (H1). A window holds a
+//! The studio's sandbox and bridge in the real system webview. A window holds a
 //! [`ftll_webview::Studio`] showing the studio's e2e page (`apps/cli/tests/fixtures`) with the
 //! app's own bridge (`ftll-ui`'s `bridge.js`). This plays the app's part: it answers the page's
 //! store writes and sends it topics, and checks that the page

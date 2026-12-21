@@ -1,4 +1,4 @@
-//! Agent questions (U6): files attached to a question's answer. Picked or dropped on the card,
+//! Agent questions: files attached to a question's answer. Picked or dropped on the card,
 //! read by this machine's device worker (never here), and sent with the answer; the thread's
 //! machine keeps them and names their paths in it. Only questions that take the user's own words
 //! take files, as in T3 Code.

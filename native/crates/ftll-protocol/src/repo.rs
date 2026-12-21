@@ -21,7 +21,7 @@
 //!   refused rather than lost. The files as they were are kept under a ref, and the thread's
 //!   transcript records the restore.
 //!
-//! - **New and publish** (N1): a project from nothing (`project.create`: a folder, `git init`, a
+//! - **New and publish**: a project from nothing (`project.create`: a folder, `git init`, a
 //!   README and a first commit), and a project's repository made on GitHub and pushed
 //!   (`git.publish`, through the machine's `gh`).
 //!
@@ -375,7 +375,7 @@ pub enum Command {
     #[serde(rename = "git.pull")]
     GitPull { thread: ThreadId },
     /// Makes the project's folder a git repository. One already is: accepted. With `remote`
-    /// (G1), it becomes the repository's `origin` if it has none, so the project is that
+    ///, it becomes the repository's `origin` if it has none, so the project is that
     /// repository and any machine can run it.
     #[serde(rename = "git.init")]
     GitInit {

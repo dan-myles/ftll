@@ -410,7 +410,7 @@ fn revoke(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
-/// Roles (O2): esc's word. In setup the connect page is a step, so it goes back; over Machines
+/// Roles: esc's word. In setup the connect page is a step, so it goes back; over Machines
 /// it is a dialog, so it cancels.
 fn back_word(s: &State, th: &Theme) -> &'static str {
     if s.onboarding.open {
@@ -420,7 +420,7 @@ fn back_word(s: &State, th: &Theme) -> &'static str {
     }
 }
 
-/// Roles (O2): what a system is called on screen.
+/// Roles: what a system is called on screen.
 pub(super) fn system_name(system: &str) -> &str {
     match system {
         "macos" => "macOS",
@@ -474,7 +474,7 @@ pub(super) fn time_left(s: &State, th: &Theme, asking: &super::Asking) -> El {
     .color(th.ink3)
 }
 
-/// Roles (O2): waiting for the commander found on the LAN to let this app in: the words to
+/// Roles: waiting for the commander found on the LAN to let this app in: the words to
 /// compare there, a live line with the time left, and on a refusal or timeout what happened and
 /// Ask again.
 fn asking(s: &State, th: &Theme, asking: &super::Asking) -> Vec<El> {
@@ -570,7 +570,7 @@ fn asking(s: &State, th: &Theme, asking: &super::Asking) -> Vec<El> {
     .collect()
 }
 
-/// Roles (O2): commanders this Mac can see on the LAN, each one press from asking to join.
+/// Roles: commanders this Mac can see on the LAN, each one press from asking to join.
 fn nearby(s: &State, th: &Theme, found: &[ftll_client::Nearby]) -> El {
     let busy = s.machines.connect.as_ref().is_some_and(|c| c.busy.is_some());
     col()

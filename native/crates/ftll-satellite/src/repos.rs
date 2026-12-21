@@ -459,7 +459,7 @@ async fn git_input(dir: &Path, args: &[&str], input: &str) -> Result<String, Str
 /// The `meta` key set once [`migrate`] has looked at this machine's projects.
 const MIGRATED: &str = "repos.migrated";
 
-/// Once per machine, as it first runs with repos (G1): records what each project from before is,
+/// Once per machine, as it first runs with repos: records what each project from before is,
 /// as git goes. A repository gets its remote and name; a folder that isn't one is marked so, and
 /// takes no new thread until it is made one. Scratch projects are the Commander's and are left
 /// alone. Later projects are looked at as they are added.

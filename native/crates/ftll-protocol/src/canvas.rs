@@ -231,7 +231,7 @@ pub enum Source {
     Queue,
     Usage,
     Fleet,
-    /// A thread moving to another machine (H9), by thread id.
+    /// A thread moving to another machine, by thread id.
     Move,
     #[serde(other)]
     Unknown,

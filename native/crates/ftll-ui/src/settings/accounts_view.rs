@@ -205,7 +205,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
     out
 }
 
-/// Dogfood follow-ups (F3): what new threads use since the first account, and where to change it.
+/// Dogfood follow-ups: what new threads use since the first account, and where to change it.
 pub fn first_model_line(th: &Theme, line: String) -> El {
     row()
         .key("first-model")

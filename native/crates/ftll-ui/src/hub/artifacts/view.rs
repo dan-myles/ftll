@@ -242,7 +242,7 @@ fn entry_view(s: &State, th: &Theme, entry: Entry) -> El {
 
 /// The index, in the swarm page's left column while the Artifacts tab is open. A swarm keeps up
 /// to 1,000 artifacts: the rows are virtual, so a rebuild of the page costs the rows in view, not
-/// every one (Q2).
+/// every one.
 pub fn list(s: &State, th: &Theme) -> El {
     let artifacts = &s.hub.artifacts;
     let entries = std::rc::Rc::new(entries(s));

@@ -1,5 +1,5 @@
 //! `issue` (the model sees `ftll_issue`): report friction outside the task, so it becomes the
-//! fleet's to-do list instead of dying with the turn (I1). The caller is the thread FTLL's link
+//! fleet's to-do list instead of dying with the turn. The caller is the thread FTLL's link
 //! names, never an argument, and the report's context (machine, health, checkout, thread, model)
 //! is filled in by FTLL.
 

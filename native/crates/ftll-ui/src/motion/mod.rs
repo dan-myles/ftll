@@ -1,4 +1,4 @@
-//! Motion (A1): what moves when the machine, not the user, changes something.
+//! Motion: what moves when the machine, not the user, changes something.
 //!
 //! Rune gives motion a cause: a commit no input in the window caused (data a commander sent, a
 //! poll) lands at once, so a reconnect's catch-up or a snapshot never animates. That is right for
@@ -9,7 +9,7 @@
 //!
 //! Headless scenes have no commander, so a scene that shows a beat plays a scripted [`Feed`]:
 //! updates at times after the scene opens, applied through the same path the connection uses.
-//! The dream (H8) and the batch (H10) are real, fed in their scenes by scripted feeds.
+//! The dream and the batch are real, fed in their scenes by scripted feeds.
 
 use std::collections::VecDeque;
 
@@ -234,12 +234,12 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
 /// list or the selected document. In Settings a new backup rises into the existing list
 /// and "Backing up" gives the button back. The first backup listing lands at once.
 ///
-/// New project and Publish (N1): GitHub's answer to the open sheet.
+/// New project and Publish: GitHub's answer to the open sheet.
 ///
-/// Issues (N3) as Pull requests: an act or a thread start answered, and the page and list read
+/// Issues as Pull requests: an act or a thread start answered, and the page and list read
 /// again after an act.
 ///
-/// Pull requests (N3): an act answered, done or refused ("Approving" gives way to "Approved",
+/// Pull requests: an act answered, done or refused ("Approving" gives way to "Approved",
 /// the buttons come back), and the page and list read again after it (the review lands in the
 /// conversation, a merged pull request leaves the open list). A visible list also fades in
 /// when its loading message gives way to rows, an empty result or an error.

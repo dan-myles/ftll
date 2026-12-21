@@ -17,7 +17,7 @@ pub enum Tone {
     /// Text only, `ink2`.
     Quiet,
     /// An action that destroys data: a hairline key with its label in the muted `fail` red, never
-    /// filled, so it doesn't invite the click (O2).
+    /// filled, so it doesn't invite the click.
     Destructive,
 }
 
@@ -330,7 +330,7 @@ fn tab_name_width(th: &Theme, name: &str) -> f32 {
     rune::text::measure(name, &[], th.text(text::UI_STRONG), None).0
 }
 
-/// Motion (A1): the selected tab's rule, one element under the strip that springs to the tab you
+/// Motion: the selected tab's rule, one element under the strip that springs to the tab you
 /// pick on `SNAP` (not a hand-over between tabs). `shown` are the tabs drawn, in order.
 fn tab_rule(th: &Theme, key: &str, names: &[&str], shown: &[usize], on: usize) -> Option<El> {
     let at = shown.iter().position(|&i| i == on)?;

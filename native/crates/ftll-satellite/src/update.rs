@@ -1,4 +1,4 @@
-//! Self-update (U6): this machine takes its commander's build. `update.apply` names the
+//! Self-update: this machine takes its commander's build. `update.apply` names the
 //! commander's binary as a blob; it is fetched over the link like a skill's files, checked against
 //! its SHA-256, staged beside the running binary and renamed over it, the old one kept as
 //! `<binary>.prev`. Then the satellite starts a watchdog (`ftll update-watch`) and exits. The
@@ -389,7 +389,7 @@ fn mark_broken(data_dir: &Path, exe: &Path, undo: &std::io::Error) {
 }
 
 /// Puts the build before an update back in place of `exe`: `<binary>.prev`, or `<app>.prev` when
-/// an auto-update (U7) replaced the whole app.
+/// an auto-update replaced the whole app.
 fn put_back(exe: &Path) -> std::io::Result<()> {
     let prev = prev_of(exe);
     if prev.exists() {
@@ -400,7 +400,7 @@ fn put_back(exe: &Path) -> std::io::Result<()> {
 }
 
 /// The old build's binary, which the watchdog runs: `<binary>.prev`, or inside `<app>.prev` when
-/// an auto-update (U7) replaced the whole app.
+/// an auto-update replaced the whole app.
 pub fn watchdog_of(exe: &Path) -> PathBuf {
     let prev = prev_of(exe);
     if prev.exists() {

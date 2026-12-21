@@ -104,7 +104,7 @@ pub fn custom(s: &State) -> Vec<CustomModel> {
 }
 
 impl Providers {
-    /// Motion (A1): whether `request` is a sign-in started or cancelled, not the list read.
+    /// Motion: whether `request` is a sign-in started or cancelled, not the list read.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
         matches!(self.asked.get(request), Some(Asked::Flow | Asked::Cancel))
     }

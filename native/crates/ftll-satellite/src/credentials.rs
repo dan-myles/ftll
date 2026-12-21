@@ -979,7 +979,7 @@ impl Credentials {
         sent
     }
 
-    /// Sends up which accounts runs used since the last report (S5). Returns how many reports
+    /// Sends up which accounts runs used since the last report. Returns how many reports
     /// went: none, or one.
     async fn report_used(&self) -> usize {
         let mut used = self.logins.take_used();

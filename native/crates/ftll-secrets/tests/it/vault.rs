@@ -176,7 +176,7 @@ fn references_from_before_the_migration_resolve_by_name() {
     assert!(!vault.accepts(&old));
 }
 
-/// The security review's findings (K3): a whole row put back after a rotation or a scope change, a
+/// The security review's findings: a whole row put back after a rotation or a scope change, a
 /// forged alias, a migration that would hand an old reference another secret, a missing key with
 /// secrets sealed, freed pages left on disk, and a symlinked key.
 #[test]

@@ -651,7 +651,7 @@ pub fn claim(
 }
 
 /// [`claim`] carrying `action` instead of the automation's own: a webhook's batch with the items
-/// its call brought (H10).
+/// its call brought.
 pub fn claim_with(
     core: &mut Core,
     row: &Row,

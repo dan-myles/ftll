@@ -69,9 +69,9 @@ enum Asked {
     Send(Box<Sent>),
     // N2: a multi-model launch, whose reply can open its results.
     Compare(ftll_protocol::swarm::BatchId, ThreadId, u64, String),
-    /// The bytes of a sent message's image, for its thumbnail (U6).
+    /// The bytes of a sent message's image, for its thumbnail.
     Attachment(TurnItemId, u32),
-    /// The project's allowance (U6).
+    /// The project's allowance.
     Limits(ProjectId),
 }
 

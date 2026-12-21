@@ -1,4 +1,4 @@
-//! The fleet map (V2): the Machines screen's Map tab. The commander at the centre, every machine
+//! The fleet map: the Machines screen's Map tab. The commander at the centre, every machine
 //! and paired app around it, this app among them ("you are here"), one curved link each styled
 //! by its route, and the traffic on each link drawn as it moves.
 //!

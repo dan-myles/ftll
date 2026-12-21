@@ -1,4 +1,4 @@
-//! `bootstrap_project` (H11): a project's swarm set up in one call: its goal and models, the rules
+//! `bootstrap_project`: a project's swarm set up in one call: its goal and models, the rules
 //! (`INSTRUCTIONS.md`, while still empty) and notes (`MEMORY.md`), pinned Markdown artifacts, and
 //! Board tasks; then its orchestrator is woken to begin.
 //!

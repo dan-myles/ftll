@@ -1,5 +1,5 @@
 //! An HTML artifact for eyes: a preview image, and a page in the system browser. Both reuse the
-//! agents' visuals machinery (V1): the same sanitizer and Blitz render for the preview
+//! agents' visuals machinery: the same sanitizer and Blitz render for the preview
 //! ([`crate::visual::Visuals::render`], cached by content), and the same read-only page and policy
 //! for the browser ([`ftll_visual::page::browser_page`], [`ftll_visual::page::CSP`]), served on the
 //! commander's own port beside the visuals' pages.

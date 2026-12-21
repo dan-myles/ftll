@@ -527,7 +527,7 @@ pub fn machines(s: &mut State) {
     );
 }
 
-/// Dogfood follow-ups (F3): started with `--listen`, so the choice shows why it can't change.
+/// Dogfood follow-ups: started with `--listen`, so the choice shows why it can't change.
 pub fn machines_fixed(s: &mut State) {
     on_machines(
         s,
@@ -1715,7 +1715,7 @@ pub fn secrets_replace(s: &mut State) {
     s.settings.secrets.value = TextEdit::new("boat-fake-0000".to_owned()).secure();
 }
 
-/// Changing role (O2): the commander's confirm, saying what stops and what stays.
+/// Changing role: the commander's confirm, saying what stops and what stays.
 pub fn this_mac_change(s: &mut State) {
     on(s, Page::ThisMac);
     s.settings.this_mac.footprint = Some(footprint(ftll_client::role::Role::Commander));

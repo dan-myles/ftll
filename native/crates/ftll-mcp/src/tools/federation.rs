@@ -1,4 +1,4 @@
-//! A swarm reaching beyond its project (H11), `project_hub`'s `list_hubs`, `message_project`,
+//! A swarm reaching beyond its project, `project_hub`'s `list_hubs`, `message_project`,
 //! `bootstrap_project` and `groom_board`:
 //!
 //! - `list_hubs`: every project with its swarm on, for any agent.

@@ -6,7 +6,7 @@
 //! move; its progress comes in the fleet ([`ftll_protocol::machine::Fleet::moves`]), and a line
 //! at the end of the transcript follows it step by step: moving, moved (and whether the agent's
 //! session came along or starts from a brief), or why it couldn't and where the thread stayed.
-//! Each fleet update is a beat (A1), so the line and the sidebar row's machine change on the
+//! Each fleet update is a beat, so the line and the sidebar row's machine change on the
 //! design's springs rather than snapping.
 
 use crate::i18n::Translate;

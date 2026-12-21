@@ -1,4 +1,4 @@
-//! Prompt links (N2): review the destination and text before opening a new thread.
+//! Prompt links: review the destination and text before opening a new thread.
 //! A link never sends anything. The user can edit the draft before sending.
 //!
 //! The project is named by id or by name (either case); without one, the new thread goes where

@@ -123,7 +123,7 @@ pub fn field(s: &State, th: &Theme, frost: bool) -> El {
     field_at(s, th, frost, false)
 }
 
-/// The field, `slim` for Construct's pill (G1): one 22 pt line high until the draft wraps.
+/// The field, `slim` for Construct's pill: one 22 pt line high until the draft wraps.
 pub(super) fn field_at(s: &State, th: &Theme, frost: bool, slim: bool) -> El {
     const MAX_HEIGHT: f32 = 260.;
     let style = font::BODY;

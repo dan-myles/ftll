@@ -1,4 +1,4 @@
-//! Typing on a mirror (F1): the app's keys as the USB HID usages Simlock's input socket takes
+//! Typing on a mirror: the app's keys as the USB HID usages Simlock's input socket takes
 //! (`Input::Key`, a down and an up each). Characters map by the US layout, with Shift around the
 //! ones it needs; Command shortcuts stay the app's.
 

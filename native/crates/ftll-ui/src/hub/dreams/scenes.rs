@@ -1,4 +1,4 @@
-//! Dream scenes (H8), on the swarm page's Memory tab: a dream running (`dreaming`), played from
+//! Dream scenes, on the swarm page's Memory tab: a dream running (`dreaming`), played from
 //! its first file to its end through the same updates a commander sends (`motion-dream`), and
 //! once it ended (`dream-settled`); one cut short at its cap (`dream-partial`); and the Dreams
 //! list after a revert (`dream-reverted`).

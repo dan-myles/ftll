@@ -1,4 +1,4 @@
-//! Organize scenes (N1): the custom snooze dialog, read and refused, and a thread's Copy page.
+//! Organize scenes: the custom snooze dialog, read and refused, and a thread's Copy page.
 
 use rune::TextEdit;
 

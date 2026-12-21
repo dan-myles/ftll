@@ -187,7 +187,7 @@ impl Devices {
     /// The database is shared with the rest of the commander, so every transaction here that
     /// writes takes the write lock at its start (`BEGIN IMMEDIATE`). A deferred one that reads
     /// first fails with "database is locked" when another connection commits in between, and
-    /// the busy timeout doesn't help it; an immediate one waits its turn (S5).
+    /// the busy timeout doesn't help it; an immediate one waits its turn.
     pub fn open(path: &std::path::Path, commander_key: Option<Key>) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;

@@ -48,7 +48,7 @@ struct Asked {
 }
 
 impl Backups {
-    /// Motion (A1): whether `request` is one of the page's own, still unanswered: its answer (a
+    /// Motion: whether `request` is one of the page's own, still unanswered: its answer (a
     /// backup taken, the list read) is a beat the page moves to.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
         self.asked.contains_key(request) || self.exporting.as_ref().is_some_and(|(id, _)| id == request)

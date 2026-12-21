@@ -1,4 +1,4 @@
-//! Stand-in scenes for the Swarms screen (B1).
+//! Stand-in scenes for the Swarms screen.
 
 use crate::scenes::SCENE_EPOCH;
 use ftll_client::{Topic, Update};

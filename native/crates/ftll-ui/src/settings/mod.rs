@@ -136,7 +136,7 @@ impl Settings {
         self.query.is_some()
     }
 
-    /// Motion (A1): whether `request` is a setting saved, not one read.
+    /// Motion: whether `request` is a setting saved, not one read.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
         matches!(self.asked.get(request), Some(Asked::Set { .. }))
             || (self.page == Page::Usage && !self.searching() && self.usage.pending.as_ref() == Some(request))

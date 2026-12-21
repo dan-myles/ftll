@@ -6,7 +6,7 @@
 //! - The project workspace opens the full overview or the orchestrator's chat with a
 //!   resizable overview on its right.
 //! - A project's menu starts or stops its swarm. Stopping keeps its data and threads.
-//! - Over the chat, tabs switch it with the swarm's [`memory`] (H2).
+//! - Over the chat, tabs switch it with the swarm's [`memory`].
 //!
 //! Every change is a `hub.*` command; what changed comes back on the stream.
 
@@ -671,7 +671,7 @@ fn artifacts_open(s: &State, project: &ProjectId) -> bool {
         && s.hub_of(project).is_some_and(|h| h.enabled)
 }
 
-/// Whether `project`'s page shows its Memory tab (H2).
+/// Whether `project`'s page shows its Memory tab.
 fn memory_open(s: &State, project: &ProjectId) -> bool {
     s.hub.memory.open
         && s.hub.memory.project.as_ref() == Some(project)

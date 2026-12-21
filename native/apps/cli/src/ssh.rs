@@ -1,4 +1,4 @@
-//! SSH bootstrap (P2): `ftll machines add --ssh` and `ftll machines rm`.
+//! SSH bootstrap: `ftll machines add --ssh` and `ftll machines rm`.
 //!
 //! ```text
 //! ftll machines add --ssh [USER@]HOST[:PORT] [--no-copy] [--install] [--name NAME] [--remote-dir PATH] [--port N] [--data-dir PATH]

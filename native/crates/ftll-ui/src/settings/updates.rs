@@ -54,13 +54,13 @@ struct Asked {
     ask: Ask,
 }
 
-/// Motion (A1): how far behind the row above a machine's row follows the commander, and the most
+/// Motion: how far behind the row above a machine's row follows the commander, and the most
 /// any row waits, so a long fleet still settles in a beat.
 const ROW_TURN: f32 = 0.04;
 const MOST_WAIT: f32 = 0.24;
 
 impl Updates {
-    /// Motion (A1): whether `request` is one of the page's own, still unanswered: its answer (a
+    /// Motion: whether `request` is one of the page's own, still unanswered: its answer (a
     /// check's result, an update's progress) is a beat the page moves to.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
         self.asked.contains_key(request)

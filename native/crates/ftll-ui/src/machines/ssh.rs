@@ -1,4 +1,4 @@
-//! SSH bootstrap (P2): the "Add a machine over SSH" sheet, from the Machines screen and from
+//! SSH bootstrap: the "Add a machine over SSH" sheet, from the Machines screen and from
 //! onboarding's "Add another machine".
 //!
 //! The form separates copying the binary from installing a service. The Construct does the

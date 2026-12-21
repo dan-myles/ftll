@@ -212,7 +212,7 @@ pub enum Op {
         priority: Option<u8>,
         labels: Vec<String>,
         depends_on: Vec<u64>,
-        /// Artifacts it links, by slug (S5).
+        /// Artifacts it links, by slug.
         artifacts: Vec<String>,
     },
     /// Edit what a task says or needs. `None` keeps a field.
@@ -223,7 +223,7 @@ pub enum Op {
         priority: Option<u8>,
         labels: Option<Vec<String>>,
         depends_on: Option<Vec<u64>>,
-        /// Replaces the artifacts it links (S5).
+        /// Replaces the artifacts it links.
         artifacts: Option<Vec<String>>,
     },
     /// Cancel, reopen, or (a person, or landing a reviewed task) mark done.
@@ -702,7 +702,7 @@ fn unblocking(
     Ok(ready)
 }
 
-/// A post that waits on a person: until the decision queue (H4) takes these, the orchestrator
+/// A post that waits on a person: until the decision queue takes these, the orchestrator
 /// hears of it and the Board shows it waiting. The one place a Board ask reaches a person.
 fn needs_person(effects: &mut Effects, author: &str, kind: PostKind, body: &str, post_origin: &str) {
     let first: String = body
@@ -2253,7 +2253,7 @@ pub fn expire(core: &mut Core, now: Millis) -> crate::Result<Option<Millis>> {
 // Waiting on a person
 
 /// What on `project`'s Board waits on the user, for its hub's snapshot: review rounds past their
-/// cap and questions no agent was asked, oldest first. The decision queue (H4) can carry these.
+/// cap and questions no agent was asked, oldest first. The decision queue can carry these.
 pub fn waiting(conn: &rusqlite::Connection, project: &ProjectId) -> crate::Result<wire::Summary> {
     let mut items: Vec<(Millis, wire::Waiting)> = Vec::new();
     let mut statement = conn.prepare_cached(

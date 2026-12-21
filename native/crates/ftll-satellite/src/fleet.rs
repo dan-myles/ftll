@@ -1,4 +1,4 @@
-//! Build hosts and device mirrors (F1): what this machine finds it has, as labels
+//! Build hosts and device mirrors: what this machine finds it has, as labels
 //! (docs/FLEET.md §2). OS and arch come from the build; toolchains from asking each tool for its
 //! version, each with a short deadline, off the async workers. Nothing here installs anything.
 

@@ -237,7 +237,7 @@ pub struct GitState {
     // Git actions
     pub actions: actions::Actions,
     inspector: Option<inspector::Inspector>,
-    /// Motion (A1): whether the panel was docked when the window was last built, so the build
+    /// Motion: whether the panel was docked when the window was last built, so the build
     /// where it docks or undocks reflows the conversation as one deliberate cut.
     pub docked: std::cell::Cell<bool>,
 }

@@ -1,6 +1,6 @@
 use ftll_commander::hub;
 
-/// Hub migration step 3 (Q2): a commander from before it, with usage already recorded, gets totals
+/// Hub migration step 3: a commander from before it, with usage already recorded, gets totals
 /// by project and role equal to summing every run, and runs recorded after it (one twice, as a
 /// refeed does) keep them equal.
 #[test]

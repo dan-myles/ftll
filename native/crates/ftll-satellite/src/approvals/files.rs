@@ -1,4 +1,4 @@
-//! Agent questions (U6): files the user attaches to an answer. OpenCode's form answers are words
+//! Agent questions: files the user attaches to an answer. OpenCode's form answers are words
 //! only, so the machine keeps each file in its data folder and the answer names its path, as T3
 //! Code does (`docs/user/question-attachments.md`).
 //!

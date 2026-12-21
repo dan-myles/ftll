@@ -84,7 +84,7 @@ async fn send(
     }
 }
 
-/// Answers one command from a client. While OpenTelemetry export is on (N3/S5), as a span named
+/// Answers one command from a client. While OpenTelemetry export is on, as a span named
 /// for the command (`thread.create`), marked failed when it fails.
 pub async fn command(
     commander: &Arc<Commander>,

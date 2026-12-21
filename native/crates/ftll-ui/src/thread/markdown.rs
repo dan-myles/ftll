@@ -249,7 +249,7 @@ pub fn view(th: &Theme, src: &str, streaming: bool, marks: Option<Marks<'_>>) ->
     styled(th, src, streaming, marks, styles(th), text::REPLY)
 }
 
-/// The generative canvas (G1): Iris's reply on the canvas, in its large calm type.
+/// The generative canvas: Iris's reply on the canvas, in its large calm type.
 pub fn voice(th: &Theme, src: &str, streaming: bool, marks: Option<Marks<'_>>) -> El {
     let (kit, style) = styles(th);
     let body = crate::chief::view::VOICE;

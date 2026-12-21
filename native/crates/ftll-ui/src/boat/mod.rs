@@ -131,7 +131,7 @@ impl Boat {
         self.asked.values().any(|a| matches!(a, Asked::Add))
     }
 
-    /// Motion (A1): whether `request` is one of Boat's, still unanswered: its answer (a key
+    /// Motion: whether `request` is one of Boat's, still unanswered: its answer (a key
     /// checked, a disconnect, a machine's act) is a beat the card and tiles move to.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
         self.asked.contains_key(request)

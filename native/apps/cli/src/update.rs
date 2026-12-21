@@ -1,4 +1,4 @@
-//! Self-update (U6): `ftll update-watch`, the watchdog a satellite hands over to once its new build
+//! Self-update: `ftll update-watch`, the watchdog a satellite hands over to once its new build
 //! is in place. It waits for the old process to end, starts the new build with the same arguments,
 //! and waits for it to register with its commander (the build writes the ready mark when it does).
 //! If it doesn't within the rollback time (`FTLL_UPDATE_ROLLBACK_SECS`, else

@@ -1,4 +1,4 @@
-//! Settings › Swarms (H11): every project with its swarm, on or off. A swarm is started, opened
+//! Settings › Swarms: every project with its swarm, on or off. A swarm is started, opened
 //! and stopped here as from its project's menu and ⌘K, and a project can turn off messages from
 //! other projects' swarms. Each change is a `hub.*` command; the page shows what the commander
 //! says back.

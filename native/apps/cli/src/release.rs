@@ -1,4 +1,4 @@
-//! Auto-updates (U7): `ftll update [--channel stable|nightly] [--check]`, this machine's FTLL from
+//! Auto-updates: `ftll update [--channel stable|nightly] [--check]`, this machine's FTLL from
 //! its channel on GitHub Releases (`ftll_release`). Nothing is installed unless the release's
 //! signed checksums verify with the key compiled into this build and the asset is the file
 //! signed.

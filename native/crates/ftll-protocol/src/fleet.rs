@@ -214,7 +214,7 @@ pub enum Duty {
     Builds,
     #[serde(rename = "devices")]
     Devices,
-    /// Baku's live 3D previews (B1).
+    /// Baku's live 3D previews.
     #[serde(rename = "3d")]
     ThreeD,
 }
@@ -270,7 +270,7 @@ pub fn settle(granted: Option<&[Duty]>, asked: Option<&[Duty]>) -> Option<Vec<Du
 }
 
 /// The role settings `duties` come to on a machine with `labels`: threads, builds and devices on
-/// or off, devices only where Xcode or the Android SDK is. 3D is Baku's own (B1) and on by default
+/// or off, devices only where Xcode or the Android SDK is. 3D is Baku's own and on by default
 /// where it can run, so it writes nothing here.
 pub fn duty_settings(duties: &[Duty], labels: &[Label]) -> Vec<(&'static str, bool)> {
     let has = |key: &str| labels.iter().any(|l| l.key == key);
@@ -455,7 +455,7 @@ pub struct Lease {
 }
 
 /// Builds across the fleet for the Builds tab, on [`crate::machine::Fleet::activity`]; leases
-/// ride `Fleet::leases` (F1), so the commander leaves `leases` here empty.
+/// ride `Fleet::leases`, so the commander leaves `leases` here empty.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Activity {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -640,7 +640,7 @@ pub enum Device {
     #[serde(rename = "device.held")]
     Held,
     /// Install `tool` on this machine: the pinned Simlock, started, with a token for FTLL; or
-    /// (B1) the pinned Baku. Replies [`Reply::SetUp`] with what each step did.
+    /// the pinned Baku. Replies [`Reply::SetUp`] with what each step did.
     #[serde(rename = "device.setup")]
     Setup {
         #[serde(default)]
@@ -656,7 +656,7 @@ pub enum Command {
     #[serde(rename = "fleet.release")]
     Release { lease: String },
     /// Install `tool` on `machine`, as an admin confirmed: Simlock on a device host, started;
-    /// or (B1) Baku on any machine it runs on. Replies [`Reply::SetUp`].
+    /// or Baku on any machine it runs on. Replies [`Reply::SetUp`].
     #[serde(rename = "fleet.setup")]
     Setup {
         machine: MachineId,

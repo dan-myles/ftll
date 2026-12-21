@@ -375,7 +375,7 @@ enum Followed {
     Moved,
 }
 
-/// Thread transfer (H9): whether `feed`'s thread is held by another log now.
+/// Thread transfer: whether `feed`'s thread is held by another log now.
 async fn moved_away(commander: &Commander, feed: &Feed) -> bool {
     let Feed::Thread { log, thread, .. } = feed else {
         return false;

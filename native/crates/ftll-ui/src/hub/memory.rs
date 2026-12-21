@@ -129,7 +129,7 @@ pub fn editable(path: &str) -> bool {
 }
 
 impl MemoryUi {
-    /// Motion (A1): whether `request` is a change or a save of the memory, not a read.
+    /// Motion: whether `request` is a change or a save of the memory, not a read.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
         matches!(
             self.asked.get(request),

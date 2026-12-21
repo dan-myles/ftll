@@ -1,4 +1,4 @@
-//! Thread transfer (H9): this machine's side of moving a thread (`docs/COMMANDER.md` §2.4).
+//! Thread transfer: this machine's side of moving a thread (`docs/COMMANDER.md` §2.4).
 //!
 //! The commander sends each step as a command under a request id derived from the move's id, so
 //! the receipt of a step that ran answers it again; each step is also safe to run twice.

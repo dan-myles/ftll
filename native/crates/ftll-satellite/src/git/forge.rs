@@ -219,7 +219,7 @@ pub trait Forge: Send + Sync {
     /// Opens a pull request and returns its URL.
     fn create<'a>(&'a self, dir: &'a Path, new: NewPr<'a>) -> BoxFuture<'a, Result<String, ForgeError>>;
 
-    /// Dogfood follow-ups (F3): whether the repository in `dir` is on this forge, so a "Commit,
+    /// Dogfood follow-ups: whether the repository in `dir` is on this forge, so a "Commit,
     /// push & PR" says it can't open the pull request before it commits anything. An error says
     /// why in a sentence.
     fn serves<'a>(&'a self, dir: &'a Path) -> BoxFuture<'a, Result<(), ForgeError>>;

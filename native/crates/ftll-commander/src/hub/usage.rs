@@ -1,4 +1,4 @@
-//! What a swarm spent, by role (H11), and its overview's numbers.
+//! What a swarm spent, by role, and its overview's numbers.
 //!
 //! When a run of one of a swarm's threads finishes, the inbox's feed ([`super::inbox::feed`])
 //! reads the run's usage item from the mirror and keeps it in `hub_usage` under the run's id, in the

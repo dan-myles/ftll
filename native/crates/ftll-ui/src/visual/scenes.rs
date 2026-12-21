@@ -1,4 +1,4 @@
-//! Agents' visuals (V1) as snapshot scenes: a chart drawn natively, a table with stat tiles and a
+//! Agents' visuals as snapshot scenes: a chart drawn natively, a table with stat tiles and a
 //! diagram as the commander renders them (the app never links Blitz, so these show PNGs
 //! `cargo run -p ftll-visual --example fixtures` rendered from `ftll-visual/samples`), the
 //! expanded view, and a render that failed.

@@ -1,4 +1,4 @@
-//! Self-update (U6): the app takes its commander's build. When the commander runs another build
+//! Self-update: the app takes its commander's build. When the commander runs another build
 //! than the `ftll` in the app's bundle, the menu and the palette offer "Restart to update": the
 //! app asks for the commander's bundle (`update.app`), fetches it off the UI thread, and hands it to
 //! its device (`ftll_client::app_update`), which swaps the bundle and opens the new app; this one
@@ -35,7 +35,7 @@ pub struct AppUpdate {
 }
 
 impl AppUpdate {
-    /// Motion (A1): whether `request` is the app's update asked of the commander.
+    /// Motion: whether `request` is the app's update asked of the commander.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
         self.asking.as_ref() == Some(request)
     }

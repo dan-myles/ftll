@@ -21,7 +21,7 @@ pub const LOCK: &str = "ftlld.lock";
 pub const OPENCODE_PIDFILE: &str = "opencode.pid";
 /// Under the data directory: one folder per scratch thread.
 pub const SCRATCH: &str = "scratch";
-/// Files attached to answers to agent questions, a folder per thread (U6).
+/// Files attached to answers to agent questions, a folder per thread.
 pub const QUESTION_FILES: &str = "question-files";
 /// Blobs (content-addressed files) in the data folder.
 pub const BLOBS: &str = "blobs";

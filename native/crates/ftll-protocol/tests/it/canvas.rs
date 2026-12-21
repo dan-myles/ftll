@@ -1,4 +1,4 @@
-//! The generative canvas on the wire (G1): a document and its patches survive the trip, an app
+//! The generative canvas on the wire: a document and its patches survive the trip, an app
 //! folds them to the Construct's document, and what an older app doesn't know decodes as
 //! harmless rather than failing, so new blocks need no protocol bump and nothing unknown acts.
 

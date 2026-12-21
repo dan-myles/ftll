@@ -1,5 +1,5 @@
 //! `project_hub` (the model sees `ftll_project_hub`): a project's own tools, one tool with an
-//! `action` each. The Outbox's `notify_user` (H4) and the follow-up timers (`schedule_timer`,
+//! `action` each. The Outbox's `notify_user` and the follow-up timers (`schedule_timer`,
 //! `list_timers`, `cancel_timer`, [`super::timers`], H6); other units add their actions here.
 //! [`Args::parse`] picks the action's arguments by its name.
 

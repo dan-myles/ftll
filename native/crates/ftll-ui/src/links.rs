@@ -1,4 +1,4 @@
-//! Deep links (N1): `ftll://` links the system opens with the app, from a browser, a terminal
+//! Deep links: `ftll://` links the system opens with the app, from a browser, a terminal
 //! (`open ftll://…`) or another app.
 //!
 //! - `ftll://thread/<id>` opens that thread (Copy, Link copies one). A link that arrives before

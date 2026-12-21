@@ -379,7 +379,7 @@ pub fn trust(s: &mut State) {
     });
 }
 
-/// Motion (A1): the agent asks to run a command while the thread works. The approval card
+/// Motion: the agent asks to run a command while the thread works. The approval card
 /// arrives into the dock, its amber brackets with it, as the thread starts waiting on you.
 pub fn approval_arrives(s: &mut State) {
     use crate::motion::{Feed, Step, event};

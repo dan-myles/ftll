@@ -52,7 +52,7 @@ pub enum Scheme {
     Deadbolt,
     /// In memory, for tests.
     Memory,
-    /// The FTLL Vault (K3): FTLL's own, opened unattended, the commander's default.
+    /// The FTLL Vault: FTLL's own, opened unattended, the commander's default.
     Vault,
 }
 

@@ -1,4 +1,4 @@
-//! Pull requests (N3) for `--snap`: the list beside an open pull request's conversation, its
+//! Pull requests for `--snap`: the list beside an open pull request's conversation, its
 //! merge card, its checks, its files, and a machine without `gh`.
 
 use ftll_client::Update;

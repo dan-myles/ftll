@@ -81,7 +81,7 @@ async fn progress(commander: &Arc<Commander>) -> Result<Progress, RpcError> {
         .map_err(|error: crate::Error| RpcError::internal(error))
 }
 
-/// Dogfood follow-ups (F3): the FTLL folder holding the commander's own (`dir`), with the home
+/// Dogfood follow-ups: the FTLL folder holding the commander's own (`dir`), with the home
 /// folder written `~`, as onboarding names it: `~/.ftll`, or wherever `FTLL_DATA_DIR` put it.
 fn folder_shown(dir: &std::path::Path, home: Option<&std::ffi::OsStr>) -> String {
     let root = dir.parent().unwrap_or(dir);

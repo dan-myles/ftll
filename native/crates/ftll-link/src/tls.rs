@@ -276,7 +276,7 @@ impl<D> TlsDialer<D> {
 }
 
 /// A commander at one `host:port`, over TCP and TLS pinned to its certificate: how a device
-/// that paired over TLS dials it. Other paths to the commander are iroh's (T1): one QUIC
+/// that paired over TLS dials it. Other paths to the commander are iroh's: one QUIC
 /// connection keeps direct, LAN and relayed paths and moves between them on its own.
 #[derive(Debug, Clone)]
 pub struct Pinned {

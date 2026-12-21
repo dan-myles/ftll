@@ -1,4 +1,4 @@
-//! The Machines page in motion (A1): what the commander changes on it, each a step that undoes
+//! The Machines page in motion: what the commander changes on it, each a step that undoes
 //! itself when taken again, and three scenes that play them in turn. The motion tests take the
 //! same steps.
 

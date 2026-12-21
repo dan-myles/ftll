@@ -1,4 +1,4 @@
-//! The fleet map's traffic (V2): what moves on each of the commander's links, sampled a few times
+//! The fleet map's traffic: what moves on each of the commander's links, sampled a few times
 //! a second while an app watches ([`crate::rpc::Request::SubscribeFlows`]).
 //!
 //! Every app and satellite talks to the commander alone, so the fleet is a star: one link per

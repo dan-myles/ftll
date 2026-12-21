@@ -1,4 +1,4 @@
-//! Settings, Diagnostics (N3/S5): what `ftll doctor` finds on each machine, asked of the
+//! Settings, Diagnostics: what `ftll doctor` finds on each machine, asked of the
 //! commander (`machine.diagnose`), which has the machine run its own doctor; and what FTLL sends
 //! anywhere, which is nothing, unless the user points the commander's OpenTelemetry export at a
 //! receiver on its own machine (`diagnostics.otlp_endpoint`, drawn by the schema).

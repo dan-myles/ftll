@@ -1,4 +1,4 @@
-//! Host picker (U6): where a new thread runs, chosen in its composer. Until its first message, a
+//! Host picker: where a new thread runs, chosen in its composer. Until its first message, a
 //! thread that can run on several machines shows a picker: "Any machine" (placement's word,
 //! H7 and H9: the commander picks), the default unless the project pins one, then each machine.
 //! Picking a machine other than the thread's starts the thread there and lets the empty one go. The new one is made first, so a crash in

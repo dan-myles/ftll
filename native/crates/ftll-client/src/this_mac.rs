@@ -346,7 +346,7 @@ fn stop(places: &Places, found: &Footprint, done: &mut Vec<String>) -> Result<()
     Ok(())
 }
 
-/// Changing role (O2): this Mac stops being the commander. Its login services are removed and
+/// Changing role: this Mac stops being the commander. Its login services are removed and
 /// its FTLL stops; its folder, with the projects and threads, stays, so it can be the commander
 /// again or be moved. Then it is a client, with no commander yet. Blocking.
 pub fn stop_commander(places: &Places, found: &Footprint) -> Result<Vec<String>, String> {

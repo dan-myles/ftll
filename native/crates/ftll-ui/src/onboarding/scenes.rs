@@ -107,7 +107,7 @@ const IMPORT: (Step, &str) = (Step::Import, "Brought 7 items from Iris");
 const TOOLS: (Step, &str) = (Step::Tools, "Executor holds your tools");
 const PROJECT: (Step, &str) = (Step::Project, "ftll is the first project");
 
-/// Roles (O2): a first launch, linked to nothing, the client highlighted.
+/// Roles: a first launch, linked to nothing, the client highlighted.
 pub fn welcome(s: &mut State) {
     base(s, Step::Welcome, &[]);
     s.store.connection = Connection::default();
@@ -456,7 +456,7 @@ pub fn project_chosen(s: &mut State) {
     s.onboarding.project = Some(p);
 }
 
-/// Dogfood follow-ups (F3): who can reach the commander, as it said.
+/// Dogfood follow-ups: who can reach the commander, as it said.
 fn reach(s: &mut State, reach: ftll_protocol::machine::Reach) {
     s.machines.reach.network = Some(ftll_protocol::machine::Network {
         reach: Some(reach),
@@ -521,7 +521,7 @@ pub fn accounts(s: &mut State) {
     s.settings.providers.catalog = Some(crate::settings::scenes::catalog());
 }
 
-/// Dogfood follow-ups (F3): the first account, an endpoint, made its first model the default,
+/// Dogfood follow-ups: the first account, an endpoint, made its first model the default,
 /// and the step says so.
 pub fn accounts_first_model(s: &mut State) {
     accounts(s);
@@ -558,7 +558,7 @@ pub fn accounts_key(s: &mut State) {
     s.settings.accounts.key = rune::TextEdit::new("sk-proj-scene-not-a-real-key".to_owned()).secure();
 }
 
-/// Roles (O2): Done on a commander, with "Start FTLL when you log in".
+/// Roles: Done on a commander, with "Start FTLL when you log in".
 pub fn done_login(s: &mut State) {
     done(s);
     s.machines.connector = Some(std::sync::Arc::new(crate::machines::scenes::Quiet));

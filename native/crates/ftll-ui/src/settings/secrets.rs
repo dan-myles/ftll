@@ -66,7 +66,7 @@ impl Default for Secrets {
 }
 
 impl Secrets {
-    /// Motion (A1): whether `request` is one of the page's own, still unanswered.
+    /// Motion: whether `request` is one of the page's own, still unanswered.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
         self.asked.contains_key(request)
             || self.editor.as_ref().and_then(|e| e.pending.as_ref()) == Some(request)

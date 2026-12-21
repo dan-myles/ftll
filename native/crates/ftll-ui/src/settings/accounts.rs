@@ -1038,7 +1038,7 @@ pub fn kind_words(kind: Kind) -> &'static str {
     }
 }
 
-/// Dogfood follow-ups (F3): the model an account gives: an endpoint's first, else its provider's
+/// Dogfood follow-ups: the model an account gives: an endpoint's first, else its provider's
 /// first in the machine's catalog, once listed.
 pub fn model_of(s: &State, account: &Account) -> Option<String> {
     if let Some(endpoint) = &account.endpoint {
@@ -1051,7 +1051,7 @@ pub fn model_of(s: &State, account: &Account) -> Option<String> {
     provider.models.first().map(|m| provider.model_ref(m))
 }
 
-/// Dogfood follow-ups (F3): an account's state in a few words: ready, still going to the
+/// Dogfood follow-ups: an account's state in a few words: ready, still going to the
 /// machines, or what it waits on.
 pub fn state_words(account: &Account) -> &'static str {
     match &account.state {
@@ -1065,7 +1065,7 @@ pub fn state_words(account: &Account) -> &'static str {
     }
 }
 
-/// Dogfood follow-ups (F3): an account on one line, as the other rows of a step read: its label
+/// Dogfood follow-ups: an account on one line, as the other rows of a step read: its label
 /// (when it isn't the provider's name), kind, state and the model it gives. "Work, API key,
 /// ready, anthropic/claude-haiku-5-5".
 pub fn summary(s: &State, account: &Account) -> String {

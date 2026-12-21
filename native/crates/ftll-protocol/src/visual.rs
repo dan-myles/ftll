@@ -1,4 +1,4 @@
-//! Agents' visuals (V1): an agent posts one with the `ftll_visual` tool, and the call itself is
+//! Agents' visuals: an agent posts one with the `ftll_visual` tool, and the call itself is
 //! the transcript item that shows it (a [`crate::TurnItemBody::Tool`] named [`TOOL`], its input
 //! the [`Source`]). Charts the app draws natively; HTML the commander renders to a PNG with
 //! Blitz, once per theme and width, cached by content hash, and the app fetches it as a blob.

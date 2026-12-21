@@ -1,4 +1,4 @@
-//! Self-update (U6): machines on another build than the commander's. The commander is the
+//! Self-update: machines on another build than the commander's. The commander is the
 //! fleet's update source; a machine announcing another build shows "Update", the screen "Update
 //! all", and a machine being updated says so until it is back on the commander's build (or back on
 //! its own after a rollback, which the commander's answer and the build it announces show).

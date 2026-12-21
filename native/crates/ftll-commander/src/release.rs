@@ -1,4 +1,4 @@
-//! Auto-updates (U7): the commander follows its channel on GitHub Releases (`ftll_release`), and
+//! Auto-updates: the commander follows its channel on GitHub Releases (`ftll_release`), and
 //! the fleet follows the commander.
 //!
 //! - **Check.** Every [`ftll_protocol::update::CHECK_EVERY_SECS`] (and on `update.check`) the

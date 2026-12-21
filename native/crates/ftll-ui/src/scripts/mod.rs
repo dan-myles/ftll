@@ -158,7 +158,7 @@ impl Restore {
 }
 
 impl ScriptsUi {
-    /// Motion (A1): whether `request` is an act the user waits on (a script run, stop or pull, a
+    /// Motion: whether `request` is an act the user waits on (a script run, stop or pull, a
     /// clone started, a restore or its undo), or the clone jobs read again over a list shown.
     /// Not the lists the dialogs read first.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {

@@ -232,7 +232,7 @@ pub struct Template {
     pub captain: Option<CaptainId>,
 }
 
-/// The batch an automation launches (H10): what `swarm.launch` takes, with its items fixed here or
+/// The batch an automation launches: what `swarm.launch` takes, with its items fixed here or
 /// read from what fired it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BatchAction {
@@ -424,7 +424,7 @@ pub enum Action {
         thread: ThreadId,
         message: String,
     },
-    /// Launch a batch (H10), its items fixed or read from a webhook's body.
+    /// Launch a batch, its items fixed or read from a webhook's body.
     LaunchSwarm(Box<BatchAction>),
 }
 

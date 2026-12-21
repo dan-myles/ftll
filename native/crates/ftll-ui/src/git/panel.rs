@@ -63,7 +63,7 @@ pub fn dock(s: &State, window: f32) -> Option<f32> {
 
 /// The panel docked beside the main column, when open and there is room.
 ///
-/// Motion (A1): it slides in from the trailing edge on GLIDE and back out (under Reduce Motion
+/// Motion: it slides in from the trailing edge on GLIDE and back out (under Reduce Motion
 /// it fades). The conversation beside it takes its new width at once, as one deliberate cut
 /// ([`docking_changed`]): reflowing it a frame at a time would drop the text under every
 /// paragraph that wraps a line further, a line at a time, all the way down the transcript.

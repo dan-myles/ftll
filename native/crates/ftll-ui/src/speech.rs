@@ -1,4 +1,4 @@
-//! Read aloud and dictation (N2), through the host's speech: the app never touches the system
+//! Read aloud and dictation, through the host's speech: the app never touches the system
 //! itself. The desktop host speaks with macOS's own synthesizer and starts macOS dictation in
 //! the focused field; a host without speech leaves [`SpeechUi::sink`] empty and both buttons hide.
 //!

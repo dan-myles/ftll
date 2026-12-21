@@ -77,7 +77,7 @@ pub fn attribution(agent: &Agent, hop: u32) -> String {
     )
 }
 
-/// The lines a Board notice starts with (N3/S5): who posted, and the hop, read back by
+/// The lines a Board notice starts with: who posted, and the hop, read back by
 /// [`hop_in`] when the notice's thread acts on it, so Board mentions count toward a conversation's
 /// hops as messages do.
 pub fn board_attribution(title: &str, thread: &ThreadId, hop: u32) -> String {
@@ -106,7 +106,7 @@ pub fn hop_of(core: &Core, caller: &Caller) -> crate::Result<u32> {
     hop_of_thread(core, caller.id())
 }
 
-/// [`hop_of`] for thread `thread`: what the Board reads for a post's notices (N3/S5).
+/// [`hop_of`] for thread `thread`: what the Board reads for a post's notices.
 pub fn hop_of_thread(core: &Core, thread: &ThreadId) -> crate::Result<u32> {
     let Some(store) = core.thread_store(thread)? else {
         return Ok(0);

@@ -4,8 +4,8 @@
 //! - [`project`]: a hub as clients see it ([`Hub`], [`Hubs`]), its settings, and the context a
 //!   satellite gives its threads' sessions.
 //! - [`inbox`]: what wakes the PM: inbox events and the wakes that deliver them.
-//! - [`memory`]: the swarm's memory files, revisions, requests and habits (H2).
-//! - [`artifact`]: the swarm's versioned artifacts and their comments (H5).
+//! - [`memory`]: the swarm's memory files, revisions, requests and habits.
+//! - [`artifact`]: the swarm's versioned artifacts and their comments.
 //!
 //! It has its own [`Command`] and [`Event`]; the top-level [`crate::Command`] and
 //! [`crate::Event`] wrap them, and their wire names are dotted under `hub.`. Clients follow every

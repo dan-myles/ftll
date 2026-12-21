@@ -1,4 +1,4 @@
-//! Resume at reset (U6): a thread whose run stopped on a used-up usage limit, set to go on when
+//! Resume at reset: a thread whose run stopped on a used-up usage limit, set to go on when
 //! the limit resets. The machine keeps the time on the thread ([`Thread::resume_at`]) and sends
 //! `thread.resume` itself when it comes, so it goes with no app open and after a restart.
 //!

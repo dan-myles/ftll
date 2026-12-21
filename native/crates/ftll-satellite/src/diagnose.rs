@@ -1,4 +1,4 @@
-//! Diagnostics (N3/S5): `machine.diagnose` runs this machine's `ftll doctor --json`, so the app's
+//! Diagnostics: `machine.diagnose` runs this machine's `ftll doctor --json`, so the app's
 //! Diagnostics page says what the command line would, for any machine in the fleet.
 
 use std::path::PathBuf;

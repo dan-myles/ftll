@@ -1,4 +1,4 @@
-//! Pull requests (N3): a project's pull requests in the main column. The list with its filters
+//! Pull requests: a project's pull requests in the main column. The list with its filters
 //! and search at the left; the open one's conversation, checks and files at the right, with
 //! review, comment, labels, reviewers, merge, close and reopen.
 //!

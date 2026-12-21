@@ -95,13 +95,13 @@ pub struct State {
     pub motion: crate::motion::Motion,
     // Organize (N1): custom snooze, and what Copy copies.
     pub organize: crate::organize::Organize,
-    /// Deep links (N1): a linked thread waiting for the commander's threads to load.
+    /// Deep links: a linked thread waiting for the commander's threads to load.
     pub links_pending: Option<ThreadId>,
     /// N2: a prompt link's prompt, on its way into a new thread's draft.
     pub prompt_link: Option<crate::prompt_links::Pending>,
     // Pull requests (N3)
     pub pulls: crate::pulls::Pulls,
-    /// New and publish (N1): the New project and Publish dialogs.
+    /// New and publish: the New project and Publish dialogs.
     pub create: crate::create::CreateUi,
 }
 

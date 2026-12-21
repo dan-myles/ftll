@@ -1,4 +1,4 @@
-//! Cleanup rules (N3): with `worktrees.cleanup_archived_days` set (0, the default, is off), the
+//! Cleanup rules: with `worktrees.cleanup_archived_days` set (0, the default, is off), the
 //! worktree of a thread archived that many days goes, and comes back when it's wanted.
 //!
 //! - **What goes.** A thread's own worktree, once the thread has been archived the given days, is

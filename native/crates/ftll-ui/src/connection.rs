@@ -1,4 +1,4 @@
-//! Which commander the app is connected to, and how (O2). The sidebar's lamp says it in one line,
+//! Which commander the app is connected to, and how. The sidebar's lamp says it in one line,
 //! the strip across the content says when it isn't, and the lamp's card has the facts: the
 //! commander's name and build, its key, the route and round trip, and how long it has been up.
 //!
@@ -180,7 +180,7 @@ pub fn lamp_line(s: &State, th: &Theme) -> (Status, String) {
     }
 }
 
-/// A link's route in the connection lamp's words (O2): "LAN · 4 ms", "Relay · 38 ms", "This Mac";
+/// A link's route in the connection lamp's words: "LAN · 4 ms", "Relay · 38 ms", "This Mac";
 /// the route alone when its round trip isn't known.
 pub(crate) fn route_chip(th: &Theme, route: Option<Route>, rtt: Option<u32>) -> String {
     let word = th.tr(match route {

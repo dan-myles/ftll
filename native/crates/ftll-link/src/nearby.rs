@@ -1,4 +1,4 @@
-//! Commanders on this LAN (O2), found by the mDNS FTLL endpoints already announce
+//! Commanders on this LAN, found by the mDNS FTLL endpoints already announce
 //! ([`crate::iroh::MDNS_SERVICE`]).
 //!
 //! A commander says it is one, and its name, in its announcement's user data

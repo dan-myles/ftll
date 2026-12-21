@@ -1,4 +1,4 @@
-//! The fleet map's traffic (V2): `Request::SubscribeFlows`. While an app watches, the commander
+//! The fleet map's traffic: `Request::SubscribeFlows`. While an app watches, the commander
 //! samples each of its links' running totals every [`SAMPLE_MS`] and sends the rates: per
 //! satellite and per paired app, by the control channel and each lane kind, with route and round
 //! trip. Nothing runs while nobody watches, and a sample that changed nothing isn't sent.

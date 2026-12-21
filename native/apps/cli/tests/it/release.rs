@@ -1,4 +1,4 @@
-//! Auto-updates (U7): `ftll update` against a stand-in GitHub serving releases signed with a
+//! Auto-updates: `ftll update` against a stand-in GitHub serving releases signed with a
 //! throwaway key. The releases hold real builds of this binary with another version stamped in.
 
 #![cfg(unix)]

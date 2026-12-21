@@ -517,7 +517,7 @@ fn splice_vault(bundle: &[u8], other: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The security review's finding 2 (K3): with an older export of the same commander, someone who
+/// The security review's finding 2: with an older export of the same commander, someone who
 /// holds a newer bundle but not its passphrase could swap in the older vault database and bring a
 /// rotated value back. The passphrase-sealed secrets name the vault database's hash, so import
 /// refuses it.

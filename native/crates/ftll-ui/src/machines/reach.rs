@@ -1,4 +1,4 @@
-//! Dogfood follow-ups (F3): who can reach the commander (this Mac only, or other machines),
+//! Dogfood follow-ups: who can reach the commander (this Mac only, or other machines),
 //! in Settings, Machines and in onboarding's "Add another machine".
 //!
 //! - Read with `machine.network`, changed with `machine.reach`; the commander rebinds at once

@@ -1,4 +1,4 @@
-//! Self-update (U6): the commander is the fleet's update source, and its own binary is the
+//! Self-update: the commander is the fleet's update source, and its own binary is the
 //! version. `update.machine` hands a machine announcing another build the commander's binary: it
 //! goes into the commander's blob store once (named by its SHA-256, so the satellite fetches and
 //! checks it as it does a skill's files), and the satellite is told to take it (`update.apply`).

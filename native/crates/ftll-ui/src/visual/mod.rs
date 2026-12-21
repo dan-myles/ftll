@@ -1,4 +1,4 @@
-//! Agents' visuals (V1) in the transcript. An agent's `ftll_visual` call is drawn as a card:
+//! Agents' visuals in the transcript. An agent's `ftll_visual` call is drawn as a card:
 //! its title, its actions (expand, copy the source, save as PNG, open in the browser), and the
 //! visual itself.
 //!

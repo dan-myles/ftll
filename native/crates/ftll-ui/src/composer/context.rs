@@ -1,4 +1,4 @@
-//! Context chips (U6): text the user brought along for the next message, as a chip in the
+//! Context chips: text the user brought along for the next message, as a chip in the
 //! composer's strip rather than pasted into the field. A terminal's selection is one; the diff's
 //! review comments are another, kept by `scripts::review`. Each goes with the message as a fenced
 //! block after its text, and can be removed before it goes.

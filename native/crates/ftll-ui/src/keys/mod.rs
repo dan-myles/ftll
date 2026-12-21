@@ -102,7 +102,7 @@ pub struct Remembered {
 
 /// At most this many recent picks are kept.
 pub const RECENTS: usize = 12;
-/// At most this many projects' workspace choices are kept (F3).
+/// At most this many projects' workspace choices are kept.
 pub const WORKSPACES: usize = 512;
 
 impl Remembered {

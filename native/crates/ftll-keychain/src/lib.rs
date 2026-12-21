@@ -287,7 +287,7 @@ mod mac {
         }
     }
 
-    /// Roles (O2): the accounts of every generic password filed under FTLL's service.
+    /// Roles: the accounts of every generic password filed under FTLL's service.
     pub fn accounts() -> io::Result<Vec<String>> {
         use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
         let found = ItemSearchOptions::new()
@@ -360,7 +360,7 @@ mod secret_tool {
         Ok(())
     }
 
-    /// Roles (O2): the accounts of every item filed under FTLL's service. `search` prints each
+    /// Roles: the accounts of every item filed under FTLL's service. `search` prints each
     /// item's attributes (and its secret, which is read past and dropped).
     pub fn accounts() -> io::Result<Vec<String>> {
         let output = Command::new("secret-tool")

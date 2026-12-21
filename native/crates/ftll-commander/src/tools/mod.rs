@@ -18,7 +18,7 @@
 //!   the app's other thread actions).
 //! - [`machines`]: the `ftll_machine` tool.
 //! - [`ask`]: `ask_user`, and the `tool.questions` and `tool.answer` commands that answer it.
-//! - MCP for everything (M1): [`agent`] (who calls, and the one check for every command an
+//! - MCP for everything: [`agent`] (who calls, and the one check for every command an
 //!   action sends), [`talk`] (agents messaging each other: attribution, hops, rate, mailboxes),
 //!   [`output`] (structured results), [`fleet`] and [`terminal`] (the rest of FTLL as tools).
 //!   Agents outside FTLL call the same tools through [`Tools::call_outside`]: `tool.call` from a

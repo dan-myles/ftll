@@ -1,5 +1,5 @@
 //! What opens above the field as you type: `/` lists commands (FTLL's and the backend's), `@`
-//! finds threads, projects, models and workspace files, `$` lists the backend's skills (U6).
+//! finds threads, projects, models and workspace files, `$` lists the backend's skills.
 
 use crate::i18n::Translate;
 use crate::theme::font;

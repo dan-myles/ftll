@@ -82,7 +82,7 @@ pub enum Update {
     Link(LinkInfo),
 }
 
-/// The link to the commander, as the app shows it (O2): who answered, on what build, and how the
+/// The link to the commander, as the app shows it: who answered, on what build, and how the
 /// bytes travel.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LinkInfo {

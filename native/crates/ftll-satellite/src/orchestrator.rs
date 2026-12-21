@@ -1171,7 +1171,7 @@ fn resolve_parent(
 /// Applies backend events. The same item can arrive more than once (read back after a dropped
 /// stream, then live), so items are found by their backend key, and a closed item neither reopens
 /// nor grows.
-/// What a run's end needs beyond the store (S5).
+/// What a run's end needs beyond the store.
 struct Ends {
     logins: Arc<crate::credentials::Logins>,
     settings: ftll_protocol::settings::MachineSettings,
@@ -1690,7 +1690,7 @@ fn commit_backend(
     commit_marked(inner, live, events, new_keys, Vec::new())
 }
 
-/// [`commit_backend`], with how far the backend has told sessions, as of these events (S4).
+/// [`commit_backend`], with how far the backend has told sessions, as of these events.
 fn commit_marked(
     inner: &mut Inner,
     live: &Live,

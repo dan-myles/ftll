@@ -1,4 +1,4 @@
-//! Self-update (U6): the commander is the fleet's update source. Its own binary is the version:
+//! Self-update: the commander is the fleet's update source. Its own binary is the version:
 //! a machine announcing another build ([`crate::machine::Machine::software`]) can be updated to
 //! it. The commander hands the machine its binary as a blob; the machine checks it, renames it into
 //! place keeping the old one, and restarts. If the new build isn't back with the commander within

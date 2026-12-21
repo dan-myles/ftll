@@ -1,4 +1,4 @@
-//! FTLL's releases on GitHub (U7): which release a channel offers, whether a release is really
+//! FTLL's releases on GitHub: which release a channel offers, whether a release is really
 //! ours, and its assets downloaded and unpacked. See `docs/RELEASING.md` for the design and the
 //! research behind it.
 //!

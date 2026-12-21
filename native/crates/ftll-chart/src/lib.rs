@@ -1,4 +1,4 @@
-//! Agents' charts (V1): the spec an agent writes with `ftll_visual`'s `chart` action, its bounds,
+//! Agents' charts: the spec an agent writes with `ftll_visual`'s `chart` action, its bounds,
 //! and its layout. Pure data and geometry, so the app (Rune) and the commander (SVG through
 //! Blitz) draw the same chart from one source.
 //!

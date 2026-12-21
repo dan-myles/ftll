@@ -399,7 +399,7 @@ impl State {
         }
     }
 
-    /// Brings the focused pane's selection along with the next message, as a context chip (U6).
+    /// Brings the focused pane's selection along with the next message, as a context chip.
     pub fn terminal_excerpt(&mut self) {
         let Some(thread) = self.terminal_thread() else {
             return;

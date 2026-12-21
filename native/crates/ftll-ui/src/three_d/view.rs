@@ -287,7 +287,7 @@ fn controls(th: &Theme, w: &Watch) -> El {
 
 /// The newest frame, or the picked take's, fitted into the well. A drag turns the viewport camera.
 ///
-/// Motion (A1): a new take fades in over the last, which stays drawn under it, so the well never
+/// Motion: a new take fades in over the last, which stays drawn under it, so the well never
 /// shows between takes; a new picture of the same take (a turn of the camera, a draft made final)
 /// changes in place. A take still decoding waits, and the one drawn stays.
 fn frame(th: &Theme, watch: &Watch) -> El {

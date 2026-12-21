@@ -1,4 +1,4 @@
-//! Swarms on the rail (B1): every swarm across repos, and how to start one, a screen of their own.
+//! Swarms on the rail: every swarm across repos, and how to start one, a screen of their own.
 //! The user (2026-12-15, on a client Mac): "are swarms not on my build right now? how to make
 //! one?". They lived only in a project's menu and on a swarm's own page.
 //!
@@ -11,7 +11,7 @@
 //!   **Start a batch** opens the batch sheet, which picks its swarm (`captains::swarm::start`).
 //!
 //! Everything here reads the commander's hub stream and sends its commands, so a client Mac works
-//! as the commander's own machine does. Words are K2's (C1): "swarm" for both kinds, "batch" for
+//! as the commander's own machine does. Words are K2's: "swarm" for both kinds, "batch" for
 //! one fan-out, and "Commander" for the one you talk to.
 
 pub mod scenes;

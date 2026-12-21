@@ -193,7 +193,7 @@ pub fn run_scene(port: Option<u16>) {
     .run();
 }
 
-/// The app's own files, saved through `ftll-client` off the UI thread. Roles (O2): nothing is
+/// The app's own files, saved through `ftll-client` off the UI thread. Roles: nothing is
 /// written until this Mac has a role, so a window opened and closed without choosing leaves no
 /// folder behind.
 struct UserFiles(ftll_client::userdata::Writer, Arc<AtomicBool>);
@@ -401,9 +401,9 @@ struct Inner {
     generation: Arc<AtomicU64>,
     /// The paired commander, when the app talks to one on another machine.
     remote: Mutex<Option<String>>,
-    /// Roles (O2): this Mac has a role, so the app may keep its files.
+    /// Roles: this Mac has a role, so the app may keep its files.
     chosen: Arc<AtomicBool>,
-    /// Connection lamp (O2): the paired commander's short key.
+    /// Connection lamp: the paired commander's short key.
     key: Mutex<Option<String>>,
     /// The LAN watch running, by its stop flag.
     browsing: Mutex<Option<Arc<AtomicBool>>>,
@@ -444,7 +444,7 @@ impl Inner {
         }
     }
 
-    /// Roles (O2): keeps `role` as this Mac's. Blocking: called on the connector's threads.
+    /// Roles: keeps `role` as this Mac's. Blocking: called on the connector's threads.
     fn choose(&self, role: ftll_client::role::Role) {
         if let Some(root) = ftll_client::role::root()
             && let Err(error) = ftll_client::role::choose(&root, role)

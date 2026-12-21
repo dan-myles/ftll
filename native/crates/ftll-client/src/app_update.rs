@@ -1,4 +1,4 @@
-//! Self-update (U6): the app takes its commander's bundle. The app compares the build of the `ftll`
+//! Self-update: the app takes its commander's bundle. The app compares the build of the `ftll`
 //! inside its own bundle with the commander's; when they differ, "Restart to update" fetches the
 //! commander's bundle (`update.app`, a zip in its blob store), and this unpacks it beside the
 //! running one, checks its `ftll` is the commander's build, keeps the old bundle as

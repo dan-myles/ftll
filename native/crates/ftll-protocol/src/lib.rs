@@ -229,24 +229,24 @@ use serde::{Deserialize, Serialize};
 /// 56: resume at reset on the machine: `thread.resume_at`, `thread.resume_set` and
 /// `Thread::resume_at`.
 /// 57: who started a thread: `ShellSnapshot::agents` and the commander's `thread.launched`.
-/// 58: pull requests (N3): `pr.list`, `pr.view`, `pr.diff` and `pr.act` with their replies.
+/// 58: pull requests: `pr.list`, `pr.view`, `pr.diff` and `pr.act` with their replies.
 /// 59: self-update: `update.machine`, `update.apply`, `update.opencode` and `update.app`,
 /// `Reply::AppBundle`, `Fleet::software`, `BackendHealth::supported`, and machines announcing
 /// their build in `software`.
 /// 60: N1, new and publish: `project.create` (`Reply::Created`), `git.publish`
 /// (`Reply::Published`) and `git.publish_owners` (`Reply::PublishOwners`).
-/// 61: issues (N3): `issue.list`, `issue.view`, `issue.act` and `issue.link` with their replies,
+/// 61: issues: `issue.list`, `issue.view`, `issue.act` and `issue.link` with their replies,
 /// `Thread::issue` and the `thread.issue_set` event.
 /// 62: N1, the device setting `threads.working` (the sidebar's Working section).
 /// 63: Tailscale vouching: `Device::approved_by`, and the setting `machines.tailscale_approve`
 /// (both removed in 91).
-/// 64: worktree cleanup (N3): `Workspace::parked`, the `thread.worktree_parked` event and the
+/// 64: worktree cleanup: `Workspace::parked`, the `thread.worktree_parked` event and the
 /// `worktrees.cleanup_archived_days` setting.
 /// 65: N1, thread groups: `thread.group_set` (command and event) and `Thread::group`.
-/// 66: diagnostics (N3/S5): `machine.diagnose` and its `Diagnosis`; settings page `diagnostics`.
+/// 66: diagnostics: `machine.diagnose` and its `Diagnosis`; settings page `diagnostics`.
 /// 67: optional local OpenTelemetry export (`diagnostics.otlp_endpoint`).
 /// 68: N2, optional follow-up drafts (`thread.suggest` and `Reply::Suggestion`).
-/// 69: push hooks (N3): `git.action` and `git.publish` decisions, Inbox details and `git.hook_preview`.
+/// 69: push hooks: `git.action` and `git.publish` decisions, Inbox details and `git.hook_preview`.
 /// 70: N1, `thread.side_chat` and the side chat marker on `ForkOrigin`.
 /// 71: dream code drift, `files.exist` and its `files.missing` reply.
 /// 72: N1, import user and assistant text with `thread.import`.

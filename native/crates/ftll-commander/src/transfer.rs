@@ -1,4 +1,4 @@
-//! Thread transfer (H9): the commander moves a thread between satellites (`docs/COMMANDER.md`
+//! Thread transfer: the commander moves a thread between satellites (`docs/COMMANDER.md`
 //! §2.4). Satellites never link to each other, so every byte and every step goes through here.
 //!
 //! - **One move per thread at a time.** `thread.move` records the move (`transfer_moves`, one row
