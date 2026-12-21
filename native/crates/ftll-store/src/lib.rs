@@ -427,8 +427,10 @@ impl Store {
     // Transcript
     /// Every item still running, in every thread, oldest first.
     pub fn open_items(&self) -> Result<Vec<TurnItem>> {
+        // Walking items_by_thread for the sort scatters reads across the whole history
+        // when threads interleave. Scan once and sort only the running items.
         self.items(
-            "SELECT json FROM items WHERE status = 'running' ORDER BY thread, ordinal",
+            "SELECT json FROM items NOT INDEXED WHERE status = 'running' ORDER BY thread, ordinal",
             [],
         )
     }
