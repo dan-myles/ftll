@@ -202,3 +202,21 @@ emptied `audit::source`).
 private modules and ask for `pub(crate)` on each, a large churn for a different question (visibility,
 not use). Most of the 61 were reachable from their crate's root, so the lint wouldn't have found
 them anyway.
+
+## 11. One check owns a safety rule; a parsed type can wait (2026-12-20)
+
+**Found.** `ftll-opencode` checked "is this id safe as one segment of an OpenCode URL path" twice,
+in `credentials.rs` and `providers.rs`, with the same five conditions written out in each.
+
+**Source.** Alexis King, [Parse, don't validate](https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/):
+"`parseNonEmpty` gives the caller access to the information it learned, while `validateNonEmpty`
+just throws it away", and "write functions on the data representation you *wish* you had, not the
+data representation you are given."
+
+**Took.** The rule lives once: `ids::is_segment`. A rule about what may reach a URL is a security
+boundary, and two copies can drift apart silently. Each caller keeps its own error wording, so
+nothing a user sees changes.
+
+**Left.** A `Segment` newtype that only `is_segment` can build. Every caller checks an id and puts
+it in a `format!` on the next line, so the type would carry the knowledge no further than the
+check does today. If a checked id starts travelling between functions, make it a type then.

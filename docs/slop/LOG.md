@@ -2,6 +2,35 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-20, run 10
+
+**Since run 9.** One commit: `ftll up` looks for OpenCode while the Construct opens (`10e61cd08`).
+Clean, and it drops a unit-code comment.
+
+**Scope.** Main from `48280bc49` to `10e61cd08`. Deep area: `ftll-opencode`.
+
+**Found.**
+- `ftll-opencode`: 0.50% copied, no TODOs, two lint suppressions with reasons. `session.rs` is
+  4,943 lines (P3, deferred). The URL-segment check for OpenCode ids was written out twice
+  (`credentials.rs`, `providers.rs`).
+- Across `native/`: 15 `pub const`s that nothing names, the class check 9 missed. Four had been
+  replaced by other code (`MAX_REPOS` by `MAX_GITHUB_REPOS`, `MAX_PAYLOAD_ITEMS` by `MAX_HOOK_BODY`,
+  `visual::SCATTER_SERIES` by `ftll-chart`'s own, `mark::BRAND` by `SMALL`); `THREADS_ONLY` and
+  `UP_LISTENING` were deleted tests' expectations; the rest were never used.
+- Three of them described something that isn't true, so they went to the coordinator: the canvas's
+  `MAX_OPS` (GENERATIVE-CANVAS.md promises 64 ops per patch; only the 48 KiB byte cap is applied),
+  `STUCK_ON_N0` ("`ftll doctor` says so"; it doesn't), and `FONT_LICENSE` ("for exported visuals";
+  nothing included it).
+- `FTLL_N0_RELAY` is still read from the environment by every build, documented for tests and
+  offline development. Not a pure seam, so it stays.
+
+**Fixed.** `ids::is_segment` holds the URL-segment rule for both callers, each with its own error
+text. The 15 constants are gone (and an import one of them used); no value any code read changed.
+
+**Guards.** Check 9 now covers `pub const` and `static` as well as `pub fn`.
+
+**Research.** Parse, don't validate (PATTERNS 11).
+
 ## 2026-12-20, run 9 follow-up (coordinator decisions)
 
 **Fixed.**
