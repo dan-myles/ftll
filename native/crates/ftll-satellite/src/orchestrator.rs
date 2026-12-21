@@ -405,14 +405,18 @@ impl<B: Backend> Orchestrator<B> {
         // Every item still open closes: a run's own, and (transcript) subagent cards and their
         // work, which outlive their runs only while a backend session reports them.
         let now = now();
-        for item in store.open_items()? {
+        let open = store.open_items()?;
+        let has_requests = open.iter().any(|item| item.body.request().is_some());
+        for item in open {
             events.push(Event::ItemUpserted {
                 item: threads::close(item, &outcome, now),
             });
         }
         // Expiring a card returns its thread to idle. Finish interrupted runs last
         // so those threads still offer Resume after the restart.
-        events.extend(approvals::expire_all(&store)?);
+        if has_requests {
+            events.extend(approvals::expire_all(&store)?);
+        }
         for run in store.running_runs()? {
             events.push(Event::RunFinished {
                 thread: run.thread.clone(),
