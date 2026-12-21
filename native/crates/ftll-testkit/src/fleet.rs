@@ -28,8 +28,6 @@ use crate::Client;
 pub const LISTENING: &str = "ftll satellite listening on ";
 /// The line `ftll commander` prints on stdout once it listens, followed by the address.
 pub const COMMANDER_LISTENING: &str = "ftll construct listening on ";
-/// The line `ftll up` prints on stdout once its commander listens, followed by the address.
-pub const UP_LISTENING: &str = "ftll up listening on ";
 
 /// The environment every process a fleet starts gets: the file keychain, never the real one.
 pub const KEYCHAIN: (&str, &str) = ("FTLL_KEYCHAIN", "file");

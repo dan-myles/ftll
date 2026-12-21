@@ -286,9 +286,6 @@ impl Default for BatchAction {
     }
 }
 
-/// The most bytes of a webhook body's items, as JSON, kept with a fire.
-pub const MAX_PAYLOAD_ITEMS: usize = 64 * 1024;
-
 impl BatchAction {
     /// The launch it makes under `batch` in `project`, `name` its title when it has none.
     pub fn launch(&self, batch: swarm::BatchId, project: ProjectId, name: &str) -> swarm::Launch {

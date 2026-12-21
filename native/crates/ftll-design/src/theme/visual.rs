@@ -19,8 +19,6 @@ use super::{Theme, radius, space, text};
 
 /// How many series a chart colours before it folds the rest into "Other".
 pub const SERIES: usize = 4;
-/// How many series a scatter colours: the slots that pass the all-pairs test.
-pub const SCATTER_SERIES: usize = 3;
 /// The two hues reserved for charts.
 const TEAL: f32 = 197.0;
 const PINK: f32 = 355.0;

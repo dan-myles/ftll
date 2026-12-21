@@ -49,7 +49,6 @@ pub const TURN_TITLE: TextStyle = super::brand::geist(15., 500., 23.);
 pub const IMAGE_TITLE: TextStyle = super::brand::geist(24., 480., 36.).tracking(-0.672);
 pub const GUIDE_TITLE: TextStyle = super::brand::geist(22., 480., 33.).tracking(-0.616);
 pub const PATCH: TextStyle = super::brand::mono(13., 400., 23.);
-pub const AUTHOR: TextStyle = super::brand::geist(14., 550., 21.);
 pub const TIME: TextStyle = super::brand::geist(12., 400., 18.);
 pub const TURN_DETAIL: TextStyle = super::brand::geist(13., 400., 20.);
 pub const TURN_META: TextStyle = super::brand::mono(12., 400., 18.);

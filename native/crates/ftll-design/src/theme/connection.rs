@@ -3,8 +3,6 @@
 use super::{Texture, Theme, brand, mark, text};
 use rune::{El, ImageFilter, Pixels, el};
 use std::sync::OnceLock;
-
-pub const CHIP_ALPHA: f32 = 0.55;
 pub const CARD_TITLE: rune::TextStyle = brand::geist(18., 520., 27.).tracking(-0.36);
 
 pub const DIAGRAM_NAME: rune::TextStyle = brand::geist(13., 500., 18.);

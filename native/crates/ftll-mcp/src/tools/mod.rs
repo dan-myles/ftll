@@ -89,30 +89,6 @@ pub fn defaults() -> Vec<ToolSpec> {
 /// Tools only an agent outside FTLL gets: its mailbox, and a swarm's memory as the user edits it.
 // Artifacts (H5): and its artifacts, as the user reviews them.
 pub const OUTSIDE_ONLY: &[&str] = &[fleet::MEMORY, fleet::INBOX, fleet::ARTIFACT];
-/// Tools only an agent in a thread gets: they act for that thread.
-pub const THREADS_ONLY: &[&str] = &[
-    ask::NAME,
-    ask::PRIVATE.name,
-    hub::NAME,
-    memory::NAME,
-    board::NAME,
-    visual::NAME,
-    // Artifacts (H5)
-    artifact::NAME,
-    // Named swarms (H7)
-    captain::NAME,
-    // Builds (F2): a build carries the calling thread's code.
-    build::NAME,
-    secret::NAME,
-    // Build hosts and device mirrors (F1): a lease is a thread's.
-    devices::NAME,
-    // Issues agents file (I1): a report carries the calling thread's context.
-    issue::NAME,
-    // The Chief of Staff (C1)
-    chief::NAME,
-    // The generative canvas (G1)
-    canvas::NAME,
-];
 
 /// Every tool an agent outside FTLL gets (`ftll mcp`, the commander's `/mcp`, `ftll call`).
 pub fn outside() -> Vec<ToolSpec> {

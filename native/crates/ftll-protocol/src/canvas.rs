@@ -28,8 +28,6 @@ pub const MAX_NODES: usize = 400;
 pub const MAX_DOCUMENT: usize = 256 * 1024;
 /// The most bytes of one patch as JSON.
 pub const MAX_PATCH: usize = 48 * 1024;
-/// The most ops in one patch.
-pub const MAX_OPS: usize = 64;
 /// The most bytes in one line of the canvas language.
 pub const MAX_LINE: usize = 8 * 1024;
 /// The most characters of text a node holds, across its strings.

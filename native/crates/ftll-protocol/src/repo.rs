@@ -51,8 +51,6 @@ pub const MAX_PORTS: usize = 16;
 pub const MAX_URL: usize = 2048;
 /// The most files a restore plan lists; the rest are counted.
 pub const MAX_RESTORE_FILES: usize = 1000;
-/// The most repositories `clone.repos` lists.
-pub const MAX_REPOS: u32 = 100;
 /// Clones one machine runs at once.
 pub const MAX_CLONES: usize = 4;
 /// The longest a clone's progress detail or error is.

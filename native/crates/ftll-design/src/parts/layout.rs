@@ -693,10 +693,6 @@ pub fn panel(th: &Theme, tabs: El, actions: Vec<El>, body: El) -> El {
         )
 }
 
-/// Below this panel width the strip names only the open tab; the others are icons with their
-/// names as labels.
-pub const PANEL_TABS_FULL: f32 = 520.0;
-
 /// The panel's tab strip: one 28 pt tab per entry, `on` filled. With `compact`, only the open tab
 /// shows its name. Each tab is keyed `panel-tab-{key}`; `wire` adds its press.
 pub fn panel_tabs(

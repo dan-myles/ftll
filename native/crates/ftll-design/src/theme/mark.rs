@@ -31,8 +31,6 @@ pub const LETTERS: usize = WAKE_FROM;
 
 /// Points per pixel in the sidebar and the title row.
 pub const SMALL: f32 = 1.5;
-/// Use the same pixel pitch in the navigation strip and the compact wordmark.
-pub const BRAND: f32 = SMALL;
 /// Points per pixel in the onboarding hero.
 pub const HERO: f32 = 6.0;
 /// Points per pixel in the onboarding finish band.

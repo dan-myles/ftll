@@ -5,7 +5,7 @@
 
 use rune::{Color, El, Shape, TextStyle, canvas, el, row};
 
-use super::{Theme, mark, space};
+use super::{Theme, mark};
 
 /// A logo direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -189,9 +189,6 @@ fn tile(side: f32, fill: Color, mark_ink: Color) -> El {
 
 /// The app icon's canvas, in pixels: macOS's icon grid is 1024 square.
 pub const ICON_CANVAS: f32 = 1024.0;
-/// The tile inside [`ICON_CANVAS`]: macOS's grid sets an app icon's body 824 square, 100 in from
-/// every edge.
-pub const ICON_TILE: f32 = 824.0;
 /// The tile's corner radius, as a fraction of its side (`scripts/app-icon.sh` masks the same
 /// rounded rectangle).
 pub const ICON_RADIUS: f32 = 0.225;
@@ -231,6 +228,3 @@ pub fn app_icon(c: Candidate, side: f32) -> El {
 pub fn hero(th: &Theme, c: Candidate) -> El {
     lockup(c, 56.0, th.ink, th.ink2)
 }
-
-/// The width the hero lockup takes beside its gap, for layouts that centre it.
-pub const HERO_GAP: f32 = space::X6;

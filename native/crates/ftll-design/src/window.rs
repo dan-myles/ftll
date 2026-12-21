@@ -19,15 +19,6 @@ pub const STUDIO_FONTS: [&[u8]; 2] = [
 /// `AppSpec::families`: (sans, mono).
 pub const FAMILIES: (&str, &str) = ("Geist", "Geist Mono");
 
-/// Include the licences for exported visuals as well as the native app.
-pub const FONT_LICENSE: &str = concat!(
-    include_str!("../assets/fonts/geist-OFL.txt"),
-    "\n",
-    include_str!("../assets/fonts/spacegrotesk-OFL.txt"),
-    "\n",
-    include_str!("../assets/fonts/jetbrainsmono-OFL.txt")
-);
-
 /// macOS draws the close button here, centred on Code's navigation row.
 pub const TRAFFIC_LIGHTS: (f32, f32) = (20., 18.);
 

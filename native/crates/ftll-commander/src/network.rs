@@ -36,9 +36,6 @@ use crate::relay::{PORT_OFFSET, Relay};
 /// How often `auto` checks again whether other machines can reach the commander.
 pub const RECHECK: Duration = Duration::from_secs(30);
 
-/// A link on n0's relay this long has no direct path, and `ftll doctor` says so.
-pub const STUCK_ON_N0: Duration = Duration::from_secs(60);
-
 /// Which transport pairing links name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
