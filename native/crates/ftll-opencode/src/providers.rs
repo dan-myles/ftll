@@ -25,12 +25,7 @@ const POLL: Duration = Duration::from_millis(750);
 const WARMING: Duration = Duration::from_secs(10);
 
 fn segment(what: &str, id: &str) -> Result<String> {
-    let fine = !id.is_empty()
-        && id.len() <= 256
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-:@".contains(&b));
-    if fine {
+    if crate::ids::is_segment(id) {
         Ok(id.to_owned())
     } else {
         Err(BackendError::Other(format!(

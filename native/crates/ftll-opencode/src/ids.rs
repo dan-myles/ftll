@@ -35,3 +35,13 @@ pub fn ascending_id(prefix: &str) -> String {
         .collect();
     format!("{prefix}_{time:012x}{tail}")
 }
+
+/// Whether `id` is safe as one segment of an OpenCode URL path: 1 to 256 bytes of ASCII letters,
+/// digits and `._-:@`, so it can't add a segment, a query or an escape.
+pub(crate) fn is_segment(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-:@".contains(&b))
+}

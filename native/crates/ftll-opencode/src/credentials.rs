@@ -27,12 +27,7 @@ use crate::http::Client;
 const CHECK_WAIT: Duration = Duration::from_secs(15);
 
 fn id_segment(id: &str) -> Result<&str> {
-    let fine = !id.is_empty()
-        && id.len() <= 256
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-:@".contains(&b));
-    if fine {
+    if crate::ids::is_segment(id) {
         Ok(id)
     } else {
         Err(BackendError::Other(format!("{id:?} is not an OpenCode id")))
