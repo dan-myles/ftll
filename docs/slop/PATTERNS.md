@@ -220,3 +220,20 @@ nothing a user sees changes.
 **Left.** A `Segment` newtype that only `is_segment` can build. Every caller checks an id and puts
 it in a `format!` on the next line, so the type would carry the knowledge no further than the
 check does today. If a checked id starts travelling between functions, make it a type then.
+
+## 12. A doc comment is written for a reader new to the code (2026-12-21)
+
+**Found.** 260 doc-comment lines in 174 files still named the wave unit that wrote them
+("Auto-updates (U7):", "export (N3/S5)"), six days after P1 decided they should go.
+
+**Source.** The rustdoc book, [How to write documentation](https://doc.rust-lang.org/rustdoc/how-to-write-documentation.html):
+writing it "requires expertise in the subject but also writing to a novice perspective", and of the
+first line, "Users should know whether this crate meets their use case after reading this line."
+
+**Took.** Doc comments are for that reader, and a unit code tells them nothing: it names who built
+the item, which `git log` keeps. They go from `///` and `//!`, and check 10 keeps them out. A plain
+`//` line marking a unit's block in a shared enum keeps its code, since common.md uses it to stop
+parallel units colliding.
+
+**Left.** The book's per-item template (a summary line, detail, then a copyable example). Its
+examples are doctests, and the prototype phase adds no tests.

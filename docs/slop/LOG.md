@@ -2,6 +2,30 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-21, run 11
+
+**Since run 10.** Two commits: Construct's own tools skip the approval prompt and a run waiting
+only on the user stops holding updates back after an hour (`f8ebf8fae`), and a restart skips a
+second transcript scan (`e22a99a08`). Clean. `holding_update` reads a store error as "no open
+requests", which keeps the run holding: the safe side.
+
+**Scope.** Main from `10e61cd08` to `f8ebf8fae`. Deep area: `ftll-otlp`.
+
+**Found.**
+- `ftll-otlp` is in good order: 593 lines, no copies, every network step loopback-only and timed,
+  the queue bounded. Its module doc opened with a unit code, "(N3/S5)".
+- That class across `native/`: 260 doc-comment lines in 174 files named a wave unit. P1 decided in
+  run 1 that they go as each file came up; the rotation never did it. About 300 plain `//` lines
+  carry codes too, mostly the shared-enum block markers common.md asks for.
+
+**Fixed.** The codes are gone from every `///` and `//!` line ("Auto-updates (U7): …" reads
+"Auto-updates: …"). Comments only; no protocol bump, since no schema hash covers doc text.
+
+**Guards.** Check 10 in `scripts/slop-check.sh`: no unit code in a doc comment.
+
+**Research.** The rustdoc book on who documentation is for (PATTERNS 12). A Google Testing Blog
+"Code Health" post on comments was a candidate, but its text didn't load, so it isn't cited.
+
 ## 2026-12-20, run 10 follow-up (coordinator decisions)
 
 **Fixed.** GENERATIVE-CANVAS.md says the 48 KiB patch cap is the only bound on a patch's ops. The

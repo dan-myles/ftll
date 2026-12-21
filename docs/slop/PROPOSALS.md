@@ -3,7 +3,7 @@
 Changes the sentinel found but did not make: they change behaviour, touch an area another unit is
 working in, or are too big for a cleanup pull request. Each has a status; the coordinator decides.
 
-## P1. Say the invariant, not which review found it (done but one file, 2026-12-15)
+## P1. Say the invariant, not which review found it (done, 2026-12-21)
 
 **What.** 35 doc comments open with "Regression (review of #5)", "Third review of #5" and the like,
 and about 200 comments carry a unit code (`// S4:`, `/// F3:`). Since the cutover, `#5` points at a
@@ -18,6 +18,10 @@ next comes up in the rotation. Then add a CI grep that fails on `#[0-9]` inside 
 **Decision.** Accepted. Rewrite the `#N` comments file by file in small pull requests, skipping any
 file an open pull request touches, then add the guard. Unit codes stay only on shared-enum block
 markers.
+
+**Unit codes, 2026-12-21.** The file-by-file removal never happened, so it went in one pass: 260
+doc-comment lines lost their code, and check 10 fails on a new one. About 300 plain `//` lines keep
+theirs; most are the shared-enum block markers this decision kept.
 
 ## P2. Two runtime strings still say `ftlld` (decided, 2026-12-15)
 
