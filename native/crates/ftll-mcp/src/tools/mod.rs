@@ -90,7 +90,8 @@ pub fn defaults() -> Vec<ToolSpec> {
 // Artifacts (H5): and its artifacts, as the user reviews them.
 pub const OUTSIDE_ONLY: &[&str] = &[fleet::MEMORY, fleet::INBOX, fleet::ARTIFACT];
 
-/// Every tool an agent outside FTLL gets (`ftll mcp`, the commander's `/mcp`, `ftll call`).
+/// Every tool an agent outside FTLL gets (`ftll mcp`, the commander's `/mcp`, `ftll call`). This list
+/// is the boundary: a tool that acts for a calling thread must never join it, and nothing tests that.
 pub fn outside() -> Vec<ToolSpec> {
     let mut tools = vec![thread::SPEC, machines::SPEC, commander::SPEC];
     tools.extend(fleet::specs());

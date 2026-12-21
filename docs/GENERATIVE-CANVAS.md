@@ -495,7 +495,7 @@ Budgets, each measured in a release build on the Construct Mac. §7.2 has the nu
 | Thousands of grains at display rate | 8.3 ms frame at 120 Hz with 6,000 grains | One live canvas per moving block, repainted from a clock without rebuilding the view; expressions compiled once; a per-frame budget. |
 | At rest | 0 frames | No timer exists unless something moves (§6). |
 
-**Caps.** 400 nodes, 256 KiB of document, 48 KiB and 64 ops per patch, 8 KiB per line, 2,000
+**Caps.** 400 nodes, 256 KiB of document, 48 KiB per patch (the only bound on its ops), 8 KiB per line, 2,000
 characters per text, 6,000 grains per canvas and 4,000 per block, 64 operations per expression,
 32 components, 32 notes. A line that would pass a cap is refused, except grains: over the frame
 budget (2 ms of CPU for all expressions), each moving block's grain count is scaled down

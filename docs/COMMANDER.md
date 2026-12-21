@@ -315,8 +315,7 @@ As built (unit N1, iroh):
   in `commander.json`.
 - **Seeing it.** `machine.network` (scope `read`) reports the key, relay mode and whether the relay
   is reachable, and every live link's route: direct, LAN, relayed through the construct, or
-  relayed through n0, with how long. `ftll machines` and `ftll doctor` print it; doctor says so in
-  a sentence when a link has sat on n0's relay for a minute.
+  relayed through n0, with how long. `ftll machines` and `ftll doctor` print it.
 
 Decision (T1, 2026-12-14): **iroh is the one path between machines.** The user: "We should be
 using iroh for a lot of this stuff instead of tailscale. I don't want it to be dependent on

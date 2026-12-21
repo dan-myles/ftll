@@ -354,7 +354,7 @@ The user said: "yeah go with auto as default". This replaces the brief's default
   - Re-checked every 30 s. A change rebinds the endpoint on the same key and port and is logged; links reconnect and resume.
   - A port-forwarded LAN construct can't be told apart from inside, so it should pass `--relay commander`.
 - **The other modes stay flags.** `--relay commander` never touches n0; `--relay n0`; `--relay <url>`; `--relay off` for the LAN only.
-- **Visibility.** `ftll doctor` and `ftll machines` show each link as direct, LAN, relayed through the construct, or relayed through n0. When a link has sat on n0's relay for a minute, doctor says: "this link is going through n0's free relay because a direct path couldn't be made; terminals and large transfers may be slow". It also suggests opening a port on the construct or pointing `--relay <url>` at your own relay.
+- **Visibility.** `ftll doctor` and `ftll machines` show each link as direct, LAN, relayed through the construct, or relayed through n0. (Planned then and not built: a doctor sentence for a link that has sat on n0's relay for a minute, dropped 2026-12-20.)
 - **Evidence.**
   - Tests use a local `iroh-relay` standing in for n0 (`FTLL_N0_RELAY`), so they never touch the internet. With the construct unreachable, setup goes through the stand-in and ends up direct.
   - With the construct reachable, the endpoint has only its own relay and no address lookup, and no DNS query is sent.

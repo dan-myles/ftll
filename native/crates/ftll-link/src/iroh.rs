@@ -446,7 +446,7 @@ impl Mux for Quic {
 }
 
 /// Notes when a connection's selected path became relayed, checking once a second until it
-/// closes, so `ftll doctor` can tell a link stuck on a relay from one passing through.
+/// closes, so a link's route can say how long it has been relayed.
 fn watch_paths(conn: &Connection) -> Arc<std::sync::Mutex<Option<std::time::Instant>>> {
     let relayed = Arc::new(std::sync::Mutex::new(None));
     let weak = conn.weak_handle();

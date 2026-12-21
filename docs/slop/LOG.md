@@ -2,6 +2,14 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-20, run 10 follow-up (coordinator decisions)
+
+**Fixed.** GENERATIVE-CANVAS.md says the 48 KiB patch cap is the only bound on a patch's ops. The
+claim that `ftll doctor` reports a link stuck on n0's relay is gone from COMMANDER.md and
+`ftll-link`'s path watcher, and DECISIONS.md marks it planned and not built. `tools::outside` says
+its list is the boundary thread-only tools must never cross. `FONT_LICENSE` and `FTLL_N0_RELAY`
+stay as they are, by decision.
+
 ## 2026-12-20, run 10
 
 **Since run 9.** One commit: `ftll up` looks for OpenCode while the Construct opens (`10e61cd08`).
