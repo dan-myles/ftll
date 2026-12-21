@@ -124,7 +124,9 @@ The staging checks and the restart watchdog still apply.
   ready mark confirms the restart. Without a service, the update watchdog holds `update.lock`
   through the handover so the desktop waits for it.
 - **The construct** checks its channel every 6 hours and on demand. It downloads and verifies an
-  update, then waits for running turns and builds to finish and for its quiet hour, if set.
+  update, then waits for running turns and builds to finish and for its quiet hour, if set. A
+  turn that has waited only on the user (an approval or question open, none newer) for an hour
+  no longer holds it back: the restart expires those requests, and the agent asks again.
 - **Fleet updates.** An administrator starts `update.fleet` with the version shown at confirmation.
   The Construct records that version and each machine's progress in `updates/fleet.json` before
   handing off to the updater. It goes first, as soon as local turns and builds finish. Work on

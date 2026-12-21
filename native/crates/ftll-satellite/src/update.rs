@@ -76,7 +76,7 @@ impl Admission {
     /// drains: an active turn may itself need a build or another message.
     pub async fn try_idle(&self) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>, (u32, u32)> {
         let closed = self.gate.try_close();
-        let threads = self.runs.running().await as u32;
+        let threads = self.runs.holding_update().await as u32;
         let builds = self.host.as_ref().map_or(0, |host| host.running() as u32);
         match closed {
             Some(guard) if threads == 0 && builds == 0 => Ok(guard),

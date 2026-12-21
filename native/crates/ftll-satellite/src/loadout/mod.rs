@@ -79,14 +79,44 @@ impl Gate {
     }
 }
 
+/// How long a run may wait on the user alone before it stops holding an update back.
+pub const UPDATE_WAITS_FOR_USER: Duration = Duration::from_secs(60 * 60);
+
 /// How many runs are going on this machine.
 pub trait Runs: Send + Sync {
     fn running(&self) -> BoxFuture<'_, usize>;
+
+    /// The runs an update waits for: all of [`Runs::running`] but those that have waited only on
+    /// the user, with an approval or question open and none newer, for [`UPDATE_WAITS_FOR_USER`].
+    /// Such a run does nothing until someone answers, and once held a day of nightlies back
+    /// behind a prompt nobody saw. The restart expires its requests, so the agent asks again.
+    fn holding_update(&self) -> BoxFuture<'_, usize> {
+        self.running()
+    }
 }
 
 impl<B: Backend> Runs for Orchestrator<B> {
     fn running(&self) -> BoxFuture<'_, usize> {
         Box::pin(self.with(|inner, _| inner.active.len()))
+    }
+
+    fn holding_update(&self) -> BoxFuture<'_, usize> {
+        Box::pin(self.with(|inner, _| {
+            let waited = i64::try_from(UPDATE_WAITS_FOR_USER.as_millis()).unwrap_or(i64::MAX);
+            let before = crate::store::now().saturating_sub(waited);
+            inner
+                .active
+                .keys()
+                .filter(|thread| {
+                    let open = inner.store.pending_requests(thread).unwrap_or_default();
+                    // An item with no time is never counted as old.
+                    open.is_empty()
+                        || open
+                            .iter()
+                            .any(|item| item.started_at.is_none_or(|at| at > before))
+                })
+                .count()
+        }))
     }
 }
 

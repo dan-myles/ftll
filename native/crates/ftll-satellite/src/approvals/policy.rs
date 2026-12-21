@@ -182,11 +182,20 @@ pub const READS: &[&str] = &[
 /// Dreaming (H8): `ftll_project_memory` passes too. It changes nothing but the swarm's memory
 /// files, each change a revision a person can revert, and the commander keeps `INSTRUCTIONS.md`
 /// (the rules) the user's alone; a dream's worker, which never waits on a person, needs it.
+/// Construct's own tools pass too, so Construct's thread never waits on a prompt for its own work
+/// (a prompt nobody saw once held its run, and with it every update, for a day). The commander
+/// answers each only for its owner, from the link: `ftll_chief` and `ftll_canvas` only in
+/// Construct's thread, and `ftll_captain_drive` only in a named swarm's threads, where it changes
+/// nothing but the swarm's own Drive (each change a revision, and the crew may only read). Any
+/// other thread gets an error, not the tool.
 pub const FTLL_READS: &[&str] = &[
     "ftll_machine",
     "ftll_ask_user",
     "ftll_visual",
     "ftll_project_memory",
+    "ftll_chief",
+    "ftll_canvas",
+    "ftll_captain_drive",
 ];
 /// `ftll_thread` as OpenCode names it; the request's resource is the call's `action`.
 pub const FTLL_THREAD: &str = "ftll_thread";
