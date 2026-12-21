@@ -123,4 +123,14 @@ if [ -n "$hits" ]; then
     echo "$hits" >&2
 fi
 
+# 10. Doc comments name no wave unit ("Auto-updates (U7):", "export (N3/S5)"): the codes mean nothing
+#     outside the wave, and rustdoc shows them to every reader (docs/slop P1; 260 lines on
+#     2026-12-21). A plain `//` line marking a unit's block in a shared enum keeps its code, as
+#     common.md asks.
+hits=$(git grep -nE '^[[:space:]]*//[/!].*\([A-Z][0-9]{1,2}(/[A-Z][0-9]{1,2})*\)' -- 'native/*.rs')
+if [ -n "$hits" ]; then
+    fail "A doc comment names a wave unit; say what the code does instead:"
+    echo "$hits" >&2
+fi
+
 exit $failed
