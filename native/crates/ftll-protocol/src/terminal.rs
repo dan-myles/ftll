@@ -46,11 +46,7 @@ pub struct TerminalId(String);
 
 impl TerminalId {
     pub fn parse(id: &str) -> Option<Self> {
-        let valid = !id.is_empty()
-            && id.len() <= MAX_ID
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+        let valid = !id.is_empty() && id.len() <= MAX_ID && crate::ids::is_plain(id);
         valid.then(|| Self(id.to_owned()))
     }
 

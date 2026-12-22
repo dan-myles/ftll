@@ -65,9 +65,7 @@ pub fn check_layout(owner: &crate::ProjectId, members: &[Repository]) -> Result<
                 part.is_empty()
                     || part.ends_with('.')
                     || part.eq_ignore_ascii_case(".git")
-                    || !part
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+                    || !crate::ids::is_plain(part)
             })
         {
             return Err(

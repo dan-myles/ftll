@@ -139,9 +139,7 @@ pub fn check_label(label: &str) -> Result<(), String> {
     let fine = !label.is_empty()
         && label.len() <= 128
         && !label.starts_with(['.', '-'])
-        && label
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+        && ftll_protocol::ids::is_plain(label);
     if fine {
         Ok(())
     } else {

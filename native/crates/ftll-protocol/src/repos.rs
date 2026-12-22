@@ -61,14 +61,7 @@ impl RepoKey {
         if parts.next().is_some() {
             return None;
         }
-        let ok = |part: &str| {
-            !part.is_empty()
-                && part != "."
-                && part != ".."
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-        };
+        let ok = |part: &str| !part.is_empty() && part != "." && part != ".." && crate::ids::is_plain(part);
         let host_ok = !host.is_empty()
             && host
                 .bytes()

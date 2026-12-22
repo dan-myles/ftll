@@ -590,13 +590,8 @@ pub fn repo_name(url: &str) -> Option<String> {
     let trimmed = url.trim().trim_end_matches('/');
     let last = trimmed.rsplit(['/', ':']).next()?;
     let name = last.strip_suffix(".git").unwrap_or(last);
-    let ok = !name.is_empty()
-        && name != "."
-        && name != ".."
-        && name.len() <= 100
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+    let ok =
+        !name.is_empty() && name != "." && name != ".." && name.len() <= 100 && crate::ids::is_plain(name);
     ok.then(|| name.to_owned())
 }
 
@@ -633,13 +628,8 @@ pub fn github_url(text: &str) -> Option<String> {
         return Some(text.to_owned());
     }
     let (owner, name) = text.split_once('/')?;
-    let part = |s: &str| {
-        !s.is_empty()
-            && s.len() <= 100
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            && !s.starts_with(['.', '-'])
-    };
+    let part =
+        |s: &str| !s.is_empty() && s.len() <= 100 && crate::ids::is_plain(s) && !s.starts_with(['.', '-']);
     (part(owner) && part(name)).then(|| format!("https://github.com/{owner}/{name}.git"))
 }
 

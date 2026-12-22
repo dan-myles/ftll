@@ -584,11 +584,7 @@ impl Command {
             }
         };
         let integration = |id: &str| {
-            let fine = !id.is_empty()
-                && id.len() <= 128
-                && id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+            let fine = !id.is_empty() && id.len() <= 128 && crate::ids::is_plain(id);
             if fine {
                 Ok(())
             } else {

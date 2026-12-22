@@ -2,6 +2,14 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Whether every character of `text` is an ASCII letter or digit, `.`, `_` or `-`: the alphabet of
+/// names that become file names, labels and path parts. Length, the first character and `..` are
+/// each caller's own rule; an empty `text` passes.
+pub fn is_plain(text: &str) -> bool {
+    text.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
 /// Position in a daemon's event log. Strictly increasing per log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
 #[serde(transparent)]

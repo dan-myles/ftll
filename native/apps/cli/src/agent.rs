@@ -56,11 +56,7 @@ pub fn agent_dir(name: &str) -> Result<PathBuf, Failure> {
 
 /// A name agents and mailboxes can carry: letters, digits, `.`, `_` and `-`.
 pub fn valid_name(name: &str) -> Result<(), Failure> {
-    let ok = !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    let ok = !name.is_empty() && name.len() <= 64 && ftll_protocol::ids::is_plain(name);
     if ok {
         Ok(())
     } else {

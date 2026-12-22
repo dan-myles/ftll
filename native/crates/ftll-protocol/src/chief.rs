@@ -83,12 +83,7 @@ impl ErrandSpec {
             return Err("An errand takes 1 to 30 minutes and 1 to 30 turns.".into());
         }
         if let Some(file) = &self.output
-            && (file.is_empty()
-                || file.len() > 120
-                || file.starts_with('.')
-                || !file
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')))
+            && (file.is_empty() || file.len() > 120 || file.starts_with('.') || !crate::ids::is_plain(file))
         {
             return Err("Use a plain file name in the scratch folder, such as report.md.".into());
         }

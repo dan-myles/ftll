@@ -358,9 +358,7 @@ fn workflow(j: &Job, path: &str) -> bool {
         .is_some_and(|files| files.iter().any(|p| p == path))
         && name.len() <= 200
         && !name.starts_with(['.', '-'])
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && ftll_protocol::ids::is_plain(name)
         && (name.ends_with(".yml") || name.ends_with(".yaml"))
         && !sensitive(name)
 }

@@ -99,11 +99,9 @@ fn project_path<'a>(url: &'a str, expected: &str) -> Option<&'a str> {
     let path = path.strip_suffix(".git").unwrap_or(path);
     (host.eq_ignore_ascii_case(expected)
         && path.contains('/')
-        && path.split('/').all(|p| {
-            !matches!(p, "" | "." | "..")
-                && p.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        }))
+        && path
+            .split('/')
+            .all(|p| !matches!(p, "" | "." | "..") && ftll_protocol::ids::is_plain(p)))
     .then_some(path)
 }
 

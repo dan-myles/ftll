@@ -133,12 +133,8 @@ pub fn check_path(path: &str) -> Result<Section, String> {
         _ => return Err(shape()),
     };
     let stem = name.strip_suffix(".md").ok_or_else(shape)?;
-    let fine = !stem.is_empty()
-        && !stem.starts_with('.')
-        && !stem.contains("..")
-        && stem
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    let fine =
+        !stem.is_empty() && !stem.starts_with('.') && !stem.contains("..") && crate::ids::is_plain(stem);
     if fine { Ok(section) } else { Err(shape()) }
 }
 

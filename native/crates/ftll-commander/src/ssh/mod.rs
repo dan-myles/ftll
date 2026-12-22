@@ -110,9 +110,7 @@ fn check_name(name: &str) -> Result<(), String> {
     let fine = !name.is_empty()
         && name.len() <= MAX_NAME
         && !name.starts_with(['-', '.'])
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        && ftll_protocol::ids::is_plain(name);
     if fine {
         Ok(())
     } else {

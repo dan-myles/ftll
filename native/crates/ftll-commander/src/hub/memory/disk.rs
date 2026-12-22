@@ -46,12 +46,7 @@ impl From<std::io::Error> for DiskError {
 /// The folder name of `project`: its id when that is a plain name, else a hash of it.
 fn component(project: &ProjectId) -> String {
     let id = project.as_str();
-    let plain = !id.is_empty()
-        && id.len() <= 64
-        && !id.starts_with('.')
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    let plain = !id.is_empty() && id.len() <= 64 && !id.starts_with('.') && ftll_protocol::ids::is_plain(id);
     if plain {
         id.to_owned()
     } else {

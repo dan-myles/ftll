@@ -140,13 +140,9 @@ impl<B: Backend> Orchestrator<B> {
         };
         let valid = name.len() <= MAX_PROJECT_NAME
             && name.split('/').count() <= 2
-            && name.split('/').all(|part| {
-                !part.is_empty()
-                    && !part.starts_with('-')
-                    && part
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-            });
+            && name
+                .split('/')
+                .all(|part| !part.is_empty() && !part.starts_with('-') && ftll_protocol::ids::is_plain(part));
         if !valid {
             return Err(RpcError::bad_request(
                 "A repository name is `name` or `owner/name`: letters, digits, `.`, `_` and `-`",
