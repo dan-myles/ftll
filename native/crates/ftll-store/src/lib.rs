@@ -419,7 +419,8 @@ impl Store {
 
     pub fn running_items(&self, run: &ftll_protocol::RunId) -> Result<Vec<TurnItem>> {
         self.items(
-            "SELECT json FROM items WHERE run = ?1 AND status = 'running' ORDER BY ordinal",
+            "SELECT json FROM items WHERE thread = (SELECT thread FROM runs WHERE id = ?1)
+             AND run = ?1 AND status = 'running' ORDER BY ordinal",
             [run.as_str()],
         )
     }
