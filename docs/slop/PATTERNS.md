@@ -237,3 +237,22 @@ parallel units colliding.
 
 **Left.** The book's per-item template (a summary line, detail, then a copyable example). Its
 examples are doctests, and the prototype phase adds no tests.
+
+## 13. Share the alphabet; keep each field's rules with the field (2026-12-22)
+
+**Found.** 94 hand-written character checks in `native/`. Most differ on purpose (an extra `:`,
+`/` or `@`, a length, a first character), but one alphabet, ASCII letters and digits with `.`, `_`
+and `-`, was written out 16 times in five crates, in four spellings (`b"._-".contains`,
+`matches!(b, b'.' | b'_' | b'-')`, reordered, over `bytes()` or `chars()`).
+
+**Source.** The OWASP [Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html):
+"Define what the application accepts and reject values outside those rules", and, among its
+pitfalls, "Apply field-specific acceptance rules."
+
+**Took.** Both halves. The alphabet is one function, `ftll_protocol::ids::is_plain`, so an allowlist
+that guards file names and path parts can't drift in one copy. Each field's own limits (its length,
+no leading `.` or `-`, no `..`) stay at the field, where a reader of that field looks for them.
+Check 11 catches a new hand-written copy of that alphabet.
+
+**Left.** Folding the other 78 checks into a configurable `is_name(text, extra, max)`. Their alphabets
+differ, and a helper with a mode parameter for each is the wrong abstraction (PATTERNS 3).

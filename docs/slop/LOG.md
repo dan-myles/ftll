@@ -2,6 +2,28 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-22, run 12
+
+**Since run 11.** One commit: restart recovery scans the transcript table in order (`5b9b660d1`).
+Clean.
+
+**Scope.** Main from `f8ebf8fae` to `5b9b660d1`. Deep area: `ftll-protocol`.
+
+**Found.**
+- `ftll-protocol`: 23,174 lines, 0.19% copied, no TODOs, one `#[expect]` with a reason. All 242
+  `MAX_*` and limit constants are read by code, not only named in comments.
+- 94 hand-written character checks across `native/`. One alphabet, letters and digits with `.`, `_`
+  and `-`, appeared 16 times in five crates (protocol 9, commander 3, CLI 2, satellite 2).
+
+**Fixed.** `ftll_protocol::ids::is_plain` holds that alphabet; the 16 sites call it and keep their
+own length, first-character and `..` rules. The same strings pass and fail as before: `bytes()`
+and `chars()` agree on an ASCII-only test.
+
+**Guards.** Check 11 in `scripts/slop-check.sh` fails on a new hand-written copy in an `.all(...)`
+validator. A per-character sanitizer (`loadout/import.rs`) isn't one, and isn't matched.
+
+**Research.** OWASP's Input Validation Cheat Sheet (PATTERNS 13).
+
 ## 2026-12-21, run 11
 
 **Since run 10.** Two commits: Construct's own tools skip the approval prompt and a run waiting
