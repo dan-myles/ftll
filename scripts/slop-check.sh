@@ -133,4 +133,14 @@ if [ -n "$hits" ]; then
     echo "$hits" >&2
 fi
 
+# 11. One alphabet for plain names. "ASCII letters, digits, `.`, `_`, `-`" was written out 16 times in
+#     five crates, as `b"._-".contains`, `matches!(c, '.' | '_' | '-')` and their reorderings
+#     (2026-12-22). Use `ftll_protocol::ids::is_plain`; keep length and first-character rules local.
+hits=$(git grep -nE "\.all\(\|[a-z]+\| [a-z]+\.is_ascii_alphanumeric\(\) \|\| (b?\"[._-]{3}\"\.contains|matches!\([a-z]+, b?'[._-]' \| b?'[._-]' \| b?'[._-]'\))" \
+    -- 'native/*.rs' ':!native/crates/ftll-protocol/src/ids.rs')
+if [ -n "$hits" ]; then
+    fail "A hand-written letters-digits-._- check; use ftll_protocol::ids::is_plain:"
+    echo "$hits" >&2
+fi
+
 exit $failed
