@@ -127,9 +127,10 @@ priv fn thread_body(app: App, thread: ui.Id) -> ui.Id {
     if app.transcript.split { thread.child("split").child("body") } else { thread.child("body") }
 }
 
+pub fn composer_root(app: App) -> ui.Id {
+    thread_body(app, thread_root(ui.key("page").child("layers"))).child("composer")
+}
+
 pub fn composer_field(app: App) -> ui.Id {
-    if app.transcript.split {
-        return thread_body(app, ui.key("page").child("layers").child("shell").child("thread")).child("composer").child("editor").child("draft")
-    }
-    draft_field()
+    composer_root(app).child("editor").child("draft")
 }

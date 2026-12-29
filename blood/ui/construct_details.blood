@@ -30,7 +30,7 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
         v.row("header", ui.Box { align: .Center }) { mut v =>
             ftll.design.label(mut v, t, "title", if project_only { t.word("Project details") } else { t.word("Thread details") }, ftll.design.TEXT_UI_STRONG, t.ink)
             v.spacer("gap", .Fill, .Hug)
-            icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close details"), .CloseArea(.Panel))
+            if !has_panel_strip(app, .Panel) { icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close details"), .CloseArea(.Panel)) }
         }
         ftll.design.paragraph(mut v, t, "name", if project_only { app.project.clone() } else if app.construct.details is .Some(current) && current.id == app.thread { current.title.clone() } else { app.status.clone() }, t.ink, ftll.design.TEXT_TITLE)
         for project in app.construct.swarm.projects {

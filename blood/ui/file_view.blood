@@ -34,21 +34,29 @@ priv fn first_row(start: u64, count: u64) -> u64 {
     if start < count { start } else if count == 0 { 0 } else { count - 1 }
 }
 
+priv fn file_controls(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    icon_button(mut v, t, "folder", ftll.design.GLYPH_FILES, t.word("Files"), file_msg(.Folder(app.files.browser.dir.clone())))
+    icon_button(mut v, t, "find", ftll.design.GLYPH_FILE_SEARCH, t.word("Go to file"), .Files(.Command(3)))
+    icon_button(mut v, t, "grep", ftll.design.GLYPH_SEARCH, t.word("Search in files"), file_msg(.Grep))
+}
+
 priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
     let t = app.theme
     let b = app.files.browser
     let inset = if panel_width(app, v.width()).is_some() { ftll.design.SIZE_THREAD_TWO } else { 0.0 }
     let pad = ui.Insets.all(ftll.design.SPACE_X3)
-    pad.top += inset
+    if has_panel_strip(app, place) { inset += ftll.design.SIZE_BAR + 1.0 }
     v.col("files", ui.Box { h: .Fill, gap: ftll.design.SPACE_X2, pad }) { mut v =>
-        v.row("tabs", ui.Box { gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
-            icon_button(mut v, t, "folder", ftll.design.GLYPH_FOLDER, t.word("Files"), file_msg(.Folder(b.dir.clone())))
-            icon_button(mut v, t, "find", ftll.design.GLYPH_FILE_SEARCH, t.word("Go to file"), .Files(.Command(3)))
-            icon_button(mut v, t, "grep", ftll.design.GLYPH_SEARCH, t.word("Search in files"), file_msg(.Grep))
-            v.spacer("fill", .Fill, .Hug)
-            icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close files"), .CloseArea(place))
+        if !has_panel_strip(app, place) {
+            v.row("tabs", ui.Box { gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
+                file_controls(app, mut v)
+                v.spacer("fill", .Fill, .Hug)
+                icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close files"), .CloseArea(place))
+            }
+            ftll.design.rule(mut v, t, "top")
+            inset += ftll.design.SIZE_ROW + 1.0 + 2.0 * ftll.design.SPACE_X2
         }
-        ftll.design.rule(mut v, t, "top")
         if !b.status.is_empty() { ftll.design.paragraph(mut v, t, "info", b.status, t.ink2, ftll.design.TEXT_UI) }
         if b.mode == .Document && b.doc is .Some(doc) { document_view(app, mut v, doc, inset); return }
         if b.mode == .Folder {
@@ -188,10 +196,9 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
                 let width = panel_width(app, v.width()) ?? std.num.min(v.width(), ftll.design.SIZE_PANEL)
                 let available = (width - 2.0 * ftll.design.SPACE_X3).max(1.0)
                 // Reserve the tabs, divider, action and zoom rows before fitting the photo.
-                let tabs = ftll.design.SIZE_ROW + 1.0 + 2.0 * ftll.design.SPACE_X2
                 let controls = (2.0 + doc.editors.len().to_f32()) * (ftll.design.SIZE_CONTROL + ftll.design.SPACE_X2)
                 let status = if b.status.is_empty() { 0.0 } else { ftll.design.TEXT_UI.line_height + ftll.design.SPACE_X2 }
-                let height = v.height() - inset - tabs - controls - status - 2.0 * (ftll.design.SPACE_X3 + ftll.design.SPACE_X2)
+                let height = v.height() - inset - controls - status - 2.0 * (ftll.design.SPACE_X3 + ftll.design.SPACE_X2)
                 let fit = std.num.min((available - 2.0 * ftll.design.SPACE_X4).max(1.0), (height - 2.0 * ftll.design.SPACE_X4).max(1.0) / art.aspect)
                 let actual = app.files.image_width.to_f32()
                 let w = if doc.actual { std.num.min(fit, actual) } else { fit }

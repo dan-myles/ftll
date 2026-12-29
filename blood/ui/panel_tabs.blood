@@ -47,34 +47,57 @@ priv fn select_panel(mut app: App, tab: str, mut cmds: ui.Cmds<Msg>) {
     navigate(mut app,panel_route(tab),mut cmds)
 }
 
+priv fn has_panel_strip(app: App, place: Place) -> bool {
+    place == .Panel && !app.thread.value.is_empty() && app.nav.page.is_none()
+}
+
 priv fn panel_strip(app: App, mut v: ui.View<Msg>, route: Route) {
-    if app.thread.value.is_empty() || app.nav.page.is_some() || route.place != .Panel { return }
+    if !has_panel_strip(app, route.place) { return }
     if route.area != .Git && route.area != .Files && !(route.area == .Construct && route.path == "details") { return }
     let t = app.theme
     let tabs = panel_tabs(app)
     let current = current_panel(app)
-    let wide = v.width() >= 410.0
+    let changes = current == "diff" && app.git.screen == .Changes
+    let width = panel_width(app, v.width()) ?? ftll.design.SIZE_PANEL
+    let show_name = changes && width >= 408.0 && tabs.len() <= 5
     v.row("panel-tabs", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X1, pad: ui.Insets.xy(ftll.design.SPACE_X2,0.0) }) { mut v =>
         for tab in tabs {
             let (name, glyph) = match tab {
-                "files" => (t.word("Files"), ftll.design.GLYPH_FILES)
-                "diff" => (t.word("Diff"), ftll.design.GLYPH_FILE_DIFF)
+                "files" => (t.word("Files"), ftll.design.GLYPH_FOLDER)
+                "diff" => (t.word("Changes"), ftll.design.GLYPH_FILE_DIFF)
                 "pr" => (t.word("Pull request"), ftll.design.GLYPH_GIT_PULL_REQUEST)
                 "plan" => ("Plan", ftll.design.GLYPH_LIST_TREE)
                 "terminal" => ("Terminal", ftll.design.GLYPH_TERMINAL)
-                _ => (t.word("Details"), ftll.design.GLYPH_INFO)
+                _ => (t.word("Details"), ftll.design.GLYPH_FILE_TEXT)
             }
             let selected = tab == current
             let color = if selected { t.ink } else { t.ink2 }
-            let style = if selected { ui.Style { bg: .Some(t.raised), radius: ftll.design.RADIUS_CONTROL } } else { ui.Style {} }
-            v.row(tab, ui.Box { h: .Fixed(ftll.design.SIZE_ROW), w: .Hug, style: v.style(style), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X2,0.0) }) { mut v =>
-                ftll.design.icon(mut v, "glyph", glyph, color)
-                if selected && wide { ftll.design.label(mut v,t,"name",name,ftll.design.TEXT_UI_STRONG,color) }
+            v.col(tab, ui.Box { h: .Fill, w: .Hug, style: v.style(t.interactive(ui.Color.clear(), .Rest)) }) { mut v =>
+                v.row("tab", ui.Box { h: .Fill, w: .Hug, align: .Center, gap: 6.0, pad: ui.Insets.xy(6.0,0.0) }) { mut v =>
+                    ftll.design.icon(mut v, "glyph", glyph, color)
+                    if selected && show_name { ftll.design.label(mut v,t,"name",name,ftll.design.TEXT_UI_STRONG,color) }
+                }
+                if selected {
+                    v.rect("selected", ui.Box { h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(t.palette.copper) }) })
+                    if !t.reduced_motion { v.shared("panel-underline") }
+                } else { v.spacer("line", .Fill, .Fixed(2.0)) }
             }
             if !selected { v.on_click(.SelectPanel(tab.clone())) }
+            else if tab == "diff" && !changes { v.on_click(.Git(.Scope(app.git.scope.clone()))) }
             v.describe_click_label(name)
-            v.describe_label(name)
+            v.describe_radio(selected)
+            ftll.design.tooltip(mut v, t, "hint-$tab", name, v.hovered() == v.scope_id().child(tab))
         }
+        v.spacer("space", .Fill, .Hug)
+        if route.area == .Files { file_controls(app, mut v) }
+        if route.area == .Git {
+            if changes {
+                icon_button(mut v,t,"find",ftll.design.GLYPH_SEARCH,t.word("Find in diff"),.Git(.Read(.Find)))
+                icon_button(mut v,t,"reload",ftll.design.GLYPH_RAIL_REFRESH,t.word("Refresh"),.Git(.Scope(app.git.scope.clone())))
+            }
+            icon_button(mut v,t,"actions",ftll.design.GLYPH_ELLIPSIS,t.word("Git actions"),.Git(.Actions(true)))
+        }
+        icon_button(mut v,t,"close",ftll.design.GLYPH_X,t.word("Close"),.CloseArea(.Panel))
     }
     ftll.design.rule(mut v,t,"panel-line")
 }

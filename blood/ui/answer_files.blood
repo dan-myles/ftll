@@ -59,7 +59,8 @@ priv fn answer_files(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket, inb
 // Hit-test the presented request, including its revision and scroll clips.
 // A drop over the composer still belongs to the composer.
 pub fn question_drop<M>(app: App, scene: ui.Scene<M>, x: f32, y: f32, paths: Vec<str>) -> Option<Msg> {
-    let shell = ui.key("page").child("layers").child("shell")
+    let root = ui.key("page").child("layers")
+    let shell = root.child("shell")
     if app.preferences.connection.card || app.side.menu != .None || app.nav.sheet.is_some() || app.palette.open || app.preferences.open || app.review.is_some() || app.models.picker != .Closed { return .None }
     let inbox = app.nav.page is .Some(page) && page.area == .Files && page.path == "inbox"
     if !inbox && app.nav.page.is_some() { return .None }
@@ -72,10 +73,11 @@ pub fn question_drop<M>(app: App, scene: ui.Scene<M>, x: f32, y: f32, paths: Vec
     let clip = if inbox {
         shell.child("area-page").child("inbox").child("detail-$rev")
     } else {
-        let viewport = thread_body(app, shell.child("thread")).child("history").child("viewport")
+        let viewport = thread_body(app, thread_root(root)).child("history").child("viewport")
         if !(scene.rect_of(viewport) is .Some(rect) && rect.contains(x, y)) { return .None }
         let list = if app.transcript.messages.is_empty() || app.transcript.scroll >= app.transcript.heights.total() { "decision" } else { "messages" }
-        viewport.child(list).child("inline-$rev").child("content")
+        let tail = if pilot_activity_height(app) > 0.0 { viewport.child(list).child("tail") } else { viewport.child(list) }
+        tail.child("inline-$rev").child("content")
     }
     if !(scene.rect_of(clip) is .Some(rect) && rect.contains(x, y)) { return .None }
     let card = clip.child("request-$rev")

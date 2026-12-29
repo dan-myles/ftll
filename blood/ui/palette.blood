@@ -263,7 +263,7 @@ priv fn palette_search(mut app: App, query: str) {
 }
 
 priv fn command_message(command: Command, root: ui.Id) -> Msg {
-    let thread = root.child("shell").child("thread")
+    let thread = thread_root(root)
     match command {
         .Area(area, code) => area_command(area, code)
         .RestartUpdate => link_msg(.MatchApp(true))

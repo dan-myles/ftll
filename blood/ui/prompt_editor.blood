@@ -18,7 +18,7 @@ pub struct PromptEditor {
 }
 
 pub fn draft_field() -> ui.Id {
-    ui.key("page").child("layers").child("shell").child("thread").child("body").child("composer").child("editor").child("draft")
+    thread_root(ui.key("page").child("layers")).child("body").child("composer").child("editor").child("draft")
 }
 
 priv const DRAFT_MAX_HEIGHT: f32 = 260.0

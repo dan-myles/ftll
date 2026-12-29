@@ -3,7 +3,7 @@ namespace ftll.ui
 pub fn terminal_focus(mut app: App, mut cmds: ui.Cmds<Msg>) {
     let .Some(dock) = std.mem.replace(mut app.terminal, .None) else { return }
     if dock.focus && !app.terminal_hidden && slot_index(dock, dock.selected).is_some() {
-        let id = ui.key("page").child("layers").child("shell").child("thread").child("terminal")
+        let id = thread_root(ui.key("page").child("layers")).child("terminal")
         cmds.focus(id.child("panes").index(dock.selected).child("term_root"))
         dock.focus = false
     }

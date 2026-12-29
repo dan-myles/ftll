@@ -43,7 +43,7 @@ priv fn route_file_drop(mut desk: Desktop, mut r: ui.app.Runner<u64, Action>, ha
         let .Some(index) = r.find_slot(id) else { return }
         let .Some(window) = r.take_slot(index) else { return }
         let target = ftll.ui.question_drop(desk.pages[i].state, window.session.scene, x, y, paths)
-        let composer = ui.key("page").child("layers").child("shell").child("thread").child("body").child("composer")
+        let composer = ftll.ui.composer_root(desk.pages[i].state)
         let inside = window.session.scene.rect_of(composer) is .Some(rect) && rect.contains(x, y)
         r.restore_slot(index, move window)
         if move target is .Some(msg) {

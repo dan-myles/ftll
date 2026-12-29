@@ -171,7 +171,7 @@ priv fn git_actions_menu(mut v: ui.View<Msg>, t: ftll.design.Theme) {
         v.key(.Escape, ui.Mods {}, .Git(.Actions(false)))
         v.rect("dismiss", ui.Box.fill())
         v.on_click(.Git(.Actions(false)))
-        v.col("place", ui.Box { align: .End, pad: ui.Insets { top: ftll.design.SIZE_BAR, right: ftll.design.SPACE_X3 } }) { mut v =>
+        v.col("place", ui.Box { align: .End, pad: ui.Insets { top: ftll.design.SPACE_X1, right: ftll.design.SPACE_X3 } }) { mut v =>
             ftll.design.menu_panel(mut v, t, "git", ui.kit.MenuState { open: true }, entries, false) { i =>
                 .Git(match i {
                     0 => .Edit(.Begin(.Commit))

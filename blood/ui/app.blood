@@ -349,7 +349,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .FocusHistory => {
             app.transcript.keyboard_focus = !app.transcript.keyboard_focus
             if app.transcript.keyboard_focus {
-                cmds.focus(thread_body(app, ui.key("page").child("layers").child("shell").child("thread")).child("history").child("viewport"))
+                cmds.focus(thread_body(app, thread_root(ui.key("page").child("layers"))).child("history").child("viewport"))
             } else { cmds.focus(composer_field(app)) }
         }
         .LeaveHistory => app.transcript.keyboard_focus = false
@@ -494,7 +494,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .FindOpen(id) => {
             app.palette = Palette {}
             app.find.open = true
-            if app.transcript.split { cmds.focus(thread_body(app, ui.key("page").child("layers").child("shell").child("thread")).child("find").child("query")) } else { cmds.focus(id) }
+            if app.transcript.split { cmds.focus(thread_body(app, thread_root(ui.key("page").child("layers"))).child("find").child("query")) } else { cmds.focus(id) }
         }
         .FindQuery(q) => app.find.query = move q
         .FindStep(back) => find_step(mut app, back)
