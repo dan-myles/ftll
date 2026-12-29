@@ -180,3 +180,15 @@ priv fn service_deadlines(mut link: Link, s: Stream) -> Step<Frame> needs { std.
     link.lanes.expire(now / 1000000)
     .Wait(Interest { fd: s.input, events: std.os.POLLIN, until: wake })
 }
+
+/// Hand off a control stream to another frame reader after Paths.upgrade.
+/// The first field says whether the buffer contains a length prefix or a
+/// body. Keep the first at bytes and resume reading at that offset.
+pub fn Link.take_partial(mut link: Link) -> (bool,Vec<u8>,u64) {
+    let prefix = link.prefix
+    let at = link.at
+    let bytes = std.mem.replace(mut link.partial,[0,0,0,0])
+    link.prefix = true
+    link.at = 0
+    (prefix,move bytes,at)
+}
