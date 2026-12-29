@@ -18,11 +18,19 @@ priv fn option_row(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: s
     v.describe_radio(active)
 }
 
+// A clipped card can still register window shortcuts. Only bind them when
+// the entire decision region is inside the transcript viewport.
+priv fn decision_visible(app: App) -> bool {
+    let t = app.transcript
+    let end = t.heights.total()
+    t.decision_height > 0 && t.scroll <= end && t.scroll + ui.engine.height_units(t.height) >= end + t.decision_height
+}
+
 priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool) {
     let t = app.theme
     let id = row.revision
     let keys = app.nav.sheet.is_none() && app.nav.panel.is_none() && !app.palette.open && app.review.is_none()
-        && app.models.picker == .Closed && !app.find.open && (inbox || (app.draft.is_empty() && app.attachments.is_empty() && app.quote.is_empty() && !has_conversation(app) && app.terminal.is_none() && app.editing.is_none()))
+        && app.models.picker == .Closed && !app.find.open && (inbox || (decision_visible(app) && app.draft.is_empty() && app.attachments.is_empty() && app.quote.is_empty() && !has_conversation(app) && app.terminal.is_none() && app.editing.is_none()))
     if inbox && row.thread is .Some(thread) { ftll.design.button(mut v, t, "thread", "Open thread", .WatchThread(thread.clone())) }
     if row.sending.is_some() { ftll.design.label(mut v, t, "sending", "Sending…", ftll.design.TEXT_UI, t.ink2); return }
     if app.connection != "Connected" { ftll.design.paragraph(mut v, t, "offline", "Reconnect to answer this request.", t.ink2); return }
@@ -206,7 +214,7 @@ priv fn files_inline(app: App, mut v: ui.View<Msg>) {
         v.col("inline-${row.revision}", ui.Box { h: .Fixed(h) }) { mut v =>
             v.scroll("content", ui.Box { h: .Fill }) { mut v => ticket_view(app, mut v, row, false) }
             if footer {
-                let keys = app.nav.sheet.is_none() && app.nav.panel.is_none() && !app.palette.open && app.review.is_none()
+                let keys = decision_visible(app) && app.nav.sheet.is_none() && app.nav.panel.is_none() && !app.palette.open && app.review.is_none()
                     && app.models.picker == .Closed && !app.find.open && app.draft.is_empty() && app.attachments.is_empty() && app.quote.is_empty() && !has_conversation(app) && app.terminal.is_none() && app.editing.is_none()
                 decision_actions(mut v, app.theme, row, false, keys)
             }
@@ -254,7 +262,7 @@ priv fn inbox_view(app: App, mut v: ui.View<Msg>) {
 }
 
 pub fn files_composer_enter(app: App) -> Msg {
-    if !files_waiting(app) || app.connection != "Connected" || !app.draft.is_empty() || !app.attachments.is_empty()
+    if !files_waiting(app) || !decision_visible(app) || app.connection != "Connected" || !app.draft.is_empty() || !app.attachments.is_empty()
         || !app.quote.is_empty() || has_conversation(app) || app.editing.is_some() || app.palette.open || app.review.is_some()
         || app.models.picker != .Closed || app.find.open || app.nav.sheet.is_some() || app.nav.page.is_some() || app.nav.panel.is_some() { return .Submit }
     let .Some(i) = decision_current(app.files.inline) else { return .Submit }
