@@ -460,6 +460,7 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
     let s = app.machines
     match input {
         .Feed(id, .Plain(.Fleet { value })) if id == s.subscription => {
+            let first = s.fleet.is_none()
             let cancel = if s.change is .Some(c) && s.fleet is .Some(old) {
                 old.admin != value.admin || review_changed(c.command, old, value)
             } else { false }
@@ -476,6 +477,7 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
             if !value.admin { app.machines.credentials.clear() }
             for transfer in value.moves { app.side.list.transfer(transfer) }
             app.machines.fleet = .Some(value.clone())
+            if first && app.palette.open && !app.palette.query.starts_with(">") { palette_refresh(mut app) }
             refresh_motion(mut app.machines)
         }
         .Feed(id, .Plain(.Flows { value })) if id == s.traffic && app.connection != "Disconnected" => {

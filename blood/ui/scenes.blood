@@ -125,9 +125,17 @@ priv fn other_scene(name: str, dark: bool) -> Option<App> {
         palette_reply(mut app, 1, .Core(.SearchResults { query: "SQLite", hits: [move hit] }))
         return .Some(move app)
     }
-    if name == "palette" || name == "palette-action" || name == "palette-no-command" {
+    if name == "palette" || name == "palette-query" || name == "palette-thread" || name == "palette-action" || name == "palette-no-command" {
         let .Some(app) = scene("home", dark) else { return .None }
-        let query = if name == "palette" { "" } else if name == "palette-action" { ">hide" } else { ">hide all panes" }
+        app.window_prefs.recents = ["action:view.search"]
+        if !app.side.list.rows.is_empty() { app.window_prefs.recents = ["thread:${app.side.list.rows[0].data.id.value}","action:view.search"] }
+        let query = match name {
+            "palette-query" => "mig"
+            "palette-thread" => "event log"
+            "palette-action" => ">hide"
+            "palette-no-command" => ">hide all panes"
+            _ => ""
+        }
         palette_search(mut app, query)
         if name == "palette-action" && app.palette.commands.len() > 1 { app.palette.selected = 1 }
         return .Some(move app)

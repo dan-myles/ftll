@@ -10,7 +10,7 @@ priv fn watch_thread_machines(mut app: App) {
     }
     let s = app.machines
     let menu = app.side.menu
-    let needed = (app.nav.page.is_none() && !app.thread.value.is_empty()) || menu is .Workspace || menu is .Attach || menu == .Clone || menu == .Create || menu == .Add
+    let needed = app.palette.open || (app.nav.page.is_none() && !app.thread.value.is_empty()) || menu is .Workspace || menu is .Attach || menu == .Clone || menu == .Create || menu == .Add
     if !needed {
         if s.subscription != 0 { stop_machines(mut app) }
     } else if s.subscription == 0 && s.error.is_empty() && app.connection == "Connected" {

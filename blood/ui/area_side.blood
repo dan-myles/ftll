@@ -335,7 +335,11 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
 priv fn side_area_apply(mut app: App, event: ftll.protocol.Event) {
     if event is .Transfer(.Progress { transfer }) { app.side.list.transfer(transfer) }
 }
-priv fn side_area_prepare(mut _app: App, _host: u64, _width: f32, _height: f32) -> bool { false }
+priv fn side_area_prepare(mut app: App, _host: u64, _width: f32, _height: f32) -> bool {
+    if !app.palette.open || app.palette.query.starts_with(">") || app.palette.threads.revision == .Some(app.side.list.revision) { return false }
+    palette_refresh(mut app)
+    true
+}
 priv fn side_device_view(mut side: SideArea, values: ftll.protocol.settings.Values) -> bool {
     if side.settings_rev == .Some(values.rev) { return false }
     side.settings_rev = .Some(values.rev)
