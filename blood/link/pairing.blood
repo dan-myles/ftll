@@ -128,7 +128,7 @@ pub fn local_token_near(dir: str) -> Vec<str> {
     let paths: Vec<str> = [std.path.join(dir, "commander/local.token")]
     let root: Option<str> = try std.path.parent(dir)
     if root is .Some(parent) {
-        paths.push(std.path.join(parent.clone(), "commander/local.token"))
+        paths.push(std.path.join(parent, "commander/local.token"))
     }
     paths
 }

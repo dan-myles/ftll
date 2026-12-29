@@ -94,3 +94,64 @@ pub fn Stream.send(s: Stream, frame: Frame, limit: u32, until: u64) needs { std.
     let bytes = frame.encode(limit) catch { e => fail .InvalidFrame(e) }
     s.write(bytes, until)?
 }
+
+/// The listener owns the queue. A dialer holds its sink, which refuses
+/// new connections once the listener closes.
+pub fn memory_listener() -> std.sync.Channel<std.os.Fd> {
+    std.sync.Channel.unbounded<std.os.Fd>()
+}
+
+pub fn close_listener(move listener: std.sync.Channel<std.os.Fd>) needs { std.sys.Net } {
+    listener.close_drain(|move fd: std.os.Fd| { std.sys.Net.close_quiet(move fd) })
+}
+
+pub fn memory_pair() -> (std.os.Fd, std.os.Fd) needs { std.os.Libc, std.sys.Net } fails { std.os.Errno } {
+    let (a, b) = std.os.unix_pair_nonblocking()?
+    errdefer std.sys.Net.close_quiet(move a)
+    errdefer std.sys.Net.close_quiet(move b)
+    std.os.set_option(a, std.os.SOL_SOCKET, std.os.SO_SNDBUF, 262144)?
+    std.os.set_option(b, std.os.SOL_SOCKET, std.os.SO_SNDBUF, 262144)?
+    (move a, move b)
+}
+
+pub fn memory_dial(address: std.sync.Sink<std.os.Fd>) -> std.os.Fd needs { std.os.Libc, std.sys.Net } fails { LinkError, std.os.Errno } {
+    let (a, b) = memory_pair()?
+    match address.send(move b) {
+        .Ok(_) => move a,
+        .Err(.Closed { item }) | .Err(.Full { item }) => {
+            std.sys.Net.close_quiet(move a)
+            std.sys.Net.close_quiet(move item)
+            fail .Closed
+        },
+    }
+}
+
+pub fn Endpoint.connect(endpoint: Endpoint) -> std.os.Fd needs { std.sys.Net, std.sys.Dns } fails { LinkError, std.sys.DnsError, std.sys.IoError } {
+    let direct: Option<std.sys.SocketAddr> = try std.sys.SocketAddr.parse(endpoint.addr())
+    if direct is .Some(addr) { return connect(addr)? }
+    for ip in std.sys.Dns.resolve(endpoint.host)? {
+        let candidate = Endpoint { host: ip.clone(), port: endpoint.port }
+        let parsed: Option<std.sys.SocketAddr> = try std.sys.SocketAddr.parse(candidate.addr())
+        if parsed is .Some(addr) {
+            if (try connect(addr)) is .Ok(fd) { return move fd }
+        }
+    }
+    fail .Closed
+}
+
+pub fn inherited(port: u16) -> Option<std.os.Fd> needs { std.sys.Env, std.os.Libc, std.sys.Net } fails { LinkError, std.os.Errno, std.sys.IoError } {
+    if (std.sys.Env.var("FTLL_LISTEN_ON_STDIN") ?? "") != "1" { return .None }
+    let (dup_cloexec, accept_conn) = match std.os.target() {
+        .MacOs => (67i32, 2i32),
+        .Linux => (1030i32, 30i32),
+        _ => fail .Protocol("inherited listeners need Unix"),
+    }
+    let fd = std.os.from_raw(std.os.Libc.fcntl(0, dup_cloexec, 3)?)
+    errdefer std.sys.Net.close_quiet(move fd)
+    let actual = std.sys.Net.local_port(fd)?
+    if actual == 0 || (port != 0 && port != actual) || std.os.get_option(fd, std.os.SOL_SOCKET, accept_conn)? == 0 {
+        fail .Protocol("stdin is not listening on the requested port")
+    }
+    std.os.set_nonblocking(fd)?
+    .Some(move fd)
+}

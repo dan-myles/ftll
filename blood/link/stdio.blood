@@ -1,0 +1,117 @@
+namespace ftll.link
+
+pub struct CommandDialer {
+    pub program: str,
+    pub args: Vec<str> = [],
+    pub env: Map<str, str> = Map.new(),
+    pub peer: Option<str> = .None,
+    pub keep_said: bool = false,
+}
+
+pub linear struct Child {
+    priv pid: i32,
+    priv socket: std.os.Fd,
+    priv stderr: std.os.Fd,
+    pub peer: str,
+}
+
+priv fn checked(rc: i32) fails { LinkError } {
+    if rc != 0 { fail .Io(rc) }
+}
+
+pub fn CommandDialer.dial(command: CommandDialer) -> Child needs { std.os.Libc, std.sys.ProcSys, std.sys.Net } fails { LinkError, std.os.Errno } {
+    let argv: Vec<str> = [command.program.clone()]
+    for arg in command.args { argv.push(arg.clone()) }
+    for arg in argv { if arg.contains("\0") { fail .Protocol("NUL in command") } }
+    let env: Vec<str> = []
+    for entry in std.sys.inherited_env() {
+        let at = entry.find("=") ?? entry.len()
+        if !command.env.contains(entry[0..at]) { env.push(entry.clone()) }
+    }
+    for key in command.env.keys_view() {
+        let value = command.env.lookup(key) ?? ""
+        if key.is_empty() || key.contains("=") || key.contains("\0") || value.contains("\0") { fail .Protocol("invalid environment") }
+        env.push("$key=$value")
+    }
+    let (socket, remote) = std.os.unix_pair()?
+    errdefer std.sys.Net.close_quiet(move socket)
+    defer std.sys.Net.close_quiet(move remote)
+    let (stderr, writer) = std.os.unix_pair()?
+    errdefer std.sys.Net.close_quiet(move stderr)
+    defer std.sys.Net.close_quiet(move writer)
+    std.os.set_nonblocking(socket)?
+    std.os.set_nonblocking(stderr)?
+    let io = remote.borrow().raw_fd()
+    let log = writer.borrow().raw_fd()
+    if io <= 2 || log <= 2 { fail .Protocol("missing standard descriptors") }
+    let actions = std.sys.SpawnActions { words: [0; 12] }
+    checked(std.sys.ProcSys.actions_init(mut actions))?
+    defer { let _ = std.sys.ProcSys.actions_destroy(mut actions) }
+    checked(std.sys.ProcSys.actions_dup(mut actions, io, 0))?
+    checked(std.sys.ProcSys.actions_dup(mut actions, io, 1))?
+    if command.keep_said { checked(std.sys.ProcSys.actions_dup(mut actions, log, 2))? }
+    let pid = std.sys.SpawnPid { value: 0 }
+    checked(std.sys.ProcSys.spawn_attrs(mut pid, command.program, .Some(actions), .None, argv, env)?)?
+    Child { pid: pid.value, socket, stderr, peer: command.peer.clone() ?? std.text.join(argv, " ") }
+}
+
+pub fn Child.stream(child: view Child) -> Stream from { child } needs { std.os.Libc } fails { std.os.Errno } {
+    Stream.socket(child.socket)?
+}
+
+pub fn Child.close(move child: Child) needs { std.sys.Net, std.sys.ProcSys } {
+    match child {
+        Child { pid, socket, stderr, .. } => {
+            std.sys.Net.close_quiet(move socket)
+            std.sys.Net.close_quiet(move stderr)
+            let status = std.sys.SpawnStatus { value: 0 }
+            if pid > 0 && (std.sys.ProcSys.wait(pid, mut status, 1) ?? -1) == 0 {
+                let _ = std.sys.ProcSys.kill(pid, 9)
+                loop {
+                    let _ = std.sys.ProcSys.wait(pid, mut status, 0) catch {
+                        std.os.Errno { code } => { if code == std.os.EINTR { continue }; break },
+                    }
+                    break
+                }
+            }
+        },
+    }
+}
+
+priv fn append_line(mut said: str, bytes: [u8]) {
+    let line = std.text.trim_end(std.text.from_utf8_lossy(bytes))
+    let end = line.floor_char_boundary(std.num.min(1024, line.len()))
+    said.push(line[0..end])
+    said.push("\n")
+    while said.len() > 4096 {
+        let first = said.find("\n") ?? 0
+        said = said[first+1..said.len()].clone()
+    }
+}
+
+/// Run concurrently with the stream. The caller signals stop when the link ends.
+pub fn Child.diagnostics(child: view Child) -> std.os.BorrowedFd from { child } { child.stderr.borrow() }
+
+pub fn said(log: std.os.BorrowedFd, stop: std.sync.WaitFlag) -> str needs { std.os.Libc } {
+    let fd = log.raw_fd()
+    let buf = Vec.filled<u8>(4096, 0)
+    let line = std.bytes.Bytes.new()
+    let said = ""
+    loop {
+        let stopping = stop.is_set() || std.tasks.scope_cancelled()
+        let n = std.os.term_poll(fd, std.os.POLLIN, if stopping { 0 } else { 100 })
+        if n < 0 && n != -std.os.EINTR { break }
+        if n <= 0 { if stopping { break }; continue }
+        let count = std.os.Libc.read(fd, mut buf.items.slice_mut(0, 4096)) catch {
+            std.os.Errno { code } => { if code == std.os.EINTR || code == std.os.EAGAIN { continue }; break },
+        }
+        if count == 0 { break }
+        for i in 0..count.to_u64() {
+            if buf[i] == 10 { append_line(mut said, line); line.clear() }
+            else if line.len() < 1024 { line.push_byte(buf[i]) }
+        }
+        if stopping { break }
+    }
+    if line.len() > 0 { append_line(mut said, line) }
+    said.trim()
+}

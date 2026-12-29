@@ -3,7 +3,7 @@ namespace ftll.link
 test "an untrusted role is refused and protocol mismatch is reported before admission" {
     provide { std.sys.Host, std.os.Libc, OpenSsl } {
         for version in [156u32, 999u32] {
-            let (a, b) = std.os.unix_pair_nonblocking()?
+            let (a, b) = memory_pair()?
             defer std.sys.Net.close_quiet(move a)
             defer std.sys.Net.close_quiet(move b)
             let client = Stream.socket(a)?
@@ -29,8 +29,13 @@ test "an untrusted role is refused and protocol mismatch is reported before admi
 
 test "optional frames are skipped and required unknown frames close a symmetric link" {
     provide { std.sys.Host, std.os.Libc, OpenSsl } {
-        let (a, b) = std.os.unix_pair_nonblocking()?
+        let listener = memory_listener()
+        defer close_listener(move listener)
+        let address = listener.sink()
+        defer address.release()
+        let a = memory_dial(address)?
         defer std.sys.Net.close_quiet(move a)
+        let b = listener.recv()?
         defer std.sys.Net.close_quiet(move b)
         let x = Stream.socket(a)?
         defer Stream.close(move x)
