@@ -1,0 +1,84 @@
+namespace ftll.ui
+
+pub struct Find {
+    open: bool = false
+    query: str = ""
+    searched: str = ""
+    revision: u64 = 0
+    hits: Vec<Point> = []
+    current: u64 = 0
+}
+
+priv fn current(f: Find) -> Option<Point> {
+    if f.current < f.hits.len() { .Some(f.hits[f.current]) } else { .None }
+}
+
+// One hit per item. Editing the field only invalidates the cached results.
+priv fn search(mut f: Find, t: Transcript, back: bool) {
+    if f.searched == f.query && f.revision == t.revision {
+        let n = f.hits.len()
+        if n > 0 { f.current = (f.current + (if back { n - 1 } else { 1 })) % n }
+        return
+    }
+    let old = current(f)
+    f.current = 0
+    f.hits.clear()
+    f.searched = f.query.clone()
+    f.revision = t.revision
+    let query = std.text.lower(f.query.trim())
+    if query.is_empty() { return }
+    for row in 0..t.messages.len() {
+        let blocks = t.messages[row].blocks
+        for block in 0..blocks.len() {
+            let line = blocks[block]
+            if !std.text.lower(line.text).contains(query) && !std.text.lower(line.detail).contains(query) { continue }
+            if old is .Some(p) && p.row == row { f.current = f.hits.len() }
+            f.hits.push(Point { row, block })
+            break
+        }
+    }
+}
+
+priv fn find_step(mut app: App, back: bool) needs { ui.WindowHost } {
+    search(mut app.find, app.transcript, back)
+    let .Some(p) = current(app.find) else { return }
+    for i in 0..p.block {
+        let line = app.transcript.messages[p.row].blocks[i]
+        if line.kind == .Disclosure && !line.expanded && line.until > p.block {
+            disclose(mut app.transcript.messages[p.row], i)
+        }
+    }
+    let line = app.transcript.messages[p.row].blocks[p.block]
+    if !line.detail.is_empty() && !std.text.lower(line.text).contains(std.text.lower(app.find.query.trim())) {
+        toggle_detail(mut app.transcript, p)
+    }
+    sync_height(mut app.transcript, p.row)
+    app.transcript.follow = false
+    app.transcript.scroll = app.transcript.heights.top(p.row) + app.transcript.messages[p.row].heights.top(p.block)
+    refresh(mut app)
+}
+
+priv fn find_bar(app: App, mut v: ui.View<Msg>) {
+    let f = app.find
+    let t = app.theme
+    let style = v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_CONTROL })
+    v.row("find", ui.Box { style, h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
+        ftll.design.icon(mut v, "icon", ftll.design.GLYPH_SEARCH, t.ink2)
+        let input = v.style(ui.Style { bg: .Some(t.well), font: t.font(ftll.design.TEXT_REPLY), color: .Some(t.ink) })
+        v.field("query", "Find in thread", f.query, ui.FieldSpec { style: input, h: .Fixed(ftll.design.SIZE_FIELD) }, |move q| .FindQuery(move q))
+        v.on_key(.Enter, ui.Mods {}, .FindStep(false))
+        v.on_key(.Enter, ui.Mods { shift: true }, .FindStep(true))
+        if !f.query.is_empty() { icon_button(mut v, t, "clear", ftll.design.GLYPH_X, "Clear search", .FindQuery("")) }
+        let count = if f.query.trim().is_empty() { "" }
+            else if f.query != f.searched || f.revision != app.transcript.revision { "Return to search" }
+            else if f.hits.is_empty() { "No results" } else { "${f.current + 1} of ${f.hits.len()}" }
+        ftll.design.label(mut v, t, "count", count, ftll.design.TEXT_UI, t.ink2)
+        let quiet = ftll.design.Button { tone: .Quiet }
+        ftll.design.button(mut v, t, "previous", "↑", .FindStep(true), quiet)
+        v.describe_label("Previous")
+        ftll.design.button(mut v, t, "next", "↓", .FindStep(false), quiet)
+        v.describe_label("Next")
+        ftll.design.button(mut v, t, "close", "Esc", .FindClose, quiet)
+        v.describe_label("Close find")
+    }
+}

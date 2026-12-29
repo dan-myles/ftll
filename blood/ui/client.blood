@@ -102,6 +102,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
             if thread == app.thread && app.run == .Some(run.clone()) {
                 for id in app.open_items.keys() {
                     if app.open_items.remove(id) is .Some(row) {
+                        app.transcript.revision += 1
                         app.transcript.messages[row].finish()
                         sync_height(mut app.transcript, row)
                     }
@@ -139,6 +140,7 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
     app.ordinals.insert(item.id.clone(), item.ordinal)
     if item.status is .Running { app.run = item.run.clone() }
     if app.items.lookup(item.id) is .Some(row) {
+        app.transcript.revision += 1
         app.transcript.messages[row] = move message
         sync_height(mut app.transcript, row)
     } else {
@@ -152,6 +154,7 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
 
 pub fn append_delta(mut transcript: Transcript, row: u64, text: str) {
     if row >= transcript.messages.len() { return }
+    transcript.revision += 1
     if transcript.messages[row].blocks[0].kind == .Thought {
         if transcript.messages[row].blocks[0].expanded {
             transcript.messages[row].blocks[0].text.push(text)

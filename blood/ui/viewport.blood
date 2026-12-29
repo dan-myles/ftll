@@ -90,7 +90,9 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     if line.hidden || w.starts.len() < 2 { return }
     let (lo, hi) = bounds(app.transcript, i, k)
     let theme = app.theme
-    let style = if line.kind == .CodeHeader || line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
+    let active = current(app.find) == .Some(Point { row: i, block: k }) && app.find.query == app.find.searched && app.find.revision == app.transcript.revision
+    let style = if active { ui.Style { bg: .Some(theme.text_select) } }
+        else if line.kind == .CodeHeader || line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
         else if line.kind == .User { ui.Style { bg: .Some(theme.bubble), radius: ftll.design.RADIUS_BUBBLE } }
         else { ui.Style {} }
     let first = std.num.min(w.starts.len() - 1, (std.num.max(0.0, -y - w.inset) / w.font.line_height).to_u64())

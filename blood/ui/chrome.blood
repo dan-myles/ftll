@@ -55,6 +55,7 @@ priv fn navigation(app: App, mut v: ui.View<Msg>) {
 
 priv fn bar(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
+    let find = v.scope_id().child("body").child("find").child("query")
     v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X5, 0.0) }) { mut v =>
         if !app.sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, "Show sidebar", .Sidebar) }
         ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3)
@@ -67,7 +68,7 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
             ftll.design.label(mut v, t, "status", "Running", ftll.design.TEXT_UI_STRONG, t.live)
         }
         v.spacer("fill", .Fill, .Hug)
-        icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Search", .Palette)
+        icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Find in thread", .FindOpen(find))
         icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, "Toggle terminal", .Terminal)
         icon_button(mut v, t, "panel", ftll.design.GLYPH_PANEL_RIGHT, "Toggle panel", .Terminal)
         icon_button(mut v, t, "more", ftll.design.GLYPH_ELLIPSIS, "Commands", .Palette)
@@ -121,6 +122,7 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
                         }
                     }
                 }
+                if app.find.open { find_bar(app, mut v) }
                 transcript_view(app, mut v)
                 if app.context || (!app.transcript.dragging && app.transcript.anchor != app.transcript.head) {
                     v.row("selection", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), gap: ftll.design.SPACE_X2 }) { mut v =>

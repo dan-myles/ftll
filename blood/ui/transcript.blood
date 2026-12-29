@@ -33,6 +33,7 @@ pub struct Message {
 }
 
 pub struct Transcript {
+    revision: u64 = 0
     messages: Vec<Message> = []
     heights: Heights = Heights {}
     scroll: i64 = 0
@@ -102,6 +103,7 @@ pub fn Message.push(mut m: Message, move line: Line) {
 pub fn Transcript.push(mut t: Transcript, move message: Message) {
     if message.blocks.is_empty() { message.push(Line { text: "" }) }
     t.heights.push(message.heights.total())
+    t.revision += 1
     t.messages.push(move message)
 }
 

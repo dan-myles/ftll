@@ -65,7 +65,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | terminal/view.rs | chrome.blood | Partial |
 | theme.rs | ../design/theme.blood | Partial |
 | thread/diff.rs |  | Missing |
-| thread/find.rs |  | Missing |
+| thread/find.rs | find.blood, viewport.blood | Partial |
 | thread/goal.rs |  | Missing |
 | thread/images.rs | scenes.blood, viewport.blood | Partial |
 | thread/items.rs | client.blood, viewport.blood | Partial |

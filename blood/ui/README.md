@@ -32,7 +32,7 @@ estimates until visible. The anchor identifies a block and an offset inside it.
 A point stores a message index, block index and UTF-8 byte in displayed text.
 
 The desktop entry accepts `--scene demo`, `streaming`, `terminal-prompt`,
-`terminal-tests`, `composer-idle`, `composer-queue`, `markdown`, `markdown-cases` or `transcript`. Add `--light` and `--snap PATH` as needed.
+`terminal-tests`, `composer-idle`, `composer-queue`, `markdown`, `find`, `markdown-cases` or `transcript`. Add `--light` and `--snap PATH` as needed.
 Build `ftll.desktop.profile.main` separately with `--release` to measure the
 2× headless transcript. The profiler includes updates, text layout and the
 runner turn. It does not measure monitor presentation latency.

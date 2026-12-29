@@ -11,6 +11,7 @@ pub struct App {
     terminal: Option<ui.terminal.PaneState> = .None
     sidebar: bool = true
     context: bool = false
+    find: Find = Find {}
     palette: bool = false
     query: str = ""
     project: str = ""
@@ -63,6 +64,10 @@ pub enum Msg {
     Stop
     Terminal
     Sidebar
+    FindOpen(ui.Id)
+    FindQuery(str)
+    FindStep(bool)
+    FindClose
     Palette
     Query(str)
     Reset
@@ -172,9 +177,18 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             }
         }
         .Sidebar => app.sidebar = !app.sidebar
-        .Palette => app.palette = !app.palette
+        .FindOpen(id) => {
+            app.palette = false
+            app.find.open = true
+            cmds.focus(id)
+        }
+        .FindQuery(q) => app.find.query = move q
+        .FindStep(back) => find_step(mut app, back)
+        .FindClose => app.find = Find {}
+        .Palette => { app.find = Find {}; app.palette = !app.palette }
         .Query(text) => app.query = move text
         .Reset => {
+            app.find = Find {}
             app.transcript = Transcript {}
             app.composer = ftll.protocol.ComposerState {}
             app.clearing.clear()
@@ -207,7 +221,17 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Palette)
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .Sidebar)
     v.key(.Char { ch: 96 }, ui.Mods { ctrl: true }, .Terminal)
-    if !app.demo { shell_view(app, mut v); return }
+    if !app.demo {
+        let id = v.scope_id().child("shell").child("thread").child("body").child("find").child("query")
+        v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .FindOpen(id))
+        if app.find.open {
+            v.key(.Escape, ui.Mods {}, .FindClose)
+            v.key(.Char { ch: 'g' }, ui.Mods { cmd: true }, .FindStep(false))
+            v.key(.Char { ch: 'g' }, ui.Mods { cmd: true, shift: true }, .FindStep(true))
+        }
+        shell_view(app, mut v)
+        return
+    }
     let surface = v.style(ui.Style { bg: .Some(app.theme.base), pad: ui.Insets.all(ftll.design.SPACE_X4) })
     v.col("thread", ui.Box { h: .Fill, style: surface, gap: ftll.design.SPACE_X2 }) { mut v =>
         let title = v.style(ui.Style { font: app.theme.font(ftll.design.FONT_UI_STRONG), color: .Some(app.theme.ink) })
