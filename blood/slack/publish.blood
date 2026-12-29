@@ -1,0 +1,17 @@
+namespace ftll.slack
+
+// A separate Construct job keeps a slow Home request off the socket reader.
+// Read the latest notices each time instead of queueing private payloads.
+priv fn publish_loop(db: ftll.store.Db, b: Binding, before: Vec<str>, bot: ftll.secrets.Secret)
+    needs { ftll.store.Sqlite, Network } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let last = ""
+    while !std.tasks.scope_cancelled() {
+        let .Some(body) = home(db,b)? else { return }
+        if versions(db)? != before { return }
+        if body != last {
+            let _ = api(.Publish,body,bot)?
+            last = body.clone()
+        }
+        std.sys.Clock.sleep(std.time.millis(2000))
+    }
+}

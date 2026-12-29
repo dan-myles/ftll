@@ -11,6 +11,6 @@ pub fn subject() -> ftll.construct.Subject {
         ]
         commands: ["settings.slack_list"]
         events: []
-        jobs: ["slack"]
+        jobs: ["slack", "slack_home"]
     }
 }
