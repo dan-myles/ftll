@@ -56,6 +56,7 @@ priv fn navigation(app: App, mut v: ui.View<Msg>) {
 
 priv fn bar(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
+    let screen = v.scope_id().child("terminal").child("term_root")
     let find = v.scope_id().child("body").child("find").child("query")
     v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X5, 0.0) }) { mut v =>
         if !app.sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, "Show sidebar", .Sidebar) }
@@ -70,8 +71,8 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
         }
         v.spacer("fill", .Fill, .Hug)
         icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Find in thread", .FindOpen(find))
-        icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, "Toggle terminal", .Terminal)
-        icon_button(mut v, t, "panel", ftll.design.GLYPH_PANEL_RIGHT, "Toggle panel", .Terminal)
+        icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, "Toggle terminal", .Terminal(screen))
+        icon_button(mut v, t, "panel", ftll.design.GLYPH_PANEL_RIGHT, "Toggle panel", .Terminal(screen))
         icon_button(mut v, t, "more", ftll.design.GLYPH_ELLIPSIS, "Commands", .Palette)
     }
     ftll.design.rule(mut v, t, "bar-rule")
@@ -108,6 +109,7 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
 pub fn shell_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let surface = v.style(ui.Style { bg: .Some(t.base) })
+    let screen = v.scope_id().child("shell").child("thread").child("terminal").child("term_root")
     let room = ftll.design.room(v.width())
     v.row("shell", ui.Box { h: .Fill, style: surface }) { mut v =>
         if app.sidebar && room.sidebar { navigation(app, mut v) }
@@ -118,7 +120,7 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
                     ftll.design.field(mut v, t, "search", "Search commands", app.query, |move q| .Query(move q))
                     for name in ["New thread", "Toggle sidebar", "Toggle terminal"] {
                         if app.query.is_empty() || name.contains(app.query) {
-                            let msg: Msg = if name == "New thread" { .Reset } else if name == "Toggle sidebar" { .Sidebar } else { .Terminal }
+                            let msg: Msg = if name == "New thread" { .Reset } else if name == "Toggle sidebar" { .Sidebar } else { .Terminal(screen) }
                             ftll.design.button(mut v, t, name, name, move msg)
                         }
                     }
@@ -135,17 +137,18 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
                 queue_view(app, mut v)
                 composer(app, mut v)
             }
-            if app.terminal is .Some(pane) {
+            if !app.terminal_hidden && app.terminal is .Some(pane) {
                 let clip = v.style(ui.Style { clip_children: true, bg: .Some(t.well) })
                 v.col("terminal", ui.Box { h: .Fixed(ftll.design.SIZE_MACHINE), style: clip }) { mut v =>
                     v.row("tabs", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(ftll.design.SPACE_X4, 0.0) }) { mut v =>
                         ftll.design.icon(mut v, "icon", ftll.design.GLYPH_TERMINAL, t.ink2)
                         ftll.design.label(mut v, t, "title", app.terminal_title, ftll.design.TEXT_UI_STRONG, t.ink)
                         v.spacer("fill", .Fill, .Hug)
-                        icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close terminal", .Terminal)
+                        icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close terminal", .Terminal(screen))
                     }
                     ftll.design.rule(mut v, t, "rule")
                     ui.terminal.view_pane(pane, mut v)
+                    v.on_input { move event => terminal_input(pane, move event) }
                 }
                 v.describe_pane_title("Terminal")
             }

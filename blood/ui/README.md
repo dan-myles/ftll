@@ -60,3 +60,9 @@ The Client service takes a protocol CoreCommand and returns the resulting
 events. RequestContext supplies the scripted layer with the active run,
 local item and command counters and any queued message being steered.
 The UI folds queue events with ftll.protocol.ComposerState.apply.
+
+A window owns its terminal pane. Drain App.terminal_requests in order through
+the terminal client and fold each protocol TerminalFrame with terminal_frame.
+The scene host uses scripted_terminal for local echo. It never starts a shell.
+Hiding the pane preserves scrollback. A Closed frame releases it. Live attach,
+reconnect, multiple tabs and split panes are still missing.

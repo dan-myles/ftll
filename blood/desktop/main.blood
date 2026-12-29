@@ -57,6 +57,10 @@ pub fn main() -> u8 {
                     r.invalidate(id)
                     changed = true
                 }
+                if ftll.ui.scripted_terminal(mut desk.pages[i].state) {
+                    r.invalidate(id)
+                    changed = true
+                }
                 if snap { continue }
                 if std.mem.replace(mut desk.pages[i].state.url, .None) is .Some(url) {
                     if url.starts_with("https://") || url.starts_with("http://") {

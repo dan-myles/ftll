@@ -1,0 +1,68 @@
+namespace ftll.ui
+
+priv fn terminal_key(key: ui.KeyIn) -> Option<vt.Key> {
+    match key {
+        .Tab => .Some(.Tab)
+        .Enter => .Some(.Enter)
+        .Escape => .Some(.Escape)
+        .Backspace => .Some(.Backspace)
+        .Space => .Some(.Char(32))
+        .Insert => .Some(.Insert)
+        .Delete => .Some(.Delete)
+        .Home => .Some(.Home)
+        .End => .Some(.End)
+        .PageUp => .Some(.PageUp)
+        .PageDown => .Some(.PageDown)
+        .Left => .Some(.Left)
+        .Right => .Some(.Right)
+        .Up => .Some(.Up)
+        .Down => .Some(.Down)
+        .F { n } => .Some(.F(n))
+        .Char { ch } => .Some(.Char(ch))
+        .Hotkey => .None
+    }
+}
+
+priv fn mouse(button: ui.Button) -> vt.MouseButton {
+    match button { .Left => .Left, .Right => .Right, .Middle => .Middle }
+}
+
+priv fn terminal_input(pane: ui.terminal.PaneState, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    let mods = vt.KeyMods { shift: e.mods.shift, ctrl: e.mods.ctrl, alt: e.mods.opt, super_key: e.mods.cmd }
+    let x_pt = e.x
+    let y_pt = e.y
+    let (col, row) = pane.metrics.hit_cell(x_pt, y_pt, pane.term.size())
+    let input: ui.terminal.PaneInput = match move e.kind {
+        .Key { key: .Char { ch: 'v' }, .. } if mods.super_key => return .Send(.TerminalPaste)
+        .Key { key: .Char { ch: 'c' }, .. } if mods.super_key => .Copy
+        .Key { key: .Char { ch: 'f' }, .. } if mods.super_key => .OpenFind
+        .Key { key: .Char { ch: 96 }, .. } if mods.ctrl => return .Pass
+        .Key { key, repeat } => {
+            if mods.super_key { return .Pass }
+            let .Some(k) = terminal_key(key) else { return .Pass }
+            .Key(vt.KeyEvent { key: k, mods, action: if repeat { .Repeat } else { .Press } })
+        }
+        .KeyUp { key } => {
+            if mods.super_key { return .Pass }
+            let .Some(k) = terminal_key(key) else { return .Pass }
+            .Key(vt.KeyEvent { key: k, mods, action: .Release })
+        }
+        .Text { text } => .Commit { text: move text, composed: true }
+        .Composing { text, caret } => .Preedit { text: move text, cursor: caret }
+        .Down { button, clicks } => .PointerDown {
+            button: mouse(button), col, row, x_pt, y_pt, mods,
+            clicks: if clicks >= 3 { .Triple } else if clicks == 2 { .Double } else { .Single }
+        }
+        .Move => .PointerMove { col, row, x_pt, y_pt, mods }
+        .Up { button } => .PointerUp { button: mouse(button), col, row, x_pt, y_pt, mods }
+        .Wheel { dy, .. } => {
+            if dy == 0.0 { return .Pass }
+            let steps = (-dy / pane.metrics.cell_h).to_i64()
+            .Scroll { delta_lines: if steps != 0 { steps } else if dy < 0.0 { 1 } else { -1 }, mods, col, row, x_pt, y_pt }
+        }
+        .Focus => .Focus(true)
+        .Blur | .Cancel => .Focus(false)
+        _ => return .Pass
+    }
+    .Send(.TerminalInput(move input))
+}

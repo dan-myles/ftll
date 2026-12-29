@@ -1,0 +1,26 @@
+namespace ftll.ui
+
+// The scene client has no shell. Echo printable input and basic line editing
+// through the same output frames as an attached terminal. Never echo terminal
+// queries or emulator replies back into the VT parser.
+pub fn scripted_terminal(mut app: App) -> bool {
+    if app.terminal_requests.is_empty() { return false }
+    let requests = std.mem.replace(mut app.terminal_requests, [])
+    for request in requests {
+        match request {
+            .Resize(size) => terminal_frame(mut app, .Resized(size))
+            .Write(bytes) => {
+                if bytes.is_empty() || bytes[0] == 27 { continue }
+                let output = std.bytes.Bytes.new()
+                for byte in bytes {
+                    if byte == 13 || byte == 10 { output.push_bytes("\r\n") }
+                    else if byte == 127 || byte == 8 { output.push_bytes("\u{8} \u{8}") }
+                    else if byte == 3 { output.push_bytes("^C\r\n") }
+                    else if byte >= 32 { output.push_byte(byte) }
+                }
+                if output.len() > 0 { terminal_frame(mut app, .Output(output.into_vec())) }
+            }
+        }
+    }
+    true
+}

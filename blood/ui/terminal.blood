@@ -1,10 +1,122 @@
 namespace ftll.ui
 
-pub fn new_pane(dark: bool) -> ui.terminal.PaneState {
-    ui.terminal.PaneState.new(32, 75, if dark { .Dark } else { .Light })
+priv fn rgb(c: ui.Color) -> vt.Rgb {
+    vt.Rgb { r: ui.linear_to_srgb_u8(c.r), g: ui.linear_to_srgb_u8(c.g), b: ui.linear_to_srgb_u8(c.b) }
+}
+
+pub fn new_pane(dark: bool, rows: u64 = 32, cols: u64 = 75) -> ui.terminal.PaneState {
+    let kind: ui.terminal.ThemeKind = if dark { .Dark } else { .Light }
+    let pane = ui.terminal.PaneState.with_scrollback(rows, cols, kind, ftll.protocol.HISTORY_LINES, .MacOs)
+    let source = ftll.design.theme(dark)
+    let theme = ui.terminal.Theme.for_kind(kind)
+    theme.fg = rgb(source.ink)
+    theme.bg = rgb(source.base)
+    theme.cursor = theme.fg
+    theme.cursor_text = theme.bg
+    theme.selection_bg = rgb(source.text_select)
+    theme.selection_alpha = source.text_select.a
+    theme.link_color = rgb(source.action)
+    theme.ansi[2] = rgb(source.live)
+    pane.set_custom_theme(move theme, kind)
+    move pane
 }
 
 pub fn feed(mut pane: ui.terminal.PaneState, data: [u8]) {
     let actions: Vec<ui.terminal.PaneAction> = []
     pane.feed(data, std.perf.now_ns(), mut actions)
+}
+
+pub enum TerminalRequest {
+    Write(Vec<u8>)
+    Resize(ftll.protocol.TerminalSize)
+}
+
+priv fn pane_actions(mut app: App, move actions: Vec<ui.terminal.PaneAction>, user: bool) {
+    for action in move actions {
+        match move action {
+            .SendBytes(data) => {
+                if !app.terminal_exited { app.terminal_requests.push(.Write(data.into_vec())) }
+            }
+            .ResizePty { size, .. } => {
+                let size = ftll.protocol.TerminalSize {
+                    rows: std.num.min(size.rows, ftll.protocol.MAX_ROWS.to_u64()).to_u16(),
+                    cols: std.num.min(size.cols, ftll.protocol.MAX_COLS.to_u64()).to_u16()
+                }
+                if size.valid() && !app.terminal_exited { app.terminal_requests.push(.Resize(size)) }
+            }
+            .CopyText(text) => { if user { app.clipboard = .Some(move text) } }
+            .OpenLink(.Url(url)) => { if user { app.url = .Some(move url) } }
+            .TitleChanged(title) => app.terminal_title = move title
+            _ => ()
+        }
+    }
+}
+
+priv fn pane_input(mut app: App, move input: ui.terminal.PaneInput) {
+    let .Some(pane) = std.mem.replace(mut app.terminal, .None) else { return }
+    let actions: Vec<ui.terminal.PaneAction> = []
+    pane.handle_input(input, std.perf.now_ns(), mut actions)
+    pane_actions(mut app, move actions, true)
+    app.terminal = .Some(move pane)
+}
+
+priv fn toggle_terminal(mut app: App) {
+    if app.terminal.is_none() {
+        app.terminal = .Some(new_pane(app.theme.dark))
+        app.terminal_exited = false
+        app.terminal_width = 0.0
+        app.terminal_hidden = false
+    } else {
+        app.terminal_hidden = !app.terminal_hidden
+        if app.terminal_hidden { pane_input(mut app, .Focus(false)) }
+    }
+}
+
+priv fn prepare_terminal(mut app: App, width: f32) -> bool {
+    if app.terminal_hidden || app.terminal.is_none() { return false }
+    let .Some(pane) = std.mem.replace(mut app.terminal, .None) else { return false }
+    pane.mark_presented()
+    let changed = app.terminal_width != width
+    if changed {
+        app.terminal_width = width
+        let actions: Vec<ui.terminal.PaneAction> = []
+        // Apply the already coalesced host geometry in this layout pass.
+        let height_pt = ftll.design.SIZE_MACHINE - ftll.design.SIZE_CONTROL_LG - ftll.design.SIZE_PIXEL
+        pane.handle_input(.Resize { width_pt: width, height_pt }, 0, mut actions)
+        pane.tick(std.perf.now_ns(), mut actions)
+        pane_actions(mut app, move actions, false)
+    }
+    app.terminal = .Some(move pane)
+    changed
+}
+
+pub fn terminal_frame(mut app: App, frame: ftll.protocol.TerminalFrame) {
+    let .Some(pane) = std.mem.replace(mut app.terminal, .None) else { return }
+    let actions: Vec<ui.terminal.PaneAction> = []
+    match frame {
+        .Output(bytes) => {
+            pane.feed(bytes, std.perf.now_ns(), mut actions)
+            app.terminal_offset += bytes.len()
+        }
+        .Reset { offset, preamble } => {
+            let size = pane.term.size()
+            pane = new_pane(app.theme.dark, size.rows, size.cols)
+            app.terminal_exited = false
+            app.terminal_width = 0.0
+            app.terminal_offset = offset
+            pane.feed(preamble, std.perf.now_ns(), mut actions)
+        }
+        .Exited(code) => {
+            app.terminal_exited = true
+            app.terminal_title = if code is .Some(n) { "Exited ($n)" } else { "Exited" }
+        }
+        .Closed => {
+            app.terminal_requests.clear()
+            app.terminal_offset = 0
+            return
+        }
+        .Resized(size) => app.terminal_size = .Some(size)
+    }
+    pane_actions(mut app, move actions, false)
+    app.terminal = .Some(move pane)
 }

@@ -8,6 +8,12 @@ pub struct App {
     notice: Option<str> = .None
     ordinals: Map<ftll.protocol.TurnItemId, u64> = Map.new()
     items: Map<ftll.protocol.TurnItemId, u64> = Map.new()
+    terminal_hidden: bool = false
+    terminal_exited: bool = false
+    terminal_offset: u64 = 0
+    terminal_width: f32 = 0.0
+    terminal_size: Option<ftll.protocol.TerminalSize> = .None
+    terminal_requests: Vec<TerminalRequest> = []
     terminal_title: str = "Terminal"
     terminal: Option<ui.terminal.PaneState> = .None
     sidebar: bool = true
@@ -64,7 +70,9 @@ pub enum Msg {
     Dismiss
     Detach(u64)
     Stop
-    Terminal
+    Terminal(ui.Id)
+    TerminalInput(ui.terminal.PaneInput)
+    TerminalPaste
     Sidebar
     FindOpen(ui.Id)
     FindQuery(str)
@@ -138,7 +146,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             let text = app.transcript.selected_text()
             if !text.is_empty() { app.clipboard = .Some(move text) }
         }
-        .Middle => { if app.demo { app.status = "Middle click" } else { app.terminal = .Some(new_pane(app.theme.dark)) } }
+        .Middle => { if app.demo { app.status = "Middle click" } else { toggle_terminal(mut app) } }
         .Context => { if app.demo { app.status = "Right click" }; app.context = !app.context }
         .Drop(path) => {
             if app.attachments.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments" }
@@ -207,9 +215,15 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             app.draft = ""
             app.attachments.clear()
         }
-        .Terminal => {
-            if app.terminal.is_some() { app.terminal = .None }
-            else { app.terminal = .Some(new_pane(app.theme.dark)) }
+        .Terminal(id) => {
+            toggle_terminal(mut app)
+            if !app.terminal_hidden { cmds.focus(id) }
+        }
+        .TerminalInput(input) => pane_input(mut app, move input)
+        .TerminalPaste => {
+            if ui.engine.host_clipboard_read(app.transcript.host) is .Some(text) && !text.is_empty() {
+                pane_input(mut app, .Paste(move text))
+            }
         }
     }
 }
@@ -224,7 +238,8 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
     v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Palette)
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .Sidebar)
-    v.key(.Char { ch: 96 }, ui.Mods { ctrl: true }, .Terminal)
+    let screen = v.scope_id().child("shell").child("thread").child("terminal").child("term_root")
+    v.key(.Char { ch: 96 }, ui.Mods { ctrl: true }, .Terminal(screen))
     if !app.demo {
         let id = v.scope_id().child("shell").child("thread").child("body").child("find").child("query")
         v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .FindOpen(id))
