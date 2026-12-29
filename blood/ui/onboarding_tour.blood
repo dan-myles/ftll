@@ -1,0 +1,43 @@
+namespace ftll.ui
+
+priv struct TourPage {
+    art: ftll.design.Tour
+    slug: str
+    title: str
+    body: str
+}
+
+priv fn tour_pages() -> Vec<TourPage> {
+    [
+        TourPage { art: .Commander, slug: "commander", title: "One construct keeps your fleet in sync.",
+            body: "Your construct stores your projects, threads and agent setup. Pair another computer and it can use the same skills, MCP servers and subscriptions." },
+        TourPage { art: .Setup, slug: "setup", title: "Set up your agents once.",
+            body: "Add a skill, connect an MCP server or sign in to a subscription. Your construct keeps them in sync on the machines you allow." },
+        TourPage { art: .Direct, slug: "direct", title: "Your machines talk directly.",
+            body: "FTLL uses iroh to prioritize direct connections, even when your machines are on different networks. If a direct link isn’t available, traffic goes through your construct’s relay." },
+        TourPage { art: .Swarm, slug: "swarm", title: "One swarm per project.",
+            body: "Each project has a swarm that acts as its chief of staff. Ask your construct for desktop and iOS releases. Each swarm’s orchestrator coordinates its agents." },
+        TourPage { art: .Chief, slug: "chief", title: "One place for decisions.",
+            body: "Your construct gathers decisions from every swarm in one Inbox. If an agent needs you to sign in to GitHub to open a pull request, you can do it there. The other agents keep working." },
+        TourPage { art: .Routing, slug: "routing", title: "One construct\nfor every project.",
+            body: "Tell your construct what you need in chat or through FTLL MCP. It routes your request to the right project’s swarm." },
+        TourPage { art: .Builds, slug: "builds", title: "Let another machine build it.",
+            body: "Send a build to a machine with the right tools. Watch the log in your thread and keep working on this Mac." },
+        TourPage { art: .Issues, slug: "issues", title: "Agents file their own tickets.",
+            body: "If a test is slow or a package breaks isolation, an agent can file an issue without leaving its task. A swarm picks up the ticket, fixes the cause and checks the result." },
+        TourPage { art: .Devices, slug: "devices", title: "Watch your app run.",
+            body: "An agent can open an iOS simulator or Android emulator on a device host. Follow its live screen in the thread as the agent tests your changes." },
+        TourPage { art: .Scenes, slug: "scenes", title: "Turn a prompt into a scene.",
+            body: "Ask an agent to build a lighthouse. Orbit the model, compare earlier takes, then tell the agent what to change." },
+        TourPage { art: .Review, slug: "review", title: "Review the work in place.",
+            body: "Open a pull request beside the conversation. Follow the changes file by file, leave a comment on a line and send it back to the agent." },
+        TourPage { art: .Autopilot, slug: "autopilot", title: "Autopilot for pull requests.",
+            body: "Turn it on for a pull request. The thread’s agent fixes failed checks, handles review feedback and rebases. Your construct brings risky decisions to your Inbox. Autopilot stops at review by default." },
+        TourPage { art: .Dreams, slug: "dreams", title: "Your construct dreams at night.",
+            body: "Each night, your construct revisits recent threads and updates your swarms’ notes. You can review its suggestions, keep the useful ones or undo the run." },
+        TourPage { art: .Sharing, slug: "sharing", title: "Talk to Maya’s construct.",
+            body: "Once Maya connects her construct to yours, you can ask it how her project is going, get a build link or plan a release together." },
+        TourPage { art: .Brief, slug: "brief", title: "Pick up where you left off.",
+            body: "Your construct summarizes overnight changes in your morning brief. For each decision in your Inbox, it explains what needs your input and recommends a next step." },
+    ]
+}

@@ -1,0 +1,125 @@
+namespace ftll.ui
+
+priv fn example_report(name: str) -> ftll.protocol.setup.Report {
+    let report = ftll.protocol.setup.Report {
+        machine: ftll.protocol.MachineId { value: "Iris" }, harness: .Some("OpenCode 2.4.6"),
+        checks: [
+            ftll.protocol.setup.Check { id: "opencode", verdict: .Ok, sentence: "OpenCode 2.4.6 is installed (/opt/homebrew/bin/opencode)." },
+            ftll.protocol.setup.Check { id: "server", verdict: .Ok, sentence: "OpenCode 2.4.6 answers on Iris, with its own password." },
+            ftll.protocol.setup.Check { id: "models", verdict: .Note, sentence: "No provider is signed in, so new threads use the free opencode/big-pickle." },
+            ftll.protocol.setup.Check { id: "data", verdict: .Ok, sentence: "Threads and their history are kept in ~/.ftll/satellite." }
+        ]
+    }
+    if name == "ob-agent-restart" {
+        report.checks[1] = ftll.protocol.setup.Check { id: "server", verdict: .Fail, sentence: "OpenCode could not start on Iris.", fix: .Some(.RestartOpenCode) }
+    } else if name == "ob-agent-failed" || name == "ob-agent-missing" || name == "ob-agent-fixing" {
+        report.harness = .None
+        report.checks[0] = ftll.protocol.setup.Check { id: "opencode", verdict: .Fail, fix: .Some(.InstallOpenCode),
+            sentence: if name == "ob-agent-failed" { "OpenCode 2.3.1 is installed. FTLL needs 2.4.6." } else { "OpenCode isn’t installed." } }
+        report.checks[1] = ftll.protocol.setup.Check { id: "server", verdict: .Fail, sentence: "OpenCode could not start on Iris." }
+        let _ = report.checks.remove(2) catch { std.NotFound {} => return move report }
+    }
+    move report
+}
+
+priv fn example_scan() -> ftll.protocol.setup.Scan {
+    ftll.protocol.setup.Scan { machine: "Iris", found: [
+        ftll.protocol.setup.Found { source: .Claude, item: "mcp:github", from_: "~/.claude.json", detail: "local: npx -y @modelcontextprotocol/server-github" },
+        ftll.protocol.setup.Found { source: .Claude, item: "skill:review", from_: "~/.claude/skills/review", detail: "3 files, 12 KB" },
+        ftll.protocol.setup.Found { source: .Claude, item: "skill:release-notes", from_: "~/.claude/skills/release-notes", detail: "1 file, 4 KB" },
+        ftll.protocol.setup.Found { source: .Claude, item: "rule:claude-md", from_: "~/.claude/CLAUDE.md", detail: "38 lines of house rules" },
+        ftll.protocol.setup.Found { source: .OpenCode, item: "mcp:linear", from_: "~/.config/opencode/opencode.json", detail: "remote: https://mcp.linear.app/sse" },
+        ftll.protocol.setup.Found { source: .OpenCode, item: "agent:reviewer", from_: "~/.config/opencode/agent/reviewer.md", detail: "subagent, read-only tools" },
+        ftll.protocol.setup.Found { source: .Codex, item: "rule:codex-agents-md", from_: "~/.codex/AGENTS.md", detail: "12 lines" }
+    ] }
+}
+
+priv fn scripted_setup(request: PreferenceRequest, state: Preferences) -> PreferenceReply fails { Unavailable } {
+    match request {
+        .StartLocal => .Connected("Iris")
+        .Nearby => .Nearby(["Iris", "orbit"])
+        .Pair(name) => {
+            if !state.setup.nearby.contains(name) { fail Unavailable { reason: "That construct is no longer nearby." } }
+            .Connected(name.clone())
+        }
+        .Setup(.State) => .Setup(.Progress { progress: ftll.protocol.setup.Progress { step: .Welcome, finished: false } })
+        .Setup(.Save { progress }) => .Setup(.Progress { progress: progress.clone() })
+        .Setup(.Doctor { .. }) | .Setup(.Fix { .. }) => .Setup(.Report { report: example_report("ob-agent") })
+        .Setup(.ImportScan { .. }) => .Setup(.Scan { scan: example_scan() })
+        .Setup(.ImportApply { items, .. }) => {
+            for item in items {
+                if !state.setup.chosen.contains(item) { fail Unavailable { reason: "Scan again before importing." } }
+            }
+            .Setup(.Imported { imported: ftll.protocol.setup.Imported { loadout: ftll.protocol.setup.LOADOUT, items: items.clone() } })
+        }
+        .Executor(.Configure { mode: .Managed }) | .Executor(.Install) | .Assign(_) | .Login if state.setup.here => .Completed
+        .Project(.RepoAdd { url, .. }) => {
+            let parts = url.split("/")
+            if parts.len() < 2 || parts[parts.len() - 1].is_empty() { fail Unavailable { reason: "Use a repository URL or owner/name." } }
+            .Project(parts[parts.len() - 1].replace(".git", ""))
+        }
+        _ => fail Unavailable { reason: "This action is unavailable in the scripted client." }
+    }
+}
+
+priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
+    let app = App { theme: ftll.design.theme(dark) }
+    let ob = Onboarding { open: true, here: true }
+    if name.starts_with("ob-tour-") {
+        let pages = tour_pages()
+        for i in 0..pages.len() { if name == "ob-tour-${pages[i].slug}" { ob.tour = .Some(i); break } }
+        if ob.tour.is_none() { return .None }
+        ob.step = .Done
+    } else {
+        match name {
+            "ob-welcome" => ob.here = false
+            "ob-welcome-commander" => ob.here = true
+            "ob-welcome-starting" => ob.busy = "Starting FTLL"
+            "ob-commander" | "ob-commander-join" => { ob.step = .Commander; ob.here = name == "ob-commander" }
+            "ob-connect" | "ob-connect-refused" | "ob-connect-busy" | "ob-connecting" => {
+                ob.here = false
+                ob.pairing = true
+                ob.nearby = ["Iris", "orbit"]
+                if name == "ob-connect-refused" { app.preferences.error = "This Mac wasn’t approved." }
+                if name == "ob-connecting" || name == "ob-connect-busy" { ob.busy = "Connecting to Iris" }
+            }
+            "ob-agent" | "ob-agent-checking" | "ob-agent-restart" | "ob-agent-failed" | "ob-agent-missing" | "ob-agent-fixing" => {
+                ob.step = .Agent
+                if name != "ob-agent-checking" { ob.report = .Some(example_report(name)) }
+                if name == "ob-agent-fixing" { ob.busy = "Installing OpenCode" }
+            }
+            "ob-accounts" => ob.step = .Accounts
+            "ob-import" | "ob-import-done" | "ob-import-copying" | "ob-import-empty" => {
+                ob.step = .Import
+                if name != "ob-import-empty" { ob.found = example_scan().found }
+                ob.chosen = [item.item.clone() for item in ob.found]
+                if name == "ob-import-copying" { ob.busy = "Copying your setup" }
+                if name == "ob-import-done" { ob.imported = .Some(ftll.protocol.setup.Imported { loadout: "imported", items: ob.chosen.clone() }) }
+            }
+            "ob-tools" | "ob-tools-installing" => {
+                ob.step = .Tools
+                if name == "ob-tools-installing" { ob.busy = "Installing Executor…" }
+            }
+            "ob-project" | "ob-project-chosen" => { ob.step = .Project; if name == "ob-project-chosen" { ob.repo = "dan-myles/ftll" } }
+            "ob-machines" => ob.step = .Machines
+            "ob-done" | "ob-done-login" | "ob-done-installing" | "ob-paired" => {
+                ob.step = .Done
+                ob.here = name != "ob-paired"
+                ob.login = name == "ob-done-login" || name == "ob-done-installing"
+                if name == "ob-done-installing" { ob.busy = "Installing the login service" }
+                if ob.here { ob.facts = [
+                    ftll.protocol.setup.Fact { step: .Commander, text: "Iris runs your construct" },
+                    ftll.protocol.setup.Fact { step: .Agent, text: "OpenCode 2.4.6 is ready" },
+                    ftll.protocol.setup.Fact { step: .Import, text: "Brought 7 items from Iris" },
+                    ftll.protocol.setup.Fact { step: .Tools, text: "Executor holds your tools" },
+                    ftll.protocol.setup.Fact { step: .Project, text: "ftll is the first project" }
+                ] }
+            }
+            _ => return .None
+        }
+    }
+    app.preferences.construct = if ob.step == .Welcome { "" } else { "Iris" }
+    app.preferences.local = ob.here && ob.step != .Welcome
+    app.preferences.setup = move ob
+    .Some(move app)
+}

@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct Preferences {
+    setup: Onboarding = Onboarding {}
     open: bool = false
     page: ftll.protocol.settings.Page = .General
     directory: bool = false
@@ -20,16 +21,30 @@ pub struct Preferences {
 }
 
 pub enum PreferenceRequest {
+    Setup(ftll.protocol.setup.Command)
+    StartLocal
+    Nearby
+    Pair(str)
+    Login
+    Executor(ftll.protocol.executor.Command)
+    Assign(ftll.protocol.config.Assignment)
+    Project(ftll.protocol.placement.Command)
     Settings(ftll.protocol.settings.Command)
     Device { key: str, value: Option<std.json.Value> }
 }
 
 pub enum PreferenceReply {
+    Setup(ftll.protocol.setup.Reply)
+    Connected(str)
+    Nearby(Vec<str>)
+    Completed
+    Project(str)
     Settings(ftll.protocol.settings.Reply)
     Device(ftll.protocol.settings.Values)
 }
 
 pub enum PreferenceAction {
+    Onboard(SetupAction)
     Open
     Close
     Directory
@@ -102,6 +117,7 @@ priv fn Preferences.save(mut p: Preferences, key: str) needs { Client } {
 priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds: ui.Cmds<Msg>) needs { Client } {
     let p = std.mem.replace(mut app.preferences, Preferences {})
     match move action {
+        .Onboard(event) => onboarding_update(mut p, move event)
         .Open => { p.open = true; let page = p.page; p.select(page) }
         .Close => {
             if !p.menu.is_empty() { p.menu = "" }

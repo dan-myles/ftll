@@ -16,11 +16,12 @@ priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> 
             values.rev += 1
             .Settings(.Values { values: move values })
         }
-        _ => fail Unavailable { reason: "This action is unavailable in the scripted client." }
+        _ => scripted_setup(request, state)?
     }
 }
 
 priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
+    if name.starts_with("ob-") { return onboarding_scene(name, dark) }
     if !name.starts_with("settings-") { return .None }
     let .Some(app) = scene("streaming", dark) else { return .None }
     let p = Preferences { open: true, construct: "Iris", local: true }

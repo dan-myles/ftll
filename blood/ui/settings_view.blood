@@ -10,6 +10,7 @@ priv fn setting_groups() -> Vec<Vec<ftll.protocol.settings.Page>> {
 }
 
 priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
+    if app.preferences.setup.open { onboarding_view(app.preferences, app.theme, mut v); return true }
     v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Preferences(.Open))
     let p = app.preferences
     if !p.open { return false }
@@ -89,7 +90,7 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>)
         ftll.design.paragraph(mut v, t, "about", p.page.about(), t.ink2)
         if p.page == .General && !p.construct.is_empty() {
             v.row("connection", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
-                ftll.design.pixel_mark(mut v, t, "mark", ftll.design.SIZE_MARK)
+                ftll.design.icon(mut v, "mark", ftll.design.GLYPH_BOT, t.live, ftll.design.SIZE_THREAD_TWO)
                 v.col("machine", ui.Box {}) { mut v =>
                     ftll.design.label(mut v, t, "name", p.construct, ftll.design.TEXT_CONTACT, t.ink)
                     ftll.design.label(mut v, t, "role", if p.local { "This Mac runs your construct" } else { "Connected to your construct" }, ftll.design.TEXT_UI, t.ink2)
@@ -130,6 +131,7 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>)
         setting_row(p, d, t, mut v)
     }
     if p.page == .General && !results {
+        ftll.design.button(mut v, t, "again", "Set up again", .Preferences(.Onboard(.Begin)))
         ftll.design.label(mut v, t, "storage", "Where settings live", ftll.design.FONT_BODY_STRONG, t.ink)
         ftll.design.rule(mut v, t, "storage-rule")
         ftll.design.row(mut v, t, "device", "This device", ftll.design.Row { meta: "Local" })

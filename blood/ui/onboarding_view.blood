@@ -1,0 +1,183 @@
+namespace ftll.ui
+
+priv fn setup_msg(move action: SetupAction) -> Msg { .Preferences(.Onboard(move action)) }
+
+priv fn setup_copy(t: ftll.design.Theme, mut v: ui.View<Msg>, title: str, body: str, tour: bool = false) {
+    ftll.design.paragraph(mut v, t, "title", title, t.ink, if tour { ftll.design.TOUR_TITLE } else { ftll.design.SETUP_HEADING })
+    v.describe_heading()
+    if !body.is_empty() { ftll.design.paragraph(mut v, t, "lead", body, t.ink2, ftll.design.BRAND_BODY) }
+}
+
+priv fn setup_choice(t: ftll.design.Theme, mut v: ui.View<Msg>, key: str, title: str, detail: str, selected: bool, move action: SetupAction, tag: str = "") {
+    ftll.design.choice(mut v, t, key, ftll.design.Choice { title: title.clone(), detail: detail.clone() }, tag, selected, setup_msg(move action))
+    v.describe_click_label(title)
+}
+
+priv fn setup_keys(ob: Onboarding, mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, setup_msg(.Back))
+    if !ob.busy.is_empty() { return }
+    v.key(.Enter, ui.Mods {}, setup_msg(.Next))
+    if ob.pairing {
+        if ob.selected > 0 { v.key(.Up, ui.Mods {}, setup_msg(.Nearby(ob.selected - 1))) }
+        if ob.selected + 1 < ob.nearby.len() { v.key(.Down, ui.Mods {}, setup_msg(.Nearby(ob.selected + 1))) }
+    } else if ob.step == .Welcome || ob.step == .Commander {
+        v.key(.Char { ch: '1' }, ui.Mods {}, setup_msg(.Role(false)))
+        v.key(.Char { ch: '2' }, ui.Mods {}, setup_msg(.Role(true)))
+        v.key(.Up, ui.Mods {}, setup_msg(.Role(false)))
+        v.key(.Down, ui.Mods {}, setup_msg(.Role(true)))
+    } else if ob.step == .Tools {
+        v.key(.Up, ui.Mods {}, setup_msg(.Manage(true)))
+        v.key(.Down, ui.Mods {}, setup_msg(.Manage(false)))
+    }
+    if ob.step == .Import || ob.step == .Project || ob.step == .Tools || ob.login || ob.tour.is_some() {
+        v.key(.Char { ch: '.' }, ui.Mods { cmd: true }, setup_msg(.Skip))
+    }
+}
+
+priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let t = ftll.design.setup_theme(theme)
+    let ob = p.setup
+    setup_keys(ob, mut v)
+    let width = v.width()
+    let height = v.height()
+    let column = if ob.step == .Import || ob.step == .Project || ob.step == .Tools { ftll.design.SIZE_MEASURE_MIN }
+        else if ob.step == .Accounts { ftll.design.SIZE_DIALOG } else { ftll.design.SIZE_GREETING }
+    let margin = std.num.min(ftll.design.SIZE_SWARM_USER, std.num.max(ftll.design.SPACE_X4, width / ftll.design.SPACE_X6))
+    let panel = if width - column >= ftll.design.SIZE_MACHINE { width - column - margin * 1.5 } else { 0.0 }
+    let surface = v.style(ui.Style { bg: .Some(t.base) })
+    v.col("onboarding", ui.Box { h: .Fill, style: surface }) { mut v =>
+        v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X6 }) { mut v =>
+            ftll.design.traffic_lights(mut v, "lights")
+            ftll.design.pixel_mark(mut v, t, "brand", ftll.design.SIZE_PIXEL)
+        }
+        v.row("body", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: margin * 0.5, pad: ui.Insets { right: margin, bottom: ftll.design.SIZE_BAR, left: if panel == 0.0 { margin } else { 0.0 } } }) { mut v =>
+            if panel > 0.0 {
+                v.col("illustration", ui.Box { w: .Fixed(panel), align: .Center, justify: .Center }) { mut v =>
+                    let size = ui.Size.new(panel, height - ftll.design.SIZE_BAR * 2.0)
+                    if ob.tour is .Some(i) {
+                        let page = tour_pages()[i].art
+                        let _ = ftll.design.tour_picture(mut v, t, "art", page, size, "This Mac", ob.artwork, ob.strand)
+                    } else if ob.artwork.len() >= 2 {
+                        let nodes = [
+                            ftll.design.Node { x: ftll.design.DIAGRAM_WIDTH * 0.46, y: ftll.design.DIAGRAM_HEIGHT * 0.5, size: ftll.design.SIZE_MACHINE,
+                                image: ob.artwork[0], title: if ob.here { "This Mac" } else { p.construct.clone() }, detail: "Construct", signal: true },
+                            ftll.design.Node { x: ftll.design.DIAGRAM_WIDTH * 0.86, y: ftll.design.DIAGRAM_HEIGHT * 0.5, size: ftll.design.SIZE_RAIL, image: ob.artwork[1], title: "This Mac" }
+                        ]
+                        ftll.design.topology(mut v, t, "art", size, ob.strand, nodes)
+                    }
+                }
+            }
+            v.scroll("form", ui.Box { max_w: column, h: .Fill }) { mut v =>
+                v.col("step", ui.Box { min_h: std.num.max(0.0, height - ftll.design.SIZE_BAR * 2.0), justify: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
+                    setup_form(p, t, mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let ob = p.setup
+    let primary = "Continue"
+    let skip = ""
+    if ob.tour is .Some(i) {
+        let pages = tour_pages()
+        let page = pages[i]
+        if page.art == .Sharing { ftll.design.label(mut v, t, "soon", "Coming soon", ftll.design.TEXT_CODE, t.live) }
+        setup_copy(t, mut v, page.title, page.body, true)
+        primary = if i + 1 < pages.len() { "Next" } else { "Open FTLL" }
+        skip = "Skip tour"
+    } else if ob.pairing {
+        setup_copy(t, mut v, "Choose a construct.", "Select the machine running your construct on this network.")
+        for i in 0..ob.nearby.len() {
+            ftll.design.row(mut v, t, "nearby-$i", ob.nearby[i], ftll.design.Row { selected: ob.selected == i, status: .Some(.Online), height: ftll.design.SIZE_ROW_TWO })
+            v.on_click(setup_msg(.Nearby(i)))
+            v.describe_click_label("Ask ${ob.nearby[i]} to join")
+        }
+        primary = "Ask to join"
+    } else {
+        match ob.step {
+            .Welcome | .Commander => {
+                setup_copy(t, mut v, "What is this Mac for?", "Your construct is the AI that runs your threads and manages your projects. Choose a machine that stays on.")
+                setup_choice(t, mut v, "remote", "Connect to my construct", "Run threads on another machine. They keep running when you close this Mac.", !ob.here, .Role(false), "Recommended")
+                setup_choice(t, mut v, "local", "Run my construct on this Mac", "Run threads here. Other devices can connect while this Mac is awake.", ob.here, .Role(true))
+                primary = if ob.here { "Set up this Mac" } else { "Connect to my construct" }
+            }
+            .Agent => {
+                if ob.report is .Some(report) {
+                    let title = if report.passed() { "OpenCode is ready." } else { "OpenCode needs attention." }
+                    setup_copy(t, mut v, title, "")
+                    for check in report.checks {
+                        let status: ftll.design.Status = match check.verdict { .Ok => .Done, .Note => .Idle, .Fail => .Failed }
+                        ftll.design.row(mut v, t, check.id, check.sentence, ftll.design.Row { status: .Some(status), detail: check.next.clone() ?? "" })
+                    }
+                    if report.first_failure() is .Some(check) {
+                        primary = match check.fix { .Some(.InstallOpenCode) => "Install OpenCode", .Some(.RestartOpenCode) => "Restart OpenCode", .None => "Check again" }
+                    }
+                } else { setup_copy(t, mut v, "Checking OpenCode", ""); primary = "Check again" }
+            }
+            .Accounts => {
+                setup_copy(t, mut v, "Add an account.", "You can sign in or add an API key later in Settings.")
+                primary = "Use free models"
+            }
+            .Import => {
+                if ob.imported is .Some(receipt) {
+                    setup_copy(t, mut v, "Your setup is ready.", "Brought ${receipt.items.len()} items from ${p.construct}.")
+                    for name in receipt.unset { ftll.design.paragraph(mut v, t, name, "Add $name in Secrets.", t.ink2) }
+                } else if ob.found.is_empty() {
+                    setup_copy(t, mut v, "Start fresh.", "No agent setup was found on ${p.construct}.")
+                } else {
+                    setup_copy(t, mut v, "Bring your setup.", "Choose the items to copy into your construct.")
+                    for item in ob.found {
+                        v.row(item.item, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                            ftll.design.row(mut v, t, "item", item.item, ftll.design.Row { detail: item.detail.clone(), meta: item.source.name() })
+                            ftll.design.switch(mut v, t, "include", item.item, ob.chosen.contains(item.item), setup_msg(.Include(item.item.clone())))
+                        }
+                    }
+                    primary = "Import ${ob.chosen.len()} items"
+                    skip = "Skip for now"
+                }
+            }
+            .Tools => {
+                setup_copy(t, mut v, "Set up Executor.", "Executor gives agents one place to use the tools you connect.")
+                setup_choice(t, mut v, "managed", "Let FTLL manage it", "Install and run Executor on the construct.", ob.managed, .Manage(true))
+                setup_choice(t, mut v, "off", "Leave it off", "Keep tools on each machine.", !ob.managed, .Manage(false))
+                if ob.managed { primary = "Install Executor" }
+            }
+            .Project => {
+                setup_copy(t, mut v, "Add your first project.", "Enter a repository URL or owner/name.")
+                ftll.design.field(mut v, t, "repo", "owner/name", ob.repo, |move s| setup_msg(.Repo(move s)))
+                v.describe_label("Repository")
+                primary = "Add project"
+                skip = "Skip for now"
+            }
+            .Machines => {
+                setup_copy(t, mut v, "Add another machine.", "You can pair another machine later in Machines.")
+                primary = "Only ${p.construct}, for now"
+            }
+            .Done => {
+                if ob.login {
+                    setup_copy(t, mut v, "Start FTLL at login?", "Keep the construct available when you sign in to this Mac.")
+                    ftll.design.switch(mut v, t, "login", "Start FTLL at login", ob.start, setup_msg(.Start))
+                    skip = "Later"
+                } else {
+                    if ob.here {
+                        setup_copy(t, mut v, "FTLL is ready.", "")
+                        for i in 0..ob.facts.len() { ftll.design.row(mut v, t, "fact-$i", ob.facts[i].text, ftll.design.Row { status: .Some(.Done) }) }
+                    } else { setup_copy(t, mut v, "You’re in.", "Connected to your construct on ${p.construct}. FTLL is experimental. Take a quick tour to see where agents run and how to follow their work.") }
+                    primary = "Open FTLL"
+                }
+            }
+        }
+    }
+    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+    v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        if !ob.busy.is_empty() { ftll.design.label(mut v, t, "busy", ob.busy, ftll.design.TEXT_UI, t.ink2) }
+        else {
+            ftll.design.button(mut v, t, "next", primary, setup_msg(.Next), ftll.design.Button { tone: .Primary, large: true, hint: "↵" })
+            if !skip.is_empty() { ftll.design.button(mut v, t, "skip", skip, setup_msg(.Skip), ftll.design.Button { tone: .Quiet }) }
+            if ob.step == .Done && !ob.login && ob.tour.is_none() { ftll.design.button(mut v, t, "tour", "Take the tour", setup_msg(.Tour)) }
+        }
+        if ob.step != .Welcome || ob.pairing { ftll.design.button(mut v, t, "back", "Back", setup_msg(.Back), ftll.design.Button { tone: .Quiet }) }
+    }
+}

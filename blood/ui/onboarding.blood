@@ -1,0 +1,205 @@
+namespace ftll.ui
+
+pub struct Onboarding {
+    open: bool = false
+    step: ftll.protocol.setup.Step = .Welcome
+    here: bool = false
+    pairing: bool = false
+    nearby: Vec<str> = []
+    selected: u64 = 0
+    report: Option<ftll.protocol.setup.Report> = .None
+    found: Vec<ftll.protocol.setup.Found> = []
+    chosen: Vec<str> = []
+    imported: Option<ftll.protocol.setup.Imported> = .None
+    managed: bool = true
+    repo: str = ""
+    project: str = ""
+    login: bool = false
+    start: bool = true
+    facts: Vec<ftll.protocol.setup.Fact> = []
+    tour: Option<u64> = .None
+    artwork: Vec<ftll.design.Art> = []
+    strand: Option<ftll.design.Art> = .None
+    busy: str = ""
+}
+
+pub enum SetupAction {
+    Begin
+    Back
+    Next
+    Skip
+    Role(bool)
+    Nearby(u64)
+    Include(str)
+    Manage(bool)
+    Repo(str)
+    Start
+    Tour
+}
+
+priv fn setup_request(p: Preferences, move request: PreferenceRequest) -> PreferenceReply needs { Client } fails { Unavailable } {
+    Client.preferences(request, p)?
+}
+
+priv fn setup_step(mut p: Preferences, step: ftll.protocol.setup.Step) needs { Client } fails { Unavailable } {
+    if step == .Agent {
+        let .Setup(.Report { report }) = setup_request(p, .Setup(.Doctor {}))? else { fail Unavailable { reason: "No agent report received." } }
+        p.setup.report = .Some(move report)
+    }
+    if step == .Import {
+        let .Setup(.Scan { scan }) = setup_request(p, .Setup(.ImportScan { sources: ftll.protocol.setup.Source.all() }))? else {
+            fail Unavailable { reason: "No import scan received." }
+        }
+        p.setup.chosen = [item.item.clone() for item in scan.found]
+        p.setup.found = scan.found.clone()
+        p.setup.imported = .None
+    }
+    p.setup.step = step
+    p.setup.login = step == .Done && p.setup.here
+}
+
+priv fn settle_step(mut p: Preferences, move text: str) needs { Client } fails { Unavailable } {
+    let step = p.setup.step
+    let facts = p.setup.facts.clone()
+    facts.retain { fact => fact.step != step }
+    facts.push(ftll.protocol.setup.Fact { step, text: move text })
+    let next = step.next()
+    let progress = ftll.protocol.setup.Progress { step: next, finished: false, facts: move facts }
+    let .Setup(.Progress { progress: saved }) = setup_request(p, .Setup(.Save { progress: move progress }))? else {
+        fail Unavailable { reason: "Setup progress was not saved." }
+    }
+    p.setup.facts = saved.facts.clone()
+    setup_step(mut p, saved.step)?
+}
+
+priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unavailable } {
+    if p.setup.tour is .Some(i) {
+        if i + 1 < tour_pages().len() && !skip { p.setup.tour = .Some(i + 1); return }
+        p.setup.tour = .None
+    }
+    if p.setup.pairing {
+        let .Some(name) = p.setup.nearby.get_cloned(p.setup.selected) else { fail Unavailable { reason: "Choose a nearby construct." } }
+        let .Connected(machine) = setup_request(p, .Pair(move name))? else { fail Unavailable { reason: "Pairing was not confirmed." } }
+        p.construct = move machine
+        p.local = false
+        p.setup.pairing = false
+        p.setup.step = .Done
+        return
+    }
+    match p.setup.step {
+        .Welcome | .Commander => {
+            if !p.setup.here {
+                let .Nearby(machines) = setup_request(p, .Nearby)? else { fail Unavailable { reason: "Discovery is unavailable." } }
+                p.setup.nearby = move machines
+                p.setup.selected = 0
+                p.setup.pairing = true
+                return
+            }
+            let .Connected(machine) = setup_request(p, .StartLocal)? else { fail Unavailable { reason: "FTLL did not start." } }
+            p.construct = move machine
+            p.local = true
+            let .Setup(.Progress { progress }) = setup_request(p, .Setup(.State))? else { fail Unavailable { reason: "Could not load setup." } }
+            if progress.finished { p.setup.open = false; return }
+            if progress.step != .Welcome && progress.step != .Commander {
+                p.setup.facts = progress.facts.clone()
+                setup_step(mut p, progress.step)?
+                return
+            }
+            p.setup.step = .Commander
+            let text = "${p.construct} runs your construct"
+            settle_step(mut p, move text)?
+        }
+        .Agent => {
+            let .Some(report) = p.setup.report else { setup_step(mut p, .Agent)?; return }
+            if report.first_failure() is .Some(check) {
+                let .Some(fix) = check.fix else { setup_step(mut p, .Agent)?; return }
+                let .Setup(.Report { report: updated }) = setup_request(p, .Setup(.Fix { fix }))? else {
+                    fail Unavailable { reason: "Could not verify OpenCode." }
+                }
+                p.setup.report = .Some(move updated)
+                return
+            }
+            let harness = report.harness.clone() ?? "OpenCode"
+            settle_step(mut p, "$harness is ready")?
+        }
+        .Accounts => settle_step(mut p, "No account yet")?
+        .Import => {
+            if p.setup.imported is .Some(receipt) {
+                let text = "Brought ${receipt.items.len()} items from ${p.construct}"
+                settle_step(mut p, move text)?
+            } else if skip || p.setup.chosen.is_empty() { settle_step(mut p, "Started fresh")? }
+            else {
+                let command: ftll.protocol.setup.Command = .ImportApply { sources: ftll.protocol.setup.Source.all(), items: p.setup.chosen.clone() }
+                let .Setup(.Imported { imported }) = setup_request(p, .Setup(move command))? else {
+                    fail Unavailable { reason: "Import was not confirmed." }
+                }
+                p.setup.imported = .Some(move imported)
+            }
+        }
+        .Tools => {
+            if !skip && p.setup.managed {
+                let .Completed = setup_request(p, .Executor(.Configure { mode: .Managed }))? else { fail Unavailable { reason: "Executor was not configured." } }
+                let .Completed = setup_request(p, .Executor(.Install))? else { fail Unavailable { reason: "Executor did not install." } }
+                let .Completed = setup_request(p, .Assign(ftll.protocol.config.Assignment { loadout: "executor", scope: .Global }))? else {
+                    fail Unavailable { reason: "Executor was not assigned." }
+                }
+                settle_step(mut p, "Executor holds your tools")?
+            } else { settle_step(mut p, "Tools stay per machine")? }
+        }
+        .Project => {
+            if skip { settle_step(mut p, "No project yet")?; return }
+            let url = p.setup.repo.trim()
+            if url.is_empty() { fail Unavailable { reason: "Enter a repository URL or owner/name." } }
+            let .Project(name) = setup_request(p, .Project(.RepoAdd { url }))? else { fail Unavailable { reason: "Project was not added." } }
+            p.setup.project = name.clone()
+            settle_step(mut p, "$name is the first project")?
+        }
+        .Machines => {
+            let text = "Only ${p.construct}, for now"
+            settle_step(mut p, move text)?
+        }
+        .Done => {
+            if p.setup.login {
+                if p.setup.start && !skip {
+                    let .Completed = setup_request(p, .Login)? else { fail Unavailable { reason: "FTLL could not start at login." } }
+                }
+                p.setup.login = false
+                return
+            }
+            if p.setup.here {
+                let progress = ftll.protocol.setup.Progress { step: .Done, finished: true, facts: p.setup.facts.clone() }
+                let .Setup(.Progress { progress: saved }) = setup_request(p, .Setup(.Save { progress: move progress }))? else { fail Unavailable { reason: "Setup was not saved." } }
+                if !saved.finished { fail Unavailable { reason: "Setup is still in progress." } }
+            }
+            p.setup.open = false
+        }
+    }
+}
+
+priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { Client } {
+    p.error = ""
+    if !p.setup.busy.is_empty() && !(action is .Back) { return }
+    match move action {
+        .Begin => p.setup = Onboarding { open: true }
+        .Role(here) => p.setup.here = here
+        .Nearby(i) => p.setup.selected = i
+        .Manage(on) => p.setup.managed = on
+        .Repo(text) => p.setup.repo = move text
+        .Include(item) => {
+            if p.setup.chosen.contains(item) { p.setup.chosen.retain { name => name != item } }
+            else { p.setup.chosen.push(move item) }
+        }
+        .Start => p.setup.start = !p.setup.start
+        .Tour => p.setup.tour = .Some(0)
+        .Back => {
+            p.setup.busy = ""
+            if p.setup.tour is .Some(i) { p.setup.tour = if i > 0 { .Some(i - 1) } else { .None } }
+            else if p.setup.pairing { p.setup.pairing = false }
+            else if p.setup.step == .Welcome { if p.open { p.setup.open = false } }
+            else if !p.setup.here && p.setup.step == .Done { p.setup.step = .Welcome }
+            else { p.setup.login = false; p.setup.step = p.setup.step.previous() }
+        }
+        .Next => setup_next(mut p, false) catch { Unavailable { reason } => p.error = move reason }
+        .Skip => setup_next(mut p, true) catch { Unavailable { reason } => p.error = move reason }
+    }
+}
