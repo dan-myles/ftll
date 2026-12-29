@@ -27,7 +27,7 @@ cancellation by the provider. A local bare repository supplies the clone.
 The audit compares its tip and file contents, then checks the stored project
 name, pin and archive timestamp. These workflows use no external accounts.
 
-## Results at 2ca8fc8f6
+## Results at 653df763c
 
 Both servers completed all the workflows and all 367 requests per mode. Every
 receipt replayed. No request succeeded only in Rust, and no response used the
@@ -35,16 +35,21 @@ satellite's generic unsupported-command message.
 
 | OpenCode | Requests per server | Different replies | Only Rust accepted | Only Blood accepted | Both refused differently |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Enabled | 367 | 75 | 0 | 4 | 71 |
-| Disabled | 367 | 85 | 0 | 4 | 81 |
+| Enabled | 367 | 76 | 0 | 4 | 72 |
+| Disabled | 367 | 81 | 0 | 1 | 80 |
 
-Blood returned login choices in both modes when Rust refused. With OpenCode,
-Blood also accepted a slash command, queued a message and shelved a thread.
-Without OpenCode, Blood returned a Chief thread, slash commands and usage
-limits where Rust returned backend errors. These differences may affect the
-controls or errors shown to the user. A repeat of the disabled sweep produced
-one additional difference between refusals. Both sweeps had zero Rust-only
-successes.
+Both modes returned `terminals` for `terminal_list` and `accepted` for
+`terminal_close`, `project.archive`, `project.identity`, `project.pin` and
+`thread.resume_at`. The close request used a fixture terminal ID. The resume
+request cleared a schedule. The separate workflows verified that the project
+changes persisted.
+
+With OpenCode enabled, Blood returned login choices, accepted a slash command,
+queued a message and shelved a thread where Rust refused. With OpenCode disabled,
+Blood returned a Chief thread where Rust reported a backend error. An earlier
+enabled sweep had one fewer difference because both servers refused the fork
+fixture with the same error. Both servers successfully forked a completed turn
+in the separate workflow.
 
 This measures the listed workflows and one input per request in each mode.
 It cannot establish parity for every input, background job or subscription
@@ -72,7 +77,6 @@ An empty cell indicates matching replies in that mode. Each pair lists Rust firs
 | `canvas.clear` | err.not_found → err.bad_request | err.not_found → err.bad_request |
 | `canvas.describe` | err.not_found → err.bad_request | err.not_found → err.bad_request |
 | `chief.open` |  | err.backend → ok.chief.chief |
-| `command.list` |  | err.backend → ok.slash_commands |
 | `command.run` | err.conflict → ok.message_sent |  |
 | `config.apply` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
 | `credentials.apply` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
@@ -130,9 +134,9 @@ An empty cell indicates matching replies in that mode. Each pair lists Rust firs
 | `thread.compact` | err.not_found → err.conflict |  |
 | `thread.configure` |  | err.backend → err.unsupported |
 | `thread.delete` | err.not_found → err.conflict |  |
-| `thread.fork` |  | err.backend → err.unsupported |
-| `thread.login_set` | err.unsupported → err.conflict | err.backend → err.conflict |
-| `thread.logins` | err.unsupported → ok.thread_logins | err.backend → ok.thread_logins |
+| `thread.fork` | err.conflict → err.backend | err.backend → err.unsupported |
+| `thread.login_set` | err.unsupported → err.conflict |  |
+| `thread.logins` | err.unsupported → ok.thread_logins |  |
 | `thread.move` |  | err.bad_request → err.not_found |
 | `thread.move_project` | err.not_found → err.conflict |  |
 | `thread.regenerate_title` | err.backend → err.conflict | err.backend → err.conflict |
@@ -147,4 +151,3 @@ An empty cell indicates matching replies in that mode. Each pair lists Rust firs
 | `transfer.release` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
 | `transfer.thaw` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
 | `update.app` | err.unsupported → err.conflict | err.unsupported → err.conflict |
-| `usage.limits` |  | err.backend → ok.usage_limits |

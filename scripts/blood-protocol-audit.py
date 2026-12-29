@@ -554,6 +554,15 @@ if __name__ == "__main__":
         expected = sweep(args.reference.resolve(), args.opencode.resolve(), live)
         actual = sweep(args.candidate.resolve(), args.opencode.resolve(), live)
         signal.alarm(0)
+        for name in (
+            "terminal_list",
+            "terminal_close",
+            "project.archive",
+            "project.identity",
+            "project.pin",
+            "thread.resume_at",
+        ):
+            print("checked", name, expected[name], actual[name])
         differences = [name for name in sorted(expected) if expected[name] != actual[name]]
         print(f"OpenCode enabled={live}, {len(actual)} replies, {len(differences)} differences")
         accepted = [

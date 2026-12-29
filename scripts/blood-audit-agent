@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sessions = {}
+instructions = {}
 history = {}
 counts = {}
 attempts = {}
@@ -125,6 +126,14 @@ class Handler(BaseHTTPRequestHandler):
                 data = {}
             else:
                 data = dict(status="pending" if attempts[attempt] == "waiting" else attempts[attempt])
+        elif path.startswith("experimental/session/") and "/instructions/entries" in path:
+            parts = path.split("/")
+            entries = instructions.setdefault(parts[2], {})
+            if self.command == "PUT":
+                entries[parts[-1]] = body["value"]
+            elif self.command == "DELETE":
+                entries.pop(parts[-1], None)
+            data = [dict(key=key, value=value) for key, value in entries.items()]
         elif path.endswith("/generate") or path == "experimental/generate/text":
             prompt = body.get("prompt", "").lower()
             text = "Compare the two branches"
@@ -173,7 +182,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.endswith("/prompt"):
             self.prompt(sid, body)
 
-    do_POST = do_PATCH = do_DELETE = do_GET
+    do_POST = do_PUT = do_PATCH = do_DELETE = do_GET
 
 
 ThreadingHTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).serve_forever()
