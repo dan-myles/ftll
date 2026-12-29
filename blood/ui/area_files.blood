@@ -1,26 +1,170 @@
 namespace ftll.ui
 
-@derive(Copy) pub struct FilesArea {}
+pub struct FilesArea {
+    revision: u64 = 0
+    inline: Requests = Requests {}
+    inbox: Requests = Requests {}
+    feed: Option<u64> = .None
+    loaded: bool = false
+    agent: str = ""
+    thread: str = ""
+}
 
 pub enum FilesMsg {
     Open(Route)
     Close(Place)
     Command(u32)
+    Answer(bool, u64, DecisionAction)
 }
 
-priv fn files_area_update(mut _app: App, move _msg: FilesMsg, mut _cmds: ui.Cmds<Msg>) {}
+priv fn files_area_commands(_app: App, mut entries: Vec<CommandEntry>) {
+    entries.push(CommandEntry { id: "queue.open", title: "Needs you", command: .Area(.Files, 1), chord: 'i', shortcut: "⌘I" })
+}
+
+priv fn follow_inbox(mut app: App) {
+    if app.files.feed.is_none() {
+        let id = area_follow(mut app, .Files, .SubscribeQueue)
+        app.files.feed = .Some(id)
+    }
+}
+
+priv fn answer_request(mut app: App, inbox: bool, id: u64, move action: DecisionAction) {
+    let review = action is .Select || action is .Next || action is .Choose || action is .Write
+    if !review && app.connection != "Connected" { return }
+    if !inbox && app.files.thread != app.thread.value { return }
+    let result = if inbox { decide(mut app.files.inbox, id, move action) } else { decide(mut app.files.inline, id, move action) }
+    let .Some(command) = result else { return }
+    let serial = area_request(mut app, .Files, move command)
+    for i in 0..app.files.inline.rows.len() {
+        if app.files.inline.rows[i].item is .Some(a) {
+            for j in 0..app.files.inbox.rows.len() {
+                if app.files.inbox.rows[j].item is .Some(b) && a.thread == b.thread && a.id == b.id &&
+                    (app.files.inline.rows[i].revision == id || app.files.inbox.rows[j].revision == id) {
+                    app.files.inline.rows[i].sending = .Some(serial)
+                    app.files.inbox.rows[j].sending = .Some(serial)
+                }
+            }
+        }
+    }
+    if inbox {
+        if decision_index(app.files.inbox, id) is .Some(i) { app.files.inbox.rows[i].sending = .Some(serial) }
+    } else if decision_index(app.files.inline, id) is .Some(i) { app.files.inline.rows[i].sending = .Some(serial) }
+}
+
+priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Command(_) => cmds.send(.Navigate(Route { area: .Files, path: "inbox" }))
+        .Open(_) => follow_inbox(mut app)
+        .Close(_) => ()
+        .Answer(inbox, revision, action) => answer_request(mut app, inbox, revision, move action)
+    }
+}
 
 priv fn files_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
-    unavailable_area(app, mut v, "Files")
+    inbox_view(app, mut v)
 }
 
-priv fn files_area_commands(_app: App, mut _entries: Vec<CommandEntry>) {}
-priv fn files_area_scene(_name: str, _dark: bool) -> Option<App> { .None }
-priv fn files_area_receive(mut _app: App, _input: AreaInput) {}
-priv fn files_area_apply(mut _app: App, _event: ftll.protocol.Event) {}
+priv fn finish_request(mut app: App, id: u64, error: str) {
+    let _ = decision_result(mut app.files.inline, id, error)
+    let _ = decision_result(mut app.files.inbox, id, error)
+}
+
+priv fn files_area_receive(mut app: App, input: AreaInput) {
+    match input {
+        .Shell(_) => follow_inbox(mut app)
+        .Thread(snapshot) => {
+            if snapshot.thread.id != app.thread { return }
+            let agent = snapshot.thread.backend.clone()
+            if snapshot.thread.machine is .Some(machine) { agent.push(" · ${machine.value}") }
+            if app.files.thread != app.thread.value { app.files.inline = Requests {} }
+            app.files.thread = app.thread.value.clone()
+            app.files.agent = move agent
+            let missing: Vec<u64> = []
+            for ticket in app.files.inline.rows {
+                if ticket.item is .Some(old) {
+                    let found = false
+                    for item in snapshot.items { if item.id == old.id { found = true; break } }
+                    if !found { missing.push(ticket.revision) }
+                }
+            }
+            for rev in missing {
+                if decision_index(app.files.inline, rev) is .Some(i) { decision_retire(mut app.files.inline, i, "Answered elsewhere or expired.") }
+            }
+            for item in snapshot.items {
+                if item.body is .ApprovalRequest || item.body is .UserInputRequest {
+                    thread_request(mut app.files.inline, mut app.files.revision, item, app.files.agent)
+                }
+            }
+        }
+        .Feed(id, .Plain(.Queue { value })) if app.files.feed == .Some(id) => {
+            refresh_inbox(mut app.files.inbox, mut app.files.revision, value.entries)
+            app.files.loaded = true
+        }
+        .FeedStopped(id, reason) if app.files.feed == .Some(id) => {
+            app.files.feed = .None
+            app.files.loaded = false
+            app.files.inbox = Requests { notice: reason.clone() }
+        }
+        .Failed(id, reason) => finish_request(mut app, id, reason)
+        .Reply(id, reply) => finish_request(mut app, id, if reply is .Core(.Accepted) { "" } else { "Could not confirm the answer." })
+        _ => ()
+    }
+}
+
+priv fn files_area_apply(mut app: App, event: ftll.protocol.Event) {
+    expire_requests(mut app.files.inline, event)
+    expire_requests(mut app.files.inbox, event)
+    match event {
+        .Core(.ItemUpserted { item }) if item.thread == app.thread => {
+            if app.files.thread != app.thread.value {
+                app.files.inline = Requests {}
+                app.files.thread = app.thread.value.clone()
+                app.files.agent = app.model.clone()
+            }
+            thread_request(mut app.files.inline, mut app.files.revision, item, app.files.agent)
+        }
+        .Queue(.Answered { entry, .. }) => {
+            for i in 0..app.files.inbox.rows.len() {
+                if app.files.inbox.rows[i].source == entry {
+                    decision_retire(mut app.files.inbox, i, "Answered elsewhere.")
+                    break
+                }
+            }
+        }
+        _ => ()
+    }
+}
+
 priv fn files_area_prepare(mut _app: App, _host: u64, _width: f32, _height: f32) -> bool { false }
 priv fn files_area_window(mut _app: App, mut _window: ui.Window) -> bool { false }
 
-priv fn files_inline(_app: App, mut _v: ui.View<Msg>) {}
-priv fn files_inline_height(_app: App) -> f32 { 0.0 }
-priv fn files_waiting(_app: App) -> bool { false }
+priv fn files_waiting(app: App) -> bool { app.files.thread == app.thread.value && !app.files.inline.rows.is_empty() }
+
+priv fn files_inline_height(app: App) -> f32 {
+    if app.files.thread != app.thread.value { return 0.0 }
+    if decision_current(app.files.inline) is .Some(i) {
+        let row = app.files.inline.rows[i]
+        if row.ask is .Questions { return 476.0 }
+        if row.detail.contains("\n") { return 328.0 }
+        return 184.0
+    }
+    if app.files.inline.notice.is_empty() { 0.0 } else { ftll.design.SIZE_BAR }
+}
+
+priv fn expire_requests(mut r: Requests, event: ftll.protocol.Event) {
+    let i = r.rows.len()
+    while i > 0 {
+        i -= 1
+        let .Some(old) = r.rows[i].item else { continue }
+        let expired = match event {
+            .Core(.RunFinished { thread, run, .. }) => old.thread == thread && old.run == .Some(run.clone())
+            .Core(.ItemsRemoved { thread, ordinal }) => old.thread == thread && old.ordinal >= ordinal
+            .Core(.ItemWithdrawn { thread, item }) => old.thread == thread && old.id == item
+            .Core(.ThreadDeleted { thread }) => old.thread == thread
+            .Core(.ItemUpserted { item }) => item.thread == old.thread && item.id == old.id &&
+                (!waiting(item) || std.json.encode(item) != std.json.encode(old))
+            _ => false
+        }
+        if expired { decision_retire(mut r, i, "The request changed, expired or was answered elsewhere.") }
+    }
+}

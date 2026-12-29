@@ -1,0 +1,48 @@
+namespace ftll.ui
+
+priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
+    let inbox = name == "inbox-queue" || name == "inbox-question"
+    let question = name == "question" || name == "question-single" || name == "inbox-question"
+    if !inbox && !question && name != "approval-command" && name != "approval-edit" && name != "approval-offline" { return .None }
+    let app = App {
+        theme: ftll.design.theme(dark), project: "ftll", status: "Event log in SQLite", model: "Big pickle",
+        thread: ftll.protocol.ThreadId { value: "Event log in SQLite" }, project_id: ftll.protocol.ProjectId { value: "ftll" },
+        run: .Some(ftll.protocol.RunId { value: "run" }), connection: if name == "approval-offline" { "Offline" } else { "Connected" },
+        recent: ["Stream replies into the transcript", "Split the protocol into modules"]
+    }
+    app.files.agent = "OpenCode · studio"
+    app.files.thread = app.thread.value.clone()
+    item(mut app, .UserMessage { text: "Move the event log to WAL mode, then push the branch." })
+    item(mut app, .CommandExecution { command: "cargo test -p ftll-daemon", exit_code: .Some(0) })
+    let approval = ftll.protocol.ApprovalId { value: "approve" }
+    let edit = name == "approval-edit"
+    let body: ftll.protocol.TurnItemBody = if question {
+        let questions: Vec<ftll.protocol.Question> = [ftll.protocol.Question {
+            key: "durability", question: "How durable should commits be?", header: "Durability", multiple: false, custom: true, required: true,
+            options: [ftll.protocol.QuestionOption { value: "normal", label: "NORMAL (Recommended)", description: .Some("Fast. A power cut may lose the last commit.") },
+                ftll.protocol.QuestionOption { value: "full", label: "FULL", description: .Some("Every commit reaches the disk.") }]
+        }]
+        if name != "question-single" { questions.push(ftll.protocol.Question { key: "tuning", question: "Anything else to change while I’m in there?", header: "Also", multiple: true, required: false, custom: false, options: [
+            ftll.protocol.QuestionOption { value: "checkpoint", label: "Checkpoint on start" }, ftll.protocol.QuestionOption { value: "busy", label: "Busy timeout" }
+        ] }) }
+        .UserInputRequest { request: approval.clone(), title: "SQLite settings", questions }
+    } else {
+        .ApprovalRequest { approval: approval.clone(), kind: if edit { .FileEdit } else { .Command },
+            action: if edit { "Edit the workspace file" } else { "Run this command now" },
+            resources: if edit { ["src/store.rs"] } else { ["git push -u origin feat/wal"] },
+            always: if edit { ["src/store.rs"] } else { ["git push *"] },
+            diff: if edit { .Some("- journal_mode = DELETE\n+ journal_mode = WAL") } else { .None }
+        }
+    }
+    let request = ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "decision" }, thread: app.thread.clone(), ordinal: 2, status: .Running, body }
+    if inbox {
+        app.nav.page = .Some(Route { area: .Files, path: "inbox" })
+        app.files.loaded = true
+        refresh_inbox(mut app.files.inbox, mut app.files.revision, [
+            ftll.protocol.QueueEntry { key: "first", at: 0, title: "Run this command?", machine: .Some(ftll.protocol.MachineId { value: "studio" }), thread: .Some(app.thread.clone()), kind: if question { .Question } else { .Approval }, item: .Some(request) },
+            ftll.protocol.QueueEntry { key: "second", at: 1, title: "Which lands first?", kind: .Question, options: ["Protocol", "Client"], other: .Some(true) },
+            ftll.protocol.QueueEntry { key: "third", at: 2, title: "Offline, 2 messages waiting", kind: .Notice }
+        ])
+    } else { apply(mut app, .Core(.ItemUpserted { item: request })) }
+    .Some(move app)
+}

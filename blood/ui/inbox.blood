@@ -1,0 +1,98 @@
+namespace ftll.ui
+
+priv fn queue_ticket(entry: ftll.protocol.QueueEntry, revision: u64, move identity: str) -> Ticket {
+    let labels: Vec<str> = []
+    if entry.thread is .Some(thread) { labels.push(thread.value.clone()) }
+    if entry.project is .Some(project) { labels.push(project.value.clone()) }
+    if entry.machine is .Some(machine) { labels.push(machine.value.clone()) }
+    let t = Ticket {
+        revision, source: entry.key.clone(), identity, meta: std.text.join(labels, " · "),
+        title: entry.title.clone(), detail: entry.detail.clone(), card: entry.decision_card.clone(), ask: .Notice
+    }
+    if entry.secret_name.is_some() || entry.push_hooks.is_some() || entry.key.starts_with("autopilot:") {
+        t.ask = .Restricted("This request needs a dedicated review. Open the originating thread.")
+    } else if entry.item is .Some(item) {
+        if !waiting(item) || (entry.thread.is_some() && entry.thread != .Some(item.thread.clone()))
+            || (entry.approval.is_some() && entry.approval != item.body.request()) {
+            t.ask = .Restricted("Request changed or expired")
+        } else { decision_describe(mut t, item) }
+    } else if entry.kind == .Approval {
+        if entry.options.len() == 2 || entry.options.len() == 3 {
+            t.ask = .Permit { once: entry.options[0].clone(), always: if entry.options.len() == 3 { [entry.options[1].clone()] } else { [] } }
+        } else { t.ask = .Restricted("Review this approval in its thread") }
+    } else if !entry.options.is_empty() || entry.other == .Some(true) {
+        let options: Vec<ftll.protocol.QuestionOption> = []
+        for i in 0..entry.options.len() {
+            let label = entry.options[i]
+            let detail = if entry.recommended == .Some(i.to_u32()) { "Recommended. " } else { "" }
+            if entry.decision_card is .Some(card) && i < card.options.len() && card.options[i].label == label {
+                detail.push(card.options[i].consequence)
+            }
+            options.push(ftll.protocol.QuestionOption { label: label.clone(), value: label.clone(), description: .Some(move detail) })
+        }
+        t.ask = .Questions([ftll.protocol.Question { key: "choice", question: "", header: "", custom: entry.other == .Some(true), required: true, multiple: false, options }])
+        t.fields.push(FormAnswer {})
+    } else if entry.in_thread == .Some(true) { t.ask = .Restricted("Answer this request in its thread") }
+    move t
+}
+
+priv fn refresh_inbox(mut r: Requests, mut revision: u64, entries: Vec<ftll.protocol.QueueEntry>) {
+    let old: Map<str, u64> = Map.new()
+    for i in 0..r.rows.len() { old.insert(r.rows[i].source.clone(), i) }
+    let rows: Vec<Ticket> = []
+    for entry in entries {
+        let identity = std.json.encode(entry)
+        if old.lookup(entry.key) is .Some(i) {
+            if r.rows[i].identity == identity {
+                rows.push(r.rows[i].clone())
+                continue
+            }
+            if r.selected == .Some(r.rows[i].revision) { r.notice = "Request changed. Select it again to review." }
+        }
+        revision += 1
+        rows.push(queue_ticket(entry, revision, move identity))
+    }
+    r.rows = move rows
+    if r.selected.is_some() && decision_current(r).is_none() {
+        if r.notice.is_empty() { r.notice = "Answered elsewhere or expired." }
+        r.selected = .None
+    }
+    if r.selected.is_none() && r.notice.is_empty() && !r.rows.is_empty() { r.selected = .Some(r.rows[0].revision) }
+}
+
+priv fn decide(mut r: Requests, revision: u64, move action: DecisionAction) -> Option<ftll.protocol.Command> {
+    if action is .Next {
+        r.notice = ""
+        let next = if decision_current(r) is .Some(i) && i + 1 < r.rows.len() { i + 1 } else { 0 }
+        if !r.rows.is_empty() { r.selected = .Some(r.rows[next].revision) }
+        return .None
+    }
+    let .Some(i) = decision_index(r, revision) else { return .None }
+    if action is .Select { r.selected = .Some(revision); r.notice = ""; return .None }
+    if r.selected != .Some(revision) || r.rows[i].sending.is_some() { return .None }
+    r.rows[i].error = ""
+    if action is .Choose(field, n) { decision_choose(mut r.rows[i], field, n); return .None }
+    if action is .Write(field, text) {
+        if r.rows[i].ask is .Questions(q) && field < q.len() && q[field].custom {
+            if !q[field].multiple && !text.is_empty() { r.rows[i].fields[field].picked.clear() }
+            r.rows[i].fields[field].custom = text.clone()
+        }
+        return .None
+    }
+    let command = decision_response(r.rows[i], action)
+    if command.is_none() { r.rows[i].error = "Choose an answer for each required question." }
+    move command
+}
+
+priv fn decision_result(mut r: Requests, serial: u64, reason: str) -> bool {
+    for i in 0..r.rows.len() {
+        if r.rows[i].sending != .Some(serial) { continue }
+        if reason.is_empty() { decision_retire(mut r, i, "Answer sent.") }
+        else {
+            r.rows[i].sending = .None
+            r.rows[i].error = reason.clone()
+        }
+        return true
+    }
+    false
+}

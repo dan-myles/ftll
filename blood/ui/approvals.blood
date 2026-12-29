@@ -1,0 +1,191 @@
+namespace ftll.ui
+
+priv struct FormAnswer {
+    picked: Vec<u64> = []
+    custom: str = ""
+}
+
+priv enum Ask {
+    Permit { once: str, always: Vec<str> }
+    Questions(Vec<ftll.protocol.Question>)
+    Notice
+    Restricted(str)
+}
+
+priv struct Ticket {
+    revision: u64
+    source: str
+    identity: str
+    title: str
+    meta: str
+    detail: str
+    ask: Ask
+    item: Option<ftll.protocol.TurnItem> = .None
+    card: Option<ftll.protocol.Decision> = .None
+    fields: Vec<FormAnswer> = []
+    choice: Option<u64> = .None
+    sending: Option<u64> = .None
+    error: str = ""
+}
+
+priv struct Requests {
+    rows: Vec<Ticket> = []
+    selected: Option<u64> = .None
+    notice: str = ""
+}
+
+pub enum DecisionAction {
+    Select
+    Choose(u64, u64)
+    Write(u64, str)
+    Submit
+    Deny
+    Permit(ftll.protocol.ApprovalDecision)
+    Next
+}
+
+priv fn decision_index(r: Requests, revision: u64) -> Option<u64> {
+    for i in 0..r.rows.len() { if r.rows[i].revision == revision { return .Some(i) } }
+    .None
+}
+
+priv fn decision_current(r: Requests) -> Option<u64> {
+    let .Some(id) = r.selected else { return .None }
+    decision_index(r, id)
+}
+
+priv fn decision_retire(mut r: Requests, i: u64, message: str) {
+    if r.selected == .Some(r.rows[i].revision) {
+        r.notice = message.clone()
+        r.selected = .None
+    }
+    let _ = r.rows.remove(i) catch { std.NotFound {} => return }
+}
+
+priv fn waiting(item: ftll.protocol.TurnItem) -> bool {
+    if !(item.status is .Running) { return false }
+    item.body is .ApprovalRequest { decision: .None, .. } || item.body is .UserInputRequest { answers: .None, .. }
+}
+
+priv fn decision_describe(mut ticket: Ticket, item: ftll.protocol.TurnItem) {
+    ticket.item = .Some(item.clone())
+    match item.body {
+        .ApprovalRequest { kind, action, resources, diff, reason, subagent, always, .. } => {
+            ticket.title = match kind {
+                .Command => "Allow this command?"
+                .FileEdit => "Allow these edits?"
+                .Other => "Allow $action?"
+            }
+            if subagent is .Some(agent) { ticket.meta = "$agent · ${ticket.meta}" }
+            let text = std.text.join(resources, "\n")
+            if text.is_empty() { text = action.clone() }
+            if diff is .Some(patch) { text.push("\n$patch") }
+            if reason is .Some(why) { text.push("\n$why") }
+            ticket.detail = move text
+            ticket.ask = .Permit { once: action.clone(), always: always.clone() }
+        }
+        .UserInputRequest { title, questions, subagent, .. } => {
+            if subagent is .Some(agent) { ticket.meta = "$agent · ${ticket.meta}" }
+            ticket.title = title.clone()
+            for _ in questions { ticket.fields.push(FormAnswer {}) }
+            ticket.ask = .Questions(questions.clone())
+        }
+        _ => ticket.ask = .Restricted("The agent is no longer waiting")
+    }
+}
+
+priv fn thread_request(mut r: Requests, mut revision: u64, item: ftll.protocol.TurnItem, meta: str) {
+    for i in 0..r.rows.len() {
+        if r.rows[i].item is .Some(old) && old.id == item.id && old.thread == item.thread {
+            if waiting(item) && r.rows[i].identity == std.json.encode(item) { return }
+            decision_retire(mut r, i, if waiting(item) { "Request changed. Review it again." } else { "Answered or expired on another device." })
+            break
+        }
+    }
+    if !waiting(item) { return }
+    revision += 1
+    let ticket = Ticket { revision, identity: std.json.encode(item), source: "", title: "", detail: "", meta: meta.clone(), ask: .Notice }
+    decision_describe(mut ticket, item)
+    r.rows.push(move ticket)
+    if r.selected.is_none() && r.notice.is_empty() { r.selected = .Some(revision) }
+}
+
+priv fn decision_choose(mut t: Ticket, field: u64, index: u64) {
+    if t.ask is .Permit { always, .. } {
+        if index < (if always.is_empty() { 2 } else { 3 }) { t.choice = .Some(index) }
+        return
+    }
+    let .Questions(q) = t.ask else { return }
+    if field >= q.len() || index >= q[field].options.len() { return }
+    if !q[field].multiple {
+        t.fields[field].picked = [index]
+        t.fields[field].custom = ""
+        return
+    }
+    for i in 0..t.fields[field].picked.len() {
+        if t.fields[field].picked[i] == index {
+            let _ = t.fields[field].picked.remove(i) catch { std.NotFound {} => return }
+            return
+        }
+    }
+    t.fields[field].picked.push(index)
+}
+
+priv fn decision_answers(t: Ticket) -> Option<Map<str, Vec<str>>> {
+    let .Questions(q) = t.ask else { return .None }
+    let answers: Map<str, Vec<str>> = Map.new()
+    for i in 0..q.len() {
+        let values = [q[i].options[n].value.clone() for n in t.fields[i].picked]
+        let text = t.fields[i].custom.trim()
+        if !text.is_empty() { values.push(text.clone()) }
+        if q[i].required && values.is_empty() { return .None }
+        if !values.is_empty() { answers.insert(q[i].key.clone(), move values) }
+    }
+    .Some(move answers)
+}
+
+priv fn decision_response(t: Ticket, action: DecisionAction) -> Option<ftll.protocol.Command> {
+    let answer: ftll.protocol.QueueAnswer = match t.ask {
+        .Restricted(_) => return .None
+        .Notice => .Dismiss
+        .Permit { always, .. } => {
+            let decision: ftll.protocol.ApprovalDecision = match action {
+                .Deny => .Reject
+                .Permit(d) => d
+                .Submit => match t.choice {
+                    .Some(0) => .Once
+                    .Some(1) if !always.is_empty() => .Always
+                    .Some(_) => .Reject
+                    .None => return .None
+                }
+                _ => return .None
+            }
+            if decision == .Always && always.is_empty() { return .None }
+            .Approval { decision }
+        }
+        .Questions(_) => {
+            if action is .Deny { return decision_dismiss(t) }
+            let .Some(answers) = decision_answers(t) else { return .None }
+            if t.item.is_none() {
+                let .Some(values) = answers.get_view("choice") else { return .None }
+                if values.is_empty() || values[0].len() > ftll.protocol.MAX_ANSWER { return .None }
+                .Text { text: values[0].clone() }
+            } else { .Answers { answers } }
+        }
+    }
+    if !t.source.is_empty() { return .Some(.Queue(.Answer { entry: t.source.clone(), answer })) }
+    let .Some(item) = t.item else { return .None }
+    let .Some(id) = item.body.request() else { return .None }
+    match move answer {
+        .Approval { decision } => .Some(.Core(.ApprovalRespond { thread: item.thread.clone(), approval: id, decision }))
+        .Answers { answers } => .Some(.Core(.QuestionRespond { thread: item.thread.clone(), request: id, answers: .Some(answers) }))
+        _ => .None
+    }
+}
+
+priv fn decision_dismiss(t: Ticket) -> Option<ftll.protocol.Command> {
+    if !t.source.is_empty() { return .Some(.Queue(.Answer { entry: t.source.clone(), answer: .Dismiss })) }
+    let .Some(item) = t.item else { return .None }
+    let .Some(id) = item.body.request() else { return .None }
+    .Some(.Core(.QuestionRespond { thread: item.thread.clone(), request: id }))
+}
