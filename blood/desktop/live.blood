@@ -179,12 +179,12 @@ priv fn release_ops(move sender: std.sync.Sink<ftll.client.Op>) { std.sync.Sink.
 priv fn release_installations(move sender: std.sync.Sink<ftll.client.Installation>) { std.sync.Sink.release(move sender) }
 
 priv fn reset_peer(mut app: ftll.ui.App) {
-    let recovery = ftll.ui.files_before_peer_reset(mut app)
+    ftll.ui.files_before_peer_reset(mut app)
     ftll.ui.close_preferences(mut app)
     app = ftll.ui.App {
         nav: ftll.ui.Navigation { page: ftll.ui.hub_start() },
         home_mark: app.home_mark, construct_mark: app.construct_mark, wordmark: app.wordmark, window_id: app.window_id,
         serial: app.serial, theme: ftll.design.theme(app.theme.dark), status: "New thread"
     }
-    ftll.ui.files_after_peer_reset(mut app, move recovery)
+    ftll.ui.files_after_peer_reset(mut app)
 }

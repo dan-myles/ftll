@@ -316,15 +316,3 @@ priv fn draft_row(mut v: ui.View<Msg>, t: ftll.design.Theme, d: FileDraft, i: u6
         v.on_key(.Delete, ui.Mods {}, .Hub(.Draft(owner, gen, key, .Erase(true))))
     }
 }
-
-priv fn file_draft_edit(mut app: App, id: u64, generation: u64, key: ui.Id, move action: DraftEdit, mut cmds: ui.Cmds<Msg>) {
-    let .Some(doc) = std.mem.replace(mut app.files.browser.doc, .None) else { return }
-    if doc.serial == id && std.mem.replace(mut doc.draft, .None) is .Some(d) {
-        if d.generation == generation && d.saving.is_none() && draft_apply(mut d, move action, mut app.clipboard) is .Some(row) {
-            if row < app.files.browser.offset || row > app.files.browser.offset + 4 { app.files.browser.offset = std.num.max(4, row) - 4 }
-            cmds.focus(key.child("draft-$id-${d.generation}").index(row).child("edit"))
-        }
-        doc.draft = .Some(move d)
-    }
-    app.files.browser.doc = .Some(move doc)
-}

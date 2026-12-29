@@ -5,6 +5,7 @@ namespace ftll.ui
 priv struct FileDraft {
     edit_revision: u64 = 0
     history: DraftHistory = DraftHistory {}
+    original: str = ""
     lines: Vec<str>
     active: Option<u64> = .None
     field: ui.TextField = ui.TextField {}
@@ -48,6 +49,7 @@ priv struct Browser {
     left: f32 = 0.0
     request: Option<u64> = .None
     grep: Option<u64> = .None
+    restoring: Option<(u64, u64)> = .None
     pending_path: str = ""
     line: u32 = 0
     status: str = ""
@@ -73,9 +75,6 @@ pub enum FileAction {
     Pick(u64, u64)
     Edit(u64)
     Line(u64, u64, u64, str)
-    Input(u64, u64, u64, ui.Id, Option<ui.FieldChange>)
-    Insert(u64, u64, u64)
-    Remove(u64, u64, u64)
     Save(u64)
     Discard(u64)
     Cancel(u64)
@@ -99,6 +98,7 @@ priv fn file_query(mut app: App, move command: ftll.protocol.FilesCommand) {
 }
 
 priv fn browser_reset(mut b: Browser, mode: BrowserMode) {
+    b.restoring = .None
     b.mode = mode
     b.revision += 1
     b.rows.clear()
@@ -131,11 +131,7 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
         app.files.browser = Browser { scope: .Some(scope.clone()), revision: rev }
         if !(action is .Folder || action is .Grep || action is .Config) { return }
     }
-    if action is .Input(serial, gen, n, key, edit) {
-        file_input(mut app, serial, gen, n, key, edit, mut cmds)
-        return
-    }
-    if action is .Disk || action is .Preview || action is .Edit || action is .Line || action is .Insert || action is .Remove || action is .Copy
+    if action is .Disk || action is .Preview || action is .Edit || action is .Line || action is .Copy
         || action is .Save || action is .Discard || action is .Cancel || action is .Editors || action is .External {
         edit_document(mut app, move action)
         return
@@ -230,23 +226,11 @@ priv fn edit_document(mut app: App, move action: FileAction) {
                 match move other {
                     .Disk(serial, top, left) if serial == id => { d.disk_top = top; d.disk_left = left }
                     .Line(serial, gen, i, text) if serial == id && gen == d.generation && i < d.lines.len() => {
+                        d.edit_revision += 1
                         d.active = .None
                         let cr = d.lines[i].ends_with("\r")
                         d.lines[i] = move text
                         if cr && !d.lines[i].ends_with("\r") { d.lines[i].push("\r") }
-                        d.confirm = false
-                    }
-                    .Insert(serial, gen, i) if serial == id && gen == d.generation && i < d.lines.len() => {
-                        let ending = if d.lines[i].ends_with("\r") { "\r" } else { "" }
-                        if (try d.lines.insert(i + 1, ending)).is_err() { app.files.browser.status = "Could not insert the line" }
-                        d.active = .None
-                        d.generation += 1
-                        d.confirm = false
-                    }
-                    .Remove(serial, gen, i) if serial == id && gen == d.generation && i < d.lines.len() && d.lines.len() > 1 => {
-                        if (try d.lines.remove(i)).is_err() { app.files.browser.status = "Could not delete the line" }
-                        d.active = .None
-                        d.generation += 1
                         d.confirm = false
                     }
                     .Save(serial) if serial == id && d.saving.is_none() && d.check.is_none() && d.conflict.is_none() => {
@@ -285,6 +269,7 @@ priv fn file_result(mut app: App, id: u64, reply: Option<view ftll.protocol.Repl
             draft.saving = .None
             if reply is .Some(.Workspace(.Written { hash, size })) && !hash.is_empty() && size == draft.sent.len() {
                 keep = std.text.join(draft.lines, "\n") != draft.sent
+                draft.edit_revision += 1
                 owned.file.hash = hash.clone()
                 owned.file.size = size
                 owned.file.body = .Text { text: std.mem.replace(mut draft.sent, "") }
@@ -300,6 +285,7 @@ priv fn file_result(mut app: App, id: u64, reply: Option<view ftll.protocol.Repl
             draft.check = .None
             if reply is .Some(.Workspace(.Content { file })) && file.path == owned.file.path {
                 if file.hash != owned.file.hash {
+                    draft.original = owned.file.hash.clone()
                     draft.conflict = .Some(file.clone())
                     app.files.browser.status = "File changed on disk. Your draft is intact."
                 } else { app.files.browser.status = "Save failed. The file is unchanged. Retry when ready." }
@@ -313,7 +299,9 @@ priv fn file_result(mut app: App, id: u64, reply: Option<view ftll.protocol.Repl
     app.files.browser.request = .None
     app.files.browser.status = error.clone()
     let .Some(value) = reply else { return }
+    let pending = std.mem.replace(mut app.files.browser.restoring, .None)
     browser_reply(mut app.files.browser, id, value)
+    if pending is .Some((rev, i)) { resume_read(mut app, id, rev, i) }
 }
 
 priv fn browser_reply(mut b: Browser, id: u64, reply: ftll.protocol.Reply) {

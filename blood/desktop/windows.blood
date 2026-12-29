@@ -17,6 +17,8 @@ priv struct Page {
 
 priv struct Desktop {
     badge: Option<u64> = .None
+    drafts: DraftStore = DraftStore {}
+    discard_files: bool = false
     restart: bool = false
     removed: bool = false
     local: bool = false
@@ -147,6 +149,7 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
             }
         }
         .Quit => if approve_close(desk, .None) {
+            desk.discard_files = true
             for i in 0..desk.pages.len() { stop_synth(mut desk.pages[i]); ftll.ui.close_preferences(mut desk.pages[i].state) }
             cmds.quit()
         }

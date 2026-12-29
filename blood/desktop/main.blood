@@ -182,7 +182,7 @@ priv fn design_assets() -> str needs { std.sys.Env, std.sys.Process } {
     "blood/design/assets"
 }
 
-priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>) -> u8 needs { std.sys.Process, std.tasks.Tasks, ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, PngWriter, ui.desktop.Host } {
+priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>) -> u8 needs { ftll.link.OpenSsl, std.sys.Process, std.tasks.Tasks, ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, PngWriter, ui.desktop.Host } {
     let illustrations_in = std.sync.Channel.new<ArtJob>(4)
     defer illustrations_in.release()
     let illustrations_out = std.sync.Channel.new<Artwork>(2)
@@ -203,6 +203,11 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
     defer demand.release()
     let machine_art = std.sync.Channel.new<Vec<image.Image>>(1)
     defer machine_art.release()
+    let checkpoints = std.sync.Channel.new<DraftJob>(8)
+    defer checkpoints.release()
+    let restored = std.sync.Channel.new<DraftReceipt>(16)
+    defer restored.release()
+    let draft_dir = if live && ftll.client.root() is .Some(base) { "$base/file-drafts" } else { "" }
     let root = design_assets()
     let result: u8 = 2
     scope {
@@ -213,7 +218,11 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
         }
         let artist = fork { illustrations(root, illustrations_in, illustrations_out) }
         let painter = fork { pictures(jobs, ready) }
-        result = run_window(root, move app, args, path, live, ops, updates, installs, requests, events, choices, replies, jobs, ready, illustrations_in, illustrations_out, demand, machine_art, queue, output, second, preview)
+        let checkpoint = fork { draft_worker(draft_dir, checkpoints, restored) }
+        result = run_window(root, checkpoints, restored, move app, args, path, live, ops, updates, installs, requests, events, choices, replies, jobs, ready, illustrations_in, illustrations_out, demand, machine_art, queue, output, second, preview)
+        checkpoints.close()
+        restored.close()
+        std.tasks.Task.join_ok(move checkpoint)
         illustrations_in.close()
         illustrations_out.close()
         std.tasks.Task.cancel(move artist)
@@ -235,7 +244,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
     result
 }
 
-priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, second: std.sync.Channel<PhoneData>, preview: std.sync.Channel<PhoneFrame>) -> u8 needs { std.sys.Env, std.tasks.Tasks, ftll.ui.Client, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
+priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored: std.sync.Channel<DraftReceipt>, move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, second: std.sync.Channel<PhoneData>, preview: std.sync.Channel<PhoneFrame>) -> u8 needs { std.sys.Env, std.tasks.Tasks, ftll.ui.Client, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
     let snap = !path.is_empty()
     app.headless = snap
     if live { app.nav.page = ftll.ui.hub_start() }
@@ -274,6 +283,12 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
     if restore is .Some(p) { desk.pages[0].initial_size = window_size(p) }
     let last: Option<Placement> = .None
     if !live && args.contains("hill") { desk.pages[0].initial_size = ui.Size.new(1440.0, 904.0) }
+    defer {
+        if live {
+            if desk.discard_files { desk.pages.clear() }
+            final_drafts(desk, checkpoints)
+        }
+    }
     let r = if snap { ui.app.Runner.open_headless<u64, Action>(.Retina2x) } else { ui.app.Runner.open<u64, Action>() }
     defer r.close()
     let studios = Vec.new_linear<Mounted>()
@@ -351,6 +366,10 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
             }
             for _ in 0..128 {
                 let .Ok(update) = updates.try_recv() else { break }
+                if update is .Connected(true) && desk.established {
+                    final_drafts(desk, checkpoints)
+                    desk.drafts = DraftStore { epoch: desk.drafts.epoch }
+                }
                 if update is .Restarted { return 0 }
                 if update is .StageOffer(offer) {
                     if installs.try_send(.Stage(offer.clone())).is_err() {
@@ -362,6 +381,7 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
                 if update is .Shell(_) { ready = true }
                 match move update {
                     .Link(info) => {
+                        if desk.drafts.peer.is_empty() { desk.drafts.peer = info.log.clone() }
                         let _ = r.send(mut desk, first, .Link(move info), |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
                     }
                     .Disconnected => {
@@ -371,6 +391,7 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
                 }
                 changed = true
             }
+            if checkpoint_turn(mut desk, checkpoints, restored) { changed = true }
             if changed { for page in desk.pages { r.invalidate(page.id) } }
         }
         if !studios.is_empty() { prune_studios(mut studios, desk) }

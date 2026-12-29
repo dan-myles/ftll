@@ -140,7 +140,10 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document) {
         .TooLarge { limit } => ftll.design.heading(mut v, t, "limit", "Preview exceeds $limit bytes")
         .Image { mime, .. } => {
             if app.files.image_serial == .Some(id) && app.files.picture is .Some(art) {
-                ftll.design.artwork(mut v, "image", art, std.num.min(v.width(), v.height() / art.aspect))
+                let width = panel_width(app, v.width()) ?? std.num.min(v.width(), ftll.design.SIZE_PANEL)
+                let available = (width - 2.0 * ftll.design.SPACE_X3).max(1.0)
+                let height = (v.height() - 4.0 * ftll.design.SIZE_BAR).max(1.0)
+                ftll.design.artwork(mut v, "image", art, std.num.min(available, height / art.aspect))
             } else { ftll.design.heading(mut v, t, "image", if app.files.image_serial == .Some(id) && app.files.image_job.is_none() { "Image preview unavailable" } else { "Loading image…" }, mime) }
         }
     }
@@ -163,27 +166,20 @@ priv fn edit_lines(app: App, mut v: ui.View<Msg>, id: u64, d: FileDraft) {
     let first = first_row(b.offset, d.lines.len())
     let height = ftll.design.SIZE_ROW
     let last = std.num.min(d.lines.len(), first + (v.height() / height).to_u64() + 2)
+    let key = v.scope_id()
     if d.active is .Some(i) && i < d.lines.len() {
         v.row("line-tools", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.label(mut v, t, "current", "Line ${i + 1}", ftll.design.TEXT_UI, t.ink2)
             v.spacer("fill", .Fill, .Hug)
-            icon_button(mut v, t, "add", ftll.design.GLYPH_PLUS, "Insert line below", file_msg(.Insert(id, d.generation, i)))
-            icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Delete line", file_msg(.Remove(id, d.generation, i)))
+            icon_button(mut v, t, "add", ftll.design.GLYPH_PLUS, "Insert line below", .Hub(.Draft(.File(id), d.generation, key, .Insert(i + 1))))
+            icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Delete line", .Hub(.Draft(.File(id), d.generation, key, .Remove(i))))
         }
     }
-    let key = v.scope_id()
     v.col("draft-$id-${d.generation}", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, bg: .Some(t.well) }) }) { mut v =>
         for i in first..last {
             v.row_ix(i, ui.Box { h: .Fixed(height), align: .Center }) { mut v =>
-                v.text_box("line", "${i + 1}", .Fixed(ftll.design.SIZE_ROW), .Fixed(height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink3) }))
-                let spec = ui.FieldSpec { h: .Fixed(height), style: v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink), bg: .Some(t.well) }) }
-                if d.active == .Some(i) {
-                    v.text_field("edit", "", d.field, spec, { move edit => file_msg(.Input(id, d.generation, i, key, .Some(move edit))) })
-                } else {
-                    let field = line_field(d.lines[i])
-                    v.text_field("edit", "", field, spec, { move edit => file_msg(.Input(id, d.generation, i, key, .Some(move edit))) })
-                }
-                v.on_key(.Enter, ui.Mods {}, file_msg(.Input(id, d.generation, i, key, .None)))
+                draft_gutter(mut v, t, d, i, .File(id), key, height, 0.0)
+                draft_row(mut v, t, d, i, .File(id), key)
             }
         }
     }

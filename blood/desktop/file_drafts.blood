@@ -1,0 +1,215 @@
+namespace ftll.desktop
+
+// Only the worker reads and replaces local checkpoints. Use the same stable
+// log identity as the reconnect cursor, never the display name or a remote path.
+priv enum DraftJob {
+    Load(str)
+    Save(str, Vec<ftll.ui.FileCopy>)
+    Preserve(str, Vec<ftll.ui.FileCopy>)
+}
+
+priv enum DraftReply {
+    Loaded(str, Vec<ftll.ui.FileCopy>)
+    Saved(str)
+    Failed(str)
+}
+
+priv struct DraftReceipt {
+    epoch: u64
+    reply: DraftReply
+}
+
+priv struct DraftStore {
+    epoch: u64 = 0
+    peer: str = ""
+    loaded: bool = false
+    writing: bool = false
+    blocked: bool = false
+    stamps: Map<u64, ftll.ui.FileStamp> = Map.new()
+}
+
+priv const MAX_CHECKPOINT: u64 = 64 * 1024 * 1024
+
+priv fn draft_read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, ftll.link.LinkError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return "[]"
+        _ => ?
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    if std.sys.Fs.stat_fd(fd)?.kind != .File { fail .Protocol("Invalid recovery file") }
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() <= MAX_CHECKPOINT {
+        if std.sys.Fs.read_some_max(fd, mut bytes, std.num.min(65536, MAX_CHECKPOINT + 1 - bytes.len()))? == 0 { break }
+    }
+    if bytes.len() > MAX_CHECKPOINT { fail .Protocol("Recovery file exceeds 64 MiB") }
+    bytes.to_str()?
+}
+
+priv fn draft_job(dir: str, peer: str, job: DraftJob, mut versions: Map<str, str>) -> DraftReply
+    needs { std.sys.Fs, std.sys.Clock, ftll.link.OpenSsl } {
+    if dir.is_empty() || peer.is_empty() { return .Failed(peer.clone()) }
+    let .Ok(hash) = try ftll.link.sha256(std.bytes.of_str(peer)) else { return .Failed(peer.clone()) }
+    let path = "$dir/${std.enc.hex_str(hash)}.json"
+    if (try std.sys.Fs.make_dir_all(dir)).is_err() { return .Failed(peer.clone()) }
+    let .Ok(lock) = try std.sys.Fs.lock_path_within(path, std.time.millis(750)) else { return .Failed(peer.clone()) }
+    defer std.sys.Fs.Lock.release(move lock)
+    let current: Option<str> = try draft_read(path)
+    let .Some(raw) = move current else { return .Failed(peer.clone()) }
+    match job {
+        .Load(_) => {
+            let .Ok(copies) = try std.json.decode<Vec<ftll.ui.FileCopy>>(raw) else { return .Failed(peer.clone()) }
+            versions.insert(peer.clone(), move raw)
+            .Loaded(peer.clone(), move copies)
+        }
+        .Preserve(_, copies) => {
+            // A peer switch may overtake the initial load or a failed write.
+            // Preserve both sets, including another running app's newer draft.
+            let .Ok(existing) = try std.json.decode<Vec<ftll.ui.FileCopy>>(raw) else { return .Failed(peer.clone()) }
+            for copy in copies {
+                if !existing.contains(copy) { existing.push(copy.clone()) }
+            }
+            versions.insert(peer.clone(), move raw)
+            draft_job_write(path, peer, existing, mut versions)
+        }
+        .Save(_, copies) => {
+            // Never replace unreadable recovery data or another instance's edits.
+            if !(versions.get_view(peer) is .Some(previous) && previous == raw) { return .Failed(peer.clone()) }
+            draft_job_write(path, peer, copies, mut versions)
+        }
+    }
+}
+
+priv fn draft_job_write(path: str, peer: str, copies: Vec<ftll.ui.FileCopy>, mut versions: Map<str, str>) -> DraftReply needs { std.sys.Fs } {
+    let next = std.json.encode(copies)
+    if next.len() > MAX_CHECKPOINT || (try ftll.link.write_private(path, std.bytes.of_str(next))).is_err() {
+        return .Failed(peer.clone())
+    }
+    versions.insert(peer.clone(), move next)
+    .Saved(peer.clone())
+}
+
+priv fn draft_worker(dir: str, jobs: std.sync.Channel<DraftJob>, replies: std.sync.Channel<DraftReceipt>)
+    needs { std.sys.Fs, std.sys.Clock, ftll.link.OpenSsl } {
+    let versions: Map<str, str> = Map.new()
+    let stranded: Map<str, Vec<ftll.ui.FileCopy>> = Map.new()
+    let epoch: u64 = 0
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        if job is .Load { epoch += 1 }
+        let peer = match job { .Load(id) => id.clone(), .Save(id, _) | .Preserve(id, _) => id.clone() }
+        let answer = draft_job(dir, peer, job, mut versions)
+        if answer is .Failed {
+            match job {
+                .Save(_, copies) | .Preserve(_, copies) => stranded.insert(peer.clone(), copies.clone())
+                _ => ()
+            }
+        } else if answer is .Saved { let _ = stranded.remove(peer) }
+        else if stranded.remove(peer) is .Some(unsaved) {
+            if std.mem.replace(mut answer, .Failed(peer.clone())) is .Loaded(_, copies) {
+                for copy in move unsaved { if !copies.contains(copy) { copies.push(move copy) } }
+                answer = .Loaded(peer.clone(), move copies)
+            } else { answer = .Failed(peer.clone()) }
+        }
+        let _ = replies.send(DraftReceipt { epoch, reply: move answer })
+    }
+}
+
+priv fn draft_snapshot(desk: Desktop) -> Vec<ftll.ui.FileCopy> {
+    let copies: Vec<ftll.ui.FileCopy> = []
+    for page in desk.pages { ftll.ui.files_checkpoint(page.state, mut copies) }
+    copies
+}
+
+priv fn draft_stamps(desk: Desktop) -> Map<u64, ftll.ui.FileStamp> {
+    let stamps: Map<u64, ftll.ui.FileStamp> = Map.new()
+    for page in desk.pages {
+        if ftll.ui.files_stamp(page.state) is .Some(value) { stamps.insert(page.id, value) }
+    }
+    stamps
+}
+
+priv fn draft_changed(desk: Desktop) -> bool {
+    let count: u64 = 0
+    for page in desk.pages {
+        if ftll.ui.files_stamp(page.state) is .Some(value) {
+            if desk.drafts.stamps.lookup(page.id) != .Some(value) { return true }
+            count += 1
+        }
+    }
+    count != desk.drafts.stamps.len()
+}
+
+priv fn final_drafts(desk: Desktop, jobs: std.sync.Channel<DraftJob>) {
+    if desk.drafts.peer.is_empty() { return }
+    if !desk.drafts.loaded || desk.drafts.blocked {
+        let copies = draft_snapshot(desk)
+        if !copies.is_empty() { let _ = jobs.send(.Preserve(desk.drafts.peer.clone(), move copies)) }
+        return
+    }
+    if !draft_changed(desk) { return }
+    let _ = jobs.send(.Save(desk.drafts.peer.clone(), draft_snapshot(desk)))
+}
+
+priv fn checkpoint_turn(mut desk: Desktop, jobs: std.sync.Channel<DraftJob>, replies: std.sync.Channel<DraftReceipt>) -> bool {
+    let changed = false
+    while replies.try_recv() is .Ok(receipt) {
+        if receipt.epoch != desk.drafts.epoch {
+            if receipt.reply is .Failed {
+                desk.pages[0].state.problem = "Could not save drafts for the previous connection."
+                changed = true
+            }
+            continue
+        }
+        match move receipt.reply {
+            .Loaded(peer, copies) if peer == desk.drafts.peer => {
+                desk.drafts.loaded = true
+                desk.drafts.writing = false
+                ftll.ui.files_restore(mut desk.pages[0].state, move copies)
+                changed = true
+            }
+            .Saved(peer) if peer == desk.drafts.peer => desk.drafts.writing = false
+            .Failed(peer) => {
+                if peer == desk.drafts.peer { desk.drafts.blocked = true }
+                desk.pages[0].state.problem = "Could not protect file drafts on this Mac. Copy your edits before closing."
+                changed = true
+            }
+            _ => ()
+        }
+    }
+    if desk.drafts.peer.is_empty() || desk.drafts.blocked || desk.drafts.writing { return changed }
+    if !desk.drafts.loaded {
+        if jobs.try_send(.Load(desk.drafts.peer.clone())).is_ok() {
+            desk.drafts.epoch += 1
+            desk.drafts.writing = true
+        }
+    } else if draft_changed(desk) {
+        if jobs.try_send(.Save(desk.drafts.peer.clone(), draft_snapshot(desk))).is_ok() {
+            desk.drafts.writing = true
+            desk.drafts.stamps = draft_stamps(desk)
+        }
+    }
+    changed
+}
+
+test "recovery survives restart and refuses to overwrite a second writer" {
+    provide { std.sys.Host, ftll.link.OpenSsl } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let state: Map<str, str> = Map.new()
+        let other: Map<str, str> = Map.new()
+        assert draft_job(dir, "a", .Load("a"), mut state) is .Loaded
+        assert draft_job(dir, "a", .Load("a"), mut other) is .Loaded
+        let copy = ftll.ui.FileCopy { path: "fruit", base: "version", text: "梨\r\n🍐", scope: .Some(.Thread(ftll.protocol.ThreadId { value: "t" })) }
+        assert draft_job(dir, "a", .Save("a", [copy.clone()]), mut state) is .Saved
+        assert draft_job(dir, "a", .Save("a", []), mut other) is .Failed
+        let restart: Map<str, str> = Map.new()
+        assert draft_job(dir, "b", .Load("b"), mut restart) is .Loaded(_, empty) && empty.is_empty()
+        assert draft_job(dir, "a", .Load("a"), mut restart) is .Loaded(_, rows) && rows.len() == 1 && std.json.encode(rows[0]) == std.json.encode(copy)
+        let second = ftll.ui.FileCopy { path: "fruit", text: "unsaved on switch" }
+        assert draft_job(dir, "a", .Preserve("a", [second]), mut other) is .Saved
+        assert draft_job(dir, "a", .Load("a"), mut restart) is .Loaded(_, merged) && merged.len() == 2 && merged[0] == copy
+        assert draft_job(dir, "a", .Save("a", []), mut restart) is .Saved
+        assert draft_job(dir, "a", .Load("a"), mut restart) is .Loaded(_, cleared) && cleared.is_empty()
+    }
+}

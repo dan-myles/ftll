@@ -1,43 +1,102 @@
 namespace ftll.ui
 
-// Recovery never contains remote scope, save state, an attachment or a command.
-priv struct LocalCopy {
-    path: str
-    text: str
+// Local recovery has no write command. Resume re-reads the original file and
+// compares its hash before putting an editable copy back in the inspector.
+@derive(Eq, std.Json)
+pub struct FileCopy {
+    pub path: str
+    pub text: str
+    pub base: str = ""
+    pub scope: Option<ftll.protocol.FilesScope> = .None
 }
 
 pub struct FileRecovery {
-    priv copies: Vec<LocalCopy> = []
+    priv copies: Vec<FileCopy> = []
     priv revision: u64 = 0
     priv confirm: Option<u64> = .None
 }
 
 @derive(Copy)
-pub enum RecoveryAction { Copy, Discard, Keep }
+pub enum RecoveryAction { Copy, Discard, Keep, Resume }
 
-pub fn files_before_peer_reset(mut app: App) -> Option<FileRecovery> {
-    app.serial = std.num.max(app.serial, app.files.revision)
-    clear_private(mut app.files.private_reply)
-    let saved = std.mem.replace(mut app.files.recovery, FileRecovery {})
-    saved.confirm = .None
-    saved.revision += 1
-    if app.files.browser.doc is .Some(doc) && doc.draft is .Some(draft) {
-        saved.copies.push(LocalCopy { path: doc.file.path.clone(), text: std.text.join(draft.lines, "\n") })
-    }
-    if saved.copies.is_empty() { .None } else { .Some(move saved) }
+@derive(Copy, Eq)
+pub struct FileStamp {
+    pub document: u64 = 0
+    pub edit: u64 = 0
+    pub recovered: u64 = 0
 }
 
-pub fn files_after_peer_reset(mut app: App, move recovery: Option<FileRecovery>) {
-    app.files.revision = app.serial
-    let .Some(saved) = move recovery else { return }
-    app.files.recovery = move saved
-    app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "recover" })
+pub fn files_stamp(app: App) -> Option<FileStamp> {
+    let stamp = FileStamp { recovered: app.files.recovery.revision }
+    if app.files.browser.doc is .Some(doc) && doc.draft is .Some(d) {
+        stamp.document = doc.serial
+        stamp.edit = d.edit_revision
+    } else if app.files.recovery.copies.is_empty() { return .None }
+    .Some(stamp)
+}
+
+pub fn files_checkpoint(app: App, mut out: Vec<FileCopy>) {
+    for copy in app.files.recovery.copies { out.push(copy.clone()) }
+    if app.files.browser.doc is .Some(doc) && doc.draft is .Some(draft) {
+        out.push(FileCopy { path: doc.file.path.clone(), base: if draft.conflict.is_some() { draft.original.clone() } else { doc.file.hash.clone() },
+            scope: app.files.browser.scope.clone(), text: std.text.join(draft.lines, "\n") })
+    }
+}
+
+pub fn files_restore(mut app: App, move copies: Vec<FileCopy>) {
+    if copies.is_empty() { return }
+    app.files.recovery.revision += 1
+    app.files.recovery.confirm = .None
+    for copy in move copies { app.files.recovery.copies.push(move copy) }
+    if app.nav.sheet.is_none() { app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "recover" }) }
+}
+
+pub fn files_before_peer_reset(mut app: App) {
+    app.serial = std.num.max(app.serial, app.files.revision)
+    clear_private(mut app.files.private_reply)
+}
+
+pub fn files_after_peer_reset(mut app: App) { app.files.revision = app.serial }
+
+priv fn resume_copy(mut app: App, rev: u64, i: u64, mut cmds: ui.Cmds<Msg>) {
+    if app.files.recovery.revision != rev || i >= app.files.recovery.copies.len() { return }
+    let copy = app.files.recovery.copies[i]
+    if !(app.nav.sheet is .Some(route) && route.area == .Files && route.path == "recover") { return }
+    if copy.scope != .Some(browser_scope(app)) || copy.base.is_empty() { return }
+    if app.files.browser.doc is .Some(doc) && doc.draft.is_some() { return }
+    let path = copy.path.clone()
+    let scope = browser_scope(app)
+    app.nav.sheet = .None
+    stop_grep(mut app)
+    let revision = app.files.browser.revision + 1
+    app.files.browser = Browser { scope: .Some(scope.clone()), revision, pending_path: path.clone(), restoring: .Some((rev, i)) }
+    file_query(mut app, .Read { scope, path })
+    cmds.send(.Navigate(Route { area: .Files, place: .Panel, path: "result" }))
+}
+
+priv fn resume_read(mut app: App, id: u64, rev: u64, i: u64) {
+    if app.files.recovery.revision != rev || i >= app.files.recovery.copies.len() { return }
+    let .Some(doc) = std.mem.replace(mut app.files.browser.doc, .None) else { return }
+    let copy = app.files.recovery.copies[i]
+    if doc.serial == id && doc.file.path == copy.path && copy.scope == app.files.browser.scope && copy.scope == .Some(browser_scope(app)) {
+        let draft = FileDraft { original: copy.base.clone(), lines: copy.text.split("\n") }
+        if doc.file.hash != copy.base || !(doc.file.body is .Text) {
+            draft.conflict = .Some(doc.file.clone())
+            app.files.browser.status = "File changed on disk. Your recovered draft is intact."
+        } else { app.files.browser.status = "Recovered draft" }
+        doc.draft = .Some(move draft)
+        let _ = app.files.recovery.copies.remove(i) catch { std.NotFound {} => { app.files.browser.doc = .Some(move doc); return } }
+        app.files.recovery.revision += 1
+        app.files.recovery.confirm = .None
+    }
+    app.files.browser.doc = .Some(move doc)
 }
 
 priv fn recovery_action(mut app: App, rev: u64, i: u64, action: RecoveryAction) {
     if !(app.nav.sheet is .Some(route) && route.area == .Files && route.path == "recover") { return }
     if app.files.recovery.revision != rev || i >= app.files.recovery.copies.len() { return }
     match action {
+        .Resume => return
         .Copy => app.clipboard = .Some(app.files.recovery.copies[i].text.clone())
         .Keep => app.files.recovery.confirm = .None
         .Discard if app.files.recovery.confirm != .Some(i) => app.files.recovery.confirm = .Some(i)
@@ -56,7 +115,7 @@ priv fn recovery_view(app: App, mut v: ui.View<Msg>) {
     let rev = state.revision
     v.col("recovery", ui.Box { gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X5) }) { mut v =>
         ftll.design.heading(mut v, t, "title", "Recovered file drafts")
-        ftll.design.paragraph(mut v, t, "notice", "The connection changed. These drafts stay in this window. Copy your edits before closing it.", t.ink2)
+        ftll.design.paragraph(mut v, t, "notice", "These local edits were never confirmed saved. Return to the original workspace to resume editing, or copy the draft.", t.ink2)
         v.scroll("drafts", ui.Box { max_h: v.height() * 0.55, gap: ftll.design.SPACE_X2 }) { mut v =>
             for i in 0..state.copies.len() {
                 let copy = state.copies[i]
@@ -64,6 +123,12 @@ priv fn recovery_view(app: App, mut v: ui.View<Msg>) {
                 let end = copy.text.floor_char_boundary(std.num.min(512, copy.text.len()))
                 ftll.design.paragraph(mut v, t, "preview-$i", copy.text[0..end], t.ink2, ftll.design.TEXT_CODE)
                 v.row_ix(i, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                    if copy.scope == .Some(browser_scope(app)) && !copy.base.is_empty() && !(app.files.browser.doc is .Some(doc) && doc.draft.is_some()) {
+                        ftll.design.button(mut v, t, "resume", "Resume editing", .Files(.Recovery(rev, i, .Resume)))
+                    }
+                    if copy.scope is .Some(.Thread(thread)) && thread != app.thread {
+                        ftll.design.button(mut v, t, "thread", "Open original thread", .WatchThread(thread.clone()))
+                    }
                     ftll.design.button(mut v, t, "copy", "Copy full draft", .Files(.Recovery(rev, i, .Copy)), ftll.design.Button { tone: .Primary })
                     if state.confirm == .Some(i) {
                         ftll.design.button(mut v, t, "keep", "Keep", .Files(.Recovery(rev, i, .Keep)))

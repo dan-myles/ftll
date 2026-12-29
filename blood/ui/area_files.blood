@@ -101,6 +101,7 @@ priv fn answer_request(mut app: App, inbox: bool, id: u64, move action: Decision
 
 priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Recovery(rev, i, .Resume) => resume_copy(mut app, rev, i, mut cmds)
         .Recovery(rev, i, action) => recovery_action(mut app, rev, i, action)
         .Command(10) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "recover" }))
         .Overview(action) => queue_overview(mut app, action)
