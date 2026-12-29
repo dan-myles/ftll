@@ -2,6 +2,9 @@ namespace ftll.ui
 
 pub struct Pending {
     parser: md.EventStream = md.EventStream.new(.Gfm)
+    preview: Vec<md.EventStream> = []
+    base: u64 = 0
+    deferred: u64 = 0
     source: std.bytes.Bytes = std.bytes.Bytes.new()
     offset: u64 = 0
     closed: u64 = 0
@@ -72,7 +75,7 @@ priv fn shifted(span: md.Span, base: u64) -> md.Span {
     md.Span { start: span.start + base, end: span.end + base }
 }
 
-priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inlines, base: u64) -> u64 {
+priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inlines, base: u64, reuse: u64 = 0) -> u64 {
     let depth: u64 = 0
     let quotes: u64 = 0
     let marker = ""
@@ -80,6 +83,27 @@ priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inline
     for i in 0..batch.events.len() {
         let source = shifted(batch.sources[i], base)
         end = std.num.max(end, source.end)
+        // The authoritative deferred batch arrives once at EOF. Block syntax
+        // cannot depend on definitions. Only inline candidates need another pass.
+        if at < reuse && m.blocks[at].source == source {
+            match batch.events[i] {
+                .Para { text, .. } | .Heading { text, .. } => {
+                    if std.bytes.find_byte(batch.text, text.start, text.end, 91) == text.end {
+                        at += 1
+                        marker = ""
+                        continue
+                    }
+                }
+                .Code => {
+                    at += 1
+                    while at < reuse && m.blocks[at].kind == .Code { at += 1 }
+                    marker = ""
+                    continue
+                }
+                .Raw | .Rule => { at += 1; continue }
+                _ => ()
+            }
+        }
         let indent = depth + quotes
         match batch.events[i] {
             .Quote { count } => quotes += count
@@ -167,6 +191,25 @@ pub fn Message.feed(mut m: Message, chunk: [u8]) {
     pending.parser.feed(chunk) { batch, mut inl =>
         end = std.num.max(end, consume(mut m, mut at, batch, mut inl, 0))
     }
+    if pending.parser.deferred_bytes() > 0 {
+        // Keep md's original stream for its complete reference book at EOF.
+        // An empty index puts a second stream into replay mode, emitting
+        // complete containers even when a reference cannot yet be resolved.
+        let first = pending.preview.is_empty()
+        let preview = pending.preview.pop() ?? md.EventStream.new(.Gfm)
+        if first {
+            let point = preview.begin_index()
+            preview.rewind(move point)
+            pending.base = end
+            pending.deferred = at
+        }
+        let base = pending.base
+        let start = if first { base - pending.offset } else { pending.source.len() - chunk.len() }
+        preview.feed(pending.source.view_range(start, pending.source.len())) { batch, mut inl =>
+            end = std.num.max(end, consume(mut m, mut at, batch, mut inl, base))
+        }
+        pending.preview.push(move preview)
+    }
     pending.closed = at
     if end > pending.offset {
         let next = std.bytes.Bytes.new()
@@ -174,8 +217,7 @@ pub fn Message.feed(mut m: Message, chunk: [u8]) {
         pending.source = move next
         pending.offset = end
     }
-    // EventStream deliberately retains unresolved reference links until EOF.
-    // Render a disposable preview from the uncommitted input only.
+    // Only the open container remains in source.
     if (try std.text.from_utf8_slice(pending.source.view_of())).ok() is .Some(tail) {
         let base = pending.offset
         md.parse_events(tail, .Gfm) { batch, mut inl =>
@@ -190,8 +232,9 @@ pub fn Message.append(mut m: Message, delta: str) { m.feed(delta) }
 
 pub fn Message.finish(mut m: Message) {
     let .Some(pending) = (try m.pending.pop()).ok() else { return }
-    let at = pending.closed
-    pending.parser.finish { batch, mut inl => let _ = consume(mut m, mut at, batch, mut inl, 0) }
+    let at = if pending.preview.is_empty() { pending.closed } else { pending.deferred }
+    let reuse = pending.closed
+    pending.parser.finish { batch, mut inl => let _ = consume(mut m, mut at, batch, mut inl, 0, reuse) }
     resize_blocks(mut m, at)
     disclosures(mut m)
 }

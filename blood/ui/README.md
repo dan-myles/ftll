@@ -49,9 +49,11 @@ The latter includes all process threads. Compare CPU times on shared machines.
 
 Use markdown(source, true) for an open message. Feed UTF-8 chunks through
 Message.feed and call finish at EOF. EventStream owns the committed source
-boundary. Preview parsing starts at the last emitted source offset. A forward
-reference can defer output until EOF, so the preview may include more than
-one paragraph. Reflow retains shaped lines before the last mutable break.
+boundary. Preview parsing starts at the last emitted source offset. When md defers
+reference resolution, an indexed preview stream emits closed containers.
+The original stream resolves links at EOF. Earlier links can appear as
+literal text until then. The profile separately times the first and last
+20 appends of a 200 KiB message with an unresolved citation. Reflow retains shaped lines before the last mutable break.
 Table cells use equal columns and copy with tabs.
 
 The Client service takes a protocol CoreCommand and returns the resulting

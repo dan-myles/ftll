@@ -1,7 +1,9 @@
 namespace ftll.ui
 
 test "Markdown events preserve source ranges, styling and copy across arbitrary transport boundaries" {
-    let source = markdown_sample()
+    let source = "See [end][late] and [1].\n\n"
+    source.push(markdown_sample())
+    source.push("\nA final paragraph.\n\n[late]: https://example.org/end")
     let bytes = std.bytes.of_str(source)
     let whole = Transcript {}
     whole.push(markdown(source))
@@ -17,6 +19,7 @@ test "Markdown events preserve source ranges, styling and copy across arbitrary 
         for link in block.links { if link.url == "https://example.org/" { linked = true } }
     }
     assert linked
+    assert whole.messages[0].blocks[0].links[0].url == "https://example.org/end"
     let long = Message {}
     long.append("A *long ")
     for _ in 0..50 { long.append("A paragraph that crosses the old formatting boundary, with a few more words to make it reach the end. ") }
@@ -35,6 +38,8 @@ test "Markdown events preserve source ranges, styling and copy across arbitrary 
             m.feed(bytes.view_range(pos, next))
             pos = next
         }
+        assert m.blocks.len() > 10
+        assert m.pending[0].source.len() < 80
         m.finish()
         assert m.blocks.len() == whole.messages[0].blocks.len()
         for i in 0..m.blocks.len() {

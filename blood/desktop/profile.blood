@@ -16,8 +16,32 @@ priv fn report(label: str, mut samples: Vec<u64>) needs { std.sys.Stdio } {
     samples.clear()
 }
 
+priv fn references() needs { ProfileClock, std.sys.Stdio } {
+    let message = ftll.ui.Message {}
+    let text = "A citation [1] with no definition.\n\n"
+    while text.len() < 204800 { text.push("Another **paragraph** with `code` and some text.\n\n") }
+    let wall: Vec<u64> = []
+    let cpu: Vec<u64> = []
+    for i in 0..200 {
+        let start = std.perf.now_ns()
+        let before = ProfileClock.nanos(12)
+        message.append(text[i * 1024..(i + 1) * 1024])
+        if i < 20 || i >= 180 {
+            cpu.push(ProfileClock.nanos(12) - before)
+            wall.push(std.perf.now_ns() - start)
+        }
+        if i == 19 || i == 199 {
+            report("unresolved through delta ${i + 1} wall", mut wall)
+            report("unresolved through delta ${i + 1} cpu", mut cpu)
+        }
+    }
+    message.finish()
+    std.sys.Stdio.eprintln("unresolved blocks=${message.blocks.len()}")
+}
+
 pub fn main() -> u8 {
     provide { ProfileClock, ftll.ui.Scripted, std.sys.Host, ui.WindowHost } {
+        references()
         let start = std.perf.now_ns()
         let started_cpu = ProfileClock.nanos(12)
         let since_cpu = started_cpu
