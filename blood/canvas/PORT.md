@@ -1,5 +1,11 @@
 # ftll-canvas
 
+For an inline agent chart, pass checked JSON through ftll.chart.layout and
+call ftll.canvas.inline_chart(mut v,theme,plot) in a keyed parent. The chart
+occupies plot.width by plot.height in logical points. Run the gallery with
+`--snap blood/visual/samples/chart.json` for both themes at 680 points or
+add `--narrow` for 320 points.
+
 | Rust | Blood |
 | --- | --- |
 | Cargo.toml, src/lib.rs | package.blood, ftll.canvas namespace |

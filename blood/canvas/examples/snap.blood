@@ -5,6 +5,7 @@ priv struct Gallery {
     theme: ftll.design.Theme,
     size: ui.Size,
     chat: ftll.canvas.Conversation = ftll.canvas.Conversation {},
+    plot: Option<ftll.chart.Plot> = .None,
     action: str = "",
 }
 
@@ -14,6 +15,13 @@ priv fn shell(app: Gallery, mut sh: ui.app.Shell<u64,ftll.canvas.Control>) {
 }
 
 priv fn draw(_id: u64, app: Gallery, mut v: ui.View<ftll.canvas.Control>) {
+    if app.plot is .Some(plot) {
+        let bg = v.style(ui.Style { bg: .Some(app.theme.base) })
+        v.col("plot",ui.Box { style: bg,..ui.Box.fixed(app.size.w,app.size.h) }) { mut v =>
+            ftll.canvas.inline_chart(mut v,app.theme,plot)
+        }
+        return
+    }
     ftll.canvas.construct(mut v,app.theme,app.state,app.chat,app.size) { move event => move event }
 }
 
@@ -71,4 +79,17 @@ priv fn snapshot(doc: ftll.protocol.canvas.Document, output: str, dark: bool,nar
         return saved
     }
     false
+}
+
+priv fn plot_snapshot(plot: ftll.chart.Plot,output: str,dark: bool) -> bool needs { ui.WindowHost } {
+    let runner = ui.app.Runner.open_headless<u64,ftll.canvas.Control>(.Retina2x)
+    defer runner.close()
+    runner.set_fonts(ftll.design.fonts("blood/design/assets"))
+    runner.set_idle_wait_ms(0)
+    let size = ui.Size.new(plot.width.to_f32(),plot.height.to_f32())
+    let app = Gallery { size,state: ftll.canvas.session().state,theme: ftll.design.theme(dark),plot: .Some(plot.clone()) }
+    if !runner.next(mut app,shell,draw,update) { return false }
+    let saved = false
+    let _ = runner.with_window(1) { mut window => saved = window.screenshot(output) }
+    saved
 }

@@ -102,14 +102,7 @@ priv fn annotations<M>(mut v: ui.View<M>, t: ftll.design.Theme, n: ftll.protocol
     }
     if n.kind == "chart" {
         let .Some(p) = chart(n,g.rect,live) else { return }
-        for i in 0..p.labels.len() {
-            let a = p.labels[i]
-            caption(mut v,t,"axis$id-$i",chart_at(g.rect,p,a.at).translate(0.0,-ftll.design.SPACE_X3),a.text)
-        }
-        for i in 0..p.legend.len() {
-            let a = p.legend[i]
-            caption(mut v,t,"legend$id-$i",chart_at(g.rect,p,a.at),a.text)
-        }
+        plot_labels(mut v,t,id,g.rect,p)
         return
     }
     if n.kind == "graph" {

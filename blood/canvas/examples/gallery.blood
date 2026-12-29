@@ -10,6 +10,17 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         for path in args {
             if path == "--narrow" || path == "--snap" || path == "--budgets" { continue }
             let input = std.sys.Fs.read_text(path)?
+            let name = (path.rsplit_once("/") ?? std.text.Pair { before: "",after: path.clone() }).after
+            let narrow = args.contains("--narrow")
+            let prefix = if narrow { "narrow-" } else { "" }
+            let dark = ".snaps/$prefix$name-dark.png"
+            let light = ".snaps/$prefix$name-light.png"
+            if args.contains("--snap") && path.ends_with(".json") {
+                let .Ok(spec) = try ftll.chart.checked(input) else { return 2 }
+                let .Ok(plot) = try ftll.chart.layout(spec,if narrow { 320.0 } else { 680.0 }) else { return 2 }
+                if !plot_snapshot(plot,dark,true) || !plot_snapshot(plot,light,false) { return 2 }
+                continue
+            }
             let patches: Vec<Vec<ftll.protocol.canvas.Op>> = []
             let doc = ftll.protocol.canvas.Document { revision: 0 }
             let c = ftll.canvas.compiler()
@@ -42,7 +53,6 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
                 std.sys.Stdio.write_out("$path:${i+1} $why\n")?
             }
             if args.contains("--budgets") {
-                let name = (path.rsplit_once("/") ?? std.text.Pair { before: "",after: path.clone() }).after
                 std.sys.write_text(".snaps/$name.json",std.json.encode(patches))?
                 let check = ftll.protocol.canvas.Document { revision: 0 }
                 let replay = ftll.canvas.compiler()
@@ -61,10 +71,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
                 if check.revision != doc.revision { return 3 }
             }
             if args.contains("--snap") {
-                let name = (path.rsplit_once("/") ?? std.text.Pair { before: "",after: path.clone() }).after
-                let narrow = args.contains("--narrow")
-                let prefix = if narrow { "narrow-" } else { "" }
-                if !snapshot(doc,".snaps/$prefix$name-dark.png",true,narrow,input) || !snapshot(doc,".snaps/$prefix$name-light.png",false,narrow,input) { return 2 }
+                if !snapshot(doc,dark,true,narrow,input) || !snapshot(doc,light,false,narrow,input) { return 2 }
             }
             std.sys.Stdio.write_out("$path ${doc.revision} patches, ${doc.nodes.len()} nodes\n")?
         }

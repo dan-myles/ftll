@@ -57,6 +57,10 @@ priv fn chart_ink(t: ftll.design.Theme,tone: ftll.chart.Tone) -> ui.Color {
 
 priv fn draw_chart(mut c: ui.canvas.Ctx,mut batch: Vec<ui.engine.TriInst>,n: ftll.protocol.canvas.Node,r: Box,t: ftll.design.Theme,live: Live) {
     let .Some(p) = chart(n,r,live) else { return }
+    plot_marks(mut c,mut batch,r,t,p)
+}
+
+priv fn plot_marks(mut c: ui.canvas.Ctx,mut batch: Vec<ui.engine.TriInst>,r: Box,t: ftll.design.Theme,p: ftll.chart.Plot) {
     for mark in p.marks {
         match mark {
             .Rule { a,b,tone } => c.line(chart_at(r,p,a),chart_at(r,p,b),stroke(chart_ink(t,tone),1.0)),
@@ -109,5 +113,34 @@ priv fn draw_chart(mut c: ui.canvas.Ctx,mut batch: Vec<ui.engine.TriInst>,n: ftl
                 }
             },
         }
+    }
+}
+
+priv fn plot_label<M>(mut v: ui.View<M>,t: ftll.design.Theme,key: str,r: Box,p: ftll.chart.Plot,a: ftll.chart.Label) {
+    let at = chart_at(r,p,a.at)
+    let width = ftll.chart.text_width(a.text).to_f32()
+    let offset = match a.align { .Start => 0.0, .Middle => width*0.5, .End => width }
+    let left = (at.x-offset).clamp(r.x,r.x+(r.w-width).max(0.0))
+    let top = (at.y-ftll.design.FONT_CAPTION.line_height*0.5).max(r.y)
+    v.col(key,ui.Box { pad: ui.Insets { left,top,right: 0.0,bottom: 0.0 },w: .Hug }) { mut v =>
+        label(mut v,t,"caption",a.text,ftll.design.FONT_CAPTION,chart_ink(t,a.tone))
+    }
+}
+
+priv fn plot_labels<M>(mut v: ui.View<M>,t: ftll.design.Theme,id: str,r: Box,p: ftll.chart.Plot) {
+    for i in 0..p.labels.len() { plot_label(mut v,t,"axis$id-$i",r,p,p.labels[i]) }
+    for i in 0..p.legend.len() { plot_label(mut v,t,"legend$id-$i",r,p,p.legend[i]) }
+}
+
+// Place each checked plot in its own keyed parent at the layout's logical size.
+pub fn inline_chart<M>(mut v: ui.View<M>,t: ftll.design.Theme,plot: ftll.chart.Plot) {
+    let size = ui.Size.new(plot.width.to_f32(),plot.height.to_f32())
+    if !size.w.is_finite() || !size.h.is_finite() || size.w <= 0.0 || size.h <= 0.0 { return }
+    let r = Box { w: size.w,h: size.h }
+    v.stack("inline-chart",ui.Box.fixed(size.w,size.h)) { mut v =>
+        let batch: Vec<ui.engine.TriInst> = []
+        v.canvas_static("marks",size) { mut c => plot_marks(mut c,mut batch,r,t,plot) }
+        v.col("mesh",ui.Box.fixed(size.w,size.h)) { mut v => v.tris(batch) }
+        plot_labels(mut v,t,"inline",r,plot)
     }
 }
