@@ -65,6 +65,8 @@ def setup(root, mode):
     git("config", "user.email", "fixture@localhost")
     git("remote", "add", "origin", "https://github.com/example/project.git")
     check = dict(name="test", command="grep -qx fixed file.rs", runOnSettle=True)
+    if mode == "failed":
+        check["command"] = "grep -qx rejected file.rs"
     (project / "ftll.json").write_text(json.dumps(dict(scripts=[check])))
     git("add", "ftll.json")
     git("commit", "-qm", "base")
@@ -184,7 +186,7 @@ def scenario(root, mode, binary):
             assert status["state"] == "ready", status["summary"]
             assert status["spent"] == 250 and status["turns"] == 1
             assert (project / "file.rs").read_text() == "fixed\n"
-        elif mode == "human":
+        elif mode in ("human", "failed"):
             status = settled(root)
             assert status["state"] == "needs_you"
             assert (project / "file.rs").read_text() == "broken\n"
@@ -208,9 +210,9 @@ def scenario(root, mode, binary):
                     assert not db.execute("SELECT 1 FROM runs WHERE status='running'").fetchone()
     assert (root / "turns").read_text().splitlines() == ["candidate"]
     tip = (root / "local.git/refs/heads/fix").read_text().strip()
-    if mode == "turn":
+    if mode in ("turn", "failed"):
         assert not (root / "pushes").exists() and tip == (root / "red").read_text()
-        print(mode, "restored session, no prompt replay or push", flush=True)
+        print(mode, "one turn, no push", flush=True)
         return
     (push,) = (root / "pushes").read_text().splitlines()
     expected = push.split()[1].split(":")[0]
@@ -224,7 +226,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ftll-local-") as directory:
         dest = Path(directory).resolve()
         binary = build(dest)
-        for mode in ("normal", "before", "after", "human", "turn"):
+        for mode in ("normal", "before", "after", "human", "turn", "failed"):
             folder = dest / mode
             folder.mkdir()
             scenario(folder, mode, binary)

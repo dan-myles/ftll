@@ -1,7 +1,7 @@
 namespace ftll.satellite
 
 priv fn pilot_worker(worker: Worker, job: PilotJob) -> (ftll.protocol.autopilot.Response,bool)
-    needs { ftll.store.Sqlite, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.os.Libc, ftll.backend.Backend } {
+    needs { ftll.store.Sqlite, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.os.Libc, ftll.backend.Backend, MachineServices } {
     let data = worker.data.clone()
     let .Ok(db) = try ftll.store.connect("$data/$DATABASE",false) else { return (.Uncertain,true) }
     defer ftll.store.close(move db)

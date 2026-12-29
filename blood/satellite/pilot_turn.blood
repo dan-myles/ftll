@@ -1,12 +1,18 @@
 namespace ftll.satellite
 
 priv fn pilot_turn(worker: Worker, db: ftll.store.Db, job: PilotJob, dir: str, head: str) -> ftll.protocol.autopilot.Response
-    needs { std.sys.Clock, std.sys.Process, std.sys.Env, ftll.store.Sqlite, ftll.backend.Backend, std.os.Libc, std.sys.Random } {
+    needs { std.sys.Clock, std.sys.Process, std.sys.Env, ftll.store.Sqlite, ftll.backend.Backend, MachineServices, std.os.Libc, std.sys.Random } {
     let .Propose { brief, .. } = job.step else { return .Uncertain }
     if !(pilot_current(db,job.lease) ?? false) { return .Uncertain }
     if (try ftll.backend.Backend.configure(job.session,.Worktree { directory: dir.clone(), automated: true })) is .Err(error) {
         if error is .Busy { return .Busy }
         return .Refused { reason: "The backend could not verify the candidate directory and permissions" }
+    }
+    if selected_login(job.owner) is .Some(pin) {
+        let .Ok(config) = try login_config(job.owner,pin) else { return .Refused { reason: "The selected login is no longer available" } }
+        if (try ftll.backend.Backend.configure(job.session,.Login { config, pin: .Some(pin.clone()), replay: false })) is .Err(_) {
+            return .Refused { reason: "OpenCode could not confirm the selected login" }
+        }
     }
     if !(pilot_current(db,job.lease) ?? false) { return .Uncertain }
     let prompt = ftll.backend.Prompt { text: brief.clone(), files: [], skills: [], intent: .Start, replay: false }

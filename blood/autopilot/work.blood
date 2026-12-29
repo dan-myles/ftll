@@ -293,12 +293,12 @@ priv fn local(dir: str, work: ftll.construct.Work, live: Option<view ftll.constr
     // A proposal can occupy the driver for half an hour. Deliver cancellation
     // independently, after committing the new epoch and superseding the work.
     if live is .Some(link) && (cmd is .Off { .. } || cmd is .Pause { .. } || cmd is .PauseAll { paused: true }) {
-        for row in db.query("SELECT epoch,binding,active FROM autopilot_delivery WHERE due IS NOT NULL AND (active=0 OR paused=1) ORDER BY epoch DESC LIMIT 32",[])? {
+        for row in db.query("SELECT epoch,binding,active,paused FROM autopilot_delivery d WHERE due IS NOT NULL AND (active=0 OR paused=1) AND EXISTS(SELECT 1 FROM autopilot a JOIN autopilot_work w USING(repo,number) WHERE a.thread=d.thread AND w.superseded=1)",[])? {
             let b = std.json.decode<Binding>(row[1].text()?) catch { _ => fail ftll.store.Error.Invalid }
             if cmd.thread() is .Some(target) && target != b.thread { continue }
             let epoch = row[0].integer()?
             let active = row[2].integer()? != 0
-            let _ = satellite(link,b.machine,"ap-bind-$epoch",.Bind { lease: binding_lease(b,epoch), active, paused: active })
+            let _ = satellite(link,b.machine,"ap-bind-$epoch",.Bind { lease: binding_lease(b,epoch), active, paused: row[3].integer()? != 0 })
         }
     }
     result

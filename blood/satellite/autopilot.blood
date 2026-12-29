@@ -79,6 +79,7 @@ priv fn pilot_immediate(db: ftll.store.Db, request: str, step: ftll.protocol.aut
 }
 
 priv struct PilotJob {
+    owner: ftll.protocol.Thread
     request: ftll.protocol.RequestId
     step: ftll.protocol.autopilot.Step
     lease: ftll.protocol.autopilot.Lease
@@ -109,7 +110,8 @@ priv fn pilot_start(db: ftll.store.Db, request: ftll.protocol.RequestId, step: f
     let scratch = "${local.data_dir}/ftll-autopilot-$name"
     let run = ftll.protocol.RunId { value: "run_autopilot_${request.value}" }
     if step is .Propose { brief, .. } {
-        if session.is_empty() || (t.login is .Some(login) && login.pin.is_some()) { fail move_conflict("The thread login is unavailable") }
+        if t.model is .Some(model) && model.trim().starts_with("ftll-pin-") { fail move_conflict("Choose a public model") }
+        if session.is_empty() { fail move_conflict("The thread login is unavailable") }
         if needs_slot(db,maximum,.None)? { fail move_conflict("The thread is busy") }
         check_mode(mode,t.runtime_mode)?
         let item = new_item_id() catch { _ => fail ftll.store.Error.Invalid }
@@ -119,7 +121,7 @@ priv fn pilot_start(db: ftll.store.Db, request: ftll.protocol.RequestId, step: f
         let paths: Vec<str> = [session.clone(),dir.clone(),"$scratch/tree"]
         let guard = std.json.encode(paths)
         PrChange.Mark { thread: id.clone(), key: "candidate/$guard", at: now }.write(db)?
-        let _ = append_event(db,.RunStarted(ftll.protocol.Run { id: run.clone(), thread: id.clone(), status: .Running, started_at: now }),now)?
+        let _ = append_event(db,.RunStarted(ftll.protocol.Run { id: run.clone(), thread: id.clone(), status: .Running, started_at: now, login: selected_login(t) }),now)?
         let ordinal = db.next_ordinal(id.value)?
         let _ = append_event(db,.ItemUpserted(ftll.protocol.TurnItem {
             id: move item, thread: id.clone(), run: .Some(run.clone()), ordinal: ordinal.to_u64(), status: .Completed,
@@ -127,7 +129,7 @@ priv fn pilot_start(db: ftll.store.Db, request: ftll.protocol.RequestId, step: f
         }),now)?
         db.commit()?
     }
-    PilotJob { request: request.clone(), step: step.clone(), lease: move lease, project: move p, dir: move dir,
+    PilotJob { owner: move t, request: request.clone(), step: step.clone(), lease: move lease, project: move p, dir: move dir,
         scratch: move scratch, run: move run, session: ftll.backend.SessionId { value: move session } }
 }
 
