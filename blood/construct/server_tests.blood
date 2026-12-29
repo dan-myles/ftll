@@ -73,3 +73,40 @@ test "forwarding checks scope, strips delivery, and routes a reply only to its o
         assert replies == [ftll.link.Frame.Reply(7, accepted)] && state.calls.is_empty()
     }
 }
+
+test "file lanes verify content before publishing and keep archives admin-only" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let session = Session { slot: 1, caller: .Device { id: "user", scopes: ["read", "operate"] }, lanes: ftll.link.Lanes.new(false, ftll.protocol.DEFAULT_WINDOW), name: "user", satellite: false }
+        let frames: Vec<ftll.link.Frame> = []
+        let data = std.bytes.of_str("abc")
+        let .Some(blob) = ftll.protocol.BlobId.parse(ftll.blobs.hex(std.crypto.sha256(data))) else { fail bad_request() }
+        let backup = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: "backup" }, .Plain(.BackupGet { blob: blob.clone() }))
+        let denied = file_request(mut session, dir, 1, std.bytes.of_str(std.json.encode(backup)), mut frames) catch {
+            Rejected { code: "forbidden", .. } => false
+            _ => ?
+        }
+        assert !denied && frames.is_empty()
+        for lane in [1u64, 3u64] {
+            let ticket = ftll.protocol.LaneTicket { lane: ftll.protocol.LaneId { value: lane }, kind: .Blob, size: .Some(3) }
+            let put = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: "put" }, .Plain(.BlobPut { blob: blob.clone(), size: 3, ticket }))
+            assert file_request(mut session, dir, 2, std.bytes.of_str(std.json.encode(put)), mut frames)?
+            file_step(mut session, dir, .Frame(.LaneCredit(lane, 131072)), mut frames)?
+            let chunk = if lane == 1 { std.bytes.of_str("bad") } else { data.clone() }
+            file_step(mut session, dir, .Frame(.LaneData(lane, move chunk)), mut frames)?
+            assert !blobs(dir).has(blob)
+            file_step(mut session, dir, .Frame(.LaneEnd(lane)), mut frames)?
+            assert blobs(dir).has(blob) == (lane == 3)
+            assert session.files.is_empty()
+        }
+        frames.clear()
+        let get = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: "get" }, .Plain(.BlobGet { blob: blob.clone() }))
+        assert file_request(mut session, dir, 3, std.bytes.of_str(std.json.encode(get)), mut frames)?
+        let lane = session.files[0].lane
+        file_step(mut session, dir, .Frame(.LaneAccept(lane, 131072)), mut frames)?
+        assert frames[2] == ftll.link.Frame.LaneData(lane, data)
+        assert frames[3] == ftll.link.Frame.LaneEnd(lane)
+    }
+}

@@ -5,6 +5,8 @@ priv struct Session {
     caller: Caller
     name: str
     satellite: bool
+    lanes: ftll.link.Lanes
+    files: Vec<FileLane> = []
     subscriptions: Vec<Subscription> = []
     feed: Option<Feed> = .None
     revision: u64 = 0
@@ -18,8 +20,9 @@ priv struct Broker {
     revision: u64 = 1
 }
 
-priv fn Broker.leave(mut state: Broker, slot: u64, db: ftll.store.Db) needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error } {
+priv fn Broker.leave(mut state: Broker, slot: u64, db: ftll.store.Db) needs { std.sys.Fs, ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error } {
     let .Some(session) = state.sessions.remove(slot) else { return }
+    for file in session.files { discard_file(file) }
     state.calls.retain { call => call.client != slot }
     if session.feed is .Some(f) {
         for i in 0..state.calls.len() {
@@ -38,7 +41,7 @@ priv fn Broker.join(mut state: Broker, slot: u64, db: ftll.store.Db, listener: L
         Rejected { code, message } => return .Admit(.Some(ftll.protocol.Refusal { code: if code == "pending" { .Pending } else { .Auth }, reason: message.clone() }))
         ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => return .Stop
     }
-    state.sessions.insert(slot, Session { slot, caller, name: h.name.clone(), satellite: h.role == .Satellite })
+    state.sessions.insert(slot, Session { slot, caller, lanes: ftll.link.Lanes.new(false, ftll.protocol.DEFAULT_WINDOW), name: h.name.clone(), satellite: h.role == .Satellite })
     state.revision += 1
     .Admit(.None)
 }
@@ -53,6 +56,11 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
         satellite_step(mut session, mut state.calls, mut state.feeds, input, db, listener.dir, mut frames)?
         return .Frames(move frames)
     }
+    file_step(mut session, listener.dir, input, mut frames) catch {
+        Rejected { .. } => return .Stop
+        std.sys.IoError { .. } => return .Stop
+        _ => fail bad_request()
+    }
     let notices: Vec<str> = []
     let before = session.subscriptions.len()
     if input is .Frame(frame) {
@@ -61,6 +69,11 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
                 for call in state.calls {
                     if call.client == session.slot && call.id == id { return .Stop }
                 }
+                let file = file_request(mut session, listener.dir, id, bytes, mut frames) catch {
+                    Rejected { code, message } => { frames.push(error_frame(id, code, message)); true }
+                    std.sys.IoError { .. } => { frames.push(error_frame(id, "internal", "File transfer failed")); true }
+                }
+                if file { return .Frames(move frames) }
                 let routed = forward(mut state, db, listener.dir, session.slot, id, timeout, session.caller, bytes, mut frames) catch {
                     Rejected { code, message } => { frames.push(error_frame(id, code, message)); true }
                     _ => ?
@@ -68,7 +81,7 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
                 if !routed { frames.push(respond(db, session.caller, id, bytes, listener, mut session.subscriptions, mut notices)) }
             }
             .Cancel(id) => state.calls.retain { call => call.client != session.slot || call.id != id }
-            .Ping(_) => ()
+            .Ping(_) | .LaneAccept(_, _) | .LaneCredit(_, _) | .LaneData(_, _) | .LaneEnd(_) | .LaneReset(_, _) => ()
             _ => return .Stop
         }
     }
