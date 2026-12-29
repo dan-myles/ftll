@@ -27,12 +27,13 @@ rows block cutover.
 | session_file.rs | session_file.blood | Selected file import and format allowlists |
 | userdata.rs | userdata.blood | Bounded reads, atomic replacement and batched writes with receipts. Host shutdown flush missing |
 | userdata/print.rs | dropped | Rune sidebar pixel cache has no consumer in Blood |
-| app_update.rs | app_update.blood | Partial. Version refusal, exact signed download, consent-time recheck and rollback. Paired fleet offers and consent. Missing same-protocol build replacement and signed fake server test |
+| app_update.rs | app_update.blood | Partial. Version refusal, exact signed download, consent-time recheck and rollback. Paired fleet offers and consent. Same-protocol install_bundle checks the full CLI digest. Missing host wiring for this path and signed fake server test |
 | this_mac.rs | this_mac.blood | Survey, stop, role change and removal. Removal not exercised |
 | stage.rs | media.blood | Stage frames, orbit and view replay |
 | screen.rs | media.blood | Device screen bytes and input |
 
 MachineKey uses an in-memory Fs adapter for base32 keychain values.
+needs ftll.release: signed application fixture for a fake release server. The client tests use a temporary ditto archive to check version, build, tamper refusal, rollback and replacement.
 needs ftll.protocol: a public TerminalDecoder constructor to reuse the wire decoder.
 needs ftll.ui: asynchronous preference replies, navigation by thread ID. Live preferences other than release consent currently return Unavailable.
 
