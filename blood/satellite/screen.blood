@@ -1,0 +1,107 @@
+namespace ftll.satellite
+
+// A viewer can close its input half and keep watching. Leave one read on
+// the relay so a reset still interrupts a quiet simulator's HTTP stream.
+priv fn viewer_read(receiver: view std.sync.Receiver<Work>, rpc: ConstructRpc, slot: u64, action: LaneAction, stop: std.tasks.CancelSource)
+    -> LaneResult fails { ftll.blobs.Error } {
+    let reply = std.sync.Channel.new<LaneResult>(1)
+    defer std.sync.Channel.release(move reply)
+    if !queue_lane(rpc,slot,action,std.u64.MAX,reply) { fail .Closed }
+    while !receiver.is_closed() && !stop.is_cancelled() {
+        match reply.recv_timeout(500000000) {
+            .Ok(result) => return result.clone()
+            .Err(.Closed) => fail .Closed
+            .Err(.Timeout) => ()
+        }
+    }
+    fail .Closed
+}
+
+priv fn screen_input(receiver: view std.sync.Receiver<Work>, handle: view std.sync.Shared<std.sync.Mutex<ConstructRpc>>, slot: u64, id: u64, stop: std.tasks.CancelSource,
+    simlock: ftll.devices.Simlock, lease: str)
+    needs { ftll.devices.Network, std.sys.TlsRoots, std.sys.Random } {
+    defer stop.cancel()
+    let rpc = std.sync.Shared.with_mutex(handle) { mut client => client.share() }
+    defer ConstructRpc.release(move rpc)
+    let controls = ftll.devices.Inputs.new()
+    let socket: Option<http.WsConn> = .None
+    defer { if move socket is .Some(ws) { http.WsConn.abort(move ws) } }
+    let enabled = true
+    loop {
+        let .Ok(frame) = try viewer_read(receiver,rpc,slot,.Receive(id),stop) else { return }
+        if frame is .End {
+            let _ = viewer_read(receiver,rpc,slot,.Monitor(id),stop) ?? .End
+            return
+        }
+        let .Data(bytes) = frame else { return }
+        let offset: u64 = 0
+        while offset < bytes.len() {
+            let .Ok(message) = try controls.next(bytes,mut offset) else { return }
+            let .Some(data) = message else { break }
+            if !enabled { continue }
+            let candidate: Option<http.WsConn> = match move socket {
+                .Some(existing) => .Some(move existing)
+                .None => try simlock.input(lease)
+            }
+            if move candidate is .Some(ws) {
+                let sent: Option<()> = try ws.send_binary(data,std.sys.Clock.now()+30000000000)
+                if sent.is_none() { enabled = false }
+                socket = .Some(move ws)
+            } else { socket = .None; enabled = false }
+        }
+    }
+}
+
+priv fn screen_seat(data: str) -> std.os.Fd needs { std.sys.Fs } fails { ftll.protocol.RpcError } {
+    for index in 0..4u64 {
+        let fd = host_lock("$data/.screen-$index") catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => continue
+            _ => fail ftll.protocol.RpcError.internal("Cannot reserve a screen reader")
+        }
+        return move fd
+    }
+    fail move_conflict("All screen readers are busy")
+}
+
+priv fn watch_screen(worker: Worker, rpc: ConstructRpc, slot: u64, request: u64, lease: str)
+    needs { std.sys.Fs, std.sys.Env, ftll.devices.Network, http.Tls, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks }
+    fails { ftll.protocol.RpcError } {
+    let seat = screen_seat(worker.data)?
+    defer std.sys.Fs.close_quiet(move seat)
+    let simlock = simlock_source(worker.data)?
+    let stream = simlock.screen(lease) catch { _ => fail move_conflict("Simlock could not open this lease") }
+    defer http.HttpStream.close(move stream)
+    let ticket = offer_lane(rpc,slot,.Screen,.None) catch { _ => fail move_conflict("Cannot offer a screen lane") }
+    let id = ticket.lane.value
+    let sent = answer(request,.Fleet(.Watching { ticket }))
+    let complete = false
+    defer { if !complete { let _ = lane_call(rpc,slot,.Reset(id),lane_limit()) ?? .End } }
+    if (try lane_call(rpc,slot,.Answer(move sent),lane_limit())).is_err() { return }
+    if (try lane_call(rpc,slot,.Ready(id),lane_limit())).is_err() { return }
+    let stop = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    let handle = std.sync.Shared.new_mutex(rpc.share())
+    defer release_tool_client(move handle)
+    let receiver = worker.receiver.share()
+    defer std.sync.Receiver.release(move receiver)
+    scope {
+        let input = fork { screen_input(receiver,handle,slot,id,stop,simlock,lease) }
+        defer { stop.cancel(); std.tasks.Task.cancel(move input) }
+        while !stop.is_cancelled() {
+            let .Ok(chunk) = try stream.next_chunk_with_cancel(stop.token()) else { return }
+            let .Some(bytes) = chunk else {
+                complete = (try lane_call(rpc,slot,.FinishViewer(id),lane_limit())).is_ok()
+                return
+            }
+            if (try lane_write(rpc,slot,id,bytes,lane_limit())).is_err() { return }
+        }
+    }
+}
+
+priv fn screen_job(worker: Worker, slot: u64, request: u64, lease: str)
+    needs { std.sys.Fs, std.sys.Env, ftll.devices.Network, http.Tls, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks } {
+    let .Some(client) = worker.rpc else { return }
+    watch_screen(worker,client,slot,request,lease) catch { error => {
+        let _ = lane_call(client,slot,.Answer(failure(request,error)),lane_limit()) ?? .End
+    } }
+}

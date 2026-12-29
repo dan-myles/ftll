@@ -12,8 +12,10 @@ priv enum LaneAction {
     Accept(ftll.protocol.LaneTicket)
     Send(u64,Vec<u8>)
     Receive(u64)
+    Monitor(u64)
     Ready(u64)
     Finish(u64)
+    FinishViewer(u64)
     Reset(u64)
     Answer(ftll.link.Frame)
 }
@@ -90,9 +92,19 @@ priv fn lane_step(mut bridge: Bridge, action: LaneAction, mut link: ftll.link.Li
             bridge.buffers.insert(id,move buffer)
             return .None
         }
+        .Monitor(id) => {
+            if !bridge.buffers.contains(id) { fail .LaneReset("Lane closed") }
+            return .None
+        }
         .Ready(id) => {
             let .Some(buffer) = bridge.buffers.get_view(id) else { fail .LaneReset("Lane closed") }
             if !buffer.ready { return .None }
+        }
+        .FinishViewer(id) => {
+            // The downstream capture ended. Drop any pending control read
+            // even if the viewer already ended its half of the stream.
+            let _ = bridge.buffers.remove(id)
+            if link.lanes.end(id,false)? is .Some(frame) { link.write(stream,frame)? }
         }
         .Finish(id) => {
             let .Some(buffer) = bridge.buffers.remove(id) else { fail .LaneReset("Lane closed") }
@@ -154,15 +166,19 @@ priv fn lane_call(rpc: ConstructRpc, slot: u64, action: LaneAction, until: u64) 
     if now >= until { fail .TimedOut }
     let reply = std.sync.Channel.new<LaneResult>(1)
     defer std.sync.Channel.release(move reply)
+    if !queue_lane(rpc,slot,action,until,reply) { fail .Closed }
+    let .Ok(frame) = reply.recv_timeout(until-now) else { fail .Closed }
+    move frame
+}
+
+priv fn queue_lane(rpc: ConstructRpc, slot: u64, action: LaneAction, until: u64, reply: view std.sync.Channel<LaneResult>) -> bool {
     let ok = std.sync.Shared.with_mutex(rpc.calls) { mut state =>
         if slot == 0 || state.slot != slot || state.lanes.len_linear() >= 128 { return false }
         state.lanes.push_linear(LaneJob { action: action.clone(), until, answer: reply.sink() })
         true
     }
-    if !ok { fail .Closed }
-    rpc.wake.wake()
-    let .Ok(frame) = reply.recv_timeout(until-now) else { fail .Closed }
-    move frame
+    if ok { rpc.wake.wake() }
+    ok
 }
 
 priv fn end_lane_job(move answer: std.sync.Sink<LaneResult>) {
