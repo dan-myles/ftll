@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import sys
+import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,6 +15,7 @@ history = {}
 counts = {}
 attempts = {}
 feeds = []
+subscribed = threading.Event()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -25,10 +27,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         if path.endswith("/log"):
-            self.wfile.write(b'data: {"type":"log.synced","seq":0}\n\n')
+            seq = counts.get(path.split("/")[-2], 0)
+            self.wfile.write(f'data: {{"type":"log.synced","seq":{seq}}}\n\n'.encode())
             return
         feed = queue.Queue()
         feeds.append(feed)
+        subscribed.set()
         feed.put([dict(type="server.connected", data={})])
         try:
             while True:
@@ -42,16 +46,26 @@ class Handler(BaseHTTPRequestHandler):
             pass
         finally:
             feeds.remove(feed)
+            if not feeds:
+                subscribed.clear()
 
     def prompt(self, sid, message):
+        if not subscribed.wait(timeout=30):
+            return
         interrupted = "INTERRUPT_FIXTURE" in json.dumps(message)
-        history.setdefault(sid, []).insert(0, dict(id=message["id"], type="user", text="Check the fixture"))
+        assistant = "msg_" + uuid.uuid4().hex
+        rows = [dict(id=message["id"], type="user", text="Check the fixture")]
+        if not interrupted:
+            rows.insert(0, dict(id=assistant, type="assistant", content=[dict(type="text", text="ORCHID")]))
+        outcome = "interrupted" if interrupted else "succeeded"
+        rows.insert(0, dict(id="msg_" + uuid.uuid4().hex, type="idle", outcome=outcome))
+        history[sid] = rows + history.get(sid, [])
         tokens = dict(input=90, output=20, reasoning=5, cache=dict(read=7, write=3))
         events = [
             ("execution.started", {}),
             ("inbox.delivered", dict(inboxID=message["id"])),
             ("step.ended", dict(tokens=tokens)),
-            ("text.ended", dict(assistantMessageID="msg_" + uuid.uuid4().hex, ordinal=0, text="ORCHID")),
+            ("text.ended", dict(assistantMessageID=assistant, ordinal=0, text="ORCHID")),
             ("step.ended", dict(tokens=tokens)),
             ("execution.succeeded", {}),
         ]
@@ -107,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
                     attempts[attempt] = "waiting"
             if self.command == "DELETE":
                 del attempts[attempt]
-                (Path(os.environ["HOME"]) / "fixture-cancelled").touch()
+                (Path(os.environ["TMPDIR"]) / "fixture-cancelled").touch()
                 data = {}
             else:
                 data = dict(status="pending" if attempts[attempt] == "waiting" else attempts[attempt])
@@ -135,6 +149,10 @@ class Handler(BaseHTTPRequestHandler):
                 history[child] = [dict(item, id="msg_" + uuid.uuid4().hex) for item in history.get(sid, [])]
             elif path.endswith("/message"):
                 data = history.get(sid, [])
+                if "type=user" in self.path:
+                    data = [item for item in data if item["type"] == "user"]
+                if "order=asc" in self.path:
+                    data = data[::-1]
             elif path.endswith(("/permission", "/inbox", "/form", "/children")):
                 data = []
             elif path.endswith("/move"):

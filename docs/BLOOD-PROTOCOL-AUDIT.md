@@ -15,39 +15,45 @@ The report compares reply variants and error codes only. Subscriptions check adm
 A synthetic key and label are distinct. The blob transfer completes on its own lane.
 Some probes share state, so a difference in one command can affect later ones.
 
-## Results at 99cf86b9c
+Before the fixture sweep, both servers run the same workflows against
+`scripts/blood-audit-agent`, a loopback OpenCode stand-in. The audit checks that
+a fork and side chat contain the completed assistant response, the regenerated
+title is stored, and the suggestion and Git commit subject match the generated
+text. A second turn is interrupted and must complete after resume.
 
-All four runs completed every request and receipt check. Thread reorder, which
-had stopped an earlier build, passed in both modes after 3e73372d3.
+Three separate sign-ins use attempt IDs issued by the stand-in. The audit
+checks code submission, polling from pending to complete, and receipt of the
+cancellation by the provider. A local bare repository supplies the clone.
+The audit compares its tip and file contents, then checks the stored project
+name, pin and archive timestamp. These workflows use no external accounts.
+
+## Results at 2ca8fc8f6
+
+Both servers completed all the workflows and all 367 requests per mode. Every
+receipt replayed. No request succeeded only in Rust, and no response used the
+satellite's generic unsupported-command message.
 
 | OpenCode | Requests per server | Different replies | Only Rust accepted | Only Blood accepted | Both refused differently |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Enabled | 367 | 95 | 8 | 5 | 82 |
-| Disabled | 367 | 104 | 4 | 5 | 95 |
+| Enabled | 367 | 75 | 0 | 4 | 71 |
+| Disabled | 367 | 85 | 0 | 4 | 81 |
 
-At this revision, a user could not archive a project, pin it, change its identity,
-or schedule a thread to resume at a given time. With OpenCode, a user also could
-not get a thread suggestion. The other three Rust successes used synthetic sign-in
-flow IDs. Blood reported expiry instead of returning a sign-in state or accepting
-cancellation. This probe cannot establish whether a real login would fail.
+Blood returned login choices in both modes when Rust refused. With OpenCode,
+Blood also accepted a slash command, queued a message and shelved a thread.
+Without OpenCode, Blood returned a Chief thread, slash commands and usage
+limits where Rust returned backend errors. These differences may affect the
+controls or errors shown to the user. A repeat of the disabled sweep produced
+one additional difference between refusals. Both sweeps had zero Rust-only
+successes.
 
-Both servers rejected setup repair, manual resume and OpenCode update in the
-fixture. Blood had no handler for those requests. Git publication without an
-account returned unreachable instead of unsupported. The other Git commands,
-issue linking, clone, script and project creation probes matched.
-
-Blood returned a Drive list for an unknown captain and login choices when Rust
-refused. With OpenCode, Blood accepted a slash command Rust rejected. Later in
-the sequence Blood accepted a queued message and shelved a thread Rust could no
-longer find. Without OpenCode, Blood also returned a Chief thread, commands and
-usage limits when Rust reported a backend error. These response types may change
-the controls or errors shown to the user. Many other differences are internal
-operations that both servers refused when submitted as a client.
+This measures the listed workflows and one input per request in each mode.
+It cannot establish parity for every input, background job or subscription
+update. For example, this comparison does not measure Git refresh timing or
+automatic cleanup of archived worktrees.
 
 ## Differences
 
 An empty cell indicates matching replies in that mode. Each pair lists Rust first.
-The suffix `unrouted` identifies the satellite's generic unsupported-command response.
 
 | Request | With OpenCode | Without OpenCode |
 | --- | --- | --- |
@@ -65,13 +71,9 @@ The suffix `unrouted` identifies the satellite's generic unsupported-command res
 | `canvas.act` | err.not_found → err.bad_request | err.not_found → err.bad_request |
 | `canvas.clear` | err.not_found → err.bad_request | err.not_found → err.bad_request |
 | `canvas.describe` | err.not_found → err.bad_request | err.not_found → err.bad_request |
-| `captain.drive_history` | err.not_found → err.bad_request | err.not_found → err.bad_request |
-| `captain.drive_list` | err.not_found → ok.captain.drive | err.not_found → ok.captain.drive |
-| `captain.drive_read` | err.not_found → err.bad_request | err.not_found → err.bad_request |
 | `chief.open` |  | err.backend → ok.chief.chief |
-| `chief.undo_idea` | err.conflict → err.not_found | err.conflict → err.not_found |
 | `command.list` |  | err.backend → ok.slash_commands |
-| `command.run` | err.conflict → ok.message_sent | err.backend → err.unsupported |
+| `command.run` | err.conflict → ok.message_sent |  |
 | `config.apply` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
 | `credentials.apply` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
 | `credentials.check` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
@@ -92,25 +94,21 @@ The suffix `unrouted` identifies the satellite's generic unsupported-command res
 | `feedback.merge` | err.bad_request → err.conflict | err.bad_request → err.conflict |
 | `feedback.task` | err.not_found → err.conflict | err.not_found → err.conflict |
 | `files.open` | err.bad_request → err.internal | err.bad_request → err.internal |
-| `git.publish` | err.unsupported → err.unreachable | err.unsupported → err.unreachable |
 | `issue.act` | err.unsupported → err.conflict | err.unsupported → err.conflict |
 | `issue.list` | err.unsupported → err.conflict | err.unsupported → err.conflict |
 | `issue.view` | err.unsupported → err.conflict | err.unsupported → err.conflict |
-| `message.send` | err.not_found → ok.message_queued | err.backend → err.unsupported |
+| `message.send` | err.not_found → ok.message_queued |  |
 | `placement.repo_add` | err.unreachable → err.conflict | err.unreachable → err.conflict |
 | `pr.act` | err.unsupported → err.conflict | err.unsupported → err.conflict |
 | `pr.diff` | err.unsupported → err.conflict | err.unsupported → err.conflict |
 | `pr.list` | err.unsupported → err.conflict | err.unsupported → err.conflict |
 | `pr.view` | err.unsupported → err.conflict | err.unsupported → err.conflict |
-| `project.archive` | ok.accepted → err.unsupported:unrouted | ok.accepted → err.unsupported:unrouted |
-| `project.identity` | ok.accepted → err.unsupported:unrouted | ok.accepted → err.unsupported:unrouted |
-| `project.pin` | ok.accepted → err.unsupported:unrouted | ok.accepted → err.unsupported:unrouted |
 | `provider.account` |  | err.backend → err.unsupported |
 | `provider.list` |  | err.backend → err.unsupported |
 | `provider.sign_in` |  | err.backend → err.unsupported |
-| `provider.sign_in_cancel` | ok.accepted → err.expired | err.backend → err.unsupported |
-| `provider.sign_in_code` | ok.provider.sign_in_state → err.expired | err.backend → err.unsupported |
-| `provider.sign_in_wait` | ok.provider.sign_in_state → err.expired | err.backend → err.unsupported |
+| `provider.sign_in_cancel` |  | err.backend → err.unsupported |
+| `provider.sign_in_code` |  | err.backend → err.unsupported |
+| `provider.sign_in_wait` |  | err.backend → err.unsupported |
 | `provision.delete` | err.not_found → err.bad_request | err.not_found → err.bad_request |
 | `provision.drain` | err.not_found → err.bad_request | err.not_found → err.bad_request |
 | `provision.resume` | err.not_found → err.bad_request | err.not_found → err.bad_request |
@@ -125,11 +123,11 @@ The suffix `unrouted` identifies the satellite's generic unsupported-command res
 | `repos.send` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
 | `run.interrupt` |  | err.backend → err.unsupported |
 | `scene_watch` | err.not_found → err.unsupported | err.not_found → err.unsupported |
-| `setup.fix` | err.backend → err.unsupported:unrouted | err.backend → err.unsupported:unrouted |
+| `setup.fix` | err.backend → err.conflict | err.backend → err.unsupported |
 | `subscribe_live` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
 | `subscribe_log` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
 | `thread.clear` | err.not_found → err.conflict | err.backend → err.unsupported |
-| `thread.compact` | err.not_found → err.conflict | err.backend → err.unsupported |
+| `thread.compact` | err.not_found → err.conflict |  |
 | `thread.configure` |  | err.backend → err.unsupported |
 | `thread.delete` | err.not_found → err.conflict |  |
 | `thread.fork` |  | err.backend → err.unsupported |
@@ -138,14 +136,10 @@ The suffix `unrouted` identifies the satellite's generic unsupported-command res
 | `thread.move` |  | err.bad_request → err.not_found |
 | `thread.move_project` | err.not_found → err.conflict |  |
 | `thread.regenerate_title` | err.backend → err.conflict | err.backend → err.conflict |
-| `thread.resume` | err.conflict → err.unsupported:unrouted | err.backend → err.unsupported:unrouted |
-| `thread.resume_at` | ok.accepted → err.unsupported:unrouted | ok.accepted → err.unsupported:unrouted |
+| `thread.resume` |  | err.backend → err.conflict |
 | `thread.rewind` | err.not_found → err.conflict | err.backend → err.not_found |
 | `thread.shelve` | err.not_found → ok.placed |  |
 | `thread.side_chat` |  | err.backend → err.unsupported |
-| `thread.suggest` | ok.suggestion → err.unsupported:unrouted | err.backend → err.unsupported:unrouted |
-| `tool.answer` | err.not_found → err.bad_request | err.not_found → err.bad_request |
-| `tool.secret_answer` | err.conflict → err.bad_request | err.conflict → err.bad_request |
 | `transfer.abandon` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
 | `transfer.export` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
 | `transfer.freeze` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
@@ -153,8 +147,4 @@ The suffix `unrouted` identifies the satellite's generic unsupported-command res
 | `transfer.release` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
 | `transfer.thaw` | err.bad_request → err.unsupported | err.bad_request → err.unsupported |
 | `update.app` | err.unsupported → err.conflict | err.unsupported → err.conflict |
-| `update.apply` | err.bad_request → err.auth | err.bad_request → err.auth |
-| `update.fleet` | err.bad_request → err.conflict | err.bad_request → err.conflict |
-| `update.opencode` | err.unsupported → err.unsupported:unrouted | err.unsupported → err.unsupported:unrouted |
-| `update.release` | err.bad_request → err.auth | err.bad_request → err.auth |
 | `usage.limits` |  | err.backend → ok.usage_limits |
