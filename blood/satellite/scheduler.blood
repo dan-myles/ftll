@@ -1,0 +1,151 @@
+namespace ftll.satellite
+
+priv struct WaitingCall {
+    call: MachineCall
+    replies: Vec<(u64,u64)>
+    thread: ftll.protocol.ThreadId
+}
+
+priv struct Scheduler {
+    state: Orchestrator
+    clients: Map<u64,Connection> = Map.new()
+    pending: Map<ftll.protocol.RequestId,WaitingCall> = Map.new()
+    waiting: std.VecDeque<ftll.protocol.RequestId> = std.VecDeque.new()
+    active: u64 = 0
+}
+
+priv fn gate(command: ftll.protocol.Command, request: ftll.protocol.RequestId) -> ftll.protocol.ThreadId {
+    match command.target() {
+        .Thread(thread) => thread.clone()
+        .Project(project) => ftll.protocol.ThreadId { value: "project/${project.value}" }
+        _ => ftll.protocol.ThreadId { value: "request/${request.value}" }
+    }
+}
+
+priv fn submit(mut run: Scheduler, slot: u64, rpc: u64, call: MachineCall) -> Option<ReadResult> {
+    if run.pending.remove(call.request) is .Some(current) {
+        if current.replies.len() >= 64 {
+            run.pending.insert(call.request.clone(),move current)
+            return .Some(.Frames(slot,[failure(rpc,ftll.protocol.RpcError.internal("Too many waiting clients"))],false))
+        }
+        current.replies.push((slot,rpc))
+        run.pending.insert(call.request.clone(),move current)
+        return .None
+    }
+    if run.pending.len() >= 256 { return .Some(.Frames(slot,[failure(rpc,ftll.protocol.RpcError.internal("Command queue full"))],false)) }
+    let thread = gate(call.command,call.request)
+    run.pending.insert(call.request.clone(),WaitingCall { thread: move thread, call: call.clone(), replies: [(slot,rpc)] })
+    run.waiting.push_back(call.request.clone())
+    .None
+}
+
+priv fn complete(mut run: Scheduler, listener: Listener, request: ftll.protocol.RequestId, outcome: str)
+    fails { ftll.link.LinkError, ftll.store.Error } {
+    let .Some(current) = run.pending.remove(request) else { fail ftll.store.Error.Invalid }
+    run.state.release(current.thread,request)
+    for (slot,rpc) in current.replies {
+        if run.clients.contains(slot) { listener.deliver(.Frames(slot,[replay(rpc,outcome)?],false))? }
+    }
+}
+
+priv fn immediate(db: ftll.store.Db, call: MachineCall, now: i64) -> Option<QueueResult> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    match call.command {
+        .Core(.QueueUpdate { thread, id, text }) => .Some(change_queue(db,call.request,thread,id,.Update(text.clone()),now)?)
+        .Core(.QueueMove { thread, id, to }) => .Some(change_queue(db,call.request,thread,id,.Move(to),now)?)
+        .Core(.QueueRemove { thread, id }) => .Some(change_queue(db,call.request,thread,id,.Remove,now)?)
+        .Core(.DeliveryDiscard { thread, item }) => .Some(discard_delivery(db,call.request,thread,item,now)?)
+        _ => .None
+    }
+}
+
+priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queue: std.sync.Channel<Work>, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.link.LinkError } {
+    let count = run.waiting.len()
+    for _ in 0..count {
+        if run.active >= 16 { return }
+        let .Some(request) = run.waiting.pop_front() else { break }
+        let .Some(pending) = run.pending.get_view(request) else { fail ftll.store.Error.Invalid }
+        if run.state.reserve(pending.thread,request) != .Start {
+            run.waiting.push_back(move request)
+            continue
+        }
+        if db.receipt(request.value)? is .Some(previous) {
+            complete(mut run,listener,request,previous)?
+            continue
+        }
+        if immediate(db,pending.call,now)? is .Some(result) {
+            if result.withdraw is .Some(job) && queue.try_send(.Withdraw(job.clone())) is .Err(_) { fail ftll.link.LinkError.Closed }
+            complete(mut run,listener,request,result.outcome)?
+            continue
+        }
+        let task = plan_call(db,pending.call) catch {
+            ftll.protocol.RpcError { code, message } => {
+                let outcome = refuse_call(db,request,ftll.protocol.RpcError { code, message: message.clone() })?
+                complete(mut run,listener,request,outcome)?
+                continue
+            }
+            e => fail e
+        }
+        if queue.try_send(.Prepare(request.clone(),move task)) is .Err(_) { fail ftll.link.LinkError.Closed }
+        run.active += 1
+    }
+}
+
+priv fn dispatch_send(db: ftll.store.Db, message: PreparedMessage, queue: std.sync.Channel<Work>)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.link.LinkError } {
+    let run = db.optional("SELECT i.run FROM items i JOIN outbox o ON o.item=i.id WHERE i.id=?1 AND i.thread=?2 AND o.message=?3 AND o.sent=0 AND o.failed IS NULL AND o.discarded=0 AND o.queued IS NULL AND o.stopped=0",
+        [.Text(message.item.value.clone()),.Text(message.thread.id.value.clone()),.Text(message.message.clone())])?
+    let .Some(id) = run else { return }
+    let intent: ftll.backend.Intent = if id == message.run.id.value { .Start } else { .Steer }
+    let row = Outbound { item: message.item.clone(), thread: message.thread.id.clone(), message: message.message.clone(),
+        session: message.session.clone(), text: message.resolved.prompt_text(message.text), attachments: message.resolved.files.clone() }
+    let job = DeliveryJob { thread: message.thread.id.clone(), run: ftll.protocol.RunId { value: id.clone() }, item: message.item.clone(),
+        session: ftll.backend.SessionId { value: message.session.clone() }, message: ftll.backend.MessageRef { value: message.message.clone() },
+        prompt: row.prompt(intent,false) }
+    if queue.try_send(.Deliver(move job)) is .Err(_) { fail ftll.link.LinkError.Closed }
+}
+
+priv fn delivery_done(db: ftll.store.Db, job: DeliveryJob, result: Result<(),ftll.backend.BackendError>, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let args: Vec<ftll.store.Value> = [.Text(job.item.value.clone()),.Text(job.message.value.clone()),.Text(job.session.value.clone())]
+    let eligible = "item=?1 AND message=?2 AND session=?3 AND discarded=0 AND queued IS NULL AND failed IS NULL"
+    if result is .Ok(_) {
+        let _ = db.execute("UPDATE outbox SET sent=1 WHERE $eligible",args)?
+        let _ = db.execute("DELETE FROM outbox WHERE item=?1 AND sent=1 AND NOT EXISTS(SELECT 1 FROM runs WHERE id=?2 AND status='running')",[.Text(job.item.value.clone()),.Text(job.run.value.clone())])?
+    } else if result is .Err(e) && !e.backend_ends_run() && db.integer("SELECT count(*) FROM outbox WHERE $eligible",args)? != 0 {
+        let err = backend_error(e)
+        let _ = append_event(db,.DeliveryFailed { thread: job.thread.clone(), item: job.item.clone(), error: err.message.clone(), refused: e is .Refused(_) },now)?
+        if job.prompt.intent == .Start { finish_run(db,job.thread,job.run,.Failed { message: err.message.clone() },now)? }
+    }
+    db.commit()?
+}
+
+priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queue: std.sync.Channel<Work>, done: Completion, now: i64)
+    needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, MachineServices } fails { ftll.store.Error, ftll.link.LinkError } {
+    match done {
+        .Prepared(request,result) => {
+            run.active -= 1
+            let .Some(pending) = run.pending.get_view(request) else { fail ftll.store.Error.Invalid }
+            let outcome = match result {
+                .Err(error) => refuse_call(db,request,error)?
+                .Ok(prepared) => {
+                    let receipt = commit_call(db,pending.call,prepared,now,run.state.limit) catch {
+                        ftll.protocol.RpcError { code, message } => refuse_call(db,request,ftll.protocol.RpcError { code, message: message.clone() })?
+                        e => fail e
+                    }
+                    if prepared is .Message(message,_) && receipt.starts_with("{\"Ok\":") { dispatch_send(db,message,queue)? }
+                    if prepared is .Created(created) && receipt.starts_with("{\"Err\":") {
+                        if queue.try_send(.Cleanup(created.session.clone())) is .Err(_) { fail ftll.link.LinkError.Closed }
+                    }
+                    move receipt
+                }
+            }
+            complete(mut run,listener,request,outcome)?
+        }
+        .Delivered(job,result) => delivery_done(db,job,result,now)?
+        .Unanswered(reply) => run.state.failed_reply(db,reply,now)?
+        .WorkerError(error) => fail ftll.link.LinkError.Protocol(error.message.clone())
+    }
+}

@@ -32,10 +32,10 @@ typed data for transfer landing when needed.
 | src/projects.rs | projects.blood |
 | src/threads.rs | threads.blood |
 | src/queue.rs | threads.blood and queue.blood |
-| src/orchestrator.rs | orchestrator.blood, events.blood, periods.blood and recovery.blood commit batches with checkpoints. Missing worker loop and independent run scheduling. |
+| src/orchestrator.rs | orchestrator.blood, events.blood, periods.blood and recovery.blood commit batches with checkpoints. scheduler.blood, service.blood and workers.blood run the command pool and gate each thread. Missing independent run scheduling and delivery ordering across concurrent steers. |
 | src/orchestrator/slots.rs | admission.blood reads the next durable ticket. Missing drain scheduling. |
 | src/orchestrator/composer.rs | admission.blood commits new messages. queue.blood edits, moves, removes and discards. Missing retries, send now and slash commands. |
-| src/approvals/mod.rs | approvals.blood handles policy admission, answer limits, update holds and status. answers.blood prepares, sends and commits decisions. Missing worker scheduling. |
+| src/approvals/mod.rs | approvals.blood handles policy admission, answer limits, update holds and status. answers.blood prepares, sends and commits decisions. workers.blood schedules responses. Missing question file integration. |
 | src/orchestrator/import.rs | import.blood |
 | src/server/mod.rs | handshake.blood accepts loopback clients. connection.blood decodes requests and restricts log subscriptions to the construct. |
 | src/server/subscriptions.rs | subscriptions.blood reads snapshots, resumes cursors and pages the log. Missing live worker scheduling. |
@@ -52,9 +52,9 @@ The following files still need implementation or registration.
 
 | Rust satellite | Missing |
 | --- | --- |
-| src/lib.rs, src/server/mod.rs | Worker scheduling and shutdown integration. server.blood runs ftll.link.Host on a native thread. reader.blood services reads and dispatch.blood prepares commands. |
+| src/lib.rs, src/server/mod.rs | Missing startup integration. server.blood runs ftll.link.Host on a native thread. reader.blood services reads and dispatch.blood prepares commands. |
 | src/orchestrator/activity.rs, src/orchestrator/idle.rs | Activity and settlement workers |
-| src/orchestrator/resume.rs, src/backends.rs | Backend supervision and reconciliation |
+| src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. Missing backend supervision and full reconciliation |
 | src/deferred.rs, src/hub.rs, src/handoff.rs | Deferred requests, hub and handoff |
 | src/trace.rs, src/diagnose.rs, src/doctor.rs, src/mcp.rs | Diagnostics and agent tools |
 | files, attachments, artifacts | File dispatch, writer locks, scheduling and publication |

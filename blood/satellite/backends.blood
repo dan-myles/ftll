@@ -1,0 +1,43 @@
+namespace ftll.satellite
+
+// --no-opencode leaves stored threads readable. Every agent operation refuses.
+pub layer WithoutAgent: ftll.backend.Backend {
+    fn id() -> str { "disabled" }
+    fn capabilities() -> ftll.backend.Capabilities {
+        ftll.backend.Capabilities {
+            interrupt: false, permissions: false, multiple_accounts: false, thread_login: .None, custom_mcp_tools: false,
+            generate_title: false, fork: false, generate_text: false, candidate_turns: false, session_context: false,
+            providers: false, steer: false, compact: false, rewind: false, slash_commands: false, persistent_goals: false,
+            skills: false, usage_limits: false, credentials: false, session_transfer: false,
+        }
+    }
+    fn version() -> str fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn start_session(request: ftll.backend.StartSession) -> ftll.backend.SessionId fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn send(session: ftll.backend.SessionId, run: ftll.protocol.RunId, message: ftll.backend.MessageRef, prompt: ftll.backend.Prompt) -> () fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn new_message_ref() -> ftll.backend.MessageRef { ftll.backend.MessageRef { value: "" } }
+    fn interrupt(session: ftll.backend.SessionId, run: ftll.protocol.RunId) -> () fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn answer_approval(session: ftll.backend.SessionId, approval: ftll.protocol.ApprovalId, decision: ftll.protocol.ApprovalDecision) -> () fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn answer_question(session: ftll.backend.SessionId, request: ftll.protocol.ApprovalId, answers: Option<Map<str, Vec<str>>>) -> () fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn prepare_session(session: ftll.backend.SessionId) -> () fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn run_command(session: ftll.backend.SessionId, run: ftll.protocol.RunId, name: str, arguments: str) -> () fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn compact(session: ftll.backend.SessionId, run: ftll.protocol.RunId) -> () fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn withdraw(session: ftll.backend.SessionId, message: ftll.backend.MessageRef) -> () fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn rewind(session: ftll.backend.SessionId, message: ftll.backend.MessageRef) -> () fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn delete_session(session: ftll.backend.SessionId) -> () fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn forget_session(session: ftll.backend.SessionId) { let _ = session }
+    fn fork_session(session: ftll.backend.SessionId, at: ftll.backend.ForkPoint) -> ftll.backend.Forked fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn set_title(session: ftll.backend.SessionId, title: str) -> () fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn generate_title(session: ftll.backend.SessionId) -> str fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn generate_text(session: ftll.backend.SessionId, prompt: str, model: Option<str>) -> ftll.backend.Generated fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn export_session(session: ftll.backend.SessionId) -> Vec<u8> fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn providers() -> ftll.backend.Providers fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn sign_in(step: ftll.backend.SignInStep) -> ftll.backend.SignInOutcome fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn account(provider: str, account: str, action: ftll.protocol.provider.AccountAction) -> () fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn set_context(session: ftll.backend.SessionId, context: Option<ftll.protocol.hub.project.Context>) -> () fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn configure(session: ftll.backend.SessionId, config: ftll.backend.SessionUpdate) -> () fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn credentials(op: ftll.backend.CredentialOp) -> ftll.backend.CredentialAnswer fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn models(directory: str) -> ftll.backend.Models fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn commands(directory: str) -> Vec<ftll.protocol.SlashCommand> fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn usage_limits(directory: str) -> Option<ftll.protocol.UsageLimits> fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+    fn import_session(request: ftll.backend.ImportSession) -> ftll.backend.ImportedSession fails { ftll.backend.BackendError } { fail .NotRunning("OpenCode") }
+}

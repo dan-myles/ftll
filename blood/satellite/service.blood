@@ -1,0 +1,70 @@
+namespace ftll.satellite
+
+pub fn Listener.events(listener: Listener) -> std.sync.Sink<ReadJob> { listener.jobs.sink() }
+
+priv fn close_events(move sender: std.sync.Sink<ReadJob>) { std.sync.Sink.release(move sender) }
+
+pub layer BackendEvents(move events: std.sync.Sink<ReadJob>): ftll.backend.EventSink {
+    let stream: std.sync.Sink<ReadJob> = move events
+    defer close_events(move stream)
+    fn emit(move event: ftll.backend.BackendEvent) {
+        let _ = stream.send(.Events([move event]))
+    }
+}
+
+priv fn backend_events(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel<Work>, events: Vec<ftll.backend.BackendEvent>, now: i64)
+    needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error } {
+    if events.is_empty() { return }
+    let session = events[0].session.value
+    let owner = db.optional("SELECT thread FROM sessions WHERE session=?1",[.Text(session.clone())])?
+    let .Some(id) = owner else { return }
+    let thread = ftll.protocol.ThreadId { value: id.clone() }
+    for job in run.state.receive_batch(db,thread,events,now)? {
+        if queue.try_send(.Automatic(job.clone())) is .Err(_) { run.state.failed_reply(db,job,now)? }
+    }
+}
+
+priv fn handle_job(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queue: std.sync.Channel<Work>, job: ReadJob)
+    needs { ftll.store.Sqlite, MachineServices, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.link.LinkError } {
+    let before = db.last_seq()?
+    let now = std.sys.Clock.wall().ns / 1000000
+    match job {
+        .Done(done) => finished(mut run,db,listener,queue,done,now)?
+        .Events(batch) => backend_events(mut run,db,queue,batch,now)?
+        _ => if read_job(db,mut run.clients,job)? is .Some(output) {
+            if output is .Command(slot,rpc,call) {
+                if submit(mut run,slot,rpc,call) is .Some(reply) { listener.deliver(move reply)? }
+            } else { listener.deliver(move output)? }
+        }
+    }
+    schedule(mut run,db,listener,queue,now)?
+    if db.last_seq()? == before { return }
+    let keys: Vec<u64> = []
+    for slot in run.clients.keys_view() {
+        if run.clients.get_view(slot) is .Some(conn) && !conn.feeds.is_empty() { keys.push(slot) }
+    }
+    for slot in keys {
+        if read_job(db,mut run.clients,.Refresh(slot))? is .Some(frames) { listener.deliver(move frames)? }
+    }
+}
+
+// Run from the process entry thread. It is the sole database writer. The
+// socket poller and blocking command workers wake it by sending channel jobs.
+pub fn serve(listener: Listener, db: ftll.store.Db, move state: Orchestrator)
+    needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc,
+        ftll.store.Sqlite, ftll.backend.Backend, MachineServices }
+    fails { ftll.store.Error, ftll.link.LinkError, std.sys.IoError } {
+    let queue = std.sync.Channel.new<Work>(256)
+    defer std.sync.Channel.release(move queue)
+    let workers = start_workers(16,queue,listener.jobs,state.max_mode)?
+    defer {
+        listener.jobs.close()
+        queue.close()
+        Vec.drain_with(move workers) { move worker => std.sys.Thread.join(move worker) }
+    }
+    let run = Scheduler { state: move state }
+    loop {
+        let job = listener.jobs.recv() catch { _ => fail ftll.link.LinkError.Closed }
+        handle_job(mut run,db,listener,queue,job)?
+    }
+}

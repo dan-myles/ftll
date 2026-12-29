@@ -1,0 +1,100 @@
+namespace ftll.satellite
+
+priv struct DeliveryJob {
+    thread: ftll.protocol.ThreadId
+    run: ftll.protocol.RunId
+    item: ftll.protocol.TurnItemId
+    session: ftll.backend.SessionId
+    message: ftll.backend.MessageRef
+    prompt: ftll.backend.Prompt
+}
+
+priv enum Work {
+    Prepare(ftll.protocol.RequestId, Preparation)
+    Deliver(DeliveryJob)
+    Automatic(AutomaticReply)
+    Withdraw(Withdrawal)
+    Cleanup(ftll.backend.SessionId)
+}
+
+priv enum Completion {
+    Prepared(ftll.protocol.RequestId, Result<Prepared,ftll.protocol.RpcError>)
+    Delivered(DeliveryJob, Result<(),ftll.backend.BackendError>)
+    Unanswered(AutomaticReply)
+    WorkerError(ftll.protocol.RpcError)
+}
+
+priv fn perform(work: Work, limit: Option<ftll.protocol.RuntimeMode>) -> Option<Completion>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices } {
+    match work {
+        .Prepare(request,job) => {
+            let value = try prepare_call(job,limit,std.sys.Clock.wall().ns/1000000)
+            .Some(.Prepared(request.clone(),move value))
+        }
+        .Deliver(job) => {
+            let result = try ftll.backend.Backend.send(job.session,job.run,job.message,job.prompt)
+            .Some(.Delivered(job.clone(),move result))
+        }
+        .Automatic(reply) => {
+            if (try reply.send()).is_err() { return .Some(.Unanswered(reply.clone())) }
+            .None
+        }
+        .Withdraw(job) => {
+            job.send() catch {
+                ftll.backend.BackendError.Unsupported { .. } => return .None
+                e => return .Some(.WorkerError(backend_error(e)))
+            }
+            .None
+        }
+        .Cleanup(session) => {
+            ftll.backend.Backend.delete_session(session) catch { e => return .Some(.WorkerError(backend_error(e))) }
+            .None
+        }
+    }
+}
+
+priv linear struct Worker {
+    env: std.sys.EnvMap
+    receiver: std.sync.Receiver<Work>
+    sender: std.sync.Sink<ReadJob>
+    limit: Option<ftll.protocol.RuntimeMode>
+}
+
+priv fn dispose_worker(move worker: Worker) {
+    let Worker { receiver, sender, .. } = move worker
+    std.sync.Receiver.release(move receiver)
+    std.sync.Sink.release(move sender)
+}
+
+priv fn work_loop(move worker: Worker)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices } {
+    defer dispose_worker(move worker)
+    provide { std.sys.Env.Fixed(worker.env.clone()) } {
+    loop {
+        let .Ok(job) = try worker.receiver.recv() else { return }
+        if perform(job,worker.limit) is .Some(done) {
+            if worker.sender.send(.Done(move done)) is .Err(_) { return }
+        }
+    }
+    }
+}
+
+priv fn start_workers(count: u64, queue: std.sync.Channel<Work>, jobs: std.sync.Channel<ReadJob>, limit: Option<ftll.protocol.RuntimeMode>)
+    -> Vec<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices }
+    fails { std.sys.IoError } {
+    let workers = Vec.new_linear<std.sys.Thread<()>>()
+    errdefer {
+        queue.close()
+        Vec.drain_with(move workers) { move thread => std.sys.Thread.join(move thread) }
+    }
+    let source = queue.with_receiver { r => r.share() }
+    defer std.sync.Receiver.release(move source)
+    for _ in 0..count {
+        let worker = Worker { env: std.sys.Env.snapshot(), receiver: source.share(), sender: jobs.sink(), limit }
+        match std.sys.Thread.spawn(move worker,{ move input => work_loop(move input) }) {
+            .Ok(thread) => workers.push_linear(move thread)
+            .Err(e) => { dispose_worker(move e.arg); fail e.error }
+        }
+    }
+    move workers
+}
