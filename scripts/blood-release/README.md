@@ -236,6 +236,14 @@ the updater reports a running turn. Each run first checks the satellite
 and project in a separate home without OpenCode. Use --missing to run only
 that check. Select systemd_only in the manual workflow to skip packaging.
 
+Run `python3 -Bu scripts/blood-release/automatic.py --foreground` to repeat
+the first two upgrades without a service manager. The test caps its soft
+process limit at 1024. Blood 0.0.26 budgets a quarter of that for OS threads
+and reserves two, reproducing the 254 carrier slots available on machines
+with up to 16 cores. A smaller `BLOOD_THREADS` changes how many tasks may
+run at once but leaves this ceiling unchanged. Use `--also-foreground` to
+run both checks from one set of builds.
+
 ## Restart with an existing thread
 
 Run `python3 -B scripts/blood-release/restart.py BEFORE AFTER` with two

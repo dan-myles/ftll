@@ -1,4 +1,4 @@
-"""Exercise automatic updates in a disposable launchd or systemd user service."""
+"""Exercise automatic updates in a disposable service or a foreground FTLL."""
 from contextlib import ExitStack, closing
 from http.server import ThreadingHTTPServer
 import argparse
@@ -15,7 +15,8 @@ import subprocess
 import tempfile
 import threading
 
-from rehearse import Handler, LINUX, connect, login_opencode, offer, request, signing_key, test_build, wait_for, wire
+from rehearse import (Handler, LINUX, connect, login_opencode, offer, request, signing_key,
+                      stop_restarted, test_build, wait_for, wire)
 
 
 class Model(Handler):
@@ -47,15 +48,17 @@ def nightly(number):
     return f"v99.0.0-nightly.202612{number - 75:02d}0317.g{number:07x}"
 
 
-def build(home, missing=False):
+def build(home, last):
     public = signing_key(home)
-    for number in range(98, 99 if missing else 102):
+    for number in range(98, last + 1):
         dest = home / str(number)
         dest.mkdir()
         test_build(dest, nightly(number), public, broken=number == 101)
 
 
-def exercise(stack, home, builds, missing=False):
+def exercise(stack, home, builds, case):
+    missing = case == "missing"
+    foreground = case == "foreground"
     server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Model))
     server.visible = False
     server.files = {}
@@ -72,7 +75,7 @@ def exercise(stack, home, builds, missing=False):
     data = home / "data/commander"
     env = dict(HOME=str(home), FTLL_DATA_DIR=str(data.parent), FTLL_KEYCHAIN="file",
                PATH="/usr/bin:/bin", FTLL_UPDATE_SOURCE=api)
-    if LINUX:
+    if LINUX and not foreground:
         # The user manager looks up unit files under its own config root.
         env["XDG_CONFIG_HOME"] = os.environ["XDG_CONFIG_HOME"]
         env["XDG_RUNTIME_DIR"] = os.environ["XDG_RUNTIME_DIR"]
@@ -94,7 +97,8 @@ def exercise(stack, home, builds, missing=False):
         if unit.exists():
             raise RuntimeError("Test service remained installed")
 
-    stack.callback(cleanup)
+    if not foreground:
+        stack.callback(cleanup)
     stack.callback(server.finish.set)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -102,10 +106,32 @@ def exercise(stack, home, builds, missing=False):
     link, opencode = login_opencode(home, env, missing)
     if not missing:
         link.symlink_to(opencode)
-    service("install", "--binary", str(exe), "--role", "up", "--data-dir", str(data.parent),
-            "--", "--name", "worker", "--port", str(port),
-            "--listen", "loopback", "--transport", "tcp", "--relay", "off")
+    args = ["--name", "worker", "--port", str(port), "--listen", "loopback",
+            "--transport", "tcp", "--relay", "off"]
     ready = data / "update-ready"
+    if foreground:
+        # Blood reserves at most a quarter of RLIMIT_NPROC for OS threads.
+        # Reproduce the 254-carrier ceiling of a 4-core runner on larger Macs.
+        limit = """
+            current=$(ulimit -Su)
+            if [[ $current == unlimited || $current -gt 1024 ]]; then ulimit -Su 1024 || exit 1; fi
+            echo "Foreground RLIMIT_NPROC $(ulimit -Su)"
+            exec "$@" >/dev/null
+        """
+        stack.callback(stop_restarted, home)
+        child = subprocess.Popen(["/bin/bash", "-c", limit, "foreground", exe, "up", *args],
+                                 cwd=home, env=env, start_new_session=True, stderr=subprocess.DEVNULL)
+        stack.callback(wire["stop"], child)
+        wait_for("Foreground readiness", lambda: ready.exists() and ready.read_text().strip() == str(child.pid))
+    else:
+        service("install", "--binary", str(exe), "--role", "up", "--data-dir", str(data.parent), "--", *args)
+
+    def running(pid):
+        if foreground:
+            os.kill(int(pid), 0)
+            return True
+        return f"pid {pid}" in service("status")
+
     client, stream, machine, version = connect(stack, port, data)
     if version != nightly(98)[1:]:
         raise RuntimeError("Unexpected initial version")
@@ -119,12 +145,12 @@ def exercise(stack, home, builds, missing=False):
     wire["wait_for_mirror"](client, stream, 8, "project", project)
     if missing:
         pid = ready.read_text().strip()
-        if f"pid {pid}" not in service("status") or call("update.status")["status"]["current"] != version:
+        if not running(pid) or call("update.status")["status"]["current"] != version:
             raise RuntimeError("The service did not stay available without OpenCode")
         print("Service usable without OpenCode", flush=True)
         return
     call("settings.set", level={"on": "global"}, key="updates.channel", value="nightly")
-    for number in (99, 100, 101):
+    for number in ((99, 100) if foreground else (99, 100, 101)):
         if call("update.status")["status"]["channel"] != "nightly":
             raise RuntimeError("Service lost its nightly channel")
         pid = ready.read_text().strip()
@@ -182,7 +208,7 @@ def exercise(stack, home, builds, missing=False):
                 print("Updater phase", call("update.status")["status"]["phase"]["phase"])
             raise
         server.visible = False
-        if f"pid {new}" not in service("status"):
+        if not running(new):
             raise RuntimeError("Ready PID does not match service")
         def recovered():
             try:
@@ -190,7 +216,7 @@ def exercise(stack, home, builds, missing=False):
             except ConnectionRefusedError:
                 return None
         client, stream, current, version = wait_for("Recovered listener", recovered)
-        if ready.read_text().strip() != new or f"pid {new}" not in service("status"):
+        if ready.read_text().strip() != new or not running(new):
             raise RuntimeError("The service restarted again after announcing readiness")
         if current != machine or version != nightly(min(number, 100))[1:]:
             raise RuntimeError("Wrong machine or version after restart")
@@ -213,15 +239,26 @@ def exercise(stack, home, builds, missing=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--missing", action="store_true", help="Start without OpenCode and check the satellite")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--foreground", action="store_true", help="Exercise two upgrades under a limited thread budget")
+    mode.add_argument("--also-foreground", action="store_true", help="Reuse the service builds for the foreground check")
+    mode.add_argument("--missing", action="store_true", help="Start without OpenCode and check the satellite")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         builds = Path(folder).resolve()
-        build(builds, args.missing)
+        cases = ["missing", "service"]
+        if args.foreground:
+            cases = ["foreground"]
+        elif args.missing:
+            cases = ["missing"]
+        elif args.also_foreground:
+            cases.append("foreground")
+        last = {"missing": 98, "foreground": 100, "service": 101}
+        build(builds, max(last[case] for case in cases))
         signal.signal(signal.SIGALRM, wire["timeout"])
-        for missing in ([True] if args.missing else [True, False]):
+        for case in cases:
             with ExitStack() as stack:
                 home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
                 signal.alarm(480)
-                exercise(stack, home, builds, missing)
+                exercise(stack, home, builds, case)
             signal.alarm(0)

@@ -73,7 +73,7 @@ jobs:
           echo "$digest  $archive" | sha256sum -c -
           mkdir "$RUNNER_TEMP/agent"
           tar -xzf "$archive" -C "$RUNNER_TEMP/agent"
-          PATH="$RUNNER_TEMP/agent:$PATH" python3 -Bu scripts/blood-release/automatic.py
+          PATH="$RUNNER_TEMP/agent:$PATH" python3 -Bu scripts/blood-release/automatic.py --also-foreground
       - name: Package and clean install in a disposable home
         if: ${{ !inputs.systemd_only }}
         run: |
