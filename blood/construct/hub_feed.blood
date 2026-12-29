@@ -19,6 +19,11 @@ priv fn finish_pm(db: ftll.store.Db, project: str, run: str, result: ftll.protoc
         .Failed { .. } => { let _ = db.execute("UPDATE hubs SET pm_failures=pm_failures+1 WHERE project=?1", args)? }
         .Interrupted { .. } => {}
     }
+    end_wake(db, project, run, result, now)?
+}
+
+priv fn end_wake(db: ftll.store.Db, project: str, run: str, result: ftll.protocol.RunOutcome, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args: Vec<ftll.store.Value> = [.Text(project.clone())]
     let rows = db.query("SELECT id FROM hub_wakes WHERE project=?1 AND state='sent' AND (run=?2 OR run IS NULL) ORDER BY run IS NULL,id LIMIT 1", [.Text(project.clone()), .Text(run.clone())])?
     if rows.is_empty() { return }
     let failures = db.integer("SELECT failures FROM hubs WHERE project=?1", args)?

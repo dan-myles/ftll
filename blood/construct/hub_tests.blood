@@ -100,3 +100,29 @@ test "replaying a committed PM failure trips the breaker once and closes the nam
     }
 }
 
+
+test "wake claims roll back stale events and retry only a definite refusal under a new id" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO hubs(project,pm,updated) VALUES('p','pm',0);
+            INSERT INTO hub_inbox(project,kind,summary,at) VALUES('p','manual_wake','one',1),('p','manual_wake','two',2)")?
+        let pending = hub_pending(db, "p", 50)?
+        db.batch("UPDATE hub_inbox SET wake=8 WHERE id=2")?
+        claim_wake(db, "p", "pm", pending, [], false, .None, 2)?
+        assert db.integer("SELECT count(*) FROM hub_wakes", [])? == 0
+        assert db.integer("SELECT count(*) FROM hub_inbox WHERE wake IS NULL", [])? == 1
+        db.batch("UPDATE hub_inbox SET wake=NULL WHERE id=2")?
+        let hub = hub_snapshot(db, "", 3)?
+        gather_wake(db, "", hub.hubs[0], "pm", .None, 3)?
+        gather_wake(db, "", hub.hubs[0], "pm", .None, 4)?
+        assert db.integer("SELECT count(*) FROM hub_wakes WHERE state='sending' AND events=2 AND churn=0", [])? == 1
+        let call = HubCall { project: "p", action: .Send(1, 0) }
+        let feeds = Feeds.new()
+        hub_result(db, feeds, call, error_frame(0, "unreachable", "link lost"), 5)?
+        assert db.integer("SELECT attempt FROM hub_wakes", [])? == 0
+        hub_result(db, feeds, call, error_frame(0, "conflict", "busy"), 6)?
+        hub_result(db, feeds, call, error_frame(0, "conflict", "stale"), 7)?
+        assert db.integer("SELECT attempt FROM hub_wakes", [])? == 1
+    }
+}

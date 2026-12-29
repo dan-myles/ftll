@@ -1,6 +1,7 @@
 namespace ftll.construct
 
 priv struct Call {
+    hub: Option<HubCall> = .None
     client: u64
     id: u64
     generation: u64

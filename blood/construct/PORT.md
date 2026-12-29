@@ -50,7 +50,7 @@ The registry connection must remain on its owner.
 | `hub/outbox.rs` | [notices.blood](notices.blood) | Lead notices, deduplication and atomic answers. Chief integration and tool registration remain. |
 | `hub/rotation.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Rotation policy and brief. |
 | `hub/usage.rs` | [hub.blood](hub.blood) | Metrics reads and [per-run role accounting](hub_feed.blood). |
-| `hub/wake.rs` | [schema.blood](schema.blood) | Tables only. |
+| `hub/wake.rs` | [hub_wake.blood](hub_wake.blood), [hub_feed.blood](hub_feed.blood) | PM placement, rotation, wake claims, dispatch and retries. One-second scheduling, explicit deletion before replacing a missing PM. Full live lifecycle verification remains. |
 | `lib.rs` | [config.blood](config.blood), [subjects.blood](subjects.blood) | Startup, lock and subject interface. Full task lifecycle remains. |
 | `listen.rs` | [listen.blood](listen.blood), [config.blood](config.blood) | Loopback and LAN TCP. Additional specific addresses and inherited listeners remain. |
 | `mirror.rs` | [mirror.blood](mirror.blood), [mirror_tests.blood](mirror_tests.blood) | Path checks, cursor, feed fencing and recovery. Remirror remains. |

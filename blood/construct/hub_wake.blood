@@ -1,0 +1,339 @@
+namespace ftll.construct
+
+@derive(std.Json)
+priv struct Placing {
+    request: str
+    machine: ftll.protocol.MachineId
+    @std.Json(omit_empty) model: Option<str> = .None
+    reason: str
+    @std.Json(omit_empty) attempt: Option<u32> = .None
+}
+
+priv fn next_pm(project: str, sessions: i64, attempt: u32) -> str {
+    let base = "hub/$project/pm/${sessions + 1}"
+    if attempt == 0 { base } else { "$base/$attempt" }
+}
+
+priv fn wake_batch(db: ftll.store.Db, events: Vec<ftll.protocol.hub.inbox.InboxEvent>) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let text = "${ftll.protocol.hub.inbox.WAKE_OPEN} events=\"${events.len()}\">\n"
+    for event in events {
+        let detail = db.optional("SELECT detail FROM hub_inbox WHERE id=?1", [.Integer(event.id.to_i64())])? ?? ""
+        text.push(ftll.protocol.hub.inbox.wake_line(event.kind, event.summary, detail))
+    }
+    text.push(ftll.protocol.hub.inbox.WAKE_CLOSE)
+    text.push("\nRead what you need with ftll_thread (read, wait), then decide what happens next.")
+    text
+}
+
+priv fn churn_history(db: ftll.store.Db, project: str, now: i64) -> Vec<PastWake> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let history: Vec<PastWake> = []
+    for row in db.query("SELECT at,sources FROM hub_wakes WHERE project=?1 AND churn=1 AND at>?2 ORDER BY id", [.Text(project.clone()), .Integer(now - HOUR_MS)])? {
+        let sources = match try std.json.decode<Vec<ftll.protocol.ThreadId>>(row[1].text()?) { .Ok(ids) => ids, _ => [] }
+        history.push(PastWake { at: row[0].integer()?, sources })
+    }
+    history
+}
+
+priv fn hub_title(db: ftll.store.Db, dir: str, id: ftll.protocol.ThreadId) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    if holder(db, dir, id.value)? is .Some(target) {
+        let mirror = ftll.store.open_mirror(mirror_path(dir, target.log)?, target.log, false)?
+        defer ftll.store.close(move mirror)
+        if mirror.thread(id.value)? is .Some(json) {
+            let t = std.json.decode<ftll.protocol.Thread>(json) catch { _ => fail .Invalid }
+            if !t.title.trim().is_empty() { return t.title.clone() }
+        }
+    }
+    "One of its agents"
+}
+
+priv struct Rotation {
+    placing: Placing
+    brief: str
+    alert: Option<ftll.protocol.hub.project.Alert> = .None
+}
+
+// Recheck ownership of every event under the same write lock as the wake.
+priv fn claim_wake(db: ftll.store.Db, project: str, pm: str, waiting: Vec<ftll.protocol.hub.inbox.InboxEvent>, sources: Vec<ftll.protocol.ThreadId>, churn: bool, rotation: Option<Rotation>, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let text = wake_batch(db, waiting)?
+    let target = ftll.store.Value.Text(pm.clone())
+    if rotation is .Some(change) {
+        text = "${change.brief}\n$text"
+        target = .Null
+    }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Text(pm.clone())]
+    if waiting.is_empty() || db.integer("SELECT count(*) FROM hubs WHERE project=?1 AND pm=?2 AND enabled=1 AND paused=0 AND placing IS NULL AND NOT EXISTS(SELECT 1 FROM hub_wakes WHERE project=?1 AND state IN ('sending','sent'))", args)? == 0 {
+        db.rollback()
+        return
+    }
+    let _ = db.execute("INSERT INTO hub_wakes(project,pm,at,sources,events,churn,text,rotation,state) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'sending')",
+        [.Text(project.clone()), target, .Integer(now), .Text(std.json.encode(sources)), .Integer(waiting.len().to_i64()), .Integer(if churn { 1 } else { 0 }), .Text(text), .Integer(if rotation.is_some() { 1 } else { 0 })])?
+    let id = db.rowid()
+    for event in waiting {
+        if db.execute("UPDATE hub_inbox SET wake=?1 WHERE id=?2 AND project=?3 AND wake IS NULL", [.Integer(id), .Integer(event.id.to_i64()), .Text(project.clone())])? != 1 {
+            db.rollback()
+            return
+        }
+    }
+    if rotation is .Some(change) {
+        let _ = db.execute("UPDATE hubs SET placing=?2 WHERE project=?1", [.Text(project.clone()), .Text(std.json.encode(change.placing))])?
+        if change.alert is .Some(alert) {
+            let _ = db.execute("UPDATE hubs SET alert=?2 WHERE project=?1", [.Text(project.clone()), .Text(std.json.encode(alert))])?
+        }
+    }
+    db.commit()?
+}
+
+priv fn gather_wake(db: ftll.store.Db, dir: str, hub: ftll.protocol.hub.project.Hub, pm: str, rotation: Option<Rotation>, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    if hub.pending.is_empty() { return }
+    let project = hub.project.value
+    let human = false
+    let sources: Vec<ftll.protocol.ThreadId> = []
+    for event in hub.pending {
+        if event.kind.human() { human = true }
+        if event.thread is .Some(thread) { sources.push(thread.clone()) }
+    }
+    let due = hub.pending[0].at_ + if human { 0 } else { hub.settings.coalesce_ms().to_i64() }
+    if now < due { return }
+    sources.sort_by { a, b => std.text.cmp(a.value, b.value) }
+    sources.dedup()
+    if !human {
+        let named: Vec<WakeSource> = []
+        for source in sources { named.push(WakeSource { thread: source.clone(), name: hub_title(db, dir, source)? }) }
+        if check_churn(churn_history(db, project, now)?, named, now, hub.settings.wakes_per_hour()) is .Some(alert) {
+            db.batch("BEGIN IMMEDIATE")?
+            errdefer db.rollback()
+            let _ = db.execute("UPDATE hubs SET alert=?2 WHERE project=?1", [.Text(project.clone()), .Text(std.json.encode(alert))])?
+            append_event(db, now, std.json.encode(ftll.protocol.hub.Event.Tripped { project: hub.project.clone(), alert: alert.clone() }))?
+            db.commit()?
+            return
+        }
+    }
+    claim_wake(db, project, pm, hub.pending, sources, !human, rotation, now)?
+}
+
+priv enum HubAction {
+    Create(Placing)
+    Send(i64, i64)
+}
+
+priv struct HubCall {
+    project: str
+    action: HubAction
+}
+
+priv fn pm_result(db: ftll.store.Db, project: str, placing: Placing, reply: Option<ftll.protocol.CoreReply>, error: Option<str>, online: bool, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args: Vec<ftll.store.Value> = [.Text(project.clone())]
+    let .Some(raw) = db.optional("SELECT placing FROM hubs WHERE project=?1 AND placing IS NOT NULL", args)? else { return }
+    let current = std.json.decode<Placing>(raw) catch { _ => fail .Invalid }
+    if std.json.encode(current) != std.json.encode(placing) { return }
+    if reply is .Some(.Thread { thread }) {
+        let id = thread.id.value
+        let model: ftll.store.Value = if placing.model is .Some(name) { .Text(name.clone()) } else { .Null }
+        let values: Vec<ftll.store.Value> = [.Text(project.clone()), .Text(id.clone()), .Text(placing.machine.value.clone()), model, .Integer(now)]
+        let _ = db.execute("UPDATE hubs SET pm=?2,machine=?3,model=?4,session_started=?5,sessions=sessions+1,placing=NULL,pm_failures=0,updated=?5 WHERE project=?1", values)?
+        values.push(.Text(placing.reason.clone()))
+        let _ = db.execute("INSERT OR IGNORE INTO hub_sessions(thread,project,machine,model,reason,at) VALUES(?2,?1,?3,?4,?6,?5)", values)?
+        let _ = db.execute("UPDATE hub_wakes SET pm=?2 WHERE project=?1 AND pm IS NULL AND state='sending'", [.Text(project.clone()), .Text(id.clone())])?
+        append_event(db, now, std.json.encode(ftll.protocol.hub.Event.PmStarted { project: ftll.protocol.ProjectId { value: project.clone() }, thread: thread.id.clone(), machine: placing.machine.clone(), reason: placing.reason.clone() }))?
+    } else if error is .Some(code) {
+        if code == "unreachable" && !online {
+            let _ = db.execute("UPDATE hubs SET placing=NULL WHERE project=?1", args)?
+        } else if code != "unreachable" && code != "internal" {
+            let next = placing.clone()
+            let attempt = (placing.attempt ?? 0) + 1
+            next.attempt = .Some(attempt)
+            next.request = next_pm(project, db.integer("SELECT sessions FROM hubs WHERE project=?1", args)?, attempt)
+            let _ = db.execute("UPDATE hubs SET placing=?2 WHERE project=?1", [.Text(project.clone()), .Text(std.json.encode(next))])?
+        }
+    }
+}
+
+priv fn hub_result(db: ftll.store.Db, feeds: Feeds, call: HubCall, frame: ftll.link.Frame, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let reply: Option<ftll.protocol.CoreReply> = .None
+    let error: Option<str> = .None
+    if frame is .Reply(_, bytes) {
+        let json = std.text.from_utf8(bytes) catch { _ => fail .Invalid }
+        if (try std.json.decode<ftll.protocol.CoreReply>(json)) is .Ok(value) { reply = .Some(value.clone()) }
+    } else if frame is .Error(_, bytes) {
+        let json = std.text.from_utf8(bytes) catch { _ => fail .Invalid }
+        let rejected = std.json.decode<Rejected>(json) catch { _ => fail .Invalid }
+        error = .Some(rejected.code.clone())
+    } else { return }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    match call.action {
+        .Create(placing) => pm_result(db, call.project, placing, reply, error, feeds.links.contains(placing.machine.value), now)?
+        .Send(wake, attempt) => {
+            let args: Vec<ftll.store.Value> = [.Integer(wake), .Integer(attempt), .Text(call.project.clone())]
+            if reply is .Some(.MessageSent { run, .. }) {
+                args.push(.Text(run.value.clone()))
+                let _ = db.execute("UPDATE hub_wakes SET state='sent',run=?4 WHERE id=?1 AND attempt=?2 AND project=?3 AND state='sending'", args)?
+            } else if reply is .Some(.MessageQueued { .. } | .Queued { .. }) {
+                let _ = db.execute("UPDATE hub_wakes SET state='sent' WHERE id=?1 AND attempt=?2 AND project=?3 AND state='sending'", args)?
+            } else if error != .Some("unreachable") {
+                let _ = db.execute("UPDATE hub_wakes SET attempt=attempt+1 WHERE id=?1 AND attempt=?2 AND project=?3 AND state='sending'", args)?
+            }
+        }
+    }
+    db.commit()?
+}
+
+priv fn dispatch_hub(mut state: Broker, db: ftll.store.Db, dir: str, call: HubCall, request: ftll.protocol.ClientRequest, now: i64) needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let frames: Vec<ftll.link.Frame> = []
+    let bytes = std.bytes.of_str(std.json.encode(request))
+    let before = state.calls.len()
+    let handled = forward(mut state, db, dir, 0, 0, 60000, .Owner, bytes, mut frames) catch {
+        Rejected { code, message } => { frames.push(error_frame(0, code, message)); true }
+        _ => ?
+    }
+    if !handled { fail bad_request() }
+    if state.calls.len() > before {
+        state.calls[before].hub = .Some(call.clone())
+        state.pump = true
+    } else if !frames.is_empty() {
+        hub_result(db, state.feeds, call, frames[0], now)?
+    }
+}
+
+priv fn create_pm(mut state: Broker, db: ftll.store.Db, dir: str, project: ftll.protocol.ProjectId, placing: Placing, name: str, now: i64) needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let command = ftll.protocol.placement.Command.ThreadCreate { project: project.clone(), title: .Some("$name swarm".trim()), model: placing.model.clone(), on_: .Machine { machine: placing.machine.clone() } }
+    let request = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: placing.request.clone() }, .Command(.Placement(command)))
+    dispatch_hub(mut state, db, dir, HubCall { project: project.value.clone(), action: .Create(placing.clone()) }, request, now)?
+}
+
+priv fn plan_rotation(db: ftll.store.Db, dir: str, mut hub: ftll.protocol.hub.project.Hub, pm: str, sessions: i64, failures: u32, now: i64) -> Option<Rotation> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let .Some(reason) = rotation_due(hub.settings, hub.turns, hub.session_started_at, hub.model, failures, now) else { return .None }
+    let machine = checkout_machine(db, dir, hub.project, hub.settings.machine, true, []) catch {
+        Rejected { .. } => { let .Some(id) = hub.machine else { return .None }; id.value.clone() }
+        _ => ?
+    }
+    let _ = hub_activity(db, dir, mut hub)?
+    let name = project_name(db, dir, hub.project.value)?
+    let previous = Previous { thread: pm.clone(), turns: hub.turns }
+    let placing = Placing { request: next_pm(hub.project.value, sessions, 0), machine: ftll.protocol.MachineId { value: machine }, reason: "rotation", model: hub.model.clone() }
+    if placing.model.is_none() { placing.model = hub.settings.model.clone() }
+    let change = Rotation { placing, brief: rotation_brief(name, hub.settings, .Some(previous), hub.workers) }
+    if reason is .Fallback(model) {
+        change.placing.model = .Some(model.clone())
+        change.placing.reason = "fallback"
+        change.alert = .Some(ftll.protocol.hub.project.Alert { kind: .Fallback, at_: now, message: "Its model failed $failures turns in a row, so it moved to $model." })
+    }
+    .Some(move change)
+}
+
+priv fn project_name(db: ftll.store.Db, dir: str, project: str) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    for log in db.strings("SELECT log FROM mirrors ORDER BY log", [])? {
+        let mirror = ftll.store.open_mirror(mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        if mirror.project(project)? is .Some(json) {
+            let info = std.json.decode<ftll.protocol.Project>(json) catch { _ => fail .Invalid }
+            return info.name.clone()
+        }
+    }
+    ""
+}
+
+priv fn plan_hub(mut state: Broker, db: ftll.store.Db, dir: str, project: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+    let args: Vec<ftll.store.Value> = [.Text(project.clone())]
+    let rows = db.query("SELECT pm,machine,model,sessions,pm_failures,session_started,settings,placing,alert FROM hubs WHERE project=?1 AND enabled=1 AND paused=0", args)?
+    if rows.is_empty() { return }
+    let row = rows[0]
+    if row[8] is .Text(raw) {
+        let alert = std.json.decode<ftll.protocol.hub.project.Alert>(raw) catch { _ => fail .Invalid }
+        if alert.kind.stops() {
+            if alert.until.is_none() || (alert.until ?? 0) > now { return }
+            let _ = db.execute("UPDATE hubs SET alert=NULL WHERE project=?1", args)?
+        }
+    }
+    let id = ftll.protocol.ProjectId { value: project.clone() }
+    if row[7] is .Text(raw) {
+        let placing = std.json.decode<Placing>(raw) catch { _ => fail .Invalid }
+        create_pm(mut state, db, dir, id, placing, project_name(db, dir, project)?, now)?
+        return
+    }
+    let settings = std.json.decode<ftll.protocol.hub.project.Settings>(row[6].text()?) catch { _ => fail .Invalid }
+    let sessions = row[3].integer()?
+    let .Text(pm) = row[0] else {
+        let machine = checkout_machine(db, dir, id, settings.machine, true, [])?
+        let placing = Placing { request: next_pm(project, sessions, 0), machine: ftll.protocol.MachineId { value: machine }, model: settings.model.clone(), reason: "start" }
+        let _ = db.execute("UPDATE hubs SET placing=?2 WHERE project=?1 AND placing IS NULL", [.Text(project.clone()), .Text(std.json.encode(placing))])?
+        create_pm(mut state, db, dir, id, placing, project_name(db, dir, project)?, now)?
+        return
+    }
+    // A create reply may arrive before the thread's mirrored event. Only
+    // replace a missing PM after the mirror explicitly records its deletion.
+    let .Some(target) = holder(db, dir, pm)? else {
+        if row[1] is .Text(machine) {
+            if db.optional("SELECT json_extract(json,'$.log') FROM machines WHERE id=?1", [.Text(machine.clone())])? is .Some(log) {
+                let mirror = ftll.store.open_mirror(mirror_path(dir, log)?, log, false)?
+                defer ftll.store.close(move mirror)
+                if mirror.integer("SELECT EXISTS(SELECT 1 FROM events WHERE thread=?1 AND json_extract(json,'$.event')='thread.deleted')", [.Text(pm.clone())])? != 0 {
+                    db.batch("BEGIN IMMEDIATE")?
+                    errdefer db.rollback()
+                    let _ = db.execute("UPDATE hubs SET pm=NULL WHERE project=?1", args)?
+                    let _ = db.execute("UPDATE hub_wakes SET pm=NULL WHERE project=?1 AND state='sending'", args)?
+                    db.commit()?
+                }
+            }
+        }
+        return
+    }
+    let mirror = ftll.store.open_mirror(mirror_path(dir, target.log)?, target.log, false)?
+    defer ftll.store.close(move mirror)
+    let .Some(json) = mirror.thread(pm)? else { return }
+    let thread = std.json.decode<ftll.protocol.Thread>(json) catch { _ => fail .Invalid }
+    if thread.status.is_running() || mirror.integer("SELECT EXISTS(SELECT 1 FROM runs WHERE thread=?1 AND status='running')", [.Text(pm.clone())])? != 0 { return }
+    for sending in db.query("SELECT id,attempt,text FROM hub_wakes WHERE project=?1 AND state='sending' AND pm IS NOT NULL ORDER BY id LIMIT 1", args)? {
+        let wake = sending[0].integer()?
+        let attempt = sending[1].integer()?
+        let request = ftll.protocol.ClientRequest { id: ftll.protocol.RequestId { value: "hub/$project/wake/$wake/$attempt" }, delivery: .Some(.WhenOnline { ttl: 86400000 }),
+            request: .Command(.Core(.MessageSend { thread: thread.id.clone(), text: sending[2].text()?, delivery: .Queue })) }
+        dispatch_hub(mut state, db, dir, HubCall { project: project.clone(), action: .Send(wake, attempt) }, request, now)?
+        return
+    }
+    for sent in db.query("SELECT run FROM hub_wakes WHERE project=?1 AND state='sent' ORDER BY id LIMIT 1", args)? {
+        if sent[0] is .Text(run) {
+            if mirror.optional("SELECT status FROM runs WHERE id=?1 AND status!='running'", [.Text(run.clone())])? is .Some(status) {
+                let result: ftll.protocol.RunOutcome = match status { "completed" => .Completed, "failed" => .Failed { message: "" }, _ => .Interrupted { reason: "" } }
+                db.batch("BEGIN IMMEDIATE")?
+                errdefer db.rollback()
+                end_wake(db, project, run, result, now)?
+                db.commit()?
+            }
+        }
+        return
+    }
+    let pending = hub_pending(db, project, 50)?
+    if pending.is_empty() { return }
+    let turns = mirror.integer("SELECT count(*) FROM runs WHERE thread=?1", [.Text(pm.clone())])?.to_u32()
+    let hub = ftll.protocol.hub.project.Hub { project: id, pm: hub_thread(row[0]), enabled: true, machine: hub_machine(row[1]), model: hub_text(row[2]), settings, turns, session_started_at: row[5].integer()?, pending, state: .Idle }
+    let rotation = plan_rotation(db, dir, mut hub, pm, sessions, row[4].integer()?.to_u32(), now)?
+    gather_wake(db, dir, hub, pm, rotation, now)?
+}
+
+priv fn drive_hubs(mut state: Broker, db: ftll.store.Db, dir: str, schedule: bool) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error } {
+    let now = now_ms()
+    let active: Set<str> = Set.new()
+    let clock = std.sys.Clock.now()
+    for call in state.calls {
+        let .Some(hub) = call.hub else { continue }
+        if call.result is .Some(frame) {
+            hub_result(db, state.feeds, hub, frame, now)?
+        } else if call.expires > clock { let _ = active.insert(hub.project.clone()) }
+    }
+    state.calls.retain { call => call.hub.is_none() || (call.result.is_none() && call.expires > clock) }
+    if !schedule { return }
+    let due = db.strings("SELECT project FROM hubs h WHERE enabled=1 AND paused=0 AND (pm IS NULL OR placing IS NOT NULL OR alert IS NOT NULL OR EXISTS(SELECT 1 FROM hub_inbox WHERE project=h.project AND wake IS NULL) OR EXISTS(SELECT 1 FROM hub_wakes WHERE project=h.project AND state IN ('sending','sent'))) ORDER BY project", [])?
+    if due.is_empty() { return }
+    let cleanup = db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='cleanup_hubs'", [])? != 0
+    for project in due {
+        if active.contains(project) { continue }
+        if cleanup && db.integer("SELECT count(*) FROM cleanup_hubs WHERE project=?1", [.Text(project.clone())])? != 0 { continue }
+        plan_hub(mut state, db, dir, project, now) catch {
+            Rejected { .. } => continue
+            _ => ?
+        }
+    }
+}

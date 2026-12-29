@@ -149,6 +149,7 @@ priv fn drive(mut host: ftll.link.Host, socket: std.os.Fd, welcome: ftll.protoco
             state.revision += 1
         }
         let now = std.sys.Clock.now()
+        drive_hubs(mut state, db, listener.dir, now >= refresh)?
         if now >= sweep {
             let _ = outbox_expire(db, now_ms())?
             sweep = now + 30000000000
