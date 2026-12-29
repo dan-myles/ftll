@@ -54,11 +54,15 @@ priv fn expand_output(mut m: Message) -> bool {
     let code_end = info.code_end
     let output_at = info.output_at
     let tests = info.heading.contains("cargo test")
+    let show_command = code_end == 0 && !info.heading.ends_with(m.blocks[0].detail[0..output_at-1])
     let detail = std.mem.replace(mut m.blocks[0].detail, "")
     if code_end > 0 {
         m.push(Line { text: "js", kind: .CodeHeader })
         for line in detail[0..code_end].lines() { m.push(Line { text: line.clone(), kind: .Code }) }
         for line in detail[code_end..output_at-1].trim().lines() { m.push(Line { text: line.clone(), kind: .Command }) }
+    } else if show_command {
+        m.push(Line { text: "Command", kind: .CodeHeader })
+        for line in detail[0..output_at-1].lines() { m.push(Line { text: line.clone(), kind: .Code }) }
     }
     let output = detail[output_at..]
     if !output.is_empty() {
