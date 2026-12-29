@@ -18,7 +18,8 @@ priv fn created(mut app: App, thread: ftll.protocol.Thread) -> bool {
     let .Some(pending) = std.mem.replace(mut app.creating, .None) else { return false }
     if pending.project != thread.project { app.problem = "Unexpected project in thread reply"; return false }
     switch_thread(mut app, thread.id.clone())
-    app.nav = Navigation {}
+    leave_areas(mut app)
+    app.watch = .None
     app.review = .None
     app.project_id = thread.project.clone()
     app.status = thread.title.clone()

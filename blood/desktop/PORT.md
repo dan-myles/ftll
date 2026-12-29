@@ -6,7 +6,7 @@ Paths are relative to native/apps/desktop. Partial and missing entries block cut
 |---|---|---|
 | src/main.rs | main.blood, windows.blood, mac.blood | Partial. Scripted scenes, snapshots and macOS integration. Live client in live.blood. Launch configuration and live settings incomplete. |
 | src/speech.rs | | Missing. Dictation and read aloud. |
-| src/studio.rs | | Missing. Artifact Studio host. |
+| src/studio.rs | studio.blood, mac.blood, ../webview | Partial. A native WebKit view per window with document-scoped messages, font files and teardown. Verified the scripted board in a signed app. No native content in headless snaps. Live store writes and custom background still need verification. |
 | Cargo.toml | package.blood | Partial |
 | bundle/Info.plist | | Missing |
 | assets/AppIcon.icns, assets/BetaIcon.icns, assets/README.md | | Missing |

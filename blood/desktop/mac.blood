@@ -17,6 +17,18 @@ pub extern service Cocoa {
     fn drain(pool: u64) = "objc_autoreleasePoolPop"
     fn sel_register(name: std.ffi.CStr) -> Selector = "sel_registerName"
     fn get_class(name: std.ffi.CStr) -> Option<Class> = "objc_getClass"
+    @objc_class("NSAlert") fn alert() -> Class
+    @objc("setMessageText:") fn message(obj: Object, title: Object)
+    @objc("setInformativeText:") fn explain(obj: Object, text: Object)
+    @objc("addButtonWithTitle:") fn button(obj: Object, title: Object) -> Object
+    @objc("runModal") fn modal(obj: Object) -> i64
+    @objc_class("NSView") fn view() -> Class
+    @objc("contentView") fn content(obj: Object) -> Object
+    @objc("subviews") fn children(obj: Object) -> Object
+    @objc("shellHandle") fn handle(obj: Object) -> u64
+    @objc("addSubview:") fn append_view(obj: Object, child: Object)
+    @objc("removeFromSuperview") fn detach(obj: Object)
+    fn set_frame(obj: Object, sel: Selector, move rect: StudioFrame) = "objc_msgSend"
     @objc_class("NSApplication") fn application() -> Class
     @objc_class("NSString") fn string() -> Class
     @objc_class("NSArray") fn array() -> Class
@@ -152,4 +164,22 @@ priv fn desktop_events(first: bool, changed: bool, probe: bool) -> Vec<str> need
         Cocoa.clear(pending)
     }
     move events
+}
+
+priv fn approve_close(desk: Desktop, window: Option<u64>) -> bool needs { Cocoa } {
+    for page in desk.pages {
+        if window is .Some(id) && id != page.id { continue }
+        if !ftll.ui.files_dirty(page.state) { continue }
+        let pool = Cocoa.pool()
+        defer Cocoa.drain(pool)
+        let alert = Cocoa.create(Cocoa.alert())
+        defer Cocoa.release(alert)
+        Cocoa.message(alert, ns(c"Discard open file edits?"))
+        Cocoa.explain(alert, ns(if window.is_some() { c"Unsaved edits in this window will be lost." }
+            else { c"Unsaved edits in all windows will be lost." }))
+        let _ = Cocoa.button(alert, ns(c"Cancel"))
+        let _ = Cocoa.button(alert, ns(c"Discard edits"))
+        return Cocoa.modal(alert) == 1001
+    }
+    true
 }

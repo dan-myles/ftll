@@ -11,6 +11,7 @@ priv struct Page {
 priv struct Desktop {
     store: ftll.client.Store = ftll.client.Store {}
     abandoned: Vec<u64> = []
+    watching: Map<ftll.client.Watch, Vec<u64>> = Map.new()
     pages: Vec<Page>
     next: u64 = 2
 }
@@ -18,11 +19,13 @@ priv struct Desktop {
 priv enum Action {
     Open(u64)
     Close(u64)
+    Quit
     Resize { id: u64, w: f32, h: f32 }
     Page { id: u64, msg: ftll.ui.Msg }
 }
 
 priv fn shell(desk: Desktop, mut sh: ui.app.Shell<u64, Action>) {
+    sh.on_quit(.Quit)
     for page in desk.pages {
         let id = page.id
         sh.window_with(id, "FTLL", ui.app.WindowSpec {
@@ -46,7 +49,7 @@ priv fn draw_page(id: u64, desk: Desktop, mut v: ui.View<Action>) {
     }
 }
 
-priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>) needs { ftll.ui.Client, ui.WindowHost } {
+priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>) needs { ftll.ui.Client, ui.WindowHost, Cocoa } {
     match move action {
         .Open(source) => {
             if desk.pages.is_empty() { return }
@@ -69,9 +72,16 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 break
             }
         }
+        .Quit => if approve_close(desk, .None) { cmds.quit() }
         .Close(id) => {
+            if !approve_close(desk, .Some(id)) { return }
             for i in 0..desk.pages.len() {
                 if desk.pages[i].id != id { continue }
+                ftll.ui.leave_areas(mut desk.pages[i].state)
+                for effect in desk.pages[i].state.area_ops {
+                    if effect is .Unfollow(key) { desk.abandoned.push(key) }
+                }
+                for watch in desk.watching.keys() { retire_view(mut desk.watching, watch, id) }
                 for key in desk.pages[i].state.area_feeds.keys() { desk.abandoned.push(key) }
                 let _ = desk.pages.swap_remove(i) catch { std.NotFound {} => return }
                 if desk.pages.is_empty() { cmds.quit() }
@@ -93,7 +103,8 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 if msg is .Edit(_) { desk.pages[i].state.serial += 1 }
                 ftll.ui.update(mut desk.pages[i].state, move msg, mut effects)
                 effects.drain { move effect =>
-                    cmds.push(effect.map(|move child| -> Action { .Page { id, msg: move child } }))
+                    if effect is .Quit { cmds.send(.Quit) }
+                    else { cmds.push(effect.map(|move child| -> Action { .Page { id, msg: move child } })) }
                 }
                 return
             }

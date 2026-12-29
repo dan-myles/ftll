@@ -3,6 +3,7 @@ Package {
     entry: "ftll.desktop.main"
     caps: [.Env, .Stdio, .Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     deps: [
+        Dep { name: "ftll.webview", allow_ffi: true }
         Dep { name: "image", source: .Blood }
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
         Dep { name: "ftll.design", allow_ffi: true }
@@ -22,6 +23,18 @@ Package {
             "objc_autoreleasePoolPop",
             "sel_registerName",
             "objc_getClass",
+            "NSAlert",
+            "setMessageText:",
+            "setInformativeText:",
+            "addButtonWithTitle:",
+            "runModal",
+            "NSView",
+            "contentView",
+            "subviews",
+            "shellHandle",
+            "addSubview:",
+            "removeFromSuperview",
+            "objc_msgSend",
             "NSApplication",
             "NSString",
             "NSArray",

@@ -26,6 +26,25 @@ priv fn navigate(mut app: App, move route: Route, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
+// Creation replies arrive outside the UI command loop. Run the same
+// teardown hooks synchronously before dropping the old routes.
+pub fn leave_areas(mut app: App) {
+    let nav = std.mem.replace(mut app.nav, Navigation {})
+    let cmds = ui.Cmds.new<Msg>()
+    for route in [nav.sheet, nav.panel, nav.page] {
+        let .Some(r) = route else { continue }
+        match r.area {
+            .Hub => hub_area_update(mut app, .Close(r.place), mut cmds)
+            .Git => git_area_update(mut app, .Close(r.place), mut cmds)
+            .Side => side_area_update(mut app, .Close(r.place), mut cmds)
+            .Construct => construct_area_update(mut app, .Close(r.place), mut cmds)
+            .Files => files_area_update(mut app, .Close(r.place), mut cmds)
+            .Machines => machines_area_update(mut app, .Close(r.place), mut cmds)
+            .Settings => app.preferences.open = false
+        }
+    }
+}
+
 priv fn watch_thread(mut app: App, move thread: ftll.protocol.ThreadId, mut cmds: ui.Cmds<Msg>) {
     if thread.value.is_empty() { return }
     app.preferences.open = false
@@ -96,4 +115,10 @@ pub fn switch_thread(mut app: App, move thread: ftll.protocol.ThreadId) {
         app.attachments = move old.files
         app.quote = move old.quote
     }
+}
+
+pub fn studio_failed(mut app: App) {
+    let cmds = ui.Cmds.new<Msg>()
+    hub_area_update(mut app, .Studio(false), mut cmds)
+    app.problem = "Could not open Studio"
 }

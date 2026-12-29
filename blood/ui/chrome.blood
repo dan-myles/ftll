@@ -90,7 +90,7 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
         let input = v.style(ui.Style { bg: .Some(t.raised), font: t.font(ftll.design.TEXT_REPLY), color: .Some(t.ink) })
         let hint = if app.run.is_some() { "Queue a follow-up…" } else if app.transcript.messages.is_empty() { "Describe a change or ask a question…" } else { "Ask a follow-up…" }
         v.field("draft", hint, app.draft, ui.FieldSpec { style: input, h: .Fixed(ftll.design.SIZE_CONTROL_LG) }, |move text| .Edit(move text))
-        v.on_key(.Enter, ui.Mods {}, .Submit)
+        v.on_key(.Enter, ui.Mods {}, files_composer_enter(app))
         v.on_key(.Enter, ui.Mods { cmd: true }, .Steer)
         if app.editing.is_some() { v.on_key(.Escape, ui.Mods {}, .CancelEdit) }
         v.row("controls", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
@@ -110,14 +110,18 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
                 v.describe_label("Choose an effort")
             }
             login_chip(app, mut v)
-            ftll.design.icon(mut v, "permission", ftll.design.GLYPH_SHIELD, t.ink2)
             let mode = match app.runtime_mode {
                 .ApprovalRequired => "Ask before changes"
                 .AutoAcceptEdits => "Auto-accept edits"
                 .Auto => "Automatic"
                 .FullAccess => "Full access"
             }
-            ftll.design.label(mut v, t, "mode", t.word(mode), ftll.design.TEXT_UI, t.ink)
+            v.row("permissions", ui.Box { w: .Hug, align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
+                ftll.design.icon(mut v, "permission", ftll.design.GLYPH_SHIELD, t.ink2)
+                ftll.design.label(mut v, t, "mode", t.word(mode), ftll.design.TEXT_UI, t.ink)
+            }
+            v.on_click(.Navigate(Route { area: .Files, place: .Sheet, path: "permissions" }))
+            v.describe_click_label("Change permissions")
             v.spacer("fill", .Fill, .Hug)
             let width = v.width() - (if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR } else { 0.0 })
             if width >= ftll.design.SIZE_PROSE { context_usage(app, mut v) }

@@ -4,7 +4,26 @@ priv fn area_origin(app: ftll.ui.App, serial: u64) -> ftll.client.Origin {
     ftll.client.Origin { window: app.transcript.host, thread: app.thread.clone(), serial }
 }
 
-priv fn area_effects(mut app: ftll.ui.App, ops: std.sync.Channel<ftll.client.Op>, live: bool) -> bool {
+// The client has one wire subscription per watch. Closing a second
+// window must not tear down a stream that the first one still displays.
+priv fn retire_view(mut watching: Map<ftll.client.Watch, Vec<u64>>, watch: ftll.client.Watch, window: u64) {
+    let .Some(ids) = watching.remove(watch) else { return }
+    for i in 0..ids.len() {
+        if ids[i] == window { let _ = ids.swap_remove(i) catch { std.NotFound {} => break }; break }
+    }
+    watching.insert(watch.clone(), move ids)
+}
+
+priv fn stop_unused(mut watching: Map<ftll.client.Watch, Vec<u64>>, ops: std.sync.Channel<ftll.client.Op>) {
+    for watch in watching.keys() {
+        if watching.get_view(watch) is .Some(ids) && ids.is_empty() {
+            if ops.try_send(.Stop(watch.clone())).is_err() { break }
+            let _ = watching.remove(watch)
+        }
+    }
+}
+
+priv fn area_effects(mut app: ftll.ui.App, mut watching: Map<ftll.client.Watch, Vec<u64>>, ops: std.sync.Channel<ftll.client.Op>, live: bool) -> bool {
     if app.area_ops.is_empty() { return false }
     let pending = std.mem.replace(mut app.area_ops, [])
     let failed = false
@@ -25,7 +44,21 @@ priv fn area_effects(mut app: ftll.ui.App, ops: std.sync.Channel<ftll.client.Op>
             .Screen(lease, open) => if open { .Observe(.Screen(move lease)) } else { .Stop(.Screen(move lease)) }
             .Input(lease, input) => .ScreenInput(move lease, move input)
         }
-        if live && ops.try_send(move op).is_ok() { continue }
+        if live {
+            if op is .Stop(watch) {
+                retire_view(mut watching, watch, app.window_id)
+                continue
+            }
+            if op is .Observe(watch) {
+                let shared = watching.contains(watch)
+                let ids = watching.remove(watch) ?? []
+                if !ids.contains(app.window_id) { ids.push(app.window_id) }
+                if shared || ops.try_send(.Observe(watch.clone())).is_ok() {
+                    watching.insert(watch.clone(), move ids)
+                    continue
+                }
+            } else if ops.try_send(move op).is_ok() { continue }
+        }
         let reason = if live { "Client busy. Try again" } else { "Command unavailable in the scripted client" }
         if follow {
             if app.area_feeds.remove(id) is .Some(area) { ftll.ui.area_receive(mut app, .FeedStopped(id, reason), .Some(area)) }
@@ -56,9 +89,9 @@ priv fn area_feed(mut desk: Desktop, id: u64, move input: ftll.ui.AreaInput) {
     }
 }
 
-priv fn open_thread(mut page: Page, store: ftll.client.Store, ops: std.sync.Channel<ftll.client.Op>, live: bool) -> bool {
+priv fn open_thread(mut page: Page, ops: std.sync.Channel<ftll.client.Op>, live: bool) -> bool {
     let .Some(id) = std.mem.replace(mut page.state.watch, .None) else { return false }
-    if page.state.thread == id { return true }
+    if page.state.thread == id { sidebar(mut page.state); return true }
     if !live { page.state.problem = "Thread unavailable in this scene"; return true }
     if page.state.pending_submit.is_some() || page.state.creating.is_some() || page.state.clear_request.is_some() {
         page.state.problem = "Wait for the pending request to finish"
@@ -68,9 +101,7 @@ priv fn open_thread(mut page: Page, store: ftll.client.Store, ops: std.sync.Chan
     if page.attached { let _ = ops.try_send(.ClosePane(page.state.thread.clone())) }
     page.attached = false
     ftll.ui.switch_thread(mut page.state, move id)
-    for row in store.threads {
-        if row.id == page.state.thread { sidebar(mut page.state, store, ops); break }
-    }
+    sidebar(mut page.state)
     true
 }
 

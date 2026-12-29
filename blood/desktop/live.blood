@@ -20,54 +20,40 @@ priv layer Live(move sender: std.sync.Sink<ftll.client.Op>, move upgrades: std.s
     }
 }
 
-priv fn sidebar(mut app: ftll.ui.App, store: ftll.client.Store, ops: std.sync.Channel<ftll.client.Op>) {
-    let selected: u64 = 0
-    for i in 0..store.threads.len() {
-        if store.threads[i].id == app.thread { selected = i; break }
+priv fn sidebar(mut app: ftll.ui.App) {
+    let list = app.side.list
+    if list.index.lookup(app.thread) is .Some(i) {
+        let thread = list.rows[i].data
+        app.status = thread.title.clone()
+        if app.nav.page.is_none() { app.project_id = thread.project.clone() }
     }
-    app.connection = "Connected"
-    app.recent.clear()
-    if store.threads.is_empty() {
-        app.status = "No threads"
-        if !store.projects.is_empty() { app.project = store.projects[0].name.clone(); app.project_id = store.projects[0].id.clone() }
-        return
-    }
-    let thread = store.threads[selected]
-    if thread.id != app.thread && app.creating.is_some() { return }
-    if thread.id != app.thread {
-        if ops.try_send(.Watch(thread.id.clone())).is_err() { app.problem = "Cannot subscribe to thread"; return }
-        ftll.ui.switch_thread(mut app, thread.id.clone())
-        app.serial += 1
-    }
-    app.project_id = thread.project.clone()
-    app.status = thread.title.clone()
-    for project in store.projects { if project.id == thread.project { app.project = project.name.clone() } }
-    for row in store.threads {
-        if row.id == thread.id { continue }
-        let title = row.title.clone()
-        if row.project != thread.project {
-            for project in store.projects { if project.id == row.project { title = "${project.name} / $title"; break } }
-        }
-        app.recent.push(move title)
+    if list.project_index.lookup(app.project_id) is .Some(i) {
+        app.project = list.projects[i].name.clone()
+    } else if !list.projects.is_empty() && app.project_id.value.is_empty() {
+        app.project_id = list.projects[0].id.clone()
+        app.project = list.projects[0].name.clone()
     }
 }
 
 priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move update: ftll.client.Update) needs { ftll.ui.Client } {
+    if update is .Ended(watch) { let _ = desk.watching.remove(watch) }
+    if update is .Connected(true) { desk.watching.clear() }
     match move update {
         .Shell(snapshot) => {
             desk.store.reset(snapshot.clone())
             broadcast(mut desk, .Shell(move snapshot))
-            for i in 0..desk.pages.len() { sidebar(mut desk.pages[i].state, desk.store, ops) }
+            for i in 0..desk.pages.len() { sidebar(mut desk.pages[i].state) }
         }
         .Sidebar(record) => {
             desk.store.apply(record)
             broadcast(mut desk, .Sidebar(move record))
-            for i in 0..desk.pages.len() { sidebar(mut desk.pages[i].state, desk.store, ops) }
+            for i in 0..desk.pages.len() { sidebar(mut desk.pages[i].state) }
         }
         .Thread(snapshot) => broadcast(mut desk, .Thread(move snapshot))
         .Event(record) => broadcast(mut desk, .Event(move record.event))
         .Feed(id, item) => area_feed(mut desk, id, .Feed(id, move item))
         .FeedStopped(id, reason) => area_feed(mut desk, id, .FeedStopped(id, move reason))
+        .Git(thread, status) => broadcast(mut desk, .Git(move thread, move status))
         .Stage(thread, message) => broadcast(mut desk, .Stage(move thread, move message))
         .Ended(.Stage(thread)) => broadcast(mut desk, .StageEnded(thread.clone()))
         .Screen(lease, bytes) => broadcast(mut desk, .Screen(move lease, move bytes))
@@ -121,6 +107,7 @@ priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
             app.problem = "Could not install FTLL $version"
             app.preferences.connection.phase = .Upgrade { version: version.clone(), host: false, installing: false }
         }
+        .Disconnected => app.connection = "Disconnected"
         .Connected(reset) => {
             if reset { app = ftll.ui.App { nav: ftll.ui.Navigation { page: ftll.ui.hub_start() }, construct_mark: app.construct_mark, wordmark: app.wordmark, window_id: app.window_id, serial: app.serial, theme: ftll.design.theme(app.theme.dark), status: "Connected" } }
             app.connection = "Connected"

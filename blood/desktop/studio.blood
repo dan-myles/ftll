@@ -1,0 +1,125 @@
+namespace ftll.desktop
+
+@derive(Copy)
+@repr(C)
+priv struct StudioFrame { x: f64, y: f64, w: f64, h: f64 }
+
+priv linear struct Mounted {
+    id: u64
+    generation: u64
+    parent: Object
+    view: ftll.webview.Studio
+    pending: Vec<str> = []
+    sent: u64 = 0
+}
+
+// Match the renderer by its Blood window handle. The key window can change
+// during a turn, and two windows may have the same project and document.
+priv fn studio_parent(handle: u64) -> Option<Object> needs { Cocoa } {
+    let .Some(metal) = Cocoa.get_class(c"UiMetalView") else { return .None }
+    let windows = Cocoa.windows(app_object())
+    for i in 0..Cocoa.count(windows) {
+        let root = Cocoa.content(Cocoa.get(windows, i))
+        let children = Cocoa.children(root)
+        for j in 0..Cocoa.count(children) {
+            let child = Cocoa.get(children, j)
+            if Cocoa.instance(child, metal) == 0 || Cocoa.handle(child) != handle { continue }
+            let parent = Cocoa.create(Cocoa.view())
+            if parent.raw == 0 { return .None }
+            Cocoa.append_view(root, parent)
+            return .Some(parent)
+        }
+    }
+    .None
+}
+
+priv fn place(parent: Object, rect: ui.Rect, height: f32) needs { Cocoa } {
+    // Blood measures down from the top. The content view is unflipped.
+    Cocoa.set_frame(parent, Cocoa.sel_register(c"setFrame:"), StudioFrame {
+        x: rect.x.to_f64(), y: (height - rect.y - rect.h).to_f64(), w: rect.w.to_f64(), h: rect.h.to_f64()
+    })
+}
+
+priv fn remove_parent(parent: Object) needs { Cocoa } {
+    Cocoa.detach(parent)
+    Cocoa.release(parent)
+}
+
+priv fn unmount(move m: Mounted) needs { Cocoa, ftll.webview.WebKit } {
+    let Mounted { view, parent, .. } = move m
+    view.close()
+    remove_parent(parent)
+}
+
+priv fn close_studios(move views: Vec<Mounted>) needs { Cocoa, ftll.webview.WebKit } {
+    Vec.drain_with(move views) { move m => unmount(move m) }
+}
+
+priv fn prune_studios(mut views: Vec<Mounted>, desk: Desktop) needs { Cocoa, ftll.webview.WebKit } {
+    let i: u64 = 0
+    while i < views.len() {
+        let keep = for page in desk.pages {
+            if page.id == views[i].id && ftll.ui.hub_studio(page.state) is .Some(slot) && slot.generation == views[i].generation { break true }
+        } else { false }
+        if keep { i += 1; continue }
+        let old = views.swap_remove(i) catch { std.NotFound {} => return }
+        unmount(move old)
+    }
+}
+
+priv fn studio_turn(mut m: Mounted, mut app: ftll.ui.App) -> bool needs { ftll.webview.WebKit } {
+    let redraw = false
+    for _ in 0..32 {
+        let .Some(message) = m.view.receive() else { break }
+        ftll.ui.hub_message(mut app, m.generation, message)
+        redraw = true
+    }
+    // WebKit may deliver ready before the document finishes loading.
+    // Preserve ordering across that interval and bound delayed replies.
+    if m.sent == m.pending.len() {
+        m.pending = ftll.ui.hub_posts(mut app)
+        m.sent = 0
+    }
+    while m.sent < m.pending.len() {
+        let value = std.json.Value.parse(m.pending[m.sent]) catch { std.json.Bad { .. } => { m.sent += 1; continue } }
+        m.view.post(value) catch { ftll.webview.Error.Unavailable => break, ftll.webview.Error.Invalid => { m.sent += 1; continue } }
+        m.sent += 1
+    }
+    redraw
+}
+
+priv fn studio_window(mut views: Vec<Mounted>, mut r: ui.app.Runner<u64, Action>, mut page: Page, height: f32, root: str) -> bool needs { Cocoa, std.sys.Fs, ftll.webview.WebKit } {
+    let .Some(slot) = ftll.ui.hub_studio(page.state) else { return false }
+    let .Some(index) = r.find_slot(page.id) else { return false }
+    let .Some(window) = r.take_slot(index) else { return false }
+    let bounds = window.session.scene.rect_of(slot.id)
+    r.restore_slot(index, move window)
+    let .Some(rect) = bounds else { return false }
+    let pool = Cocoa.pool()
+    defer Cocoa.drain(pool)
+    for i in 0..views.len() {
+        if views[i].id != page.id { continue }
+        place(views[i].parent, rect, height)
+        return studio_turn(mut views[i], mut page.state)
+    }
+    if rect.w <= 0.0 || rect.h <= 0.0 { return false }
+    let .Some(parent) = studio_parent(r.window_handle(page.id)) else { ftll.ui.studio_failed(mut page.state); return true }
+    place(parent, rect, height)
+    let doc = ftll.ui.hub_document(page.state)
+    let source = ftll.webview.Page { html: move doc.html, bridge: move doc.bridge, cdns: move doc.cdns }
+    for name in ["sans", "mono"] {
+        let face = if name == "sans" { "Geist" } else { "GeistMono" }
+        if (try std.sys.Fs.read("$root/fonts/${face}-Variable.ttf")) is .Ok(bytes) {
+            source.files.push(ftll.webview.File { path: "font/$name", mime: "font/ttf", bytes })
+        }
+    }
+    let view = ftll.webview.open(parent.raw, rect.w.to_f64(), rect.h.to_f64(), source) catch {
+        ftll.webview.Error.Unavailable | ftll.webview.Error.Invalid => {
+            remove_parent(parent)
+            ftll.ui.studio_failed(mut page.state)
+            return true
+        }
+    }
+    views.push_linear(Mounted { id: page.id, generation: slot.generation, parent, view })
+    false
+}
