@@ -95,7 +95,7 @@ fn PatchReader.at_row(r: PatchReader, row: u64, left: bool) -> Option<u64> {
     if left { r.index.pairs[row].left } else { r.index.pairs[row].right }
 }
 
-fn patch_column(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, s: str, left: bool, language: str) {
+fn patch_column(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, s: str, left: bool, language: str, comments: Vec<GitComment> = []) {
     let font = ftll.design.code_font(t, .Plain)
     let pitch = font.line_height
     let first = r.locate((r.scroll / pitch).to_u64())
@@ -107,8 +107,19 @@ fn patch_column(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, s: st
     v.row(if left { "before" } else { "after" }, ui.Box { h: .Fill, style: clip }) { mut v =>
         for row in first..end {
             let y = r.top(row).to_f32() * pitch - r.scroll
+            let bottom = r.top(row + 1)
+            if r.annotations.get_view(row) is .Some(notes) {
+                bottom -= notes.len()
+                for j in 0..notes.len() {
+                    if notes[j] >= comments.len() { continue }
+                    let note = comments[notes[j]]
+                    let at = (bottom + j).to_f32() * pitch - r.scroll
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: at, w: width, h: pitch }, fill: t.signal_wash })
+                    if !r.split || left == note.left { patch_text(mut v, "You · ${note.body}", ftll.design.SPACE_X3, at, font, t.signal) }
+                }
+            }
             let .Some(i) = r.at_row(row, left) else {
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y, w: width, h: (r.top(row + 1) - r.top(row)).to_f32() * pitch }, fill: t.well })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y, w: width, h: (bottom - r.top(row)).to_f32() * pitch }, fill: t.well })
                 continue
             }
             let line = r.index.lines[i]
@@ -116,7 +127,7 @@ fn patch_column(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, s: st
             let fill = if selected { t.text_select } else { match line.kind {
                 .Add => t.add_bg, .Remove => t.del_bg, .Hunk => t.well, _ => ui.Color.clear()
             } }
-            if fill.a > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y, w: width, h: (r.top(row + 1) - r.top(row)).to_f32() * pitch }, fill }) }
+            if fill.a > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y, w: width, h: (bottom - r.top(row)).to_f32() * pitch }, fill }) }
             if line.old > 0 && (!r.split || left) {
                 let n = "${line.old}"
                 let x = number - ftll.design.SPACE_X2 - v.measure_text(n, font)

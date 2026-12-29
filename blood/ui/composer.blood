@@ -75,6 +75,12 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Optio
         text.push("\n\n")
     }
     text.push(app.draft)
+    let prompt_end = text.len()
+    let review = git_review_text(app)
+    if !review.is_empty() {
+        if !text.is_empty() { text.push("\n\n") }
+        text.push(review)
+    }
     if text.trim().is_empty() && app.attachments.is_empty() && !has_conversation(app) { return }
     let size: u64 = 0
     for _ in text.chars() { size += 1 }
@@ -84,7 +90,7 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Optio
         if request(mut app, move command) && app.pending_submit.is_none() { cancel_edit(mut app) }
         return
     }
-    if run_slash(mut app, text.trim()) { return }
+    if run_slash(mut app, text[0..prompt_end].trim()) { return }
     let files: Vec<ftll.protocol.Attachment> = [.Path { path: path.clone() } for path in app.attachments]
     if app.conversations.get_view(thread) is .Some(local) {
         if files.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments"; return }
@@ -96,6 +102,11 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Optio
     }
     let command: ftll.protocol.CoreCommand = .MessageSend { thread, text: move text, attachments: move files, delivery }
     if !request(mut app, move command) { return }
+    if !review.is_empty() {
+        let serial = app.serial
+        git_review_submitted(mut app, serial)
+        if app.pending_submit.is_none() { git_review_ack(mut app, serial, true) }
+    }
     if app.pending_submit.is_some() {
         if std.mem.replace(mut app.pending_submit, .None) is .Some(sent) {
             sent.after = move after
@@ -133,6 +144,7 @@ priv fn queue_height(app: App) -> f32 {
 
 priv fn context_height(app: App) -> f32 {
     let n = app.attachments.len()
+    if git_review_count(app) > 0 { n += 1 }
     if app.recovered > 0 { n += 1 }
     if has_conversation(app) { n += 1 }
     if !app.quote.is_empty() { n += 1 }
@@ -158,6 +170,13 @@ priv fn composer_context(app: App, mut v: ui.View<Msg>) {
             if app.editing.is_none() && app.pending_submit.is_none() {
                 ftll.design.button(mut v, t, "next", "Switch draft", .NextCopy, ftll.design.Button { tone: .Quiet })
             }
+        }
+    }
+    let count = git_review_count(app)
+    if count > 0 {
+        v.row("review", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center }) { mut v =>
+            ftll.design.icon(mut v, "diff", ftll.design.GLYPH_FILE_DIFF, t.ink2)
+            git_button(mut v, t, "show", if count == 1 { "1 review comment" } else { "$count review comments" }, .Comments)
         }
     }
     if !app.problem.is_empty() { context_row(mut v, t, "problem", app.problem, .Dismiss) }

@@ -1,6 +1,9 @@
 namespace ftll.ui
 
 pub struct GitComment {
+    path: str = ""
+    line: u32 = 0
+    left: bool = false
     location: str
     body: str
     excerpt: str = ""
@@ -26,7 +29,10 @@ fn git_change_thread(mut app: App, split: bool) {
     let previous = saved.remove(app.thread.value)
     let pull_views = std.mem.replace(mut app.git.pull_views, [])
     let pull_views_dirty = app.git.pull_views_dirty
-    app.git = GitArea { pull_views: move pull_views, pull_views_dirty, reader: PatchReader { split }, thread: app.thread.value.clone(), project: app.project_id.value.clone(),
+    let retiring = app.git.retiring
+    let replacement = std.mem.replace(mut app.git.replacement, .None)
+    if !(replacement is .Some(plan) && plan.target is .Some(id) && id == app.thread) { replacement = .None }
+    app.git = GitArea { retiring, replacement: move replacement, pull_views: move pull_views, pull_views_dirty, reader: PatchReader { split }, thread: app.thread.value.clone(), project: app.project_id.value.clone(),
         saved_comments: move saved, sending_comments: move sending }
     if previous is .Some(notes) {
         app.git.comments = move notes.comments
@@ -83,11 +89,14 @@ fn git_dirty(mut app: App) {
     git_load(mut app, .Uncommitted)
 }
 
-fn git_send_comments(mut app: App) {
-    for (_, previous) in app.git.sending_comments.entries() {
-        if previous.thread == app.git.thread { app.git.error = "Waiting for the previous review to send"; return }
-    }
-    if app.git.comments.is_empty() || !(app.nav.sheet is .Some(s) && s.area == .Git && s.path == "comments") { return }
+fn git_review_count(app: App) -> u64 {
+    if app.editing.is_some() || app.thread.value != app.git.thread || app.thread.value.is_empty() ||
+        (app.git.screen != .Pulls && app.git.sent is .Some(.Core(.MessageSend { .. }))) { return 0 }
+    app.git.comments.len()
+}
+
+fn git_review_text(app: App) -> str {
+    if git_review_count(app) == 0 { return "" }
     let text = app.git.summary.trim().clone()
     if !text.is_empty() { text.push("\n\n") }
     text.push("Review comments on the diff:\n")
@@ -95,10 +104,34 @@ fn git_send_comments(mut app: App) {
         text.push("\n- ${c.location}: ${c.body}\n")
         if !c.excerpt.is_empty() { text.push("  ```\n${c.excerpt}\n  ```\n") }
     }
+    text
+}
+
+// Hold exactly the attached comments until this submission is acknowledged.
+// Any new comments entered meanwhile belong to the next message.
+fn git_review_submitted(mut app: App, id: u64) {
+    if git_review_count(app) == 0 { return }
+    let notes = GitNotes { thread: app.git.thread.clone(), comments: std.mem.replace(mut app.git.comments, []),
+        summary: std.mem.replace(mut app.git.summary, "") }
+    app.git.sending_comments.insert(id, move notes)
+}
+
+fn git_review_ack(mut app: App, id: u64, sent: bool) {
+    git_comments_received(mut app.git, id, sent)
+}
+
+fn git_send_comments(mut app: App) {
+    for (_, previous) in app.git.sending_comments.entries() {
+        if previous.thread == app.git.thread { app.git.error = "Waiting for the previous review to send"; return }
+    }
+    if app.git.comments.is_empty() || !(app.nav.sheet is .Some(s) && s.area == .Git && s.path == "comments") { return }
+    let text = git_review_text(app)
+    if text.is_empty() { app.git.error = "Finish editing the queued message first"; return }
     let count: u64 = 0
     for _ in text.chars() { count += 1 }
     if count > ftll.protocol.MAX_PROMPT_CHARS { app.git.error = "Shorten the review to ${ftll.protocol.MAX_PROMPT_CHARS} characters"; return }
     let thread = app.thread.clone()
+    app.machines.after_move = .None
     review_confirm(mut app, .Core(.MessageSend { thread, text }))
 }
 

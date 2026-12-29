@@ -1,0 +1,89 @@
+namespace ftll.ui
+
+pub struct GitReplacement {
+    old: ftll.protocol.ThreadId
+    revision: u64
+    draft: str
+    workspace: ftll.protocol.WorkspaceChoice
+    target: Option<ftll.protocol.ThreadId> = .None
+}
+
+// Only a positively identified empty thread can move. References and
+// comments may describe different content in another checkout.
+fn git_movable(app: App) -> bool {
+    if app.recovered > 0 || !app.git.empty_thread || app.thread.value.is_empty() || app.git.thread != app.thread.value ||
+        app.run.is_some() || !app.items.is_empty() || !app.composer.queue.is_empty() ||
+        app.watch.is_some() || app.pending_submit.is_some() || app.creating.is_some() || app.clear_request.is_some() ||
+        app.editing.is_some() || !app.saved_draft.is_empty() || !app.quote.is_empty() || !app.attachments.is_empty() ||
+        app.conversations.contains(app.thread) || !app.git.comments.is_empty() || !app.git.reader.note.is_empty() { return false }
+    for (_, notes) in app.git.sending_comments.entries() { if notes.thread == app.thread.value { return false } }
+    let .Some(i) = app.side.list.index.lookup(app.thread) else { return false }
+    let old = app.side.list.rows[i].data
+    old.project == app.project_id && old.status == .Idle && old.pr.is_none() && old.issue.is_none() &&
+        old.forked_from.is_none() && old.group.is_none() && old.sidebar.finished == 0 &&
+        !(old.workspace is .Some(w) && !w.repositories.is_empty())
+}
+
+fn git_choose_workspace(mut app: App, detail: str, move workspace: ftll.protocol.WorkspaceChoice) {
+    let project = app.project_id.clone()
+    app.git.replacement = .None
+    app.git.created = .None
+    if !git_movable(app) {
+        git_propose(mut app.git, "New thread", detail, .Core(.ThreadCreate { project, workspace: move workspace }))
+        return
+    }
+    let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
+    let row = app.side.list.rows[i]
+    let title: Option<str> = if row.data.sidebar.title_source == .User { .Some(row.data.title.clone()) } else { .None }
+    let model = row.data.model.clone()
+    app.git.replacement = .Some(GitReplacement { old: app.thread.clone(), revision: row.revision,
+        draft: app.draft.clone(), workspace: workspace.clone() })
+    let command: ftll.protocol.Command = if row.data.machine is .Some(machine) {
+        .Placement(.ThreadCreate { project, title, model, workspace: move workspace, on_: .Machine { machine: machine.clone() } })
+    } else { .Core(.ThreadCreate { project, title, model, workspace: move workspace }) }
+    git_propose(mut app.git, "Move draft", "$detail. Move your draft there and delete the empty thread “${row.data.title}” once the new thread opens.", move command)
+}
+
+fn git_replacement_current(app: App, change: GitReplacement) -> bool {
+    git_movable(app) && app.thread == change.old && app.draft == change.draft &&
+        app.side.list.index.lookup(change.old) is .Some(i) && app.side.list.rows[i].revision == change.revision
+}
+
+priv fn git_destination(change: GitReplacement, thread: ftll.protocol.Thread) -> bool {
+    if change.workspace is .Local { return thread.workspace.is_none() }
+    let .Some(w) = thread.workspace else { return false }
+    if !w.worktree || w.parked.is_some() || !w.repositories.is_empty() { return false }
+    if change.workspace is .Worktree { path } { return w.path == path }
+    change.workspace is .NewWorktree
+}
+
+fn git_workspace_created(mut app: App, thread: ftll.protocol.Thread) {
+    app.git.created = .Some(thread.id.clone())
+    app.git.result = "Created thread in the selected workspace"
+    let .Some(change) = std.mem.replace(mut app.git.replacement, .None) else { return }
+    if !git_replacement_current(app, change) || thread.id == app.thread || thread.id.value.is_empty() ||
+        app.drafts.contains(thread.id) || !git_destination(change, thread) {
+        app.git.result = "Created a thread. The original thread and draft are unchanged."
+        return
+    }
+    app.drafts.insert(thread.id.clone(), ThreadDraft { draft: change.draft.clone(), quote: "", files: [] })
+    change.target = .Some(thread.id.clone())
+    app.git.replacement = .Some(move change)
+    app.watch = .Some(thread.id.clone())
+}
+
+// Opening the subscription can fail. Wait for the destination snapshot
+// and verify the draft on both sides before retiring the original.
+fn git_finish_move(mut app: App, thread: ftll.protocol.Thread) {
+    if !(app.git.replacement is .Some(plan) && plan.target is .Some(id) && id == thread.id) { return }
+    let .Some(change) = std.mem.replace(mut app.git.replacement, .None) else { return }
+    if !git_destination(change, thread) || thread.project != app.project_id || app.thread != thread.id || app.draft != change.draft ||
+        !(app.drafts.get_view(change.old) is .Some(old) && old.draft == change.draft && old.files.is_empty() && old.quote.is_empty()) ||
+        !(app.side.list.index.lookup(change.old) is .Some(i) && app.side.list.rows[i].revision == change.revision) {
+        app.notice = .Some("Kept the original thread because its draft or activity changed")
+        return
+    }
+    side_keep_workspace(mut app.side, thread.project, !(change.workspace is .Local))
+    let serial = area_request(mut app, .Git, .Core(.ThreadDelete { thread: change.old }))
+    app.git.retiring = .Some(serial)
+}

@@ -131,11 +131,15 @@ pub struct PatchReader {
     first_file: u64 = 0
     columns: u64 = 0
     tops: Vec<u64> = []
+    annotations: Map<u64, Vec<u64>> = Map.new()
+    annotated: Option<u64> = .None
 }
 
 fn PatchReader.select_file(mut r: PatchReader, i: u64) {
     if i >= r.files.len() { return }
     r.tops.clear()
+    r.annotations.clear()
+    r.annotated = .None
     r.layouts.insert(r.file, r.split)
     r.file = i
     if r.layouts.lookup(i) is .Some(previous) { r.split = previous }
@@ -253,12 +257,49 @@ priv fn patch_rows(source: str, l: PatchLine, cols: u64) -> u64 {
     rows
 }
 
-fn patch_reflow(mut r: PatchReader, width: f32, font: ui.Font) -> bool {
-    if !r.split || r.count() == 0 { return false }
+// Resolve saved locations once per file/layout. Drawing and hit testing
+// share the same offsets, including wrapped split rows and annotations.
+priv fn patch_annotations(mut r: PatchReader, comments: Vec<GitComment>) {
+    r.annotations.clear()
+    r.annotated = .Some(comments.len())
+    let locations: Map<(bool, u32), Vec<u64>> = Map.new()
+    for i in 0..comments.len() {
+        let note = comments[i]
+        if note.line == 0 || note.path != r.files[r.file].path { continue }
+        let key = (note.left, note.line)
+        let ids = locations.remove(key) ?? []
+        ids.push(i)
+        locations.insert(key, move ids)
+    }
+    if locations.is_empty() { return }
+    for i in 0..r.index.lines.len() {
+        let line = r.index.lines[i]
+        for key in [(true, line.old), (false, line.new)] {
+            let .Some(ids) = locations.remove(key) else { continue }
+            let row = r.row(i)
+            let notes = r.annotations.remove(row) ?? []
+            for id in ids { notes.push(id) }
+            r.annotations.insert(row, move notes)
+        }
+        if locations.is_empty() { break }
+    }
+}
+
+fn patch_reflow(mut r: PatchReader, width: f32, font: ui.Font, comments: Vec<GitComment>) -> bool {
+    if r.count() == 0 { return false }
+    let changed = r.annotated != .Some(comments.len())
+    if changed { patch_annotations(mut r, comments) }
+    if !r.split && r.annotations.is_empty() {
+        if r.tops.is_empty() { return false }
+        let row = r.locate((r.scroll / font.line_height).to_u64())
+        r.tops.clear()
+        r.scroll = row.to_f32() * font.line_height
+        return true
+    }
     let gutter = if r.count() >= 10000 { 50.0 } else { 40.0 }
     let space = width / 2.0 - gutter
     let cols = std.num.max(8.0, (space - ftll.design.SPACE_X3) / (font.size_pt * 0.61)).to_u64()
-    if cols == r.columns && r.tops.len() == r.count() + 1 { return false }
+    if !changed && cols == r.columns && r.tops.len() == r.count() + 1 { return false }
     let .Some(source) = r.files[r.file].patch else { return false }
     let first = r.locate((r.scroll / font.line_height).to_u64())
     r.columns = cols
@@ -267,9 +308,12 @@ fn patch_reflow(mut r: PatchReader, width: f32, font: ui.Font) -> bool {
     for i in 0..r.count() {
         r.tops.push(y)
         let height: u64 = 1
-        let pair = r.index.pairs[i]
-        if pair.left is .Some(j) { height = patch_rows(source, r.index.lines[j], cols) }
-        if pair.right is .Some(j) { height = std.num.max(height, patch_rows(source, r.index.lines[j], cols)) }
+        if r.split {
+            let pair = r.index.pairs[i]
+            if pair.left is .Some(j) { height = patch_rows(source, r.index.lines[j], cols) }
+            if pair.right is .Some(j) { height = std.num.max(height, patch_rows(source, r.index.lines[j], cols)) }
+        }
+        if r.annotations.get_view(i) is .Some(notes) { height += notes.len() }
         y += height
     }
     r.tops.push(y)

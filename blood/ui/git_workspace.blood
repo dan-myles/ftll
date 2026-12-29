@@ -94,9 +94,12 @@ priv fn git_worktrees(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let w = app.git.workspace
     git_title(mut v, t, "Worktrees")
+    if git_movable(app) { git_copy(mut v, t, "move", "Move this empty thread with its draft") }
+    git_button(mut v, t, "local", "Project checkout…", .Edit(.Local))
     git_input(mut v, t, "from", "Base branch or HEAD", w.base, .From)
     git_button(mut v, t, "create", "New worktree…", .Edit(.Worktree(.None)))
     for tree in w.trees {
+        if tree.main { continue }
         let branch = tree.branch.clone() ?? "Detached HEAD"
         git_option(mut v, t, tree.path, branch, tree.path, .Edit(.Worktree(.Some(tree.path.clone()))))
     }

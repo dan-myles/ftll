@@ -86,6 +86,7 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
         reject(mut app, serial, "Expected a new thread")
         return false
     }
+    git_review_ack(mut app, serial, reply is .Core(.MessageSent | .MessageQueued | .Queued))
     if app.pending_submit is .Some(sent) && sent.serial == serial {
         if sent.slash {
             if !(reply is .Core(.Accepted) || reply is .Core(.MessageSent)) {
@@ -125,6 +126,7 @@ pub fn reject(mut app: App, serial: u64, reason: str) {
     if app.slash.loading == .Some(serial) { app.slash.loading = .None; return }
     if app.allowance.reading == .Some(serial) { app.allowance.reading = .None; return }
     if app.allowance.saving == .Some(serial) { app.allowance.saving = .None; app.problem = reason.clone(); return }
+    git_review_ack(mut app, serial, false)
     if files_trust_required(mut app, serial, reason) { return }
     if app.models.accounts.read == .Some(serial) {
         app.models.accounts.read = .None

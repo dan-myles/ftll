@@ -20,6 +20,9 @@ pub struct GitArea {
     form: GitForm = GitForm {}
     proposal: Option<GitProposal> = .None
     sent: Option<ftll.protocol.Command> = .None
+    empty_thread: bool = false
+    replacement: Option<GitReplacement> = .None
+    retiring: Option<u64> = .None
     created: Option<ftll.protocol.ThreadId> = .None
     screen: GitScreen = .Changes
     reader: PatchReader = PatchReader {}
@@ -48,6 +51,7 @@ pub enum GitMsg {
     Review(ReviewMsg)
     Summary(str)
     DropComment(u64)
+    Comments
     SendComments
     Confirm
     Cancel
@@ -103,9 +107,14 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             if app.git.sent.is_none() { app.git.pending = .None; app.git.form.loading_files = false }
         }
         _ if app.git.pending.is_some() => ()
-        .Cancel => app.git.proposal = .None
+        .Cancel => { app.git.proposal = .None; app.git.replacement = .None }
         .Confirm => {
             let .Some(proposal) = std.mem.replace(mut app.git.proposal, .None) else { return }
+            if app.git.screen == .Worktrees && app.git.replacement is .Some(change) && !git_replacement_current(app, change) {
+                app.git.replacement = .None
+                app.git.error = "The thread or draft changed. Choose a workspace again."
+                return
+            }
             if proposal.command is .Core(.GitAction { .. }) && app.nav.panel.is_none() && app.nav.page.is_none() {
                 app.nav.panel = .Some(Route { area: .Git, place: .Panel, path: "changes" })
             }
@@ -113,11 +122,16 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
         }
         _ if app.git.proposal.is_some() => ()
         .Actions(open) => app.git.actions_open = open
-        .Summary(value) => app.git.summary = move value
+        .Summary(value) => {
+            if value != app.git.summary { app.machines.after_move = .None }
+            app.git.summary = move value
+        }
         .DropComment(i) => {
+            app.machines.after_move = .None
             if i < app.git.comments.len() { let _ = app.git.comments.remove(i) catch { std.NotFound {} => return } }
             if app.git.comments.is_empty() { git_dismiss(mut app) }
         }
+        .Comments => if git_review_count(app) > 0 { git_present(mut app, "comments") }
         .SendComments => git_send_comments(mut app)
         .Read(_) if git_modal(app) => ()
         .Read(.Review) if app.git.screen == .Changes && !app.git.comments.is_empty() => git_present(mut app, "comments")
@@ -248,8 +262,16 @@ priv fn git_area_scene(name: str, dark: bool) -> Option<App> {
 priv fn git_area_receive(mut app: App, input: AreaInput) {
     git_bind(mut app)
     match input {
+        .Reply(id, reply) if app.git.retiring == .Some(id) => {
+            app.git.retiring = .None
+            if !(reply is .Core(.Accepted)) { app.problem = "Could not confirm removal of the empty thread" }
+        }
+        .Failed(id, reason) if app.git.retiring == .Some(id) => {
+            app.git.retiring = .None
+            app.problem = "Could not remove the empty thread. $reason"
+        }
         .Reply(id, reply) if app.git.sending_comments.contains(id) => {
-            git_comments_received(mut app.git, id, reply is .Core(.MessageSent))
+            git_comments_received(mut app.git, id, reply is .Core(.MessageSent | .MessageQueued | .Queued))
         }
         .Failed(id, _) if app.git.sending_comments.contains(id) => git_comments_received(mut app.git, id, false)
         .Feed(id, .Plain(.Fleet { value })) if id == app.git.fleet && id != 0 => {
@@ -286,6 +308,8 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
             app.git.workspace.status = .Some(status.clone())
         }
         .Thread(snapshot) if snapshot.thread.id == app.thread => {
+            git_finish_move(mut app, snapshot.thread)
+            app.git.empty_thread = snapshot.items.is_empty() && snapshot.runs.is_empty() && snapshot.queue.is_empty() && snapshot.undelivered.is_empty()
             app.git.todos.clear()
             app.git.plan_ordinal = 0
             for item in snapshot.items { git_todos(mut app.git, item) }
@@ -360,6 +384,10 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
 }
 
 priv fn git_area_apply(mut app: App, event: ftll.protocol.Event) {
+    if event.thread() is .Some(id) && (event is .Core(.ItemUpserted | .RunStarted | .QueueAdded | .RunFinished)) {
+        if id == app.thread { app.git.empty_thread = false }
+        if app.git.replacement is .Some(plan) && plan.old == id && plan.target.is_some() { app.git.replacement = .None }
+    }
     if event is .Core(.ItemUpserted { item }) && item.thread == app.thread && item.body is .TodoList {
         git_bind(mut app)
         git_todos(mut app.git, item)
@@ -389,6 +417,7 @@ priv fn git_area_prepare(mut app: App, host: u64, width: f32, _height: f32) -> b
     let review = app.git.screen == .Pulls
     let space = if review { width - review_list_width(width + (if app.sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 })) - ftll.design.SPACE_X8 - 1.0 } else if app.nav.page is .Some(page) && page.area == .Git { width } else { std.num.min(width, ftll.design.SIZE_PANEL) }
     let font = ftll.design.code_font(app.theme, .Plain)
-    patch_reflow(mut app.git.reader, space, font)
+    if review { return patch_reflow(mut app.git.reader, space, font, []) }
+    patch_reflow(mut app.git.reader, space, font, app.git.comments)
 }
 priv fn git_area_window(mut _app: App, mut _window: ui.Window) -> bool { false }

@@ -101,7 +101,7 @@ priv fn git_action_scene(mut app: App, name: str) {
         }
         "git-review-comments" => {
             app.draft = "Tighten these before we ship."
-            app.git.comments.push(GitComment { location: "git/panel.rs:127", body: "Can the anchor point into a folded line?" })
+            app.git.comments.push(GitComment { path: "git/panel.rs", line: 127, location: "git/panel.rs:127", body: "Can the anchor point into a folded line?" })
             app.git.summary = "Please cover folded lines in the test."
             git_present(mut app, "comments")
         }

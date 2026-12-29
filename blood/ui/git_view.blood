@@ -68,7 +68,8 @@ fn patch_update(mut app: App, move msg: PatchMsg) {
             let range = if a == 0 || a == n { "$n" } else { "${std.num.min(a,n)}–${std.num.max(a,n)}" }
             let side = if r.left { " (old)" } else { "" }
             let excerpt = selected_patch(r, true)
-            app.git.comments.push(GitComment { location: "${r.files[r.file].path}:$range$side", body: r.note.clone(), excerpt: move excerpt })
+            app.machines.after_move = .None
+            app.git.comments.push(GitComment { path: r.files[r.file].path.clone(), line: std.num.max(a, n), left: r.left, location: "${r.files[r.file].path}:$range$side", body: r.note.clone(), excerpt: move excerpt })
             app.git.error = ""
             app.git.reader.note = ""
             app.git.reader.anchor = .None
@@ -116,6 +117,8 @@ priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
             let row = r.locate((r.scroll / pitch).to_u64())
             let i = r.at_row(row, true) ?? (r.at_row(row, false) ?? 0)
             r.tops.clear()
+            r.annotations.clear()
+            r.annotated = .None
             r.split = !r.split
             r.horizontal = 0.0
             r.scroll = r.row(i).to_f32() * pitch
@@ -148,6 +151,8 @@ priv fn patch_input(r: PatchReader, pitch: f32, cell: f32, e: ui.InputEvent) -> 
             .Send(.Git(.Read(.Scroll(dy, e.rect.h, x))))
         }
         .Down { button: .Left, .. } => {
+            if r.annotations.get_view(row) is .Some(notes) &&
+                r.scroll + e.y >= (r.top(row + 1) - notes.len()).to_f32() * pitch { return .Send(.Git(.Comments)) }
             let left = r.split && e.x < e.rect.w / 2.0
             let .Some(i) = r.at_row(row, left) else { return .Pass }
             let line = r.index.lines[i]
@@ -250,6 +255,11 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
         if app.git.error.is_empty() { ftll.design.label(mut v, t, "empty", "No changes", ftll.design.TEXT_UI, t.ink3) }
         return
     }
+    // Focused fields and the composer claim typing before window shortcuts.
+    v.key(.Char { ch: 'j' }, ui.Mods {}, .Git(.Read(.Step(false))))
+    v.key(.Char { ch: 'k' }, ui.Mods {}, .Git(.Read(.Step(true))))
+    v.key(.Char { ch: ']' }, ui.Mods {}, .Git(.Read(.NextFile(false))))
+    v.key(.Char { ch: '[' }, ui.Mods {}, .Git(.Read(.NextFile(true))))
     v.key(.Down, ui.Mods { opt: true }, .Git(.Read(.Step(false))))
     v.key(.Up, ui.Mods { opt: true }, .Git(.Read(.Step(true))))
     v.key(.Right, ui.Mods { opt: true, cmd: true }, .Git(.Read(.NextFile(false))))
@@ -333,8 +343,8 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
     }
     if file.patch is .Some(s) {
         v.row("patch", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            if r.split { patch_column(mut v, t, r, s, true, language) }
-            patch_column(mut v, t, r, s, false, language)
+            if r.split { patch_column(mut v, t, r, s, true, language, app.git.comments) }
+            patch_column(mut v, t, r, s, false, language, app.git.comments)
         }
         let cell = v.measure_text("0", ftll.design.code_font(t, .Plain))
         v.on_input { move e => patch_input(r, pitch, cell, e) }

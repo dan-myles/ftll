@@ -39,6 +39,7 @@ pub struct Reviews {
     pilot: Option<ftll.protocol.autopilot.Status> = .None
     merge: bool = false
     delete_branch: bool = false
+    swarms: bool = false
     captain: Option<ftll.protocol.captain.CaptainId> = .None
     editing_view: Option<u64> = .None
     view_error: str = ""
@@ -66,7 +67,8 @@ pub enum ReviewMsg {
     EditView(u64)
     UpdateView
     CancelView
-    ClearCaptain
+    Swarms
+    Swarm(Option<ftll.protocol.captain.CaptainId>)
     Saved(u64)
     Forget(u64)
     Visit(u64)
@@ -96,6 +98,7 @@ pub enum ReviewMsg {
     Pilot(PilotMsg)
     IssueClose(ftll.protocol.IssuesReason)
     IssueLink
+    IssueStart
 }
 
 fn review_mine(r: Reviews, page: ftll.protocol.PullsView) -> bool {
@@ -141,6 +144,7 @@ fn review_list(mut app: App, issues: bool, index: u64) {
         app.git.reviews = Reviews { issues, order, query: query.clone(), saved: move saved }
     }
     app.git.screen = .Pulls
+    app.git.reviews.swarms = false
     app.git.reviews.filter = index
     if issues {
         let filter: ftll.protocol.IssuesFilter = match index { 1 => .Assigned, 2 => .Created, 3 => .Closed, _ => .Open }
@@ -240,6 +244,12 @@ priv fn review_issue(mut app: App, move msg: ReviewMsg) {
         .IssueClose(reason) => .Close { reason }
         .Label(add, value) => if add { .Labels { add: [name.clone()] } } else { .Labels { remove: [value.clone()] } }
         .Reviewer(add, value) => if add { .Assignees { add: [name.clone()] } } else { .Assignees { remove: [value.clone()] } }
+        .IssueStart => {
+            let title = "#$number · ${p.row.title}"
+            let detail = "Create a thread in the project checkout and link it to $title. Leave the issue brief in the composer without sending it."
+            git_propose(mut app.git, "Start a thread", detail, .Core(.ThreadCreate { project, title: .Some(move title) }))
+            return
+        }
         .IssueLink => {
             let thread = app.thread.clone()
             git_propose(mut app.git, "Link issue", "Link #$number to this thread.", .Issues(.Plain(.Link { thread, number: .Some(number) })))
@@ -277,17 +287,23 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
             else { app.git.error = "Only HTTPS links can open from reviews" }
         }
         .Query(text) => app.git.reviews.query = move text
-        .Views => { finish_view_edit(mut app.git.reviews); app.git.reviews.saved_open = !app.git.reviews.saved_open; app.git.reviews.sort_open = false }
+        .Views => { app.git.reviews.swarms = false; finish_view_edit(mut app.git.reviews); app.git.reviews.saved_open = !app.git.reviews.saved_open; app.git.reviews.sort_open = false }
         .ViewName(name) => app.git.reviews.view_name = move name
-        .SortMenu => app.git.reviews.sort_open = !app.git.reviews.sort_open
+        .SortMenu => { app.git.reviews.swarms = false; app.git.reviews.sort_open = !app.git.reviews.sort_open }
         .Sort(i) => {
             if i >= 7 { return }
             app.git.reviews.order = i
             app.git.reviews.sort_open = false
             review_order(mut app.git.reviews)
         }
-        .ClearCaptain => {
-            app.git.reviews.captain = .None
+        .Swarms => {
+            app.git.reviews.swarms = !app.git.reviews.swarms
+            app.git.reviews.saved_open = false
+            app.git.reviews.sort_open = false
+        }
+        .Swarm(captain) => {
+            app.git.reviews.swarms = false
+            app.git.reviews.captain = move captain
             let filter = app.git.reviews.filter
             review_list(mut app, false, filter)
         }
@@ -533,7 +549,7 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
             app.git.reviews.me = me.clone()
             app.git.reviews.rows = rows.clone()
             review_order(mut app.git.reviews)
-            if app.git.reviews.page.is_some() { return }
+            for row in rows { if app.git.reviews.page.is_some() && row.number == number { return } }
             if !rows.is_empty() { let first = app.git.reviews.rows[0].number; review_read(mut app, first) }
             else { app.git.reviews.page = .None; app.git.reviews.number = 0; review_reset_diff(mut app.git) }
         }
@@ -562,6 +578,21 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
             app.git.created = .Some(thread.id.clone())
             app.git.reviews.working = false
             let id = thread.id.clone()
+            if app.git.reviews.issues {
+                let .Some(issue) = app.git.reviews.issue else { return }
+                let body = ""
+                let count: u64 = 0
+                for ch in issue.body.chars() {
+                    if count == 4000 { break }
+                    std.text.push_char(mut body, ch)
+                    count += 1
+                }
+                let brief = "Work on issue #$number: ${issue.row.title}\n${issue.url}\n"
+                if !body.trim().is_empty() { brief.push("\n${body.trim()}\n") }
+                app.drafts.insert(id.clone(), ThreadDraft { draft: move brief, quote: "", files: [] })
+                review_confirm(mut app, .Issues(.Plain(.Link { thread: id, number: .Some(number) })))
+                return
+            }
             let draft = ThreadDraft { draft: app.git.reviews.brief.clone(), quote: "", files: [] }
             app.drafts.insert(id.clone(), move draft)
             if thread.pr is .Some(link) && link.number == number { review_start(mut app, id) }
@@ -570,6 +601,9 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
                 app.git.sent = .Some(link.clone())
                 git_send(mut app, move link)
             }
+        }
+        .Core(.Accepted) if sent is .Some(.Issues(.Plain(.Link { .. }))) => {
+            app.git.result = "Linked issue #$number"
         }
         .Core(.Accepted) if sent is .Some(.Core(.GitPrLink { .. })) => {
             if sent is .Some(.Core(.GitPrLink { thread, .. })) { review_start(mut app, thread) }

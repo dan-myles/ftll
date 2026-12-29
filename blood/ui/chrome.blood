@@ -160,7 +160,7 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
             v.spacer("fill", .Fill, .Hug)
             if width >= ftll.design.CODE_INSPECTOR + ftll.design.SIZE_MACHINE / 2.0 { context_usage(app, mut v) }
             icon_button(mut v, t, "dictate", ftll.design.GLYPH_MIC, "Start dictation", .Voice(.Dictate(field)))
-            let filled = has_conversation(app) || !app.draft.trim().is_empty() || !app.attachments.is_empty() || !app.quote.is_empty()
+            let filled = git_review_count(app) > 0 || has_conversation(app) || !app.draft.trim().is_empty() || !app.attachments.is_empty() || !app.quote.is_empty()
             if filled || app.run.is_none() { delivery_button(app, mut v, t, false, filled && app.pending_submit.is_none() && app.creating.is_none()) }
             if app.run.is_some() { delivery_button(app, mut v, t, true, true) }
         }

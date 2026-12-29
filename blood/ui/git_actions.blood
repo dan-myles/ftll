@@ -66,6 +66,7 @@ pub enum GitEdit {
     Switch(str)
     Create
     Stay
+    Local
     Worktree(Option<str>)
     Remove(bool)
     Restore(ftll.protocol.RunId)
@@ -160,7 +161,6 @@ priv fn git_field(mut g: GitArea, field: GitField, move text: str) {
 
 fn git_edit(mut app: App, move edit: GitEdit) {
     let thread = app.thread.clone()
-    let project = app.project_id.clone()
     let action = app.git.form.action
     match move edit {
         .Text(field, text) => git_field(mut app.git, field, move text)
@@ -231,6 +231,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             let effect = if stay { "Keep the current branch checked out." } else { "Switch this checkout to $name." }
             git_propose(mut app.git, "Create branch", "Create $name from $origin. $effect", .Core(.GitBranchCreate { thread, name, from_, stay: .Some(stay) }))
         }
+        .Local => git_choose_workspace(mut app, "Start a thread in the project checkout", .Local)
         .Worktree(path) => {
             let detail = ""
             let workspace: ftll.protocol.WorkspaceChoice = if path is .Some(p) {
@@ -242,7 +243,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
                 detail = "Start a new thread in a new worktree from $start"
                 .NewWorktree { base: if base.is_empty() { .None } else { .Some(move base) } }
             }
-            git_propose(mut app.git, "New thread", detail, .Core(.ThreadCreate { project, workspace: move workspace }))
+            git_choose_workspace(mut app, detail, move workspace)
         }
         .Remove(true) if !git_dirty_sheet(app) => git_dirty(mut app)
         .Remove(force) => {
@@ -290,11 +291,11 @@ fn git_edit(mut app: App, move edit: GitEdit) {
 fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
     let sent = std.mem.replace(mut app.git.sent, .None)
     match reply {
-        .Core(.MessageSent { .. }) if sent is .Some(.Core(.MessageSend { .. })) => {
+        .Core(.MessageSent | .MessageQueued | .Queued) if sent is .Some(.Core(.MessageSend { .. })) => {
             app.git.comments.clear()
             app.git.summary = ""
             git_dismiss(mut app)
-            app.git.result = "Review sent to thread"
+            app.git.result = if reply is .Core(.MessageSent) { "Review sent to thread" } else { "Review queued" }
         }
         .Core(.GitRefs { refs, truncated }) => {
             app.git.workspace.truncated = truncated
@@ -349,10 +350,7 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
             app.git.screen = .Menu
         }
         .Repo(.Pulled { pulled }) if sent is .Some(.Repo(.GitPull { .. })) => app.git.result = "${pulled.branch} · ${pulled.before} → ${pulled.after}"
-        .Core(.Thread { thread }) if sent is .Some(.Core(.ThreadCreate { .. })) && thread.project == app.project_id => {
-            app.git.created = .Some(thread.id.clone())
-            app.git.result = "Created thread in the selected workspace"
-        }
+        .Core(.Thread { thread }) if (sent is .Some(.Core(.ThreadCreate { .. })) || sent is .Some(.Placement(.ThreadCreate { .. }))) && thread.project == app.project_id => git_workspace_created(mut app, thread)
         .Core(.Accepted) if sent.is_some() => {
             git_dismiss(mut app)
             app.git.result = "The machine accepted the request"
