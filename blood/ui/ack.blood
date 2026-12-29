@@ -62,6 +62,14 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
         if reply is .Core(.SlashCommands { commands }) { app.slash.entries = commands.clone() }
         return false
     }
+    if sent_result(mut app, serial, .Some(reply)) { return false }
+    if serial != 0 && app.attached.copying == serial {
+        app.attached.copying = 0
+        if reply is .Core(.Attachment { attachment }) && attachment.mime.starts_with("image/") && attachment.data.bytes.len() <= ftll.protocol.MAX_ATTACHMENT_BYTES {
+            app.attached.copying = schedule_picture(mut app, .Clipboard, .CopyBytes(attachment.data.bytes.clone()))
+        } else { app.problem = "Image unavailable" }
+        return false
+    }
     if app.allowance.reading == .Some(serial) { allowance_reply(mut app, reply); return false }
     if app.allowance.saving == .Some(serial) { app.allowance.saving = .None; return false }
     if app.models.accounts.read == .Some(serial) { login_reply(mut app.models, reply); return false }
@@ -124,6 +132,8 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
 
 pub fn reject(mut app: App, serial: u64, reason: str) {
     if app.slash.loading == .Some(serial) { app.slash.loading = .None; return }
+    if sent_result(mut app, serial, .None) { return }
+    if serial != 0 && app.attached.copying == serial { app.attached.copying = 0; app.problem = reason.clone(); return }
     if app.allowance.reading == .Some(serial) { app.allowance.reading = .None; return }
     if app.allowance.saving == .Some(serial) { app.allowance.saving = .None; app.problem = reason.clone(); return }
     git_review_ack(mut app, serial, false)

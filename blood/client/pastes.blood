@@ -1,0 +1,70 @@
+namespace ftll.client
+
+// Paste bytes have no user-owned source. Persist them before publishing
+// their path to the editor, so a saved prompt always refers to a full file.
+pub fn save_paste(root: str, png: bool, data: [u8]) -> str needs { std.sys.Fs, std.sys.Random }
+    fails { std.sys.IoError, ftll.link.LinkError } {
+    if root.is_empty() || data.is_empty() || data.len() > ftll.protocol.MAX_ATTACHMENT_BYTES {
+        fail .Protocol("Cannot save this paste")
+    }
+    prompt_folder(root)?
+    let id = std.Uuid.v4() catch { _ => fail ftll.link.LinkError.Closed }
+    let name = if png { "pasted-image-${id.text()}.png" } else { "pasted-text-${id.text()}.txt" }
+    let path = "$root/client/prompts/$name"
+    ftll.link.write_private(path, data)?
+    move path
+}
+
+priv fn owned_paste(dir: str, path: str) -> bool {
+    let .Ok(name) = try std.path.file_name(path) else { return false }
+    if path != "$dir/$name" { return false }
+    (name.len() == 53 && name.starts_with("pasted-image-") && name.ends_with(".png")) ||
+        (name.len() == 52 && name.starts_with("pasted-text-") && name.ends_with(".txt"))
+}
+
+// Run under the store lock only when references disappear. A forked
+// version or a second prompt may still need the same private file.
+priv fn collect_pastes(dir: str, move candidates: Vec<str>) needs { std.sys.Fs } {
+    if candidates.is_empty() { return }
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return }
+    for entry in entries {
+        if entry.name.len() != 69 || !entry.name.ends_with(".json") { continue }
+        let loaded: Option<Vec<PromptCopy>> = try read_prompts("$dir/${entry.name}")
+        let .Some(copies) = loaded else { return }
+        for copy in copies {
+            for path in copy.value.files {
+                candidates.retain(|p| p != path)
+            }
+        }
+        if candidates.is_empty() { return }
+    }
+    for path in candidates {
+        if owned_paste(dir, path) { delete_prompts(dir, path) ?? () }
+    }
+}
+
+test "private paste bytes survive restart and a fork until the last draft clears" {
+    provide { std.sys.Host, ftll.link.OpenSsl } {
+        let tmp = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move tmp) ?? () }
+        let root = tmp.path()
+        let dir = "$root/client/prompts"
+        let key = PromptKey { scope: "peer", thread: "thread" }
+        let path = save_paste(root, true, [137, 80, 78, 71])?
+        let other = "$root/pasted-text-00000000-0000-0000-0000-000000000000.txt"
+        ftll.link.write_private(other, [65])?
+        assert std.sys.Fs.stat(path)?.mode & 0o777 == 0o600
+        let file = prompt_path(dir, key)?
+        let now = std.time.wall_ns() / 1000000
+        let value = Prompt { files: [path.clone(), other.clone()] }
+        let .Saved(_, version) = prompt_job(dir, file, .Save(1, key.clone(), "", value.clone()), now)? else { fail ftll.link.LinkError.Closed }
+        let _ = prompt_job(dir, file, .Save(2, key.clone(), "", value), now)?
+        let _ = prompt_job(dir, file, .Save(3, key.clone(), version, Prompt {}), now)?
+        prune_prompts(dir, now + 90000000)
+        let loaded = read_prompts(file)?
+        let .Inline { data, .. } = read_local(loaded[0].value.files[0], 4)? else { fail ftll.link.LinkError.Closed }
+        assert data.bytes.len() == 4 && data.bytes[0] == 137
+        let _ = prompt_job(dir, file, .Delete(4, key), now)?
+        assert !std.sys.Fs.exists(path)? && std.sys.Fs.exists(other)?
+    }
+}

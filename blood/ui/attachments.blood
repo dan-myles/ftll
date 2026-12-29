@@ -1,0 +1,122 @@
+namespace ftll.ui
+
+pub struct FilePreview {
+    serial: u64
+    size: u64 = 0
+    art: Option<ftll.design.Art> = .None
+    problem: str = ""
+}
+
+pub struct AttachmentState {
+    paste: bool = false
+    saving: Map<u64, u64> = Map.new()
+    previews: Map<str, FilePreview> = Map.new()
+    copying: u64 = 0
+    png: Option<Vec<u8>> = .None
+}
+
+priv fn attachment_count(app: App) -> u64 {
+    app.attachments.len() + app.attached.saving.len() + (if has_conversation(app) { 1 } else { 0 })
+}
+
+priv fn attachment_bytes(app: App) -> u64 {
+    let total: u64 = 0
+    if app.conversations.get_view(app.thread) is .Some(local) { total += local.text.len() }
+    for path in app.attachments {
+        if app.attached.previews.get_view(path) is .Some(file) { total += file.size }
+    }
+    for id in app.attached.saving.keys() { total += app.attached.saving.lookup(id) ?? 0 }
+    total
+}
+
+pub fn attach_path(mut app: App, move path: str) {
+    if app.editing.is_some() { app.problem = "Finish editing the queued message first"; return }
+    if app.attachments.contains(path) { return }
+    if attachment_count(app) >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "A message can have up to 20 attachments"; return }
+    app.attachments.push(move path)
+}
+
+pub fn paste_bytes(mut app: App, png: bool, move bytes: Vec<u8>) {
+    if bytes.is_empty() || app.editing.is_some() { return }
+    if attachment_count(app) >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "A message can have up to 20 attachments"; return }
+    if bytes.len() > ftll.protocol.MAX_ATTACHMENT_BYTES { app.problem = "One attachment can be at most 20 MB"; return }
+    if attachment_bytes(app) + bytes.len() > ftll.protocol.MAX_MESSAGE_BYTES { app.problem = "Attachments can total at most 50 MB"; return }
+    let size = bytes.len()
+    let serial = schedule_picture(mut app, .Paste, .Paste(png, move bytes))
+    app.attached.saving.insert(serial, size)
+}
+
+pub fn paste_text(mut app: App, move text: str) {
+    if text.is_empty() || app.editing.is_some() { return }
+    if text.len() >= 32768 { paste_bytes(mut app, false, std.bytes.of_str(text)); return }
+    sync_draft(mut app)
+    let selection = app.prompt_editor.selection
+    app.prompt_editor.follow = true
+    app.prompt_editor.marked = ""
+    app.prompt_editor.target = .None
+    draft_edit(mut app.prompt_editor, .Replace { selection, text: move text })
+    app.draft = app.prompt_editor.doc.to_str()
+    app.prompts.revision += 1
+    app.prompts.recall = .None
+}
+
+pub fn attachment_window(mut app: App, mut window: ui.Window) needs { ui.WindowHost } {
+    for path in app.attached.previews.keys() {
+        if !app.attachments.contains(path) && app.attached.previews.remove(path) is .Some(old) && old.art is .Some(art) {
+            window.release_image(art.id)
+        }
+    }
+    for i in 0..app.attachments.len() {
+        let path = app.attachments[i].clone()
+        if app.attached.previews.contains(path) { continue }
+        let serial = schedule_picture(mut app, .Preview, .Inspect(path.clone()))
+        app.attached.previews.insert(move path, FilePreview { serial })
+    }
+}
+
+priv fn attachment_result(mut app: App, result: PictureResult, mut window: ui.Window) needs { ui.WindowHost } {
+    if result.target is .Paste {
+        if app.attached.saving.remove(result.serial).is_none() { return }
+        if !result.problem.is_empty() { app.problem = result.problem.clone(); return }
+        attach_path(mut app, result.path.clone())
+    } else {
+        if !app.attachments.contains(result.path) || app.attached.previews.get_view(result.path) is .None { return }
+        if app.attached.previews.get_view(result.path) is .Some(old) && old.serial != result.serial { return }
+    }
+    let file = FilePreview { serial: 0, size: result.size, problem: result.problem.clone() }
+    if result.pixels is .Some(pixels) { file.art = ftll.design.upload(mut window, pixels) }
+    app.attached.previews.insert(result.path.clone(), move file)
+    if attachment_bytes(app) > ftll.protocol.MAX_MESSAGE_BYTES { app.problem = "Attachments can total at most 50 MB" }
+}
+
+priv fn attachment_height(app: App) -> f32 {
+    if app.attachments.is_empty() { return 0.0 }
+    std.num.min(2, app.attachments.len()).to_f32() * ftll.design.SIZE_HOME_SYMBOL + ftll.design.SPACE_X3
+}
+
+priv fn attachment_rows(app: App, mut v: ui.View<Msg>) {
+    if app.attachments.is_empty() { return }
+    let t = app.theme
+    let h = ftll.design.SIZE_HOME_SYMBOL
+    v.scroll("attachments", ui.Box { h: .Fixed(attachment_height(app) - ftll.design.SPACE_X3) }) { mut v =>
+        for i in 0..app.attachments.len() {
+            let path = app.attachments[i]
+            v.row_ix(i, ui.Box { h: .Fixed(h), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                let label = std.path.file_name(path) ?? path.clone()
+                if app.attached.previews.get_view(path) is .Some(file) {
+                    if file.art is .Some(art) {
+                        ftll.design.artwork(mut v, "preview", art, std.num.min(112.0, (h - 4.0) / art.aspect))
+                        v.describe_image(label)
+                        icon_button(mut v, t, "copy", ftll.design.GLYPH_COPY, "Copy image", .CopyAttachment(path.clone()))
+                    } else { ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_TEXT, t.ink3) }
+                    if !file.problem.is_empty() { label.push(" · ${file.problem}") }
+                    else if file.serial != 0 { label.push(" · Reading…") }
+                    else if file.size >= 1024 { label.push(" · ${file.size / 1024} KB") }
+                    else if file.size > 0 { label.push(" · ${file.size} B") }
+                }
+                v.text_box("name", label, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
+                icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Remove", .Detach(i))
+            }
+        }
+    }
+}

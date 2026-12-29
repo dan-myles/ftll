@@ -1,0 +1,68 @@
+namespace ftll.desktop
+
+// Only the pasteboard calls require the window thread. File I/O, image
+// decoding, resizing and clipboard encoding run on the picture worker.
+priv fn attachment_effects(mut app: ftll.ui.App, mut window: ui.Window) -> bool needs { ui.desktop.Host, ui.WindowHost } {
+    let paste = std.mem.replace(mut app.attached.paste, false)
+    if paste && app.editing.is_none() {
+        if (ui.desktop.clipboard_read_png() ?? .None) is .Some(bytes) {
+            ftll.ui.paste_bytes(mut app, true, move bytes)
+        } else {
+            let files = ui.desktop.clipboard_read_files() ?? []
+            if !files.is_empty() {
+                for path in move files { ftll.ui.attach_path(mut app, move path) }
+            } else if ui.engine.host_clipboard_read(app.transcript.host) is .Some(text) {
+                ftll.ui.paste_text(mut app, move text)
+            }
+        }
+    }
+    ftll.ui.attachment_window(mut app, mut window)
+    if std.mem.replace(mut app.attached.png, .None) is .Some(bytes) {
+        if (try ui.desktop.clipboard_write_png(bytes)).is_err() { app.problem = "Could not copy this image" }
+        return true
+    }
+    paste
+}
+
+priv fn attachment_picture(root: str, job: ftll.ui.PictureJob) -> ftll.ui.PictureResult needs { std.sys.Fs, std.sys.Random } {
+    let result = ftll.ui.PictureResult { window_id: job.window_id, serial: job.serial, target: job.target, pixels: .None }
+    match job.source {
+        .Paste(png, bytes) => {
+            let path: Option<str> = try ftll.client.save_paste(root, png, bytes)
+            if path is .Some(saved) {
+                result.path = move saved
+                result.size = bytes.len()
+                if png { attachment_pixels(mut result, bytes) }
+            } else { result.problem = "Could not save the pasted attachment" }
+        }
+        .Inspect(path) | .CopyFile(path) => {
+            result.path = path.clone()
+            let file: Option<ftll.protocol.Attachment> = try ftll.client.read_local(path, ftll.protocol.MAX_ATTACHMENT_BYTES)
+            match file {
+                .Some(.Inline { mime, data, .. }) => {
+                    result.size = data.bytes.len()
+                    if mime.starts_with("image/") { attachment_pixels(mut result, data.bytes) }
+                }
+                .Some(.Path) => ()
+                _ => result.problem = "Unreadable or larger than 20 MB"
+            }
+        }
+        .CopyBytes(bytes) => attachment_pixels(mut result, bytes)
+        _ => result.problem = "Unknown attachment"
+    }
+    if job.target is .Clipboard && result.png.is_none() { result.problem = "Could not copy this image" }
+    move result
+}
+
+priv fn attachment_pixels(mut result: ftll.ui.PictureResult, bytes: [u8]) {
+    let .Ok(pixels) = try image.decode(bytes, image.Caps { max_pixels: 32000000 }) else { return }
+    if result.target is .Clipboard {
+        result.png = try image.png_encode(pixels)
+        return
+    }
+    let side = std.num.max(pixels.w, pixels.h)
+    if side <= 224 { result.pixels = .Some(move pixels); return }
+    let w = std.num.max(1, pixels.w * 224 / side)
+    let h = std.num.max(1, pixels.h * 224 / side)
+    result.pixels = try image.resize(pixels, w, h)
+}

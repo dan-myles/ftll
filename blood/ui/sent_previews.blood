@@ -1,0 +1,64 @@
+namespace ftll.ui
+
+@derive(Eq, Hash)
+pub struct SentImage {
+    item: ftll.protocol.TurnItemId
+    position: u32
+}
+
+pub struct SentPreviews {
+    images: Map<SentImage, Option<ftll.design.Art>> = Map.new()
+    pending: Option<SentImage> = .None
+    serial: u64 = 0
+    thread: str = ""
+}
+
+// Keep only textures in the viewport. One outstanding read bounds the
+// decoded and encoded bytes even on a thread with many large images.
+pub fn visible_images(mut app: App, mut window: ui.Window) needs { ui.WindowHost, Client } {
+    let keys: Vec<SentImage> = []
+    let t = app.transcript
+    if app.nav.page.is_none() && t.scroll < t.heights.total() && !t.messages.is_empty() {
+        let row = t.heights.seek(t.scroll)
+        let end = t.scroll + ui.engine.height_units(t.height)
+        while row < t.messages.len() && t.heights.top(row) < end {
+            let blocks = t.messages[row].blocks
+            if !blocks.is_empty() && blocks[0].kind == .Files {
+                for i in 0..blocks[0].files.len() {
+                    let file = blocks[0].files[i]
+                    if file.image { keys.push(SentImage { item: file.item.clone(), position: i.to_u32() }) }
+                }
+            }
+            row += 1
+        }
+    }
+    let changed = app.sent.thread != app.thread.value
+    for key in app.sent.images.keys() {
+        if (changed || !keys.contains(key)) && app.sent.images.remove(key) is .Some(.Some(art)) { window.release_image(art.id) }
+    }
+    if changed {
+        app.sent.thread = app.thread.value.clone()
+        app.sent.pending = .None
+    }
+    if app.sent.pending.is_some() { return }
+    for key in keys {
+        if app.sent.images.contains(key) { continue }
+        let command: ftll.protocol.CoreCommand = .AttachmentRead { thread: app.thread.clone(), item: key.item.clone(), position: key.position }
+        app.serial += 1
+        let context = RequestContext { window: app.transcript.host, thread: app.thread.clone(), running: app.run.is_some(), ordinal: app.items.len(), serial: app.serial }
+        if (try Client.dispatch(command, context)).is_err() { app.sent.images.insert(key.clone(), .None); return }
+        app.sent.serial = app.serial
+        app.sent.pending = .Some(key.clone())
+        return
+    }
+}
+
+priv fn sent_result(mut app: App, serial: u64, reply: Option<view ftll.protocol.Reply>) -> bool {
+    if app.sent.serial != serial || app.sent.pending.is_none() { return false }
+    if reply is .Some(.Core(.Attachment { attachment })) && attachment.mime.starts_with("image/") && attachment.data.bytes.len() <= ftll.protocol.MAX_ATTACHMENT_BYTES {
+        app.sent.serial = schedule_picture(mut app, .Sent, .CopyBytes(attachment.data.bytes.clone()))
+    } else if std.mem.replace(mut app.sent.pending, .None) is .Some(key) {
+        app.sent.images.insert(move key, .None)
+    }
+    true
+}

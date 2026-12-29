@@ -179,6 +179,12 @@ priv fn scripted_scene(name: str, dark: bool) -> Option<App> {
         reply_footer(mut app.transcript, ftll.protocol.RunId { value: "r1" })
         return .Some(move app)
     }
+    if name == "composer-attachments" {
+        composer_scene(mut app, "composer-idle")
+        app.draft = "Check the labels in this diagram."
+        app.attachments = ["diagram.png", "notes.txt"]
+        return .Some(move app)
+    }
     if name == "composer-recovered" {
         composer_scene(mut app, "composer-idle")
         app.draft = "Check the latest build before publishing."
@@ -260,6 +266,11 @@ pub fn mount_sample_image(mut app: App, mut window: ui.Window) -> bool needs { u
         let id = window.upload_image(pixels, 128, 128)
         if id.is_none() { return false }
         app.transcript.messages[0].blocks[0].files[1].preview = .Some(id)
+        if app.attachments.contains("diagram.png") {
+            let image = ftll.design.Art { id, aspect: 1.0 }
+            app.attached.previews.insert("diagram.png", FilePreview { serial: 0, size: 48120, art: .Some(image) })
+            app.attached.previews.insert("notes.txt", FilePreview { serial: 0, size: 33000 })
+        }
         return true
     }
     if !app.demo || app.transcript.messages.len() <= 4 { return false }

@@ -92,12 +92,31 @@ priv fn write_prompts(dir: str, path: str, copies: Vec<PromptCopy>) needs { std.
 // instances. A second editor of the same revision forks its own copy.
 // Clearing one editor cannot remove a newer revision owned by another.
 priv fn prompt_job(dir: str, path: str, job: PromptJob, now: i64) -> PromptResult
-    needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad, ftll.link.LinkError } {
+    needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, ftll.link.LinkError } {
+    // Leave an unreadable draft intact for manual recovery. Only move
+    // regular files, and never replace a file if quarantine fails.
+    let current = read_prompts(path) catch {
+        _ => {
+            if std.sys.Fs.lstat(path)?.kind != .File { fail .Protocol("Invalid draft file") }
+            let id = std.Uuid.v4() catch { _ => fail ftll.link.LinkError.Closed }
+            std.sys.Fs.rename(path, "$dir/${id.text()}.unreadable")?
+            std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+            Vec.new<PromptCopy>()
+        }
+    }
+    let removed: Vec<str> = []
+    for copy in current {
+        if job is .Delete || copy.written_ms <= now - PROMPT_AGE_MS || (job is .Save(_, _, previous, _) && previous == copy.version) {
+            for file in copy.value.files {
+                if owned_paste(dir, file) && !(job is .Save(_, _, _, next) && next.files.contains(file)) { removed.push(file.clone()) }
+            }
+        }
+    }
     if job is .Delete(ticket, _) {
         delete_prompts(dir, path)?
+        collect_pastes(dir, move removed)
         return .Saved(ticket, "")
     }
-    let current = read_prompts(path)?
     let count = current.len()
     let copies: Vec<PromptCopy> = []
     let version = ""
@@ -112,19 +131,26 @@ priv fn prompt_job(dir: str, path: str, job: PromptJob, now: i64) -> PromptResul
         copies.push(move copy)
     }
     if !version.is_empty() || copies.len() != count { write_prompts(dir, path, copies)? }
+    collect_pastes(dir, move removed)
     if job is .Save(ticket, _, _, _) { return .Saved(ticket, move version) }
     if job is .Load(ticket, _) { return .Loaded(ticket, move copies) }
     .Saved(0, "")
 }
 
 priv fn prune_prompts(dir: str, now: i64) needs { std.sys.Fs, std.sys.Clock } {
+    let abandoned: Vec<str> = []
     for entry in std.sys.Fs.list(dir) ?? [] {
         if entry.kind != .File { continue }
         // A kill before AtomicFile.commit can strand a private sibling.
-        let orphan = entry.name.starts_with(".") && entry.name.contains(".json.blood-tmp-")
-        if !orphan && (entry.name.len() != 69 || !entry.name.ends_with(".json")) { continue }
-        let cutoff = now - (if orphan { 86400000 } else { PROMPT_AGE_MS })
         let path = "$dir/${entry.name}"
+        if owned_paste(dir, path) {
+            if (try std.sys.Fs.lstat(path)) is .Ok(info) && info.modified.ns / 1000000 <= now - 86400000 { abandoned.push(move path) }
+            continue
+        }
+        let orphan = entry.name.starts_with(".") && (entry.name.contains(".json.blood-tmp-") ||
+            (entry.name.starts_with(".pasted-") && entry.name.contains(".blood-tmp-")))
+        if !orphan && !entry.name.ends_with(".unreadable") && (entry.name.len() != 69 || !entry.name.ends_with(".json")) { continue }
+        let cutoff = now - (if orphan { 86400000 } else { PROMPT_AGE_MS })
         let .Ok(info) = try std.sys.Fs.lstat(path) else { continue }
         if info.modified.ns / 1000000 > cutoff { continue }
         let .Ok(lock) = try std.sys.Fs.lock_path_within("$dir/store", std.time.millis(750)) else { continue }
@@ -133,6 +159,10 @@ priv fn prune_prompts(dir: str, now: i64) needs { std.sys.Fs, std.sys.Clock } {
         if latest.kind == .File && latest.modified.ns / 1000000 <= cutoff {
             delete_prompts(dir, path) ?? ()
         }
+    }
+    if !abandoned.is_empty() && (try std.sys.Fs.lock_path_within("$dir/store", std.time.millis(750))) is .Ok(lock) {
+        defer std.sys.Fs.Lock.release(move lock)
+        collect_pastes(dir, move abandoned)
     }
 }
 
@@ -215,7 +245,17 @@ test "composer recovery keeps concurrent edits separate across restart, clear an
         let _ = prompt_job(folder, file, .Delete(9, key), now)?
         assert !std.sys.Fs.exists(file)?
         assert read_prompts(prompt_path(folder, new)?)?[0].value == value
-        prune_prompts(folder, now + PROMPT_AGE_MS + 1000)
+        ftll.link.write_private(file, std.bytes.of_str("[invalid"))?
+        let _ = prompt_job(folder, file, .Save(10, new.clone(), "", value.clone()), now)?
+        assert read_prompts(file)?[0].value == value
+        let recovered = false
+        for entry in std.sys.Fs.list(folder)? {
+            if entry.name.ends_with(".unreadable") {
+                recovered = std.sys.Fs.read_text("$folder/${entry.name}")? == "[invalid"
+            }
+        }
+        assert recovered
+        prune_prompts(folder, now + PROMPT_AGE_MS + 60000)
         assert !std.sys.Fs.exists(prompt_path(folder, new)?)?
     }
 }

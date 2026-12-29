@@ -225,7 +225,7 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
         return
     }
     let message = match item.body {
-        .UserMessage { text, attachments } => user_message(text, attachments)
+        .UserMessage { text, attachments } => user_message(item.id, text, attachments)
         .AssistantMessage { text, streaming } => markdown(text, streaming)
         .Reasoning { text, .. } => single(Line { text: "Thought", detail: text.clone(), kind: .Thought })
         .Tool { name, .. } if name == ftll.protocol.VISUAL_TOOL || name == "ftll_3d" => single(Line { text: name.clone(), kind: .Command })

@@ -28,6 +28,7 @@ priv fn prepare(move command: ftll.protocol.CoreCommand) -> ftll.protocol.CoreCo
             _ => file.clone()
         }
         if value is .Inline { data, .. } {
+            if data.bytes.len() > ftll.protocol.MAX_ATTACHMENT_BYTES { fail .Protocol("Attachment exceeds 20 MB") }
             if data.bytes.len() > left { fail .Protocol("Message exceeds the attachment limit") }
             left -= data.bytes.len()
         }

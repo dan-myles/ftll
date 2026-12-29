@@ -158,7 +158,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             }
             return
         }
-        if line.kind == .Files { sent_files(mut v, theme, line.files); return }
+        if line.kind == .Files { sent_files(mut v, theme, line.files, app.sent); return }
         if line.kind == .User {
             let x = std.num.max(0.0, w.left - ftll.design.SPACE_X4)
             let _ = v.paint_rect(ui.PaintRect {

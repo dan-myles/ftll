@@ -91,6 +91,7 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Optio
         return
     }
     if run_slash(mut app, text[0..prompt_end].trim()) { return }
+    if app.attached.paste || !app.attached.saving.is_empty() { app.problem = "Wait for the paste to finish"; return }
     let files: Vec<ftll.protocol.Attachment> = [.Path { path: path.clone() } for path in app.attachments]
     if app.conversations.get_view(thread) is .Some(local) {
         if files.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments"; return }
@@ -143,14 +144,14 @@ priv fn queue_height(app: App) -> f32 {
 }
 
 priv fn context_height(app: App) -> f32 {
-    let n = app.attachments.len()
+    let n: u64 = 0
     if git_review_count(app) > 0 { n += 1 }
     if app.recovered > 0 { n += 1 }
     if has_conversation(app) { n += 1 }
     if !app.quote.is_empty() { n += 1 }
     if !app.problem.is_empty() { n += 1 }
     if app.editing.is_some() { n += 1 }
-    script_height(app) + queue_height(app) + n.to_f32() * (ftll.design.SIZE_ROW + ftll.design.SPACE_X3)
+    attachment_height(app) + script_height(app) + queue_height(app) + n.to_f32() * (ftll.design.SIZE_ROW + ftll.design.SPACE_X3)
 }
 
 priv fn context_row(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, text: str, move remove: Msg) {
@@ -183,7 +184,7 @@ priv fn composer_context(app: App, mut v: ui.View<Msg>) {
     if app.editing.is_some() { context_row(mut v, t, "editing", "Editing queued message", .CancelEdit) }
     if !app.quote.is_empty() { context_row(mut v, t, "quote", app.quote, .ClearQuote) }
     if has_conversation(app) { context_row(mut v, t, "conversation", "conversation.txt", .RemoveConversation) }
-    for i in 0..app.attachments.len() { context_row(mut v, t, "attachment-$i", app.attachments[i], .Detach(i)) }
+    attachment_rows(app, mut v)
 }
 
 priv fn queue_view(app: App, mut v: ui.View<Msg>) {

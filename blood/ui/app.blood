@@ -75,6 +75,8 @@ pub struct App {
     prompts: PromptPrefs = PromptPrefs {}
     conversations: Map<ftll.protocol.ThreadId, LocalConversation> = Map.new()
     choose_attachments: bool = false
+    sent: SentPreviews = SentPreviews {}
+    attached: AttachmentState = AttachmentState {}
     attachments: Vec<str> = []
     clipboard: Option<str> = .None
     connection: str = "Scripted client"
@@ -132,6 +134,8 @@ pub enum Msg {
     ConfirmClear
     Dismiss
     Detach(u64)
+    CopyAttachment(str)
+    CopySent(ftll.protocol.TurnItemId, u32)
     Stop
     Terminal
     FocusTerminal
@@ -197,6 +201,11 @@ pub fn reset_thread(mut app: App) {
     app.started = 0
     app.backend = ""
     app.draft = ""
+    app.sent.pending = .None
+    app.attached.paste = false
+    app.attached.saving.clear()
+    app.attached.copying = 0
+    app.attached.png = .None
     app.attachments.clear()
 }
 
@@ -298,9 +307,13 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .Context => { if app.demo { app.status = "Right click" }; app.context = !app.context }
         .RemoveConversation => { let _ = app.conversations.remove(app.thread) }
         .Attach => app.choose_attachments = true
-        .Drop(path) => {
-            if app.attachments.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments" }
-            else if !app.attachments.contains(path) { app.attachments.push(move path) }
+        .Drop(path) => attach_path(mut app, move path)
+        .CopyAttachment(path) => {
+            if app.attachments.contains(path) { app.attached.copying = schedule_picture(mut app, .Clipboard, .CopyFile(move path)) }
+        }
+        .CopySent(item, position) => {
+            let command: ftll.protocol.CoreCommand = .AttachmentRead { thread: app.thread.clone(), item, position }
+            if request(mut app, move command) { app.attached.copying = app.serial }
         }
         .Detach(i) => { let _ = app.attachments.remove(i) catch { std.NotFound {} => return } }
         .Dismiss => app.problem = ""

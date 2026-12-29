@@ -1,6 +1,10 @@
 namespace ftll.ui
 
 pub enum PictureSource {
+    Inspect(str)
+    Paste(bool, Vec<u8>)
+    CopyFile(str)
+    CopyBytes(Vec<u8>)
     File(str)
     Export(str, Vec<u8>)
     Ground(ftll.design.Theme, u32, u32, ui.Rect)
@@ -11,6 +15,10 @@ pub enum PictureSource {
 
 @derive(Copy)
 pub enum PictureTarget {
+    Paste
+    Preview
+    Sent
+    Clipboard
     File
     Export
     Ground
@@ -32,6 +40,9 @@ pub struct PictureResult {
     pub window_id: u64
     pub serial: u64
     pub target: PictureTarget
+    pub path: str = ""
+    pub size: u64 = 0
+    pub png: Option<Vec<u8>> = .None
     pub plot: Option<ftll.chart.Plot> = .None
     pub counts: Option<CountChart> = .None
     pub problem: str = ""
@@ -41,6 +52,7 @@ pub struct PictureResult {
 pub fn render_picture(job: PictureJob) -> PictureResult {
     let result = PictureResult { window_id: job.window_id, serial: job.serial, target: job.target, pixels: .None }
     result.pixels = match job.source {
+        .Paste | .Inspect | .CopyFile | .CopyBytes => { result.problem = "Attachments need a desktop window"; .None }
         .File(encoded) => {
             if encoded.len() <= (ftll.protocol.MAX_IMAGE + 2) / 3 * 4
                 && (try std.enc.base64_decode_vec(encoded, .Standard)) is .Ok(bytes) && bytes.len() <= ftll.protocol.MAX_IMAGE {
@@ -86,6 +98,18 @@ priv fn schedule_picture(mut app: App, target: PictureTarget, move source: Pictu
 
 pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window) needs { ui.WindowHost } {
     match result.target {
+        .Sent if app.sent.serial == result.serial => {
+            if std.mem.replace(mut app.sent.pending, .None) is .Some(key) {
+                let art: Option<ftll.design.Art> = if result.pixels is .Some(pixels) { ftll.design.upload(mut window, pixels) } else { .None }
+                app.sent.images.insert(move key, move art)
+            }
+        }
+        .Preview | .Paste => attachment_result(mut app, result, mut window)
+        .Clipboard if app.attached.copying == result.serial => {
+            app.attached.copying = 0
+            app.attached.png = result.png.clone()
+            if !result.problem.is_empty() { app.problem = result.problem.clone() }
+        }
         .File if app.files.image_job == .Some(result.serial) => {
             app.files.image_job = .None
             if app.files.browser.doc is .Some(doc) && app.files.image_serial == .Some(doc.serial)

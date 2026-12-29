@@ -204,6 +204,10 @@ priv fn draft_pointer(mut e: PromptEditor, x: f32, y: f32, clicks: u32, extend: 
 }
 
 priv fn draft_input(mut app: App, move event: ui.InputEvent) needs { ui.WindowHost } {
+    if app.editing.is_none() && event.kind is .Key { key, .. } && ui.edit_key(key, event.mods) is .Paste {
+        app.attached.paste = true
+        return
+    }
     sync_draft(mut app)
     let before = app.prompt_editor.doc.rev()
     editor_input(mut app.prompt_editor, mut app.clipboard, app.transcript.host, move event)
