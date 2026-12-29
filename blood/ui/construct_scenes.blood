@@ -91,10 +91,13 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
     }
     app.nav.page = .Some(Route { area: .Construct, path: "swarms" })
     app.construct.swarm.creating = name.ends_with("new") || name.ends_with("create")
-    if name == "swarms-no-repo" { app.construct.swarm.creating = true; return .Some(move app) }
-    if name == "swarms-empty" { return .Some(move app) }
+    if name == "swarms-no-repo" { return .Some(move app) }
     app.construct.swarm.project = "ftll"
     app.construct.swarm.projects.push(ftll.protocol.Project { id: app.project_id.clone(), name: "ftll", path: "ftll", created_at: 0 })
+    if name == "swarms-empty" {
+        app.side.list.load(ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 1 }, projects: app.construct.swarm.projects.clone(), threads: [] })
+        return .Some(move app)
+    }
     let crew: Vec<ftll.protocol.hub.project.Worker> = []
     for title in ["Palette search ranks recent threads", "Keybindings table", "Port the diff view"] {
         crew.push(ftll.protocol.hub.project.Worker { machine: .Some(ftll.protocol.MachineId { value: "studio" }), title: title.clone(), thread: ftll.protocol.ThreadId { value: title.clone() },
@@ -109,7 +112,7 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
         project: app.project_id.clone(), state: .Waiting, runs_on: .Any, thread: .Some(app.thread.clone()),
         turns: 4, session_started_at: 0, created_at: 0, crew })
     app.construct.swarm.named = name == "named-swarms"
-    if name == "swarms" {
+    if name == "swarms" || name == "swarms-new" {
         app.now_ms = 1000000000
         app.construct.hubs.hubs[0].session_started_at = app.now_ms
         app.construct.hubs.hubs[0].workers[1].status = .Running
@@ -123,7 +126,7 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
             turns: 2, session_started_at: 0, created_at: app.now_ms - 86400000,
             settings: ftll.protocol.hub.project.Settings { goal: .Some("Refresh the desktop snapshots after the font change.") } })
     }
-    if name == "swarms" || name == "swarms-project" {
+    if name == "swarms" || name == "swarms-new" || name == "swarms-project" {
         let items: Vec<ftll.protocol.swarm.Item> = []
         for i in 0..12 {
             items.push(ftll.protocol.swarm.Item { project: app.project_id.clone(), key: "Crate ${i + 1}",
@@ -142,6 +145,20 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
             title: "Update the minimum Rust version?", thread: .Some(app.construct.hubs.hubs[0].workers[1].thread.clone()), in_thread: .Some(true) })
         item(mut app, .UserMessage { text: "Move the workspace to Rust 2024. Check each crate before moving on.", attachments: [] })
         item(mut app, .AssistantMessage { text: "Three crates are done. The client and daemon are building on studio. The protocol crate needs a decision about the minimum Rust version.", streaming: false })
+    }
+    if app.construct.swarm.creating {
+        app.construct.swarm.name = if named { "Triage" } else { "Rust upgrades" }
+        let goal = if named { "Sort new issues and fix the small ones" } else { "Update to the latest stable Rust release. Open one pull request per repo and report any failed checks." }
+        app.construct.swarm.goal.doc = ui.doc.Document.new(goal, ui.doc.HistoryLimit {})
+        app.construct.swarm.placement = named
+        if named { app.prompts.model = .Some("claude-haiku-5-5") }
+        else {
+            app.construct.swarm.models.push(scene_model("codex", "Codex", [], 128000))
+            app.construct.swarm.model = "opencode/codex"
+        }
+        for id in ["this-mac", "studio"] {
+            app.construct.swarm.projects[0].checkouts.push(ftll.protocol.placement.Checkout { machine: ftll.protocol.MachineId { value: id.clone() }, path: "ftll" })
+        }
     }
     app.hub.snapshot = app.construct.hubs.clone()
     side_hubs(mut app.side, app.hub.snapshot)

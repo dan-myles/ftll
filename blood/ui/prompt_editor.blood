@@ -53,7 +53,7 @@ priv fn prepare_draft(mut app: App, host: u64, width: f32) -> bool needs { ui.Wi
     draft_layout(mut app.prompt_editor, app.theme, host, width)
 }
 
-priv fn draft_layout(mut e: PromptEditor, t: ftll.design.Theme, host: u64, width: f32) -> bool needs { ui.WindowHost } {
+priv fn draft_layout(mut e: PromptEditor, t: ftll.design.Theme, host: u64, width: f32, limit: f32 = DRAFT_MAX_HEIGHT) -> bool needs { ui.WindowHost } {
     let f = t.font(ftll.design.TEXT_REPLY)
     if !e.marked.is_empty() {
         let text = e.doc.text()
@@ -67,7 +67,7 @@ priv fn draft_layout(mut e: PromptEditor, t: ftll.design.Theme, host: u64, width
     let n = e.line.layout.starts.len() - 1
     let row = caret_row(e.line.layout, draft_caret(e))
     let base = std.num.max(ftll.design.SIZE_CONTROL_LG, f.line_height)
-    e.rows = 1 + (std.num.max(0.0, DRAFT_MAX_HEIGHT - base) / f.line_height).to_u64()
+    e.rows = 1 + (std.num.max(0.0, limit - base) / f.line_height).to_u64()
     let count = std.num.min(n, e.rows)
     let old = e.first
     e.first = std.num.min(e.first, n - count)
@@ -128,7 +128,7 @@ priv fn draft_view(app: App, mut v: ui.View<Msg>, hint: str) {
     }
 }
 
-priv fn draft_reply(e: PromptEditor, field: ui.Id, move event: ui.InputEvent) -> ui.Reply<Msg> {
+priv fn draft_reply(e: PromptEditor, field: ui.Id, move event: ui.InputEvent, goal: bool = false) -> ui.Reply<Msg> {
     match event.kind {
         .Key { key, .. } => {
             if ui.edit_key(key, event.mods) is .Pass && !(key is .Enter || key is .Up || key is .Down || key is .Space) { return .Pass }
@@ -138,16 +138,13 @@ priv fn draft_reply(e: PromptEditor, field: ui.Id, move event: ui.InputEvent) ->
         .Move | .Up | .Cancel if e.dragging => {}
         _ => return .Pass
     }
-    .Send(.DraftInput(field, move event))
+    if goal { .Send(.SwarmGoal(field, move event)) } else { .Send(.DraftInput(field, move event)) }
 }
 
-priv fn draft_edit(mut app: App, move edit: ui.doc.Edit) {
-    let rev = app.prompt_editor.doc.rev()
-    let .Some(change) = app.prompt_editor.doc.apply(rev, edit) else { return }
-    app.prompt_editor.selection = collapse(change.at + change.inserted_len)
-    app.draft = app.prompt_editor.doc.to_str()
-    app.prompts.revision += 1
-    app.prompts.recall = .None
+priv fn draft_edit(mut e: PromptEditor, move edit: ui.doc.Edit) {
+    let rev = e.doc.rev()
+    let .Some(change) = e.doc.apply(rev, edit) else { return }
+    e.selection = collapse(change.at + change.inserted_len)
 }
 
 priv fn draft_step(e: PromptEditor, right: bool, unit: ui.CaretUnit) -> u64 {
@@ -208,65 +205,75 @@ priv fn draft_pointer(mut e: PromptEditor, x: f32, y: f32, clicks: u32, extend: 
 
 priv fn draft_input(mut app: App, move event: ui.InputEvent) needs { ui.WindowHost } {
     sync_draft(mut app)
+    let before = app.prompt_editor.doc.rev()
+    editor_input(mut app.prompt_editor, mut app.clipboard, app.transcript.host, move event)
+    if before != app.prompt_editor.doc.rev() {
+        app.draft = app.prompt_editor.doc.to_str()
+        app.prompts.revision += 1
+        app.prompts.recall = .None
+    }
+}
+
+priv fn editor_input(mut e: PromptEditor, mut clipboard: Option<str>, host: u64, move event: ui.InputEvent) needs { ui.WindowHost } {
     if event.kind is .Wheel { dy, .. } {
-        let h = app.prompt_editor.line.layout.font.line_height
+        let h = e.line.layout.font.line_height
         if h <= 0.0 { return }
-        let delta = app.prompt_editor.wheel + dy
+        let delta = e.wheel + dy
         let rows = (delta / h).to_i64()
-        app.prompt_editor.wheel = delta - rows.to_f32() * h
-        app.prompt_editor.follow = false
-        app.prompt_editor.first = std.num.max(0, app.prompt_editor.first.to_i64() + rows).to_u64()
+        e.wheel = delta - rows.to_f32() * h
+        e.follow = false
+        e.first = std.num.max(0, e.first.to_i64() + rows).to_u64()
         return
     }
-    app.prompt_editor.follow = true
-    app.prompt_editor.wheel = 0.0
-    let selection = app.prompt_editor.selection
+    e.follow = true
+    e.wheel = 0.0
+    let selection = e.selection
     let mods = event.mods
     let x = event.x
     let y = event.y
-    app.prompt_editor.marked = ""
-    if !(event.kind is .Key { key: .Up, .. } || event.kind is .Key { key: .Down, .. }) { app.prompt_editor.target = .None }
+    e.marked = ""
+    if !(event.kind is .Key { key: .Up, .. } || event.kind is .Key { key: .Down, .. }) { e.target = .None }
     match move event.kind {
-        .Focus => app.prompt_editor.focused = true
-        .Blur => { app.prompt_editor.focused = false; app.prompt_editor.dragging = false }
+        .Focus => e.focused = true
+        .Blur => { e.focused = false; e.dragging = false }
         .Down { clicks, .. } => {
-            app.prompt_editor.dragging = true
-            draft_pointer(mut app.prompt_editor, x, y, clicks, mods.shift)
+            e.dragging = true
+            draft_pointer(mut e, x, y, clicks, mods.shift)
         }
-        .Move => draft_pointer(mut app.prompt_editor, x, y, 0, true)
-        .Cancel | .Up => app.prompt_editor.dragging = false
+        .Move => draft_pointer(mut e, x, y, 0, true)
+        .Cancel | .Up => e.dragging = false
         .Composing { text, caret } => {
-            app.prompt_editor.cursor = std.num.min(text.len(), caret)
-            app.prompt_editor.marked = move text
+            e.cursor = std.num.min(text.len(), caret)
+            e.marked = move text
         }
-        .Text { text } => draft_edit(mut app, .Replace { selection, text: move text })
-        .Key { key: .Up, .. } => draft_vertical(mut app.prompt_editor, false, mods)
-        .Key { key: .Down, .. } => draft_vertical(mut app.prompt_editor, true, mods)
-        .Key { key: .Enter, .. } => draft_edit(mut app, .Replace { selection, text: "\n" })
-        .Key { key: .Space, .. } => draft_edit(mut app, .Replace { selection, text: " " })
+        .Text { text } => draft_edit(mut e, .Replace { selection, text: move text })
+        .Key { key: .Up, .. } => draft_vertical(mut e, false, mods)
+        .Key { key: .Down, .. } => draft_vertical(mut e, true, mods)
+        .Key { key: .Enter, .. } => draft_edit(mut e, .Replace { selection, text: "\n" })
+        .Key { key: .Space, .. } => draft_edit(mut e, .Replace { selection, text: " " })
         .Key { key, .. } => match ui.edit_key(key, mods) {
-            .SelectAll => app.prompt_editor.selection = ui.doc.Selection { caret: app.draft.len() }
-            .Undo => draft_edit(mut app, .Undo)
-            .Redo => draft_edit(mut app, .Redo)
+            .SelectAll => e.selection = ui.doc.Selection { caret: e.doc.text().len() }
+            .Undo => draft_edit(mut e, .Undo)
+            .Redo => draft_edit(mut e, .Redo)
             .Copy | .Cut => {
                 if selection.is_empty() { return }
-                app.clipboard = .Some(app.draft[selection.start()..selection.end()].clone())
-                if ui.edit_key(key, mods) is .Cut { draft_edit(mut app, .Replace { selection, text: "" }) }
+                clipboard = .Some(e.doc.text()[selection.start()..selection.end()].clone())
+                if ui.edit_key(key, mods) is .Cut { draft_edit(mut e, .Replace { selection, text: "" }) }
             }
             .Paste => {
-                if ui.engine.host_clipboard_read(app.transcript.host) is .Some(text) && !text.is_empty() {
-                    draft_edit(mut app, .Replace { selection, text: move text })
+                if ui.engine.host_clipboard_read(host) is .Some(text) && !text.is_empty() {
+                    draft_edit(mut e, .Replace { selection, text: move text })
                 }
             }
             .Move { unit, right, extend } => {
                 let at = if !extend && !selection.is_empty() && unit is .Grapheme {
                     if right { selection.end() } else { selection.start() }
-                } else { draft_step(app.prompt_editor, right, unit) }
-                app.prompt_editor.selection = ui.doc.Selection { anchor: if extend { selection.anchor } else { at }, caret: at }
+                } else { draft_step(e, right, unit) }
+                e.selection = ui.doc.Selection { anchor: if extend { selection.anchor } else { at }, caret: at }
             }
             .Delete { unit, right } => {
-                if selection.is_empty() { selection.caret = draft_step(app.prompt_editor, right, unit) }
-                if !selection.is_empty() { draft_edit(mut app, .Replace { selection, text: "" }) }
+                if selection.is_empty() { selection.caret = draft_step(e, right, unit) }
+                if !selection.is_empty() { draft_edit(mut e, .Replace { selection, text: "" }) }
             }
             .Pass => {}
         }

@@ -175,6 +175,9 @@ priv fn refresh(mut app: App) needs { ui.WindowHost } {
 }
 
 pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs { ui.WindowHost } {
+    if app.construct.swarm.creating && host != 0 {
+        let _ = draft_layout(mut app.construct.swarm.goal, app.theme, host, swarm_sheet_width(width) - 48.0, 100.0)
+    }
     prepare_visual_overlay(mut app, width)
     let sidebar = navigation_width(app, width)
     let panel = panel_width(app, width) ?? 0.0

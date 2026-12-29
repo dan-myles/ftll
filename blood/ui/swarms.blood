@@ -18,7 +18,13 @@ pub struct SwarmPage {
     machines: Vec<ftll.protocol.MachineId> = []
     destination: str = ""
     name: str = ""
-    goal: str = ""
+    goal: PromptEditor = PromptEditor {}
+    lead: Option<ftll.protocol.MachineId> = .None
+    picking: bool = false
+    placement: bool = false
+    choosing_model: bool = false
+    models: Vec<ftll.protocol.ModelInfo> = []
+    models_request: u64 = 0
     projects: Vec<ftll.protocol.Project> = []
     project: str = ""
     creating_id: u64 = 0
@@ -34,7 +40,12 @@ pub enum SwarmMsg {
     CancelBatch(str)
     Create
     Name(str)
-    Goal(str)
+    Dismiss
+    PickRepo
+    PickModel
+    Placement
+    Lead(Option<ftll.protocol.MachineId>)
+    Anywhere
     Model(str)
     Machine(ftll.protocol.MachineId)
     Project(str)
@@ -45,6 +56,7 @@ pub enum SwarmMsg {
 }
 
 priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>) {
+    if app.construct.swarm.creating_id != 0 { return }
     app.construct.error = ""
     match move action {
         .Named => { app.construct.swarm.named = !app.construct.swarm.named; app.construct.swarm.filter = 0 }
@@ -54,7 +66,6 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
             swarm_board_stop(mut app)
             if app.construct.swarm.launch is .Some(form) && form.serial != 0 { return }
             if app.construct.swarm.editor is .Some(edit) && edit.serial != 0 { return }
-            if app.construct.swarm.creating_id != 0 { return }
             app.construct.swarm.launch = .None
             app.construct.swarm.editor = .None
             app.construct.swarm.selected = move id
@@ -104,33 +115,73 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
         .Create => {
             app.construct.swarm.promote = .None
             app.construct.swarm.name = ""
-            app.construct.swarm.goal = ""
+            app.construct.swarm.goal = PromptEditor {}
+            app.construct.swarm.lead = .None
+            app.construct.swarm.picking = false
+            app.construct.swarm.placement = !app.construct.swarm.selected.is_empty()
+            app.construct.swarm.choosing_model = false
+            app.construct.swarm.models.clear()
+            app.construct.swarm.models_request = 0
             app.construct.swarm.model = ""
             app.construct.swarm.machines.clear()
             app.construct.swarm.creating = true
-            app.construct.swarm.project = app.project_id.value.clone()
+            app.construct.swarm.project = for p in app.construct.swarm.projects {
+                if p.id == app.project_id && swarm_home(p) { break p.id.value.clone() }
+            } else { for candidate in app.construct.swarm.projects { if swarm_home(candidate) { break candidate.id.value.clone() } } else { "" } }
         }
         .Project(id) => {
-            if app.construct.swarm.project != id { app.construct.swarm.machines.clear() }
+            app.construct.swarm.picking = false
+            if app.construct.swarm.project != id {
+                app.construct.swarm.machines.clear()
+                app.construct.swarm.lead = .None
+                app.construct.swarm.model = ""
+                app.construct.swarm.models.clear()
+                app.construct.swarm.models_request = 0
+            }
             app.construct.swarm.project = move id
         }
         .Machine(id) => toggle_host(mut app.construct.swarm.machines, id)
-        .Model(model) => app.construct.swarm.model = move model
+        .Model(model) => { app.construct.swarm.model = move model; app.construct.swarm.choosing_model = false }
+        .Placement => app.construct.swarm.placement = !app.construct.swarm.placement
+        .PickModel => {
+            app.construct.swarm.picking = false
+            app.construct.swarm.choosing_model = !app.construct.swarm.choosing_model
+            if app.construct.swarm.choosing_model && app.construct.swarm.models_request == 0 {
+                let project = ftll.protocol.ProjectId { value: app.construct.swarm.project.clone() }
+                app.construct.swarm.models_request = area_request(mut app, .Construct, .Core(.ModelList { project }))
+            }
+        }
         .Name(name) => app.construct.swarm.name = move name
-        .Goal(goal) => app.construct.swarm.goal = move goal
+        .Dismiss => {
+            app.construct.swarm.creating = false
+            if app.construct.swarm.promote.is_some() { cmds.send(.CloseArea(.Page)) }
+        }
+        .Lead(id) => app.construct.swarm.lead = move id
+        .Anywhere => app.construct.swarm.machines.clear()
+        .PickRepo => {
+            app.construct.swarm.choosing_model = false
+            app.construct.swarm.picking = !app.construct.swarm.picking
+        }
         .Save => {
-            if app.construct.swarm.creating_id != 0 { return }
             let .Ok(name) = try ftll.protocol.captain.check_name(app.construct.swarm.name) else {
                 app.construct.error = "Give this swarm a name."
                 return
             }
             let project = ftll.protocol.ProjectId { value: app.construct.swarm.project.clone() }
             if project.value.is_empty() { app.construct.error = "Choose a repository."; return }
-            let goal = app.construct.swarm.goal.trim()
+            let available = for p in app.construct.swarm.projects { if p.id == project && (app.construct.swarm.promote.is_some() || swarm_home(p)) { break true } } else { false }
+            if !available {
+                app.construct.error = "Choose an available repository."
+                return
+            }
+            let goal = app.construct.swarm.goal.doc.text().trim()
             let settings = ftll.protocol.hub.project.Settings {}
             if !goal.is_empty() { settings.goal = .Some(move goal) }
             let model = app.construct.swarm.model.trim()
-            if !model.is_empty() { settings.model = .Some(move model) }
+            if app.construct.swarm.promote.is_none() {
+                settings.machine = app.construct.swarm.lead.clone()
+                if !model.is_empty() { settings.model = .Some(move model) }
+            }
             if (try settings.check()) is .Err(e) { app.construct.error = e.message.clone(); return }
             let captain = ftll.protocol.captain.CaptainId { value: "swarm-${std.perf.now_ns()}" }
             app.construct.swarm.destination = captain.value.clone()
@@ -347,7 +398,7 @@ priv fn swarm_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let page = app.construct.swarm
     let hubs = app.construct.hubs
-    if !page.creating && page.editor.is_none() && page.launch.is_none() && !page.selected.is_empty() {
+    if page.editor.is_none() && page.launch.is_none() && !page.selected.is_empty() {
         for cap in hubs.captains {
             if cap.id.value != page.selected { continue }
             swarm_workspace(app, mut v, cap.project, .Named { captain: cap.id.clone() }, cap.name, cap.thread, cap.crew,
@@ -364,42 +415,38 @@ priv fn swarm_view(app: App, mut v: ui.View<Msg>) {
     let title = for cap in hubs.captains { if cap.id.value == page.selected { break cap.name.clone() } } else { "Swarms" }
     ftll.design.top_bar(mut v, t, "swarms", title) { mut v =>
         v.spacer("space", .Fill, .Hug)
-        if page.creating || !page.selected.is_empty() {
+        if !page.selected.is_empty() {
             ftll.design.button(mut v, t, "back", "All swarms", .Construct(.Swarm(.Select(""))))
         }
         icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close swarms", .CloseArea(.Page))
     }
-    if !app.construct.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.construct.error, t.failure) }
+    if !page.creating && !app.construct.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.construct.error, t.failure) }
     if page.editor is .Some(edit) { captain_editor(app, mut v, edit); return }
     if page.launch is .Some(form) { launch_view(app, mut v, form); return }
-    if page.creating {
-        v.scroll("create", ui.Box { h: .Fill, pad: ui.Insets.all(32.0), gap: 16.0 }) { mut v =>
-            let promoting = page.promote.is_some()
-            ftll.design.label(mut v, t, "title", if promoting { "Make this thread a swarm" } else { "New swarm" }, ftll.design.TEXT_TITLE, t.ink)
-            if page.creating_id != 0 { ftll.design.paragraph(mut v, t, "busy", "Creating swarm…", t.ink2); return }
-            ftll.design.field(mut v, t, "name", "Name", page.name, |move name| .Construct(.Swarm(.Name(move name))))
-            ftll.design.field(mut v, t, "goal", "What should this swarm do?", page.goal, |move goal| .Construct(.Swarm(.Goal(move goal))))
-            ftll.design.field(mut v, t, "model", "Model (optional)", page.model, |move model| .Construct(.Swarm(.Model(move model))))
-            if !promoting && page.projects.is_empty() { ftll.design.paragraph(mut v, t, "empty", "Add a repository before creating a swarm.", t.ink2); return }
-            for p in page.projects {
-                if promoting { break }
-                ftll.design.row(mut v, t, p.id.value, p.name, ftll.design.Row { selected: p.id.value == page.project })
-                v.on_click(.Construct(.Swarm(.Project(p.id.value.clone()))))
-            }
-            captain_hosts(app, mut v, ftll.protocol.ProjectId { value: page.project.clone() }, page.machines, false)
-            ftll.design.button(mut v, t, "save", if promoting { "Make a swarm" } else { "Create swarm" }, .Construct(.Swarm(.Save)), ftll.design.Button { tone: .Primary })
-        }
-        return
-    }
     v.scroll("list", ui.Box { h: .Fill, pad: ui.Insets.all(40.0), gap: 12.0 }) { mut v =>
         if page.selected.is_empty() {
+            let empty = hubs.hubs.is_empty() && hubs.captains.is_empty()
+            let has_home = for p in page.projects { if swarm_home(p) { break true } } else { false }
             v.row("header", ui.Box { gap: 12.0, align: .Center }) { mut v =>
                 v.col("heading", ui.Box { gap: 6.0 }) { mut v =>
                     ftll.design.label(mut v, t, "title", if page.named { "Named swarms" } else { "Swarms" }, ftll.design.FONT_DISPLAY, t.ink)
                     ftll.design.paragraph(mut v, t, "summary", "Coordinate work across repos and machines.", t.ink2)
                 }
+                if empty || !has_home { return }
                 ftll.design.button(mut v, t, "named", if page.named { "All swarms" } else { "Named swarms" }, .Construct(.Swarm(.Named)))
                 ftll.design.button(mut v, t, "new", "New swarm", .Construct(.Swarm(.Create)), ftll.design.Button { tone: .Primary })
+            }
+            if empty {
+                ftll.design.paragraph(mut v, t, "intro", "A swarm plans work and hands threads to agents across your machines.", t.ink)
+                ftll.design.paragraph(mut v, t, "batch", "A batch runs one brief over many items, a thread for each.", t.ink2)
+                if has_home {
+                    ftll.design.button(mut v, t, "new", "New swarm", .Construct(.Swarm(.Create)), ftll.design.Button { tone: .Primary })
+                    ftll.design.button(mut v, t, "ask", "Ask Construct to start one", .Construct(.Command(0)), ftll.design.Button { tone: .Quiet })
+                } else {
+                    ftll.design.paragraph(mut v, t, "repo", "A swarm works in a repo. Add one to start.", t.ink2)
+                    side_project_button(mut v, t, "add", "Add a repo", .Add)
+                }
+                return
             }
             let rows = swarm_index(app)
             let counts: [u64; 4] = [rows.len(), 0, 0, 0]

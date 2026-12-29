@@ -106,6 +106,7 @@ pub enum Msg {
     Middle
     Context
     Edit(str)
+    SwarmGoal(ui.Id, ui.InputEvent)
     DraftInput(ui.Id, ui.InputEvent)
     ScheduleRetry(u64, i64, bool)
     Stash
@@ -287,6 +288,11 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .ConfirmClear => clear_next(mut app)
         .Resolve(id, retry) => resolve_delivery(mut app, id, retry)
         .Queue(id, action) => queue_action(mut app, id, action)
+        .SwarmGoal(field, event) => {
+            if !app.construct.swarm.creating || app.construct.swarm.creating_id != 0 { return }
+            if event.kind is .Down { cmds.focus(field) }
+            editor_input(mut app.construct.swarm.goal, mut app.clipboard, app.transcript.host, move event)
+        }
         .DraftInput(field, event) => {
             if event.kind is .Down { cmds.focus(field) }
             draft_input(mut app, move event)
@@ -396,6 +402,7 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
             hub_overlay(app, mut v)
             side_overlay(app, mut v)
             visual_overlay(app, mut v)
+            swarm_create_sheet(app, mut v)
             area_overlay(app, mut v)
             let amount = ftll.design.float_progress(mut v, app.theme, "palette-open", app.palette.open)
             if app.preferences.connection.card { connection_card(app, mut v) }

@@ -10,7 +10,7 @@ shell routes these to Construct pages `construct`, `swarms` and
 | chief/mod, shell, view, pause | area_construct, construct_view | Editor formatting. The shared footer opens the existing Scripts restore review for the selected turn. Verify applying and undoing a restore in a disposable checkout. |
 | chief/canvas and children | ftll.canvas.Session, construct_live, construct_history and construct_view | Verify pointer resizing in a window. Image bindings and the remaining motion differences in the canvas port. |
 | chief/brief, scenes | construct_scenes, construct_brief, construct_decision, captain_drive and construct_pending | Detailed reviews and connected verification of dismissal and promotion. |
-| captains/mod, directory, view, form, create, repositories | swarms, captain_settings | Verify promotion, deletion, scheduling and worker placement against a disposable connected project. |
+| captains/mod, directory, view, form, create, repositories | swarms, swarm_create, captain_settings | Choose additional repos after creation in settings. Verify promotion, deletion, scheduling and worker placement against a disposable connected project. |
 | captains/drive | captain_drive | Editing is line by line. New files use validated paths. Drafts survive captain switches within the window. |
 | captains/swarm and children | swarms, swarm_workspace, swarm_launch | Check follow-up stages, collection and inline answers against a live batch. |
 | swarms/mod, view, scenes | swarms, construct_scenes | Deeper agent hierarchies and motion verification. |
@@ -23,7 +23,9 @@ conversation, `canvas-decision` for suggested answers and `commander-pause`,
 `commander-activity`, `commander-memory` and `commander-catch-up` for the
 other Construct views. The Inbox owns `commander-morning`, `commander-ideas`
 and `commander-decision`. Short linear Mermaid flows render as nodes. More
-complex diagrams retain their source. Use `swarms`, `swarms-project`,
+complex diagrams retain their source. The New swarm sheet opens over the directory
+in `swarms-new` and over the captain in `named-swarm-create`. The goal uses the
+composer’s editor with its own document, selection and undo history. Use `swarms`, `swarms-project`,
 `named-swarm`, `named-swarm-batch` and `named-swarm-drive` for swarm views.
 `motion-named-swarm` is a still of the named swarm, without a timed script.
 

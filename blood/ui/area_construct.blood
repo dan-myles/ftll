@@ -179,6 +179,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
                 }
                 if route.path == "swarms-promote" {
                     app.construct.swarm.creating = true
+                    app.construct.swarm.placement = true
                     app.construct.swarm.promote = .Some(app.thread.clone())
                     app.construct.swarm.project = app.project_id.value.clone()
                     app.construct.swarm.name = app.status.clone()
@@ -196,6 +197,8 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             if place == .Panel { stage_stop(mut app) }
             if place != .Page { return }
             swarm_board_stop(mut app)
+            app.construct.swarm.creating = false
+            app.construct.swarm.models_request = 0
             for id in [app.construct.canvas_feed, app.construct.hub_feed, app.construct.queue_feed, app.construct.fleet_feed] {
                 if id != 0 { area_unfollow(mut app, id) }
             }
@@ -345,6 +348,18 @@ priv fn construct_area_apply(mut app: App, event: ftll.protocol.Event) {
 
 priv fn construct_area_receive(mut app: App, input: AreaInput) {
     match input {
+        .Reply(serial, .Core(.Models { models, .. })) => {
+            if serial == app.construct.swarm.models_request {
+                app.construct.swarm.models = models.clone()
+                app.construct.swarm.models_request = 0
+            }
+            return
+        }
+        .Failed(serial, reason) if serial == app.construct.swarm.models_request => {
+            app.construct.swarm.models_request = 0
+            if app.construct.swarm.creating && app.construct.swarm.choosing_model { app.construct.error = reason.clone() }
+            return
+        }
         .Reply(serial, _) | .Failed(serial, _) | .Bytes(serial, _) => { if visual_receive(mut app, serial, input) { return } }
         _ => ()
     }
@@ -444,6 +459,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             captain_saved(mut app, serial, true)
             launch_done(mut app, serial, "")
             if serial == app.construct.swarm.creating_id {
+                if !app.construct.swarm.creating { app.construct.swarm.creating_id = 0; return }
                 app.construct.swarm.creating = false
                 app.construct.swarm.selected = app.construct.swarm.destination.clone()
                 for cap in app.construct.hubs.captains {
