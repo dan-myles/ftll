@@ -54,6 +54,13 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
         project_id: ftll.protocol.ProjectId { value: "ftll" }, thread: ftll.protocol.ThreadId { value: "parity" }, model: "opencode/big-pickle" }
     if name == "thread-details" {
         app.nav.panel = .Some(Route { area: .Construct, place: .Panel, path: "details" })
+        app.construct.details = .Some(ftll.protocol.Thread { id: app.thread.clone(), project: app.project_id.clone(),
+            title: app.status.clone(), backend: "OpenCode", status: .Idle, created_at: 0, updated_at: 0 })
+        let _ = app.construct.totals.turns.insert("search")
+        app.construct.totals.input = 14920
+        app.construct.totals.output = 842
+        app.construct.totals.todos = [ftll.protocol.Todo { content: "Index branch names", status: .Completed },
+            ftll.protocol.Todo { content: "Index pull requests", status: .Completed }]
         item(mut app, .UserMessage { text: "Make search cover branches and pull requests.", attachments: [] })
         item(mut app, .AssistantMessage { text: "Search now indexes branch names and pull request titles. A match opens the thread at its message.", streaming: false })
         return .Some(move app)
@@ -94,6 +101,7 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
     }
     app.hub.snapshot = app.construct.hubs.clone()
     side_hubs(mut app.side, app.hub.snapshot)
+    if name == "swarms-project" { app.construct.swarm.selected = "project/ftll" }
     app.side.list.load(ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 1 }, projects: app.construct.swarm.projects.clone(), threads: [] })
     if named && name != "named-swarms" {
         app.construct.swarm.selected = "parity"
@@ -123,12 +131,12 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
                 owner: .Named { captain: ftll.protocol.captain.CaptainId { value: "parity" } }, title: "Check desktop parity", by: "Parity", state: .Running,
                 max_parallel: 4, retry: ftll.protocol.swarm.Retry { attempts: 2 }, collect: .Report, items, created_at: 0 })
         }
-        if name == "named-swarm-launch" {
+        if name == "named-swarm-launch" || name == "named-swarm-tasks" {
             app.construct.swarm.projects[0].checkouts.push(ftll.protocol.placement.Checkout { machine: ftll.protocol.MachineId { value: "studio" }, path: "ftll" })
             app.construct.hubs.captains[0].repositories.push(ftll.protocol.ProjectId { value: "docs" })
             app.construct.swarm.projects.push(ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "docs" }, name: "Documentation", path: "docs", created_at: 0 })
             app.construct.swarm.launch = .Some(BatchForm { owner: .Named { captain: ftll.protocol.captain.CaptainId { value: "parity" } },
-                project: app.project_id.clone(), repositories: [app.project_id.clone()], title: "Check desktop parity", brief: "Review {key} and report any gaps", items: "palette, shortcuts, diff" })
+                project: app.project_id.clone(), repositories: [app.project_id.clone()], custom: name == "named-swarm-tasks", title: "Check desktop parity", brief: "Review {key} and report any gaps", items: "palette, shortcuts, diff" })
         }
         if name == "named-swarm-edit" {
             app.construct.swarm.tab = 2

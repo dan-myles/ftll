@@ -8,6 +8,10 @@ pub struct BatchForm {
     title: str = ""
     brief: str = ""
     items: str = ""
+    custom: bool = false
+    briefs: Map<str,str> = Map.new()
+    models: str = ""
+    stages: str = ""
     parallel: u64 = 2
     tries: u64 = 1
     collect: u64 = 1
@@ -23,6 +27,10 @@ pub enum LaunchMsg {
     Title(str)
     Brief(str)
     Items(str)
+    Custom
+    Override(str, str)
+    Models(str)
+    Stages(str)
     Parallel(u64)
     Tries(u64)
     Collect(u64)
@@ -65,6 +73,13 @@ priv fn launch_update(mut app: App, move msg: LaunchMsg) {
             .Title(value) => form.title = move value
             .Brief(value) => form.brief = move value
             .Items(value) => form.items = move value
+            .Custom => form.custom = !form.custom
+            .Override(key, value) => {
+                if value.is_empty() { let _ = form.briefs.remove(key) }
+                else { form.briefs.insert(move key, move value) }
+            }
+            .Models(value) => form.models = move value
+            .Stages(value) => form.stages = move value
             .Parallel(i) => form.parallel = i
             .Tries(i) => form.tries = i
             .Collect(i) => form.collect = i
@@ -83,7 +98,12 @@ priv fn launch_update(mut app: App, move msg: LaunchMsg) {
                     let brief = form.brief.trim()
                     title = brief[0..brief.floor_char_boundary(std.num.min(brief.len(), ftll.protocol.swarm.MAX_TITLE))].clone()
                 }
+                let models: Vec<str> = []
+                for model in form.models.split(",") { if !model.trim().is_empty() { models.push(model.trim()) } }
+                let stages: Vec<str> = []
+                for stage in form.stages.split("|") { if !stage.trim().is_empty() { stages.push(stage.trim()) } }
                 let value = ftll.protocol.swarm.Launch {
+                    models, stages,
                     batch: ftll.protocol.swarm.BatchId { value: form.batch.clone() }, owner: form.owner.clone(), project: form.project.clone(),
                     title, brief: form.brief.trim(), items: move tasks, worktree: .Some(true),
                     placement: if form.machine is .Some(machine) { .Machines { machines: [machine.clone()] } } else { .Any },
@@ -139,6 +159,18 @@ priv fn launch_view(app: App, mut v: ui.View<Msg>, form: BatchForm) {
             for id in machines {
                 ftll.design.row(mut v, t, "host-${id.value}", id.value, ftll.design.Row { selected: form.machine == .Some(id.clone()) })
                 v.on_click(.Construct(.Launch(.Machine(.Some(id.clone())))))
+            }
+        }
+        ftll.design.button(mut v, t, "custom", if form.custom { "Hide task settings" } else { "Task settings" }, .Construct(.Launch(.Custom)))
+        if form.custom {
+            ftll.design.field(mut v, t, "models", "Models, separated by commas", form.models, |move text| .Construct(.Launch(.Models(move text))))
+            ftll.design.field(mut v, t, "stages", "Follow-up stages, separated by |", form.stages, |move text| .Construct(.Launch(.Stages(move text))))
+            if (try batch_tasks(app, form)) is .Ok(tasks) {
+                for i in 0..tasks.len() {
+                    let key = tasks[i].key
+                    let prompt = form.briefs.get(key) ?? ""
+                    ftll.design.field(mut v, t, "brief-$i", "Custom instructions for $key", prompt, |move text| .Construct(.Launch(.Override(key.clone(), move text))))
+                }
             }
         }
         ftll.design.label(mut v, t, "parallel", "Agents at once", ftll.design.TEXT_UI_STRONG, t.ink)
@@ -218,10 +250,10 @@ priv fn batch_tasks(app: App, form: BatchForm) -> Vec<ftll.protocol.swarm.ItemSp
         if !allowed.contains(id) { fail ftll.protocol.swarm.Invalid { message: "Choose a repository attached to this swarm." } }
         let label = repo_label(app, id)
         for other in form.repositories { if id != other && repo_label(app, other) == label { label = id.value.clone(); break } }
-        if input.is_empty() { tasks.push(ftll.protocol.swarm.ItemSpec { key: label.clone(), project: .Some(id.clone()) }) }
+        if input.is_empty() { tasks.push(ftll.protocol.swarm.ItemSpec { key: label.clone(), project: .Some(id.clone()), brief: form.briefs.lookup(label) }) }
         for item in input {
             let key = if form.repositories.len() > 1 { "$label · ${item.key}" } else { item.key.clone() }
-            tasks.push(ftll.protocol.swarm.ItemSpec { key, project: .Some(id.clone()), input: item.input.clone() })
+            tasks.push(ftll.protocol.swarm.ItemSpec { brief: form.briefs.lookup(key), key, project: .Some(id.clone()), input: item.input.clone() })
         }
     }
     move tasks

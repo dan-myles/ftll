@@ -165,6 +165,11 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             if route.path.starts_with("swarms") {
                 app.construct.swarm = SwarmPage { projects: app.construct.swarm.projects.clone() }
                 app.construct.queue_feed = area_follow(mut app, .Construct, .SubscribeQueue)
+                if route.path.starts_with("swarms-batch/") && route.path.len() > 13 {
+                    let project = ftll.protocol.ProjectId { value: route.path[13..].clone() }
+                    app.construct.swarm.selected = "project/${project.value}"
+                    launch_update(mut app, .Open(move project, .Project))
+                }
                 if route.path == "swarms-promote" {
                     app.construct.swarm.creating = true
                     app.construct.swarm.promote = .Some(app.thread.clone())
@@ -292,7 +297,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
 
 priv fn construct_area_apply(mut app: App, event: ftll.protocol.Event) {
     if event is .Core(.ItemUpserted { item }) && item.thread == app.thread {
-        visual_record(mut app, item)
+        visual_record(mut app, item, true)
         add_detail(mut app.construct.totals, item)
     }
     if event is .Core(.RunStarted { run }) && run.thread == app.thread {
@@ -331,6 +336,12 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
                     }
                 }
                 app.construct.hubs = value.clone()
+            }
+            if id == app.construct.queue_feed && item is .Plain(.Queue { value }) && !app.construct.pending.is_empty() {
+                for key in app.construct.pending.keys() {
+                    let present = for entry in value.entries { if entry.key == key { break true } } else { false }
+                    if !present { let _ = app.construct.pending.remove(key) }
+                }
             }
             if !app.construct.active {
                 if id == app.construct.queue_feed && item is .Plain(.Queue { value }) {

@@ -17,6 +17,7 @@ pub struct AgentVisual {
 pub struct Visuals {
     thread: str = ""
     has_scene: bool = false
+    last_open: Option<u64> = .None
     rows: Map<u64,AgentVisual> = Map.new()
     requests: Map<u64,u64> = Map.new()
     images: Vec<ui.ImageId> = []
@@ -26,7 +27,7 @@ pub struct Visuals {
 
 @derive(Copy) pub enum VisualMsg { Retry(u64), Source(u64), Copy(u64), Open(u64), Expand(u64) }
 
-priv fn visual_record(mut app: App, item: ftll.protocol.TurnItem) {
+priv fn visual_record(mut app: App, item: ftll.protocol.TurnItem, live: bool = false) {
     if item.thread != app.thread { return }
     let .Tool { name, input, .. } = item.body else { return }
     if name == "ftll_3d" && item.status == .Completed {
@@ -34,6 +35,11 @@ priv fn visual_record(mut app: App, item: ftll.protocol.TurnItem) {
         if data.get_view("action") is .Some(action) && action.as_str() != .Some("describe") {
             if app.construct.visuals.thread != app.thread.value { visual_reset(mut app) }
             app.construct.visuals.has_scene = true
+            if action.as_str() == .Some("open") && (app.construct.visuals.last_open.is_none() || item.ordinal > (app.construct.visuals.last_open ?? 0)) {
+                app.construct.visuals.last_open = .Some(item.ordinal)
+                if live && app.construct.stage.thread == .Some(item.thread.clone()) &&
+                    (app.construct.stage.closed || !app.construct.stage.error.is_empty()) { stage_open(mut app) }
+            }
         }
         return
     }

@@ -26,6 +26,16 @@ priv fn construct_panel(mut v: ui.View<Msg>, app: App) {
                         if today.budget > 0 {
                             ftll.design.row(mut v, t, "budget", "Reserved", ftll.design.Row { meta: "${today.reserved} of ${today.budget}" })
                         }
+                        if today.paused is .Some(reason) { ftll.design.paragraph(mut v, t, "paused", reason, t.ink2) }
+                        let cleanup = today.cleanup
+                        if cleanup.activation + cleanup.queued + cleanup.fixing + cleanup.fixed + cleanup.needs_you > 0 {
+                            ftll.design.heading(mut v, t, "cleanup", "Cleanup")
+                            ftll.design.row(mut v, t, "activation", "Activation", ftll.design.Row { meta: "${cleanup.activation}" })
+                            ftll.design.row(mut v, t, "queued", "Queued", ftll.design.Row { meta: "${cleanup.queued}" })
+                            ftll.design.row(mut v, t, "fixing", "Fixing", ftll.design.Row { meta: "${cleanup.fixing}" })
+                            ftll.design.row(mut v, t, "fixed", "Fixed", ftll.design.Row { meta: "${cleanup.fixed}" })
+                            ftll.design.row(mut v, t, "needs-you", "Needs you", ftll.design.Row { meta: "${cleanup.needs_you}" })
+                        }
                         for issue in today.issues {
                             ftll.design.row(mut v, t, "issue-${issue.first}", issue.third, ftll.design.Row { meta: "#${issue.first}" })
                         }

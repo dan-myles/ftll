@@ -286,6 +286,12 @@ priv fn swarm_batches(app: App, mut v: ui.View<Msg>) {
                 ftll.design.progress(mut v, t, "progress", 240.0, rollup.landed().to_f32() / rollup.total().to_f32())
             }
             ftll.design.segmented(mut v, t, "group", ["All", "Working", "Waiting", "Failed", "Done"], page.group, 324.0, |i| .Construct(.Swarm(.Group(i))))
+            let questions: Map<str,u64> = Map.new()
+            for i in 0..app.construct.session.state.queue.len() {
+                if app.construct.session.state.queue[i].thread is .Some(id) && !questions.contains(id.value) {
+                    questions.insert(id.value.clone(), i)
+                }
+            }
             let count: u64 = 0
             for task in b.items {
                 let group: u64 = match task.state { .Waiting => 2, .Failed => 3, .Done | .Canceled => 4, _ => 1 }
@@ -293,6 +299,11 @@ priv fn swarm_batches(app: App, mut v: ui.View<Msg>) {
                 count += 1
                 ftll.design.row(mut v, t, task.key, task.key, ftll.design.Row { meta: task.state.name() })
                 if task.thread is .Some(id) { v.on_click(.WatchThread(id.clone())) }
+                if task.state == .Waiting && task.thread is .Some(thread) && questions.lookup(thread.value) is .Some(index) {
+                    v.col("decision-${task.key}", ui.Box { gap: 8.0 }) { mut v =>
+                        construct_pending(app, mut v, app.construct.session.state.queue[index])
+                    }
+                }
                 if task.answer is .Some(answer) { ftll.design.paragraph(mut v, t, "answer-${task.key}", answer, t.ink) }
                 if task.note is .Some(note) { ftll.design.paragraph(mut v, t, "note-${task.key}", note, t.ink2) }
             }
@@ -439,7 +450,8 @@ priv fn swarm_view(app: App, mut v: ui.View<Msg>) {
         } else {
             for hub in hubs.hubs {
                 if page.selected != "project/${hub.project.value}" { continue }
-                ftll.design.heading(mut v, t, "title", hub.project.value, hub.settings.goal.clone() ?? "")
+                ftll.design.heading(mut v, t, "title", repo_label(app, hub.project), hub.settings.goal.clone() ?? "")
+                ftll.design.button(mut v, t, "overview", "Project overview", .Hub(.Project(hub.project.clone())))
                 ftll.design.button(mut v, t, "pause", if hub.paused { "Resume" } else { "Pause" }, .Construct(.Swarm(.Pause(hub.project.clone(), !hub.paused, hub.pause_revision))))
                 if hub.pm is .Some(id) { ftll.design.button(mut v, t, "chat", "Open chat", .WatchThread(id.clone())) }
                 ftll.design.button(mut v, t, "start", "Start a batch", .Construct(.Launch(.Open(hub.project.clone(), .Project))))
