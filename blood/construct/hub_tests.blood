@@ -55,3 +55,24 @@ test "a restored hub only shows its own wakes and uncovered inputs" {
         assert hub.dream.runs[0].steps[1].path == "notes"
     }
 }
+
+test "wake retries share a durable inbox entry and disable invalidates old pause revisions" {
+    provide { ftll.store.Sqlite, std.sys.Host } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let project = ftll.protocol.ProjectId { value: "p" }
+        db.batch("BEGIN IMMEDIATE")?
+        write_hub(db, "", "enable", .Enable { project: project.clone(), goal: .Some(" work ") }, project, 1)?
+        write_hub(db, "", "wake", .Wake { project: project.clone() }, project, 2)?
+        db.commit()?
+        db.batch("BEGIN IMMEDIATE")?
+        write_hub(db, "", "wake", .Wake { project: project.clone() }, project, 3)?
+        write_hub(db, "", "disable", .Disable { project: project.clone() }, project, 4)?
+        db.commit()?
+        let hubs = hub_snapshot(db, "", 5)?
+        assert hubs.hubs[0].settings.goal == .Some("work")
+        assert hubs.hubs[0].state == .Off && hubs.hubs[0].pause_revision == 1
+        assert hubs.hubs[0].pending.len() == 1 && hubs.hubs[0].pending[0].at_ == 2
+        assert db.last_seq()? == 3
+    }
+}

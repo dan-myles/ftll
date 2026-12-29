@@ -43,13 +43,10 @@ pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener
     if tag == "machine.list" {
         return std.json.encode(ftll.protocol.CoreReply.Machines { machines: machines(db)? })
     }
-    if tag == "hub.pause" || tag == "hub.reorder" {
+    if tag.starts_with("hub.") {
+        let .Some(server) = listener else { fail unsupported() }
         let command = std.json.decode<ftll.protocol.hub.Command>(request.encode()) catch { _ => fail bad_request() }
-        match command {
-            .Pause { project, paused, expected_revision } => pause_hub(db, id, project, paused, expected_revision, now)?
-            .Reorder { projects } => reorder_hubs(db, projects, now)?
-            _ => fail unsupported()
-        }
+        apply_hub(db, server.dir, id, command, now)?
         return std.json.encode(ftll.protocol.CoreReply.Accepted)
     }
     if tag == "backup.list" || tag == "backup.now" || tag == "backup.export" {

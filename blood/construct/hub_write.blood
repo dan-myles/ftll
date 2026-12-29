@@ -1,0 +1,105 @@
+namespace ftll.construct
+
+priv fn mirror_project_exists(db: ftll.store.Db, dir: str, project: str) -> bool needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    for log in db.strings("SELECT log FROM mirrors", [])? {
+        let mirror = ftll.store.open_mirror(mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        if mirror.project(project)?.is_some() { return true }
+    }
+    false
+}
+
+priv fn start_feeds(db: ftll.store.Db, dir: str) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    for log in db.strings("SELECT log FROM mirrors", [])? {
+        let mirror = ftll.store.open_mirror(mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        let _ = db.execute("INSERT INTO hub_feeds(log,fed) VALUES(?1,?2) ON CONFLICT(log) DO UPDATE SET fed=excluded.fed", [.Text(log.clone()), .Integer(mirror.last_seq()?)])?
+    }
+}
+
+priv fn hub_change(db: ftll.store.Db, project: ftll.protocol.ProjectId, before: ftll.protocol.hub.project.Settings, change: ftll.protocol.hub.project.Settings, now: i64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    change.check() catch { e => fail Rejected { code: "bad_request", message: e.message.clone() } }
+    let settings = before.merged(change)
+    let json = std.json.encode(settings)
+    if std.json.encode(before) != json {
+        append_event(db, now, std.json.encode(ftll.protocol.hub.Event.Configured { project: project.clone(), settings }))?
+    }
+    json
+}
+
+pub fn apply_hub(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.hub.Command, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    if command is .Reorder { projects } {
+        reorder_hubs(db, projects, now)?
+        return
+    }
+    let .Some(project) = command.project() else { fail bad_request() }
+    if !mirror_project_exists(db, dir, project.value)? {
+        fail Rejected { code: "not_found", message: "no such project ${project.value}" }
+    }
+    if command is .Pause { paused, expected_revision, .. } {
+        pause_hub(db, request, project, paused, expected_revision, now)?
+        return
+    }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    write_hub(db, dir, request, command, project, now)?
+    db.commit()?
+}
+
+priv fn write_hub(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.hub.Command, project: ftll.protocol.ProjectId, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let args: Vec<ftll.store.Value> = [.Text(project.value.clone())]
+    let row = db.query("SELECT enabled,settings,alert,failures FROM hubs WHERE project=?1", args)?
+    let enabled = !row.is_empty() && row[0][0].integer()? != 0
+    let before = ftll.protocol.hub.project.Settings {}
+    if !row.is_empty() {
+        if (try std.json.decode<ftll.protocol.hub.project.Settings>(row[0][1].text()?)) is .Ok(old) { before = old.clone() }
+    }
+    let cleanup = db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='cleanup_hubs'", [])? != 0
+    let activate = cleanup && db.integer("SELECT count(*) FROM cleanup_hubs WHERE project=?1", args)? != 0
+    match command {
+        .Enable { goal, machine, .. } => {
+            let change = ftll.protocol.hub.project.Settings { machine: machine.clone() }
+            if goal is .Some(text) && !text.trim().is_empty() { change.goal = .Some(text.trim()) }
+            if !enabled {
+                append_event(db, now, std.json.encode(ftll.protocol.hub.Event.Enabled { project: project.clone() }))?
+            }
+            let json = hub_change(db, project, before, change, now)?
+            if enabled && json == std.json.encode(before) && !activate { return }
+            if db.integer("SELECT count(*) FROM hubs WHERE enabled=1", [])? == 0 { start_feeds(db, dir)? }
+            let _ = db.execute("INSERT INTO hubs(project,enabled,settings,updated) VALUES(?1,1,?2,?3) ON CONFLICT(project) DO UPDATE SET enabled=1,settings=excluded.settings,updated=excluded.updated", [.Text(project.value.clone()), .Text(json), .Integer(now)])?
+        }
+        .Configure { settings, .. } => {
+            if row.is_empty() { fail Rejected { code: "not_found", message: "start this project's swarm first" } }
+            let json = hub_change(db, project, before, settings, now)?
+            if json == std.json.encode(before) { return }
+            let _ = db.execute("UPDATE hubs SET settings=?2,updated=?3 WHERE project=?1", [.Text(project.value.clone()), .Text(json), .Integer(now)])?
+            if settings.model is .Some(model) && before.model != settings.model {
+                let _ = db.execute("UPDATE hubs SET model=?2 WHERE project=?1 AND pm IS NOT NULL", [.Text(project.value.clone()), .Text(model.clone())])?
+            }
+        }
+        .Wake { .. } => {
+            if !enabled { fail Rejected { code: "conflict", message: "this project's swarm is off" } }
+            let _ = db.execute("INSERT OR IGNORE INTO hub_inbox(project,kind,summary,origin,at) VALUES(?1,'manual_wake','The user asked you to look now.',?2,?3)", [.Text(project.value.clone()), .Text("request:$request"), .Integer(now)])?
+        }
+        .Disable { .. } => {
+            if row.is_empty() { fail Rejected { code: "not_found", message: "this project's swarm was never started" } }
+            if !enabled { return }
+            append_event(db, now, std.json.encode(ftll.protocol.hub.Event.Disabled { project: project.clone() }))?
+            if db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='cleanup_activation'", [])? != 0 {
+                let _ = db.execute("DELETE FROM cleanup_activation WHERE repo IN (SELECT repo FROM issues WHERE owner=?1)", args)?
+            }
+            let _ = db.execute("UPDATE hubs SET enabled=0,paused=0,pause_revision=pause_revision+1,updated=?2 WHERE project=?1", [.Text(project.value.clone()), .Integer(now)])?
+            return
+        }
+        .Reset { .. } => {
+            if row.is_empty() { fail Rejected { code: "not_found", message: "this project's swarm was never started" } }
+            if row[0][2] is .Null && row[0][3].integer()? == 0 { return }
+            append_event(db, now, std.json.encode(ftll.protocol.hub.Event.Reset { project: project.clone() }))?
+            let _ = db.execute("UPDATE hubs SET alert=NULL,failures=0,updated=?2 WHERE project=?1", [.Text(project.value.clone()), .Integer(now)])?
+            return
+        }
+        _ => fail bad_request()
+    }
+    if activate { let _ = db.execute("DELETE FROM cleanup_hubs WHERE project=?1", args)? }
+}
+

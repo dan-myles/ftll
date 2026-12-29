@@ -41,7 +41,7 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `hub/memory/diff.rs` |  | Missing |
 | `hub/memory/disk.rs` |  | Missing |
 | `hub/memory/tool.rs` |  | Missing |
-| `hub/mod.rs` | [hub.blood](hub.blood), [schema.blood](schema.blood) | Pause and reorder. [Hub subscriptions](hub_read.blood) include sessions, activity, workers, inbox and wakes. Other commands, runtime and external subject contributions remain. |
+| `hub/mod.rs` | [hub.blood](hub.blood), [schema.blood](schema.blood) | Pause and reorder. [Hub subscriptions](hub_read.blood) include sessions, activity, workers, inbox and wakes. [Hub commands](hub_write.blood) update state and events atomically. Runtime and external subject contributions remain. |
 | `hub/outbox.rs` | [notices.blood](notices.blood) | Lead notices, deduplication and atomic answers. Chief integration and tool registration remain. |
 | `hub/rotation.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Rotation policy and brief. |
 | `hub/usage.rs` | [hub.blood](hub.blood) | Metrics reads. Ingestion remains. |
