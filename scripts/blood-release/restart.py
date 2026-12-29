@@ -73,6 +73,23 @@ os.execv({program!r}, [{program!r}, *sys.argv[1:]])
     return listener
 
 
+def limit_processes(requested):
+    # Blood budgets one quarter of RLIMIT_NPROC, less two carriers. The
+    # limit applies to the entire real user ID. Linux counts threads too.
+    command = ["ps", "-U", str(os.getuid()), "-o", "pid="]
+    if sys.platform == "linux":
+        command.append("-L")
+    used = len(subprocess.check_output(command, text=True).splitlines())
+    target = max(1024, used + 512) if requested is None else requested
+    soft, hard = resource.getrlimit(resource.RLIMIT_NPROC)
+    limit = target if soft == resource.RLIM_INFINITY else min(soft, target)
+    if limit < used + 128:
+        raise RuntimeError(f"Too little process headroom for ftll up. User has {used} tasks, limit is {limit}.")
+    print(f"User has {used} tasks. Limiting this rehearsal to RLIMIT_NPROC={limit}.", flush=True)
+    if soft != limit:
+        resource.setrlimit(resource.RLIMIT_NPROC, (limit, hard))
+
+
 def check_threads(child, phase, maximum):
     # Count all OS threads, including native workers outside PoolTasks.
     # A parked task gives up its runnable token but still holds a carrier.
@@ -210,13 +227,12 @@ if __name__ == "__main__":
     parser.add_argument("--case", choices=["normal", "slow", "interrupted"])
     parser.add_argument("--check-threads", action="store_true",
                         help="exercise a small Blood carrier budget and check idle and busy thread counts")
+    parser.add_argument("--nproc", type=int, help="explicit process limit for a tighter --check-threads run")
     args = parser.parse_args()
+    if args.nproc is not None and not args.check_threads:
+        parser.error("--nproc requires --check-threads")
     if args.check_threads:
-        # Blood uses one quarter of the soft process limit, less two
-        # reserved threads. Exercise 126 carriers even on a large host.
-        soft, hard = resource.getrlimit(resource.RLIMIT_NPROC)
-        if soft == resource.RLIM_INFINITY or soft > 512:
-            resource.setrlimit(resource.RLIMIT_NPROC, (512, hard))
+        limit_processes(args.nproc)
     signal.signal(signal.SIGALRM, wire["timeout"])
     for case in [args.case] if args.case else ["normal", "slow", "interrupted"]:
         signal.alarm(360)
