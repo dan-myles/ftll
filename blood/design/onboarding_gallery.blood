@@ -65,7 +65,7 @@ priv fn setup_card(mut v: ui.View<Event>, g: Gallery, step: u64, w: f32) {
     v.col("card", ui.Box { w: ui.Sizing.fixed(w), style: v.style(surface(t, .Flat, RADIUS_STAGE)) }) { mut v =>
         if !hero {
             v.stack("band", ui.Box { h: ui.Sizing.fixed(if done { 150.0 } else { SIZE_BAND }), align: .Center }) { mut v =>
-                artwork(mut v, "field", g.art[if g.started { 1 } else { 0 }], w, if done { 0.85 } else { 0.9 })
+                artwork(mut v, "field", g.art[if g.started { 1 } else { 0 }], w)
                 if done {
                     v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => pixel_mark(mut v, t, "ftll", SPACE_X1) }
                 }
@@ -73,7 +73,10 @@ priv fn setup_card(mut v: ui.View<Event>, g: Gallery, step: u64, w: f32) {
         }
         v.col("body", ui.Box { pad: ui.Insets.all(SPACE_X10), gap: SPACE_X4 }) { mut v =>
             caption(mut v, t, section)
-            paragraph(mut v, t, "title", title, t.ink, if step == 1 { ui.Font { size_pt: 50.0, ..TEXT_HERO } } else { TEXT_HERO })
+            let measured = v.measure_text(title, t.font(TEXT_HERO))
+            let available = w - SPACE_X10*2.0 - SPACE_X2
+            let size = if step == 1 { 50.0 } else if !title.contains("\n") && measured > available { TEXT_HERO.size_pt * available / measured } else { TEXT_HERO.size_pt }
+            paragraph(mut v, t, "title", title, t.ink, ui.Font { size_pt: size, ..TEXT_HERO })
             paragraph(mut v, t, "lead", lead, t.ink2)
             match step {
                 0 => setup_options(mut v, g)
@@ -116,7 +119,10 @@ priv fn onboarding_gallery(mut v: ui.View<Event>, g: Gallery) {
                 pixel_mark(mut v, g.t, "ftll", 6.0)
             }
         }
-        v.row("setup", ui.Box.fill()) { mut v =>
+        v.row("step-$step", ui.Box { h: .Fill, style: v.style(ui.Style {
+            transition: g.t.transition(SETTLE), fade_enter: !g.t.reduced_motion, fade_exit: !g.t.reduced_motion,
+            enter_dy: if g.t.reduced_motion { 0.0 } else { MOTION_RISE }
+        }) }) { mut v =>
             if ledger { setup_ledger(mut v, g, step) }
             let top = if step == 0 { std.num.min(300.0, height * 0.33) } else { std.num.max(SPACE_X4, (height - SIZE_PALETTE) * 0.5) }
             v.scroll("view", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top, left: std.num.max(0.0, (width - w - (if ledger { 380.0 } else { 0.0 })) * 0.5) } }) { mut v => setup_card(mut v, g, step, w) }

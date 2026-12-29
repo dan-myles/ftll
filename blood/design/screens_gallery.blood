@@ -23,10 +23,11 @@ priv fn sidebar_sample(mut v: ui.View<Event>, g: Gallery, here: str) {
         row(mut v, t, "website", "website", Row { meta: "1" })
     }, { mut v =>
         pane_group(mut v, t, "machines", "Machines", "3 of 4")
-        row(mut v, t, "iris", "Iris", Row { status: .Some(.Online), meta: "Construct" })
+        row(mut v, t, "iris", "Iris", Row { status: .Some(.Online), meta: "construct" })
         row(mut v, t, "forge", "forge", Row { status: .Some(.Online), meta: "7" })
         row(mut v, t, "relay", "relay-1", Row { status: .Some(.Online), meta: "3" })
         row(mut v, t, "attic", "attic", Row { status: .Some(.Offline), meta: "offline" })
+        v.spacer("settings-gap", .Hug, ui.Sizing.fixed(SPACE_X2))
         row(mut v, t, "settings", "Settings", Row { selected: here == "settings", meta: "⌘," })
     }, WindowLook { headless: g.headless })
 }
@@ -36,8 +37,8 @@ priv fn transcript_sample(mut v: ui.View<Event>, g: Gallery) {
     let wide = v.width() > 1100.0
     let arrival = g.page == "motion/approval/arrive" && !g.started
     let style = v.style(ui.Style { clip_children: true })
-    v.col("feed", ui.Box { h: .Fill, style, justify: .End, gap: SPACE_X4 }) { mut v =>
-        if arrival { message(mut v, t, "question", "The Fleet screen shows three decisions but the dock badge says two. Which one is right?") }
+    v.col("feed", ui.Box { h: .Fill, style, justify: if arrival { .Start } else { .End }, gap: SPACE_X5, pad: ui.Insets { top: if arrival { SPACE_X3 } else { 0.0 }, bottom: SPACE_X5 } }) { mut v =>
+        if wide { message(mut v, t, "question", "The Fleet screen shows three decisions but the dock badge says two. Which one is right?") }
         if wide {
             paragraph(mut v, t, "reply", "Three is right. The badge counts Outbox items only and misses approvals raised directly by a thread. I folded approvals into the same queue the Fleet screen reads, so both now come from one count.", t.ink)
             v.col("previous", ui.Box {}) { mut v =>
@@ -54,13 +55,19 @@ priv fn transcript_sample(mut v: ui.View<Event>, g: Gallery) {
             tool_line(mut v, t, "wait", .Waiting, "Waiting", "cargo sqlx migrate run", "needs you")
             tool_line(mut v, t, "run", .Running, "Running", "cargo check -p ftll-commander", "8 s")
         }
-        paragraph(mut v, t, "stream", if g.page == "perf/thread-streaming" { "$REPLY Construct tests, then open the pull request against main with the two commits split: the effect change first, the migration second. $REPLY" } else { REPLY }, t.ink)
-        if !arrival && (g.page == "screen/thread" || g.page == "screen/thread-narrow" || g.page == "screen/palette" || g.page == "perf/thread-streaming") { running(mut v, t, "writing", "Writing", g.tick) }
+        v.col("answer", ui.Box { gap: SPACE_X2 }) { mut v =>
+            if g.page == "perf/thread-streaming" {
+                let side = if room(v.width()).sidebar { SIZE_SIDEBAR } else { 0.0 }
+                let width = v.width() - side - room(v.width()).panel.unwrap_or(0.0) - 2.0*SPACE_X8
+                streaming_reply(mut v, t, width, g.seconds)
+            } else { paragraph(mut v, t, "stream", REPLY, t.ink) }
+            if !arrival && (g.page == "screen/thread" || g.page == "screen/thread-narrow" || g.page == "screen/palette" || g.page == "perf/thread-streaming") { running(mut v, t, "writing", "Writing", g.tick) }
+        }
     }
     if !arrival && g.pending {
         approval(mut v, t, "approval", Request { title: "Run a command outside the worktree?", meta: "forge, 2 min ago", detail: "cargo sqlx migrate run --database-url sqlite://$$HOME/.ftll/commander.db" }, .Focused) { mut v =>
             button(mut v, t, "allow", "Allow once", .Answer, Button { tone: .Primary, hint: "↵" })
-            button(mut v, t, "always", "Always in this thread", .Answer)
+            button(mut v, t, "always", "Always in this thread", .Answer, Button { hint: "⇧↵" })
             v.spacer("space", .Fill, .Hug)
             button(mut v, t, "deny", "Deny", .Answer, Button { tone: .Quiet, hint: "esc" })
         }
@@ -77,8 +84,8 @@ priv fn panel_sample(mut v: ui.View<Event>, g: Gallery, width: f32, captain: boo
             v.spacer("space", .Fill, .Hug)
             if !captain { caption(mut v, t, "2 files  +11 -3") }
         }
-        if g.page == "screen/thread-presence" { artwork(mut v, "edge", g.art[0], width, 0.6) }
-        v.scroll("contents", ui.Box { h: .Fill, pad: ui.Insets.all(SPACE_X3), gap: SPACE_X3 }) { mut v =>
+        if g.page == "screen/thread-presence" { artwork(mut v, "edge", g.art[0], width) }
+        v.scroll("contents", ui.Box { h: .Fill, pad: ui.Insets.all(SPACE_X2), gap: SPACE_X3 }) { mut v =>
             if captain && g.tab == 1 {
                 message(mut v, t, "start", "Reach feature parity with T3 Code")
                 paragraph(mut v, t, "report", "Three of eight steps are merged. The delivery fix is ready but needs a migration on the Construct database.", t.ink)
@@ -111,7 +118,7 @@ priv fn panel_sample(mut v: ui.View<Event>, g: Gallery, width: f32, captain: boo
 
 priv fn fleet_sample(mut v: ui.View<Event>, g: Gallery) {
     let t = g.t
-    if g.page == "screen/fleet-presence" { artwork(mut v, "horizon", g.art[0], 1080.0, 0.65) }
+    if g.page == "screen/fleet-presence" { artwork(mut v, "horizon", g.art[0], 1080.0) }
     label(mut v, t, "headline", "3 decisions are waiting on you", TEXT_FLEET_HEAD, t.ink)
     paragraph(mut v, t, "subtitle", "14 threads are running on 3 machines. attic has been offline since Tuesday.", t.ink2)
     table(mut v, g)
@@ -233,7 +240,8 @@ priv fn screen_sample(mut v: ui.View<Event>, g: Gallery) {
     let thread = here == "thread"
     let captain = here == "captain"
     let room = room(v.width())
-    let palette = g.palette_open || (g.page == "motion/palette/open" && g.started) || g.page == "screen/palette" || g.page.starts_with("float/palette/")
+    let example = g.page == "motion/palette/close" || (g.page == "motion/palette/open" && g.started) || g.page == "screen/palette" || g.page.starts_with("float/palette/")
+    let palette = g.palette_open || (example && g.checked)
     v.stack("screen", ui.Box.fill()) { mut v =>
         v.row("window", ui.Box.fill()) { mut v =>
             if room.sidebar || g.page.starts_with("pane/sidebar/") { sidebar_sample(mut v, g, here) }
@@ -250,7 +258,7 @@ priv fn screen_sample(mut v: ui.View<Event>, g: Gallery) {
                         if here == "fleet" { caption(mut v, t, "42 min since you returned") }
                         v.spacer("gap", .Fill, .Hug)
                         if thread || captain { state(mut v, t, "waiting", .Waiting, "Waiting on you") }
-                        if here == "needs" || here == "project" { state(mut v, t, "count", .Waiting, "3 waiting", if g.page == "motion/label/decode" && g.started { std.num.min(g.tick - (MOTION_CARD_DELAY * MOTION_LIVE_FPS).to_u64(), DECODE_STEPS) } else { DECODE_STEPS }) }
+                        if here == "needs" || here == "project" { state(mut v, t, "count", .Waiting, "3 waiting", g.decode) }
                         if here == "fleet" { button(mut v, t, "new-captain", "New captain", .Action) }
                         if here == "fleet" || here == "project" { button(mut v, t, "new", "New thread", .Action, Button { tone: .Primary }) }
                     }
@@ -293,19 +301,22 @@ priv fn screen_sample(mut v: ui.View<Event>, g: Gallery) {
                 side_overlay(mut v, t, "inspector", .Panel) { mut v => panel_sample(mut v, g, SIZE_PANEL_MIN, false) }
             }
         }
-        if thread { v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Palette) }
-        if g.palette_open || (g.checked && (g.page.starts_with("float/") || palette)) {
+        if thread { v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, if example { .Toggle } else { .Palette }) }
+        let amount = float_progress(mut v, t, "palette-open", palette)
+        let showing = palette || amount > 0.0
+        if showing || (g.checked && g.page.starts_with("float/") && !example) {
+            let palette = showing
             if palette || g.page.starts_with("float/menu/") {
                 v.rect("dismiss", ui.Box.fill())
                 v.on_click(if g.palette_open { .Palette } else { .Toggle })
             }
-            if g.page.starts_with("float/dialog/") { layer(mut v, g) }
+            if !palette && g.page.starts_with("float/dialog/") { layer(mut v, g) }
             else {
-                let toast = g.page.starts_with("float/toast/")
-                let pad = if palette { ui.Insets { top: std.num.min(PALETTE_TOP, v.height() * 0.15) } } else if toast { ui.Insets { bottom: 280.0 + SPACE_X8, right: SIZE_PANEL + SPACE_X8 } } else { ui.Insets { top: 62.0, left: 296.0 } }
+                let toast = !palette && g.page.starts_with("float/toast/")
+                let pad = if palette { ui.Insets { top: std.num.min(PALETTE_TOP, v.height() * 0.15) - (1.0-amount)*MOTION_ROW_RISE } } else if toast { ui.Insets { bottom: 280.0 + SPACE_X8, right: SIZE_PANEL + SPACE_X8 } } else { ui.Insets { top: 62.0, left: 296.0 } }
                 v.col("overlay", ui.Box { h: .Fill, pad, align: if palette { .Center } else if toast { .End } else { .Start }, justify: if toast { .End } else { .Start },
-                    style: v.style(ui.Style { bg: .Some(if palette { t.scrim } else { ui.Color.clear() }) }) }) { mut v =>
-                    layer(mut v, g)
+                    style: v.style(if palette { ui.Style { bg: .Some(t.scrim), group_opacity: true, opacity: amount, scale: 0.985 + 0.015*amount } } else { ui.Style {} }) }) { mut v =>
+                    layer(mut v, g, palette)
                 }
             }
         }
@@ -315,4 +326,17 @@ priv fn screen_sample(mut v: ui.View<Event>, g: Gallery) {
 priv fn is_screen(page: str) -> bool {
     page.starts_with("float/") || page.starts_with("screen/") || page.starts_with("pane/sidebar/") ||
         page == "perf/idle" || page == "perf/thread-streaming" || (page.starts_with("motion/") && page != "motion/onboarding/next")
+}
+
+priv fn streaming_reply(mut v: ui.View<Event>, t: Theme, width: f32, seconds: f32) {
+    let stream = "$REPLY construct tests, then open the pull request against main with the two commits split: the effect change first, the migration second."
+    let words = stream.split(" ")
+    let flush = (seconds / MOTION_STREAM_FLUSH).to_u64().to_f32() * MOTION_STREAM_FLUSH
+    let count = std.num.min(420, (flush * 40.0).to_u64())
+    let runs: Vec<RichRun> = []
+    for i in 0..count {
+        let word = words[i % words.len()]
+        runs.push(RichRun { text: "$word ", age: seconds - (i+1).to_f32() / 40.0 })
+    }
+    prose(mut v, t, "stream", width, runs)
 }

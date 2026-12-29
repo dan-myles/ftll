@@ -173,6 +173,8 @@ priv fn pages() -> Vec<str> {
         "perf/live",
         "motion/onboarding/next",
         "gallery/busy",
+        "motion/count/roll",
+        "motion/palette/close",
         "gallery/header",
         "backdrop/construct",
         "gallery/network",

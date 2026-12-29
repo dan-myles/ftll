@@ -9,7 +9,7 @@ A mapped file can still have visible differences. See the review notes below.
 | audit/contrast.rs | backdrop.blood, sky.blood for compositing and WCAG contrast |
 | audit/mod.rs | backdrop.blood exports the contrast functions directly |
 | bin/gallery/main.rs | gallery/main.blood, gallery.blood, snapshot.blood |
-| gallery/data.rs | screens_gallery.blood, decision_gallery.blood, document_gallery.blood |
+| gallery/data.rs | screens_gallery.blood, decision_gallery.blood, document_gallery.blood, rich.blood |
 | gallery/fixtures.rs | gallery.blood, samples_gallery.blood, screens_gallery.blood |
 | gallery/meter.rs | gallery.blood measures host steps and idle draws |
 | gallery/mod.rs | gallery.blood, playback.blood |
@@ -68,7 +68,7 @@ and outlines from the original icon paths. No foreign shim or vendored runtime.
 
 The six event scripts in the reference gallery directory become named examples.
 `open-palette.json`, `dock-approval.json`, `move-ticks.json`, `decode-label.json`
-and `onboarding-next.json` use the five `motion/` pages. `hero-reveal.json` uses
+and `onboarding-next.json` use the matching `motion/` pages. `hero-reveal.json` uses
 `perf/hero-reveal`. Capture an intermediate pose with `--frame`. The gallery does
 not interpret arbitrary Rune event scripts.
 
@@ -77,33 +77,41 @@ not interpret arbitrary Rune event scripts.
 Compared the 170 reference scene names in dark and light at their original sizes
 using the Rust gallery and the Blood headless host. The side-by-side sheets use
 the same scale within each pair. Extra design pages have no matching Rust page.
+See [COMPARISON.md](COMPARISON.md) for per-page RGB differences.
 The following differences remain.
 
 - Geist weights use fixed faces. The macOS text shaper in ui 0.0.26 ignores the
   Android tracking and tabular digit settings. Baselines, line endings, truncation
-  and the width of short labels differ. Long sidebar titles can wrap.
+  and the width of short labels differ. Sidebar titles now stay on one line.
+  The fixed fonts compensate for lighter strokes and omit programming ligatures.
 - Fields, switches, menu and select rows, focus outlines, tooltip positioning and
   caret rendering follow Blood's native widgets. The grouped palette uses
   the same sample groups and counts. Highlight ranges and keycap spacing differ.
+  The Rust menu uses a different inset for its disabled and nested entries.
 - Window buttons in pictures are stand-ins. The live host controls native title
   bar placement. Pane borders and floating shadows use the available ui style
-  fields. The renderer draws a single ambient shadow and native frost, so blur,
-  edge highlights, corner clipping and translucent overlap differ from Rune.
+  fields. Dialogs, menus and toasts layer contact and ambient shadows. Other
+  surfaces have one shadow. Blood provides native frost with a fixed kernel
+  and no shadow spread, so soft edges, highlights and overlap differ from Rune.
 - The Blood macOS view has no public Rune-style material hook. The CPU prints
   and small canvas shapes differ in glyph noise, trail coverage, load bars and
   particle antialiasing. The gallery updates live artwork at the design clock
   or WebP cadence. A prepared backdrop incurs no timer or image regeneration.
-- The motion examples demonstrate the state changes. They do not reproduce all
-  of Rune's delays, overlapping exit animations, text reveals, count rolls or
-  focus transfers. Capture timings use the gallery clock and explicit frame
-  index. The ordinary still shows the reference starting or settled state.
+- Live and captured motion share the same timed actions. Palette entry and
+  exit use separate springs. The gallery checks search and composer focus
+  after settling. Decision ticks and tab rules use shared elements. Approvals
+  and setup cards rise and fade. Count wheels and streamed phrases use their
+  own clocks. Rune's matched easing, overlapping exits and glyph timing can
+  differ from Blood's spring and text renderer. The two hosts also handle
+  caret blinking and reduced motion differently.
 - Full-screen gallery fixtures simplify transcript history, the inspector, table
   rows, nested menu placement and toolbar spacing. Markdown, code and diff
   samples are composed fixtures with fewer syntax spans and folded-context
   controls. They do not exercise a complete editor or a live machine.
 - Logo studies differ in tile colour, text spacing and crop. Onboarding headings
-  and body copy wrap differently. Some tour illustrations use simpler stacked
-  cards and fewer annotations. Seven diagrams play their original WebP
+  and body copy wrap differently. The gallery scales the hero heading to
+  fit when the native shaper ignores negative tracking. Some tour illustrations
+  use simpler stacked cards and fewer annotations. Seven diagrams play their original WebP
   strands. The two small draft diagrams on the brief use stills. The WebP
   reader supports the bundled lossless replacement rectangles. Other blending
   modes would require a more general decoder.
@@ -113,7 +121,7 @@ without claiming pixel or interaction parity.
 
 ## Verification
 
-The gallery lists 201 scenes, including 31 additional Blood examples. The 340
+The gallery lists 204 scenes, including 34 additional Blood examples. The 340
 reference pairs have matching PNG dimensions. All 94 original asset and licence
 files matched byte for byte. Both CSS exports matched the visual renderer's
 theme snapshots. Sampled contrast on the four generated skies across three
@@ -128,8 +136,8 @@ excluding scene preparation, image encoding and display latency.
 
 | Theme | Mean CPU per step | Mean elapsed per step | Idle draws |
 | --- | ---: | ---: | ---: |
-| Dark | 1.99 ms | 4.97 ms | 0 |
-| Light | 2.03 ms | 3.20 ms | 0 |
+| Dark | 1.99 ms | 6.86 ms | 0 |
+| Light | 1.96 ms | 6.10 ms | 0 |
 
 ```sh
 blood run ftll.gallery.main -- --measure --scene gallery/busy --theme dark --size 1440x900

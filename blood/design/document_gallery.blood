@@ -3,16 +3,17 @@ namespace ftll.design
 priv const REPLY: str = "The migration adds one column, asked_by, to the decisions table, so an answer can find the captain that raised it even after the construct restarts. It is additive and safe to run while threads are live. Once you allow it I will run the"
 
 priv fn code_sample(mut v: ui.View<Event>, t: Theme, key: str, lines: [str], diff: bool) {
-    let style = v.style(ui.Style { border: .Some(t.line), border_w: 1.0, bg: .Some(t.well), clip_children: true })
+    let panel = diff && key != "diff"
+    let style = v.style(if panel { ui.Style { clip_children: true } } else { ui.Style { border: .Some(t.line), border_w: 1.0, bg: .Some(t.well), clip_children: true } })
     let lexer = syntax.start("rust")
     let spans: Vec<syntax.Span> = []
     let advance = v.measure_text("0000000000", t.font(TEXT_CODE)) / 10.0
-    v.col(key, ui.Box { style, pad: ui.Insets.xy(0.0, SPACE_X3) }) { mut v =>
+    v.col(key, ui.Box { style, pad: ui.Insets.xy(0.0, if panel { 0.0 } else { SPACE_X3 }) }) { mut v =>
         for i in 0..lines.len() {
             let line = lines[i]
             let added = diff && line.starts_with("+")
             let removed = diff && line.starts_with("-")
-            let fill = if added { t.add_bg } else if removed { t.del_bg } else { ui.Color.clear() }
+            let fill = if added { t.add_bg } else if removed { t.del_bg } else if line.contains("unmodified lines") { t.well } else { ui.Color.clear() }
             spans.clear()
             if line.starts_with("@@") { spans.push(syntax.Span { start: 0, end: line.len(), tone: .Comment }) }
             else { syntax.lex_line(mut lexer, line, mut spans) }
@@ -23,8 +24,8 @@ priv fn code_sample(mut v: ui.View<Event>, t: Theme, key: str, lines: [str], dif
 
 priv fn diff_sample(mut v: ui.View<Event>, g: Gallery) {
     let t = g.t
-    v.col("diff", ui.Box { gap: SPACE_X1 }) { mut v =>
-        row(mut v, t, "file", "crates/ftll-commander/src/outbox.rs", Row { glyph: GLYPH_CHEVRON_DOWN, meta: "+6  -2" })
+    v.col("diff", ui.Box {}) { mut v =>
+        row(mut v, t, "file", "crates/ftll-commander/src/outbox.rs", Row { glyph: GLYPH_CHEVRON_DOWN, height: 44.0, meta: "+8  -2" })
         v.on_click(.Toggle)
         if g.checked {
             code_sample(mut v, t, "outbox", [
@@ -42,7 +43,7 @@ priv fn diff_sample(mut v: ui.View<Event>, g: Gallery) {
                 "  4  10       }", "  5  11", "  6  12       pub fn waiting(&self) -> usize {", "          3 unmodified lines"
             ], true)
         }
-        row(mut v, t, "captain", "crates/ftll-commander/src/captain.rs", Row { glyph: GLYPH_CHEVRON_DOWN, meta: "+3  -1" })
+        row(mut v, t, "captain", "crates/ftll-commander/src/captain.rs", Row { glyph: GLYPH_CHEVRON_DOWN, height: 44.0, meta: "+3  -1" })
         code_sample(mut v, t, "events", [
             "  1   1       match event {", "- 2               Event::Answered { .. } => {}",
             "+     2           Event::Answered { decision, answer } => {", "+     3               self.resume(decision, answer)",
@@ -87,7 +88,7 @@ priv fn document_gallery(mut v: ui.View<Event>, g: Gallery) {
     let compact = g.page == "kit/button/variants" || g.page == "kit/text-input/states" || g.page == "kit/diff/unified"
     let style = if compact { v.style(surface(t, .Flat, RADIUS_CARD)) } else { ui.StyleId.none() }
     let width = if compact { SIZE_MEASURE_MIN } else { SIZE_MEASURE }
-    v.col("document", ui.Box { w: ui.Sizing.fixed(width), gap: SPACE_X4, style, pad: ui.Insets.all(if compact { SPACE_X4 } else { 0.0 }) }) { mut v =>
+    v.col("document", ui.Box { w: ui.Sizing.fixed(width), gap: if g.page.ends_with("writing") { SPACE_X2 } else { SPACE_X4 }, style, pad: ui.Insets.all(if compact { SPACE_X4 } else { 0.0 }) }) { mut v =>
         match g.page {
             "kit/button/variants" => {
                 v.row("buttons", ui.Box { gap: SPACE_X3 }) { mut v =>

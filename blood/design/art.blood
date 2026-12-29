@@ -88,13 +88,13 @@ pub fn sand(grains: [u8], seconds: f32) -> image.Image {
             x += (sx + std.f32.sin(phase + t * 9.0 + y * 0.03) * 26.0 - x) * wind
             y += (sy + std.f32.cos(phase * 1.3 + t * 7.0) * 15.6 - y) * wind
         }
-        if x < 0.0 || y < 0.0 || y >= 420.0 { continue }
+        if x < 0.0 || y < -30.0 || y >= 420.0 { continue }
         let last = x.to_u64()
         let first = std.num.max(0.0, x - 13.2 * wind).to_u64()
         let landed = 1.0 - wind
         for px in first..std.num.min(last + 1, 720) {
-            let index = ((y.to_u64() + 30) * 720 + px) * 4
-            let gain = 1.0 - (last - px).to_f32() / (last + 1 - first).to_f32() * 0.67 * wind
+            let index = ((y + 30.0).to_u64() * 720 + px) * 4
+            let gain = 1.0 - ((last - px).to_f32()+0.5) / (last + 1 - first).to_f32() * 0.67 * wind
             for c in 0..3 {
                 let channel = ((colour >> ((2 - c) * 8).to_u32()) & 255).to_f32()
                 pixels[index + c] = byte((wind_ink[c] + (channel - wind_ink[c]) * landed * landed * landed) * gain)
@@ -195,4 +195,12 @@ pub fn cover<M>(mut v: ui.View<M>, t: Theme, key: str, plate: Art, side: f32, ap
             }
         }
     }
+}
+
+// The host samples textures linearly. Expand each grain before upload so a
+// two-point square keeps hard edges at the reference window's Retina scale.
+pub fn sand_print(grains: [u8], seconds: f32) -> Option<image.Image> {
+    let field = sand(grains, seconds)
+    let .Ok(print) = try image.resample(field, 2880, 1800, .Nearest) else { return .None }
+    .Some(move print)
 }

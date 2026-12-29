@@ -19,7 +19,7 @@ Use `t.palette` for Paper roles, `t.status(.Waiting)` for lamps, and `t.word("Ca
 The role names match Rust with the module as prefix, for example `SPACE_X2`, `SIZE_ROW`,
 `RADIUS_CARD`, `FONT_BODY`, `TEXT_REPLY`, `BRAND_PAGE_TITLE`. Springs like `PRESS` and `GLIDE` are
 `motion.Spring` values. The macOS font loader takes a file per weight. The fixed faces are instances
-of the adjacent OFL variable fonts at each role's weight.
+of the adjacent OFL variable fonts. See Rich text for the weight adjustments.
 
 ## Controls
 
@@ -217,8 +217,10 @@ Use `GLYPH_INLINE_*` for the small 14 pt paths inside controls.
 ## Motion captures
 
 Use `--frame 7` with `--snap` for an intermediate frame. Live links use the source
-WebP timing. Launch, dream, reveal and the five `motion/` examples use the design
-clock at 12 frames per second. The frame index starts at zero. Omit it to take the
+WebP timing. Launch, dream and reveal use the design clock at 12 frames per
+second. For `motion/` and `perf/thread-streaming`, a frame is also 1/12 second.
+The host steps through five 60 Hz updates per captured frame. A scripted key
+arrives at 50 ms. Live playback uses the same elapsed time and spring targets. The frame index starts at zero. Omit it to take the
 regular reference picture. Launch ends at frame 20 and the field reveal at 17.
 The gallery queues at most one prepared image and replaces a single window image.
 Finite examples return to the ordinary event loop when finished.
@@ -362,7 +364,9 @@ the palette. Use `over(raw, ground)` when baking pixels on the CPU.
 dismissible layer and pass `true` to the child panel in that layer.
 
 Use the parent's stable ID to transfer keyboard focus when opening a palette
-or returning to the composer. The scene resolves it after drawing the new view.
+or returning to the composer. When the target starts at zero opacity, schedule
+the focus message after mounting. The gallery uses `cmds.after(std.time.millis(50),
+.FocusMounted)` and checks the palette is still open before focusing.
 
 ```blood
 cmds.focus(ftll.design.palette_focus(parent, "palette"))
@@ -373,3 +377,50 @@ For short formatted paragraphs pass a list of `RichRun { text, role }` to
 `prose(mut v, t, key, width, runs)`. For pre-lexed code use
 `code_line(mut v, t, key, line, spans, advance, fill)` with the column width
 measured from the scaled code face.
+
+For machines with separate CPU, memory and thread readings, pass an empty
+detail and a final `.Some(MachineFigures { cpu, memory, threads })` argument
+to `machine_tile`. The thread count aligns with the right edge of the meter.
+For a pairing or update action, use the same arguments with `machine_with`
+and supply the footer as the final closure.
+
+```blood
+ftll.design.machine_with(mut v, t, "host", name, kind, .Failed, note, [], .None) { mut v =>
+    ftll.design.button(mut v, t, "update", "Update FTLL", Msg.Update)
+}
+```
+
+## Motion in a view
+
+Keep the spring in a stable parent. Mount the panel when opening and draw it
+until the exit spring reaches zero. The amount snaps with reduced motion.
+Use one stable tab key per visible strip. Shared underline tags span the window.
+
+```blood
+let amount = ftll.design.float_progress(mut v, t, "search-open", open)
+if open || amount > 0.0 {
+    let style = v.style(ui.Style { opacity: amount, group_opacity: true })
+    v.col("panel", ui.Box { style }) { mut v => panel(mut v) }
+}
+```
+
+Use `contact(t, .Float)` on a tightly fitted outer container for the short
+shadow and `surface(t, .Float)` on its content for the long shadow and frost.
+See `dialog` in overlays.blood. A nested menu uses an opaque inner fill.
+
+For a streamed phrase, set `RichRun.age` to seconds since arrival. Stop
+requesting frames after `MOTION_REVEAL` seconds. For custom painting,
+`reveal(t, age)` returns the same opacity. See `perf/thread-streaming`.
+
+Keep a rolling count in the model. The update returns true while the wheels
+still need frames. Allocate enough columns for the largest count.
+
+```blood
+let .Some(count) = motion.Odometer.new(9, 2, ftll.design.MOTION_COUNT) else { return }
+let moving = count.update(10, dt_seconds, t.reduced_motion)
+ftll.design.rolling_count(mut v, t, "count", count)
+```
+
+See `motion/count/roll`, `motion/palette/open`, and `motion/palette/close`.
+For the launch artwork, `sand_print(grains, seconds)` prepares a Retina image
+off the UI thread. Keep `sand` for the unscaled 720 by 450 source grid.

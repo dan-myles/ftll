@@ -20,6 +20,7 @@ priv struct PreparedArt {
 
 priv fn load_art(mut prepared: PreparedArt, mut g: Gallery) -> bool needs { std.sys.Fs } {
     let root = "blood/design/assets"
+    if g.page == "dither/texture/off" { g.t.texture = .Off }
     if g.page == "backdrop/construct" {
         let .Some(field) = construct_print(g.t, 1180, 760, ui.Rect { x: 104.0, y: 0.0, w: 472.0, h: 760.0 }) else { return false }
         prepared.images.push(move field)
@@ -67,7 +68,7 @@ priv fn load_art(mut prepared: PreparedArt, mut g: Gallery) -> bool needs { std.
     if g.page.starts_with("brand/") && names.is_empty() && g.page != "brand/type" {
         let seconds: f32 = match g.page { "brand/wind" => 0.1, "brand/storm" => 0.4, "brand/swirl" => 0.65, "brand/coalesce" => 0.95, _ => BRAND_LAUNCH_SECONDS }
         let .Ok(bytes) = try std.sys.Fs.read("$root/brand/sand.bin") else { return false }
-        let field = sand(bytes, if !g.headless && g.page == "brand/launch" { 0.0 } else { seconds })
+        let .Some(field) = sand_print(bytes, if !g.headless && g.page == "brand/launch" { 0.0 } else { seconds }) else { return false }
         if g.page == "brand/launch" { g.animation = move bytes }
         prepared.images.push(move field)
         names.push("brand/wordmark")

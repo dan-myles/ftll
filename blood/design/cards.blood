@@ -78,7 +78,7 @@ pub fn load_meter<M>(mut v: ui.View<M>, t: Theme, key: str, samples: [f32]) {
             let lit = (level * 12.0 + 0.5).to_u64()
             v.col_ix(i, ui.Box { gap: pitch * 0.3 }) { mut v =>
                 let on = v.style(ui.Style { bg: .Some(t.live) })
-                let off = v.style(ui.Style { bg: .Some(t.live.scale_alpha(0.095)) })
+                let off = v.style(ui.Style { bg: .Some(surface_tint(t.live.scale_alpha(0.095), t.raised)) })
                 for j in 0..12 {
                     v.rect("lamp-$j", ui.Box { h: ui.Sizing.fixed(pitch * 0.7), style: if 12 - j <= lit { on } else { off } })
                 }
@@ -88,12 +88,34 @@ pub fn load_meter<M>(mut v: ui.View<M>, t: Theme, key: str, samples: [f32]) {
     v.describe_image(t.word("load, last hour"))
 }
 
-pub fn machine_tile<M>(mut v: ui.View<M>, t: Theme, key: str, title: str, kind: str, state: Status, detail: str, samples: [f32]) {
-    let group = v.open_col(key, ui.Box { style: v.style(surface(t, .Flat, RADIUS_CARD)), gap: SPACE_X3, pad: ui.Insets.all(SPACE_X4) })
+pub struct MachineFigures { pub cpu: str, pub memory: str, pub threads: str }
+
+pub fn machine_tile<M>(mut v: ui.View<M>, t: Theme, key: str, title: str, kind: str, state: Status, detail: str, samples: [f32], figures: Option<MachineFigures> = .None) {
+    machine_with(mut v, t, key, title, kind, state, detail, samples, figures) { mut _v => () }
+}
+
+pub fn machine_with<M>(mut v: ui.View<M>, t: Theme, key: str, title: str, kind: str, state: Status, detail: str,
+    samples: [f32], figures: Option<MachineFigures>, footer: |mut ui.View<M>| -> ()) {
+    let style = surface(t, .Flat, RADIUS_CARD)
+    if state == .Waiting { style.border = .Some(surface_tint(t.signal.scale_alpha(0.45), t.raised)) }
+    let group = v.open_col(key, ui.Box { style: v.style(style), gap: SPACE_X3, pad: ui.Insets.all(SPACE_X4) })
     defer v.end(move group)
-    row(mut v, t, "head", title, Row { status: .Some(state), meta: kind.clone() })
+    v.row("head", ui.Box { align: .Center, gap: SPACE_X2 }) { mut v =>
+        mark(mut v, t, "state", state)
+        label(mut v, t, "name", title, TEXT_UI_STRONG, if state == .Offline { t.ink2 } else { t.ink })
+        v.spacer("gap", .Fill, .Hug)
+        label(mut v, t, "kind", kind, TEXT_UI, t.ink3)
+    }
     if !samples.is_empty() || state == .Offline { load_meter(mut v, t, "load", samples) }
-    if !detail.is_empty() { label(mut v, t, "detail", detail, TEXT_UI, t.ink2) }
+    if figures is .Some(values) {
+        v.row("figures", ui.Box { align: .Center, gap: SPACE_X3 }) { mut v =>
+            label(mut v, t, "cpu", values.cpu, TEXT_FIGURE, t.ink2)
+            label(mut v, t, "memory", values.memory, TEXT_FIGURE, t.ink2)
+            v.spacer("gap", .Fill, .Hug)
+            label(mut v, t, "threads", values.threads, TEXT_FIGURE, t.ink3)
+        }
+    } else if !detail.is_empty() { label(mut v, t, "detail", detail, if samples.is_empty() { TEXT_UI } else { TEXT_FIGURE }, t.ink2) }
+    footer(mut v)
 }
 
 pub struct Request { pub title: str, pub meta: str, pub detail: str }
@@ -106,13 +128,16 @@ pub fn decision<M>(mut v: ui.View<M>, t: Theme, key: str, request: Request, acti
 
 pub fn approval<M>(mut v: ui.View<M>, t: Theme, key: str, request: Request, status: Approval, actions: |mut ui.View<M>| -> ()) {
     let expired = status == .Expired
-    let wrap = v.open_stack(key, ui.Box {})
+    let wrap = v.open_stack(key, ui.Box { style: v.style(ui.Style {
+        fade_enter: !t.reduced_motion, fade_exit: !t.reduced_motion, transition: t.transition(SETTLE),
+        enter_dy: if t.reduced_motion { 0.0 } else { MOTION_DOCK_RISE }
+    }) })
     defer v.end(move wrap)
     let style = v.style(ui.Style { bg: .Some(t.raised), border: .Some(t.line), border_w: 1.0,
-        transition: t.transition(ENTER), fade_enter: !t.reduced_motion })
+        transition: t.transition(ENTER) })
     v.col("body", ui.Box { style, gap: SPACE_X3, pad: ui.Insets.all(SPACE_X5) }) { mut v =>
         v.row("head", ui.Box { align: .Center }) { mut v =>
-            label(mut v, t, "state", t.word(if expired { "No longer waiting" } else { "Waiting on you" }), TEXT_FIGURE, if expired { t.ink3 } else { t.signal })
+            label(mut v, t, "state", t.word(if expired { "No longer waiting" } else { "Waiting on you" }), TEXT_UI, if expired { t.ink3 } else { t.signal })
             v.spacer("gap", .Fill, .Hug)
             label(mut v, t, "meta", request.meta, TEXT_UI, t.ink3)
         }
@@ -123,7 +148,7 @@ pub fn approval<M>(mut v: ui.View<M>, t: Theme, key: str, request: Request, stat
             }
         }
         if expired { paragraph(mut v, t, "expired", t.word("The agent stopped waiting. Ask it again from the composer."), t.ink2, TEXT_UI) }
-        else { v.row("actions", ui.Box { gap: SPACE_X2, align: .Center }, actions) }
+        else { v.row("actions", ui.Box { gap: SPACE_X2, pad: ui.Insets { top: SPACE_X1 }, align: .Center }, actions) }
     }
     if status == .Focused { ticks(mut v, "focus", t.signal) }
 }
@@ -142,7 +167,7 @@ pub struct Draft { pub value: str, pub hint: str, pub state: ComposerState }
 pub fn composer_with<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, draft: Draft,
     edit: |move str| -> M, move send: M, above: |mut ui.View<M>| -> (), choices: [str], move attach: Option<M>, pick: |u64| -> Option<M>) {
     let style = v.style(ui.Style { radius: RADIUS_COMPOSER, bg: .Some(t.raised), border_w: 1.0, border: .Some(t.line_strong) })
-    let group = v.open_col(key, ui.Box { style, gap: SPACE_X2, pad: ui.Insets.all(SPACE_X3) })
+    let group = v.open_col(key, ui.Box { style, gap: SPACE_X3 + 1.0, pad: ui.Insets.all(SPACE_X3) })
     if draft.state == .DragOver {
         v.row("drop", ui.Box { min_h: SIZE_RAIL, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(t.select) }) }) { mut v =>
             icon(mut v, "clip", GLYPH_INLINE_PAPERCLIP, t.ink, SIZE_GLYPH)

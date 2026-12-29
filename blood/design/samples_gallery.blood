@@ -2,20 +2,20 @@ namespace ftll.design
 
 priv fn landscapes(page: str) -> Vec<Landscape> {
     match page {
-        "motion/onboarding/next" => [Landscape { width: 1440, height: 520, seed: 2.0, fade: 0.5, glyphs: true }, Landscape { width: 720, height: 120, seed: 2.0, glyphs: true }]
+        "motion/onboarding/next" => [Landscape { width: 1440, height: 520, seed: 2.0, fade: 0.5, glyphs: true }, Landscape { width: 720, height: 120, intensity: 0.9, seed: 2.0, glyphs: true }]
         "onboarding/hero" | "perf/hero-reveal" => [Landscape { width: 1440, height: 520, seed: 2.0, fade: 0.5, glyphs: true }]
-        "onboarding/installing" | "perf/live" => [Landscape { width: 720, height: 120, seed: 2.0, glyphs: true }]
-        "onboarding/providers" => [Landscape { width: 720, height: 120, seed: 5.0, glyphs: true }]
-        "onboarding/answered" => [Landscape { width: 720, height: 150, seed: 9.0 }]
+        "onboarding/installing" | "perf/live" => [Landscape { width: 720, height: 120, intensity: 0.9, seed: 2.0, glyphs: true }]
+        "onboarding/providers" => [Landscape { width: 720, height: 120, intensity: 0.9, seed: 5.0, glyphs: true }]
+        "onboarding/answered" => [Landscape { width: 720, height: 150, intensity: 0.85, seed: 9.0 }]
         "gallery/dream" => [Landscape { width: 560, height: 56, seed: 3.0 }]
         "screen/settings" => [Landscape { width: 244, height: 76, seed: 3.0 }]
-        "screen/thread-presence" => [Landscape { width: 460, height: 20, seed: 17.0, fade: 0.2 }]
-        "screen/fleet-presence" => [Landscape { width: 1080, height: 64, seed: 11.0, glyphs: true }]
+        "screen/thread-presence" => [Landscape { width: 460, height: 20, seed: 17.0, intensity: 0.6, fade: 0.2 }]
+        "screen/fleet-presence" => [Landscape { width: 1080, height: 64, seed: 11.0, intensity: 0.8, glyphs: true }]
         "dither/glyphs/rest" => [Landscape { width: 620, height: 240, seed: 2.0, fade: 0.55, glyphs: true }]
         "dither/field/rest" => [Landscape { width: 620, height: 200 }]
         "dither/clip/rounded" => [Landscape { width: 520, height: 160, seed: 3.0, glyphs: true }]
         "dither/specimen" => [Landscape { width: 1120, height: 260, seed: 2.0, fade: 0.55, glyphs: true }, Landscape { width: 1120, height: 150 }]
-        "dither/texture/full" | "dither/texture/quiet" | "dither/texture/off" => [Landscape { width: 560, height: 140 }]
+        "dither/texture/full" | "dither/texture/quiet" | "dither/texture/off" => [Landscape { width: 560, height: 140, intensity: if page.ends_with("quiet") { QUIET } else { 1.0 } }]
         "empty/state/needs-you" | "screen/empty" => [Landscape { width: 860, height: 140 }]
         _ => []
     }
@@ -59,9 +59,9 @@ priv fn mark_sample(mut v: ui.View<Event>, g: Gallery, sheet: bool) {
 
 priv fn machine_sample(mut v: ui.View<Event>, t: Theme, i: u64) {
     match i {
-        0 => machine_tile(mut v, t, "iris", "Iris", "construct", .Online, "CPU 38%     MEM 9G     4 threads", LOAD_IRIS)
-        1 => machine_tile(mut v, t, "forge", "forge", "linux, 32 cores", .Online, "CPU 91%     MEM 44G     7 threads", LOAD_FORGE)
-        2 => machine_tile(mut v, t, "relay", "relay-1", "linux, vps", .Online, "CPU 12%     MEM 3G     3 threads", LOAD_RELAY)
+        0 => machine_tile(mut v, t, "iris", "Iris", "construct", .Online, "", LOAD_IRIS, .Some(MachineFigures { cpu: "CPU 38%", memory: "MEM 21G", threads: "4 threads" }))
+        1 => machine_tile(mut v, t, "forge", "forge", "linux, 32 cores", .Online, "", LOAD_FORGE, .Some(MachineFigures { cpu: "CPU 91%", memory: "MEM 44G", threads: "7 threads" }))
+        2 => machine_tile(mut v, t, "relay", "relay-1", "linux, vps", .Online, "", LOAD_RELAY, .Some(MachineFigures { cpu: "CPU 12%", memory: "MEM 3G", threads: "3 threads" }))
         _ => machine_tile(mut v, t, "attic", "attic", "linux", .Offline, "Last seen Tuesday 21:40, 2 queued", [])
     }
 }
@@ -167,20 +167,20 @@ priv fn samples(mut v: ui.View<Event>, g: Gallery) {
                     }
                 }
             }
+            "dither/texture/full" | "dither/texture/quiet" | "dither/texture/off" => {
+                empty_state(mut v, t, "texture", g.art[0], w, Empty { section: "Texture", title: "One field",
+                    detail: "Full, Quiet at 45%, or Off: a flat well in its place.", action: "Open Settings" }, .Action)
+                machine_sample(mut v, t, 0)
+            }
             _ => {
-                let clip = g.page == "dither/clip/rounded"
-                let opacity: f32 = if g.page.ends_with("off") { 0.0 } else if g.page.ends_with("quiet") { QUIET } else { 1.0 }
                 let style = ui.Style { clip_children: true, ..surface(t, .Flat, RADIUS_STAGE) }
                 v.col("panel", ui.Box { style: v.style(style) }) { mut v =>
-                    artwork(mut v, "band", g.art[0], w, opacity)
+                    artwork(mut v, "band", g.art[0], w)
                     v.col("copy", ui.Box { pad: ui.Insets.all(SPACE_X6), gap: SPACE_X2 }) { mut v =>
-                        caption(mut v, t, if clip { "Rounded clip" } else { "Texture" })
-                        if !clip { label(mut v, t, "title", "One field", TEXT_DEVICE_TITLE, t.ink) }
-                        v.text_box("body", if clip { "The band's pixels stop at the card's 20 pt corners, as Rune clips its own fills." } else { "Full, Quiet at 45%, or Off: a flat well in its place." }, .Fill, .Hug, v.style(ui.Style { font: t.font(TEXT_READ), color: .Some(t.ink2) }))
-                        if !clip { button(mut v, t, "settings", "Open Settings", .Action) }
+                        caption(mut v, t, "Rounded clip")
+                        paragraph(mut v, t, "body", "The band's pixels stop at the card's 20 pt corners, as Rune clips its own fills.", t.ink2)
                     }
                 }
-                if !clip { machine_sample(mut v, t, 0) }
             }
         }
     }

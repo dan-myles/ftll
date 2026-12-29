@@ -65,9 +65,16 @@ pub fn code_line<M>(mut v: ui.View<M>, t: Theme, key: str, line: str, spans: [sy
     }
 }
 
-pub struct RichRun { pub text: str, pub role: RichRole = .Body }
+pub struct RichRun { pub text: str, pub role: RichRole = .Body, pub age: f32 = MOTION_REVEAL }
+
+pub fn reveal(t: Theme, age: f32) -> f32 {
+    if t.reduced_motion { return 1.0 }
+    let x = std.num.clamp(age / MOTION_REVEAL, 0.0, 1.0)
+    1.0 - (1.0-x)*(1.0-x)*(1.0-x)
+}
 
 priv struct Word {
+    alpha: f32
     text: str
     role: RichRole
     x: f32
@@ -95,7 +102,7 @@ pub fn prose<M>(mut v: ui.View<M>, t: Theme, key: str, width: f32, runs: [RichRu
             let w = v.measure_text(text, style.font) + extra*2.0
             if x > 0.0 && x + gap + w > width { x = 0.0; y += pitch; gap = 0.0 }
             x += gap
-            words.push(Word { text: text.clone(), role: run.role, x, y, width: w })
+            words.push(Word { alpha: reveal(t, run.age), text: text.clone(), role: run.role, x, y, width: w })
             gap = 0.0
             x += w
         }
@@ -106,14 +113,14 @@ pub fn prose<M>(mut v: ui.View<M>, t: Theme, key: str, width: f32, runs: [RichRu
             let chip = word.role == .InlineCode
             if chip {
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: word.x, y: word.y+2.0, w: word.width, h: pitch-4.0 },
-                    fill: style.chip, radius: RADIUS_CHIP })
+                    fill: style.chip.scale_alpha(word.alpha), radius: RADIUS_CHIP })
             }
             if word.role == .Link {
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: word.x, y: word.y+pitch-3.0, w: word.width, h: 1.0 }, fill: style.underline })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: word.x, y: word.y+pitch-3.0, w: word.width, h: 1.0 }, fill: style.underline.scale_alpha(word.alpha) })
             }
             let _ = v.paint_text(word.text, ui.PaintText {
-                at: ui.Rect { x: word.x + (if chip { SPACE_X1 } else { 0.0 }), y: word.y, w: word.width+1.0, h: pitch },
-                font: style.font, color: style.ink
+                at: ui.Rect { x: word.x + (if chip { SPACE_X1 } else { 0.0 }), y: word.y + MOTION_WORDS_RISE*(1.0-word.alpha), w: word.width+1.0, h: pitch },
+                font: style.font, color: style.ink.scale_alpha(word.alpha)
             })
         }
     }

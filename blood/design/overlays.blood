@@ -16,6 +16,15 @@ pub fn shadows(t: Theme, lift: Lift) -> (Shadow, Shadow) {
     }
 }
 
+// A transparent parent carries the short shadow so the panel itself can cast
+// the ambient layer. Keep the frost on the inside, directly below the tint.
+pub fn contact(t: Theme, lift: Lift, radius: f32 = RADIUS_FLOAT) -> ui.Style {
+    let (edge, _) = shadows(t, lift)
+    ui.Style { radius, overlay: true, blocks_input: false,
+        shadow_dy: edge.dy, shadow_blur: edge.blur, shadow_alpha: edge.alpha,
+        fade_enter: !t.reduced_motion, fade_exit: !t.reduced_motion, transition: t.transition(FLOAT_IN) }
+}
+
 pub fn surface(t: Theme, lift: Lift, radius: f32 = RADIUS_FLOAT) -> ui.Style {
     let (_, ambient) = shadows(t, lift)
     let blur = t.blur && !t.solid && (lift == .Glass || lift == .Float)
@@ -44,6 +53,8 @@ pub fn menu_panel<M>(mut v: ui.View<M>, t: Theme, key: str, state: ui.kit.MenuSt
     let style = surface(t, .Float, RADIUS_CARD)
     if nested { style.frost = 0.0; style.bg = .Some(t.raised) }
     let width = std.num.min(SIZE_MENU, std.num.max(1.0, v.width() - SPACE_X4))
+    let edge = v.open_col("$key-shadow", ui.Box { w: ui.Sizing.fixed(width), style: v.style(contact(t, .Float, RADIUS_CARD)) })
+    defer v.end(move edge)
     v.scroll(key, ui.Box { w: ui.Sizing.fixed(width), max_h: std.num.max(SIZE_ROW, v.height()-SPACE_X4),
         pad: ui.Insets.all(SPACE_X1 + 1.0), style: v.style(style) }) { mut v =>
         for i in 0..entries.len() {
@@ -99,6 +110,8 @@ pub fn dialog<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, title: str, d
         v.rect("dismiss", ui.Box.fill())
         v.on_click(close.clone())
         v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let edge = v.open_col("shadow", ui.Box { max_w: SIZE_DIALOG, style: v.style(contact(t, .Float)) })
+            defer v.end(move edge)
             v.col("panel", ui.Box { max_w: SIZE_DIALOG, style: panel, pad: ui.Insets.all(SPACE_X6), gap: SPACE_X3 }) { mut v =>
                 label(mut v, t, "title", title, TEXT_TITLE, t.ink)
                 v.describe_heading()
@@ -111,6 +124,8 @@ pub fn dialog<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, title: str, d
 
 pub fn toast<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, state: Status, title: str, detail: str, action: str, move msg: M) {
     let style = v.style(surface(t, .Float, RADIUS_CARD))
+    let edge = v.open_col("$key-shadow", ui.Box { w: ui.Sizing.fixed(SIZE_TOAST), style: v.style(contact(t, .Float, RADIUS_CARD)) })
+    defer v.end(move edge)
     v.row(key, ui.Box { w: ui.Sizing.fixed(SIZE_TOAST), style, align: .Center, gap: SPACE_X3, pad: ui.Insets.xy(SPACE_X4, SPACE_X3) }) { mut v =>
         mark(mut v, t, "mark", state)
         v.col("text", ui.Box {}) { mut v =>
@@ -202,4 +217,12 @@ pub fn palette_focus(parent: ui.Id, key: str) -> ui.Id {
 
 pub fn composer_focus(parent: ui.Id, key: str) -> ui.Id {
     parent.child(key).child("message")
+}
+
+// Keep this track mounted while its contents leave. A quick reopen reverses
+// the in-flight spring, retaining velocity.
+pub fn float_progress<M>(mut v: ui.View<M>, t: Theme, key: str, open: bool) -> f32 {
+    let target: f32 = if open { 1.0 } else { 0.0 }
+    if t.reduced_motion { return target }
+    v.spring(key, target, motion.Token { enter: FLOAT_IN, exit: FLOAT_OUT })
 }

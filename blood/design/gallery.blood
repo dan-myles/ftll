@@ -1,6 +1,6 @@
 namespace ftll.design
 
-priv enum Event { Answer, Toggle, Panel, Palette, Focus, Tab(u64), Select(u64), Edit(str), Input(u64, str), Action }
+priv enum Event { Answer, Toggle, Panel, Palette, Focus, FocusMounted, Highlight(u64), Search(str), Tab(u64), Select(u64), Edit(str), Input(u64, str), Action }
 priv struct Gallery {
     t: Theme
     sidebar: Theme
@@ -15,7 +15,13 @@ priv struct Gallery {
     panel_open: bool = false
     pending: bool = true
     started: bool = false
-    tick: u64 = 12
+    tick: u64 = 0
+    count: Option<motion.Odometer> = .None
+    count_time: u64 = 0
+    highlight: u64 = 0
+    query: str = ""
+    decode: u64 = DECODE_STEPS
+    seconds: f32 = 2.5
     selected: u64 = 0
     tab: u64 = 0
     palette_open: bool = false
@@ -30,20 +36,26 @@ priv fn update(mut g: Gallery, move msg: Event, move cmds: ui.Cmds<Event>) -> ui
             cmds.focus(gallery_editor())
         }
         .Tab(i) => g.tab = i
-        .Focus => cmds.focus(gallery_query())
+        .Highlight(i) => g.highlight = i
+        .Search(value) => { g.query = move value; g.highlight = 0 }
+        .Focus => cmds.after(std.time.millis(50), .FocusMounted)
+        .FocusMounted => {
+            if g.palette_open || (g.checked && g.page.contains("palette")) { cmds.focus(gallery_query()) }
+        }
         .Palette => {
             g.palette_open = !g.palette_open
-            g.selected = 0
-            g.value = ""
-            cmds.focus(if g.palette_open { gallery_query() } else { gallery_editor() })
+            if g.palette_open { g.highlight = 0; g.query = "" }
+            if g.palette_open { cmds.after(std.time.millis(50), .FocusMounted) } else { cmds.focus(gallery_editor()) }
         }
         .Panel => g.panel_open = !g.panel_open
         .Toggle => {
             g.checked = !g.checked
-            if g.page.contains("palette") { cmds.focus(if g.checked { gallery_query() } else { gallery_editor() }) }
+            if g.page.contains("palette") {
+                if g.checked { cmds.after(std.time.millis(50), .FocusMounted) } else { cmds.focus(gallery_editor()) }
+            }
         }
         .Select(i) => { g.selected = i; if g.page.starts_with("dock/question/") { g.value = "" } }
-        .Edit(value) => { g.value = move value; if g.page.contains("palette") { g.selected = 0 } else if g.page.starts_with("dock/question/") { g.selected = 2 } }
+        .Edit(value) => { g.value = move value; if g.page.starts_with("dock/question/") { g.selected = 2 } }
         .Input(i, text) => g.inputs[i] = move text
         .Action => g.checked = !g.checked
     }
@@ -138,7 +150,8 @@ priv fn controls(mut v: ui.View<Event>, g: Gallery) {
 
 priv fn draw(g: Gallery, mut v: ui.View<Event>) {
     let background = if g.page == "brand/type" || g.page == "brand/identity" { g.t.palette.background }
-        else if g.page.ends_with("-icon") || g.page.starts_with("brand/") && g.page != "brand/construct" && g.page != "brand/network-devices" { palette(true).background }
+        else if g.page.ends_with("-icon") { ui.Color.from_rgb(0, 1.0) }
+        else if g.page.starts_with("brand/") && g.page != "brand/construct" && g.page != "brand/network-devices" { palette(true).background }
         else { g.t.base }
     let style = v.style(ui.Style { bg: .Some(background) })
     v.col("root", ui.Box { h: .Fill, align: .Center, justify: .Center, style }) { mut v =>
@@ -150,6 +163,14 @@ priv fn draw(g: Gallery, mut v: ui.View<Event>) {
         else if tour_page(g.page) is .Some(tour) {
             let size = ui.Size.new(v.width(), v.height())
             let _ = tour_picture(mut v, setup_theme(g.t), "tour", tour, size, "MacBook Pro", g.art, g.strand)
+        }
+        else if g.page == "motion/count/roll" {
+            if g.count is .Some(count) {
+                v.row("nav", ui.Box { w: .Hug, align: .Center, gap: SPACE_X3 }) { mut v =>
+                    label(mut v, g.t, "needs", "Needs you", TEXT_UI, g.t.ink)
+                    rolling_count(mut v, g.t, "count", count)
+                }
+            }
         }
         else if g.page == "backdrop/construct" { artwork(mut v, "field", g.art[0], v.width()) }
         else if g.page == "gallery/header" { connection_field(mut v, g.t, "header", 288.0, g.art[1], .Some(g.art[0])) }
@@ -225,6 +246,8 @@ pub fn run_gallery(clock: |u32| -> u64) -> u8 needs { std.tasks.Tasks, ui.Window
     if page.starts_with("dock/composer/") { value = if page.ends_with("typing") { "Wire the answer through to the captain and add a test that" } else { "" } }
     let checked = !page.ends_with("collapsed")
     let g = Gallery { checked, panel_open: page == "screen/thread-narrow-panel", headless: !path.is_empty() || bench, sidebar: theme(dark), t: theme(dark), page: move page, selected, value: move value }
+    if g.page == "motion/count/roll" { g.count = motion.Odometer.new(9, 2, MOTION_COUNT) }
+    if g.page.starts_with("float/palette/") { g.query = g.value.clone() }
     if g.page == "gallery/pairing" { g.code = pairing_code(PAIRING_EXAMPLE); if g.code is .None { return 6 } }
     let w = width.to_f32()
     let h = height.to_f32()
@@ -243,7 +266,10 @@ pub fn run_gallery(clock: |u32| -> u64) -> u8 needs { std.tasks.Tasks, ui.Window
     if bench { measure(mut sh, mut scene, mut g, clock); return 0 }
     if sample is .Some(n) {
         if path.is_empty() { return 2 }
-        advance_gallery(mut g, n)
+        if g.page.starts_with("motion/") || g.page == "perf/thread-streaming" {
+            return if motion_snap(mut sh, mut scene, mut g, path, n) { 0 } else { 5 }
+        }
+        advance_gallery(mut g, n * (1000000000.0 / MOTION_LIVE_FPS).to_u64())
     }
     if (path.is_empty() || sample is .Some(_)) && (!g.animation.is_empty() || g.page == "perf/hero-reveal" || g.page == "gallery/dream") {
         let bytes = std.mem.replace(mut g.animation, [])
@@ -251,7 +277,7 @@ pub fn run_gallery(clock: |u32| -> u64) -> u8 needs { std.tasks.Tasks, ui.Window
             if !picture_at(mut sh, mut g, bytes, n) { return 6 }
             if !snap(mut sh, mut scene, g, path, draw) { return 5 }
         } else { play(mut sh, mut scene, mut g, bytes) }
-    } else if path.is_empty() && (g.page.starts_with("motion/") || g.page == "perf/live" || g.page == "onboarding/installing" || g.page == "transcript/running/writing" || (g.page.starts_with("dither/") && g.page.ends_with("/live"))) {
+    } else if path.is_empty() && (g.page.starts_with("motion/") || g.page == "perf/live" || g.page == "perf/thread-streaming" || g.page == "onboarding/installing" || g.page == "transcript/running/writing" || (g.page.starts_with("dither/") && g.page.ends_with("/live"))) {
         live_gallery(mut sh, mut scene, mut g)
     } else if path.is_empty() { sh.run_with(mut scene, mut g, 1000, draw, update) }
     else if !snap(mut sh, mut scene, g, path, draw) { std.sys.Stdio.eprintln("Could not save $path"); return 5 }
@@ -288,12 +314,12 @@ priv fn measure(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Gallery, c
     std.sys.Stdio.eprintln("$drawn frames, ${elapsed / count} ns wall and ${cpu / count} ns CPU per step, $idle draws in 120 idle ticks")
 }
 
-priv fn layer(mut v: ui.View<Event>, g: Gallery) {
-    if !g.checked && !g.palette_open {
+priv fn layer(mut v: ui.View<Event>, g: Gallery, show_palette: bool = false) {
+    if !g.checked && !show_palette {
         button(mut v, g.t, "open", "Open", .Toggle)
         return
     }
-    if g.page.starts_with("float/dialog/") || g.page == "kit/dialog/open" {
+    if !show_palette && (g.page.starts_with("float/dialog/") || g.page == "kit/dialog/open") {
         let danger = g.page.ends_with("destructive") || g.page == "kit/dialog/open"
         let title = if danger { "Delete this thread?" } else { "Route this thread to relay-1?" }
         let detail = if danger { "Its transcript and its worktree on forge are removed. The branch stays." } else { "Its worktree is copied to relay-1 and the agent continues there. forge keeps the branch." }
@@ -301,11 +327,11 @@ priv fn layer(mut v: ui.View<Event>, g: Gallery) {
             button(mut v, g.t, "cancel", if danger { "Keep it" } else { "Cancel" }, .Toggle, Button { tone: .Quiet, hint: "esc" })
             button(mut v, g.t, "ok", if danger { "Delete thread" } else { "Route to relay-1" }, .Toggle, Button { tone: if danger { .Secondary } else { .Primary }, hint: if danger { "⌘↵" } else { "↵" } })
         }
-    } else if g.page.starts_with("float/toast/") {
+    } else if !show_palette && g.page.starts_with("float/toast/") {
         if g.page.ends_with("info") { toast(mut v, g.t, "toast", .Done, "Pull request 41 merged", "", "View", .Toggle) }
         else if g.page.ends_with("error") { toast(mut v, g.t, "toast", .Failed, "forge stopped answering", "Its 7 threads keep running and resume when it returns.", "Retry", .Toggle) }
         else { toast(mut v, g.t, "toast", .Waiting, "Parity is waiting on you", "Merge PR 41 now or wait for Linux?", "Open", .Toggle) }
-    } else if g.palette_open || g.page.starts_with("float/palette/") || g.page == "screen/palette" || g.page == "motion/palette/open" {
+    } else if show_palette || g.page.starts_with("float/palette/") || g.page == "screen/palette" || g.page == "motion/palette/open" {
         let all: Vec<str> = ["Outbox answers reach the captain", "Outbox view on the Fleet screen", "Terminal over the protocol", "Construct: Outbox store", "Open Needs you", "Route this thread to another machine", "Check out a pull request", "Run cargo sqlx migrate run"]
         let results: Vec<str> = []
         let details: Vec<PaletteItem> = []
@@ -315,7 +341,7 @@ priv fn layer(mut v: ui.View<Event>, g: Gallery) {
         let last = ""
         for i in 0..all.len() {
             let text = all[i]
-            if ((g.value == "out" || g.value.is_empty()) && i < 7) || (!g.value.is_empty() && std.text.ascii_lower_str(text).contains(std.text.ascii_lower_str(g.value))) {
+            if ((g.query == "out" || g.query.is_empty()) && i < 7) || (!g.query.is_empty() && std.text.ascii_lower_str(text).contains(std.text.ascii_lower_str(g.query))) {
                 results.push(text.clone())
                 details.push(PaletteItem { group: if last == groups[i] { "" } else { groups[i].clone() },
                     status: states[i], meta: meta[i].clone(), shortcut: if i == 4 { "⌘2" } else { "" } })
@@ -323,10 +349,10 @@ priv fn layer(mut v: ui.View<Event>, g: Gallery) {
             }
         }
         if !results.is_empty() {
-            v.key(.Up, ui.Mods {}, .Select((g.selected + results.len() - 1) % results.len()))
-            v.key(.Down, ui.Mods {}, .Select((g.selected + 1) % results.len()))
+            v.key(.Up, ui.Mods {}, .Highlight((g.highlight + results.len() - 1) % results.len()))
+            v.key(.Down, ui.Mods {}, .Highlight((g.highlight + 1) % results.len()))
         }
-        palette_results(mut v, g.t, "palette", g.value, results, g.selected, details, { move s => Event.Edit(move s) }) { i => Event.Select(i) }
+        palette_results(mut v, g.t, "palette", g.query, results, g.highlight, details, { move s => Event.Search(move s) }) { i => Event.Highlight(i) }
         v.key(.Escape, ui.Mods {}, if g.palette_open { .Palette } else { .Toggle })
     } else if g.page == "kit/popover/open" {
         v.col("anchor", ui.Box { w: ui.Sizing.fixed(SIZE_MACHINE), gap: SPACE_X1 }) { mut v =>
@@ -392,23 +418,20 @@ priv fn cards(mut v: ui.View<Event>, g: Gallery) {
         } else if page[1] == "machine" {
             let empty: Vec<f32> = []
             match mode {
-                "online" => machine_tile(mut v, g.t, "machine", "relay-1", "linux, vps", .Online, "CPU 12%     MEM 3G     3 threads", [
-    0.08, 0.1, 0.06, 0.12, 0.2, 0.15, 0.1, 0.08, 0.11, 0.14, 0.09, 0.07, 0.1, 0.18, 0.22, 0.16, 0.12, 0.1,
-    0.09, 0.11, 0.13, 0.12, 0.1, 0.12,
-])
-                "busy" => machine_tile(mut v, g.t, "machine", "forge", "linux, 32 cores", .Online, "CPU 91%     MEM 44G     7 threads", [
-    0.55, 0.61, 0.72, 0.68, 0.8, 0.77, 0.85, 0.9, 0.88, 0.71, 0.66, 0.74, 0.83, 0.92, 0.95, 0.9, 0.86, 0.88,
-    0.91, 0.93, 0.89, 0.9, 0.92, 0.91,
-])
+                "online" => machine_sample(mut v, g.t, 2)
+                "busy" => machine_sample(mut v, g.t, 1)
                 "offline" => machine_tile(mut v, g.t, "machine", "attic", "linux", .Offline, "Last seen Tuesday 21:40, 2 queued", empty)
-                "mismatch" => {
-                    machine_tile(mut v, g.t, "machine", "forge", "linux, 32 cores", .Failed, "Runs FTLL 0.0.9, which speaks protocol 1. Update it to reach its threads.", empty)
+                "mismatch" => machine_with(mut v, g.t, "machine", "forge", "linux, 32 cores", .Failed,
+                    "Runs FTLL 0.0.9, which speaks protocol 1. Update it to reach its threads.", empty, .None) { mut v =>
                     button(mut v, g.t, "update", "Update FTLL on forge", .Action)
                 }
-                _ => {
-                    machine_tile(mut v, g.t, "machine", "forge", "linux, joining", .Waiting, "Check that this machine shows the same code, then confirm.", empty)
-                    label(mut v, g.t, "code", "482 913", FONT_CODE, g.t.ink)
-                    button(mut v, g.t, "connect", "They match, connect", .Action, Button { tone: .Primary, hint: "↵" })
+                _ => machine_with(mut v, g.t, "machine", "forge", "linux, joining", .Waiting,
+                    "Check that this machine shows the same code, then confirm.", empty, .None) { mut v =>
+                    v.row("footer", ui.Box { align: .Center, gap: SPACE_X3 }) { mut v =>
+                        label(mut v, g.t, "code", "482 913", TEXT_TITLE, g.t.ink)
+                        v.spacer("gap", .Fill, .Hug)
+                        button(mut v, g.t, "connect", "They match, connect", .Action, Button { tone: .Primary, hint: "↵" })
+                    }
                 }
             }
         } else if page[1] == "tool-line" {
@@ -448,7 +471,7 @@ priv fn cards(mut v: ui.View<Event>, g: Gallery) {
                     let focused = mode == "focused" || (mode == "stacked" && i == 0)
                     approval(mut v, g.t, "approval-$i", request, if focused { .Focused } else if mode == "expired" { .Expired } else { .Waiting }) { mut v =>
                         button(mut v, g.t, "allow", "Allow once", .Action, Button { tone: if focused { .Primary } else { .Secondary }, hint: if focused { "↵" } else { "" } })
-                        button(mut v, g.t, "always", "Always in this thread", .Action)
+                        button(mut v, g.t, "always", "Always in this thread", .Action, Button { hint: if focused { "⇧↵" } else { "" } })
                         v.spacer("space", .Fill, .Hug)
                         button(mut v, g.t, "deny", "Deny", .Action, Button { tone: .Quiet, hint: if focused { "esc" } else { "" } })
                     }
@@ -461,24 +484,19 @@ priv fn cards(mut v: ui.View<Event>, g: Gallery) {
 priv fn live_gallery(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Gallery) needs { ui.WindowHost, std.sys.Clock } {
     let events = Vec.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let start = std.sys.Clock.now()
-    let period = (1000000000.0 / MOTION_LIVE_FPS).to_u64()
+    let streaming = g.page == "perf/thread-streaming"
+    let scripted = g.page.starts_with("motion/")
+    let period: u64 = if scripted || streaming { 16666667 } else { (1000000000.0 / MOTION_LIVE_FPS).to_u64() }
+    let due: u64 = 0
     while sh.is_open() {
         let elapsed = std.sys.Clock.now() - start
-        let frame = elapsed / period
-        if frame != g.tick {
-            let opening = !g.started
-            advance_gallery(mut g, frame)
-            if opening && g.started && g.page == "motion/palette/open" {
-                ui.dispatch_with(mut scene, mut g, Event.Focus, draw, update)
+        if elapsed >= due {
+            advance_scene(mut scene, mut g, elapsed)
+            due = (elapsed / period + 1) * period
+            if (scripted && elapsed >= 1500000000) || (streaming && elapsed >= 11000000000) {
+                sh.run_with(mut scene, mut g, 1000, draw, update)
+                break
             }
-            if g.page.starts_with("motion/") {
-                if frame >= 18 {
-                    scene.invalidate()
-                    sh.run_with(mut scene, mut g, 1000, draw, update)
-                    break
-                }
-            }
-            scene.invalidate()
         }
         let kind = scene.step_host_with(g, mut sh, draw)
         if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut scene, kind, scene.wants_frame()) }
