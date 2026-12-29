@@ -11,6 +11,9 @@ pub enum Op {
     Transfer(Origin, Transfer)
     Follow(u64, ftll.protocol.PlainRequest)
     Unfollow(u64)
+    OpenTerminal(Pane, ftll.protocol.TerminalSize, Option<ftll.protocol.TerminalOpen>)
+    WriteTerminal(Pane, Vec<u8>)
+    ResizeTerminal(Pane, ftll.protocol.TerminalSize)
     ListTerminals(Origin)
     CloseTerminal(Origin, ftll.protocol.TerminalId)
     ClosePane(ftll.protocol.ThreadId)
@@ -48,6 +51,8 @@ pub enum Update {
     Sidebar(ftll.protocol.EventRecord)
     Thread(ftll.protocol.ThreadSnapshot)
     Event(ftll.protocol.EventRecord)
+    Attached(ftll.protocol.TerminalInfo)
+    PaneOutput(Pane, ftll.protocol.TerminalFrame)
     Terminal(ftll.protocol.ThreadId, ftll.protocol.TerminalFrame)
 }
 
@@ -69,13 +74,13 @@ priv struct State {
     jobs: Map<ftll.protocol.RequestId, TransferJob> = Map.new()
     feeds: Map<u64, ftll.protocol.PlainRequest> = Map.new()
     media: Map<Watch, Option<ftll.protocol.SceneUp>> = Map.new()
-    shells: Map<ftll.protocol.ThreadId, Pty> = Map.new()
+    shells: Map<Pane, Pty> = Map.new()
     shell: Cursor = Cursor {}
     watched: Map<ftll.protocol.ThreadId, Cursor> = Map.new()
     pending: Map<ftll.protocol.RequestId, Pending> = Map.new()
 }
 
-priv enum Purpose { Transfer(u32), Follow(u64), Media(Watch), Subscribe, Resize, Command(Origin, u32), Terminal(ftll.protocol.ThreadId) }
+priv enum Purpose { Transfer(u32), Follow(u64), Media(Watch), Subscribe, Resize, Command(Origin, u32), Terminal(Pane) }
 
 priv struct Flight {
     id: ftll.protocol.RequestId
@@ -163,8 +168,8 @@ priv fn resume(mut state: State, mut live: Session, stream: ftll.link.Stream, we
         } else { follow(mut live, stream, handle, request)? }
     }
     for watch in state.media.keys_view() { watch_media(mut live, stream, watch)? }
-    for thread in state.shells.keys_view() {
-        if state.shells.get_view(thread) is .Some(pty) { attach(mut live, stream, thread, pty)? }
+    for pane in state.shells.keys_view() {
+        if state.shells.get_view(pane) is .Some(pty) { attach(mut live, stream, pane, pty)? }
     }
     for id in state.jobs.keys_view() {
         if state.jobs.get_view(id) is .Some(job) { start_transfer(mut live, stream, id, job)? }
@@ -297,9 +302,7 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
             let _ = plain(mut live, stream, .TerminalList { thread: origin.thread.clone() }, .Command(move origin, ftll.link.REQUEST_MS))?
         }
         .CloseTerminal(origin, terminal) => {
-            if state.shells.get_view(origin.thread) is .Some(pty) && pty.terminal == terminal {
-                let _ = state.shells.remove(origin.thread)
-            }
+            detach(mut state, mut live, Pane { thread: origin.thread.clone(), terminal: terminal.clone() })
             let _ = plain(mut live, stream, .TerminalClose { thread: origin.thread.clone(), terminal }, .Command(move origin, ftll.link.REQUEST_MS))?
         }
         .Observe(watch) => {
@@ -352,38 +355,29 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
             send_command(mut state, mut live, stream, out, move origin, move id, move command, delivery)?
         }
         .ClosePane(thread) => {
-            let .Some(pty) = state.shells.remove(thread) else { return }
-            let _ = plain(mut live, stream, .TerminalClose { thread, terminal: pty.terminal.clone() }, .Resize)?
+            let .Some(pane) = primary(state, thread) else { return }
+            detach(mut state, mut live, pane)
+            let _ = plain(mut live, stream, .TerminalClose { thread, terminal: pane.terminal.clone() }, .Resize)?
         }
         .Terminal(thread) => {
-            if state.shells.contains(thread) { return }
+            if primary(state, thread).is_some() { return }
             let .Some(terminal) = ftll.protocol.TerminalId.parse(request_id()?.value) else { fail .InvalidHandshake }
-            let pty = Pty { terminal }
-            attach(mut live, stream, thread, pty)?
-            state.shells.insert(move thread, move pty)
+            let pane = Pane { thread, terminal }
+            let pty = Pty { primary: true, open: .Some(ftll.protocol.TerminalOpen {}) }
+            attach(mut live, stream, pane, pty)?
+            state.shells.insert(move pane, move pty)
         }
-        .Input(thread, bytes) => {
-            let .Some(pty) = state.shells.remove(thread) else { return }
-            if pty.input.len() + bytes.len() <= 65536 { pty.input.append_copy(bytes) }
-            else { emit(out, .Problem("Terminal input queue full"))? }
-            state.shells.insert(move thread, move pty)
+        .OpenTerminal(pane, size, open) => {
+            if state.shells.contains(pane) { return }
+            let pty = Pty { size, open }
+            attach(mut live, stream, pane, pty)?
+            state.shells.insert(move pane, move pty)
         }
-        .Resize(thread, size) => {
-            let .Some(pty) = state.shells.remove(thread) else { return }
-            pty.size = size
-            state.shells.insert(thread.clone(), move pty)
-            let .Some(current) = state.shells.get_view(thread) else { return }
-            if !attached(live, thread) { return }
-            let _ = plain(mut live, stream, .TerminalResize { thread: thread.clone(), terminal: current.terminal.clone(), size }, .Resize)?
-        }
+        .WriteTerminal(pane, bytes) => queue_input(mut state, pane, bytes, out)?
+        .Input(thread, bytes) => if primary(state, thread) is .Some(pane) { queue_input(mut state, pane, bytes, out)? }
+        .ResizeTerminal(pane, size) => resize(mut state, mut live, stream, pane, size)?
+        .Resize(thread, size) => if primary(state, thread) is .Some(pane) { resize(mut state, mut live, stream, pane, size)? }
     }
-}
-
-priv fn attached(live: Session, thread: ftll.protocol.ThreadId) -> bool {
-    for id in live.terminals.keys_view() {
-        if live.terminals.get_view(id) is .Some(lane) && lane.thread == thread { return true }
-    }
-    false
 }
 
 priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, key: u64, data: Vec<u8>, failed: bool, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
@@ -391,8 +385,8 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
     let text = std.text.from_utf8(data) catch { _ => fail .InvalidHandshake }
     if failed {
         let reason = std.json.decode<ftll.protocol.RpcError>(text) catch { _ => fail .Protocol("Invalid error reply") }
-        if flight.purpose is .Terminal(thread) {
-            let _ = state.shells.remove(thread)
+        if flight.purpose is .Terminal(pane) {
+            if state.shells.remove(pane).is_none() { return }
             emit(out, .Problem(reason.message.clone()))?
         } else if flight.purpose is .Transfer(_) {
             if state.jobs.get_view(flight.id) is .Some(job) { emit(out, .Failed(job.origin.clone(), reason.message.clone()))? }
@@ -418,21 +412,19 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
             let _ = state.pending.shift_remove(flight.id)
             emit(out, .Reply(origin.clone(), move reply))?
         }
-        .Terminal(thread) => {
+        .Terminal(pane) => {
             let .Core(.TerminalAttached { ticket, terminal, from_, .. }) = reply else { fail .Protocol("Expected a terminal") }
-            if ticket.kind != .Terminal || terminal.thread != thread { fail .Protocol("Unexpected terminal lane") }
-            let .Some(pty) = state.shells.remove(thread) else { return }
-            if pty.terminal != terminal.id {
-                state.shells.insert(thread.clone(), move pty)
-                return
-            }
+            if ticket.kind != .Terminal || terminal.thread != pane.thread || terminal.id != pane.terminal { fail .Protocol("Unexpected terminal lane") }
+            let .Some(pty) = state.shells.remove(pane) else { return }
             if pty.size != terminal.size {
-                let _ = plain(mut live, stream, .TerminalResize { thread: thread.clone(), terminal: pty.terminal.clone(), size: pty.size }, .Resize)?
+                let _ = plain(mut live, stream, .TerminalResize { thread: pane.thread.clone(), terminal: pane.terminal.clone(), size: pty.size }, .Resize)?
             }
             pty.offset = .Some(from_)
-            state.shells.insert(thread.clone(), move pty)
+            pty.open = .None
+            state.shells.insert(pane.clone(), move pty)
+            emit(out, .Attached(terminal.clone()))?
             let accept = live.lanes.accept(ticket, std.sys.Clock.now() / 1000000)?
-            live.terminals.insert(ticket.lane.value, Terminal { thread: thread.clone() })
+            live.terminals.insert(ticket.lane.value, Terminal { pane: pane.clone() })
             live.outgoing.push(move accept)
         }
     }
@@ -516,7 +508,9 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
                 if complete && live.uploads.contains(id) { let _ = live.lanes.end(id, true)?; continue }
                 let _ = live.uploads.remove(id)
                 live.lanes.reset(id)
-                let _ = live.terminals.remove(id)
+                if live.terminals.remove(id) is .Some(terminal) && state.shells.get_view(terminal.pane) is .Some(pty) {
+                    attach(mut live, stream, terminal.pane, pty)?
+                }
                 if live.media.remove(id) is .Some(lane) {
                     let _ = state.media.remove(lane.watch)
                     emit(out, .Ended(lane.watch.clone()))?

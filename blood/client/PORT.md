@@ -22,7 +22,7 @@ rows block cutover.
 | store.rs | store.blood, connection.blood, ../ui/client.blood | Shell and selected thread. Views.apply in feeds.blood folds ancillary views. Host integration pending |
 | store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Queue, snapshots, usage, delivery, rewind, withdrawal, model and slot state |
 | store/sidebar.rs | store.blood | Projects, lifecycle, concurrent runs, placement, unread, groups, permissions and git events |
-| terminal.rs | terminal.blood, connection.blood | Partial. Attach, output, input, resize and reconnect. List and close requests. Missing multiple live terminals per thread |
+| terminal.rs | terminal.blood, connection.blood | Attach, output, input, resize and reconnect. List and close requests. Multiple terminals per thread via Pane |
 | device.rs | device.blood | Partial. Bounded attachments, preferences and command install. Scoped device worker and zone lookup. Host integration incomplete |
 | session_file.rs | session_file.blood | Selected file import and format allowlists |
 | userdata.rs | userdata.blood | Bounded reads, atomic replacement and batched writes with receipts. Host shutdown flush missing |
@@ -93,3 +93,9 @@ client. The local client created and exported a 13,729,587 byte backup.
 The saved file had mode 0600 and its OpenSSL SHA-256 matched the archive ID.
 The link recovery test also checks the exact replayed command, rejection of
 a stale reply and cursor invalidation after changing logs.
+
+OpenTerminal, WriteTerminal and ResizeTerminal address Pane by thread and
+terminal ID. Attached reports the remote metadata. PaneOutput carries only
+that terminal’s frames. The desktop shortcut Terminal still uses one default
+pane per thread. Two simultaneous explicit terminals on the same Rust
+thread over QUIC each returned their own distinct marker.

@@ -1,7 +1,13 @@
 namespace ftll.client
 
+@derive(Eq, Hash)
+pub struct Pane {
+    pub thread: ftll.protocol.ThreadId
+    pub terminal: ftll.protocol.TerminalId
+}
+
 priv struct Terminal {
-    thread: ftll.protocol.ThreadId
+    pane: Pane
     buffer: Vec<u8> = []
 }
 
@@ -22,41 +28,88 @@ priv fn terminal_data(mut state: State, mut terminal: Terminal, data: Vec<u8>, o
             4 if n == 0 => .Closed
             _ => fail .Protocol("Malformed terminal frame")
         }
-        if state.shells.remove(terminal.thread) is .Some(pty) {
-            match frame {
-                .Output(bytes) => pty.offset = .Some((pty.offset ?? 0) + bytes.len())
-                .Reset { offset, .. } => pty.offset = .Some(offset)
-                _ => ()
-            }
-            state.shells.insert(terminal.thread.clone(), move pty)
+        let .Some(pty) = state.shells.remove(terminal.pane) else { return }
+        let main = pty.primary
+        match frame {
+            .Output(bytes) => pty.offset = .Some((pty.offset ?? 0) + bytes.len())
+            .Reset { offset, .. } => pty.offset = .Some(offset)
+            .Resized(size) => pty.size = size
+            _ => ()
         }
-        emit(out, .Terminal(terminal.thread.clone(), move frame))?
+        if !(frame is .Closed || frame is .Exited(_)) { state.shells.insert(terminal.pane.clone(), move pty) }
+        if main { emit(out, .Terminal(terminal.pane.thread.clone(), move frame))? }
+        else { emit(out, .PaneOutput(terminal.pane.clone(), move frame))? }
         at = end
     }
     if at > 0 { terminal.buffer = terminal.buffer.slice(at, terminal.buffer.len()) }
 }
 
 priv struct Pty {
-    terminal: ftll.protocol.TerminalId
+    primary: bool = false
+    open: Option<ftll.protocol.TerminalOpen> = .None
     size: ftll.protocol.TerminalSize = ftll.protocol.TerminalSize { cols: 75, rows: 32 }
     offset: Option<u64> = .None
     input: Vec<u8> = []
 }
 
-priv fn attach(mut live: Session, stream: ftll.link.Stream, thread: ftll.protocol.ThreadId, pty: Pty) needs { std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
-    let _ = plain(mut live, stream, .TerminalAttach { thread: thread.clone(), terminal: pty.terminal.clone(),
-        size: pty.size, after: pty.offset, open: if pty.offset.is_none() { .Some(ftll.protocol.TerminalOpen {}) } else { .None } }, .Terminal(thread.clone()))?
+priv fn attach(mut live: Session, stream: ftll.link.Stream, pane: Pane, pty: Pty) needs { std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    let _ = plain(mut live, stream, .TerminalAttach { thread: pane.thread.clone(), terminal: pane.terminal.clone(),
+        size: pty.size, after: pty.offset, open: pty.open.clone() }, .Terminal(pane.clone()))?
 }
 
 priv fn flush_input(mut state: State, mut live: Session) fails { ftll.link.LinkError } {
     for id in live.terminals.keys_view() {
         let .Some(t) = live.terminals.get_view(id) else { continue }
-        if state.shells.get_view(t.thread) is .Some(entry) && entry.input.is_empty() { continue }
-        let .Some(pty) = state.shells.remove(t.thread) else { continue }
+        if state.shells.get_view(t.pane) is .Some(entry) && entry.input.is_empty() { continue }
+        let .Some(pty) = state.shells.remove(t.pane) else { continue }
         if live.lanes.send(id, pty.input)? is .Some(frame) {
             pty.input.clear()
             live.outgoing.push(move frame)
         }
-        state.shells.insert(t.thread.clone(), move pty)
+        state.shells.insert(t.pane.clone(), move pty)
+    }
+}
+
+priv fn primary(state: State, thread: ftll.protocol.ThreadId) -> Option<Pane> {
+    for pane in state.shells.keys_view() {
+        if pane.thread == thread && state.shells.get_view(pane) is .Some(pty) && pty.primary { return .Some(pane.clone()) }
+    }
+    .None
+}
+
+priv fn detach(mut state: State, mut live: Session, pane: Pane) {
+    let _ = state.shells.remove(pane)
+    for key in live.flights.keys() {
+        if live.flights.get_view(key) is .Some(flight) && flight.purpose is .Terminal(other) && other == pane {
+            let _ = live.flights.remove(key)
+        }
+    }
+    for id in live.terminals.keys() {
+        if live.terminals.get_view(id) is .Some(t) && t.pane == pane {
+            let _ = live.terminals.remove(id)
+            live.lanes.reset(id)
+            live.outgoing.push(.LaneReset(id, "Terminal closed"))
+        }
+    }
+}
+
+priv fn queue_input(mut state: State, pane: Pane, bytes: Vec<u8>, out: std.sync.Channel<Update>) fails { ftll.link.LinkError } {
+    let .Some(pty) = state.shells.remove(pane) else { return }
+    if pty.input.len() + bytes.len() <= 65536 { pty.input.append_copy(bytes) }
+    else { emit(out, .Problem("Terminal input queue full"))? }
+    state.shells.insert(pane.clone(), move pty)
+}
+
+priv fn resize(mut state: State, mut live: Session, stream: ftll.link.Stream, pane: Pane, size: ftll.protocol.TerminalSize) needs {
+    std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl
+} fails { ftll.link.LinkError } {
+    let .Some(pty) = state.shells.remove(pane) else { return }
+    pty.size = size
+    state.shells.insert(pane.clone(), move pty)
+    for id in live.terminals.keys_view() {
+        if live.terminals.get_view(id) is .Some(lane) && lane.pane == pane {
+            let _ = plain(mut live, stream, .TerminalResize { thread: pane.thread.clone(), terminal: pane.terminal.clone(), size }, .Resize)?
+            return
+        }
     }
 }
