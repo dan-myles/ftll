@@ -84,3 +84,17 @@ pub fn Client.next_stream(mut client: Client, stream: ftll.link.Stream) -> ftll.
         _ => fail .Protocol("Expected a subscription notification"),
     }
 }
+
+pub fn connect_as(addr: std.sys.SocketAddr, auth: Option<str>) -> (std.os.Fd, Client)
+    needs { LinkIO, std.sys.Net, std.sys.Random } fails { ftll.link.LinkError } {
+    let fd = ftll.link.connect(addr) catch { _ => fail .Closed }
+    errdefer std.sys.Net.close_quiet(move fd)
+    let stream = ftll.link.Stream.socket(fd) catch { std.os.Errno { code } => fail .Io(code) }
+    let result = try over(stream, client_config(auth))
+    ftll.link.Stream.close(move stream)
+    (move fd, result?)
+}
+
+pub fn reset(move fd: std.os.Fd) needs { std.sys.Net } {
+    std.sys.Net.close_quiet(move fd)
+}
