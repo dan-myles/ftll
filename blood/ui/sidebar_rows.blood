@@ -71,8 +71,8 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
     let t = app.theme
     let row = s.rows[e.slot]
     let thread = row.data
-    let on_map = app.nav.page is .Some(route) && route.area == .Machines && app.machines.page == .Map
-    let selected = !on_map && (thread.id == app.thread || s.selected.contains(thread.id))
+    let fleet_page = app.nav.page is .Some(route) && (route.area == .Machines || (route.area == .Files && route.path == "feedback"))
+    let selected = !fleet_page && (thread.id == app.thread || s.selected.contains(thread.id))
     let dragging = app.side.drag is .Some(d) && d.slot == e.slot && d.delta != 0.0
     let h = e.height()
     if row.deleted { v.spacer("removed-${e.slot}", .Fill, .Fixed(h)); return }

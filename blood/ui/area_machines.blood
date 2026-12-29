@@ -43,8 +43,12 @@ pub struct MachinesArea {
     pair_options: bool = false
     pair_mode: u64 = 0
     duties: Vec<ftll.protocol.fleet.Duty> = [.Threads]
+    previous_ssh: Option<i64> = .None
     ssh_progress: bool = false
-    install: bool = true
+    install: bool = false
+    show_commands: bool = false
+    overview: bool = false
+    build_menu: bool = false
     copy_binary: bool = true
     page: MachinePage = .Hosts
     fleet: Option<ftll.protocol.machine.Fleet> = .None
@@ -102,6 +106,9 @@ pub enum MachinesMsg {
     Size(str)
     Duty(str)
     Duration(u64)
+    ToggleOverview
+    ToggleCommands
+    BuildMenu
     RevealLink
     PairOptions
     CopyJoin
@@ -134,6 +141,7 @@ pub enum MachinesMsg {
     Filter(ftll.protocol.flows.FlowKind)
     Tap(u64, u32, bool)
     Type(u64, str)
+    ExpandBuild(str)
     ExpandDevice(str)
     Watch(str)
     Input(u64, ftll.protocol.fleet.Input)
@@ -184,6 +192,8 @@ priv fn machine_page(mut app: App, page: MachinePage) {
     if page != .Rename { app.machines.selected = "" }
     app.machines.reveal_link = true
     app.machines.ssh_progress = false
+    app.machines.show_commands = false
+    app.machines.build_menu = false
     app.machines.pair_options = false
     app.machines.page = page
     if page == .AddRent && app.machines.fleet is .Some(f) && f.rent is .Some(r) {
@@ -302,6 +312,9 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             if app.machines.rental.duties.contains(role) { app.machines.rental.duties.retain { item => item != role } }
             else { app.machines.rental.duties.push(move role) }
         }
+        .ToggleOverview => app.machines.overview = !app.machines.overview
+        .ToggleCommands => app.machines.show_commands = !app.machines.show_commands
+        .BuildMenu => app.machines.build_menu = !app.machines.build_menu
         .RevealLink => app.machines.reveal_link = !app.machines.reveal_link
         .PairOptions => app.machines.pair_options = !app.machines.pair_options
         .CopyJoin => {
@@ -326,7 +339,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
         .CopyFix(text) => app.clipboard = .Some(move text)
         .Install => app.machines.install = !app.machines.install
         .CopyBinary => app.machines.copy_binary = !app.machines.copy_binary
-        .Edit(value) => { app.machines.ssh_progress = false; app.machines.edit = move value }
+        .Edit(value) => { app.machines.ssh_progress = false; app.machines.show_commands = false; app.machines.edit = move value }
         .Ask(change) => {
             if app.machines.pending != 0 { app.machines.error = "Wait for the previous request to finish."; return }
             app.machines.change = .Some(move change)
@@ -340,7 +353,15 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
                     app.machines.error = "The fleet changed. Review the action again."
                     return
                 }
-                if command is .Machine(.SshAdd { value }) { app.machines.ssh_progress = true; app.machines.edit = value.target.clone() }
+                if command is .Machine(.SshAdd { value }) {
+                    app.machines.ssh_progress = true
+                    app.machines.edit = value.target.clone()
+                    app.machines.previous_ssh = .None
+                    if app.machines.fleet is .Some(f) && ssh_job(app.machines,f) is .Some(i) {
+                        let job = f.ssh[i]
+                        if (job.done ?? false) || job.failure.is_some() { app.machines.previous_ssh = .Some(job.started) }
+                    }
+                }
                 if command is .Provision(.Add { .. }) { app.machines.page = .Rent }
                 machine_request(mut app, move command)
             }
@@ -400,13 +421,22 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             machine_request(mut app, .Update(.Logs { version, target }))
         }
         .ThreadBuilds => app.machines.thread_builds = !app.machines.thread_builds
-        .BuildHost(id) => app.machines.build_host = move id
+        .BuildHost(id) => { app.machines.build_menu = false; app.machines.build_host = move id }
         .Log(id) => {
             if app.machines.pending != 0 { return }
             if app.machines.build != id { app.machines.log = ""; app.machines.offset = 0 }
             app.machines.build = id.clone()
             let after = app.machines.offset
             machine_request(mut app, .Build(.Logs { build: move id, after }))
+        }
+        .ExpandBuild(id) => {
+            if app.nav.panel is .Some(panel) && panel.area == .Machines && app.machines.thread_panel &&
+                app.machines.page == .Builds && app.machines.build == id && app.nav.page.is_none() {
+                app.nav.panel = .None
+                app.nav.page = .Some(Route { area: .Machines, path: "builds" })
+                app.machines.build_host = ""
+                app.machines.thread_panel = false
+            }
         }
         .ExpandDevice(id) => {
             // Both views own the same active lease. Closing the panel through

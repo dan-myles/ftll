@@ -75,18 +75,15 @@ priv fn feedback_scene(name: str, dark: bool) -> Option<App> {
     app.files.feedback.request = .Some(1)
     let page = sample_feedback_page(name == "fleet-issues-empty")
     if name == "motion-issues" {
-        let rows: Vec<ftll.protocol.feedback.Summary> = [sample_issue(43,"Port 7420 already taken when two constructs start",.Triage,1,"Codex on Iris",2,true,"iOS",5)]
+        let rows: Vec<ftll.protocol.feedback.Summary> = [sample_issue(43,"Port 7420 already taken when two constructs start",.Triage,1,"Codex on Iris",1,true,"iOS",5)]
         for issue in page.issues { rows.push(issue.clone()) }
         page.issues = move rows
         page.total += 1
         page.stats.open += 1
         page.stats.reports += 2
-        page.stats.with_workaround += 1
+        page.issues[1].reports += 2
         page.stats.statuses.insert(ftll.protocol.feedback.Status.Triage.name(),3)
         page.stats.by_model[0].second += 2
-        page.stats.by_machine[0].second += 2
-        page.stats.priorities.counts[1] += 1
-        page.stats.tags[0].second += 1
     }
     if name == "fleet-issues" || name == "fleet-issues-empty" || name == "motion-issues" {
         feedback_reply(mut app, 1, .Feedback(.Page { value: move page }))
