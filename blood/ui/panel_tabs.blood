@@ -10,6 +10,10 @@ priv fn panel_tabs(app: App) -> Vec<str> {
         tabs.push("pr")
     }
     if !app.git.todos.is_empty() || app.git.screen == .Plan { tabs.push("plan") }
+    // A recalled panel stays selected while the fleet loads or the lease expires.
+    if thread_lease(app).is_some() || (app.nav.panel is .Some(panel) && panel.area == .Machines && panel.path == "devices") {
+        tabs.push("device")
+    }
     tabs.push("details")
     tabs.push("terminal")
     move tabs
@@ -17,6 +21,7 @@ priv fn panel_tabs(app: App) -> Vec<str> {
 
 priv fn current_panel(app: App) -> str {
     let .Some(panel) = app.nav.panel else { return "terminal" }
+    if panel.area == .Machines && panel.path == "devices" { return "device" }
     if panel.area == .Files { return "files" }
     if panel.area == .Git {
         if app.git.screen == .Linked { return "pr" }
@@ -53,19 +58,22 @@ priv fn has_panel_strip(app: App, place: Place) -> bool {
 
 priv fn panel_strip(app: App, mut v: ui.View<Msg>, route: Route) {
     if !has_panel_strip(app, route.place) { return }
-    if route.area != .Git && route.area != .Files && !(route.area == .Construct && route.path == "details") { return }
+    let device = route.area == .Machines && route.path == "devices"
+    if !device && route.area != .Git && route.area != .Files && !(route.area == .Construct && route.path == "details") { return }
     let t = app.theme
     let tabs = panel_tabs(app)
     let current = current_panel(app)
     let changes = current == "diff" && app.git.screen == .Changes
-    let width = panel_width(app, v.width()) ?? ftll.design.SIZE_PANEL
+    let width = panel_width(app, v.width()) ?? std.num.min(v.width(),ftll.design.SIZE_PANEL)
     let show_name = changes && width >= 408.0 && tabs.len() <= 5
-    v.row("panel-tabs", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X1, pad: ui.Insets.xy(ftll.design.SPACE_X2,0.0) }) { mut v =>
+    let gap: f32 = if tabs.len() >= 7 && width < 380.0 { 2.0 } else { ftll.design.SPACE_X1 }
+    v.row("panel-tabs", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap, pad: ui.Insets.xy(ftll.design.SPACE_X2,0.0) }) { mut v =>
         for tab in tabs {
             let (name, glyph) = match tab {
                 "files" => (t.word("Files"), ftll.design.GLYPH_FOLDER)
                 "diff" => (t.word("Changes"), ftll.design.GLYPH_FILE_DIFF)
                 "pr" => (t.word("Pull request"), ftll.design.GLYPH_GIT_PULL_REQUEST)
+                "device" => (t.word("Device"), ftll.design.GLYPH_SMARTPHONE)
                 "plan" => ("Plan", ftll.design.GLYPH_LIST_TREE)
                 "terminal" => ("Terminal", ftll.design.GLYPH_TERMINAL)
                 _ => (t.word("Details"), ftll.design.GLYPH_FILE_TEXT)
