@@ -50,3 +50,12 @@ blood pkg lock
 git add package.lock
 git rebase --continue
 ```
+
+## Protocol API
+
+Use `ftll.protocol.Command.Core(CoreCommand.ProjectList)` for a core command
+or the subject variant, such as `Command.Provider(ftll.protocol.provider.Command.List)`.
+The same pattern applies to `Reply` and `Event`. Use `Request.Command(command)`
+or `Request.Plain(PlainRequest.SubscribeFleet)` for link requests. The outer
+enums preserve the flat JSON tags. `ftll.protocol.encode` adds a final newline.
+Use `std.json.encode` for a frame payload without one.

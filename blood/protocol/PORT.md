@@ -10,3 +10,4 @@
 | src/composer.rs | composer.blood | Attachment metadata only so far. |
 | src/event.rs | event.blood | Event records and routing for available core and machine events. More subjects pending. |
 | src/command.rs | command.blood | Core tags with available payloads, settings and provider dispatch. Further variants pending. |
+| src/rpc.rs | rpc.blood, model.blood | Requests, errors and streamed events. ClientRequest, additional subscriptions and snapshots pending. |
