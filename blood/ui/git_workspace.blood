@@ -58,6 +58,7 @@ priv fn git_menu(app: App, mut v: ui.View<Msg>) {
             git_copy(mut v, t, "repo-${checkout.folder}", "${checkout.folder} · $branch · ${checkout.changed} changed")
         }
     }
+    git_option(mut v, t, "linked", "Pull request", if w.linked is .Some(pr) { "#${pr.number}" } else { "Link or create" }, .Show(.Linked))
     git_option(mut v, t, "branches", "Branches", w.current, .Show(.Branches))
     git_option(mut v, t, "trees", "Worktrees", "", .Show(.Worktrees))
     if app.side.list.project_index.lookup(app.project_id) is .Some(i) {
@@ -80,14 +81,7 @@ priv fn git_menu(app: App, mut v: ui.View<Msg>) {
             git_button(mut v, t, "check", "Check pull request access", .Edit(.CheckForge))
         }
     }
-    if w.linked is .Some(pr) {
-        ftll.design.button(mut v, t, "pr", "#${pr.number} · ${pr.title}", .Navigate(Route { area: .Git, path: "pulls/${pr.number}" }))
-        git_button(mut v, t, "watch", if pr.watch { "Stop watching" } else { "Watch" }, .Edit(.Watch(!pr.watch)))
-        git_button(mut v, t, "unlink", "Unlink…", .Edit(.Unlink))
-    } else {
-        git_input(mut v, t, "link", "Pull request URL or number", w.link, .Link)
-        git_button(mut v, t, "link-pr", "Link pull request…", .Edit(.Link))
-    }
+    git_button(mut v, t, "all-pr", "All pull requests", .Command(2))
 }
 
 priv fn git_worktrees(app: App, mut v: ui.View<Msg>) {

@@ -154,7 +154,7 @@ priv fn git_actions_menu(mut v: ui.View<Msg>, t: ftll.design.Theme) {
                     0 => .Edit(.Begin(.Commit))
                     1 => .Edit(.Begin(.Push))
                     2 => .Edit(.Begin(.CreatePr))
-                    4 => .Command(2)
+                    4 => .Linked(.Work)
                     6 => .Show(.Branches)
                     7 => .Show(.Worktrees)
                     _ => .Show(.Menu)

@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 @derive(Copy, Eq)
-pub enum GitScreen { Changes, Plan, Scope, History, Branches, Worktrees, Menu, Restore, Pulls }
+pub enum GitScreen { Changes, Plan, Scope, History, Branches, Worktrees, Menu, Restore, Linked, Pulls }
 
 pub struct GitArea {
     pub pull_views: Vec<PullView> = []
@@ -16,6 +16,8 @@ pub struct GitArea {
     admin: bool = false
     actions_open: bool = false
     push_due: Option<bool> = .None
+    opening_tab: Option<ReviewTab> = .None
+    lookup: PrLookup = PrLookup {}
     workspace: GitWorkspace = GitWorkspace {}
     form: GitForm = GitForm {}
     proposal: Option<GitProposal> = .None
@@ -44,6 +46,7 @@ pub enum GitMsg {
     Command(u32)
     Actions(bool)
     Show(GitScreen)
+    Linked(LinkedMsg)
     Scope(ftll.protocol.DiffKind)
     Read(PatchMsg)
     Write(GitDocument, ui.Id, ui.InputEvent)
@@ -86,6 +89,10 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
     git_bind(mut app)
     app.git.actions_open = false
     match move msg {
+        .Command(5) => cmds.send(.Navigate(Route { area: .Git, place: .Panel, path: "linked" }))
+        .Command(6) => if app.git.pending.is_none() && app.git.proposal.is_none() && app.nav.sheet.is_none() && app.nav.page.is_none() {
+            linked_update(mut app, .Work)
+        }
         .Command(4) => {
             if app.git.pending.is_none() && app.git.proposal.is_none() && app.nav.sheet.is_none() && app.nav.page.is_none() && app.nav.panel.is_none() && !app.thread.value.is_empty() {
                 git_edit(mut app, .Begin(.CommitPushPr))
@@ -101,6 +108,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             if app.git.sent.is_none() { app.git.pending = .None; app.git.form.loading_files = false }
         }
         .Close(_) => {
+            app.git.opening_tab = .None
             pilot_leave(mut app)
             app.git.reader.dragging = false
             app.git.proposal = .None
@@ -145,6 +153,8 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
         .Read(_) if git_modal(app) => ()
         .Read(.Review) if app.git.screen == .Changes && !app.git.comments.is_empty() => git_present(mut app, "comments")
         .Write(_, _, _) => ()
+        .Linked(action) => linked_update(mut app, move action)
+        .Edit(.Begin(kind)) if kind.opens_pr() && app.git.workspace.forge.why().is_some() => git_present(mut app, "connect")
         .Edit(edit) => git_edit(mut app, move edit)
         .Review(action) => review_update(mut app, move action)
         .Open(route) if route.path.starts_with("turn/") => {
@@ -152,6 +162,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             if id.is_empty() { app.git.error = "Choose a turn to review"; return }
             git_load(mut app, .Turn { run: ftll.protocol.RunId { value: move id } })
         }
+        .Open(route) if route.path == "linked" => cmds.send(.Git(.Show(.Linked)))
         .Open(route) if route.path == "worktrees" => cmds.send(.Git(.Show(.Worktrees)))
         .Open(route) if route.path == "branches" => cmds.send(.Git(.Show(.Branches)))
         .Open(route) if route.path == "pulls" || route.path == "issues" => {
@@ -161,7 +172,9 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
         .Open(route) if !route.path.is_empty() && route.path != "changes" => {
             if app.git.reviews.issues { app.git.reviews = Reviews {} }
             app.git.screen = .Pulls
-            let value = std.text.strip_prefix(route.path, "pulls/") ?? route.path.clone()
+            let prefix = if route.path.starts_with("files-pr/") { "files-pr/" } else if route.path.starts_with("pilot-pr/") { "pilot-pr/" } else { "pulls/" }
+            app.git.opening_tab = match prefix { "files-pr/" => .Some(.Files), "pilot-pr/" => .Some(.Autopilot), _ => .None }
+            let value = std.text.strip_prefix(route.path, prefix) ?? route.path.clone()
             let number = std.num.parse_u64(value) ?? 0
             if number == 0 { review_list(mut app, false, 0) }
             else {
@@ -180,7 +193,8 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             app.git.error = ""
             let thread = app.thread.clone()
             let project = app.project_id.clone()
-            if screen == .Menu && app.git.workspace.forge is .Unknown { git_check_forge(mut app) }
+            if screen == .Linked { app.git.result = ""; app.git.created = .None }
+            if (screen == .Menu || screen == .Linked) && app.git.workspace.forge is .Unknown { git_check_forge(mut app) }
             if screen == .Branches {
                 git_present(mut app, "branches")
                 app.git.workspace.branch = ""
@@ -201,7 +215,11 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
 }
 
 priv fn git_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
-    if place == .Sheet { git_sheet(app, mut v); return }
+    if place == .Sheet {
+        if app.nav.sheet is .Some(sheet) && (sheet.path == "work-pr" || sheet.path == "connect") { linked_sheet(app, mut v, sheet.path == "connect") }
+        else { git_sheet(app, mut v) }
+        return
+    }
     if app.git.screen == .Pulls { reviews_view(app, mut v, place); return }
     let t = app.theme
     let g = app.git
@@ -222,14 +240,19 @@ priv fn git_panel(app: App, mut v: ui.View<Msg>, place: Place) {
             git_button(mut v, t, "changes", if g.todos.is_empty() { "Changes" } else { "Diff" }, .Scope(g.scope.clone()))
             if !g.todos.is_empty() { git_button(mut v, t, "plan", "Plan", .Show(.Plan)) }
             git_button(mut v, t, "menu", "Git", .Actions(true))
-            icon_button(mut v, t, "pulls", ftll.design.GLYPH_GIT_PULL_REQUEST, "Pull requests", .Git(.Command(2)))
+            icon_button(mut v, t, "pulls", ftll.design.GLYPH_GIT_PULL_REQUEST, "Linked pull request", .Git(.Show(.Linked)))
             v.spacer("gap", .Fill, .Hug)
-            icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Find in diff", .Git(.Read(.Find)))
-            git_button(mut v, t, "reload", "↻", .Scope(g.scope.clone()))
+            if g.screen != .Linked {
+                icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Find in diff", .Git(.Read(.Find)))
+                git_button(mut v, t, "reload", "↻", .Scope(g.scope.clone()))
+            }
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", .CloseArea(place))
         }
         ftll.design.rule(mut v, t, "rule")
-        if git_modal(app) { git_changes(app, mut v); return }
+        if git_modal(app) {
+            if g.screen == .Linked { linked_panel(app, mut v) } else { git_changes(app, mut v) }
+            return
+        }
         if !g.error.is_empty() || !g.result.is_empty() || g.pending.is_some() {
             v.col("notice", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X4, ftll.design.SPACE_X3) }) { mut v =>
                 if !g.result.is_empty() {
@@ -246,6 +269,7 @@ priv fn git_panel(app: App, mut v: ui.View<Msg>, place: Place) {
         if g.pending.is_some() { return }
         if g.proposal is .Some(p) { git_confirmation(app, mut v, p); return }
         match g.screen {
+            .Linked => linked_panel(app, mut v)
             .Changes => git_changes(app, mut v)
             .Plan => git_plan(app, mut v)
             .Scope | .History => git_scope(app, mut v)
@@ -258,12 +282,19 @@ priv fn git_area_commands(app: App, mut entries: Vec<CommandEntry>) {
     if app.nav.sheet.is_none() && app.nav.page.is_none() && app.nav.panel.is_none() && !app.thread.value.is_empty() {
         entries.push(CommandEntry { id: "git.publish", title: "Commit, push and open PR", command: .Area(.Git, 4) })
     }
+    if !app.thread.value.is_empty() {
+        entries.push(CommandEntry { id: "git.linked", title: "Linked pull request", command: .Area(.Git, 5) })
+        if app.nav.sheet.is_none() && app.nav.page.is_none() && app.git.pending.is_none() {
+            entries.push(CommandEntry { id: "git.work-pr", title: "Work on a pull request", command: .Area(.Git, 6) })
+        }
+    }
     entries.push(CommandEntry { id: "pulls.show", title: "Pull requests", command: .Area(.Git, 2) })
     entries.push(CommandEntry { id: "issues.show", title: "Repository issues", command: .Area(.Git, 3) })
     entries.push(CommandEntry { id: "git.changes", title: "Show changes", command: .Area(.Git, 1), chord: 'g', shift: true, shortcut: "⇧⌘G" })
 }
 
 priv fn git_area_scene(name: str, dark: bool) -> Option<App> {
+    if linked_scene(name, dark) is .Some(screen) { return .Some(move screen) }
     if review_scene(name, dark) is .Some(screen) { return .Some(move screen) }
     git_scene(name, dark)
 }
@@ -323,7 +354,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
             app.git.plan_ordinal = 0
             for item in snapshot.items { git_todos(mut app.git, item) }
             app.git.workspace.checkout = snapshot.thread.workspace.clone()
-            app.git.workspace.linked = snapshot.thread.pr.clone()
+            linked_changed(mut app.git, snapshot.thread.pr.clone())
             app.git.turns = [run.id.clone() for run in snapshot.runs if run.ended_at.is_some()]
         }
         .Failed(id, reason) if app.git.workspace.forge_request == .Some(id) => {
@@ -333,11 +364,17 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
         }
         .Reply(id, reply) if app.git.workspace.forge_request == .Some(id) => {
             app.git.workspace.forge_request = .None
-            if reply is .Core(.Forge { forge }) { app.git.workspace.forge = forge.clone() }
+            if reply is .Core(.Forge { forge }) {
+                app.git.workspace.forge = forge.clone()
+                if forge is .Ready && app.nav.sheet is .Some(s) && s.area == .Git && s.path == "connect" { git_dismiss(mut app) }
+            }
             else { app.git.workspace.forge = .Unknown; app.git.workspace.forge_error = "The machine did not report forge access" }
         }
         .Failed(id, reason) if app.git.pending == .Some(id) => {
             app.git.pending = .None
+            app.git.opening_tab = .None
+            if app.git.lookup.creating == .Some(id) { app.git.lookup.creating = .None }
+            if app.git.lookup.finding == .Some(id) { app.git.lookup.finding = .None }
             app.git.reviews.verifying = .None
             if app.git.screen == .Pulls && (app.git.sent is .Some(.Core(.GitPrLink { .. })) || app.git.sent is .Some(.Core(.MessageSend { .. }))) {
                 app.git.result = "The new thread still has the first message as a draft"
@@ -369,8 +406,15 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
         }
         .Reply(id, reply) if app.git.pending == .Some(id) => {
             app.git.pending = .None
+            if linked_reply(mut app, id, reply) { return }
             match reply {
-                _ if app.git.screen == .Pulls => pulls_reply(mut app, reply)
+                _ if app.git.screen == .Pulls => {
+                    let tab = std.mem.replace(mut app.git.opening_tab, .None)
+                    pulls_reply(mut app, reply)
+                    if tab is .Some(target) && reply is .Pulls(.View) && app.git.reviews.page.is_some() && app.git.pending.is_none() {
+                        review_update(mut app, .Tab(target))
+                    }
+                }
                 .Core(.Diff { diff }) if diff.kind == app.git.scope => {
                     app.git.form.loading_files = false
                     if app.git.reader.files == diff.files && diff.blob.is_none() { return }
@@ -408,9 +452,9 @@ priv fn git_area_apply(mut app: App, event: ftll.protocol.Event) {
             app.git.workspace.checkout = .Some(move next)
         }
     }
-    if event is .Core(.ThreadPrLinked { thread, pr }) && thread == app.thread { app.git.workspace.linked = .Some(pr.clone()) }
-    if event is .Core(.ThreadPrUpdated { thread, pr }) && thread == app.thread { app.git.workspace.linked = .Some(pr.clone()) }
-    if event is .Core(.ThreadPrUnlinked { thread }) && thread == app.thread { app.git.workspace.linked = .None }
+    if event is .Core(.ThreadPrLinked { thread, pr }) && thread == app.thread { linked_changed(mut app.git, .Some(pr.clone())) }
+    if event is .Core(.ThreadPrUpdated { thread, pr }) && thread == app.thread { linked_changed(mut app.git, .Some(pr.clone())) }
+    if event is .Core(.ThreadPrUnlinked { thread }) && thread == app.thread { linked_changed(mut app.git, .None) }
     if app.git.fleet != 0 && !pilot_linked(app.git) {
         pilot_leave(mut app)
         app.git.reviews.pilot = .None
