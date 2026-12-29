@@ -73,8 +73,8 @@ processes use `std.sys.ProcSys`.
   it pins the TLS certificate to the commander's Ed25519 key. A public
   relay uses the system trust roots and hostname verification. Only the
   explicit n0 mode selects n0 hosts. A receiving peer can use `Relay.open`
-  and `Relay.serve` with one loopback QUIC listener. The pool holds up to
-  15 peer sockets per Blood poll batch. Idle routes expire after 40 seconds.
+  and `Relay.serve` with one loopback QUIC listener. The system poller watches a configurable
+  pool of up to 4,096 peer sockets. Idle routes expire after 40 seconds.
   A local iroh relay carried six Blood peers through one authenticated
   connection. With one stalled after QUIC authentication, five concurrent
   dialers each completed the FTLL handshake and a distinct 64 KiB echo.
@@ -131,7 +131,7 @@ certificates.
 
 Use `IrohTarget.run_paths` for mobile dialing. On the receiving side call
 `Paths.open`, `paths.candidates` and then `Relay.serve_paths` on a dedicated
-task, with up to 14 peers per poll batch. Keep the paths and QUIC listener
+task, with the same configured peer limit. Keep the paths and QUIC listener
 alive until their tasks finish. The dialer and acceptor call
 `paths.upgrade(stream, mut link, candidates)` once immediately after FTLL
 admission on a relayed connection, before starting queued I/O. Candidates
