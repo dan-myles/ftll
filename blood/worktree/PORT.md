@@ -17,7 +17,7 @@ Run on blocking workers with a trusted repository directory. A path comparison b
 | git/group.rs | group.blood validates grouped checkpoint identity. Missing grouped worktree creation. Satellite core: ordered locks and ownership. |
 | git/cleanup.rs | repos.blood checks if the branch is safe to park. Satellite core: scheduling and archive metadata. |
 | git/retire.rs | Missing atomic retirement and administrative cleanup. |
-| git/watch.rs | Missing status watcher. Satellite core: subscription fanout and lifecycle. |
+| git/watch.rs | watch.blood monitors Git directories with a periodic fallback and offers status_worker for dedicated threads. Satellite core: subscription fanout and lifecycle. |
 | git/create.rs | Missing first-publication preflight. |
 | git/preview.rs | preview.blood computes outgoing range digests, stats and summaries. |
 | git/publish.rs | Missing push bundle preparation and tracking ref updates. Satellite core: Construct transfer. |

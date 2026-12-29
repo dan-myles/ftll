@@ -1,0 +1,60 @@
+namespace ftll.worktree
+
+pub linear struct Monitor {
+    priv watcher: watch.Watch,
+    priv last: Option<ftll.protocol.GitStatus>,
+    priv next: u64,
+    priv dir: str,
+    priv worktree: bool,
+}
+
+pub fn monitor(dir: str, worktree: bool) -> Monitor
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Error } {
+    let paths = read(dir, ["rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"])?.lines()
+    if paths.len() < 2 { fail .Invalid }
+    let watcher = watch.Watch.open(watch.Config { ignore: ["objects", "logs", "*.ftll-*"], coalesce_ms: 150, gitignore: false })?
+    let _ = watcher.attach(paths[0])
+    if paths[0] != paths[1] { let _ = watcher.attach(paths[1]) }
+    Monitor { watcher: move watcher, last: .None, next: 0, dir: dir.clone(), worktree }
+}
+
+pub fn Monitor.refresh(mut m: Monitor) { m.next = 0 }
+
+pub fn Monitor.poll(mut m: Monitor, wait_ms: u64) -> Option<ftll.protocol.GitStatus>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+    let events: Vec<watch.Event> = []
+    let overflow: Vec<watch.Overflow> = []
+    let now = std.perf.now_ns()
+    if m.next > now {
+        let _ = m.watcher.next_batch(mut events, std.num.min(wait_ms, (m.next - now) / 1000000))?
+        let _ = m.watcher.take_overflow(mut overflow)
+        if events.is_empty() && overflow.is_empty() && std.perf.now_ns() < m.next { return .None }
+    }
+    let current = status(m.dir, m.worktree, 0)
+    m.next = std.perf.now_ns() + 30000000000
+    if m.last is .Some(previous) && previous == current { return .None }
+    m.last = .Some(current.clone())
+    current.at = std.time.wall_ns() / 1000000
+    .Some(current)
+}
+
+pub fn Monitor.close(move m: Monitor) needs { std.sys.Fs } {
+    let Monitor { watcher, .. } = move m
+    watch.Watch.close(move watcher)
+}
+
+priv fn sampled_status(dir: str, worktree: bool, move env: std.sys.EnvMap) -> ftll.protocol.GitStatus
+    needs { std.sys.Process, std.sys.Clock } {
+    provide { std.sys.Env.Fixed(move env) } { status(dir, worktree, std.time.wall_ns() / 1000000) }
+}
+
+pub fn status_worker(dir: str, worktree: bool) -> std.sys.Thread<ftll.protocol.GitStatus>
+    needs { std.sys.Threads, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    match std.sys.Thread.spawn((dir.clone(), worktree, std.sys.Env.snapshot()), { move input =>
+        let (path, linked, env) = move input
+        sampled_status(path, linked, move env)
+    }) {
+        .Ok(handle) => move handle,
+        .Err(error) => fail error.error,
+    }
+}

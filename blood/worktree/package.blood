@@ -1,1 +1,8 @@
-Package { name: "ftll.worktree", ffi: Ffi {}, deps: [Dep { name: "ftll.protocol" }] }
+Package {
+    name: "ftll.worktree"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "ftll.protocol" }
+        Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true }
+    ]
+}
