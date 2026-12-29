@@ -178,6 +178,20 @@ priv fn desktop_events(first: bool, changed: bool, probe: bool) -> Vec<str> need
 priv fn approve_close(desk: Desktop, window: Option<u64>) -> bool needs { Cocoa } {
     for page in desk.pages {
         if window is .Some(id) && id != page.id { continue }
+        if page.state.prompts.pending.is_some() || page.state.preferences.remember.pending.is_some() {
+            let pool = Cocoa.pool()
+            defer Cocoa.drain(pool)
+            let wait = Cocoa.create(Cocoa.alert())
+            defer Cocoa.release(wait)
+            Cocoa.message(wait, ns(c"Preferences are still saving"))
+            Cocoa.explain(wait, ns(c"Try closing again once the save finishes."))
+            let _ = Cocoa.button(wait, ns(c"OK"))
+            let _ = Cocoa.modal(wait)
+            return false
+        }
+    }
+    for page in desk.pages {
+        if window is .Some(id) && id != page.id { continue }
         if !ftll.ui.files_dirty(page.state) { continue }
         let pool = Cocoa.pool()
         defer Cocoa.drain(pool)

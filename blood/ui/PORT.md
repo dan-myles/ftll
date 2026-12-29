@@ -12,7 +12,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | chrome.rs | chrome.blood | Partial |
 | composer/attachments.rs | app.blood, ../desktop/mac.blood | Partial |
 | composer/context.rs | composer.blood | Partial |
-| composer/input.rs | chrome.blood, composer.blood, ack.blood | Partial |
+| composer/input.rs | prompt_prefs.blood, chrome.blood, composer.blood, ack.blood | Partial |
 | composer/keys.rs | chrome.blood | Partial |
 | composer/limits.rs |  | Missing |
 | composer/logins.rs | logins.blood, pickers.blood, client.blood | Partial |
@@ -20,7 +20,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/mod.rs | chrome.blood, delivery.blood | Partial |
 | composer/pickers.rs | pickers.blood, chrome.blood | Partial |
 | composer/popovers.rs | pickers.blood | Partial |
-| composer/prefs.rs |  | Missing |
+| composer/prefs.rs | prompt_prefs.blood, ../desktop/remembered.blood | Partial. Stash, send key and default follow-up. Model defaults and suggestions missing. |
 | composer/queue.rs | composer.blood, client.blood, ack.blood | Partial |
 | composer/references.rs |  | Missing |
 | composer/scenes.rs | scenes.blood | Partial |

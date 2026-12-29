@@ -65,6 +65,7 @@ pub struct App {
     quote: str = ""
     problem: str = ""
     draft: str = ""
+    prompts: PromptPrefs = PromptPrefs {}
     conversations: Map<ftll.protocol.ThreadId, LocalConversation> = Map.new()
     choose_attachments: bool = false
     attachments: Vec<str> = []
@@ -100,6 +101,8 @@ pub enum Msg {
     Middle
     Context
     Edit(str)
+    Stash
+    Recall(bool)
     RemoveConversation
     Attach
     Drop(str)
@@ -143,6 +146,8 @@ pub enum Msg {
 
 pub fn reset_thread(mut app: App) {
     stop_voice(mut app)
+    app.prompts.recall = .None
+    app.prompts.revision += 1
     app.pending_submit = .None
     app.creating = .None
     app.terminal = .None
@@ -269,7 +274,9 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .ConfirmClear => clear_next(mut app)
         .Resolve(id, retry) => resolve_delivery(mut app, id, retry)
         .Queue(id, action) => queue_action(mut app, id, action)
-        .Edit(value) => app.draft = move value
+        .Edit(value) => { app.prompts.revision += 1; app.prompts.recall = .None; app.draft = move value }
+        .Stash => stash_prompt(mut app)
+        .Recall(older) => recall_prompt(mut app, older)
         .Quit => {
             let now = std.perf.now_ns()
             if now <= app.quit_until { cmds.quit() }

@@ -180,7 +180,7 @@ priv fn context_usage(app: App, mut v: ui.View<Msg>) {
     ftll.design.label(mut v, t, "tokens", label, ftll.design.TEXT_FIGURE, ink)
 }
 
-priv fn delivery_button(mut v: ui.View<Msg>, t: ftll.design.Theme, stop: bool, enabled: bool) {
+priv fn delivery_button(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, stop: bool, enabled: bool) {
     let size = ftll.design.SIZE_SEND
     let fill = if enabled { t.action } else { t.select }
     v.row(if stop { "stop" } else { "send" }, ui.Box {
@@ -191,6 +191,6 @@ priv fn delivery_button(mut v: ui.View<Msg>, t: ftll.design.Theme, stop: bool, e
             v.rect("square", ui.Box { w: .Fixed(ftll.design.SIZE_MARK), h: .Fixed(ftll.design.SIZE_MARK), style: v.style(ui.Style { bg: .Some(t.on_action) }) })
         } else { ftll.design.icon(mut v, "up", ftll.design.GLYPH_ARROW_UP, if enabled { t.on_action } else { t.ink3 }) }
     }
-    if enabled { v.on_click(if stop { .Stop } else { .Submit }) }
+    if enabled { v.on_click(if stop { .Stop } else { send_action(app, false) }) }
     v.describe_click_label(if stop { t.word("Stop") } else { t.word("Send") })
 }
