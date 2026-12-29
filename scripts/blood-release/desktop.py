@@ -178,6 +178,11 @@ def run(stack, home, args):
         tag = f"v99.0.0-nightly.2026122{step}0317.g000000{step}"
         offer(server, api, args.builds, args.builds / str(step), tag)
         server.visible = True
+        if step == 2 and args.separate:
+            # The independent Rust app could authenticate because it saw no
+            # service. Give Blood the actual service owner before the next
+            # restart or it can start a competing local daemon in the gap.
+            (data / "client/role.json").write_text(json.dumps(dict(role="commander", service=label)))
         before = hashlib.sha256(binary.read_bytes()).digest()
         updater = controller if step == 1 else binary
         subprocess.run([updater, "update", "--channel", "nightly", "--label", label],

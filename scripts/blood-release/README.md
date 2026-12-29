@@ -64,13 +64,17 @@ The open apps use their normal update controls.
 
 The default shares FTLL.app with the login service and gives the paired Mac
 read and operate. With --separate the service has a different bundle and
-home from the local app, but the same data folder. With --admin the test
-client also has admin scope. Neither option changes a real device.
+home from the local Rust app, but the same data folder. After the first
+update the rehearsal records the service label for Blood. Otherwise the
+separate app can start its own Construct during a service restart. With
+--admin the test client also has admin scope. Neither option changes a
+real device.
 
 At each prompt inspect both windows. On the published Rust app press
-Command-K and search for Restart to update. On Blood use Settings, All
-settings, Updates, then Restart to update. Wait for a new window showing
-the original project. Check its position, size and appearance. The test
+Command-K and search for Restart to update. Use the same command on
+Blood. An admin can also use Settings, All settings, Updates, then
+Restart to update. Wait for a new window showing the original project.
+Check its position, size and appearance. The test
 checks process replacement, the saved frame and scheme, the installed
 version and code signature, and the service's previous executable.
 
