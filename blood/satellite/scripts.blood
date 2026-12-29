@@ -1,0 +1,198 @@
+namespace ftll.satellite
+
+pub enum ScriptAction { List, Start(str), Stop(str) }
+
+pub struct ScriptPlan {
+    thread: ftll.protocol.ThreadId
+    project: ftll.protocol.Project
+    root: FileRoot
+    grouped: bool
+    action: ScriptAction
+}
+
+pub enum ScriptResult {
+    List(ftll.protocol.ThreadId,ftll.protocol.Scripts)
+    Start(ScriptPlan,ftll.scripts.Launch)
+    Stop(ftll.protocol.ThreadId,str)
+}
+
+priv fn script_plan(db: ftll.store.Db, id: ftll.protocol.ThreadId, action: ScriptAction) -> Preparation
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let thread = thread_record(db,id)?
+    if action is .Start(_) { refuse_moving(db,id)? }
+    let grouped = thread.workspace is .Some(workspace) && !workspace.repositories.is_empty()
+    .Script(ScriptPlan { thread: id.clone(), project: project_record(db,thread.project)?,
+        root: file_root(db,.Thread(id.clone()))?, grouped, action: action.clone() })
+}
+
+priv fn script_config(root: FileRoot) -> Option<ftll.protocol.RepoConfig>
+    needs { std.sys.Fs, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let path = root.canonical()?
+    let dir = std.os.DirFd.open_dir_nofollow(path) catch { _ => fail ftll.protocol.RpcError.bad_request("Cannot open the repository folder") }
+    defer dir.close_quiet()
+    ftll.scripts.load(dir) catch {
+        ftll.protocol.InvalidRepoConfig { message } => fail ftll.protocol.RpcError.bad_request(message)
+        _ => fail ftll.protocol.RpcError.bad_request("Cannot read a regular, bounded ftll.json or t3.json in this folder")
+    }
+}
+
+priv fn prepare_script(plan: ScriptPlan, now: i64) -> ScriptResult
+    needs { std.sys.Fs, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let thread = plan.thread
+    let trusted = !plan.grouped && plan.project.trust == .Trusted
+    match plan.action {
+        .Stop(script) => .Stop(thread.clone(),script.clone())
+        .List => {
+            let listed = ftll.protocol.Scripts { trusted, runs: [] }
+            if !plan.grouped {
+                let result = try script_config(plan.root)
+                match result {
+                    .Ok(config) => listed.config = config.clone()
+                    .Err(error) => listed.error = .Some(error.message.clone())
+                }
+            }
+            .List(thread.clone(),move listed)
+        }
+        .Start(id) => {
+            if plan.grouped { fail ftll.protocol.RpcError { code: .NotFound, message: "Open one repository to run its scripts" } }
+            let .Some(config) = script_config(plan.root)? else {
+                fail ftll.protocol.RpcError { code: .NotFound, message: "This folder has no ftll.json or t3.json" }
+            }
+            let .Some(script) = config.script(id) else {
+                fail ftll.protocol.RpcError { code: .NotFound, message: "No such script in ${config.file}" }
+            }
+            if plan.project.trust == .WithoutProjectConfig {
+                fail move_conflict("You chose to run this project without its own config, so FTLL won't run its scripts.")
+            }
+            if !trusted { fail ftll.protocol.RpcError { code: .Untrusted, message: "Trust this folder to run ${script.name} (${script.command}) from ${config.file}." } }
+            let launch = ftll.scripts.launch(script,trusted,.User,now) catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid script command") }
+            .Start(plan.clone(),move launch)
+        }
+    }
+}
+
+priv fn script_runs(shells: Shells, thread: ftll.protocol.ThreadId) -> Vec<ftll.protocol.ScriptRun> {
+    let runs: Vec<ftll.protocol.ScriptRun> = []
+    for handle in shells.live.view_linear() {
+        if handle.info.thread != thread { continue }
+        if handle.script is .Some(entry) && handle.starting.is_none() {
+            let run = entry.clone()
+            run.status = handle.info.status
+            if run.status is .Exited { .. } { run.ports = [] }
+            runs.push(move run)
+        }
+    }
+    runs.sort_by(|a: ftll.protocol.ScriptRun, b: ftll.protocol.ScriptRun| -> std.Ordering {
+        a.started_at.cmp(b.started_at).then(a.script.cmp(b.script))
+    })
+    move runs
+}
+
+priv fn script_result(mut shells: Shells, listener: Listener, db: ftll.store.Db, request: ftll.protocol.RequestId, result: ScriptResult)
+    -> Option<ftll.protocol.Reply> needs { ftll.store.Sqlite, ShellHost }
+    fails { ftll.store.Error, ftll.protocol.RpcError } {
+    match result {
+        .List(thread,listed) => {
+            let scripts = listed.clone()
+            scripts.runs = script_runs(shells,thread)
+            if scripts.error.is_none() { scripts.error = shells.errors.lookup(thread) }
+            .Some(.Repo(.Scripts { scripts: move scripts }))
+        }
+        .Stop(thread,script) => {
+            let id = ftll.protocol.terminal_of(script)
+            for handle in shells.live.view_linear() {
+                if handle.info.thread == thread && handle.info.id == id {
+                    shells.closing.insert(thread.clone(),(id.clone(),request.clone(),false))
+                    handle.sender.close()
+                    return .None
+                }
+            }
+            .Some(.Core(.Accepted))
+        }
+        .Start(plan,launch) => {
+            let thread = changing(db,plan.thread)?
+            let project = project_record(db,thread.project)?
+            let root = file_root(db,.Thread(plan.thread.clone()))?
+            if project.id != plan.project.id || project.trust != .Trusted || root.path != plan.root.path || root.worktree != plan.root.worktree {
+                fail move_conflict("The project changed while preparing this script")
+            }
+            for handle in shells.live.view_linear() {
+                if handle.info.thread != plan.thread || handle.info.id != launch.run.terminal { continue }
+                if handle.info.status is .Exited { .. } {
+                    shells.closing.insert(plan.thread.clone(),(launch.run.terminal.clone(),request.clone(),true))
+                    handle.sender.close()
+                    return .None
+                }
+                if handle.script is .Some(run) && run.script == launch.run.script && handle.starting.is_none() {
+                    return .Some(.Repo(.ScriptRun { run: run.clone() }))
+                }
+                fail move_conflict("A different terminal already uses this name")
+            }
+            // Reserve the request before any command can reach the shell. A
+            // crash after launch but before confirmation leaves a refusal
+            // on disk, so reconnecting cannot start the same script twice.
+            if db.execute("INSERT OR IGNORE INTO receipts(request,reply) VALUES(?1,?2)",
+                [.Text(request.value.clone()),.Text(uncertain_script())])? != 1 {
+                fail move_conflict("This request has already been processed")
+            }
+            spawn_terminal(mut shells,listener,plan.thread,launch.run.terminal,root,launch.size,launch.open,.None,
+                .Some(launch.run.clone()),.Some(request.clone()))?
+            .None
+        }
+    }
+}
+
+priv fn uncertain_script() -> str {
+    let error = move_conflict("The satellite stopped while starting this script. Check the workspace before running it again.")
+    "{\"Err\":${std.json.encode(error)}}"
+}
+
+priv fn settle_script(db: ftll.store.Db, request: ftll.protocol.RequestId, result: Result<ftll.protocol.Reply,ftll.protocol.RpcError>)
+    -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let receipt = match result {
+        .Ok(reply) => "{\"Ok\":${std.json.encode(reply)}}"
+        .Err(error) => "{\"Err\":${std.json.encode(error)}}"
+    }
+    let changed = db.execute("INSERT INTO receipts(request,reply) VALUES(?1,?2) ON CONFLICT(request) DO UPDATE SET reply=excluded.reply WHERE receipts.reply=?3",
+        [.Text(request.value.clone()),.Text(receipt.clone()),.Text(uncertain_script())])?
+    if changed == 0 {
+        let .Some(first) = db.receipt(request.value)? else { fail .Invalid }
+        return first.clone()
+    }
+    move receipt
+}
+
+// The shell stays responsive while a command worker walks its descendants.
+// Never queue a second probe until the first one has returned.
+priv fn poll_scripts(mut shells: Shells, queue: std.sync.Channel<Work>, now: u64) -> u64 fails { ftll.store.Error } {
+    let wake = std.u64.MAX
+    for offset in 0..shells.live.len_linear() {
+        let i = shells.live.len_linear()-1-offset
+        let at = shells.live.view_linear()[i].poll
+        if at > now { wake = std.num.min(wake,at); continue }
+        let handle = shells.live.swap_remove(i) catch { _ => fail .Invalid }
+        if queue.try_send(.Ports(handle.pid,handle.info.created_at)) is .Ok(_) { handle.poll = std.u64.MAX }
+        else { handle.poll = now+ftll.scripts.FIRST_POLL_MS*1000000 }
+        wake = std.num.min(wake,handle.poll)
+        shells.live.push_linear(move handle)
+    }
+    wake
+}
+
+priv fn update_ports(mut shells: Shells, pid: u32, created: i64, ports: Option<Vec<u16>>, now: u64) fails { ftll.store.Error } {
+    for i in 0..shells.live.len_linear() {
+        if shells.live.view_linear()[i].pid != pid || shells.live.view_linear()[i].info.created_at != created { continue }
+        let handle = shells.live.swap_remove(i) catch { _ => fail .Invalid }
+        if handle.info.status is .Running {
+            if handle.script is .Some(run) && ports is .Some(found) {
+                let updated = run.clone()
+                updated.ports = found.clone()
+                handle.script = .Some(move updated)
+            }
+            handle.poll = now+handle.interval
+            handle.interval = std.num.min(ftll.scripts.POLL_MS*1000000,handle.interval*2)
+        }
+        shells.live.push_linear(move handle)
+        return
+    }
+}

@@ -8,6 +8,7 @@ priv struct WaitingCall {
 
 priv struct Scheduler {
     stopping: Map<ftll.protocol.RequestId,u64> = Map.new()
+    upkeep: Vec<(ftll.protocol.ThreadId,bool)> = []
     retired: Vec<ftll.protocol.ThreadId> = []
     busy: StandIns = StandIns {}
     activity: Activity = Activity {}
@@ -253,6 +254,7 @@ priv fn delivery_done(db: ftll.store.Db, job: DeliveryJob, result: Result<(),ftl
 priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queue: std.sync.Channel<Work>, done: Completion, now: i64)
     needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, MachineServices } fails { ftll.store.Error, ftll.link.LinkError } {
     match done {
+        .Upkeep(_,_) | .Ports(_,_,_) => fail ftll.store.Error.Invalid
         .Captured(job,tree) => {
             let _ = run.capturing.remove(job.thread)
             if tree is .Some(value) { save_capture(db,job,value)? }
@@ -351,6 +353,9 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                         e => fail e
                     }
                     if prepared is .Message(message,_) && receipt.starts_with("{\"Ok\":") { dispatch_send(mut run,db,message,queue)? }
+                    if prepared is .Created(created) && receipt.starts_with("{\"Ok\":") {
+                        if created.setup { run.upkeep.push((created.thread.id.clone(),true)) }
+                    }
                     if prepared is .Created(created) && receipt.starts_with("{\"Err\":") {
                         if queue.try_send(.Cleanup(created.session.clone())) is .Err(_) { fail ftll.link.LinkError.Closed }
                     }

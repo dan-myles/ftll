@@ -38,8 +38,8 @@ priv fn shell_reply(worker: ShellWorker, call: TerminalCall, frame: ftll.link.Fr
     let _ = worker.output.send(.Read(.Frames(call.slot,[frame.clone()],false)))
 }
 
-priv fn shell_status(worker: ShellWorker, info: ftll.protocol.TerminalInfo) {
-    let _ = worker.output.send(.TerminalState(info.thread.clone(),info.id.clone(),.Some(info.clone())))
+priv fn shell_status(worker: ShellWorker, info: ftll.protocol.TerminalInfo, pid: u32) {
+    let _ = worker.output.send(.TerminalState(info.thread.clone(),info.id.clone(),.Some(info.clone()),pid))
 }
 
 priv fn terminal_control(worker: ShellWorker, mut views: Vec<TerminalView>, mut session: ftll.terminals.Session,
@@ -51,7 +51,7 @@ priv fn terminal_control(worker: ShellWorker, mut views: Vec<TerminalView>, mut 
             return
         }
         info.size = call.size
-        shell_status(worker,info)
+        shell_status(worker,info,session.pid())
     }
     if !call.attach {
         shell_reply(worker,call,answer(call.request,.Core(.Accepted)))
@@ -98,7 +98,7 @@ priv fn run_shell(worker: ShellWorker, mut session: ftll.terminals.Session, writ
     let views = Vec.new_linear<TerminalView>()
     defer Vec.drain_with(move views) { move viewer => let slot = viewer.slot; drop_view(terminal_rpc(worker,slot),move viewer) }
     let info = session.info()
-    shell_status(worker,info)
+    shell_status(worker,info,session.pid())
     while !worker.calls.is_closed() {
         for _ in 0..32 {
             let .Ok(call) = worker.calls.try_recv() else { break }
@@ -109,7 +109,7 @@ priv fn run_shell(worker: ShellWorker, mut session: ftll.terminals.Session, writ
             let _ = session.pump() catch { std.sys.IoError { .. } => break }
             if session.info().status is .Exited { .. } {
                 info = session.info()
-                shell_status(worker,info)
+                shell_status(worker,info,session.pid())
             }
         } else if views.is_empty_linear() {
             let .Ok(call) = try worker.calls.recv() else { break }
@@ -149,5 +149,5 @@ priv fn shell_thread(move worker: ShellWorker) needs { pty.PtySys, ftll.terminal
         let reason = if result.is_some() { "Terminal closed" } else { "Could not start a shell in this workspace" }
         shell_reply(worker,call,failure(call.request,move_conflict(reason)))
     }
-    let _ = worker.output.send(.TerminalState(worker.info.thread.clone(),worker.info.id.clone(),.None))
+    let _ = worker.output.send(.TerminalState(worker.info.thread.clone(),worker.info.id.clone(),.None,0))
 }

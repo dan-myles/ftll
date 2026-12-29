@@ -18,17 +18,14 @@ priv fn workspace_plan(db: ftll.store.Db, project: ftll.protocol.ProjectId, requ
 
 priv fn setup_allowed(path: str, project: ftll.protocol.Project)
     needs { std.os.Libc } fails { ftll.protocol.RpcError, std.os.Errno } {
-    if project.trust == .WithoutProjectConfig { return }
+    if project.trust != .Undecided { return }
     let root = std.os.DirFd.open_dir_nofollow(path)?
     defer root.close_quiet()
     let config: Option<Option<ftll.protocol.RepoConfig>> = try ftll.scripts.load(root)
     if config is .Some(.Some(cfg)) {
         for script in cfg.scripts {
             if !script.run_on_worktree_create { continue }
-            if project.trust == .Undecided {
-                fail ftll.protocol.RpcError { code: .Untrusted, message: "This project runs setup scripts when creating worktrees. Choose whether to trust it first." }
-            }
-            fail unsupported_feature("Worktree setup scripts need the terminal service")
+            fail ftll.protocol.RpcError { code: .Untrusted, message: "This project runs setup scripts when creating worktrees. Choose whether to trust it first." }
         }
     }
 }

@@ -37,6 +37,7 @@ priv fn observe_commits(mut run: Scheduler, db: ftll.store.Db, before: i64, now:
             .RunFinished { thread, run: id, .. } if !id.value.starts_with("run_autopilot_") => GitCapture { thread: thread.clone(), seq, run: .Some(id.clone()) }
             _ => continue
         }
+        if job.run.is_some() { run.upkeep.push((job.thread.clone(),false)) }
         run.captures.push_back(move job)
     }
 }

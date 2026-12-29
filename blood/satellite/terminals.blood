@@ -1,12 +1,22 @@
 namespace ftll.satellite
 
+priv bundle ShellHost = { std.sys.Threads, std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.Env, pty.PtySys, ftll.terminals.JobControl }
+
 priv linear struct ShellHandle {
+    pid: u32 = 0
+    poll: u64 = std.u64.MAX
+    interval: u64 = 250000000
+    script: Option<ftll.protocol.ScriptRun> = .None
+    starting: Option<ftll.protocol.RequestId> = .None
     info: ftll.protocol.TerminalInfo
     sender: std.sync.Sink<TerminalCall>
     worker: std.sys.Thread<()>
 }
 
 priv linear struct Shells {
+    errors: Map<ftll.protocol.ThreadId,str> = Map.new()
+    scripts: ScriptQueue = ScriptQueue {}
+    closing: Map<ftll.protocol.ThreadId,(ftll.protocol.TerminalId,ftll.protocol.RequestId,bool)> = Map.new()
     slots: ftll.terminals.Slots = ftll.terminals.Slots.new()
     live: Vec<ShellHandle> = Vec.new_linear<ShellHandle>()
 }
@@ -24,20 +34,32 @@ priv fn close_shells(move shells: Shells) {
     Vec.drain_with(move live) { move handle => join_shell(move handle) }
 }
 
-priv fn terminal_state(mut shells: Shells, thread: ftll.protocol.ThreadId, id: ftll.protocol.TerminalId, state: Option<ftll.protocol.TerminalInfo>)
-    fails { ftll.store.Error } {
+priv fn terminal_state(mut shells: Shells, thread: ftll.protocol.ThreadId, id: ftll.protocol.TerminalId, state: Option<ftll.protocol.TerminalInfo>, pid: u32)
+    -> Option<(ftll.protocol.RequestId,Option<ftll.protocol.ScriptRun>)> fails { ftll.store.Error } {
     for i in 0..shells.live.len_linear() {
         if shells.live.view_linear()[i].info.thread != thread || shells.live.view_linear()[i].info.id != id { continue }
         let handle = shells.live.swap_remove(i) catch { _ => fail .Invalid }
+        let started: Option<(ftll.protocol.RequestId,Option<ftll.protocol.ScriptRun>)> = .None
+        if handle.starting is .Some(request) {
+            started = .Some((request.clone(),if state.is_some() { handle.script.clone() } else { .None }))
+            handle.starting = .None
+        }
+        if state.is_none() && handle.pid == 0 && handle.script.is_some() && started.is_none() {
+            shells.errors.insert(thread.clone(),"Could not start a shell for this script")
+        }
         if state is .Some(info) {
+            if handle.pid == 0 && handle.script.is_some() { handle.poll = 0 }
+            handle.pid = pid
+            if info.status is .Exited { .. } { handle.poll = std.u64.MAX }
             handle.info = info.clone()
             shells.live.push_linear(move handle)
         } else {
             shells.slots.release(thread,id)
             join_shell(move handle)
         }
-        return
+        return move started
     }
+    .None
 }
 
 priv fn retire_shells(shells: Shells, thread: ftll.protocol.ThreadId) {
@@ -93,6 +115,14 @@ priv fn terminal_call(mut shells: Shells, listener: Listener, db: ftll.store.Db,
     let .Some(start) = open else { fail ftll.protocol.RpcError { code: .NotFound, message: "No such terminal" } }
     refuse_moving(db,thread)?
     let root = file_root(db,.Thread(thread.clone()))?
+    spawn_terminal(mut shells,listener,thread,id,root,size,start,.Some(call),.None,.None)?
+    .None
+}
+
+priv fn spawn_terminal(mut shells: Shells, listener: Listener, thread: ftll.protocol.ThreadId, id: ftll.protocol.TerminalId,
+    root: FileRoot, size: ftll.protocol.TerminalSize, start: ftll.protocol.TerminalOpen, call: Option<TerminalCall>,
+    script: Option<ftll.protocol.ScriptRun>, starting: Option<ftll.protocol.RequestId>)
+    needs { ShellHost } fails { ftll.protocol.RpcError } {
     let shell = std.sys.Env.var("SHELL") ?? "/bin/sh"
     if !shell.starts_with("/") || shell.contains("\0") { fail move_conflict("Expected an absolute login shell path") }
     let name = std.path.file_name(shell) ?? "shell"
@@ -102,15 +132,15 @@ priv fn terminal_call(mut shells: Shells, listener: Listener, db: ftll.store.Db,
     if !reserved { fail move_conflict("Terminal already starting") }
     let calls = std.sync.Channel.new<TerminalCall>(64)
     let sender = calls.sink()
-    let _ = sender.try_send(move call)
+    if call is .Some(initial) { let _ = sender.try_send(initial) }
     let local: Option<ConstructRpc> = if !listener.local.is_empty_linear() {
         let host = listener.local.view_linear()[0]
         .Some(ConstructRpc { calls: host.calls.share(), wake: host.wake.share() })
     } else { .None }
-    let worker = ShellWorker { local: move local, info: info.clone(), root: move root, program: move shell, calls: move calls,
+    let worker = ShellWorker { local: move local, info: info.clone(), root: root.clone(), program: move shell, calls: move calls,
         output: listener.events(), rpc: listener.rpc() }
     match std.sys.Thread.spawn(move worker,{ move input => shell_thread(move input) }) {
-        .Ok(handle) => shells.live.push_linear(ShellHandle { info: move info, sender: move sender, worker: move handle })
+        .Ok(handle) => shells.live.push_linear(ShellHandle { script: script.clone(), starting: starting.clone(), info: move info, sender: move sender, worker: move handle })
         .Err(err) => {
             release_shell(move err.arg)
             std.sync.Sink.release(move sender)
@@ -118,5 +148,4 @@ priv fn terminal_call(mut shells: Shells, listener: Listener, db: ftll.store.Db,
             fail ftll.protocol.RpcError.internal("Could not start a terminal worker")
         }
     }
-    .None
 }

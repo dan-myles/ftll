@@ -1,0 +1,49 @@
+namespace ftll.satellite
+
+test "Automatic scripts lose their authority when trust or the checkout changes" {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite } {
+        let root = std.r#test.TempDir.new()?
+        defer root.close_quiet()
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let id = ftll.protocol.ThreadId { value: "t1" }
+        let dir = resolve_project(root.path())?
+        std.sys.write_text("$dir/ftll.json",r#"{"scripts":[{"name":"Build","command":"make","runOnWorktreeCreate":true,"runOnSettle":true,"stopOnSettle":true}]}"#)?
+        let _ = db.execute("UPDATE projects SET json=json_set(json,'$.path',?1,'$.trust','trusted')",[.Text(dir.clone())])?
+        let .Some(local) = upkeep_plan(db,id,false)? else { fail ftll.store.Error.Invalid }
+        let actions = read_upkeep(local,1)?
+        assert actions.start.is_empty() && actions.stop.len() == 1
+        let workspace = ftll.protocol.Workspace { path: dir.clone(), worktree: true }
+        let _ = db.execute("UPDATE threads SET json=json_set(json,'$.workspace',json(?1))",[.Text(std.json.encode(workspace))])?
+        let .Some(setup) = upkeep_plan(db,id,true)? else { fail ftll.store.Error.Invalid }
+        let .Some(settle) = upkeep_plan(db,id,false)? else { fail ftll.store.Error.Invalid }
+        assert read_upkeep(setup,2)?.start[0].open.command == .Some("make")
+        assert read_upkeep(settle,3)?.start[0].open.command == .Some("make && exit")
+        assert still_current(db,setup)?
+        db.batch("UPDATE projects SET json=json_set(json,'$.trust','undecided')")?
+        assert !still_current(db,setup)? && !still_current(db,settle)?
+        assert upkeep_plan(db,id,true)?.is_none()
+        db.batch("UPDATE projects SET json=json_set(json,'$.trust','trusted'); UPDATE threads SET json=json_remove(json,'$.workspace')")?
+        assert !still_current(db,setup)? && !still_current(db,settle)?
+    }
+}
+
+test "An uncertain script launch survives reopening and only its first outcome can replace it" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let root = std.r#test.TempDir.new()?
+        defer root.close_quiet()
+        let file = std.path.join(root.path(),"scripts.sqlite")
+        let key = ftll.protocol.RequestId { value: "script-start" }
+        {
+            let initial = ftll.store.open(file,[satellite_subject()])?
+            defer ftll.store.close(move initial)
+            initial.save_receipt(key.value,uncertain_script())?
+        }
+        let db = ftll.store.open(file,[satellite_subject()])?
+        defer ftll.store.close(move db)
+        assert db.receipt(key.value)? == .Some(uncertain_script())
+        let first = settle_script(db,key,.Ok(.Core(.Accepted)))?
+        assert settle_script(db,key,.Err(move_conflict("late failure")))? == first
+    }
+}

@@ -74,7 +74,7 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
                 notify_reader(mut run,lanes,index)?
             }
         }
-        .TerminalState(_,_,_) | .Changed | .Upgrade(_) => fail ftll.store.Error.Invalid
+        .TerminalState(_,_,_,_) | .Changed | .Upgrade(_) => fail ftll.store.Error.Invalid
     }
     if job is .Open(slot,.Commander,_) {
         run.fleet.commander = .Some(slot)
@@ -165,7 +165,9 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
             observe_commits(mut run,db,seq,now)?
             for index in 0..lanes.len() { notify_reader(mut run,lanes,index)? }
         }
-        let wake = std.num.min(run.activity.wake,run.busy.wake)
+        advance_scripts(mut shells,listener,db,now)?
+        let ports = std.num.min(shells.scripts.deadline,poll_scripts(mut shells,queue,now)?)
+        let wake = std.num.min(ports,std.num.min(run.activity.wake,run.busy.wake))
         for request in run.stopping.keys_view() {
             if run.stopping.lookup(request) is .Some(deadline) { wake = std.num.min(wake,deadline) }
         }
@@ -197,8 +199,57 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
             if finish_update(run,listener,db,update,result)? { return }
             continue
         }
-        if job is .TerminalState(thread,id,info) {
-            terminal_state(mut shells,thread,id,info)?
+        if job is .Done(.Prepared(request,.Ok(.Script(action)))) {
+            run.active -= 1
+            let result = script_result(mut shells,listener,db,request,action) catch {
+                ftll.protocol.RpcError { code, message } => {
+                    let error = ftll.protocol.RpcError { code, message: message.clone() }
+                    let outcome = if action is .List(_,_) { "{\"Err\":${std.json.encode(error)}}" }
+                        else { settle_script(db,request,.Err(move error))? }
+                    complete(mut run,listener,request,outcome)?
+                    schedule(mut run,db,listener,queue,std.sys.Clock.wall().ns/1000000)?
+                    continue
+                }
+                e => fail e
+            }
+            if result is .Some(reply) {
+                let outcome = if action is .List(_,_) { "{\"Ok\":${std.json.encode(reply)}}" }
+                    else { settle_script(db,request,.Ok(reply.clone()))? }
+                complete(mut run,listener,request,outcome)?
+            }
+            schedule(mut run,db,listener,queue,std.sys.Clock.wall().ns/1000000)?
+            continue
+        }
+        if job is .Done(.Upkeep(plan,result)) {
+            accept_upkeep(mut shells,listener,db,plan,result)?
+            continue
+        }
+        if job is .Done(.Ports(pid,created,found)) {
+            update_ports(mut shells,pid,created,found,std.sys.Clock.now())?
+            continue
+        }
+        if job is .TerminalState(thread,id,info,pid) {
+            let started = terminal_state(mut shells,thread,id,info,pid)?
+            if info.is_none() && shells.closing.lookup(thread) is .Some((terminal,request,restart)) && terminal == id {
+                let _ = shells.closing.remove(thread)
+                if restart {
+                    // The old actor is gone. Re-read config and trust before opening another shell.
+                    run.state.release(thread,request)
+                    run.waiting.push_front(request.clone())
+                } else {
+                    let outcome = settle_script(db,request,.Ok(.Core(.Accepted)))?
+                    complete(mut run,listener,request,outcome)?
+                }
+                schedule(mut run,db,listener,queue,std.sys.Clock.wall().ns/1000000)?
+            }
+            if started is .Some((request,script)) {
+                let reply: Result<ftll.protocol.Reply,ftll.protocol.RpcError> = if script is .Some(entry) {
+                    .Ok(.Repo(.ScriptRun { run: entry.clone() }))
+                } else { .Err(move_conflict("Could not start a shell in this workspace")) }
+                let outcome = settle_script(db,request,reply)?
+                complete(mut run,listener,request,outcome)?
+                schedule(mut run,db,listener,queue,std.sys.Clock.wall().ns/1000000)?
+            }
             continue
         }
         if job is .Read(.Blob(slot,id,request)) && terminal_request(request) {
@@ -214,6 +265,15 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
             continue
         }
         handle_job(mut run,lanes,db,listener,queue,job)?
-        while (try run.retired.pop()) is .Ok(thread) { retire_shells(shells,thread) }
+        if !run.upkeep.is_empty() {
+            let jobs = std.mem.replace(mut run.upkeep,[])
+            for (thread,setup) in jobs {
+                let plan = upkeep_plan(db,thread,setup) catch { ftll.protocol.RpcError { .. } => continue, e => fail e }
+                if plan is .Some(action) && queue.try_send(.Upkeep(action.clone())) is .Err(_) {
+                    shells.errors.insert(thread.clone(),"No worker was available for automatic scripts")
+                }
+            }
+        }
+        while (try run.retired.pop()) is .Ok(thread) { let _ = shells.errors.remove(thread); retire_shells(shells,thread) }
     }
 }

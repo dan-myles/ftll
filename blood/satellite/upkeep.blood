@@ -1,0 +1,112 @@
+namespace ftll.satellite
+
+priv struct Upkeep {
+    thread: ftll.protocol.ThreadId
+    project: ftll.protocol.ProjectId
+    root: FileRoot
+    trusted: bool
+    setup: bool
+}
+
+priv struct UpkeepActions {
+    stop: Vec<ftll.protocol.TerminalId> = []
+    start: Vec<ftll.scripts.Launch> = []
+}
+
+priv struct ScriptQueue {
+    waiting: std.VecDeque<(Upkeep,ftll.scripts.Launch)> = std.VecDeque.new()
+    active: Option<(ftll.protocol.ThreadId,ftll.protocol.TerminalId)> = .None
+    deadline: u64 = std.u64.MAX
+}
+
+priv fn upkeep_plan(db: ftll.store.Db, id: ftll.protocol.ThreadId, setup: bool) -> Option<Upkeep>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let owner = changing(db,id)?
+    if owner.workspace is .Some(work) && !work.repositories.is_empty() { return .None }
+    let project = project_record(db,owner.project)?
+    let root = file_root(db,.Thread(id.clone()))?
+    let trusted = project.trust == .Trusted
+    if setup && (!trusted || !root.worktree) { return .None }
+    .Some(Upkeep { thread: id.clone(), project: owner.project.clone(), root: move root, trusted, setup })
+}
+
+priv fn read_upkeep(plan: Upkeep, at: i64) -> UpkeepActions
+    needs { std.sys.Fs, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let .Some(cfg) = script_config(plan.root)? else { return UpkeepActions {} }
+    let actions = UpkeepActions {}
+    let why: ftll.protocol.Why = if plan.setup { .WorktreeCreated } else { .Settled }
+    for script in cfg.scripts {
+        if !plan.setup && script.stop_on_settle { actions.stop.push(script.terminal()) }
+        if !plan.trusted || !plan.root.worktree { continue }
+        if !(if plan.setup { script.run_on_worktree_create } else { script.run_on_settle }) { continue }
+        let launch = ftll.scripts.launch(script,true,why,at) catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid automatic script command") }
+        actions.start.push(move launch)
+    }
+    move actions
+}
+
+priv fn still_current(db: ftll.store.Db, plan: Upkeep) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let current = upkeep_plan(db,plan.thread,plan.setup) catch { ftll.protocol.RpcError { .. } => return false, e => fail e }
+    current is .Some(now) && now.project == plan.project && now.root.path == plan.root.path &&
+        now.root.worktree == plan.root.worktree && now.trusted == plan.trusted
+}
+
+priv fn start_upkeep(mut shells: Shells, listener: Listener, plan: Upkeep, launch: ftll.scripts.Launch)
+    -> bool needs { ShellHost } {
+    let result = try spawn_terminal(mut shells,listener,plan.thread,launch.run.terminal,plan.root,launch.size,launch.open,.None,
+        .Some(launch.run.clone()),.None)
+    if result is .Err(error) {
+        shells.errors.insert(plan.thread.clone(),error.message.clone())
+        return false
+    }
+    true
+}
+
+priv fn accept_upkeep(mut shells: Shells, listener: Listener, db: ftll.store.Db, plan: Upkeep, result: Result<UpkeepActions,ftll.protocol.RpcError>)
+    needs { ShellHost, ftll.store.Sqlite } fails { ftll.store.Error } {
+    if !still_current(db,plan)? { return }
+    let _ = shells.errors.remove(plan.thread)
+    if result is .Err(error) { shells.errors.insert(plan.thread.clone(),error.message.clone()); return }
+    let .Ok(actions) = result else { return }
+    for handle in shells.live.view_linear() {
+        if handle.info.thread == plan.thread && actions.stop.contains(handle.info.id) { handle.sender.close() }
+    }
+    for launch in actions.start {
+        if plan.setup {
+            if !start_upkeep(mut shells,listener,plan,launch) { break }
+        } else {
+            shells.scripts.waiting.push_back((plan.clone(),launch.clone()))
+        }
+    }
+}
+
+// A waiting script never occupies a worker or holds up another thread's commands.
+priv fn advance_scripts(mut shells: Shells, listener: Listener, db: ftll.store.Db, now: u64)
+    needs { ShellHost, ftll.store.Sqlite } fails { ftll.store.Error } {
+    if shells.scripts.active is .Some((thread,id)) {
+        for handle in shells.live.view_linear() {
+            if handle.info.thread != thread || handle.info.id != id { continue }
+            if handle.info.status is .Running && now < shells.scripts.deadline { return }
+            if handle.info.status is .Exited { code: .Some(0) } { handle.sender.close() }
+        }
+        shells.scripts.active = .None
+        shells.scripts.deadline = std.u64.MAX
+    }
+    while shells.scripts.waiting.pop_front() is .Some((plan,launch)) {
+        if !still_current(db,plan)? { continue }
+        let exists = false
+        for handle in shells.live.view_linear() {
+            if handle.info.thread != plan.thread || handle.info.id != launch.run.terminal { continue }
+            if handle.info.status is .Exited { .. } {
+                handle.sender.close()
+                shells.scripts.waiting.push_front((plan.clone(),launch.clone()))
+                return
+            }
+            exists = true
+        }
+        if exists || !start_upkeep(mut shells,listener,plan,launch) { continue }
+        shells.scripts.active = .Some((plan.thread.clone(),launch.run.terminal.clone()))
+        shells.scripts.deadline = now+ftll.scripts.SETTLE_SECONDS*1000000000
+        return
+    }
+}

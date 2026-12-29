@@ -18,6 +18,8 @@ priv enum Work {
     Search(GrepJob)
     InstallTools
     LookScenes(bool)
+    Upkeep(Upkeep)
+    Ports(u32,i64)
     GitCapture(GitCapture,GitQuery)
     Reload
     Stage(UpdateRequest)
@@ -40,6 +42,8 @@ priv enum Work {
 priv enum Completion {
     Tool(ftll.protocol.fleet.ToolState)
     ScenesChecked(bool)
+    Upkeep(Upkeep,Result<UpkeepActions,ftll.protocol.RpcError>)
+    Ports(u32,i64,Option<Vec<u16>>)
     Captured(GitCapture,Option<str>)
     Reloaded(bool)
     Staged(UpdateRequest,Result<PreparedUpdate,ftll.protocol.RpcError>)
@@ -60,6 +64,11 @@ priv enum Completion {
 priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, limit: Option<ftll.protocol.RuntimeMode>) -> Option<Completion>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices } {
     match work {
+        .Upkeep(plan) => .Some(.Upkeep(plan.clone(),try read_upkeep(plan,std.sys.Clock.wall().ns/1000000)))
+        .Ports(pid,created) => {
+            let ports: Option<Vec<u16>> = try ftll.scripts.listening(pid)
+            .Some(.Ports(pid,created,move ports))
+        }
         .GitCapture(job,query) => {
             let tree: Option<str> = try capture_workspace(data,job,query)
             .Some(.Captured(job.clone(),move tree))

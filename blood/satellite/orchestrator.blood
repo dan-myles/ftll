@@ -28,6 +28,7 @@ pub fn Orchestrator.release(mut state: Orchestrator, thread: ftll.protocol.Threa
 }
 
 pub struct PreparedThread {
+    priv setup: bool = false
     pub thread: ftll.protocol.Thread
     pub session: ftll.backend.SessionId
     priv scratch: bool = false
