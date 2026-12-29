@@ -1,0 +1,345 @@
+namespace ftll.design
+
+pub struct Palette {
+    pub background: ui.Color
+    pub foreground: ui.Color
+    pub sidebar: ui.Color
+    pub card: ui.Color
+    pub well: ui.Color
+    pub border: ui.Color
+    pub input: ui.Color
+    pub muted_foreground: ui.Color
+    pub faint_foreground: ui.Color
+    pub signal: ui.Color
+    pub signal_fill: ui.Color
+    pub live: ui.Color
+    pub pink: ui.Color
+    pub destructive: ui.Color
+    pub card_foreground: ui.Color
+    pub popover: ui.Color
+    pub popover_foreground: ui.Color
+    pub primary: ui.Color
+    pub primary_foreground: ui.Color
+    pub secondary: ui.Color
+    pub secondary_foreground: ui.Color
+    pub muted: ui.Color
+    pub accent: ui.Color
+    pub accent_foreground: ui.Color
+    pub ring: ui.Color
+    pub signal_foreground: ui.Color
+    pub live_foreground: ui.Color
+    pub sidebar_foreground: ui.Color
+    pub sidebar_primary: ui.Color
+    pub sidebar_primary_foreground: ui.Color
+    pub sidebar_accent: ui.Color
+    pub sidebar_accent_foreground: ui.Color
+    pub sidebar_border: ui.Color
+    pub sidebar_ring: ui.Color
+    pub chart_1: ui.Color
+    pub chart_2: ui.Color
+    pub chart_3: ui.Color
+    pub chart_4: ui.Color
+    pub chart_5: ui.Color
+    pub silver: ui.Color
+    pub copper: ui.Color
+    pub sage: ui.Color
+}
+
+pub fn palette(dark: bool) -> Palette {
+    let background = ui.Color.from_rgb(if dark { 0x0B0C0E } else { 0xF8F7F4 }, 1.0)
+    let foreground = ui.Color.from_rgb(if dark { 0xECEAE4 } else { 0x121417 }, 1.0)
+    let sidebar = ui.Color.from_rgb(if dark { 0x121417 } else { 0xECEAE4 }, 1.0)
+    let card = ui.Color.from_rgb(if dark { 0x1A1D21 } else { 0xFFFFFF }, 1.0)
+    let border = ui.Color.from_rgb(if dark { 0x25292E } else { 0xD9D8D4 }, 1.0)
+    let muted_foreground = ui.Color.from_rgb(if dark { 0x9A9DA2 } else { 0x555960 }, 1.0)
+    let signal_fill = ui.Color.from_rgb(0xFFB224, 1.0)
+    let signal = if dark { signal_fill } else { ui.Color.from_rgb(0x845700, 1.0) }
+    let live = ui.Color.from_rgb(if dark { 0x7FE3B2 } else { 0x116747 }, 1.0)
+    let destructive = ui.Color.from_rgb(if dark { 0xFF6B5B } else { 0xAD352C }, 1.0)
+    let accent = foreground.with_alpha(0.07)
+    let ring = foreground.with_alpha(0.5)
+    Palette {
+        background,
+        foreground,
+        sidebar,
+        card,
+        border,
+        muted_foreground,
+        signal,
+        signal_fill,
+        live,
+        destructive,
+        pink: ui.Color.from_rgb(if dark { 0xFF5FA2 } else { 0xAE2664 }, 1.0),
+        well: ui.Color.from_rgb(if dark { 0x08090A } else { 0xE6E5E1 }, 1.0),
+        input: ui.Color.from_rgb(if dark { 0x363B42 } else { 0xB6B8BA }, 1.0),
+        faint_foreground: ui.Color.from_rgb(if dark { 0x62666C } else { 0x676B70 }, 1.0),
+        card_foreground: foreground,
+        popover: card.with_alpha(0.66),
+        popover_foreground: foreground,
+        primary: foreground,
+        primary_foreground: background,
+        secondary: card,
+        secondary_foreground: foreground,
+        muted: sidebar,
+        accent,
+        accent_foreground: foreground,
+        ring,
+        signal_foreground: if dark { background } else { ui.Color.from_rgb(0x060400, 1.0) },
+        live_foreground: background,
+        sidebar_foreground: foreground,
+        sidebar_primary: foreground,
+        sidebar_primary_foreground: background,
+        sidebar_accent: accent,
+        sidebar_accent_foreground: foreground,
+        sidebar_border: border,
+        sidebar_ring: ring,
+        chart_1: live,
+        chart_2: signal,
+        chart_3: ui.Color.from_rgb(if dark { 0x8FB8FF } else { 0x305DA5 }, 1.0),
+        chart_4: destructive,
+        chart_5: muted_foreground,
+        silver: ui.Color.from_rgb(if dark { 0xB4B8BE } else { 0x5D6168 }, 1.0),
+        copper: ui.Color.from_rgb(if dark { 0xEFA27D } else { 0x9C4A22 }, 1.0),
+        sage: ui.Color.from_rgb(if dark { 0xBCD7AE } else { 0x3D6B38 }, 1.0),
+    }
+}
+
+@derive(Copy, Eq) pub enum Texture { Full, Quiet, Off }
+@derive(Copy, Eq) pub enum Language { English, Spanish }
+@derive(Copy, Eq) pub enum Status { Waiting, Running, Online, Failed, Done, Offline, Idle }
+
+pub struct Theme {
+    pub dark: bool
+    pub reduced_motion: bool = false
+    pub solid: bool = false
+    pub blur: bool = true
+    pub text_scale: f32 = 1.0
+    pub texture: Texture = .Full
+    pub language: Language = .English
+    pub palette: Palette
+    pub base: ui.Color
+    pub raised: ui.Color
+    pub well: ui.Color
+    pub bubble: ui.Color
+    pub panel: ui.Color
+    pub line: ui.Color
+    pub line_strong: ui.Color
+    pub ink: ui.Color
+    pub ink2: ui.Color
+    pub ink3: ui.Color
+    pub signal: ui.Color
+    pub signal_mark: ui.Color
+    pub on_signal: ui.Color
+    pub signal_wash: ui.Color
+    pub live: ui.Color
+    pub failure: ui.Color
+    pub merged: ui.Color
+    pub ok: ui.Color
+    pub action: ui.Color
+    pub on_action: ui.Color
+    pub hover: ui.Color
+    pub row_ground: ui.Color
+    pub press: ui.Color
+    pub select: ui.Color
+    pub text_select: ui.Color
+    pub add_bg: ui.Color
+    pub del_bg: ui.Color
+    pub scrim: ui.Color
+    pub rail: ui.Color
+    pub float: ui.Color
+    pub shadow: ui.Color
+    pub dither_lo: ui.Color
+    pub dither_hi: ui.Color
+    pub flow_0: ui.Color
+    pub flow_1: ui.Color
+    pub flow_2: ui.Color
+    pub flow_3: ui.Color
+    pub flow_4: ui.Color
+    pub flow_5: ui.Color
+}
+
+pub fn theme(dark: bool) -> Theme {
+    let p = palette(dark)
+    if dark {
+        let ink = p.foreground
+        let ok = ui.Color { r: 0.33730606, g: 0.59764664, b: 0.39226438, a: 1.0 }
+        let failure = p.destructive
+        let signal = p.signal
+        let action = p.primary
+        Theme {
+            dark,
+            base: p.background,
+            raised: p.card,
+            well: p.well,
+            bubble: p.card,
+            panel: p.sidebar,
+            line: p.border,
+            // An opaque edge throughout the transition from a rule to a selected field.
+            line_strong: p.input,
+            ink,
+            ink2: ui.Color.from_rgb(0xC9C8C3, 1.0),
+            ink3: p.muted_foreground,
+            signal,
+            signal_mark: signal,
+            on_signal: p.signal_foreground,
+            signal_wash: signal.with_alpha(0.07),
+            live: p.live,
+            failure,
+            merged: ui.Color { r: 0.51312470, g: 0.46658727, b: 0.62264448, a: 1.0 },
+            ok,
+            flow_0: ui.Color { r: 0.72900000, g: 0.72900000, b: 0.72900000, a: 1.0 },
+            flow_1: ui.Color { r: 0.23614020, g: 0.59133999, b: 0.31306541, a: 1.0 },
+            flow_2: ui.Color { r: 0.28749600, g: 0.28749600, b: 0.28749600, a: 1.0 },
+            flow_3: ui.Color { r: 0.18187035, g: 0.57602085, b: 0.57197727, a: 1.0 },
+            flow_4: ui.Color { r: 0.19146520, g: 0.47857357, b: 0.84395279, a: 1.0 },
+            flow_5: ui.Color { r: 0.55578925, g: 0.34839667, b: 0.75211987, a: 1.0 },
+            action,
+            on_action: p.primary_foreground,
+            hover: ui.Color.from_rgb(0xffffff, 1.0).with_alpha(0.045),
+            row_ground: ui.Color.clear(),
+            press: ui.Color.from_rgb(0xffffff, 1.0).with_alpha(0.08),
+            select: p.accent,
+            text_select: ink.with_alpha(0.2),
+            add_bg: ok.with_alpha(0.12),
+            del_bg: failure.with_alpha(0.12),
+            scrim: ui.Color { r: 0.00100000, g: 0.00100000, b: 0.00100000, a: 0.32 },
+            rail: ui.Color { r: 0.00000000, g: 0.00000000, b: 0.00000000, a: 0.16 },
+            float: p.card.with_alpha(0.90),
+            shadow: ui.Color.from_rgb(0, 1.0),
+            dither_lo: ui.Color { r: 0.17936836, g: 0.17559218, b: 0.16556805, a: 0.55 },
+            dither_hi: ui.Color { r: 0.56424835, g: 0.55127808, b: 0.51693507, a: 0.85 },
+            palette: move p,
+        }
+    } else {
+        let ink = ui.Color.from_rgb(0x171816, 1.0)
+        let ok = ui.Color { r: 0.02954769, g: 0.11241690, b: 0.04792567, a: 1.0 }
+        let failure = ui.Color { r: 0.32874362, g: 0.04852858, b: 0.03851140, a: 1.0 }
+        let signal = p.signal
+        let action = ui.Color.from_rgb(0x1b1c19, 1.0)
+        Theme {
+            dark,
+            base: ui.Color.from_rgb(0xf7f6f1, 1.0),
+            raised: ui.Color.from_rgb(0xffffff, 1.0),
+            well: ui.Color.from_rgb(0xe4e3dd, 1.0),
+            bubble: ui.Color.from_rgb(0xe5e5df, 1.0),
+            panel: ui.Color.from_rgb(0xefeee9, 1.0),
+            line: ink.with_alpha(0.13),
+            line_strong: ink.with_alpha(0.27),
+            ink,
+            ink2: ui.Color.from_rgb(0x40413c, 1.0),
+            ink3: ui.Color.from_rgb(0x575953, 1.0),
+            signal,
+            signal_mark: ui.Color.from_rgb(0xB57300, 1.0),
+            on_signal: p.signal_foreground,
+            signal_wash: p.signal_fill.with_alpha(0.18),
+            live: ui.Color.from_rgb(0x252727, 1.0),
+            failure,
+            merged: ui.Color { r: 0.11290451, g: 0.09180089, b: 0.16278649, a: 1.0 },
+            ok,
+            flow_0: ui.Color { r: 0.02700000, g: 0.02700000, b: 0.02700000, a: 1.0 },
+            flow_1: ui.Color { r: 0.02622234, g: 0.19655226, b: 0.06495588, a: 1.0 },
+            flow_2: ui.Color { r: 0.16637500, g: 0.16637500, b: 0.16637500, a: 1.0 },
+            flow_3: ui.Color { r: -0.00187984, g: 0.19000410, b: 0.19088123, a: 1.0 },
+            flow_4: ui.Color { r: 0.00489329, g: 0.13868882, b: 0.36323124, a: 1.0 },
+            flow_5: ui.Color { r: 0.18816472, g: 0.07463731, b: 0.30377893, a: 1.0 },
+            action,
+            on_action: ui.Color.from_rgb(0xfffefa, 1.0),
+            hover: ink.with_alpha(0.04),
+            row_ground: ui.Color.clear(),
+            press: ink.with_alpha(0.075),
+            select: ink.with_alpha(0.085),
+            text_select: ink.with_alpha(0.2),
+            add_bg: ok.with_alpha(0.11),
+            del_bg: failure.with_alpha(0.10),
+            scrim: ui.Color { r: 0.02964531, g: 0.02676861, b: 0.02142111, a: 0.16 },
+            rail: ui.Color { r: 0.02964531, g: 0.02676861, b: 0.02142111, a: 0.035 },
+            float: ui.Color.from_rgb(0xffffff, 1.0).with_alpha(0.90),
+            shadow: ui.Color { r: 0.03240019, g: 0.02642687, b: 0.01633425, a: 1.0 },
+            dither_lo: ui.Color { r: 0.22030576, g: 0.21597462, b: 0.20445629, a: 0.5 },
+            dither_hi: ui.Color { r: 0.06669632, g: 0.06396537, b: 0.05690390, a: 0.75 },
+            palette: move p,
+        }
+    }
+}
+
+pub fn Theme.status(t: Theme, state: Status) -> ui.Color {
+    match state {
+        .Waiting => t.signal_mark
+        .Running => t.live
+        .Online => t.live
+        .Failed => t.failure
+        _ => t.ink3
+    }
+}
+
+pub fn Theme.word(t: Theme, english: str) -> str {
+    if t.language == .English { return english.clone() }
+    match english {
+
+        ", checks failing" => ", verificaciones fallidas"
+        ", checks passing" => ", verificaciones correctas"
+        ", checks running" => ", verificaciones en curso"
+        "Allow once" => "Permitir una vez"
+        "Allowed once" => "Permitido una vez"
+        "Always in this thread" => "Siempre en este hilo"
+        "Cancel" => "Cancelar"
+        "Command palette" => "Paleta de comandos"
+        "Construct" => "Constructo"
+        "Construct · Another machine" => "Constructo · Otro equipo"
+        "Copy" => "Copiar"
+        "Denied" => "Denegado"
+        "Deny" => "Denegar"
+        "Drop to attach" => "Suelta para adjuntar"
+        "Edit" => "Editar"
+        "Fork" => "Bifurcar"
+        "Message" => "Mensaje"
+        "More" => "Más"
+        "New thread with this text" => "Nuevo hilo con este texto"
+        "No longer waiting" => "Ya no está esperando"
+        "Nothing matches." => "No hay coincidencias."
+        "Open" => "Abrir"
+        "Open beside" => "Abrir al lado"
+        "Or answer in your own words" => "O responde con tus propias palabras"
+        "Phrase" => "Frase"
+        "Pull request" => "Solicitud de cambio"
+        "QR code of the pairing link" => "Código QR del enlace de vinculación"
+        "Queued, goes in after this turn" => "En cola para después de este turno"
+        "Search" => "Buscar"
+        "Search or run" => "Buscar o ejecutar"
+        "Search threads, swarms, commands" => "Buscar hilos, enjambres o comandos"
+        "Send" => "Enviar"
+        "Send edit" => "Enviar cambio"
+        "Side panel" => "Panel lateral"
+        "Stop" => "Detener"
+        "The agent stopped waiting. Ask it again from the composer." => {
+            "El agente dejó de esperar. Vuelve a pedírselo en el cuadro de mensaje."
+            }
+        "Waiting on you" => "Pendiente de ti"
+        "You answered:" => "Respondiste:"
+        "You chose" => "Elegiste"
+        "Your answer" => "Tu respuesta"
+        "closed" => "cerrada"
+        "done" => "terminado"
+        "draft" => "borrador"
+        "failed" => "error"
+        "idle" => "inactivo"
+        "landed" => "finalizados"
+        "load, last hour" => "carga de la última hora"
+        "merged" => "integrada"
+        "of" => "de"
+        "offline" => "sin conexión"
+        "open" => "abierta"
+        "running" => "en curso"
+        "waiting" => "en espera"
+        "steps" => "pasos"
+        "writing" => "escribiendo"
+        "agent" => "agente"
+        "agents" => "agentes"
+        "paused" => "en pausa"
+        "online" => "en línea"
+        "working" => "en curso"
+        "waiting on you" => "pendientes de ti"
+        "new" => "sin leer"
+                _ => english.clone()
+    }
+}

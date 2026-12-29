@@ -1,0 +1,99 @@
+namespace ftll.design
+
+pub const BRAND_FLEET_TITLE: ui.Font = ui.Font { size_pt: 30.0, line_height: 45.0, trim_line_height: false, face: 16, explicit_face: true, letter_spacing: -1.05, tabular_digits: false }
+pub const BRAND_PAGE_TITLE: ui.Font = ui.Font { size_pt: 32.0, line_height: 40.0, trim_line_height: false, face: 17, explicit_face: true, letter_spacing: -1.12, tabular_digits: false }
+pub const BRAND_SECTION: ui.Font = ui.Font { size_pt: 16.0, line_height: 24.0, trim_line_height: false, face: 18, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const BRAND_PANEL_TITLE: ui.Font = ui.Font { size_pt: 21.0, line_height: 32.0, trim_line_height: false, face: 19, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const BRAND_PROJECT_NAME: ui.Font = ui.Font { size_pt: 19.0, line_height: 29.0, trim_line_height: false, face: 16, explicit_face: true, letter_spacing: -0.532, tabular_digits: false }
+pub const BRAND_TITLE: ui.Font = ui.Font { size_pt: 20.0, line_height: 28.0, trim_line_height: false, face: 19, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const BRAND_BODY: ui.Font = ui.Font { size_pt: 15.0, line_height: 24.0, trim_line_height: false, face: 20, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const BRAND_CODE: ui.Font = ui.Font { size_pt: 13.0, line_height: 20.0, trim_line_height: false, face: 21, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_CAPTION: ui.Font = ui.Font { size_pt: 12.0, line_height: 20.0, trim_line_height: false, face: 20, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_UI: ui.Font = ui.Font { size_pt: 13.0, line_height: 20.0, trim_line_height: false, face: 22, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_UI_STRONG: ui.Font = ui.Font { size_pt: 13.0, line_height: 20.0, trim_line_height: false, face: 19, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_TEXT: ui.Font = ui.Font { size_pt: 14.0, line_height: 22.0, trim_line_height: false, face: 17, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_LABEL: ui.Font = ui.Font { size_pt: 14.0, line_height: 22.0, trim_line_height: false, face: 18, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_BODY: ui.Font = ui.Font { size_pt: 15.0, line_height: 24.0, trim_line_height: false, face: 20, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_BODY_STRONG: ui.Font = ui.Font { size_pt: 15.0, line_height: 24.0, trim_line_height: false, face: 18, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_LEAD: ui.Font = ui.Font { size_pt: 18.0, line_height: 25.0, trim_line_height: false, face: 17, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_SUBHEAD: ui.Font = ui.Font { size_pt: 17.0, line_height: 24.0, trim_line_height: false, face: 23, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_HEADING: ui.Font = ui.Font { size_pt: 21.0, line_height: 28.0, trim_line_height: false, face: 17, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_HEADING_STRONG: ui.Font = ui.Font { size_pt: 21.0, line_height: 28.0, trim_line_height: false, face: 24, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_DISPLAY: ui.Font = ui.Font { size_pt: 30.0, line_height: 45.0, trim_line_height: false, face: 16, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_META_SMALL: ui.Font = ui.Font { size_pt: 11.0, line_height: 20.0, trim_line_height: false, face: 21, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_META: ui.Font = ui.Font { size_pt: 12.0, line_height: 20.0, trim_line_height: false, face: 21, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const FONT_CODE: ui.Font = ui.Font { size_pt: 13.0, line_height: 20.0, trim_line_height: false, face: 21, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_LIST_TITLE: ui.Font = ui.Font { size_pt: 14.0, line_height: 19.0, trim_line_height: false, face: 20, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_LIST_STRONG: ui.Font = ui.Font { size_pt: 14.0, line_height: 19.0, trim_line_height: false, face: 19, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_LIST_META: ui.Font = ui.Font { size_pt: 12.0, line_height: 17.0, trim_line_height: false, face: 21, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_GROUP: ui.Font = ui.Font { size_pt: 13.0, line_height: 17.0, trim_line_height: false, face: 19, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_BAR_TITLE: ui.Font = ui.Font { size_pt: 13.0, line_height: 20.0, trim_line_height: false, face: 19, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_RESULT_VALUE: ui.Font = ui.Font { size_pt: 28.0, line_height: 42.0, trim_line_height: false, face: 21, explicit_face: true, letter_spacing: -0.98, tabular_digits: false }
+pub const TEXT_CONTACT: ui.Font = ui.Font { size_pt: 30.0, line_height: 45.0, trim_line_height: false, face: 16, explicit_face: true, letter_spacing: -0.84, tabular_digits: false }
+pub const TEXT_DIAL: ui.Font = ui.Font { size_pt: 26.0, line_height: 39.0, trim_line_height: false, face: 17, explicit_face: true, letter_spacing: -0.65, tabular_digits: false }
+pub const TEXT_DEVICE_TITLE: ui.Font = ui.Font { size_pt: 21.0, line_height: 32.0, trim_line_height: false, face: 19, explicit_face: true, letter_spacing: -0.42, tabular_digits: false }
+pub const TEXT_FLEET_HEAD: ui.Font = ui.Font { size_pt: 29.0, line_height: 43.0, trim_line_height: false, face: 16, explicit_face: true, letter_spacing: -0.812, tabular_digits: false }
+pub const TEXT_SHEET_TITLE: ui.Font = ui.Font { size_pt: 25.0, line_height: 37.0, trim_line_height: false, face: 25, explicit_face: true, letter_spacing: -0.7, tabular_digits: false }
+pub const TEXT_ARTIFACT_TITLE: ui.Font = ui.Font { size_pt: 23.0, line_height: 35.0, trim_line_height: false, face: 16, explicit_face: true, letter_spacing: -0.644, tabular_digits: false }
+pub const TEXT_HOME_HEAD: ui.Font = ui.Font { size_pt: 32.0, line_height: 48.0, trim_line_height: false, face: 17, explicit_face: true, letter_spacing: -1.12, tabular_digits: false }
+pub const TEXT_HOME_SECTION: ui.Font = ui.Font { size_pt: 16.0, line_height: 24.0, trim_line_height: false, face: 18, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_HOME_ROW: ui.Font = ui.Font { size_pt: 15.0, line_height: 23.0, trim_line_height: false, face: 19, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_NEW_THREAD_HEAD: ui.Font = ui.Font { size_pt: 32.0, line_height: 40.0, trim_line_height: false, face: 17, explicit_face: true, letter_spacing: -1.12, tabular_digits: false }
+pub const TEXT_NEW_THREAD_TITLE: ui.Font = ui.Font { size_pt: 15.0, line_height: 23.0, trim_line_height: false, face: 19, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_NEW_THREAD_META: ui.Font = ui.Font { size_pt: 13.0, line_height: 20.0, trim_line_height: false, face: 20, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_NEW_THREAD_TIME: ui.Font = ui.Font { size_pt: 12.0, line_height: 18.0, trim_line_height: false, face: 21, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_EMPTY_HEAD: ui.Font = ui.Font { size_pt: 30.0, line_height: 45.0, trim_line_height: false, face: 16, explicit_face: true, letter_spacing: -0.84, tabular_digits: false }
+pub const TEXT_UI: ui.Font = ui.Font { size_pt: 13.0, line_height: 20.0, trim_line_height: false, face: 26, explicit_face: true, letter_spacing: 0.0, tabular_digits: true }
+pub const TEXT_UI_STRONG: ui.Font = ui.Font { size_pt: 13.0, line_height: 20.0, trim_line_height: false, face: 27, explicit_face: true, letter_spacing: 0.0, tabular_digits: true }
+pub const TEXT_SECTION: ui.Font = ui.Font { size_pt: 13.0, line_height: 20.0, trim_line_height: false, face: 28, explicit_face: true, letter_spacing: 0.0, tabular_digits: true }
+pub const TEXT_REPLY: ui.Font = ui.Font { size_pt: 15.0, line_height: 23.0, trim_line_height: false, face: 20, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_EDITOR: ui.Font = ui.Font { size_pt: 16.0, line_height: 24.0, trim_line_height: false, face: 20, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_SCRIPT_MENU: ui.Font = ui.Font { size_pt: 14.0, line_height: 21.0, trim_line_height: false, face: 17, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_SCRIPT_TITLE: ui.Font = ui.Font { size_pt: 15.0, line_height: 23.0, trim_line_height: false, face: 25, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_ACTIVITY: ui.Font = ui.Font { size_pt: 14.0, line_height: 21.0, trim_line_height: false, face: 20, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_TURN_TITLE: ui.Font = ui.Font { size_pt: 15.0, line_height: 23.0, trim_line_height: false, face: 19, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_IMAGE_TITLE: ui.Font = ui.Font { size_pt: 24.0, line_height: 36.0, trim_line_height: false, face: 16, explicit_face: true, letter_spacing: -0.672, tabular_digits: false }
+pub const TEXT_GUIDE_TITLE: ui.Font = ui.Font { size_pt: 22.0, line_height: 33.0, trim_line_height: false, face: 16, explicit_face: true, letter_spacing: -0.616, tabular_digits: false }
+pub const TEXT_PATCH: ui.Font = ui.Font { size_pt: 13.0, line_height: 23.0, trim_line_height: false, face: 21, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_TIME: ui.Font = ui.Font { size_pt: 12.0, line_height: 18.0, trim_line_height: false, face: 20, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_TURN_DETAIL: ui.Font = ui.Font { size_pt: 13.0, line_height: 20.0, trim_line_height: false, face: 20, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_TURN_META: ui.Font = ui.Font { size_pt: 12.0, line_height: 18.0, trim_line_height: false, face: 21, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_READ: ui.Font = ui.Font { size_pt: 15.0, line_height: 24.0, trim_line_height: false, face: 29, explicit_face: true, letter_spacing: 0.0, tabular_digits: true }
+pub const TEXT_READ_STRONG: ui.Font = ui.Font { size_pt: 15.0, line_height: 24.0, trim_line_height: false, face: 27, explicit_face: true, letter_spacing: -0.1, tabular_digits: true }
+pub const TEXT_TITLE: ui.Font = ui.Font { size_pt: 20.0, line_height: 28.0, trim_line_height: false, face: 27, explicit_face: true, letter_spacing: -0.55, tabular_digits: true }
+pub const TEXT_DISPLAY: ui.Font = ui.Font { size_pt: 32.0, line_height: 38.0, trim_line_height: false, face: 30, explicit_face: true, letter_spacing: -1.2, tabular_digits: true }
+pub const TEXT_HERO: ui.Font = ui.Font { size_pt: 56.0, line_height: 56.0, trim_line_height: false, face: 31, explicit_face: true, letter_spacing: -2.4, tabular_digits: true }
+pub const TEXT_CODE: ui.Font = ui.Font { size_pt: 12.0, line_height: 20.0, trim_line_height: false, face: 21, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+pub const TEXT_CAPTION: ui.Font = ui.Font { size_pt: 12.5, line_height: 18.0, trim_line_height: false, face: 19, explicit_face: true, letter_spacing: 0.0, tabular_digits: true }
+pub const TEXT_FIGURE: ui.Font = ui.Font { size_pt: 12.0, line_height: 16.0, trim_line_height: false, face: 20, explicit_face: true, letter_spacing: 0.0, tabular_digits: true }
+pub const TEXT_READING: ui.Font = ui.Font { size_pt: 11.0, line_height: 16.0, trim_line_height: false, face: 32, explicit_face: true, letter_spacing: 0.0, tabular_digits: false }
+
+pub fn Theme.font(t: Theme, role: ui.Font) -> ui.Font {
+    ui.Font { size_pt: role.size_pt * t.text_scale, line_height: role.line_height * t.text_scale,
+        letter_spacing: role.letter_spacing * t.text_scale, ..role }
+}
+
+pub fn fonts(root: str) -> ui.app.FontSet {
+    let fs = ui.app.FontSet {}
+    fs.add(16, "$root/fonts/Geist-480.ttf")
+    fs.add(17, "$root/fonts/Geist-450.ttf")
+    fs.add(18, "$root/fonts/Geist-550.ttf")
+    fs.add(19, "$root/fonts/Geist-500.ttf")
+    fs.add(20, "$root/fonts/Geist-400.ttf")
+    fs.add(21, "$root/fonts/GeistMono-400.ttf")
+    fs.add(22, "$root/fonts/Geist-425.ttf")
+    fs.add(23, "$root/fonts/Geist-530.ttf")
+    fs.add(24, "$root/fonts/Geist-540.ttf")
+    fs.add(25, "$root/fonts/Geist-510.ttf")
+    fs.add(26, "$root/fonts/Geist-470.ttf")
+    fs.add(27, "$root/fonts/Geist-610.ttf")
+    fs.add(28, "$root/fonts/Geist-660.ttf")
+    fs.add(29, "$root/fonts/Geist-430.ttf")
+    fs.add(30, "$root/fonts/Geist-640.ttf")
+    fs.add(31, "$root/fonts/Geist-650.ttf")
+    fs.add(32, "$root/fonts/GeistMono-500.ttf")
+    fs.add(60, "$root/fonts/GeistPixel-Variable.ttf")
+    fs.add(61, "$root/fonts/SpaceGrotesk-Variable.ttf")
+    fs.add(62, "$root/fonts/JetBrainsMono-Variable.ttf")
+    move fs
+}
