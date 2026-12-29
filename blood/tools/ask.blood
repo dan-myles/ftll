@@ -15,18 +15,18 @@ priv fn questions(db: ftll.store.Db) -> str needs { ftll.store.Sqlite } fails { 
 priv fn answer(db: ftll.store.Db, id: str, text: str, now: i64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
-    let _ = answer_in_transaction(db,id,text,now)?
+    let _ = answer_in_transaction(db,id,text.trim(),now)?
     db.commit()?
     std.json.encode(ftll.protocol.CoreReply.Accepted)
 }
 
 priv fn answer_in_transaction(db: ftll.store.Db,id: str,text: str,now: i64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
     if text.trim().is_empty() || text.len() > ftll.protocol.MAX_QUESTION { fail invalid("an answer is 1 to 4096 bytes") }
-    let .Some(json) = db.optional("SELECT json FROM questions WHERE id=?1", [.Text(id.clone())])? else { fail invalid("no such question $id") }
+    let .Some(json) = db.optional("SELECT json FROM questions WHERE id=?1", [.Text(id.clone())])? else { fail ftll.construct.Rejected { code: "not_found", message: "No question $id" } }
     let q = std.json.decode<ftll.protocol.ToolQuestion>(json) catch { _ => fail .Invalid }
-    if q.secret_name.is_some() && text!=DISMISSED { fail refused("Use the private answer form for this question.") }
+    if q.secret_name.is_some() && text!=DISMISSED { fail invalid("Use the private answer form for this question.") }
     if q.answer is .Some(given) {
-        if given != text { fail invalid("question $id was already answered") }
+        if given != text { fail ftll.construct.Rejected { code: "conflict", message: "Question $id was already answered" } }
     } else {
         q.answer = .Some(text.clone())
         q.answered_at = .Some(now)

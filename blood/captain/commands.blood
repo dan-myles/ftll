@@ -165,6 +165,9 @@ pub fn command(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.cap
     let captain = cmd.captain()
     ftll.protocol.captain.check_id(captain) catch { e => fail reject("bad_request", e.message) }
     let id = captain.value
+    if cmd is .DriveList | .DriveRead | .DriveHistory | .DriveWrite {
+        if db.integer("SELECT count(*) FROM captains WHERE id=?1",[.Text(id.clone())])? == 0 { fail reject("not_found", "No such swarm") }
+    }
     match cmd {
         .DriveList { .. } => std.json.encode(ftll.protocol.captain.Reply.Drive { captain: captain.clone(), summary: summary(db, id)?, files: files(db, id)? })
         .DriveRead { path, revision, .. } => {

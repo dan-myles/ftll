@@ -88,7 +88,7 @@ priv fn start_rollout(config: Config,status: ftll.protocol.UpdateStatus,version:
     if status.phase is .Applying { .. } { fail board_conflict("The Construct is already restarting.") }
     if version != status.current {
         if !newer(version,status.current) || !(status.available is .Some(v) && v.version == version) {
-            fail board_conflict("The available release changed. Check for updates again.")
+            fail board_invalid("The available release changed. Check for updates again.")
         }
         if status.unsupported is .Some(reason) { fail Rejected { code: "unsupported",message: reason.clone() } }
     }

@@ -53,7 +53,7 @@ priv fn review(db: ftll.store.Db, request: str, proposal: u64, revision: Option<
 
 priv fn undo(db: ftll.store.Db, request: str, idea: u64, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
     let rows = db.query("SELECT state,json_extract(lead,'$.captain'),json_extract(lead,'$.project') FROM chief_ideas WHERE id=?1", [.Integer(idea.to_i64())])?
-    if rows.is_empty() { fail ftll.captain.reject("not_found", "Unknown idea") }
+    if rows.is_empty() { fail ftll.captain.reject("conflict", "Unknown idea.") }
     let row = rows[0]
     if row[0].text()? == "withdrawn" { return }
     if row[0].text()? != "routed" { fail ftll.captain.reject("conflict", "This idea was not sent") }

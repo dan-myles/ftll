@@ -43,19 +43,23 @@ priv fn administrator(db: ftll.store.Db,device: Option<str>) needs { ftll.store.
     if link is .Device { scopes,.. } && !scopes.contains("admin") { fail refused("An administrator must supply this answer.") }
 }
 
+priv fn private_conflict(message: str) -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "conflict", message: message.clone() }
+}
+
 priv fn pending_secret(db: ftll.store.Db,id: str,request: str) -> Option<ftll.protocol.ToolQuestion>
     needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
-    let .Some(raw) = db.optional("SELECT json FROM questions WHERE id=?1",[.Text(id.clone())])? else { fail invalid("This request is gone.") }
+    let .Some(raw) = db.optional("SELECT json FROM questions WHERE id=?1",[.Text(id.clone())])? else { fail private_conflict("This request is gone.") }
     let q = std.json.decode<ftll.protocol.ToolQuestion>(raw) catch { _ => fail .Invalid }
-    let .Some(name) = q.secret_name else { fail invalid("This question does not take a secret.") }
+    let .Some(name) = q.secret_name else { fail private_conflict("This question does not take a secret.") }
     let known = db.optional("SELECT reply FROM config_receipts WHERE request=?1",[.Text(request.clone())])?
     if q.answer.is_some() || known.is_some() {
-        if q.answer!=.Some(SAVED) || known.is_none() { fail refused("This request has already been answered.") }
+        if q.answer!=.Some(SAVED) || known.is_none() { fail private_conflict("This request has already been answered.") }
         return .None
     }
     let check = "SELECT EXISTS(SELECT 1 FROM config_secrets WHERE name=?1 UNION ALL SELECT 1 FROM secret_refs WHERE name=?1)"
-    if db.integer(check,[.Text(name.clone())])?!=0 { fail refused("This secret already exists. Nothing was replaced.") }
-    if db.integer("SELECT count(*) FROM config_secrets",[])?.to_u64()>=ftll.protocol.config.MAX_SECRETS { fail refused("The configuration secret limit has been reached.") }
+    if db.integer(check,[.Text(name.clone())])?!=0 { fail private_conflict("This secret already exists. Nothing was replaced.") }
+    if db.integer("SELECT count(*) FROM config_secrets",[])?.to_u64()>=ftll.protocol.config.MAX_SECRETS { fail private_conflict("The configuration secret limit has been reached.") }
     .Some(move q)
 }
 
@@ -66,7 +70,8 @@ priv fn save_private(db: ftll.store.Db,dir: str,move work: ftll.construct.Work,n
     administrator(db,device)?
     let .Ok(.SecretAnswer { question,value,one_password }) = try std.json.decode<ftll.protocol.ToolCommand>(json) else { fail invalid("Invalid private answer.") }
     defer std.text.zeroize(mut value.value)
-    if !question.value.starts_with("secret:") || value.value.is_empty() || value.value.len()>ftll.protocol.config.MAX_SECRET { fail invalid("Invalid private answer.") }
+    if !question.value.starts_with("secret:") { fail private_conflict("This request is gone.") }
+    if value.value.is_empty() || value.value.len()>ftll.protocol.config.MAX_SECRET { fail invalid("Invalid private answer.") }
     let id = question.value
     let request = "private:$id:$original"
     let .Some(before) = pending_secret(db,id,request)? else { return std.json.encode(ftll.protocol.CoreReply.Accepted) }

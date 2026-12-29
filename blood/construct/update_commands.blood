@@ -26,7 +26,7 @@ priv fn update_command(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut 
     if status.phase is .Applying { .. } && !(cmd is .Status | .Logs { .. }) { fail board_conflict("The Construct is restarting.") }
     match cmd {
         .Status => return update_status_reply(db,apps,data)?
-        .Apply { .. } | .Release { .. } => fail auth_error("Only the Construct can send a release to its satellites.")
+        .Apply { .. } | .Release { .. } => fail board_invalid("Only the Construct can send a release to its satellites.")
         .App => return app_bundle(dir)?
         .Opencode { machine,.. } => {
             let pin = pin_feed(live,machine.value)?
@@ -45,6 +45,7 @@ priv fn update_command(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut 
             data.forced = true
         }
         .Fleet { version } => {
+            if (try semver.Version.parse(version)).is_err() { fail board_invalid("Invalid release version.") }
             if data.rollout is .Some(old) {
                 if old.version == version {
                     let fleet = old.clone()
