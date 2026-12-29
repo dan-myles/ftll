@@ -1,0 +1,95 @@
+{
+  "format": "blood-design",
+  "format_version": 1,
+  "id": "doc_fb70472f8fbf",
+  "name": "Legacy - Accounts & integrations",
+  "folder_name": "Legacy",
+  "peer_id": 1,
+  "next_seq": 137590,
+  "next_local_id": 202,
+  "color_space": "srgb",
+  "pages": [
+    {
+      "id": "n_1:116280",
+      "name": "Legacy - Accounts & integrations",
+      "order_key": "a0Q1I",
+      "file": "pages/01-legacy-accounts-integrations.jsonl"
+    }
+  ],
+  "active_modes": [],
+  "assets": {
+    "378c2dd15026c1f909981e3873cdf57f03d7063b18512556f588855e512b25b6": {
+      "hash": "378c2dd15026c1f909981e3873cdf57f03d7063b18512556f588855e512b25b6",
+      "name": "picture.webp",
+      "width": 320,
+      "height": 320,
+      "bytes_len": 42452
+    },
+    "37aadc5b90cfb99396b42451b5afa7dd9b51dc3c20cd4149db31ae780c9270a1": {
+      "hash": "37aadc5b90cfb99396b42451b5afa7dd9b51dc3c20cd4149db31ae780c9270a1",
+      "name": "picture.webp",
+      "width": 640,
+      "height": 640,
+      "bytes_len": 32304
+    },
+    "466dcb6b354fdd6de32360a987b9918b00f5111c42557373c4dc6c00a4c24fcc": {
+      "hash": "466dcb6b354fdd6de32360a987b9918b00f5111c42557373c4dc6c00a4c24fcc",
+      "name": "picture.webp",
+      "width": 640,
+      "height": 640,
+      "bytes_len": 8864
+    },
+    "5033c644eb79cfee0d956a196366da6e667bfe327a0d888353eaf262c4d55536": {
+      "hash": "5033c644eb79cfee0d956a196366da6e667bfe327a0d888353eaf262c4d55536",
+      "name": "picture.webp",
+      "width": 202,
+      "height": 80,
+      "bytes_len": 420
+    },
+    "5b850bf2d9732c8c3bc104c436e6ac394bb9498dfbeb87df03563ae988aa8295": {
+      "hash": "5b850bf2d9732c8c3bc104c436e6ac394bb9498dfbeb87df03563ae988aa8295",
+      "name": "picture.webp",
+      "width": 288,
+      "height": 70,
+      "bytes_len": 2142
+    },
+    "65df6149d5081a1769037cffa15218e1002a499c829d56444782a3de15160921": {
+      "hash": "65df6149d5081a1769037cffa15218e1002a499c829d56444782a3de15160921",
+      "name": "picture.webp",
+      "width": 320,
+      "height": 320,
+      "bytes_len": 66878
+    },
+    "b2189aa02270a5d0563c5568ceda8858e5db6e7f4941ab0bd024d387488d19d1": {
+      "hash": "b2189aa02270a5d0563c5568ceda8858e5db6e7f4941ab0bd024d387488d19d1",
+      "name": "picture.webp",
+      "width": 22,
+      "height": 22,
+      "bytes_len": 190
+    },
+    "c7f59bd8a4c4eea5fd578047bacc10660659e1ea38bffbcf5eb383c422eb4cf3": {
+      "hash": "c7f59bd8a4c4eea5fd578047bacc10660659e1ea38bffbcf5eb383c422eb4cf3",
+      "name": "picture.webp",
+      "width": 576,
+      "height": 440,
+      "bytes_len": 110
+    },
+    "f817e7808d9980216cb9a7958e73799f63fd915d796b734abb97588ff637bc5c": {
+      "hash": "f817e7808d9980216cb9a7958e73799f63fd915d796b734abb97588ff637bc5c",
+      "name": "picture.webp",
+      "width": 320,
+      "height": 320,
+      "bytes_len": 59418
+    },
+    "fd0e8190c70260a8a782a707e49af27b0ee8756753f78820dd12f213f99ea187": {
+      "hash": "fd0e8190c70260a8a782a707e49af27b0ee8756753f78820dd12f213f99ea187",
+      "name": "picture.webp",
+      "width": 960,
+      "height": 960,
+      "bytes_len": 612112
+    }
+  },
+  "snapshots": [],
+  "created_ms": 1798566274942,
+  "updated_ms": 1798570244496
+}

@@ -5,8 +5,8 @@
   "name": "FTLL app",
   "folder_name": "Drafts",
   "peer_id": 1,
-  "next_seq": 419,
-  "next_local_id": 4,
+  "next_seq": 800,
+  "next_local_id": 202,
   "color_space": "srgb",
   "pages": [
     {"id":"n_1:1","name":"Threads","order_key":"a0Q0u","file":"pages/01-threads.jsonl"}
@@ -19,5 +19,5 @@
   },
   "snapshots": [],
   "created_ms": 1798566274942,
-  "updated_ms": 1798566277659
+  "updated_ms": 1798566978977
 }

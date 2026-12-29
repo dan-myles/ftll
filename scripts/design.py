@@ -8,6 +8,7 @@ Bleed keeps the whole document in memory and doesn't notice when another process
 writes the same folder. So one host owns design/, and agents and browsers go through it.
 """
 import argparse
+import html
 import http.server
 import json
 import os
@@ -22,6 +23,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import zlib
 
 ROOT = Path(__file__).resolve().parent.parent
 DESIGN = ROOT / "design"
@@ -31,6 +33,8 @@ MCP_PORT = 29980  # agents
 APP_PORT = 48995  # the editor and its relay
 DEFAULT = "app"
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
+LIVE_LIMIT = 950_000  # Bleed drops a live message over 1 MiB without telling the browser.
+IDLE = 12 * 3600  # Long enough for a laptop that sleeps overnight to find its file again.
 HIDDEN = {"project_connect", "project_share", "project_disconnect"}
 
 
@@ -58,6 +62,7 @@ class Project:
 
     def __init__(self, name):
         self.name, self.lock, self.next, self.room = name, threading.Lock(), 0, ""
+        self.used = time.monotonic()
         folder = DESIGN / name
         self.child = subprocess.Popen(
             [str(BLEED / "target/blood-design"), "mcp", "--projects-dir", str(DESIGN), "--dist", str(BLEED / "dist"),
@@ -92,6 +97,10 @@ class Project:
             raise RuntimeError(f"{name}: {json.dumps(result)[:300]}")
         return result.get("structuredContent") or json.loads(result["content"][0]["text"])
 
+    def watched(self):
+        """Whether a browser is connected. The host counts as one peer itself."""
+        return self.tool("project_status", {}).get("live_room", {}).get("peer_count", 0) > 1
+
     def alive(self):
         return self.child.poll() is None
 
@@ -111,17 +120,31 @@ class Host:
     def names(self):
         return sorted(p.parent.name for p in DESIGN.glob("*/project.bd.json"))
 
+    def title(self, name):
+        return json.loads((DESIGN / name / "project.bd.json").read_text()).get("name") or name
+
     def project(self, name, create=False):
         if not NAME.fullmatch(name):
             raise ValueError("A project name has lowercase letters, digits and dashes.")
         with self.lock:
             open_one = self.projects.get(name)
             if open_one and open_one.alive():
+                open_one.used = time.monotonic()
                 return open_one
             if not create and name not in self.names():
                 raise ValueError(f"No project {name}. There are: {', '.join(self.names()) or 'none'}.")
             self.projects[name] = Project(name)
             return self.projects[name]
+
+    def rest(self, idle=IDLE):
+        """Closes projects nobody has used for a while; each open one holds about 80 MB."""
+        with self.lock:
+            for name, project in list(self.projects.items()):
+                if project.alive() and project.watched():
+                    project.used = time.monotonic()
+                elif time.monotonic() - project.used > idle:
+                    project.close()
+                    del self.projects[name]
 
     def close(self):
         with self.lock:
@@ -223,13 +246,19 @@ def handler(host, public):
             try:
                 if name:
                     room = host.project(name).room
+                    size = sum(len(zlib.compress(p.read_bytes(), 6)) for p in (DESIGN / name / "pages").glob("*.jsonl"))
+                    if size > LIVE_LIMIT:
+                        raise ValueError(f"{name} is too large to open live. Move some of its pages to another project.")
                     return self.send(302, Location=f"{public}/app#{room}", Cache_Control="no-store")
             except (ValueError, RuntimeError) as error:
                 return self.send(404, str(error).encode(), "text/plain; charset=utf-8")
-            rows = "".join(f'<li><a href="/{n}">{n}</a></li>' for n in host.names())
-            page = (f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>FTLL designs</title>'
-                    f'<style>:root{{color-scheme:dark light}}body{{font:16px/1.6 system-ui;margin:48px 24px}}ul{{padding:0;list-style:none}}</style>'
-                    f'<h1>FTLL designs</h1><ul>{rows or "<li>No projects yet.</li>"}</ul>')
+            links = {name: f'<li><a href="/{name}">{html.escape(host.title(name))}</a></li>' for name in host.names()}
+            current = "".join(link for name, link in links.items() if not name.startswith("legacy-"))
+            legacy = "".join(link for name, link in links.items() if name.startswith("legacy-"))
+            page = ('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>FTLL designs</title>'
+                    '<style>:root{color-scheme:dark light}body{font:16px/1.8 system-ui;margin:48px 24px}ul{padding:0;list-style:none}h2{font-size:16px;margin-top:32px}</style>'
+                    f'<h1>FTLL designs</h1><ul>{current or "<li>No projects yet.</li>"}</ul>'
+                    + (f"<h2>From Paper</h2><ul>{legacy}</ul>" if legacy else ""))
             self.send(200, page.encode(), "text/html; charset=utf-8", Cache_Control="no-store")
 
     return Handler
@@ -251,6 +280,16 @@ def serve(public):
                             "--dist", str(BLEED / "dist"), "--allowed-origins", origins], start_new_session=True)
     host = Host()
     server.RequestHandlerClass = handler(host, public)
+
+    def sweep():
+        while True:
+            time.sleep(600)
+            try:
+                host.rest()
+            except RuntimeError as error:
+                print(f"design host: {error}", flush=True)
+
+    threading.Thread(target=sweep, daemon=True).start()
 
     def stop(*_):
         threading.Thread(target=server.shutdown, daemon=True).start()

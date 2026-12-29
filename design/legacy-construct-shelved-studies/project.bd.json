@@ -1,0 +1,214 @@
+{
+  "format": "blood-design",
+  "format_version": 1,
+  "id": "doc_99b95a3d604e",
+  "name": "Legacy - Construct Shelved studies",
+  "folder_name": "Legacy",
+  "peer_id": 1,
+  "next_seq": 137590,
+  "next_local_id": 202,
+  "color_space": "srgb",
+  "pages": [
+    {
+      "id": "n_1:133342",
+      "name": "Legacy - Construct Shelved studies",
+      "order_key": "a0Q1L",
+      "file": "pages/01-legacy-construct-shelved-studies.jsonl"
+    }
+  ],
+  "active_modes": [],
+  "assets": {
+    "0787f85380691f215cbddbc8a19154d27a992d7e39d2268bb21464b287fa9fad": {
+      "hash": "0787f85380691f215cbddbc8a19154d27a992d7e39d2268bb21464b287fa9fad",
+      "name": "picture.webp",
+      "width": 1440,
+      "height": 900,
+      "bytes_len": 1020696
+    },
+    "170487ce828b3cfb75daf4681ed5729fede416ed281eaaa864dcc5e40fa4b274": {
+      "hash": "170487ce828b3cfb75daf4681ed5729fede416ed281eaaa864dcc5e40fa4b274",
+      "name": "picture.webp",
+      "width": 1440,
+      "height": 900,
+      "bytes_len": 1130110
+    },
+    "1ca52890352feb8d82f4bde74570b7d3efce8a6c6c6aa765d23d71b43e983a26": {
+      "hash": "1ca52890352feb8d82f4bde74570b7d3efce8a6c6c6aa765d23d71b43e983a26",
+      "name": "picture.webp",
+      "width": 320,
+      "height": 320,
+      "bytes_len": 34016
+    },
+    "256aa96bfc2e6676ca352cd481b0c3627a47d8f7d283451fb3547c0e2975d153": {
+      "hash": "256aa96bfc2e6676ca352cd481b0c3627a47d8f7d283451fb3547c0e2975d153",
+      "name": "picture.webp",
+      "width": 576,
+      "height": 576,
+      "bytes_len": 354616
+    },
+    "345bdb426864a1b3bbc8acb86feb7071d1fc4b9c69ebfac1c9cb0fd37fb9ab00": {
+      "hash": "345bdb426864a1b3bbc8acb86feb7071d1fc4b9c69ebfac1c9cb0fd37fb9ab00",
+      "name": "picture.webp",
+      "width": 1440,
+      "height": 900,
+      "bytes_len": 972962
+    },
+    "378c2dd15026c1f909981e3873cdf57f03d7063b18512556f588855e512b25b6": {
+      "hash": "378c2dd15026c1f909981e3873cdf57f03d7063b18512556f588855e512b25b6",
+      "name": "picture.webp",
+      "width": 320,
+      "height": 320,
+      "bytes_len": 42452
+    },
+    "3fed82b3e351c5940941d167818f250b92d15c296f8305adb23921e3f08039db": {
+      "hash": "3fed82b3e351c5940941d167818f250b92d15c296f8305adb23921e3f08039db",
+      "name": "picture.webp",
+      "width": 360,
+      "height": 360,
+      "bytes_len": 28402
+    },
+    "491a71340f8a863b6f4b5b15b18cd80b498d1ced1a639d5b52258e5cbcf2290d": {
+      "hash": "491a71340f8a863b6f4b5b15b18cd80b498d1ced1a639d5b52258e5cbcf2290d",
+      "name": "picture.webp",
+      "width": 1440,
+      "height": 900,
+      "bytes_len": 1158942
+    },
+    "5a7673d54d2e0f7a834f59d7d073305c54b2f4274ec97b2160e3db46babca805": {
+      "hash": "5a7673d54d2e0f7a834f59d7d073305c54b2f4274ec97b2160e3db46babca805",
+      "name": "picture.webp",
+      "width": 672,
+      "height": 8,
+      "bytes_len": 416
+    },
+    "5c93678a1b824e42ffd00a87a960070c224e5775f8a0499b3d6638eacaa6102b": {
+      "hash": "5c93678a1b824e42ffd00a87a960070c224e5775f8a0499b3d6638eacaa6102b",
+      "name": "picture.webp",
+      "width": 320,
+      "height": 320,
+      "bytes_len": 46818
+    },
+    "601046cad7f247b6f039e56ea1c78b7887b9bd8ed53e38b91b3e29934f9a49bc": {
+      "hash": "601046cad7f247b6f039e56ea1c78b7887b9bd8ed53e38b91b3e29934f9a49bc",
+      "name": "picture.webp",
+      "width": 360,
+      "height": 360,
+      "bytes_len": 43318
+    },
+    "62b48758b0828aea171593df44da20843eb9fc7754b1e3d78f7b0d31a10af692": {
+      "hash": "62b48758b0828aea171593df44da20843eb9fc7754b1e3d78f7b0d31a10af692",
+      "name": "picture.webp",
+      "width": 416,
+      "height": 480,
+      "bytes_len": 153420
+    },
+    "6eb4504bcbd93433e506e61235d338691a24c37b134ffbc13edde6e466852a0b": {
+      "hash": "6eb4504bcbd93433e506e61235d338691a24c37b134ffbc13edde6e466852a0b",
+      "name": "picture.webp",
+      "width": 360,
+      "height": 360,
+      "bytes_len": 27426
+    },
+    "755e122a18c696e19361296d6ae98379a09128e0e0b90909164e7fc0b2167cf6": {
+      "hash": "755e122a18c696e19361296d6ae98379a09128e0e0b90909164e7fc0b2167cf6",
+      "name": "picture.webp",
+      "width": 430,
+      "height": 190,
+      "bytes_len": 13802
+    },
+    "90e4d2233916f3124f90d1883722f8500bfea411517d03323fd1a6e3bee9d2c1": {
+      "hash": "90e4d2233916f3124f90d1883722f8500bfea411517d03323fd1a6e3bee9d2c1",
+      "name": "picture.webp",
+      "width": 1440,
+      "height": 900,
+      "bytes_len": 682592
+    },
+    "985ad716cc2f16bbee85f25daf219ee091d4fe4a51d2cf58339c82bb4b42b5a4": {
+      "hash": "985ad716cc2f16bbee85f25daf219ee091d4fe4a51d2cf58339c82bb4b42b5a4",
+      "name": "picture.webp",
+      "width": 880,
+      "height": 480,
+      "bytes_len": 324118
+    },
+    "9993968f3a21ea074cdf55870d46eb077d75830449e26d7c3e82c569f6a91a77": {
+      "hash": "9993968f3a21ea074cdf55870d46eb077d75830449e26d7c3e82c569f6a91a77",
+      "name": "picture.webp",
+      "width": 900,
+      "height": 520,
+      "bytes_len": 1430
+    },
+    "9d3b14dc6723700741b701f32211207af42524e365afb783400c98927a92504c": {
+      "hash": "9d3b14dc6723700741b701f32211207af42524e365afb783400c98927a92504c",
+      "name": "picture.webp",
+      "width": 360,
+      "height": 360,
+      "bytes_len": 33364
+    },
+    "acd2080c77bca52771f75165e49ac18f458c849e36f7acfedef1a5f1cf830a91": {
+      "hash": "acd2080c77bca52771f75165e49ac18f458c849e36f7acfedef1a5f1cf830a91",
+      "name": "picture.webp",
+      "width": 880,
+      "height": 480,
+      "bytes_len": 311720
+    },
+    "af31f98312f698d9a9a1123065edbee1946c76e0d1ec643589a744e87fa28fa6": {
+      "hash": "af31f98312f698d9a9a1123065edbee1946c76e0d1ec643589a744e87fa28fa6",
+      "name": "picture.webp",
+      "width": 320,
+      "height": 320,
+      "bytes_len": 60958
+    },
+    "af7b683526db0b049b506d73472336c299014a009553b8265214c51555678fa6": {
+      "hash": "af7b683526db0b049b506d73472336c299014a009553b8265214c51555678fa6",
+      "name": "picture.webp",
+      "width": 565,
+      "height": 580,
+      "bytes_len": 164978
+    },
+    "b692504efc3cdf13658588366bd60f34de0738f5fdd4de2cc106d04d037cf38c": {
+      "hash": "b692504efc3cdf13658588366bd60f34de0738f5fdd4de2cc106d04d037cf38c",
+      "name": "picture.webp",
+      "width": 320,
+      "height": 320,
+      "bytes_len": 40494
+    },
+    "b7791ca62da58e9bffb3301071dd1e1b4f1198e58747e78aa1b630110d04a491": {
+      "hash": "b7791ca62da58e9bffb3301071dd1e1b4f1198e58747e78aa1b630110d04a491",
+      "name": "picture.webp",
+      "width": 1440,
+      "height": 900,
+      "bytes_len": 765264
+    },
+    "bb196fc4c26efcea39c6dcac147382eddbe15a056f11f098c0bfb2de7222d16c": {
+      "hash": "bb196fc4c26efcea39c6dcac147382eddbe15a056f11f098c0bfb2de7222d16c",
+      "name": "picture.webp",
+      "width": 1024,
+      "height": 1024,
+      "bytes_len": 521460
+    },
+    "bc01cdcdcb5b6ca4cee7140979d5ad269f11d9c35f58620ccac8a14abf4c4e40": {
+      "hash": "bc01cdcdcb5b6ca4cee7140979d5ad269f11d9c35f58620ccac8a14abf4c4e40",
+      "name": "picture.webp",
+      "width": 32,
+      "height": 32,
+      "bytes_len": 286
+    },
+    "f817e7808d9980216cb9a7958e73799f63fd915d796b734abb97588ff637bc5c": {
+      "hash": "f817e7808d9980216cb9a7958e73799f63fd915d796b734abb97588ff637bc5c",
+      "name": "picture.webp",
+      "width": 320,
+      "height": 320,
+      "bytes_len": 59418
+    },
+    "fd0e8190c70260a8a782a707e49af27b0ee8756753f78820dd12f213f99ea187": {
+      "hash": "fd0e8190c70260a8a782a707e49af27b0ee8756753f78820dd12f213f99ea187",
+      "name": "picture.webp",
+      "width": 960,
+      "height": 960,
+      "bytes_len": 612112
+    }
+  },
+  "snapshots": [],
+  "created_ms": 1798566274942,
+  "updated_ms": 1798570244496
+}

@@ -1,0 +1,81 @@
+{
+  "format": "blood-design",
+  "format_version": 1,
+  "id": "doc_4d4521258bbe",
+  "name": "Legacy - Threads & composer",
+  "folder_name": "Legacy",
+  "peer_id": 1,
+  "next_seq": 137590,
+  "next_local_id": 202,
+  "color_space": "srgb",
+  "pages": [
+    {
+      "id": "n_1:45976",
+      "name": "Legacy - Threads & composer",
+      "order_key": "a0Q19",
+      "file": "pages/01-legacy-threads-composer.jsonl"
+    }
+  ],
+  "active_modes": [],
+  "assets": {
+    "41cbb7c896b6945b276443e7f736de60c89afe1aef66ec078dbaf5eb81f35376": {
+      "hash": "41cbb7c896b6945b276443e7f736de60c89afe1aef66ec078dbaf5eb81f35376",
+      "name": "picture.webp",
+      "width": 1360,
+      "height": 496,
+      "bytes_len": 11820
+    },
+    "5033c644eb79cfee0d956a196366da6e667bfe327a0d888353eaf262c4d55536": {
+      "hash": "5033c644eb79cfee0d956a196366da6e667bfe327a0d888353eaf262c4d55536",
+      "name": "picture.webp",
+      "width": 202,
+      "height": 80,
+      "bytes_len": 420
+    },
+    "5a1ba543241af94a363d27a88428eb088e66c36af769549ac88e0c667afc6986": {
+      "hash": "5a1ba543241af94a363d27a88428eb088e66c36af769549ac88e0c667afc6986",
+      "name": "picture.webp",
+      "width": 640,
+      "height": 640,
+      "bytes_len": 5798
+    },
+    "5b850bf2d9732c8c3bc104c436e6ac394bb9498dfbeb87df03563ae988aa8295": {
+      "hash": "5b850bf2d9732c8c3bc104c436e6ac394bb9498dfbeb87df03563ae988aa8295",
+      "name": "picture.webp",
+      "width": 288,
+      "height": 70,
+      "bytes_len": 2142
+    },
+    "96304e7ab2b31f0a80568c612be1daad9a5bb4ad28900fa71e8a21ab060b225c": {
+      "hash": "96304e7ab2b31f0a80568c612be1daad9a5bb4ad28900fa71e8a21ab060b225c",
+      "name": "picture.webp",
+      "width": 480,
+      "height": 480,
+      "bytes_len": 54278
+    },
+    "b2189aa02270a5d0563c5568ceda8858e5db6e7f4941ab0bd024d387488d19d1": {
+      "hash": "b2189aa02270a5d0563c5568ceda8858e5db6e7f4941ab0bd024d387488d19d1",
+      "name": "picture.webp",
+      "width": 22,
+      "height": 22,
+      "bytes_len": 190
+    },
+    "c7f59bd8a4c4eea5fd578047bacc10660659e1ea38bffbcf5eb383c422eb4cf3": {
+      "hash": "c7f59bd8a4c4eea5fd578047bacc10660659e1ea38bffbcf5eb383c422eb4cf3",
+      "name": "picture.webp",
+      "width": 576,
+      "height": 440,
+      "bytes_len": 110
+    },
+    "ef67be36a6af68e6f5e0ca16967abf22a2eacc3c2c8eeb40b1dc80f8a75337f8": {
+      "hash": "ef67be36a6af68e6f5e0ca16967abf22a2eacc3c2c8eeb40b1dc80f8a75337f8",
+      "name": "picture.webp",
+      "width": 480,
+      "height": 480,
+      "bytes_len": 26098
+    }
+  },
+  "snapshots": [],
+  "created_ms": 1798566274942,
+  "updated_ms": 1798570244496
+}
