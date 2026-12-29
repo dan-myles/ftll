@@ -1,27 +1,90 @@
 namespace ftll.files
 
-pub fn monitor(dir: str) -> watch.Watch needs { std.sys.Fs } fails { std.sys.IoError } {
+pub linear struct Monitor {
+    priv path: str,
+    priv watcher: watch.Watch,
+}
+
+pub fn Monitor.close(move monitor: Monitor) needs { std.sys.Fs } {
+    let Monitor { watcher, .. } = move monitor
+    watch.Watch.close(move watcher)
+}
+
+pub fn monitor(dir: str) -> Monitor needs { std.sys.Fs } fails { std.sys.IoError } {
     let watcher = watch.Watch.open(watch.Config { ignore: [".git"], coalesce_ms: 50, gitignore: false })?
     errdefer watch.Watch.close(move watcher)
     if watcher.attach(dir).is_none() { fail std.sys.io(.Invalid, dir) }
-    move watcher
+    Monitor { path: std.sys.Fs.resolve(dir)?, watcher: move watcher }
 }
 
 // Event paths are hints only. Reopen the tree from the original directory capability.
-pub fn refresh(mut watcher: watch.Watch, root: std.os.DirFd, mut snapshot: Index, wait_ms: u64, verify_stamps: bool) -> bool
+pub fn refresh(mut monitor: Monitor, root: std.os.DirFd, mut snapshot: Index, wait_ms: u64, verify_stamps: bool) -> bool
     needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let events: Vec<watch.Event> = []
     let overflow: Vec<watch.Overflow> = []
-    let _ = watcher.next_batch(mut events, wait_ms)?
-    let _ = watcher.take_overflow(mut overflow)
-    let dirty = !events.is_empty() || !overflow.is_empty()
-    if !dirty && verify_stamps {
-        for path in snapshot.stamps.keys_view() {
-            if changed(snapshot, root, path) ?? true { dirty = true; break }
+    let _ = monitor.watcher.next_batch(mut events, wait_ms)?
+    let _ = monitor.watcher.take_overflow(mut overflow)
+    let full = !overflow.is_empty() || events.len() > 512
+    let touched = Set.new<str>()
+    let prefix = "${monitor.path}/"
+    if !full {
+        for event in events {
+            let .Ok(relative) = try std.text.strip_prefix(event.path, prefix) else { full = true; break }
+            let name = relative.split("/")[0].clone()
+            if name == "." || name == ".." || name.is_empty() || name == ".gitignore" || name == ".ignore" {
+                full = true
+                break
+            }
+            let _ = touched.insert(name)
         }
     }
-    if dirty { snapshot = index(root)? }
-    dirty
+    if !full && touched.is_empty() && verify_stamps {
+        for path in snapshot.stamps.keys_view() {
+            if changed(snapshot, root, path) ?? true {
+                if path.is_empty() || touched.len() >= 512 { full = true; break }
+                let _ = touched.insert(path.split("/")[0].clone())
+            }
+        }
+    }
+    if !full && touched.is_empty() { return false }
+    if full || !snapshot.complete { snapshot = index(root)? }
+    else { snapshot = rescan(snapshot, root, touched)? }
+    true
+}
+
+// Keep untouched top-level trees and reconstruct changed ones under the
+// current ignore rules. Only names from the pinned directory get opened.
+priv fn rescan(previous: Index, root: std.os.DirFd, touched: Set<str>) -> Index
+    needs { std.os.Libc } fails { std.os.Errno } {
+    let until = std.perf.now_ns() + 20000000000
+    let next = Index {}
+    let ignore = walk.Ignore.empty()
+    rules(mut ignore, root, "")
+    for path in previous.paths {
+        let split = path.find("/") ?? path.len()
+        if touched.contains(path[0..split]) { continue }
+        next.paths.push(path.clone())
+        if previous.directories.contains(path) {
+            let _ = next.directories.insert(path.clone())
+            if previous.stamps.lookup(path) is .Some(stamp) { next.stamps.insert(path.clone(), stamp) }
+        }
+    }
+    next.stamps.insert("", std.sys.stat_meta(root.fstatat(".", 0)?).modified.ns)
+    for entry in root.list_dir()? {
+        if !touched.contains(entry.name) || entry.kind == .Symlink || std.text.ascii_lower_str(entry.name) == ".git" { continue }
+        if std.perf.now_ns() >= until || next.paths.len() >= 200000 { next.complete = false; break }
+        let folder = entry.kind == .Dir
+        if ignore.ignored(entry.name, if folder { .Dir } else { .File }) { continue }
+        next.paths.push(entry.name.clone())
+        if folder {
+            let _ = next.directories.insert(entry.name.clone())
+            let dir = root.open_dir_at_nofollow(entry.name)?
+            defer dir.close_quiet()
+            scan(mut next, mut ignore, dir, entry.name, until, 1)?
+        }
+    }
+    next.paths.sort()
+    next
 }
 
 pub fn index_worker(dir: str) -> std.sys.Thread<Result<Index, std.os.Errno>> needs { std.sys.Threads, std.os.Libc } fails { std.sys.IoError } {

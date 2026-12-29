@@ -5,7 +5,13 @@ priv fn present(path: str, folder: bool) -> bool needs { std.sys.Fs } {
     if folder { info.kind == .Dir } else { info.kind == .File }
 }
 
-pub fn editors() -> Vec<ftll.protocol.Editor> needs { std.sys.Env, std.sys.Fs } {
+priv struct Installed {
+    info: ftll.protocol.Editor,
+    path: str,
+    command: str,
+}
+
+priv fn installed() -> Vec<Installed> needs { std.sys.Env, std.sys.Fs } {
     let mac = std.os.target() == .MacOs
     let dirs: Vec<str> = ["/Applications"]
     if std.sys.Env.var("HOME") is .Some(home) {
@@ -31,23 +37,80 @@ pub fn editors() -> Vec<ftll.protocol.Editor> needs { std.sys.Env, std.sys.Fs } 
         ("rider", "Rider", "rider", "Rider"),
         ("android-studio", "Android Studio", "studio", "Android Studio"),
     ]
-    let found: Vec<ftll.protocol.Editor> = []
+    let found: Vec<Installed> = []
     for (id, name, command, apps) in choices {
-        let installed = false
+        let location = ""
         if mac {
             for dir in dirs {
                 for app in apps.split("|") {
-                    if present("$dir/$app.app", true) { installed = true; break }
+                    if present("$dir/$app.app", true) { location = "$dir/$app.app"; break }
                 }
-                if installed { break }
+                if !location.is_empty() { break }
             }
         } else {
             for dir in paths {
-                if !dir.is_empty() && present("$dir/$command", false) { installed = true; break }
+                if !dir.is_empty() && present("$dir/$command", false) { location = "$dir/$command"; break }
             }
         }
-        if installed { found.push(ftll.protocol.Editor { id: id.clone(), name: name.clone() }) }
+        if !location.is_empty() {
+            found.push(Installed { info: ftll.protocol.Editor { id: id.clone(), name: name.clone() },
+                path: location, command: command.clone() })
+        }
     }
+    found
+}
+
+pub fn editors() -> Vec<ftll.protocol.Editor> needs { std.sys.Env, std.sys.Fs } {
+    let mac = std.os.target() == .MacOs
+    let found: Vec<ftll.protocol.Editor> = []
+    for item in installed() { found.push(item.info.clone()) }
     found.push(ftll.protocol.Editor { id: "files", name: if mac { "Finder" } else { "File manager" } })
     found
+}
+
+priv fn launcher(editor: str, file: str, line: Option<u32>, choices: Vec<Installed>) -> std.sys.Command
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cmd = std.sys.command("/usr/bin/open")
+    cmd.timeout_ns = 10000000000
+    if editor == "files" { cmd.args = ["-R", file.clone()]; return cmd }
+    for item in choices {
+        if item.info.id != editor { continue }
+        let app = item.path.clone()
+        cmd.args = ["-a", app.clone(), file.clone()]
+        if line is .Some(n) {
+            match editor {
+                "cursor" | "vscode" | "vscode-insiders" | "vscodium" | "windsurf" => {
+                    let tool = "$app/Contents/Resources/app/bin/${item.command}"
+                    if present(tool, false) { cmd.program = tool; cmd.args = ["-g", "$file:$n"] }
+                },
+                "zed" => {
+                    let tool = "$app/Contents/MacOS/cli"
+                    if present(tool, false) { cmd.program = tool; cmd.args = ["$file:$n"] }
+                },
+                _ => cmd.args = ["-na", app, "--args", "--line", "$n", file.clone()],
+            }
+        }
+        return cmd
+    }
+    fail std.sys.io(.Invalid, "editor not installed")
+}
+
+// A GUI can consume the name after its launcher exits. A descriptor number
+// can already have been reused by then, so never pass /proc/.../fd to a GUI.
+priv fn editor_path(fd: std.os.Fd) -> str needs { std.os.Libc } fails { std.os.Errno } {
+    if std.os.target() != .MacOs { fail std.os.Errno { code: std.os.ENOSYS } }
+    let st = fd.fstat()?
+    "/.vol/${std.sys.stat_dev(st)}/${std.sys.stat_ino(st)}"
+}
+
+pub fn open_editor(root: std.os.DirFd, path: str, editor: str, line: Option<u32>)
+    needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.os.Errno, std.sys.IoError } {
+    let t = resolve(root, path)?
+    defer close_target(move t)
+    let fd = open_target(t)?
+    defer std.os.close_quiet(move fd)
+    let cmd = launcher(editor, editor_path(fd)?, line, installed())?
+    let output = std.sys.run_bytes(cmd, 65536)?
+    if output.timed_out { fail std.sys.io(.TimedOut, "editor launch") }
+    if output.truncated || output.status != (.Code { code: 0 }) { fail std.sys.io(.Invalid, "editor launch") }
 }

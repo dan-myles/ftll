@@ -1,0 +1,24 @@
+namespace ftll.files
+
+test "editor handoff keeps the opened file when its path becomes a symlink" {
+    if std.os.target() != .MacOs { return }
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("editor")?
+        defer tmp.close_quiet()
+        let base = tmp.path()
+        std.sys.Fs.make_dir_all("$base/project")?
+        std.sys.write_text("$base/outside", "outside")?
+        std.sys.write_text("$base/project/document", "inside")?
+        let root = std.os.DirFd.open_dir_nofollow("$base/project")?
+        defer root.close_quiet()
+        let t = resolve(root, "document")?
+        defer close_target(move t)
+        let fd = open_target(t)?
+        defer std.os.close_quiet(move fd)
+        let cmd = launcher("files", editor_path(fd)?, .None, [])?
+        root.rename_at_bytes("document", root, "moved")?
+        std.os.symlinkat("$base/outside", root, "document")?
+        assert std.sys.Fs.read_text(cmd.args[1])? == "inside"
+        if (try resolve(root, "document")) is .Ok(bad) { close_target(move bad); assert false }
+    }
+}
