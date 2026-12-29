@@ -73,7 +73,7 @@ priv fn worker_read(db: ftll.store.Db, dir: str, work: Work, now: i64) -> str ne
     std.json.encode(memory_request(db, command, now)?)
 }
 
-priv fn read_loop(dir: str, backup: bool, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, std.sys.Fs } {
+priv fn read_loop(dir: str, backup: bool, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) needs { std.os.Libc, ftll.store.Sqlite, std.sys.Random, std.sys.Clock, std.sys.Fs } {
     // The backup connection keeps the last 32 replies in its TEMP schema.
     // Each reader has its own WAL connection and never borrows the registry.
     let .Ok(connected) = try ftll.store.connect("$dir/commander.sqlite", false) else {
@@ -85,8 +85,18 @@ priv fn read_loop(dir: str, backup: bool, jobs: std.sync.Channel<Task>, results:
         reject_reads(jobs, results, wake)
         return
     }
+    let next = std.sys.Clock.now() + 600000000000
     loop {
-        let task = jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        if backup && std.sys.Clock.now() >= next {
+            let result: Option<()> = try nightly_backup(connected, dir)
+            if result.is_none() { network_error("could not take nightly backup") }
+            next = std.sys.Clock.now() + 3600000000000
+            continue
+        }
+        let wait = if backup { std.u64.saturating_sub(next, std.sys.Clock.now()) } else { 3600000000000 }
+        let received = jobs.recv_timeout(wait)
+        if received is .Err(.Closed) { return }
+        let .Ok(task) = move received else { continue }
         defer erase_task(move task)
         let frame = try {
             let text = worker_read(connected, dir, task.work, now_ms())?

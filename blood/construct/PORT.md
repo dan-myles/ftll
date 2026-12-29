@@ -10,7 +10,7 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `auth/devices.rs` | [auth.blood](auth.blood), [devices.blood](devices.blood) | SQLite pairing codes, approvals, token hashes and key revocation. |
 | `auth/scopes.rs` | [scopes.blood](scopes.blood) | Command and request scope checks. Descriptive text remains. |
 | `auth/tests.rs` | [auth_tests.blood](auth_tests.blood), [scopes_tests.blood](scopes_tests.blood) | Coverage includes pairing replay, approvals, revocation, scope and registration checks. Live races remain. |
-| `backup.rs` | [backup.blood](backup.blood), [config.blood](config.blood) | Local snapshots, retention, restores and startup checks. Status, manual backup and archive commands. Nightly scheduling remains. |
+| `backup.rs` | [backup.blood](backup.blood), [config.blood](config.blood) | Local snapshots, retention, restores and startup checks. Status, manual backup, archive commands and [nightly scheduling](nightly.blood) on the backup worker. |
 | `backup/archive.rs` | [archive.blood](archive.blood), [backup_tests.blood](backup_tests.blood) | Streamed export and verified restore. |
 | `backup/bundle.rs` | [archive.blood](archive.blood) | Shared manifest, path, size and checksum checks. Sealed move bundles remain. |
 | `backup/snapshot.rs` | [backup.blood](backup.blood), [backup_tests.blood](backup_tests.blood) | SQLite copies and restartable restore. Bundle verification remains. |

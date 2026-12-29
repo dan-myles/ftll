@@ -1,0 +1,41 @@
+namespace ftll.construct
+
+// As in the scheduler, the first occurrence wins a fold. In a gap use
+// the earlier offset, which advances the slot by the skipped interval.
+priv fn local_three(wall: i64) -> i64 needs { std.sys.Clock } fails { std.sys.IoError } {
+    let before = std.sys.Clock.zone_offset(std.time.Timestamp { ns: (wall - 86400) * 1000000000 })?
+    let after = std.sys.Clock.zone_offset(std.time.Timestamp { ns: (wall + 86400) * 1000000000 })?
+    let first = wall - before
+    if before == after || std.sys.Clock.zone_offset(std.time.Timestamp { ns: first * 1000000000 })? == before { return first }
+    let second = wall - after
+    if std.sys.Clock.zone_offset(std.time.Timestamp { ns: second * 1000000000 })? == after { return second }
+    first
+}
+
+priv fn nightly_slot(now: i64) -> Option<i64> needs { std.sys.Clock } fails { std.sys.IoError } {
+    let after = now - 86400000
+    let offset = std.sys.Clock.zone_offset(std.time.Timestamp { ns: after * 1000000 })?
+    let day = std.i64.div_floor(after + offset * 1000, 86400000)
+    for i in 0..3 {
+        let at = local_three((day + i.to_i64()) * 86400 + 10800)? * 1000
+        if at > after && at <= now { return .Some(at) }
+    }
+    .None
+}
+
+priv fn backup_policy(db: ftll.store.Db) -> (bool, u32) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let values = settings(db)?
+    let nightly = values.resolve("backups.nightly", .None, .None).value.as_bool() ?? true
+    let count = values.resolve("backups.keep", .None, .None).value.as_i64() ?? ftll.protocol.backup.KEEP.to_i64()
+    (nightly, std.num.clamp(count, 1, ftll.protocol.backup.MAX_KEEP.to_i64()).to_u32())
+}
+
+priv fn nightly_backup(db: ftll.store.Db, dir: str) needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Clock } fails { ftll.store.Error, std.sys.IoError, Rejected } {
+    let (enabled, keep) = backup_policy(db)?
+    if !enabled { return }
+    let .Some(slot) = nightly_slot(now_ms())? else { return }
+    for saved in backups(dir)? {
+        if saved.info.reason == "nightly" && saved.info.at >= slot { return }
+    }
+    let _ = take_backup(dir, "nightly", keep.to_u64())?
+}

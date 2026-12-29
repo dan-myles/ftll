@@ -218,10 +218,7 @@ pub fn backup_request(db: ftll.store.Db, dir: str, id: str, command: ftll.protoc
         let archive = export_backup(db, dir, name)?
         std.json.encode(ftll.protocol.backup.Reply.Exported { archive })
     } else {
-        let values = settings(db)?
-        let nightly = values.resolve("backups.nightly", .None, .None).value.as_bool() ?? true
-        let count = values.resolve("backups.keep", .None, .None).value.as_i64() ?? ftll.protocol.backup.KEEP.to_i64()
-        let keep = std.num.clamp(count, 1, ftll.protocol.backup.MAX_KEEP.to_i64()).to_u32()
+        let (nightly, keep) = backup_policy(db)?
         if command is .Now { let _ = take_backup(dir, "manual", keep.to_u64())? }
         let list: Vec<ftll.protocol.backup.Backup> = []
         for saved in backups(dir)? {

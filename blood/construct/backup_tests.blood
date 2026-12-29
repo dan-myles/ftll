@@ -84,3 +84,19 @@ test "backup archives reject secrets, traversal and corruption before a restore 
         assert std.sys.Fs.read_text(reach)? == "after"
     }
 }
+
+test "nightly checks resume after restart without duplicating a completed slot" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let db = open("$dir/commander.sqlite", Subjects.new())?
+        defer ftll.store.close(move db)
+        let _ = take_backup(dir, "manual", 4)?
+        nightly_backup(db, dir)?
+        nightly_backup(db, dir)?
+        let saved = backups(dir)?
+        assert saved.len() == 2
+        assert saved[0].info.reason != saved[1].info.reason
+    }
+}
