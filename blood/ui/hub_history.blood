@@ -1,0 +1,57 @@
+namespace ftll.ui
+
+priv fn hub_activity(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub, path: str) {
+    let t = app.theme
+    if path == "usage" {
+        let m = hub.metrics
+        ftll.design.heading(mut v, t, "title", "Usage", "Last 24 hours")
+        ftll.design.paragraph(mut v, t, "counts", "${m.wakes_day} wakes · ${m.finished_day} finished · ${m.failed_day} failed", t.ink)
+        ftll.design.paragraph(mut v, t, "tasks", "${m.tasks_open} open tasks · ${m.tasks_done} done", t.ink2)
+        for i in 0..m.usage.len() {
+            let usage = m.usage[i]
+            let title = match usage.role {
+                .Some(.Orchestrator) => "Orchestrator"
+                .Some(.Worker) => "Worker"
+                .Some(.Delegate) => "Delegate"
+                .Some(.Dream) => "Dream"
+                .None => "Other"
+            }
+            ftll.design.row(mut v, t, "usage-$i", title, ftll.design.Row {
+                detail: "${usage.runs} runs · ${usage.input} input · ${usage.output} output", meta: "USD ${usage.cost}"
+            })
+        }
+        return
+    }
+    if path == "dreams" {
+        v.row("title", ui.Box { align: .Center }) { mut v =>
+            ftll.design.heading(mut v, t, "heading", "Dreams", app.project)
+            if hub.dream.live() is .Some(run) { ftll.design.button(mut v, t, "stop", "Stop dream", .Hub(.Dream(.Some(run.id)))) }
+            else { ftll.design.button(mut v, t, "start", "Start dream", .Hub(.Dream(.None))) }
+        }
+        for run in hub.dream.runs {
+            v.col("dream-${run.id}", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.heading(mut v, t, "state", run.state.name(), hub_age(app.now_ms, run.started))
+                if run.summary is .Some(text) { ftll.design.paragraph(mut v, t, "summary", text, t.ink) }
+                if run.message is .Some(text) { ftll.design.paragraph(mut v, t, "message", text, t.ink2) }
+                if run.thread is .Some(id) { ftll.design.button(mut v, t, "open", "Open thread", .WatchThread(id.clone())) }
+            }
+        }
+        return
+    }
+    ftll.design.heading(mut v, t, "heading", "History", "${hub.turns} turns")
+    for entry in hub.pending {
+        ftll.design.row(mut v, t, "pending-${entry.id}", entry.summary, ftll.design.Row { meta: "Pending" })
+        if entry.thread is .Some(thread) { v.on_click(.WatchThread(thread.clone())) }
+    }
+    for wake in hub.wakes {
+        let state = match wake.state { .Sending => "Sending", .Sent => "Sent", .Done => "Handled", .Failed => "Failed" }
+        ftll.design.row(mut v, t, "wake-${wake.id}", "${wake.events} events", ftll.design.Row {
+            detail: std.text.join(wake.summaries, " · "), meta: "$state · ${hub_age(app.now_ms, wake.at_)}"
+        })
+        v.on_click(.WatchThread(wake.thread.clone()))
+    }
+    for id in hub.sessions {
+        ftll.design.row(mut v, t, id.value, id.value, ftll.design.Row { detail: "Previous session" })
+        v.on_click(.WatchThread(id.clone()))
+    }
+}

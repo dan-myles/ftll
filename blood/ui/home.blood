@@ -88,13 +88,16 @@ priv fn home_group(app: App, mut v: ui.View<Msg>, title: str, section: HomeGroup
 priv fn home_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let summary = app.hub.home
-    let n = summary.waiting.count
+    let n = if app.files.loaded { app.files.inbox.rows.len() } else { summary.waiting.count }
     let runs = summary.running.count
     let title = if n > 1 { "$n items in your Inbox." } else if n == 1 { "1 item in your Inbox." }
         else if runs > 1 { "$runs agents working" } else if runs == 1 { "1 agent working" } else { "All quiet" }
     let subtitle = if runs == 1 { "1 thread is running." } else if runs > 1 { "$runs threads are running." }
         else if app.hub.list.projects.is_empty() { "Add a project to start your first thread." } else { "No threads are running." }
     v.row("hero", ui.Box { min_h: 112.0, align: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
+        if app.construct_mark is .Some(art) && v.width() >= 700.0 {
+            ftll.design.artwork(mut v, "symbol", art, ftll.design.SIZE_HOME_SYMBOL)
+        }
         v.col("summary", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.label(mut v, t, "title", title, ftll.design.BRAND_PAGE_TITLE, t.ink)
             v.describe_heading()
@@ -104,7 +107,19 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.button(mut v, t, "new", "New thread", .Reset, ftll.design.Button { tone: .Primary })
         }
     }
-    home_group(app, mut v, "", summary.waiting)
+    if app.files.loaded {
+        v.col("requests", ui.Box {}) { mut v =>
+            for i in 0..std.num.min(n, 5) {
+                let row = app.files.inbox.rows[i]
+                ftll.design.rule(mut v, t, "rule-$i")
+                ftll.design.row(mut v, t, "request-${row.revision}", row.title, ftll.design.Row {
+                    detail: row.meta.clone(), status: .Some(.Waiting), height: 64.0
+                })
+                v.on_click(.Hub(.Ticket(row.revision)))
+                v.describe_click_label("Answer ${row.title}")
+            }
+        }
+    } else { home_group(app, mut v, "", summary.waiting) }
     home_group(app, mut v, "Running", summary.running)
     home_group(app, mut v, "Failed", summary.failed)
     home_group(app, mut v, "Recent threads", summary.recent)

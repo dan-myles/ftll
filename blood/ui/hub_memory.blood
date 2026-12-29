@@ -1,0 +1,127 @@
+namespace ftll.ui
+
+priv struct ProjectMemory {
+    request: u64 = 0
+    files: Vec<ftll.protocol.hub.memory.File> = []
+    habits: Vec<ftll.protocol.hub.memory.Habit> = []
+    requests: Vec<ftll.protocol.hub.memory.UserRequest> = []
+    path: str = ""
+    revision: u64 = 0
+    lines: Vec<str> = []
+    draft: str = ""
+    edit: bool = false
+}
+
+pub enum MemoryAction {
+    Read(str)
+    Edit
+    Line(u64, str)
+    Insert(u64)
+    Remove(u64)
+    Save
+    Draft(str)
+    Add(bool)
+    Request(u32, bool)
+    Habit(u32, ftll.protocol.hub.memory.HabitAction)
+    List
+}
+
+priv fn memory_send(mut app: App, move cmd: ftll.protocol.hub.memory.Command) {
+    let serial = area_request(mut app, .Hub, .Memory(move cmd))
+    app.hub.memory.request = serial
+}
+
+priv fn memory_update(mut app: App, move action: MemoryAction) {
+    let project = app.project_id.clone()
+    let memory = app.hub.memory
+    if memory.request != 0 { return }
+    let cmd: ftll.protocol.hub.memory.Command = match move action {
+        .List => .List { project: move project }
+        .Read(path) => .Read { project: move project, path: move path }
+        .Edit => { app.hub.memory.edit = true; return }
+        .Line(i, text) => { if i < memory.lines.len() { app.hub.memory.lines[i] = move text }; return }
+        .Insert(i) => { app.hub.memory.lines.insert(i, "") ?? (); return }
+        .Remove(i) => { let _ = app.hub.memory.lines.remove(i) ?? ""; return }
+        .Save => .Write { project: move project, path: memory.path.clone(), expected_revision: memory.revision, text: std.text.join(memory.lines, "\n") }
+        .Draft(text) => { app.hub.memory.draft = move text; return }
+        .Add(habit) => if habit { .HabitAdd { project: move project, text: memory.draft.clone() } } else { .RequestOpen { project: move project, text: memory.draft.clone() } }
+        .Request(request, open) => .RequestSet { project: move project, request, open }
+        .Habit(habit, change) => .Habit { project: move project, habit, action: change }
+    }
+    app.hub.problem = ""
+    memory_send(mut app, move cmd)
+}
+
+priv fn memory_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.memory.Reply) {
+    if app.hub.memory.request != serial { return }
+    app.hub.memory.request = 0
+    match reply {
+        .Listing { project, files, requests, habits, .. } => if project == app.project_id {
+            app.hub.memory = ProjectMemory { files: files.clone(), requests: requests.clone(), habits: habits.clone() }
+        }
+        .File { project, path, text, revision } => if project == app.project_id {
+            app.hub.memory.path = path.clone()
+            app.hub.memory.revision = revision
+            app.hub.memory.edit = false
+            app.hub.memory.lines.clear()
+            for line in text.split("\n") { app.hub.memory.lines.push(line.clone()) }
+        }
+        .Written { project, .. } => if project == app.project_id { memory_update(mut app, .List) }
+        _ => ()
+    }
+}
+
+priv fn memory_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let m = app.hub.memory
+    if !m.path.is_empty() {
+        v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.heading(mut v, t, "path", m.path, "Revision ${m.revision}")
+            if m.edit { ftll.design.button(mut v, t, "save", "Save", .Hub(.Memory(.Save))) }
+            else { ftll.design.button(mut v, t, "edit", "Edit", .Hub(.Memory(.Edit))) }
+            ftll.design.button(mut v, t, "back", if m.edit { "Cancel" } else { "Back" }, .Hub(.Memory(.List)))
+        }
+        if !m.edit { ftll.design.paragraph(mut v, t, "text", std.text.join(m.lines, "\n"), t.ink); return }
+        v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Hub(.Memory(.Save)))
+        v.col("lines", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            for i in 0..m.lines.len() {
+                v.row("line-$i", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.field(mut v, t, "text", "Line ${i + 1}", m.lines[i], |move text| .Hub(.Memory(.Line(i, move text))))
+                    ftll.design.button(mut v, t, "add", "Insert line", .Hub(.Memory(.Insert(i + 1))))
+                    ftll.design.button(mut v, t, "remove", "Remove", .Hub(.Memory(.Remove(i))))
+                }
+            }
+            if m.lines.is_empty() { ftll.design.button(mut v, t, "add", "Add line", .Hub(.Memory(.Insert(0)))) }
+        }
+        return
+    }
+    ftll.design.label(mut v, t, "heading", "Memory", ftll.design.BRAND_PAGE_TITLE, t.ink)
+    v.col("files", ui.Box {}) { mut v =>
+        for file in m.files {
+            ftll.design.row(mut v, t, file.path, file.path, ftll.design.Row { detail: "Revision ${file.revision}", meta: hub_age(app.now_ms, file.at_) })
+            v.on_click(.Hub(.Memory(.Read(file.path.clone()))))
+        }
+    }
+    ftll.design.field(mut v, t, "draft", "Remember a habit or request", m.draft, |move text| .Hub(.Memory(.Draft(move text))))
+    if !m.draft.trim().is_empty() {
+        v.row("add", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.button(mut v, t, "habit", "Add habit", .Hub(.Memory(.Add(true))))
+            ftll.design.button(mut v, t, "request", "Add request", .Hub(.Memory(.Add(false))))
+        }
+    }
+    for request in m.requests {
+        v.row("request-${request.id}", ui.Box { align: .Center }) { mut v =>
+            ftll.design.paragraph(mut v, t, "text", request.text, t.ink)
+            ftll.design.button(mut v, t, "toggle", if request.open { "Close request" } else { "Reopen" }, .Hub(.Memory(.Request(request.id, !request.open))))
+        }
+    }
+    for habit in m.habits {
+        v.row("habit-${habit.id}", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.paragraph(mut v, t, "text", habit.text, t.ink)
+            if habit.state == .Probation {
+                ftll.design.button(mut v, t, "keep", "Keep", .Hub(.Memory(.Habit(habit.id, .Keep))))
+                ftll.design.button(mut v, t, "dismiss", "Dismiss", .Hub(.Memory(.Habit(habit.id, .Dismiss))))
+            }
+        }
+    }
+}

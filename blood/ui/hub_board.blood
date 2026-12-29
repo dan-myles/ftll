@@ -140,8 +140,6 @@ priv fn board_drop(ev: ui.DragEvent, lane: u64, index: u64, first: f32, second: 
     if dest == lane { return .None }
     match dest {
         0 => .Some(.Todo)
-        1 => .Some(.InProgress)
-        2 => .Some(.InReview)
         4 => .Some(.Done)
         5 => .Some(.Cancelled)
         _ => .None
@@ -151,7 +149,7 @@ priv fn board_drop(ev: ui.DragEvent, lane: u64, index: u64, first: f32, second: 
 priv fn board_cards(app: App, mut v: ui.View<Msg>, page: ftll.protocol.hub.board.BoardPage) {
     let t = app.theme
     let names = ["Ready", "Running", "Review", "Blocked", "Done", "Cancelled"]
-    let targets: Vec<Option<ftll.protocol.hub.board.TaskStatus>> = [.Some(.Todo), .Some(.InProgress), .Some(.InReview), .None, .Some(.Done), .Some(.Cancelled)]
+    let targets: Vec<Option<ftll.protocol.hub.board.TaskStatus>> = [.Some(.Todo), .None, .None, .None, .Some(.Done), .Some(.Cancelled)]
     let lanes: Vec<Vec<u64>> = [[], [], [], [], [], []]
     for i in 0..page.tasks.len() { lanes[board_lane(page.tasks[i])].push(i) }
     let heights: Vec<f32> = []
@@ -186,6 +184,7 @@ priv fn board_cards(app: App, mut v: ui.View<Msg>, page: ftll.protocol.hub.board
                             v.describe_click_label("Open task ${task.seq}, ${task.title}")
                             v.on_drag { ev =>
                                 let target = board_drop(ev, lane, index, heights[0], heights[1])
+                                if task.blocked == .Some(true) && target == .Some(.Done) { target = .None }
                                 .Some(.Hub(.Board(.Drag(task.seq, target, ev.kind is .End || ev.kind is .Cancel))))
                             }
                         }
@@ -228,7 +227,7 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.paragraph(mut v, t, "body", detail.body, t.ink)
             if detail.result is .Some(result) { ftll.design.paragraph(mut v, t, "result", result, t.ink2) }
             v.row("move", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                for status in ftll.protocol.hub.board.TaskStatus.all() {
+                for status in [ftll.protocol.hub.board.TaskStatus.Todo, .Done, .Cancelled] {
                     if status != task.status { ftll.design.button(mut v, t, status.name(), status.words(), .Hub(.Board(.Move(task.seq, status)))) }
                 }
             }

@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct HubArea {
+    memory: ProjectMemory = ProjectMemory {}
     board: ProjectBoard = ProjectBoard {}
     reader: Reader = Reader {}
     studio: StudioPage = StudioPage {}
@@ -13,6 +14,9 @@ pub struct HubArea {
 }
 
 pub enum HubMsg {
+    Ticket(u64)
+    Memory(MemoryAction)
+    Dream(Option<u64>)
     Board(BoardAction)
     Open(Route)
     Close(Place)
@@ -29,8 +33,19 @@ pub fn hub_start() -> Option<Route> { .Some(Route { area: .Hub, path: "home" }) 
 
 priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Ticket(revision) => {
+            cmds.send(.Navigate(Route { area: .Files, path: "inbox" }))
+            cmds.send(.Files(.Answer(true, revision, .Select)))
+        }
+        .Memory(action) => memory_update(mut app, move action)
+        .Dream(run) => {
+            let project = app.project_id.clone()
+            let cmd: ftll.protocol.hub.dream.Command = if run is .Some(id) { .Stop { project: move project, run: id } } else { .Start { project: move project } }
+            let _ = area_request(mut app, .Hub, .Dream(move cmd))
+        }
         .Board(action) => board_update(mut app, move action)
         .Open(route) => {
+            if route.path == "memory" { app.hub.memory = ProjectMemory {}; memory_update(mut app, .List) }
             if route.path == "board" {
                 app.hub.board = ProjectBoard { query: ftll.protocol.hub.board.BoardView.tasks(app.project_id, 50) }
                 board_follow(mut app)
@@ -60,7 +75,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             artifact_request(mut app, move cmd)
         }
         .Close(_) => { board_stop(mut app); app.hub.studio = StudioPage {}; app.hub.generation += 1 }
-        .Command(code) => cmds.send(.Navigate(Route { area: .Hub, path: if code == 0 { "home" } else { "overview" } }))
+        .Command(code) => cmds.send(.Navigate(Route { area: .Hub, path: if code == 0 { "home" } else if code == 2 { "board" } else { "overview" } }))
         .Wake => {
             let request = ftll.protocol.hub.Command.Wake { project: app.project_id.clone() }
             let _ = area_request(mut app, .Hub, .Hub(move request))
@@ -74,7 +89,8 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
 
 priv fn hub_area_commands(_app: App, mut entries: Vec<CommandEntry>) {
     entries.push(CommandEntry { id: "home", title: "Home", command: .Area(.Hub, 0) })
-    entries.push(CommandEntry { id: "hub", title: "Project overview", command: .Area(.Hub, 1) })
+    entries.push(CommandEntry { id: "swarm.board", title: "Open swarm board", command: .Area(.Hub, 2) })
+    entries.push(CommandEntry { id: "swarm.open", title: "Project overview", command: .Area(.Hub, 1) })
 }
 
 priv fn hub_area_receive(mut app: App, input: AreaInput) {
@@ -100,12 +116,16 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             if id == app.hub.feed { app.hub.feed = 0; app.hub.problem = reason.clone() }
             if id == app.hub.board.feed { app.hub.board.feed = 0; app.hub.problem = reason.clone() }
         }
-        .Reply(serial, .Core(.Accepted)) => if serial == app.hub.board.pending {
+        .Reply(serial, .Memory(reply)) => memory_reply(mut app, serial, reply)
+        .Reply(serial, .Core(.Accepted)) => {
+            if serial == app.hub.memory.request { app.hub.memory.request = 0; memory_update(mut app, .List) }
+            if serial != app.hub.board.pending { return }
             app.hub.board.pending = 0
             board_cancel(mut app.hub.board)
         }
         .Reply(serial, .Artifact(reply)) => artifact_reply(mut app, serial, reply)
         .Failed(serial, reason) => {
+            if app.hub.memory.request == serial { app.hub.memory.request = 0 }
             if app.hub.board.pending == serial { app.hub.board.pending = 0 }
             if app.hub.reader.request == serial { app.hub.reader.request = 0 }
             if app.hub.studio.calls.remove(serial) is .Some(id) { studio_error(mut app.hub.studio, id, reason) }
@@ -122,20 +142,27 @@ priv fn hub_area_window(mut _app: App, mut _window: ui.Window) -> bool { false }
 priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
     let .Some(route) = app.nav.page else { return }
     let t = app.theme
+    if route.path == "inbox" { inbox_view(app, mut v); return }
     let home = route.path == "home"
     v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X5, 0.0) }) { mut v =>
         if !app.sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, "Show sidebar", .Sidebar) }
         let title = if home { "Home" } else { app.project.clone() }
         ftll.design.label(mut v, t, "name", title, ftll.design.TEXT_BAR_TITLE, t.ink)
         v.spacer("space", .Fill, .Hug)
-        if home && !app.hub.snapshot.hubs.is_empty() {
+        if home {
+            ftll.design.button(mut v, t, "inbox", "Inbox", .Navigate(Route { area: .Files, path: "inbox" }))
+        }
+        if !home {
+            ftll.design.button(mut v, t, "swarm", "Open swarm", .Navigate(Route { area: .Construct, path: "swarms/project/${app.project_id.value}" }))
+        }
+        if home && !app.project_id.value.is_empty() {
             ftll.design.button(mut v, t, "overview", "Project overview", .Hub(.Command(1)))
         }
     }
     ftll.design.rule(mut v, t, "bar-rule")
     if !home {
-        let paths = ["overview", "board", "artifacts"]
-        let labels = ["Overview", "Board", "Artifacts"]
+        let paths = ["overview", "inbox", "memory", "board", "artifacts", "dreams", "history", "usage"]
+        let labels = ["Overview", "Inbox", "Memory", "Board", "Artifacts", "Dreams", "History", "Usage"]
         let current: u64 = 0
         for i in 0..paths.len() { if route.path == paths[i] { current = i } }
         v.row("tabs", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X5, ftll.design.SPACE_X3) }) { mut v =>
@@ -154,15 +181,22 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
         v.col("content", ui.Box { gap: ftll.design.SPACE_X8, pad: ui.Insets.all(pad) }) { mut v =>
             if !app.problem.is_empty() { ftll.design.label(mut v, t, "error", app.problem, ftll.design.TEXT_UI, t.failure) }
             if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "problem", app.hub.problem, ftll.design.TEXT_UI, t.failure) }
-            if home { home_view(app, mut v) } else if route.path == "artifacts" { artifact_view(app, mut v) } else if route.path == "board" { board_view(app, mut v) } else { hub_overview(app, mut v) }
+            match route.path {
+                "home" => home_view(app, mut v)
+                "artifacts" => artifact_view(app, mut v)
+                "board" => board_view(app, mut v)
+                "memory" => memory_view(app, mut v)
+                _ => hub_overview(app, mut v, route.path)
+            }
         }
     }
 }
 
-priv fn hub_overview(app: App, mut v: ui.View<Msg>) {
+priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
     let t = app.theme
     for hub in app.hub.snapshot.hubs {
         if hub.project != app.project_id { continue }
+        if path == "history" || path == "usage" || path == "dreams" { hub_activity(app, mut v, hub, path); return }
         ftll.design.label(mut v, t, "title", "Overview", ftll.design.BRAND_PAGE_TITLE, t.ink)
         if hub.settings.goal is .Some(goal) { ftll.design.label(mut v, t, "goal", goal, ftll.design.FONT_BODY, t.ink2) }
         if hub.alert is .Some(alert) { ftll.design.label(mut v, t, "alert", alert.message, ftll.design.TEXT_UI, t.failure) }

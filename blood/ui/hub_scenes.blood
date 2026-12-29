@@ -1,7 +1,8 @@
 namespace ftll.ui
 
 priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
-    if name != "home" && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && name != "board" && name != "board-empty" { return .None }
+    let extra: Vec<str> = ["hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming"]
+    if !extra.contains(name) && name != "home" && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && name != "board" && name != "board-empty" { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
     let app = App { theme: ftll.design.theme(dark), project_id: project.clone(), project: "ftll", connection: "Connected", now_ms: 6000000 }
     app.nav.page = .Some(Route { area: .Hub, path: if name == "home" { "home" } else { "overview" } })
@@ -25,6 +26,24 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     }
     app.hub.list.load(shell)
     app.hub.home = home_summary(app.hub.list)
+    if extra.contains(name) {
+        let path = match name { "hub-activity" => "history", "hub-usage" => "usage", "dreaming" => "dreams", _ => "memory" }
+        app.nav.page = .Some(Route { area: .Hub, path: move path })
+        app.hub.memory.files.push(ftll.protocol.hub.memory.File { path: "MEMORY.md", section: .Notes, revision: 4, size: 140, actor: .Pm, at_: 5400000 })
+        app.hub.memory.requests.push(ftll.protocol.hub.memory.UserRequest { id: 1, text: "Keep the build fast.", open: true, at_: 0 })
+        if name == "hub-memory-edit" {
+            app.hub.memory.path = "MEMORY.md"
+            app.hub.memory.revision = 4
+            app.hub.memory.lines = ["# Project memory", "", "Keep board reads paginated."]
+            app.hub.memory.edit = true
+        }
+        hub.wakes.push(ftll.protocol.hub.inbox.Wake { id: 1, at_: 5580000, thread: shell.threads[0].id.clone(), events: 1,
+            state: .Done, summaries: ["Event log in SQLite finished on studio"] })
+        hub.metrics.wakes_day = 4
+        hub.metrics.usage.push(ftll.protocol.hub.project.RoleUsage { role: .Some(.Worker), runs: 3, input: 12800, output: 6400, cost: 1.25 })
+        hub.dream.runs.push(ftll.protocol.hub.dream.Run { id: 1, project: project.clone(), trigger: .Manual, state: .Running,
+            thread: .Some(shell.threads[1].id.clone()), started: 5700000, cap_at: 6900000, summary: .Some("Reviewing recent project activity") })
+    }
     app.hub.snapshot.hubs.push(move hub)
     if name == "hub-artifacts" {
         app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
