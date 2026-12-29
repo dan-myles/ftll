@@ -179,7 +179,7 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
                 if m.compare is .Some(ids) {
                     ftll.design.label(mut v,t,"worktrees",t.word("Each model gets its own worktree"),ftll.design.TEXT_CAPTION,t.ink2)
                     if ids.len() >= 2 {
-                        ftll.design.button(mut v,t,"send","Send to ${ids.len()} models",.CompareSend,ftll.design.Button { tone: .Primary })
+                        ftll.design.button(mut v,t,"send",if t.language == .Spanish { "Enviar a ${ids.len()} modelos" } else { "Send to ${ids.len()} models" },.CompareSend,ftll.design.Button { tone: .Primary })
                     } else { ftll.design.label(mut v,t,"choose",t.word("Choose at least two models"),ftll.design.TEXT_UI,t.ink2) }
                     return
                 }

@@ -45,7 +45,7 @@ priv fn patch_code(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, so
     let origin = ftll.design.SPACE_X2 - r.horizontal
     if line.kind == .Hunk || line.kind == .Note {
         if line.kind == .Hunk && line.gap > 0 {
-            let gap = if line.gap == 1 { "1 unchanged line" } else { "${line.gap} unchanged lines" }
+            let gap = if line.gap == 1 { "1 unchanged line" } else { if t.language == .Spanish { "Líneas sin cambios: ${line.gap}" } else { "${line.gap} unchanged lines" } }
             patch_text(mut v, gap, origin, y, font, t.ink2)
             patch_text(mut v, text, origin + v.measure_text(gap, font) + ftll.design.SPACE_X4, y, font, t.ink3)
         } else { patch_text(mut v, text, origin, y, font, t.ink3) }
@@ -115,7 +115,7 @@ fn patch_column(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, s: st
                     let note = comments[notes[j]]
                     let at = (bottom + j).to_f32() * pitch - r.scroll
                     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: at, w: width, h: pitch }, fill: t.signal_wash })
-                    if !r.split || left == note.left { patch_text(mut v, "You · ${note.body}", ftll.design.SPACE_X3, at, font, t.signal) }
+                    if !r.split || left == note.left { patch_text(mut v, if t.language == .Spanish { "Tú · ${note.body}" } else { "You · ${note.body}" }, ftll.design.SPACE_X3, at, font, t.signal) }
                 }
             }
             let .Some(i) = r.at_row(row, left) else {

@@ -185,7 +185,7 @@ priv fn special_review(app: App, mut v: ui.View<Msg>, row: Ticket) -> bool {
         let dots = ""
         if p.revision == rev { for _ in 0..std.num.min(64, p.ends.len()) { dots.push("•") } }
         let hint = if p.reference { t.word("1Password reference") } else { t.word("Enter the secret") }
-        ftll.design.paragraph(mut v, t, "private", "Provide $name through the encrypted vault. The value stays out of the transcript.", t.ink2)
+        ftll.design.paragraph(mut v, t, "private", if t.language == .Spanish { "Proporciona $name mediante la bóveda cifrada. El valor no aparecerá en la conversación." } else { "Provide $name through the encrypted vault. The value stays out of the transcript." }, t.ink2)
         let st = v.style(ui.Style { bg: .Some(t.well), color: .Some(t.ink), font: t.font(ftll.design.TEXT_UI) })
         v.button_box("secret", if dots.is_empty() { hint } else { dots }, .Fill, .Fixed(ftll.design.SIZE_FIELD), st, .Files(.Review(rev, .Private(""))))
         v.on_input { move event => secret_input(rev, move event) }
@@ -198,9 +198,9 @@ priv fn special_review(app: App, mut v: ui.View<Msg>, row: Ticket) -> bool {
     }
     if row.review.pending.is_some() { ftll.design.heading(mut v, t, "pending", t.word("Loading preview…")); return true }
     if row.review.hooks is .Some(hooks) {
-        ftll.design.paragraph(mut v, t, "destination", "Run Git hooks for the push to ${hooks.destination}?", t.ink)
+        ftll.design.paragraph(mut v, t, "destination", if t.language == .Spanish { "¿Ejecutar los hooks de Git para subir a ${hooks.destination}?" } else { "Run Git hooks for the push to ${hooks.destination}?" }, t.ink)
         if hooks.preview is .Some(preview) {
-            ftll.design.paragraph(mut v, t, "summary", "${preview.source} → ${preview.destination} · ${preview.count} commits · ${preview.files} files", t.ink2)
+            ftll.design.paragraph(mut v, t, "summary", if t.language == .Spanish { "${preview.source} → ${preview.destination} · Commits: ${preview.count} · Archivos: ${preview.files}" } else { "${preview.source} → ${preview.destination} · ${preview.count} commits · ${preview.files} files" }, t.ink2)
             for commit in preview.commits { ftll.design.paragraph(mut v, t, commit.short, "${commit.short}  ${commit.subject}", t.ink2, ftll.design.TEXT_CODE) }
         }
         for n in 0..hooks.names.len() { ftll.design.button(mut v, t, "hook-$n", hooks.names[n], .Files(.Review(rev, .Preview(n)))) }

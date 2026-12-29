@@ -187,7 +187,7 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
             }
         }
     }
-    if !s.selected.is_empty() && !s.held && app.side.menu == .None { side_link(mut v, t, "selection", "${s.selected.len()} selected", .Show(.Thread), "", t.word("Actions")) }
+    if !s.selected.is_empty() && !s.held && app.side.menu == .None { side_link(mut v, t, "selection", if t.language == .Spanish { "Selección: ${s.selected.len()}" } else { "${s.selected.len()} selected" }, .Show(.Thread), "", t.word("Actions")) }
     if s.page == .Search && app.side.search.is_some() && app.side.hits.is_empty() {
         ftll.design.label(mut v, t, "searching", t.word("Searching…"), ftll.design.TEXT_UI, t.ink2)
         v.spacer("search-room", .Fill, .Fill)

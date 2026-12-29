@@ -97,7 +97,7 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
                 if c.command is .Machine(.DeviceRevoke { device }) && s.fleet is .Some(f) {
                     for d in f.devices {
                         if d.id != device || d.status != .Active { continue }
-                        if d.links == 1 { detail.push(" This closes 1 active link.") }
+                        if d.links == 1 { detail.push(if t.language == .Spanish { " Se cerrará un enlace activo." } else { " This closes 1 active link." }) }
                         else if d.links > 1 { detail.push(if t.language == .Spanish { " Se cerrarán los ${d.links} enlaces activos." } else { " This closes all ${d.links} active links." }) }
                     }
                 }

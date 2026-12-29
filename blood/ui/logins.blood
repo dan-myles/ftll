@@ -91,8 +91,8 @@ priv fn login_chip(app: App, mut v: ui.View<Msg>) -> f32 {
         ftll.design.label(mut v, t, "name", label, ftll.design.TEXT_UI, t.ink)
         if enabled { ftll.design.icon(mut v, "list", ftll.design.GLYPH_INLINE_DOWN, t.ink3, ftll.design.SIZE_MARK) }
     }
-    if enabled { v.on_click(.Picker(.Login)); v.describe_click_label(t.word("Account for this thread")); v.describe_label("Account for this thread, $label") }
-    else { v.describe_label(if app.run.is_some() { "Running with $label" } else { t.word("Send or discard pending messages before switching accounts.") }) }
+    if enabled { v.on_click(.Picker(.Login)); v.describe_click_label(t.word("Account for this thread")); v.describe_label(if t.language == .Spanish { "Cuenta de este hilo, $label" } else { "Account for this thread, $label" }) }
+    else { v.describe_label(if app.run.is_some() { if t.language == .Spanish { "En ejecución con $label" } else { "Running with $label" } } else { t.word("Send or discard pending messages before switching accounts.") }) }
     v.measure_text(label,t.font(ftll.design.TEXT_UI)) + ftll.design.ICON_SMALL + ftll.design.SPACE_X2 +
         if enabled { ftll.design.SIZE_MARK + ftll.design.SPACE_X1 } else { 0.0 }
 }

@@ -55,7 +55,7 @@ fn linked_update(mut app: App, move msg: LinkedMsg) {
                         else { "Stop sending new failures, reviews and comments to the agent in this thread." }
                     git_propose(mut app.git, if watch { "Watch pull request" } else { "Stop watching" }, "$label\n\n$effect", .Core(.GitPrWatch { thread, watch }))
                 }
-                .Unlink => git_propose(mut app.git, "Unlink pull request", "Remove $label from this thread and stop watching it. This leaves the pull request unchanged.", .Core(.GitPrUnlink { thread }))
+                .Unlink => git_propose(mut app.git, "Unlink pull request", if app.theme.language == .Spanish { "Desvincula $label de este hilo y deja de seguirla. La PR no cambiará." } else { "Remove $label from this thread and stop watching it. This leaves the pull request unchanged." }, .Core(.GitPrUnlink { thread }))
                 _ => ()
             }
         }
@@ -228,7 +228,7 @@ fn linked_panel(app: App, mut v: ui.View<Msg>) {
             }
             linked_row(mut v, t, "check-$i", c.name, status, glyph)
         }
-        if pr.more_checks is .Some(n) && n > 0 { git_copy(mut v, t, "more", "$n more checks") }
+        if pr.more_checks is .Some(n) && n > 0 { git_copy(mut v, t, "more", if t.language == .Spanish { "Más comprobaciones: $n" } else { "$n more checks" }) }
         ftll.design.rule(mut v, t, "review-rule")
         let review = match pr.review { .Approved => t.word("Approved"), .ChangesRequested => t.word("Changes requested"), .None => if pr.requested.is_empty() { t.word("No review yet") } else { "Requested · ${std.text.join(pr.requested, ", ")}" } }
         linked_row(mut v, t, "review", t.word("Review"), review)

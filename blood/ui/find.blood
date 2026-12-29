@@ -93,7 +93,7 @@ priv fn find_bar(app: App, mut v: ui.View<Msg>, progress: f32) {
         if !f.query.is_empty() { icon_button(mut v, t, "clear", ftll.design.GLYPH_X, t.word("Clear search"), .FindQuery("")) }
         let count = if f.query.trim().is_empty() { "" }
             else if f.query != f.searched || f.revision != app.transcript.revision { t.word("Return to search") }
-            else if f.hits.is_empty() { t.word("No results") } else { "${f.current + 1} of ${f.hits.len()}" }
+            else if f.hits.is_empty() { t.word("No results") } else { if t.language == .Spanish { "${f.current + 1} de ${f.hits.len()}" } else { "${f.current + 1} of ${f.hits.len()}" } }
         ftll.design.label(mut v, t, "count", count, ftll.design.TEXT_UI, t.ink2)
         let quiet = ftll.design.Button { tone: .Quiet }
         ftll.design.button(mut v, t, "previous", "↑", .FindStep(true), quiet)

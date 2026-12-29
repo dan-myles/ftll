@@ -15,7 +15,7 @@ fn git_copy(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, text: str) {
 fn git_confirmation(app: App, mut v: ui.View<Msg>, proposal: GitProposal) {
     let t = app.theme
     v.col("confirmation", git_stack()) { mut v =>
-        git_title(mut v, t, proposal.label)
+        git_title(mut v, t, t.word(proposal.label))
         git_copy(mut v, t, "project", "${app.project} · ${app.status}")
         if app.git.workspace.checkout is .Some(w) { git_copy(mut v, t, "path", w.path) }
         v.scroll("details", ui.Box { h: .Fill }) { mut v =>
@@ -23,7 +23,7 @@ fn git_confirmation(app: App, mut v: ui.View<Msg>, proposal: GitProposal) {
         }
         v.row("buttons", git_bar()) { mut v =>
             git_button(mut v, t, "cancel", t.word("Cancel"), .Cancel)
-            ftll.design.button(mut v, t, "confirm", proposal.label, .Git(.Confirm), ftll.design.Button { tone: .Primary })
+            ftll.design.button(mut v, t, "confirm", t.word(proposal.label), .Git(.Confirm), ftll.design.Button { tone: .Primary })
         }
     }
 }
@@ -51,11 +51,11 @@ priv fn git_menu(app: App, mut v: ui.View<Msg>) {
     if w.status is .Some(s) {
         let upstream = s.upstream.clone() ?? t.word("No upstream")
         git_copy(mut v, t, "upstream", "$upstream · ↑${s.ahead} ↓${s.behind}")
-        git_copy(mut v, t, "summary", "Staged · ${s.staged}     Unstaged · ${s.unstaged}     Untracked · ${s.untracked}")
-        if s.conflicted != 0 { ftll.design.label(mut v, t, "conflicts", "Conflicts · ${s.conflicted}", ftll.design.TEXT_UI, t.failure) }
+        git_copy(mut v, t, "summary", if t.language == .Spanish { "Preparados · ${s.staged}     Sin preparar · ${s.unstaged}     Sin seguimiento · ${s.untracked}" } else { "Staged · ${s.staged}     Unstaged · ${s.unstaged}     Untracked · ${s.untracked}" })
+        if s.conflicted != 0 { ftll.design.label(mut v, t, "conflicts", if t.language == .Spanish { "Conflictos · ${s.conflicted}" } else { "Conflicts · ${s.conflicted}" }, ftll.design.TEXT_UI, t.failure) }
         for checkout in s.checkouts {
             let branch = checkout.branch.clone() ?? t.word("Detached HEAD")
-            git_copy(mut v, t, "repo-${checkout.folder}", "${checkout.folder} · $branch · ${checkout.changed} changed")
+            git_copy(mut v, t, "repo-${checkout.folder}", if t.language == .Spanish { "${checkout.folder} · $branch · Cambios: ${checkout.changed}" } else { "${checkout.folder} · $branch · ${checkout.changed} changed" })
         }
     }
     git_option(mut v, t, "linked", t.word("Pull request"), if w.linked is .Some(pr) { "#${pr.number}" } else { t.word("Link or create") }, .Show(.Linked))
@@ -116,9 +116,9 @@ priv fn git_restore(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     git_title(mut v, t, t.word("Restore before this turn"))
     let .Some(plan) = app.git.workspace.plan else { return }
-    git_copy(mut v, t, "summary", "Later turns · ${plan.later_turns}     Paths with your edits · ${plan.yours}")
+    git_copy(mut v, t, "summary", if t.language == .Spanish { "Turnos posteriores · ${plan.later_turns}     Rutas con tus cambios · ${plan.yours}" } else { "Later turns · ${plan.later_turns}     Paths with your edits · ${plan.yours}" })
     for f in plan.files { git_path(mut v, t, app.git.form, f.path, if f.yours { t.word("Includes your edits") } else { "" }) }
-    if plan.more != 0 { git_copy(mut v, t, "more", "${plan.more} additional paths will stay untouched") }
+    if plan.more != 0 { git_copy(mut v, t, "more", if t.language == .Spanish { "Rutas adicionales que se conservarán: ${plan.more}" } else { "${plan.more} additional paths will stay untouched" }) }
     git_button(mut v, t, "restore", t.word("Review selected files…"), .Edit(.ApplyRestore))
 }
 

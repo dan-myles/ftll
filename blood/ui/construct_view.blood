@@ -85,7 +85,7 @@ priv fn pause_sheet(mut v: ui.View<Msg>, app: App) {
         v.key(.Escape, ui.Mods {}, .Construct(.Cancel))
         v.rect("dismiss", ui.Box.fill())
         v.on_click(.Construct(.Cancel))
-        v.describe_click_label("Cancel pause")
+        v.describe_click_label(t.word("Cancel pause"))
         v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.col("choices", ui.Box { max_w: 456.0, pad: ui.Insets.all(24.0), gap: 14.0,
                 style: v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Pane, 3.0) }) }) { mut v =>

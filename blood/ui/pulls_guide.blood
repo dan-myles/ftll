@@ -40,7 +40,7 @@ priv fn guide_view(app: App, mut v: ui.View<Msg>, page: ftll.protocol.PullsView)
     let oid = page.head_oid
     let short = if oid.len() >= 8 && oid.is_char_boundary(8) { oid[0..8].clone() } else { oid.clone() }
     v.row("progress", ui.Box { align: .Center }) { mut v =>
-        ftll.design.label(mut v, t, "count", "${i+1} of ${r.stops.len()} · ${r.visited.len()} reviewed · $short", ftll.design.TEXT_UI_STRONG, t.ink2)
+        ftll.design.label(mut v, t, "count", if t.language == .Spanish { "${i+1} de ${r.stops.len()} · Revisados: ${r.visited.len()} · $short" } else { "${i+1} of ${r.stops.len()} · ${r.visited.len()} reviewed · $short" }, ftll.design.TEXT_UI_STRONG, t.ink2)
         v.spacer("space", .Fill, .Hug)
         if !app.thread.value.is_empty() {
             ftll.design.button(mut v, t, "rewrite", if written { t.word("Rewrite guide") } else { t.word("Write guide") }, .Git(.Review(.Guide)))
@@ -68,7 +68,7 @@ priv fn guide_view(app: App, mut v: ui.View<Msg>, page: ftll.protocol.PullsView)
     }
     let reader = app.git.reader
     if !r.loaded || reader.file >= reader.files.len() || reader.files[reader.file].path != stop.path {
-        git_copy(mut v, t, "missing", "Patch unavailable for ${stop.path}")
+        git_copy(mut v, t, "missing", if t.language == .Spanish { "Parche no disponible para ${stop.path}" } else { "Patch unavailable for ${stop.path}" })
         return
     }
     let file = reader.files[reader.file]

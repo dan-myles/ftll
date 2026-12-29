@@ -180,7 +180,7 @@ priv fn feedback_view(app: App, mut v: ui.View<Msg>) {
     let f = app.files.feedback
     let wide = v.width() >= 1100.0
     v.col("feedback", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.palette.background) }) }) { mut v =>
-        ftll.design.top_bar(mut v, t, "bar", if f.issue is .Some(issue) { "Issues / #${issue.summary.seq}" } else { t.word("Issues") }) { mut v =>
+        ftll.design.top_bar(mut v, t, "bar", if f.issue is .Some(issue) { if t.language == .Spanish { "Incidencias / #${issue.summary.seq}" } else { "Issues / #${issue.summary.seq}" } } else { t.word("Issues") }) { mut v =>
             if f.issue.is_some() { icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, t.word("All issues"), .Files(.Feedback(.Back))) }
             if f.request.is_some() { ftll.design.label(mut v, t, "loading", t.word("Loading…"), ftll.design.TEXT_UI, t.ink2) }
             v.spacer("fill", .Fill, .Hug)
@@ -236,11 +236,11 @@ priv fn feedback_stats(mut v: ui.View<Msg>, t: ftll.design.Theme, stats: ftll.pr
     ftll.design.label(mut v, t, "title", t.word("Open reports"), ftll.design.TEXT_TITLE, t.ink)
     v.row("totals",ui.Box { align: .Center, gap: 12.0 }) { mut v =>
         ftll.design.label(mut v,t,"count","${stats.reports}",ftll.design.BRAND_PAGE_TITLE,t.ink)
-        ftll.design.label(mut v,t,"about","reports across ${stats.open} issues",ftll.design.TEXT_UI,t.ink2)
+        ftll.design.label(mut v,t,"about",if t.language == .Spanish { "informes de ${stats.open} incidencias" } else { "reports across ${stats.open} issues" },ftll.design.TEXT_UI,t.ink2)
     }
     feedback_bars(mut v, t, "machines", t.word("By machine"), stats.by_machine, stats.reports)
     feedback_bars(mut v, t, "models", t.word("By agent"), stats.by_model, stats.reports)
-    ftll.design.heading(mut v, t, "work", t.word("Workarounds"), "${stats.with_workaround} of ${stats.open} issues have a workaround")
+    ftll.design.heading(mut v, t, "work", t.word("Workarounds"), if t.language == .Spanish { "Incidencias con solución provisional: ${stats.with_workaround} de ${stats.open}" } else { "${stats.with_workaround} of ${stats.open} issues have a workaround" })
     let counts = stats.priorities.counts
     ftll.design.heading(mut v, t, "priorities", t.word("Priority"), "P0  ${counts[0]}   ·   P1  ${counts[1]}   ·   P2  ${counts[2]}   ·   P3  ${counts[3]}")
     feedback_counts(mut v, t, "tags", t.word("Tags"), stats.tags)
@@ -277,9 +277,9 @@ priv fn feedback_list_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: Feedbac
             if page.issues.is_empty() { ftll.design.heading(mut v, t, "empty", t.word("No issues match these filters")) }
             for issue in page.issues {
                 let detail = issue.reporter.clone()
-                if issue.reports > 1 { detail.push(" · ${issue.reports} reports") }
+                if issue.reports > 1 { detail.push(if t.language == .Spanish { " · Informes: ${issue.reports}" } else { " · ${issue.reports} reports" }) }
                 if issue.has_workaround { detail.push(" · Workaround") }
-                if issue.comments > 0 { detail.push(" · ${issue.comments} comments") }
+                if issue.comments > 0 { detail.push(if t.language == .Spanish { " · Comentarios: ${issue.comments}" } else { " · ${issue.comments} comments" }) }
                 if !issue.tags.is_empty() { detail.push(" · ${std.text.join(issue.tags,", ")}") }
                 ftll.design.rule(mut v,t,"line-${issue.seq}")
                 v.row("issue-${issue.seq}",ui.Box { gap: 10.0, min_h: 90.0, pad: ui.Insets.xy(0.0,15.0) }) { mut v =>
@@ -314,7 +314,7 @@ priv fn cleanup_label(state: ftll.protocol.feedback.Cleanup) -> str {
 
 priv fn cleanup_view(mut v: ui.View<Msg>, t: ftll.design.Theme, info: ftll.protocol.feedback.Summary) {
     if info.task is .Some(link) && link.done && info.status != .Closed {
-        ftll.design.row(mut v, t, "complete", "Task #${link.seq} is done", ftll.design.Row { meta: t.word("Close issue"), status: .Some(.Done) })
+        ftll.design.row(mut v, t, "complete", if t.language == .Spanish { "Tarea #${link.seq} terminada" } else { "Task #${link.seq} is done" }, ftll.design.Row { meta: t.word("Close issue"), status: .Some(.Done) })
         v.on_click(.Files(.Feedback(.Status(info.seq, .Closed))))
     }
     let .Some(state) = info.cleanup else { return }
@@ -375,9 +375,9 @@ priv fn issue_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPanel, 
     v.scroll("issue-$id", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
         ftll.design.paragraph(mut v, t, "title", info.title, t.ink, ftll.design.FONT_DISPLAY)
         let age = side_age(now,info.created)
-        let reporter = "Reported ${info.reports} times · First seen $age"
+        let reporter = if t.language == .Spanish { "Informes: ${info.reports} · Primera vez: $age" } else { "Reported ${info.reports} times · First seen $age" }
         if age != "now" { reporter.push(" ago") }
-        for report in issue.filed { if report.at_ == info.created { reporter.push(" on ${report.machine.value}"); break } }
+        for report in issue.filed { if report.at_ == info.created { reporter.push(if t.language == .Spanish { " en ${report.machine.value}" } else { " on ${report.machine.value}" }); break } }
         ftll.design.paragraph(mut v,t,"reporter",reporter,t.ink2)
         if info.cleanup is .Some(state) {
             ftll.design.label(mut v,t,"cleanup",cleanup_label(state),ftll.design.TEXT_UI,if state is .Fixed || state is .Fixing { t.live } else { t.palette.signal })
@@ -429,7 +429,7 @@ priv fn issue_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPanel, 
         v.row("merge", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.field(mut v, t, "target", t.word("Duplicate of issue number"), f.merge, |move s| .Files(.Feedback(.MergeInto(id, move s))))
             let target = std.num.parse_u64(f.merge) ?? 0
-            if target > 0 && target != id { feedback_button(mut v, t, "confirm", "Merge #$id into #$target", .Merge(id, target)) }
+            if target > 0 && target != id { feedback_button(mut v, t, "confirm", if t.language == .Spanish { "Fusionar #$id en #$target" } else { "Merge #$id into #$target" }, .Merge(id, target)) }
         }
     }
 }

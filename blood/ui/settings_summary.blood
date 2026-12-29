@@ -101,7 +101,7 @@ priv fn diagnosis_summary(p: Preferences, now: i64, t: ftll.design.Theme, mut v:
         style: v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_CARD }) }) { mut v =>
         let age = if checking { t.word("Checking…") } else if online == 0 { t.word("No machines online") }
             else if latest <= 0 || now < latest { t.word("No recent check") } else if now - latest < 60000 { t.word("Just now") }
-            else if now - latest < 3600000 { if t.language == .Spanish { "Hace ${(now - latest) / 60000} min" } else { "${(now - latest) / 60000} min ago" } } else { backup_date(latest) }
+            else if now - latest < 3600000 { if t.language == .Spanish { "Hace ${(now - latest) / 60000} min" } else { "${(now - latest) / 60000} min ago" } } else { backup_date(t, latest) }
         ftll.design.label(mut v, t, "time", "ftll doctor   ·   $age", ftll.design.TEXT_CODE, t.ink)
         if online > 0 && !checking {
             let extra = if missing == 0 { "" } else { if t.language == .Spanish { "   No disponibles: $missing" } else { "   $missing unavailable" } }

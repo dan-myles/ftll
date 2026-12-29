@@ -39,11 +39,11 @@ priv fn branch_picker(app: App, mut v: ui.View<Msg>) {
                 git_copy(mut v, t, "group-$j", if b.remote.is_some() { t.word("Remote") } else { "Local" })
             }
             let detail = if b.current { t.word("Current worktree") }
-                else if b.worktree is .Some(path) { "Checked out in $path" }
+                else if b.worktree is .Some(path) { if t.language == .Spanish { "Copia en $path" } else { "Checked out in $path" } }
                 else if b.tracking is .Some(track) {
                     if track.ahead == 0 && track.behind == 0 { t.word("Up to date") }
-                    else if track.behind == 0 { "${track.ahead} ahead" }
-                    else { "${track.ahead} ahead · ${track.behind} behind" }
+                    else if track.behind == 0 { if t.language == .Spanish { "${track.ahead} por delante" } else { "${track.ahead} ahead" } }
+                    else { if t.language == .Spanish { "${track.ahead} por delante · ${track.behind} por detrás" } else { "${track.ahead} ahead · ${track.behind} behind" } }
                 } else { b.remote.clone() ?? "" }
             ftll.design.row(mut v, t, "ref-$j", b.name, ftll.design.Row {
                 glyph: ftll.design.GLYPH_GIT_BRANCH, selected: j == w.cursor, detail, meta: if b.current { "✓" } else { "" }, height: 56.0
@@ -84,7 +84,7 @@ priv fn hook_contents(app: App, mut v: ui.View<Msg>) {
     let f = app.git.form
     let .Some(h) = f.hooks else { return }
     if f.preview.is_some() { push_contents(app, mut v, false) }
-    else { git_copy(mut v, t, "destination", "Push to ${h.destination}") }
+    else { git_copy(mut v, t, "destination", if t.language == .Spanish { "Subir a ${h.destination}" } else { "Push to ${h.destination}" }) }
     for i in 0..h.names.len() {
         let expanded = f.expanded == .Some(i.to_u32())
         let marker = if expanded { "⌄" } else { "›" }
@@ -115,7 +115,7 @@ priv fn pr_contents(app: App, mut v: ui.View<Msg>) {
                 v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink2) }))
             let total = app.git.reader.files.len()
             let selected = total - std.num.min(total, f.excluded.len())
-            let count = if selected == total { if total == 1 { "1 file selected" } else { "$total files selected" } } else { "$selected of $total files selected" }
+            let count = if selected == total { if total == 1 { t.word("1 file selected") } else { if t.language == .Spanish { "Archivos seleccionados: $total" } else { "$total files selected" } } } else { if t.language == .Spanish { "Archivos seleccionados: $selected de $total" } else { "$selected of $total files selected" } }
             git_button(mut v, t, "paths", if f.details { "$count  ⌃" } else { "$count  ⌄" }, .Edit(.Details))
         }
         if f.details { commit_paths(app, mut v) }
@@ -233,13 +233,13 @@ priv fn git_clean(app: App, mut v: ui.View<Msg>) {
         if w.status is .Some(s) && s.behind > 0 {
             if s.ahead > 0 || g.push_due == .Some(true) { git_copy(mut v, t, "diverged", t.word("Branches have diverged. Rebase or merge first.")) }
             else {
-                git_copy(mut v, t, "behind", "Behind upstream by ${s.behind}")
+                git_copy(mut v, t, "behind", if t.language == .Spanish { "Por detrás del remoto: ${s.behind}" } else { "Behind upstream by ${s.behind}" })
                 ftll.design.button(mut v, t, "pull", t.word("Pull…"), .Git(.Edit(.Pull)))
             }
         } else if git_quick(g) is .Some(action) {
             git_primary(mut v, t, action)
         } else if w.linked is .Some(pr) && pr.state.is_open() {
-            ftll.design.button(mut v, t, "open", "View PR #${pr.number}", .Navigate(Route { area: .Git, path: "pulls/${pr.number}" }))
+            ftll.design.button(mut v, t, "open", if t.language == .Spanish { "Ver PR #${pr.number}" } else { "View PR #${pr.number}" }, .Navigate(Route { area: .Git, path: "pulls/${pr.number}" }))
         }
     }
 }

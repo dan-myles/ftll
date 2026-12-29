@@ -375,6 +375,7 @@ priv fn es_4(english: str) -> str {
         "fine" => "correcto"
         "fork" => "bifurcación"
         "high" => "alta"
+        "hour" => "hora"
         "idle" => "inactivo"
         "item" => "elemento"
         "less" => "Reducir"
@@ -941,6 +942,7 @@ priv fn es_7(english: str) -> str {
 
 priv fn es_8(english: str) -> str {
     match english {
+        "1 result" => "1 resultado"
         "1 thread" => "1 hilo"
         "24 hours" => "24 horas"
         "A layout holds up to eight repositories." => "El límite es de ocho repositorios por estructura."
@@ -1120,6 +1122,7 @@ priv fn es_8(english: str) -> str {
 priv fn es_9(english: str) -> str {
     match english {
         " · draft" => " · borrador"
+        "1 message" => "1 mensaje"
         "1 setting" => "1 ajuste"
         "1 warning" => "1 aviso"
         "API swarm" => "Enjambre de API"
@@ -1297,6 +1300,7 @@ priv fn es_9(english: str) -> str {
 priv fn es_10(english: str) -> str {
     match english {
         "1 artifact" => "1 artefacto"
+        "1 file has" => "1 archivo tiene"
         "A question" => "Una pregunta"
         "A swarm works in a repo. Add one to start." => "Un enjambre trabaja en un repositorio. Añade uno para empezar."
         "About FTLL" => "Acerca de FTLL"
@@ -1667,6 +1671,7 @@ priv fn es_12(english: str) -> str {
     match english {
         " · canceled" => " · cancelado"
         "1 entry read" => "1 entrada leída"
+        "1 later turn" => "1 turno posterior"
         "3D with Baku" => "3D con Baku"
         "Accept edits" => "Aceptar ediciones"
         "Account name" => "Nombre de la cuenta"
@@ -1695,6 +1700,7 @@ priv fn es_12(english: str) -> str {
         "Cancel batch" => "Cancelar lote"
         "Cancel build" => "Cancelar compilación"
         "Cancel clone" => "Cancelar clonación"
+        "Cancel pause" => "Cancelar pausa"
         "Choose model" => "Elegir modelo"
         "Clear search" => "Borrar búsqueda"
         "Click to close. Right-click to save or copy." => "Haz clic para cerrar. Usa el botón derecho para guardar o copiar."
@@ -1785,6 +1791,7 @@ priv fn es_12(english: str) -> str {
         "Rendering…" => "Renderizando…"
         "Repositories" => "Repositorios"
         "Request rate" => "Frecuencia de solicitudes"
+        "Resize panel" => "Cambiar tamaño del panel"
         "Resume queue" => "Reanudar cola"
         "Review again" => "Revisar de nuevo"
         "Review project trust before running scripts." => "Revisa la confianza del proyecto antes de ejecutar scripts."
@@ -1832,6 +1839,7 @@ priv fn es_12(english: str) -> str {
         "Token counts and estimated API costs for finished runs across your machines." => "Tokens consumidos y coste estimado de las ejecuciones finalizadas en tus equipos."
         "Transferring" => "Transfiriendo"
         "Undo restore" => "Deshacer restauración"
+        "Unknown date" => "Fecha desconocida"
         "Unpin thread" => "Desfijar hilo"
         "Update fleet" => "Actualizar flota"
         "Use letters or digits in the project's name." => "Usa letras o números en el nombre del proyecto."
@@ -2286,6 +2294,7 @@ priv fn es_15(english: str) -> str {
     match english {
         "1 agent working" => "1 agente trabajando"
         "1 batch running" => "1 lote en marcha"
+        "1 file selected" => "1 archivo seleccionado"
         "Add another account to your construct. You can switch accounts when you choose." => "Añade otra cuenta a tu constructo. Puedes cambiar de cuenta cuando quieras."
         "Add to Executor" => "Añadir a Executor"
         "Add to group…" => "Añadir a un grupo…"
@@ -2474,6 +2483,7 @@ priv fn es_16(english: str) -> str {
         ", checks passing" => ", verificaciones correctas"
         ", checks running" => ", verificaciones en curso"
         "1 machine online" => "1 máquina en línea"
+        "1 review comment" => "1 comentario de revisión"
         "A code block in " => "Un bloque de código en "
         "Add a model identifier for a connected provider." => "Añade un identificador de modelo de un proveedor conectado."
         "Add offline mode" => "Añadir modo sin conexión"
@@ -2540,6 +2550,7 @@ priv fn es_16(english: str) -> str {
         "Open swarm Board" => "Abrir el tablero del enjambre"
         "Open swarm board" => "Abrir tablero del enjambre"
         "OpenCode default" => "Predeterminado de OpenCode"
+        "Opening draft…" => "Abriendo borrador…"
         "Opening swarm…" => "Abriendo enjambre…"
         "Optional comment" => "Comentario opcional"
         "Or type your own" => "O escribe la tuya"
@@ -2614,6 +2625,7 @@ priv fn es_16(english: str) -> str {
 
 priv fn es_17(english: str) -> str {
     match english {
+        "1 file you edited" => "1 archivo que editaste"
         "3D scenes at once" => "Escenas 3D a la vez"
         "Adding the folder" => "Añadiendo la carpeta"
         "Advanced settings" => "Ajustes avanzados"
@@ -3025,6 +3037,7 @@ priv fn es_20(english: str) -> str {
         "Archive this thread?" => "¿Archivar este hilo?"
         "Asking the construct" => "Consultando al constructo"
         "Autopilot is working" => "Autopilot está trabajando"
+        "Cancel prompt review" => "Cancelar revisión del mensaje"
         "Checking OpenCode…" => "Comprobando OpenCode…"
         "Checking for updates" => "Buscando actualizaciones"
         "Checking this Mac…" => "Comprobando este Mac…"

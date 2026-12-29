@@ -242,7 +242,7 @@ priv fn docked_panel(app: App, mut v: ui.View<Msg>) {
         let overview = panel.area == .Hub
         let limit = hub_limit(v.width() - navigation_width(app, v.width()))
         v.rect("panel-grip", ui.Box { w: .Fixed(6.0), h: .Fill })
-        v.describe_label("Resize panel")
+        v.describe_label(app.theme.word("Resize panel"))
         v.on_drag { ev =>
             if overview {
                 if ev.kind == .Start { return .Some(.Hub(.Grip(width))) }

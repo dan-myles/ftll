@@ -37,7 +37,7 @@ fn linked_sheet(app: App, mut v: ui.View<Msg>, connect: bool) {
                 let author = if pr.author is .Some(user) { " · $user" } else { "" }
                 ftll.design.paragraph(mut v, t, "head", "${pr.head} → ${pr.base}$author", t.ink2, ftll.design.TEXT_UI)
                 let source = if pr.same_repo { "" } else { " · From a fork" }
-                git_copy(mut v, t, "stats", "${review_state(pr.state)} · +${pr.additions} −${pr.deletions} in ${pr.files} files$source")
+                git_copy(mut v, t, "stats", if t.language == .Spanish { "${review_state(pr.state)} · +${pr.additions} −${pr.deletions} en ${pr.files} archivos$source" } else { "${review_state(pr.state)} · +${pr.additions} −${pr.deletions} in ${pr.files} files$source" })
             }
         }
         ftll.design.rule(mut v, t, "line")

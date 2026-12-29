@@ -126,8 +126,8 @@ priv fn approval_changes(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket,
     if patch.pages.len() > 1 {
         v.row("pages", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             if patch.page > 0 { ftll.design.button(mut v, t, "back", t.word("Previous"), respond(inbox, row.revision, .Patch(patch.page - 1))) }
-            let range = "Page ${patch.page + 1} of ${patch.pages.len()}"
-            if patch.paths.len() > 1 { range.push(" · File ${page.file + 1} of ${patch.paths.len()}") }
+            let range = if t.language == .Spanish { "Página ${patch.page + 1} de ${patch.pages.len()}" } else { "Page ${patch.page + 1} of ${patch.pages.len()}" }
+            if patch.paths.len() > 1 { range.push(if t.language == .Spanish { " · Archivo ${page.file + 1} de ${patch.paths.len()}" } else { " · File ${page.file + 1} of ${patch.paths.len()}" }) }
             ftll.design.label(mut v, t, "range", range, ftll.design.TEXT_UI, t.ink2)
             if patch.page + 1 < patch.pages.len() { ftll.design.button(mut v, t, "next", t.word("Next"), respond(inbox, row.revision, .Patch(patch.page + 1))) }
         }

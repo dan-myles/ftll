@@ -32,6 +32,18 @@ priv fn item(mut app: App, move body: ftll.protocol.TurnItemBody, running: bool 
 }
 
 pub fn scene(name: str, dark: bool) -> Option<App> {
+    // Use the same fixture on both sides of a language switch. The original
+    // approval and settings aliases have special setup below.
+    if name.starts_with("es-") && name != "es-approval" && name != "es-settings" {
+        let app = sample_language(name[3..name.len()].clone(), dark)?
+        app.theme.language = .Spanish
+        palette_refresh(mut app)
+        return .Some(move app)
+    }
+    sample_language(name, dark)
+}
+
+priv fn sample_language(name: str, dark: bool) -> Option<App> {
     if name.starts_with("motion-") && motion_scene(name, dark) is .Some(animated) { return .Some(move animated) }
     if name == "state-provider-empty" {
         let app = scene("settings-providers", dark)?
@@ -66,7 +78,6 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         "image-zoom" | "image-pixels" => "sent-images",
         "composer-mention" => "composer-idle",
         "keybindings" => "settings-keybindings",
-        "es-demo" => "demo",
         "es-approval" => "approval-command",
         "state-disconnected" | "state-disconnected-draft" | "state-disconnected-details" => "conn-offline",
         "state-accounts-empty" | "state-accounts-failed" => "settings-accounts-empty",
@@ -94,7 +105,7 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
             ftll.protocol.PermissionGrant { action: "shell", pattern: "cargo test *" }]
         app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "permissions" })
     }
-    if name == "es-demo" || name == "es-approval" { app.theme.language = .Spanish }
+    if name == "es-approval" { app.theme.language = .Spanish }
     if name == "state-accounts-failed" {
         app.preferences.accounts_loaded = false
         app.preferences.error = "The construct didn’t answer in time."

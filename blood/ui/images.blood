@@ -56,7 +56,7 @@ priv fn sent_files(mut v: ui.View<Msg>, theme: ftll.design.Theme, files: Vec<Sen
                 let size = ftll.design.SIZE_HOME_SYMBOL
                 ftll.design.artwork(mut v, "sent-$i", art, std.num.min(size, size / art.aspect))
                 v.on_click(.ExpandImage(key.clone()))
-                v.describe_click_label("Open ${file.name}")
+                v.describe_click_label(if theme.language == .Spanish { "Abrir ${file.name}" } else { "Open ${file.name}" })
                 v.describe_image(file.name)
                 icon_button(mut v, theme, "copy-$i", ftll.design.GLYPH_COPY, "Copy image", .CopySent(file.item.clone(), i.to_u32()))
             } else if file.preview is .Some(image) {

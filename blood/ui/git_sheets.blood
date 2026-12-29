@@ -135,7 +135,7 @@ fn git_send_comments(mut app: App) {
     if text.is_empty() { app.git.error = "Finish editing the queued message first"; return }
     let count: u64 = 0
     for _ in text.chars() { count += 1 }
-    if count > ftll.protocol.MAX_PROMPT_CHARS { app.git.error = "Shorten the review to ${ftll.protocol.MAX_PROMPT_CHARS} characters"; return }
+    if count > ftll.protocol.MAX_PROMPT_CHARS { app.git.error = if app.theme.language == .Spanish { "Acorta la revisión a ${ftll.protocol.MAX_PROMPT_CHARS} caracteres" } else { "Shorten the review to ${ftll.protocol.MAX_PROMPT_CHARS} characters" }; return }
     let thread = app.thread.clone()
     app.machines.after_move = .None
     review_confirm(mut app, .Core(.MessageSend { thread, text }))
@@ -195,9 +195,9 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
                 "comments" => comment_contents(app, mut v)
                 "dirty" => dirty_contents(app, mut v)
                 _ => {
-                    let edits = if g.reader.files.len() == 1 { "local edits to ${g.reader.files[0].path}" }
-                        else if g.reader.files.is_empty() { t.word("local edits") } else { "local edits in ${g.reader.files.len()} files" }
-                    ftll.design.paragraph(mut v, t, "reason", "You have $edits. Commit or stash them before switching to ${g.blocked_branch}.", t.ink)
+                    let edits = if g.reader.files.len() == 1 { if t.language == .Spanish { "cambios locales en ${g.reader.files[0].path}" } else { "local edits to ${g.reader.files[0].path}" } }
+                        else if g.reader.files.is_empty() { t.word("local edits") } else { if t.language == .Spanish { "cambios locales en ${g.reader.files.len()} archivos" } else { "local edits in ${g.reader.files.len()} files" } }
+                    ftll.design.paragraph(mut v, t, "reason", if t.language == .Spanish { "Tienes $edits. Confírmalos o guárdalos con stash antes de cambiar a ${g.blocked_branch}." } else { "You have $edits. Commit or stash them before switching to ${g.blocked_branch}." }, t.ink)
                     v.row("branch", git_bar()) { mut v =>
                         ftll.design.icon(mut v, "branch", ftll.design.GLYPH_GIT_BRANCH, t.ink2)
                         ftll.design.label(mut v, t, "current", g.workspace.current, ftll.design.TEXT_CODE, t.ink)
@@ -236,7 +236,7 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
                 }
                 "push" => {
                     if g.form.preview is .Some(p) && p.count > 0 && !p.digest.is_empty() && g.error.is_empty() {
-                        let label = if p.count == 1 { t.word("Push 1 commit") } else { "Push ${p.count} commits" }
+                        let label = if p.count == 1 { t.word("Push 1 commit") } else { if t.language == .Spanish { "Subir ${p.count} commits" } else { "Push ${p.count} commits" } }
                         v.key(.Enter, ui.Mods {}, .Git(.Edit(.PushReviewed(p.digest.clone()))))
                         ftll.design.button(mut v, t, "push", label, .Git(.Edit(.PushReviewed(p.digest.clone()))), primary)
                     } else if !g.error.is_empty() { git_button(mut v, t, "retry", t.word("Refresh preview"), .Edit(.Begin(.Push))) }
@@ -270,7 +270,7 @@ priv fn dirty_contents(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let files = app.git.reader.files
     ftll.design.rule(mut v, t, "top")
-    let count = if files.len() == 1 { "1 file has" } else { "${files.len()} files have" }
+    let count = if files.len() == 1 { t.word("1 file has") } else { if t.language == .Spanish { "${files.len()} archivos tienen" } else { "${files.len()} files have" } }
     if files.is_empty() {
         if app.git.error.is_empty() { git_copy(mut v, t, "empty", t.word("No edits to discard. Use Remove if clean in Worktrees.")) }
         return
@@ -278,7 +278,7 @@ priv fn dirty_contents(app: App, mut v: ui.View<Msg>) {
     v.row("warning", ui.Box { gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X2) }) { mut v =>
         ftll.design.icon(mut v, "icon", ftll.design.GLYPH_ARCHIVE, t.signal_mark)
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-            ftll.design.label(mut v, t, "count", "$count uncommitted changes", ftll.design.TEXT_READ_STRONG, t.ink)
+            ftll.design.label(mut v, t, "count", if t.language == .Spanish { "$count cambios sin confirmar" } else { "$count uncommitted changes" }, ftll.design.TEXT_READ_STRONG, t.ink)
             git_copy(mut v, t, "risk", t.word("Removing the worktree will discard these edits."))
         }
     }
@@ -300,7 +300,7 @@ priv fn comment_contents(app: App, mut v: ui.View<Msg>) {
         let note = g.comments[i]
         v.col("note-$i", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
             v.row("header", ui.Box { align: .Center }) { mut v =>
-                ftll.design.paragraph(mut v, t, "where", "You · ${note.location}", t.ink, ftll.design.TEXT_READ_STRONG)
+                ftll.design.paragraph(mut v, t, "where", if t.language == .Spanish { "Tú · ${note.location}" } else { "You · ${note.location}" }, t.ink, ftll.design.TEXT_READ_STRONG)
                 icon_button(mut v, t, "remove", ftll.design.GLYPH_X, t.word("Remove comment"), .Git(.DropComment(i)))
             }
             ftll.design.paragraph(mut v, t, "body", note.body, t.ink, ftll.design.TEXT_UI)
@@ -376,6 +376,6 @@ priv fn push_contents(app: App, mut v: ui.View<Msg>, commits: bool) {
             }
         }
         if p.count == 0 { git_copy(mut v, t, "empty", t.word("This branch is up to date.")) }
-        else if p.count.to_u64() > p.commits.len() { git_copy(mut v, t, "more", "Showing ${p.commits.len()} of ${p.count} outgoing commits") }
+        else if p.count.to_u64() > p.commits.len() { git_copy(mut v, t, "more", if t.language == .Spanish { "Mostrando ${p.commits.len()} de ${p.count} commits para subir" } else { "Showing ${p.commits.len()} of ${p.count} outgoing commits" }) }
     }
 }

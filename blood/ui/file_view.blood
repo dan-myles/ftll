@@ -127,7 +127,7 @@ priv fn editor_choices(app: App, mut v: ui.View<Msg>, doc: Document) {
     } else { "" }
     let favorite = favorite_editor(doc.editors, device_selection(app.preferences, "editor.default"), app.files.last_editor)
     for editor in doc.editors {
-        let name = if target.is_empty() || target == "This machine" { editor.name.clone() } else { "${editor.name} on $target" }
+        let name = if target.is_empty() || target == "This machine" { editor.name.clone() } else { if t.language == .Spanish { "${editor.name} en $target" } else { "${editor.name} on $target" } }
         let hint = if favorite == .Some(editor.id.clone()) { "⌘O" } else { "" }
         ftll.design.button(mut v, t, editor.id, name, file_msg(.External(doc.serial, editor.id.clone())), ftll.design.Button { hint })
     }
@@ -190,7 +190,7 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
             } else { code_rows(mut v, t, b.revision, doc.file.path, text, doc.offsets, b.offset, b.left, b.line, false) }
         }
         .Binary => ftll.design.heading(mut v, t, "binary", t.word("Binary file"))
-        .TooLarge { limit } => ftll.design.heading(mut v, t, "limit", "Preview exceeds $limit bytes")
+        .TooLarge { limit } => ftll.design.heading(mut v, t, "limit", if t.language == .Spanish { "La vista previa supera los $limit bytes" } else { "Preview exceeds $limit bytes" })
         .Image { mime, .. } => {
             if app.files.image_serial == .Some(id) && app.files.picture is .Some(art) {
                 let width = panel_width(app, v.width()) ?? std.num.min(v.width(), ftll.design.SIZE_PANEL)
@@ -224,7 +224,7 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
                     else if bytes < 1048576 { "${(bytes + 1023) / 1024} KB" }
                     else {
                         let tenths = (bytes * 10 + 524288) / 1048576
-                        "${tenths / 10}.${tenths % 10} MB"
+                        if t.language == .Spanish { "${tenths / 10},${tenths % 10} MB" } else { "${tenths / 10}.${tenths % 10} MB" }
                     }
                 v.row("zoom", ui.Box { pad: ui.Insets { top: ftll.design.SPACE_X2 }, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                     let meta = "${app.files.image_width} × ${app.files.image_height} · $format · $size"
@@ -257,7 +257,7 @@ priv fn edit_lines(app: App, mut v: ui.View<Msg>, id: u64, d: FileDraft) {
     let key = v.scope_id()
     if d.active is .Some(i) && i < d.lines.len() {
         v.row("line-tools", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.label(mut v, t, "current", "Line ${i + 1}", ftll.design.TEXT_UI, t.ink2)
+            ftll.design.label(mut v, t, "current", if t.language == .Spanish { "Línea ${i + 1}" } else { "Line ${i + 1}" }, ftll.design.TEXT_UI, t.ink2)
             v.spacer("fill", .Fill, .Hug)
             icon_button(mut v, t, "add", ftll.design.GLYPH_PLUS, t.word("Insert line below"), .Hub(.Draft(.File(id), d.generation, key, .Insert(i + 1))))
             icon_button(mut v, t, "remove", ftll.design.GLYPH_X, t.word("Delete line"), .Hub(.Draft(.File(id), d.generation, key, .Remove(i))))

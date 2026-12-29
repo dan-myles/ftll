@@ -115,7 +115,7 @@ fn pilot_view(app: App, mut v: ui.View<Msg>) {
         v.row("control", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
             ftll.design.mark(mut v, t, "mark", mark)
             ftll.design.label(mut v, t, "state", label, ftll.design.TEXT_UI_STRONG, if s.state == .NeedsYou { t.signal } else { t.ink })
-            if s.checks > 0 { ftll.design.label(mut v, t, "checks", "${s.passed} of ${s.checks} passed", ftll.design.TEXT_CAPTION, t.ink2) }
+            if s.checks > 0 { ftll.design.label(mut v, t, "checks", if t.language == .Spanish { "Correctas: ${s.passed} de ${s.checks}" } else { "${s.passed} of ${s.checks} passed" }, ftll.design.TEXT_CAPTION, t.ink2) }
             v.spacer("space", .Fill, .Hug)
             if !s.globally_paused && !s.chief_paused {
                 if s.paused { git_button(mut v, t, "on", t.word("Resume"), .Review(.Pilot(.On))) }
@@ -125,7 +125,7 @@ fn pilot_view(app: App, mut v: ui.View<Msg>) {
         if s.ahead is .Some(a) && s.behind is .Some(b) {
             ftll.design.rule(mut v, t, "branch-rule")
             let risk = if s.conflicts { t.word("Conflicts") } else if s.risky { t.word("Needs review") } else { t.word("No conflicts") }
-            linked_row(mut v, t, "sync", risk, "$a ahead · $b behind")
+            linked_row(mut v, t, "sync", risk, if t.language == .Spanish { "$a por delante · $b por detrás" } else { "$a ahead · $b behind" })
         } else if s.conflicts { git_copy(mut v, t, "conflicts", t.word("Resolve merge conflicts before continuing")) }
         ftll.design.rule(mut v, t, "summary-rule")
         ftll.design.paragraph(mut v, t, "summary", s.summary, t.ink2)
@@ -136,7 +136,7 @@ fn pilot_view(app: App, mut v: ui.View<Msg>) {
         }
     }
     if !app.git.admin {
-        git_copy(mut v, t, "limits", "Attempts · ${s.turns} of ${s.limits.attempts}     Tokens · ${s.spent} of ${s.limits.tokens}")
+        git_copy(mut v, t, "limits", if t.language == .Spanish { "Intentos · ${s.turns} de ${s.limits.attempts}     Tokens · ${s.spent} de ${s.limits.tokens}" } else { "Attempts · ${s.turns} of ${s.limits.attempts}     Tokens · ${s.spent} of ${s.limits.tokens}" })
     }
     if app.git.screen != .Linked {
         git_button(mut v, t, "refresh", t.word("Refresh"), .Review(.Pilot(.Refresh)))
@@ -150,14 +150,14 @@ priv fn pilot_options(mut v: ui.View<Msg>, t: ftll.design.Theme, s: ftll.protoco
         v.spacer("fill", .Fill, .Hug)
         git_button(mut v, t, "cancel", t.word("Cancel"), .Review(.Pilot(.Cancel)))
     }
-    git_copy(mut v, t, "usage", "Used · ${s.turns} attempts · ${s.spent} tokens")
+    git_copy(mut v, t, "usage", if t.language == .Spanish { "Uso · Intentos: ${s.turns} · Tokens: ${s.spent}" } else { "Used · ${s.turns} attempts · ${s.spent} tokens" })
     v.row("attempts", git_bar()) { mut v =>
-        git_copy(mut v, t, "label", "Attempts · ${s.limits.attempts}")
+        git_copy(mut v, t, "label", if t.language == .Spanish { "Intentos · ${s.limits.attempts}" } else { "Attempts · ${s.limits.attempts}" })
         git_button(mut v, t, "less", "−", .Review(.Pilot(.Attempts(false))))
         git_button(mut v, t, "more", "+", .Review(.Pilot(.Attempts(true))))
     }
     v.row("tokens", git_bar()) { mut v =>
-        git_copy(mut v, t, "label", "Token budget · ${s.limits.tokens}")
+        git_copy(mut v, t, "label", if t.language == .Spanish { "Presupuesto de tokens · ${s.limits.tokens}" } else { "Token budget · ${s.limits.tokens}" })
         git_button(mut v, t, "less", "−", .Review(.Pilot(.Tokens(false))))
         git_button(mut v, t, "more", "+", .Review(.Pilot(.Tokens(true))))
     }

@@ -17,10 +17,10 @@ priv fn delivery_row(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     v.row("delivery", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center }) { mut v =>
         if d.checking {
-            let status = if d.outstanding > 1 { "Checking delivery of ${d.outstanding} messages…" } else { t.word("Checking message delivery…") }
+            let status = if d.outstanding > 1 { if t.language == .Spanish { "Comprobando la entrega de ${d.outstanding} mensajes…" } else { "Checking delivery of ${d.outstanding} messages…" } } else { t.word("Checking message delivery…") }
             ftll.design.label(mut v, t, "status", status, ftll.design.TEXT_UI, t.ink2)
         } else {
-            let title = if d.lost == 1 { t.word("Draft from a moved or deleted thread") } else { "${d.lost} drafts from moved or deleted threads" }
+            let title = if d.lost == 1 { t.word("Draft from a moved or deleted thread") } else { if t.language == .Spanish { "${d.lost} borradores de hilos movidos o eliminados" } else { "${d.lost} drafts from moved or deleted threads" } }
             ftll.design.label(mut v, t, "status", title, ftll.design.TEXT_UI, t.ink2)
             v.spacer("gap", .Fill, .Hug)
             ftll.design.button(mut v, t, "recover", t.word("Recover draft"), .RecoverPrompt, ftll.design.Button { tone: .Quiet })

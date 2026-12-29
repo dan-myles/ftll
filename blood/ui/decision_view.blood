@@ -249,7 +249,7 @@ priv fn inbox_view(app: App, mut v: ui.View<Msg>) {
     v.row("header", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), pad: ui.Insets.xy(ftll.design.SPACE_X5, 0.0), align: .Center }) { mut v =>
         let waiting: u64 = 0
         for row in r.rows { if !(row.ask is .Notice) { waiting += 1 } }
-        let counts = if r.omitted > 0 { "Showing ${r.rows.len()} of ${files_inbox_count(app)}" } else { "$waiting waiting" }
+        let counts = if r.omitted > 0 { if t.language == .Spanish { "Mostrando ${r.rows.len()} de ${files_inbox_count(app)}" } else { "Showing ${r.rows.len()} of ${files_inbox_count(app)}" } } else { if t.language == .Spanish { "En espera: $waiting" } else { "$waiting waiting" } }
         ftll.design.heading(mut v, t, "name", t.word("Inbox"), counts)
         v.spacer("fill", .Fill, .Hug)
         if r.rows.len() > 1 && !app.files.overview.open && decision_current(r) is .Some(i) && r.rows[i].card.is_some() {
@@ -272,7 +272,7 @@ priv fn inbox_view(app: App, mut v: ui.View<Msg>) {
         let minutes = (until - app.now_ms + 59999) / 60000
         let remaining = if minutes >= 60 { "${minutes / 60}h ${minutes % 60}m" } else { "${minutes}m" }
         v.row("quiet", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X5, ftll.design.SPACE_X2) }) { mut v =>
-            ftll.design.paragraph(mut v, t, "quiet-hours", "Quiet hours · Only urgent alerts for the next $remaining", t.ink2)
+            ftll.design.paragraph(mut v, t, "quiet-hours", if t.language == .Spanish { "Horario de silencio · Solo avisos urgentes durante $remaining" } else { "Quiet hours · Only urgent alerts for the next $remaining" }, t.ink2)
         }
     }
     if !app.files.overview.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.files.overview.error, t.failure) }

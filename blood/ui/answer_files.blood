@@ -51,7 +51,7 @@ priv fn answer_files(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket, inb
     }
     for n in 0..row.fields[field].files.len() {
         if row.fields[field].files[n] is .Inline { name, .. } {
-            ftll.design.button(mut v, t, "remove-$field-$n", "Remove $name", respond(inbox, row.revision, .RemoveFile(field, n)))
+            ftll.design.button(mut v, t, "remove-$field-$n", if t.language == .Spanish { "Quitar $name" } else { "Remove $name" }, respond(inbox, row.revision, .RemoveFile(field, n)))
         }
     }
 }

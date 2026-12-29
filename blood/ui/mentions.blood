@@ -89,7 +89,7 @@ priv fn local_mentions(app: App, query: str) -> Vec<Mention> {
     if length >= 2 {
         for model in app.models.available {
             if !mention_model("${model.id} ${model.name} ${model.provider_name}",words) { continue }
-            models.push(Mention { label: model.name.clone(), detail: "Model · ${model.id}", text: "model:${model.id}" })
+            models.push(Mention { label: model.name.clone(), detail: if app.theme.language == .Spanish { "Modelo · ${model.id}" } else { "Model · ${model.id}" }, text: "model:${model.id}" })
             if models.len() == 4 { break }
         }
     }

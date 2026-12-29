@@ -428,8 +428,8 @@ priv fn vault_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             if a.id != id { continue }
             ftll.design.label(mut v, t, "title", account_title(a), ftll.design.TEXT_SHEET_TITLE, t.ink)
             v.describe_heading()
-            if a.last_used_at is .Some(at) { ftll.design.paragraph(mut v, t, "used", if t.language == .Spanish { "Último uso: ${backup_date(at)}" } else { "Last used ${backup_date(at)}" }, t.ink2) }
-            if a.expires_at is .Some(at) { ftll.design.paragraph(mut v, t, "expires", if t.language == .Spanish { "Caduca el ${backup_date(at)}" } else { "Expires ${backup_date(at)}" }, t.ink2) }
+            if a.last_used_at is .Some(at) { ftll.design.paragraph(mut v, t, "used", if t.language == .Spanish { "Último uso: ${backup_date(t, at)}" } else { "Last used ${backup_date(t, at)}" }, t.ink2) }
+            if a.expires_at is .Some(at) { ftll.design.paragraph(mut v, t, "expires", if t.language == .Spanish { "Caduca el ${backup_date(t, at)}" } else { "Expires ${backup_date(t, at)}" }, t.ink2) }
             account_meters(p, a, t, mut v)
             if a.active != .Some(true) { ftll.design.button(mut v, t, "activate", t.word("Make active"), vault_msg(.Activate(id.clone()))) }
         }

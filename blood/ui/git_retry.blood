@@ -38,14 +38,14 @@ fn git_retry_sheet(app: App, mut v: ui.View<Msg>) {
     ftll.design.heading(mut v, t, "title", t.word("Review the failed Git action"))
     v.scroll("reason", ui.Box { h: .Fill, gap: ftll.design.SPACE_X3 }) { mut v =>
         ftll.design.paragraph(mut v, t, "error", g.error, t.failure)
-        git_copy(mut v, t, "branch", "Branch · ${g.workspace.current}")
+        git_copy(mut v, t, "branch", if t.language == .Spanish { "Rama · ${g.workspace.current}" } else { "Branch · ${g.workspace.current}" })
         if action.commits() {
             let message = commit_message(g.form.message.doc.to_str())
             ftll.design.paragraph(mut v, t, "subject", message.subject, t.ink)
             ftll.design.paragraph(mut v, t, "files", t.word("To make a commit, review and select the current files again."), t.ink2)
         }
         if action.opens_pr() {
-            ftll.design.paragraph(mut v, t, "pr", "Review “${g.form.title}” and push any outgoing commits before opening the pull request. Your local edits stay out of the push.", t.ink2)
+            ftll.design.paragraph(mut v, t, "pr", if t.language == .Spanish { "Revisa «${g.form.title}» y sube los commits pendientes antes de abrir la PR. Tus cambios locales no se subirán." } else { "Review “${g.form.title}” and push any outgoing commits before opening the pull request. Your local edits stay out of the push." }, t.ink2)
         } else if action.pushes() {
             ftll.design.paragraph(mut v, t, "push", t.word("Check the outgoing commits again before pushing. Your local edits stay out of the push."), t.ink2)
         }

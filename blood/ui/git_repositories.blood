@@ -82,7 +82,7 @@ fn repository_choose(mut app: App, path: str, mut cmds: ui.Cmds<Msg>) {
         } else { .Core(.ThreadCreate { project, workspace }) }
         app.git.replacement = .None
         let name = side_machine_name(app, machine)
-        git_propose(mut app.git, "New thread", "Start a thread in $path on $name.", move command)
+        git_propose(mut app.git, "New thread", if app.theme.language == .Spanish { "Iniciar un hilo en $path en $name." } else { "Start a thread in $path on $name." }, move command)
         return
     }
 }
@@ -144,7 +144,7 @@ priv fn repository_row(app: App, mut v: ui.View<Msg>, i: u64, project: ftll.prot
             else {
                 let count = page.counts[i]
                 if count.files == 0 { git_copy(mut v, t, "clean", t.word("Clean")) }
-                else if count.added == 0 && count.removed == 0 { git_copy(mut v, t, "files", "${count.files} changed") }
+                else if count.added == 0 && count.removed == 0 { git_copy(mut v, t, "files", if t.language == .Spanish { "Cambios: ${count.files}" } else { "${count.files} changed" }) }
                 else {
                     ftll.design.label(mut v, t, "add", "+${count.added}", ftll.design.TEXT_UI, t.ok)
                     ftll.design.label(mut v, t, "del", "−${count.removed}", ftll.design.TEXT_UI, t.failure)

@@ -212,7 +212,7 @@ priv fn script_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
         }
         .Repo(.Clones { jobs }) => app.files.scripts.clones = jobs.clone()
         .Repo(.Clone { job }) => app.files.scripts.clones = [job.clone()]
-        .Repo(.Pulled { pulled }) => app.files.scripts.note = if pulled.changed() { "Updated ${pulled.branch}" } else { "Already up to date" }
+        .Repo(.Pulled { pulled }) => app.files.scripts.note = if pulled.changed() { if app.theme.language == .Spanish { "Se actualizó ${pulled.branch}" } else { "Updated ${pulled.branch}" } } else { "Already up to date" }
         .Repo(.RestorePlan { plan }) if script_turn(app.files.scripts) == .Some(plan.run.clone()) => {
             app.files.scripts.plan = .Some(plan.clone())
             app.files.scripts.excluded = [file.path.clone() for file in plan.files if file.yours]
@@ -221,7 +221,7 @@ priv fn script_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
             app.files.scripts.plan = .None
             app.files.scripts.restored = true
             app.files.scripts.kept = restored.kept.clone()
-            app.files.scripts.note = "Restored ${restored.files} files"
+            app.files.scripts.note = if app.theme.language == .Spanish { "Archivos restaurados: ${restored.files}" } else { "Restored ${restored.files} files" }
             if std.mem.replace(mut app.files.scripts.rewind, .None) is .Some(target) {
                 if edit_ready(app, target) { rewind_reply(mut app, target, true) }
                 else { app.files.scripts.note.push(". Thread or draft changed. Conversation kept.") }
@@ -248,7 +248,7 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
         let name = app.side.list.projects[i].name
         v.col("folder", ui.Box { gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X6) }) { mut v =>
             ftll.design.heading(mut v, t, "title", t.word("Not a git repo"))
-            ftll.design.paragraph(mut v, t, "detail", "Initialize Git in $name to start new threads. Other machines can clone it once you push to the origin.", t.ink2)
+            ftll.design.paragraph(mut v, t, "detail", if t.language == .Spanish { "Inicializa Git en $name para iniciar nuevos hilos. Otras máquinas podrán clonarlo cuando subas los cambios al origen." } else { "Initialize Git in $name to start new threads. Other machines can clone it once you push to the origin." }, t.ink2)
             ftll.design.label(mut v, t, "label", t.word("Origin (optional)"), ftll.design.TEXT_UI, t.ink2)
             ftll.design.field(mut v, t, "origin", t.word("https://github.com/owner/repo or owner/repo"), state.url, |move text| .Files(.Script(rev, .URL(move text))))
             if !state.note.is_empty() { ftll.design.paragraph(mut v, t, "note", state.note, t.failure) }
@@ -291,23 +291,23 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
                 for job in state.clones {
                     ftll.design.paragraph(mut v, t, job.id, job.path, t.ink)
                     if job.state == .Running {
-                        ftll.design.button(mut v, t, "cancel-${job.id}", "Cancel ${job.stage.label()} ${job.percent ?? 0}%", .Files(.Script(rev, .Cancel(job.id.clone()))))
+                        ftll.design.button(mut v, t, "cancel-${job.id}", if t.language == .Spanish { "Cancelar ${job.stage.label()} ${job.percent ?? 0} %" } else { "Cancel ${job.stage.label()} ${job.percent ?? 0}%" }, .Files(.Script(rev, .Cancel(job.id.clone()))))
                     } else { ftll.design.paragraph(mut v, t, "result-${job.id}", job.error.clone() ?? (if job.state == .Done { t.word("Cloned") } else { t.word("Stopped") }), t.ink2) }
                 }
             } else if state.init {
-                ftll.design.heading(mut v, t, "init", "Initialize Git in ${app.project}?")
+                ftll.design.heading(mut v, t, "init", if t.language == .Spanish { "¿Inicializar Git en ${app.project}?" } else { "Initialize Git in ${app.project}?" })
                 ftll.design.paragraph(mut v, t, "detail", t.word("Create an empty Git repository in this project folder."), t.ink2)
                 ftll.design.button(mut v, t, "confirm", t.word("Initialize Git"), .Files(.Script(rev, .Initialize(app.project_id.clone()))))
             } else if state.plan is .Some(plan) {
                 ftll.design.heading(mut v, t, "restore", t.word("Restore files before this turn"))
-                let turns = if plan.later_turns == 1 { "1 later turn" } else { "${plan.later_turns} later turns" }
-                let files = if plan.yours == 1 { "1 file you edited" } else { "${plan.yours} files you edited" }
-                ftll.design.paragraph(mut v, t, "warning", "These changes include $turns and $files. Only selected files will be restored.", t.ink2)
+                let turns = if plan.later_turns == 1 { t.word("1 later turn") } else { if t.language == .Spanish { "${plan.later_turns} turnos posteriores" } else { "${plan.later_turns} later turns" } }
+                let files = if plan.yours == 1 { t.word("1 file you edited") } else { if t.language == .Spanish { "${plan.yours} archivos que editaste" } else { "${plan.yours} files you edited" } }
+                ftll.design.paragraph(mut v, t, "warning", if t.language == .Spanish { "Estos cambios incluyen $turns y $files. Solo se restaurarán los archivos elegidos." } else { "These changes include $turns and $files. Only selected files will be restored." }, t.ink2)
                 for file in plan.files {
                     ftll.design.row(mut v, t, file.path, file.path, ftll.design.Row { glyph: if state.excluded.contains(file.path) { ftll.design.GLYPH_SQUARE } else { ftll.design.GLYPH_CHECK }, meta: if file.yours { t.word("Your edits") } else { "" } })
                     v.on_click(.Files(.Script(rev, .Toggle(file.path.clone()))))
                 }
-                if plan.more > 0 { ftll.design.label(mut v, t, "more", "${plan.more} more files excluded", ftll.design.TEXT_UI, t.ink2) }
+                if plan.more > 0 { ftll.design.label(mut v, t, "more", if t.language == .Spanish { "Otros archivos excluidos: ${plan.more}" } else { "${plan.more} more files excluded" }, ftll.design.TEXT_UI, t.ink2) }
                 ftll.design.button(mut v, t, "apply", if state.rewind.is_some() { t.word("Restore selected files and rewind") } else { t.word("Restore selected files") }, .Files(.Script(rev, .Restore)), ftll.design.Button { tone: .Destructive })
             } else if state.scripts is .Some(data) {
                 if data.error is .Some(error) { ftll.design.paragraph(mut v, t, "error", error, t.failure) }
@@ -318,7 +318,7 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
                     }
                 }
                 if data.config is .Some(config) {
-                    ftll.design.button(mut v, t, "config", "Open ${config.file}", .Files(.Script(rev, .Config)))
+                    ftll.design.button(mut v, t, "config", if t.language == .Spanish { "Abrir ${config.file}" } else { "Open ${config.file}" }, .Files(.Script(rev, .Config)))
                     for i in 0..config.skipped.len() { ftll.design.paragraph(mut v, t, "skipped-$i", config.skipped[i], t.ink2) }
                     for script in config.scripts {
                         ftll.design.row(mut v, t, "script-${script.id}", script.name, ftll.design.Row { detail: script.command.clone(), height: ftll.design.SIZE_THREAD_TWO, meta: if data.trusted { t.word("Run") } else { "" } })

@@ -184,7 +184,7 @@ fn git_scope(app: App, mut v: ui.View<Msg>) {
         } else {
             for i in 0..g.turns.len() {
                 let run = g.turns[g.turns.len() - i - 1]
-                git_button(mut v, t, "turn-$i", if i == 0 { t.word("Last turn") } else { "Turn ${g.turns.len() - i}" }, .Scope(.Turn { run: run.clone() }))
+                git_button(mut v, t, "turn-$i", if i == 0 { t.word("Last turn") } else { if t.language == .Spanish { "Turno ${g.turns.len() - i}" } else { "Turn ${g.turns.len() - i}" } }, .Scope(.Turn { run: run.clone() }))
             }
         }
     }
@@ -197,13 +197,13 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
     let label = match g.scope { .Turn { .. } => t.word("Last turn"), .Commit { .. } => "Commits", .Uncommitted => t.word("Uncommitted"), .Branch => t.word("Branch") }
     if g.scope is .Turn { run } {
         for i in 0..g.turns.len() {
-            if run == g.turns[i] && i + 1 < g.turns.len() { label = "Turn ${i + 1}"; break }
+            if run == g.turns[i] && i + 1 < g.turns.len() { label = if t.language == .Spanish { "Turno ${i + 1}" } else { "Turn ${i + 1}" }; break }
         }
     }
     v.row("summary", ui.Box { h: .Fixed(46.0), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
         git_button(mut v, t, "scope", "$label  ⌄", .Show(.Scope))
         v.spacer("gap", .Fill, .Hug)
-        let count = if r.files.len() == 1 { "1 file" } else { "${r.files.len()} files" }
+        let count = if r.files.len() == 1 { t.word("1 file") } else { if t.language == .Spanish { "${r.files.len()} archivos" } else { "${r.files.len()} files" } }
         ftll.design.label(mut v, t, "count", count, ftll.design.TEXT_UI, t.ink3)
         if r.files.len() > 4 { v.on_click(.Git(.Read(.List))) }
         if r.added + r.removed > 0 {
@@ -226,7 +226,7 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
         }
     } else if r.files.len() >= 40 && !r.listing {
         v.row("overview", ui.Box { min_h: 68.0, align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
-            ftll.design.label(mut v, t, "files", "${r.files.len()} files changed", ftll.design.TEXT_READ_STRONG, t.ink)
+            ftll.design.label(mut v, t, "files", if t.language == .Spanish { "Archivos modificados: ${r.files.len()}" } else { "${r.files.len()} files changed" }, ftll.design.TEXT_READ_STRONG, t.ink)
             v.spacer("space", .Fill, .Hug)
             git_button(mut v, t, "all", t.word("Browse files"), .Read(.List))
         }
@@ -240,7 +240,7 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
         ftll.design.rule(mut v, t, "action-rule")
         v.row("footer", ui.Box { h: .Fixed(54.0), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X4, 0.0) }) { mut v =>
             v.spacer("space", .Fill, .Hug)
-            if !g.comments.is_empty() { git_button(mut v, t, "comments", "Review (${g.comments.len()})", .Read(.Review)) }
+            if !g.comments.is_empty() { git_button(mut v, t, "comments", if t.language == .Spanish { "Revisar (${g.comments.len()})" } else { "Review (${g.comments.len()})" }, .Read(.Review)) }
             else if r.added + r.removed > 0 { git_button(mut v, t, "review", t.word("Review"), .Read(.Review)) }
             if !(g.scope is .Uncommitted) { return }
             if git_quick(g) is .Some(action) { git_primary(mut v, t, action) }
@@ -276,7 +276,7 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
     }
     let count = r.files.len()
     if count > 4 && (r.listing || app.git.screen == .Pulls) {
-        git_button(mut v, t, "all", if r.listing { t.word("Back to patch") } else { "Browse all $count files" }, .Read(.List))
+        git_button(mut v, t, "all", if r.listing { t.word("Back to patch") } else { if t.language == .Spanish { "Explorar los $count archivos" } else { "Browse all $count files" } }, .Read(.List))
         if r.listing {
             v.scroll("file-list", ui.Box { h: .Fill }) { mut v =>
                 for i in 0..count {
@@ -377,7 +377,7 @@ fn git_plan(app: App, mut v: ui.View<Msg>) {
         if todos.is_empty() { git_copy(mut v, t, "empty", t.word("No plan in this thread")); return }
         v.row("progress", git_bar()) { mut v =>
             ftll.design.meter(mut v, t, "meter", done.to_f32() / todos.len().to_f32(), t.ok, t.line)
-            git_copy(mut v, t, "count", "$done of ${todos.len()} completed")
+            git_copy(mut v, t, "count", if t.language == .Spanish { "Completados: $done de ${todos.len()}" } else { "$done of ${todos.len()} completed" })
         }
         for i in 0..todos.len() {
             let todo = todos[i]

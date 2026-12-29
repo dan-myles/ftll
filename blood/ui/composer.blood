@@ -193,7 +193,7 @@ priv fn composer_context(app: App, mut v: ui.View<Msg>) {
     }
     if app.recovered > 0 {
         v.row("recovery", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center }) { mut v =>
-            let title = if app.recovered == 1 { t.word("Another saved draft") } else { "${app.recovered} other saved drafts" }
+            let title = if app.recovered == 1 { t.word("Another saved draft") } else { if t.language == .Spanish { "Otros borradores guardados: ${app.recovered}" } else { "${app.recovered} other saved drafts" } }
             ftll.design.label(mut v, t, "count", title, ftll.design.TEXT_UI, t.ink2)
             v.spacer("gap", .Fill, .Hug)
             if app.editing.is_none() && app.pending_submit.is_none() {
@@ -206,7 +206,7 @@ priv fn composer_context(app: App, mut v: ui.View<Msg>) {
     if count > 0 {
         v.row("review", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center }) { mut v =>
             ftll.design.icon(mut v, "diff", ftll.design.GLYPH_FILE_DIFF, t.ink2)
-            git_button(mut v, t, "show", if count == 1 { "1 review comment" } else { "$count review comments" }, .Comments)
+            git_button(mut v, t, "show", if count == 1 { t.word("1 review comment") } else { if t.language == .Spanish { "Comentarios de revisión: $count" } else { "$count review comments" } }, .Comments)
         }
     }
     if !app.problem.is_empty() { context_row(mut v, t, "problem", app.problem.text(t), .Dismiss) }
@@ -228,7 +228,7 @@ priv fn queue_view(app: App, mut v: ui.View<Msg>) {
     v.row("queue-heading", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center }) { mut v =>
         ftll.design.label(mut v, t, "title", t.word("Queue"), ftll.design.FONT_BODY_STRONG, t.ink)
         v.spacer("fill", .Fill, .Hug)
-        ftll.design.label(mut v, t, "count", if count == 1 { "1 message" } else { "$count messages" }, ftll.design.TEXT_CAPTION, t.ink3)
+        ftll.design.label(mut v, t, "count", if count == 1 { t.word("1 message") } else { if t.language == .Spanish { "Mensajes: $count" } else { "$count messages" } }, ftll.design.TEXT_CAPTION, t.ink3)
     }
     v.scroll("queue", ui.Box { h: .Fixed(queue_height(app) - ftll.design.SIZE_BAR * 2.0) }) { mut v =>
         for i in 0..queue.len() {
@@ -239,7 +239,7 @@ priv fn queue_view(app: App, mut v: ui.View<Msg>) {
                     ftll.design.icon(mut v, "pending", ftll.design.GLYPH_CLOCK, t.ink3)
                     v.col("message", ui.Box {}) { mut v =>
                         let summary = row.text[0..(row.text.find("\n") ?? row.text.len())].clone()
-                        if !row.attachments.is_empty() { summary.push("  +${row.attachments.len()} attached") }
+                        if !row.attachments.is_empty() { summary.push(if t.language == .Spanish { "  Adjuntos: +${row.attachments.len()}" } else { "  +${row.attachments.len()} attached" }) }
                         v.text_box("summary", summary, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
                         let state = if row.maybe_received == .Some(true) { t.word("Delivery unconfirmed. It may already have reached the agent.") }
                             else if waiting { t.word("Waiting for a free slot") }

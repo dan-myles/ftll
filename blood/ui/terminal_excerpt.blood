@@ -57,7 +57,7 @@ priv fn excerpt_view(app: App, mut v: ui.View<Msg>) {
             let item = app.excerpts[app.excerpts.len() - 1 - i]
             let label = if t.language == .Spanish {
                 if item.lines == 1 { "1 línea" } else { "${item.lines} líneas" }
-            } else if item.lines == 1 { "1 line" } else { "${item.lines} lines" }
+            } else if item.lines == 1 { "1 line" } else { if t.language == .Spanish { "Líneas: ${item.lines}" } else { "${item.lines} lines" } }
             context_row(mut v, t, "excerpt-${item.id}", "Terminal · $label   ${item.preview}", .RemoveExcerpt(item.id))
         }
     }

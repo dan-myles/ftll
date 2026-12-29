@@ -249,7 +249,7 @@ priv fn draft_gutter(mut v: ui.View<Msg>, t: ftll.design.Theme, d: FileDraft, i:
     let last = d.lines.len() - 1
     v.text_box("number", "${i + 1}", .Fixed(ftll.design.SIZE_ROW), .Fixed(height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink3) }))
     v.on_click(.Hub(.Draft(owner, generation, key, .SelectRows(i, i))))
-    v.describe_click_label("Select line ${i + 1}")
+    v.describe_click_label(if t.language == .Spanish { "Seleccionar línea ${i + 1}" } else { "Select line ${i + 1}" })
     v.on_drag { ev =>
         if ev.kind is .Cancel { return .None }
         let row = (i.to_f32() + (ev.y - ev.rect.y) / (height + gap)).floor().clamp(0.0, last.to_f32()).to_u64()
@@ -271,7 +271,7 @@ priv fn draft_row(mut v: ui.View<Msg>, t: ftll.design.Theme, d: FileDraft, i: u6
     if !(owner is .File) {
         draft_gutter(mut v, t, d, i, owner, key, height, ftll.design.SPACE_X1)
     }
-    let label = "Line ${i + 1}"
+    let label = if t.language == .Spanish { "Línea ${i + 1}" } else { "Line ${i + 1}" }
     if cross {
         let field = line_field(d.lines[i])
         let a = if i == lo.row { lo.byte } else { 0 }

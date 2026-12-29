@@ -153,7 +153,7 @@ priv fn link_warning(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     v.col("link-error", ui.Box { pad: ui.Insets.all(16.0), gap: 8.0, style: v.style(ui.Style { overlay: true, blocks_input: true, ..ftll.design.surface(t, .Float) }) }) { mut v =>
         ftll.design.paragraph(mut v, t, "message", t.word(app.link_error), t.ink)
-        ftll.design.button(mut v, t, "dismiss", "Dismiss", .DismissLink)
+        ftll.design.button(mut v, t, "dismiss", t.word("Dismiss"), .DismissLink)
         v.key(.Escape, ui.Mods {}, .DismissLink)
     }
 }
@@ -176,7 +176,7 @@ priv fn review_prompt(app: App, mut v: ui.View<Msg>, draft: DraftLink) {
         v.key(.Escape, ui.Mods {}, .CancelPrompt)
         v.rect("dismiss", ui.Box.fill())
         v.on_click(.CancelPrompt)
-        v.describe_click_label("Cancel prompt review")
+        v.describe_click_label(t.word("Cancel prompt review"))
         v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             let panel = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) })
             v.col("sheet", ui.Box { style: panel, max_w: ftll.design.SIZE_DIALOG, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>

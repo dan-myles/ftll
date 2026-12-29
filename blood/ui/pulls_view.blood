@@ -172,7 +172,7 @@ priv fn review_tags(app: App, mut v: ui.View<Msg>, labels: Vec<ftll.protocol.Pul
 priv fn review_composer(app: App, mut v: ui.View<Msg>, open: bool) {
     let t = app.theme
     let r = app.git.reviews
-    if r.reply is .Some(id) { git_button(mut v, t, "reply", "Reply to $id  ×", .Review(.Respond(.None))) }
+    if r.reply is .Some(id) { git_button(mut v, t, "reply", if t.language == .Spanish { "Responder a $id  ×" } else { "Reply to $id  ×" }, .Review(.Respond(.None))) }
     ftll.design.field(mut v, t, "comment", t.word("Leave a comment"), r.body, |move q| .Git(.Review(.Body(move q))))
     v.row("submit", git_bar()) { mut v =>
         git_button(mut v, t, "post", t.word("Comment…"), .Review(.Post))
@@ -311,11 +311,11 @@ fn review_work(app: App, mut v: ui.View<Msg>) {
     let .Some(p) = r.page else { return }
     git_copy(mut v, t, "title", "#${p.row.number} · ${p.row.title}")
     ftll.design.label(mut v, t, "workspace", t.word("Workspace"), ftll.design.TEXT_UI_STRONG, t.ink)
-    ftll.design.row(mut v, t, "new", "New worktree from ${p.row.head}", ftll.design.Row { selected: true })
+    ftll.design.row(mut v, t, "new", if t.language == .Spanish { "Nuevo worktree desde ${p.row.head}" } else { "New worktree from ${p.row.head}" }, ftll.design.Row { selected: true })
     ftll.design.label(mut v, t, "message", t.word("First message"), ftll.design.TEXT_UI_STRONG, t.ink)
     ftll.design.field(mut v, t, "brief", t.word("First message"), r.brief, |move text| .Git(.Review(.Brief(move text))))
     if !r.choices.is_empty() { git_copy(mut v, t, "alternate", t.word("Or review an existing checkout")) }
-    for i in 0..r.choices.len() { git_button(mut v, t, "existing-$i", "Use ${r.choices[i]}…", .Review(.Checkout(.Some(i)))) }
+    for i in 0..r.choices.len() { git_button(mut v, t, "existing-$i", if t.language == .Spanish { "Usar ${r.choices[i]}…" } else { "Use ${r.choices[i]}…" }, .Review(.Checkout(.Some(i)))) }
 }
 
 priv fn review_content(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView) {
@@ -361,7 +361,7 @@ priv fn review_detail(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView)
         ftll.design.chip(mut v, t, "state", review_state(p.row.state), .Rest, ftll.design.GLYPH_GIT_PULL_REQUEST)
         let author = p.row.author.clone() ?? t.word("Someone")
         let action = if p.row.state == .Merged { "merged" } else if p.row.state == .Closed { t.word("proposed merging") } else { t.word("wants to merge") }
-        ftll.design.paragraph(mut v, t, "source", "$author $action ${p.row.head} into ${p.row.base}", t.ink, ftll.design.TEXT_UI)
+        ftll.design.paragraph(mut v, t, "source", if t.language == .Spanish { "$author $action ${p.row.head} en ${p.row.base}" } else { "$author $action ${p.row.head} into ${p.row.base}" }, t.ink, ftll.design.TEXT_UI)
         ftll.design.label(mut v, t, "plus", "+${p.row.additions}", ftll.design.TEXT_UI, t.ok)
         ftll.design.label(mut v, t, "minus", "−${p.row.deletions}", ftll.design.TEXT_UI, t.failure)
         ftll.design.change_ratio(mut v, t, "ratio", p.row.additions, p.row.deletions)

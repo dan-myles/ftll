@@ -20,7 +20,7 @@ fn pilot_header(app: App, mut v: ui.View<Msg>, width: f32) {
         ftll.design.label(mut v, t, "number", "#${pr.number}", ftll.design.TEXT_CAPTION, color)
     }
     v.on_click(.Git(.Command(5)))
-    v.describe_click_label("Pull request #${pr.number}")
+    v.describe_click_label(if t.language == .Spanish { "PR #${pr.number}" } else { "Pull request #${pr.number}" })
     if width < 440.0 || pr.watch || !pr.state.is_open() || !pr.url.starts_with("https://github.com/") { return }
     let active = linked_pilot_active(app)
     if width >= 480.0 { git_copy(mut v, t, "pilot", "Autopilot") }

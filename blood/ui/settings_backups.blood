@@ -58,9 +58,10 @@ priv fn backup_size(bytes: u64) -> str {
     "${value/10}.${value%10} $suffix"
 }
 
-priv fn backup_date(ms: i64) -> str {
-    if ms < 0 || ms > 9223372036854 { return "Unknown date" }
+priv fn backup_date(t: ftll.design.Theme, ms: i64) -> str {
+    if ms < 0 || ms > 9223372036854 { return t.word("Unknown date") }
     let date = std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1000000 })
+    if t.language == .Spanish { return "${t.day(date[0..10].clone())} a las ${date[11..16]} UTC" }
     "${date[0..10]} at ${date[11..16]} UTC"
 }
 
@@ -136,7 +137,7 @@ priv fn backup_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         ftll.design.rule(mut v, t, "rule-$i")
         v.row("backup-$i", ui.Box { gap: ftll.design.SPACE_X2, align: .Center, min_h: ftll.design.SIZE_THREAD_TWO }) { mut v =>
             ftll.design.lamp(mut v, t, "lamp", .Live, ftll.design.SPACE_X2)
-            ftll.design.row(mut v, t, "name", backup_date(entry.at_), ftll.design.Row { detail: "${backup_size(entry.bytes)} · $reason" })
+            ftll.design.row(mut v, t, "name", backup_date(t, entry.at_), ftll.design.Row { detail: "${backup_size(entry.bytes)} · $reason" })
             if copies.exporting == entry.name { ftll.design.label(mut v, t, "exporting", t.word("Exporting…"), ftll.design.TEXT_UI, t.ink2) }
             else if p.fleet.loaded && p.fleet.admin && copies.exporting.is_empty() && !copies.saving {
                 ftll.design.button(mut v, t, "export", t.word("Export"), .Preferences(.Service(.Backup(.Export { name: entry.name.clone() }))))

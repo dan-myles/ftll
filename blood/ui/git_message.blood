@@ -110,7 +110,7 @@ fn git_draft_problem(mut app: App, reason: str) {
     app.git.form.generated.problem = if reason.contains("ModelNotFoundError") || reason.contains("HTTP 404") {
         let model = git_text_model(app, git_model_level(app))
         let name = if model.is_empty() { "This model" } else { move model }
-        "$name can’t write drafts. Pick a text model, or finish this one by hand."
+        if app.theme.language == .Spanish { "$name no puede redactar borradores. Elige un modelo de texto o termina este a mano." } else { "$name can’t write drafts. Pick a text model, or finish this one by hand." }
     } else { reason.clone() }
 }
 
