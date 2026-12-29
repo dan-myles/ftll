@@ -1,0 +1,127 @@
+namespace ftll.link
+
+@derive(Copy, Eq)
+priv enum Stage { Offered(u64), Accepting(u64), Open }
+
+@derive(Copy)
+priv struct Lane {
+    stage: Stage,
+    kind: ftll.protocol.LaneKind,
+    window: u32,
+    allowance: u64 = 0,
+    credit: u64 = 0,
+    consumed: u64 = 0,
+    peer_ended: bool = false,
+    finished: bool = false,
+}
+
+pub struct Lanes {
+    priv next: u64,
+    priv window: u32,
+    priv live: Map<u64, Lane>,
+}
+
+pub fn Lanes.new(dialer: bool, window: u32) -> Lanes {
+    Lanes { next: if dialer { 1 } else { 2 }, window: std.num.max(window, 2 * ftll.protocol.DATA_CHUNK.to_u32()), live: Map.new() }
+}
+
+pub fn Lanes.offer(mut lanes: Lanes, kind: ftll.protocol.LaneKind, size: Option<u64>, now_ms: u64) -> ftll.protocol.LaneTicket {
+    let id = lanes.next
+    lanes.next += 2
+    lanes.live.insert(id, Lane { kind, window: lanes.window, stage: .Offered(now_ms + ftll.protocol.TICKET_TTL_MS) })
+    ftll.protocol.LaneTicket { lane: ftll.protocol.LaneId { value: id }, kind, size }
+}
+
+pub fn Lanes.accept(mut lanes: Lanes, ticket: ftll.protocol.LaneTicket, now_ms: u64) -> Frame fails { LinkError } {
+    let id = ticket.lane.value
+    if id % 2 == lanes.next % 2 { fail .LaneReset("this ticket was opened on this side") }
+    if lanes.live.contains(id) { fail .LaneReset("this ticket was already accepted") }
+    lanes.live.insert(id, Lane { kind: ticket.kind, stage: .Accepting(now_ms + 30000), window: lanes.window, allowance: lanes.window.to_u64() })
+    .LaneAccept(id, lanes.window)
+}
+
+priv fn valid_window(n: u32) fails { LinkError } {
+    if n.to_u64() < 2 * ftll.protocol.DATA_CHUNK { fail .Protocol("lane window below minimum") }
+}
+
+pub fn Lanes.confirm(mut lanes: Lanes, id: u64, window: u32, now_ms: u64) -> Frame fails { LinkError } {
+    if id % 2 != lanes.next % 2 { fail .Protocol("wrong lane parity") }
+    valid_window(window)?
+    let .Some(lane) = lanes.live.lookup(id) else { return .LaneReset(id, "unknown or expired lane ticket") }
+    let .Offered(deadline) = lane.stage else { fail .Protocol("lane accepted twice") }
+    if now_ms > deadline {
+        let _ = lanes.live.remove(id)
+        return .LaneReset(id, "expired lane ticket")
+    }
+    lane.stage = .Open
+    lane.credit = window.to_u64()
+    lane.allowance = lane.window.to_u64()
+    lanes.live.insert(id, lane)
+    .LaneCredit(id, lane.window)
+}
+
+pub fn Lanes.grant(mut lanes: Lanes, id: u64, n: u32, now_ms: u64) fails { LinkError } {
+    let .Some(lane) = lanes.live.lookup(id) else { return }
+    match lane.stage {
+        .Offered(_) => fail .Protocol("credit before acceptance"),
+        .Accepting(deadline) => {
+            if now_ms > deadline { fail .LaneReset("accept timed out") }
+            valid_window(n)?
+            lane.stage = .Open
+        },
+        .Open => (),
+    }
+    lane.credit += n.to_u64()
+    if lane.credit > 1u64 << 40 { fail .Protocol("lane credit overflow") }
+    lanes.live.insert(id, lane)
+}
+
+pub fn Lanes.send(mut lanes: Lanes, id: u64, data: [u8]) -> Option<Frame> fails { LinkError } {
+    let .Some(lane) = lanes.live.lookup(id) else { fail .LaneReset("lane closed") }
+    if lane.finished { fail .LaneReset("already finished sending") }
+    let n = std.num.min(data.len, ftll.protocol.DATA_CHUNK)
+    if n == 0 || lane.credit < n { return .None }
+    lane.credit -= n
+    lanes.live.insert(id, lane)
+    let chunk = std.bytes.Bytes.with_capacity(n)
+    chunk.push_bytes(data[0..n])
+    .Some(.LaneData(id, std.bytes.Bytes.into_vec(move chunk)))
+}
+
+pub fn Lanes.receive(mut lanes: Lanes, id: u64, n: u64) -> bool fails { LinkError } {
+    let .Some(lane) = lanes.live.lookup(id) else { return false }
+    if lane.stage != .Open || lane.peer_ended { fail .Protocol("data outside open lane") }
+    if n > lane.allowance { fail .Protocol("lane data exceeds credit") }
+    lane.allowance -= n
+    lanes.live.insert(id, lane)
+    true
+}
+
+pub fn Lanes.consume(mut lanes: Lanes, id: u64, n: u64) -> Option<Frame> fails { LinkError } {
+    let .Some(lane) = lanes.live.lookup(id) else { return .None }
+    let window = lane.window.to_u64()
+    if lane.stage != .Open || n > window - lane.allowance - lane.consumed { fail .LaneReset("invalid consumption") }
+    lane.consumed += n
+    let grant = if lane.consumed >= window / 2 { lane.consumed } else { 0 }
+    lane.consumed -= grant
+    lane.allowance += grant
+    lanes.live.insert(id, lane)
+    if grant == 0 { .None } else { .Some(.LaneCredit(id, grant.to_u32())) }
+}
+
+pub fn Lanes.end(mut lanes: Lanes, id: u64, peer: bool) -> Option<Frame> fails { LinkError } {
+    let .Some(lane) = lanes.live.lookup(id) else { return .None }
+    if peer {
+        if lane.peer_ended { fail .Protocol("lane ended twice") }
+        lane.peer_ended = true
+    } else {
+        if lane.finished { return .None }
+        lane.finished = true
+    }
+    if lane.finished && lane.peer_ended { lanes.reset(id) } else { lanes.live.insert(id, lane) }
+    if peer { .None } else { .Some(.LaneEnd(id)) }
+}
+
+pub fn Lanes.reset(mut lanes: Lanes, id: u64) {
+    let _ = lanes.live.remove(id)
+}

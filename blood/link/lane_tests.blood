@@ -1,0 +1,31 @@
+namespace ftll.link
+
+test "tickets enforce parity, single acceptance, expiry and per-direction credit" {
+    let a = Lanes.new(true, 131072)
+    let b = Lanes.new(false, 131072)
+    let ticket = a.offer(.Blob, .None, 0)
+    let id = ticket.lane.value
+    assert((try a.accept(ticket, 0)).is_err())
+    assert((try a.receive(id, 1)).is_err())
+    assert(b.accept(ticket, 0)? == Frame.LaneAccept(id, 131072))
+    assert((try b.accept(ticket, 0)).is_err())
+    assert((try a.confirm(id, 1024, 0)).is_err())
+    assert(a.confirm(id, 131072, 0)? == Frame.LaneCredit(id, 131072))
+    b.grant(id, 131072, 0)?
+    assert((try a.confirm(id, 131072, 0)).is_err())
+    let chunk = Vec.filled<u8>(65536, 42)
+    for _ in 0..2 {
+        assert(a.send(id, chunk)?.is_some())
+        assert(b.receive(id, chunk.len())?)
+    }
+    assert(a.send(id, chunk)?.is_none())
+    assert((try b.receive(id, 1)).is_err())
+    assert(b.consume(id, 65536)? == .Some(.LaneCredit(id, 65536)))
+    a.grant(id, 65536, 1)?
+    assert(a.send(id, chunk)?.is_some())
+    assert(a.end(id, false)? == .Some(.LaneEnd(id)))
+    assert(b.end(id, true)?.is_none())
+    assert((try b.receive(id, 1)).is_err())
+    let late = a.offer(.Tail, .None, 0)
+    assert(a.confirm(late.lane.value, 131072, 30001)? is .LaneReset(_, _))
+}
