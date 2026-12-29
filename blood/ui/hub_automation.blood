@@ -1,0 +1,89 @@
+namespace ftll.ui
+
+priv struct ProjectRules {
+    feed: u64 = 0
+    entries: Vec<ftll.protocol.automation.Automation> = []
+    creating: bool = false
+    name: str = ""
+    hint: str = ""
+    trigger: u64 = 0
+    delete: str = ""
+    pending: u64 = 0
+}
+
+pub enum RuleAction {
+    Create
+    Name(str)
+    Hint(str)
+    Trigger(u64)
+    Save
+    Pause(ftll.protocol.automation.AutomationId, bool)
+    Run(ftll.protocol.automation.AutomationId)
+    Delete(ftll.protocol.automation.AutomationId)
+}
+
+priv fn rule_update(mut app: App, move action: RuleAction) {
+    let rules = app.hub.rules
+    if rules.pending != 0 { return }
+    let cmd: ftll.protocol.automation.Command = match move action {
+        .Create => { app.hub.rules.creating = !rules.creating; return }
+        .Name(text) => { app.hub.rules.name = move text; return }
+        .Hint(text) => { app.hub.rules.hint = move text; return }
+        .Trigger(i) => { app.hub.rules.trigger = i; return }
+        .Save => {
+            if rules.name.trim().is_empty() { app.hub.problem = "Name the automation"; return }
+            let trigger: ftll.protocol.automation.Trigger = match rules.trigger {
+                0 => .TaskChanged {}
+                1 => .IssueFiled
+                2 => .PrChanged {}
+                _ => .ThreadFinished {}
+            }
+            let draft = ftll.protocol.automation.Draft { name: rules.name.clone(), trigger: move trigger, action: .WakeSwarm { hint: rules.hint.clone() } }
+            .Create { project: app.hub.project.clone(), draft: move draft }
+        }
+        .Pause(id, paused) => if paused { .Pause { automation: move id } } else { .Resume { automation: move id } }
+        .Run(id) => .Run { automation: move id }
+        .Delete(id) => {
+            if rules.delete != id.value { app.hub.rules.delete = id.value.clone(); return }
+            .Delete { automation: move id }
+        }
+    }
+    app.hub.problem = ""
+    app.hub.rules.delete = ""
+    let serial = area_request(mut app, .Hub, .Automation(move cmd))
+    app.hub.rules.pending = serial
+}
+
+priv fn rules_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let rules = app.hub.rules
+    v.row("head", ui.Box { align: .Center }) { mut v =>
+        ftll.design.heading(mut v, t, "heading", "Automations", app.hub.name)
+        ftll.design.button(mut v, t, "create", if rules.creating { "Cancel" } else { "New automation" }, .Hub(.Rule(.Create)))
+    }
+    if rules.creating {
+        ftll.design.field(mut v, t, "name", "Automation name", rules.name, |move s| .Hub(.Rule(.Name(move s))))
+        ftll.design.label(mut v, t, "when", "Wake the swarm when", ftll.design.FONT_BODY, t.ink)
+        ftll.design.segmented(mut v, t, "trigger", ["Task changes", "Issue filed", "PR changes", "Thread ends"], rules.trigger, 460.0) { i => .Hub(.Rule(.Trigger(i))) }
+        ftll.design.field(mut v, t, "message", "Instructions for the swarm", rules.hint, |move s| .Hub(.Rule(.Hint(move s))))
+        ftll.design.button(mut v, t, "save", "Create automation", .Hub(.Rule(.Save)), ftll.design.Button { tone: .Primary })
+        return
+    }
+    for rule in rules.entries {
+        if rule.project != app.hub.project { continue }
+        v.col(rule.id.value, ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+            ftll.design.heading(mut v, t, "title", rule.name, if rule.paused { "Paused" } else { "Active" })
+            ftll.design.paragraph(mut v, t, "when", rule.words, t.ink2)
+            if rule.next is .Some(next) { ftll.design.label(mut v, t, "next", next, ftll.design.TEXT_UI, t.ink2) }
+            for fire in rule.fires {
+                ftll.design.row(mut v, t, fire.key, fire.reason, ftll.design.Row { detail: fire.message.clone(), meta: hub_age(app.now_ms, fire.at_) })
+                if fire.thread is .Some(thread) { v.on_click(.WatchThread(thread.clone())) }
+            }
+            v.row("controls", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.button(mut v, t, "pause", if rule.paused { "Resume" } else { "Pause" }, .Hub(.Rule(.Pause(rule.id.clone(), !rule.paused))))
+                ftll.design.button(mut v, t, "run", "Run now", .Hub(.Rule(.Run(rule.id.clone()))))
+                ftll.design.button(mut v, t, "delete", if rules.delete == rule.id.value { "Confirm delete" } else { "Delete" }, .Hub(.Rule(.Delete(rule.id.clone()))))
+            }
+        }
+    }
+}

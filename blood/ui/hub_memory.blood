@@ -2,6 +2,11 @@ namespace ftll.ui
 
 priv struct ProjectMemory {
     request: u64 = 0
+    history: Vec<ftll.protocol.hub.memory.Revision> = []
+    compare: Option<u64> = .None
+    patch: str = ""
+    confirm: bool = false
+    start: u64 = 0
     files: Vec<ftll.protocol.hub.memory.File> = []
     habits: Vec<ftll.protocol.hub.memory.Habit> = []
     requests: Vec<ftll.protocol.hub.memory.UserRequest> = []
@@ -14,6 +19,11 @@ priv struct ProjectMemory {
 
 pub enum MemoryAction {
     Read(str)
+    History
+    Compare(u64)
+    Revert
+    Back
+    Page(u64)
     Edit
     Line(u64, str)
     Insert(u64)
@@ -38,6 +48,24 @@ priv fn memory_update(mut app: App, move action: MemoryAction) {
     let cmd: ftll.protocol.hub.memory.Command = match move action {
         .List => .List { project: move project }
         .Read(path) => .Read { project: move project, path: move path }
+        .History => .History { project: move project, path: memory.path.clone() }
+        .Compare(revision) => .Diff { project: move project, path: memory.path.clone(), revision }
+        .Revert => {
+            let .Some(revision) = memory.compare else { return }
+            if !memory.confirm { app.hub.memory.confirm = true; return }
+            let path = memory.path.clone()
+            let expected_revision = memory.revision
+            app.hub.memory.confirm = false
+            .Revert { project: move project, path: move path, revision, expected_revision }
+        }
+        .Back => {
+            app.hub.memory.confirm = false
+            app.hub.memory.compare = .None
+            app.hub.memory.patch = ""
+            app.hub.memory.history.clear()
+            return
+        }
+        .Page(start) => { if start < memory.lines.len() { app.hub.memory.start = start }; return }
         .Edit => { app.hub.memory.edit = true; return }
         .Line(i, text) => { if i < memory.lines.len() { app.hub.memory.lines[i] = move text }; return }
         .Insert(i) => { app.hub.memory.lines.insert(i, "") ?? (); return }
@@ -63,11 +91,19 @@ priv fn memory_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.memory.
             app.hub.memory.path = path.clone()
             app.hub.memory.revision = revision
             app.hub.memory.edit = false
+            app.hub.memory.start = 0
             app.hub.memory.lines.clear()
             for line in text.split("\n") { app.hub.memory.lines.push(line.clone()) }
         }
+        .History { project, path, revisions } => if project == app.hub.project && path == app.hub.memory.path {
+            app.hub.memory.history = revisions.clone()
+        }
+        .Diff { project, path, revision, patch } => if project == app.hub.project && path == app.hub.memory.path {
+            app.hub.memory.compare = .Some(revision)
+            app.hub.memory.patch = patch.clone()
+            app.hub.memory.confirm = false
+        }
         .Written { project, .. } => if project == app.hub.project { memory_update(mut app, .List) }
-        _ => ()
     }
 }
 
@@ -75,8 +111,30 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let m = app.hub.memory
     if !m.path.is_empty() {
+        if !m.history.is_empty() {
+            v.key(.Escape, ui.Mods {}, .Hub(.Memory(.Back)))
+            ftll.design.button(mut v, t, "back", "Back to file", .Hub(.Memory(.Back)))
+            if m.compare is .Some(revision) {
+                ftll.design.heading(mut v, t, "path", m.path, "Revision $revision")
+                ftll.design.paragraph(mut v, t, "patch", m.patch, t.ink)
+                if revision != m.revision {
+                    ftll.design.button(mut v, t, "revert", if m.confirm { "Confirm restore" } else { "Restore this revision" }, .Hub(.Memory(.Revert)))
+                }
+            } else {
+                v.col("history", ui.Box {}) { mut v =>
+                    for rev in m.history {
+                        ftll.design.row(mut v, t, "rev-${rev.revision}", "Revision ${rev.revision}", ftll.design.Row {
+                            detail: rev.note.clone(), meta: hub_age(app.now_ms, rev.at_)
+                        })
+                        v.on_click(.Hub(.Memory(.Compare(rev.revision))))
+                    }
+                }
+            }
+            return
+        }
         v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.heading(mut v, t, "path", m.path, "Revision ${m.revision}")
+            if !m.edit { ftll.design.button(mut v, t, "history", "History", .Hub(.Memory(.History))) }
             if m.edit { ftll.design.button(mut v, t, "save", "Save", .Hub(.Memory(.Save))) }
             else { ftll.design.button(mut v, t, "edit", "Edit", .Hub(.Memory(.Edit))) }
             ftll.design.button(mut v, t, "back", if m.edit { "Cancel" } else { "Back" }, .Hub(.Memory(.List)))
@@ -84,13 +142,15 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
         if !m.edit { ftll.design.paragraph(mut v, t, "text", std.text.join(m.lines, "\n"), t.ink); return }
         v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Hub(.Memory(.Save)))
         v.col("lines", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-            for i in 0..m.lines.len() {
+            if m.start >= 40 { ftll.design.button(mut v, t, "prev", "Previous lines", .Hub(.Memory(.Page(m.start - 40)))) }
+            for i in m.start..std.num.min(m.start + 40, m.lines.len()) {
                 v.row("line-$i", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                     ftll.design.field(mut v, t, "text", "Line ${i + 1}", m.lines[i], |move text| .Hub(.Memory(.Line(i, move text))))
                     ftll.design.button(mut v, t, "add", "Insert line", .Hub(.Memory(.Insert(i + 1))))
                     ftll.design.button(mut v, t, "remove", "Remove", .Hub(.Memory(.Remove(i))))
                 }
             }
+            if m.start + 40 < m.lines.len() { ftll.design.button(mut v, t, "next", "Next lines", .Hub(.Memory(.Page(m.start + 40)))) }
             if m.lines.is_empty() { ftll.design.button(mut v, t, "add", "Add line", .Hub(.Memory(.Insert(0)))) }
         }
         return

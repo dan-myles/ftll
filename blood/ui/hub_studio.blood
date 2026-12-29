@@ -181,6 +181,7 @@ pub fn hub_message(mut app: App, generation: u64, message: str) {
         "store.set" => {
             let .Some(call) = data.get_view("id") else { return }
             let .Some(id) = call.as_u64() else { return }
+            if app.hub.studio.calls.len() >= 64 { studio_error(mut app.hub.studio, id, "Too many pending writes."); return }
             if !app.hub.studio.topics.contains("store") { studio_error(mut app.hub.studio, id, "This page didn't declare the store."); return }
             let key = ""
             if data.get_view("key") is .Some(k) { key = k.as_str() ?? "" }

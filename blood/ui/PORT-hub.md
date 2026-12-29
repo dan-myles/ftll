@@ -4,18 +4,19 @@ Relative to native/crates/ftll-ui/src. All entries still block cutover.
 
 | Rust | Blood | Coverage |
 | --- | --- | --- |
-| home.rs | home.blood | Partial. Activity ranked from the shared sidebar index, queue rows, thread selection and new thread. Missing the full setup and connection states and per-machine summaries. |
+| home.rs | home.blood | Partial. Activity ranked from the shared sidebar index, queue rows, swarm links, add project, thread selection and new thread. Missing the full setup and connection states and per-machine summaries. |
 | hub/mod.rs, hub/overview.rs, hub/keys.rs, hub/settings.rs | area_hub.blood | Partial. Independent project picker, goal, start, stop, agent messages, hub feed, project workers, pause, resume, wake, chat, swarm route and palette navigation. |
 | hub/scenes.rs | hub_scenes.blood | Partial. Home, overview, board, artifacts, activity, usage, memory and dreams. |
 | hub/board | hub_board.blood | Partial. Server paging, facets, sort, task detail, user status changes by drag or button, create task, post, reply and review actions. Missing advanced task fields and full keyboard shortcuts. |
 | hub/artifacts | hub_artifacts.blood, hub_reader.blood, hub_studio.blood, hub_bridge.blood | Partial. See below. |
-| hub/memory.rs, hub/memory | hub_memory.blood | Partial. File listing, line editor, revision guard, habit and request actions. Missing revision browsing and full editor. |
+| hub/memory.rs, hub/memory | hub_memory.blood | Partial. File listing, line editor, revision guard, habit and request actions. Revision browser with diff and guarded revert. Missing full multiline editor. |
 | hub/activity.rs, hub/dreams.rs, hub/dreams | hub_history.blood | Partial. Snapshot wakes, sessions, metrics, dream status and start or stop. Missing detailed run review and configuration. |
 | hub/outbox.rs | decision_view.blood, area_files.blood | Partial. Uses the shared inbox for answers. |
-| hub/automation, hub/notify.rs, hub/threads.rs, hub/turn.rs, hub/workspace.rs | | Missing |
+| hub/automation | hub_automation.blood | Partial. Project list, recent fires, create a swarm wake on task, issue, PR or thread events, pause, resume, run and delete. Missing edit, scheduling and webhooks. |
+| hub/notify.rs, hub/threads.rs, hub/turn.rs, hub/workspace.rs | | Missing |
 
 The desktop shell owns live startup, area command transport, thread selection and native view lifetime.
-Listing, pinning, archiving, inline text, static previews, sharing, versions, document comments, resolution and explicit HTML opening use the area transport.
+Listing, pinning, archiving, inline text, worker-decoded static previews, sharing, versions, document comments, resolution and explicit HTML opening use the area transport.
 The injected script is the existing window.ftll API required by artifact documents.
 Authority stays in Blood. Missing CDN consent,
 annotation tools and store invalidations. VoiceOver, large history and full motion

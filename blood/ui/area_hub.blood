@@ -8,6 +8,7 @@ pub struct HubArea {
     manage: bool = false
     goal: str = ""
     confirm_stop: bool = false
+    rules: ProjectRules = ProjectRules {}
     memory: ProjectMemory = ProjectMemory {}
     board: ProjectBoard = ProjectBoard {}
     release: Vec<ui.ImageId> = []
@@ -30,6 +31,7 @@ pub enum HubMsg {
     Messages(bool)
     Stop(bool)
     Ticket(u64)
+    Rule(RuleAction)
     Memory(MemoryAction)
     Dream(Option<u64>)
     Board(BoardAction)
@@ -99,6 +101,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             cmds.send(.Navigate(Route { area: .Files, path: "inbox" }))
             cmds.send(.Files(.Answer(true, revision, .Select)))
         }
+        .Rule(action) => rule_update(mut app, move action)
         .Memory(action) => memory_update(mut app, move action)
         .Dream(run) => {
             let project = app.hub.project.clone()
@@ -107,6 +110,11 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
         }
         .Board(action) => board_update(mut app, move action)
         .Open(route) => {
+            if route.path == "issues" { cmds.send(.Navigate(Route { area: .Git, path: "issues" })); return }
+            if route.path == "automations" {
+                let feed = area_follow(mut app, .Hub, .SubscribeAutomations)
+                app.hub.rules = ProjectRules { feed }
+            }
             app.hub.manage = false
             app.hub.choosing = false
             if app.hub.project.value.is_empty() || route.path == "home" {
@@ -143,7 +151,14 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             }
             artifact_request(mut app, move cmd)
         }
-        .Close(_) => { reader_reset(mut app.hub); board_stop(mut app); app.hub.studio = StudioPage {}; app.hub.generation += 1 }
+        .Close(_) => {
+            let feed = app.hub.rules.feed
+            if feed != 0 { area_unfollow(mut app, feed); app.hub.rules = ProjectRules {} }
+            reader_reset(mut app.hub)
+            board_stop(mut app)
+            app.hub.studio = StudioPage {}
+            app.hub.generation += 1
+        }
         .Command(code) => {
             if !(app.nav.page is .Some(page) && page.area == .Hub && page.path != "home") {
                 app.hub.project = app.project_id.clone()
@@ -186,12 +201,23 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
         .Feed(id, .Plain(.Board { value })) => if id == app.hub.board.feed && value.view.project == app.hub.project {
             app.hub.board.page = .Some(value.clone())
         }
+        .Feed(id, .Plain(.Automations { value })) => if id == app.hub.rules.feed {
+            app.hub.rules.entries = value.automations.clone()
+        }
         .FeedStopped(id, reason) => {
+            if id == app.hub.rules.feed { app.hub.rules.feed = 0; app.hub.problem = reason.clone() }
             if id == app.hub.feed { app.hub.feed = 0; app.hub.problem = reason.clone() }
             if id == app.hub.board.feed { app.hub.board.feed = 0; app.hub.problem = reason.clone() }
         }
         .Reply(serial, .Memory(reply)) => memory_reply(mut app, serial, reply)
+        .Reply(serial, .Automation(.Created { .. })) => if serial == app.hub.rules.pending {
+            app.hub.rules.pending = 0
+            app.hub.rules.creating = false
+            app.hub.rules.name = ""
+            app.hub.rules.hint = ""
+        }
         .Reply(serial, .Core(.Accepted)) => {
+            if serial == app.hub.rules.pending { app.hub.rules.pending = 0 }
             if serial == app.hub.memory.request { app.hub.memory.request = 0; memory_update(mut app, .List) }
             if serial != app.hub.board.pending { return }
             app.hub.board.pending = 0
@@ -202,11 +228,12 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             app.hub.reader.preview = id
         }
         .Bytes(serial, bytes) => if serial == app.hub.reader.preview {
-            app.hub.reader.preview = 0
-            app.hub.reader.bytes = bytes.clone()
+            let job = schedule_picture(mut app, .Artifact, .Visual(bytes.clone()))
+            app.hub.reader.preview = job
         }
         .Reply(serial, .Artifact(reply)) => artifact_reply(mut app, serial, reply)
         .Failed(serial, reason) => {
+            if serial == app.hub.rules.pending { app.hub.rules.pending = 0 }
             if app.hub.memory.request == serial { app.hub.memory.request = 0 }
             if app.hub.board.pending == serial { app.hub.board.pending = 0 }
             if app.hub.reader.preview == serial { app.hub.reader.preview = 0 }
@@ -266,12 +293,18 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
         return
     }
     if !home {
-        let paths = ["overview", "inbox", "memory", "board", "artifacts", "dreams", "history", "usage"]
-        let labels = ["Overview", "Inbox", "Memory", "Board", "Artifacts", "Dreams", "History", "Usage"]
+        let paths = ["overview", "inbox", "memory", "board", "artifacts", "dreams", "history", "usage", "automations"]
+        let labels = ["Overview", "Inbox", "Memory", "Board", "Artifacts", "Dreams", "History", "Usage", "Automations"]
         let current: u64 = 0
         for i in 0..paths.len() { if route.path == paths[i] { current = i } }
-        v.row("tabs", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X5, ftll.design.SPACE_X3) }) { mut v =>
-            ftll.design.tabs(mut v, t, "pages", labels, current) { i => .Navigate(Route { area: .Hub, path: paths[i].clone() }) }
+        let per_row: u64 = if v.width() >= 700.0 { 9 } else if v.width() >= 430.0 { 5 } else { 3 }
+        v.col("tabs", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X5, ftll.design.SPACE_X3) }) { mut v =>
+            for row in 0..((paths.len() + per_row - 1) / per_row) {
+                let start = row * per_row
+                let end = std.num.min(start + per_row, paths.len())
+                let selected = if current >= start { current - start } else { paths.len() }
+                ftll.design.tabs(mut v, t, "pages-$row", labels[start..end], selected) { i => .Navigate(Route { area: .Hub, path: paths[start + i].clone() }) }
+            }
         }
         ftll.design.rule(mut v, t, "tabs-rule")
     }
@@ -290,6 +323,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
                 "home" => home_view(app, mut v)
                 "artifacts" => artifact_view(app, mut v)
                 "board" => board_view(app, mut v)
+                "automations" => rules_view(app, mut v)
                 "memory" => memory_view(app, mut v)
                 _ => hub_overview(app, mut v, route.path)
             }
@@ -341,7 +375,10 @@ priv fn hub_manage(app: App, mut v: ui.View<Msg>) {
     ftll.design.heading(mut v, t, "title", if enabled { "Swarm settings" } else { "Start swarm" }, app.hub.name)
     ftll.design.field(mut v, t, "goal", "What should this swarm work on?", app.hub.goal, |move text| .Hub(.Goal(move text)))
     if enabled {
-        ftll.design.switch(mut v, t, "messages", "Allow messages", accept, .Hub(.Messages(!accept)))
+        v.row("sharing", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+            ftll.design.switch(mut v, t, "messages", "Allow messages", accept, .Hub(.Messages(!accept)))
+            ftll.design.label(mut v, t, "label", "Allow messages from other swarms", ftll.design.TEXT_UI, t.ink)
+        }
     }
     v.row("buttons", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.button(mut v, t, "save", if enabled { "Save goal" } else { "Start swarm" }, .Hub(.SaveGoal), ftll.design.Button { tone: .Primary })

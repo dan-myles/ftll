@@ -2,7 +2,6 @@ namespace ftll.ui
 
 priv struct Reader {
     preview: u64 = 0
-    bytes: Vec<u8> = []
     picture: Option<ftll.design.Art> = .None
     source: bool = false
     archived: bool = false

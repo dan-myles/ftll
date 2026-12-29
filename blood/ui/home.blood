@@ -105,6 +105,8 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
         }
         if !app.project_id.value.is_empty() {
             ftll.design.button(mut v, t, "new", "New thread", .Reset, ftll.design.Button { tone: .Primary })
+        } else {
+            ftll.design.button(mut v, t, "add", "Add project", .Side(.Show(.Add)), ftll.design.Button { tone: .Primary })
         }
     }
     if app.files.loaded {
@@ -122,5 +124,26 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
     } else { home_group(app, mut v, "", summary.waiting) }
     home_group(app, mut v, "Running", summary.running)
     home_group(app, mut v, "Failed", summary.failed)
+    v.col("swarms", ui.Box {}) { mut v =>
+        let shown: u64 = 0
+        for hub in app.hub.snapshot.hubs {
+            if !hub.enabled { continue }
+            let .Some(i) = app.side.list.project_index.lookup(hub.project) else { continue }
+            let project = app.side.list.projects[i]
+            if project.sidebar.archived { continue }
+            if shown == 0 {
+                ftll.design.label(mut v, t, "title", "Swarms", ftll.design.FONT_HEADING, t.ink)
+                v.describe_heading()
+            }
+            ftll.design.rule(mut v, t, "rule-$shown")
+            ftll.design.row(mut v, t, project.id.value, project.name, ftll.design.Row {
+                detail: hub.settings.goal.clone() ?? "", meta: if hub.paused { "Paused" } else { "${hub.metrics.tasks_open} open" }
+            })
+            v.on_click(.Hub(.Project(project.id.clone())))
+            v.describe_click_label("Open ${project.name} overview")
+            shown += 1
+            if shown == 5 { break }
+        }
+    }
     home_group(app, mut v, "Recent threads", summary.recent)
 }

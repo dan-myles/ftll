@@ -52,13 +52,7 @@ priv fn reader_image(mut app: App, mut window: ui.Window) -> bool needs { ui.Win
         let ids = std.mem.replace(mut app.hub.release, [])
         for id in ids { window.release_image(id) }
     }
-    if app.hub.reader.bytes.is_empty() { return false }
-    let bytes = std.mem.replace(mut app.hub.reader.bytes, [])
-    if (try image.decode(bytes, image.Caps { max_pixels: 1600 * 4000 * 4 })) is .Ok(pixels) {
-        app.hub.reader.picture = ftll.design.upload(mut window, pixels)
-    }
-    if app.hub.reader.picture.is_none() { app.hub.problem = "Could not display this preview." }
-    true
+    false
 }
 
 priv fn reader_share(app: App, mut v: ui.View<Msg>, details: ShareDetails) {

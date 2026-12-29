@@ -1,13 +1,16 @@
 namespace ftll.ui
 
 priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
-    let extra: Vec<str> = ["hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "hub-settings", "hub-artifacts-html", "hub-artifacts-share"]
+    let extra: Vec<str> = ["hub-automations", "hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "hub-settings", "hub-artifacts-html", "hub-artifacts-share"]
     if !extra.contains(name) && name != "home" && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && name != "board" && name != "board-empty" { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
     let app = App { theme: ftll.design.theme(dark), project_id: project.clone(), project: "ftll", connection: "Connected", now_ms: 6000000 }
     app.hub.project = app.project_id.clone()
     app.hub.name = app.project.clone()
     app.nav.page = .Some(Route { area: .Hub, path: if name == "home" { "home" } else { "overview" } })
+    if name == "hub-automations" {
+        app.hub.rules.creating = true
+    }
     let shell = ftll.protocol.ShellSnapshot {
         seq: ftll.protocol.Seq { value: 1 },
         projects: [ftll.protocol.Project { id: project.clone(), name: "ftll", path: "", created_at: 0 }], threads: []
@@ -30,7 +33,7 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     app.side.list.load(shell)
     app.hub.home = home_summary(app.side.list)
     if extra.contains(name) {
-        let path = match name { "hub-activity" => "history", "hub-usage" => "usage", "dreaming" => "dreams", _ => "memory" }
+        let path = match name { "hub-automations" => "automations", "hub-activity" => "history", "hub-usage" => "usage", "dreaming" => "dreams", _ => "memory" }
         app.nav.page = .Some(Route { area: .Hub, path: move path })
         app.hub.memory.files.push(ftll.protocol.hub.memory.File { path: "MEMORY.md", section: .Notes, revision: 4, size: 140, actor: .Pm, at_: 5400000 })
         app.hub.memory.requests.push(ftll.protocol.hub.memory.UserRequest { id: 1, text: "Keep the build fast.", open: true, at_: 0 })
