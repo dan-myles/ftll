@@ -1,0 +1,78 @@
+namespace ftll.slack
+
+priv fn accept(nonce: str) -> str needs { Tls } fails { ftll.construct.Rejected } {
+    let sha = Vec.zeroed_u8(20)
+    if Tls.sha1(std.bytes.of_str("${nonce}258EAFA5-E914-47DA-95CA-C5AB0DC85B11"),mut sha.items.slice_mut(0,20)).is_none() { fail unavailable() }
+    std.enc.base64_str(sha,.Standard)
+}
+
+priv fn upgrade(url: str) -> Connection needs { Network } fails { ftll.construct.Rejected } {
+    if !allowed(url) || url.contains(" ") || url.contains("#") || url.contains("\\") { fail unavailable() }
+    let .Ok(parts) = try url[6..url.len()].split_once("/") else { fail unavailable() }
+    let host = parts.before.split(":")[0].clone()
+    let deadline = std.sys.Clock.now()+10000000000
+    let c = connect(host,deadline)?
+    errdefer close(move c)
+    let random = std.sys.Random.bytes(16) catch { _ => fail unavailable() }
+    let nonce = std.enc.base64_str(random,.Standard)
+    let request = "GET /${parts.after} HTTP/1.1\r\nHost: $host\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: $nonce\r\n\r\n"
+    defer request.zeroize()
+    write(c,request,deadline)?
+    let h = headers(c,"101",deadline)?
+    if std.text.lower(h.get_cloned("connection") ?? "") != "upgrade" || std.text.lower(h.get_cloned("upgrade") ?? "") != "websocket" ||
+        h.get_cloned("sec-websocket-accept") != .Some(accept(nonce)?) || h.get_view("sec-websocket-extensions").is_some() || h.get_view("sec-websocket-protocol").is_some() { fail unavailable() }
+    move c
+}
+
+priv fn frame(opcode: u8, data: [u8], mask: [u8]) -> std.bytes.Bytes fails { ftll.construct.Rejected } {
+    if data.len() > 131072 || mask.len() != 4 || (opcode >= 8 && data.len() > 125) { fail unavailable() }
+    let out = std.bytes.Bytes.new()
+    out.push_byte(128 | opcode)
+    if data.len() < 126 { out.push_byte(128 | data.len().to_u8()) }
+    else if data.len() <= 65535 { out.push_byte(254); out.push_u16_be(data.len().to_u16()) }
+    else { out.push_byte(255); out.push_u64_be(data.len()) }
+    out.push_bytes(mask)
+    for i in 0..data.len() { out.push_byte(data[i] ^ mask[i%4]) }
+    out
+}
+
+priv fn send(c: Connection, opcode: u8, data: [u8]) needs { Network } fails { ftll.construct.Rejected } {
+    let mask = std.sys.Random.bytes(4) catch { _ => fail unavailable() }
+    write(c,frame(opcode,data,mask)?,std.sys.Clock.now()+10000000000)?
+}
+
+priv fn next(c: Connection) -> Input needs { Network } fails { ftll.construct.Rejected } {
+    if Tls.pending(c.ssl) == 0 {
+        let ready = std.os.term_poll(c.fd.borrow().raw_fd(),std.os.POLLIN,2000)
+        if ready == 0 { return .Refresh }
+        if ready < 0 { fail unavailable() }
+    }
+    let deadline = std.sys.Clock.now()+10000000000
+    let data: Vec<u8> = []
+    let started = false
+    loop {
+        let h = read(c,2,deadline)?
+        if h[1] >= 128 || h[0] & 112 != 0 { fail unavailable() }
+        let fin = h[0] >= 128
+        let op = h[0] & 15
+        let n = match h[1] {
+            126 => std.bytes.load_u16_be(read(c,2,deadline)?,0).to_u64()
+            127 => std.bytes.load_u64_be(read(c,8,deadline)?,0)
+            other => other.to_u64()
+        }
+        if n > 131072 || (op >= 8 && (!fin || n > 125)) || (h[1] == 126 && n < 126) || (h[1] == 127 && n <= 65535) { fail unavailable() }
+        let body = read(c,n,deadline)?
+        match op {
+            8 => return .Stop
+            9 => { send(c,10,body)?; if !started { return .Refresh } }
+            10 => { if !started { return .Refresh } }
+            0 | 1 => {
+                if (op == 0) != started || data.len()+n > 131072 { fail unavailable() }
+                started = true
+                data.push_bytes(body)
+                if fin { return .Frame(std.text.from_utf8_slice(data) catch { _ => fail unavailable() }) }
+            }
+            _ => fail unavailable()
+        }
+    }
+}

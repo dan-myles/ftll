@@ -2,17 +2,7 @@ namespace ftll.slack
 
 pub enum Input { Frame(str), Refresh, Stop }
 @derive(Copy)
-pub enum Method { Workspace, Channels, Members, Open }
-
-pub service Socket {
-    fn path() -> str
-    fn request(method: Method, payload: str) -> str fails { ftll.construct.Rejected }
-    fn connect(url: str) fails { ftll.construct.Rejected }
-    fn next() -> Input fails { ftll.construct.Rejected }
-    fn ack(frame: str) fails { ftll.construct.Rejected }
-    fn publish(body: str) fails { ftll.construct.Rejected }
-    fn close()
-}
+pub enum Method { Workspace, Channels, Members, Open, Publish }
 
 priv fn unavailable() -> ftll.construct.Rejected {
     ftll.construct.Rejected { code: "bad_request", message: "Could not read Slack. Check the bot's permissions or enter the ID." }
@@ -21,12 +11,6 @@ priv fn unavailable() -> ftll.construct.Rejected {
 priv fn parse(json: str) -> std.json.Value fails { ftll.construct.Rejected } {
     if json.len() > 131072 { fail unavailable() }
     std.json.Value.parse(json) catch { _ => fail unavailable() }
-}
-
-priv fn request(method: Method, payload: str) -> std.json.Value needs { Socket } fails { ftll.construct.Rejected } {
-    let obj = parse(Socket.request(method,payload)?)?
-    if get(obj,"ok").as_bool() != .Some(true) { fail unavailable() }
-    obj
 }
 
 priv fn valid(s: str) -> bool {
@@ -59,14 +43,13 @@ priv fn choice(list: ftll.protocol.settings.SlackList, id: str, name: str) -> Op
     .Some(ftll.protocol.settings.SlackChoice { id: id.clone(), name: label })
 }
 
-pub fn choices(list: ftll.protocol.settings.SlackList, cursor: str) -> ftll.protocol.settings.Reply needs { Socket } fails { ftll.construct.Rejected } {
+priv fn choices(list: ftll.protocol.settings.SlackList, cursor: str, data: std.json.Value) -> ftll.protocol.settings.Reply fails { ftll.construct.Rejected } {
     if cursor.len() > 1024 || !valid(cursor) { fail unavailable() }
     if list == .Workspace {
-        let team = request(.Workspace,"{}")?
+        let team = data
         let .Some(item) = choice(list,string(team,"team_id"),string(team,"team")) else { fail unavailable() }
         return .SlackList { choices: [item.clone()] }
     }
-    let data = request(if list == .Channels { .Channels } else { .Members },cursor)?
     let rows = get(data,if list == .Channels { "channels" } else { "members" })
     if !rows.is_array() { fail unavailable() }
     let items: Vec<ftll.protocol.settings.SlackChoice> = []
@@ -85,25 +68,36 @@ pub fn choices(list: ftll.protocol.settings.SlackList, cursor: str) -> ftll.prot
 @derive(std.Json)
 priv struct Ack { envelope_id: str }
 
-priv fn serve() needs { Socket, ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected } {
-    let db = ftll.store.connect(Socket.path(),false)?
-    defer ftll.store.close(move db)
-    db.busy_timeout(5000)?
-    let .Some(b) = binding(db)? else { return }
-    if string(request(.Workspace,"{}")?,"team_id") != b.team { fail unavailable() }
-    let url = string(request(.Open,"{}")?,"url")
-    if !allowed(url) { fail unavailable() }
-    Socket.connect(url)?
-    defer Socket.close()
+priv fn token(db: ftll.store.Db, vault: ftll.secrets.Vault, app: bool) -> ftll.secrets.Secret needs { ftll.store.Sqlite, ftll.secrets.Sodium, std.sys.Clock } fails { ftll.construct.Rejected } {
+    let name = if app { "SLACK_APP_TOKEN" } else { "SLACK_BOT_TOKEN" }
+    let value = ftll.vaults.service_value(db,vault,name,"commander","slack") catch { _ => fail unavailable() }
+    errdefer ftll.secrets.wipe(move value)
+    let text = std.text.from_utf8_slice(value.expose()) catch { _ => fail unavailable() }
+    defer text.zeroize()
+    if !valid(text) || text.contains(" ") || !text.starts_with(if app { "xapp-" } else { "xoxb-" }) { fail unavailable() }
+    move value
+}
+
+priv fn versions(db: ftll.store.Db) -> Vec<str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.strings("SELECT reference FROM secret_refs WHERE scheme='vault' AND name IN ('SLACK_APP_TOKEN','SLACK_BOT_TOKEN') ORDER BY name",[])?
+}
+
+priv fn serve(db: ftll.store.Db, b: Binding, app: ftll.secrets.Secret, bot: ftll.secrets.Secret, before: Vec<str>) needs { Network, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if string(api(.Workspace,"{}",bot)?,"team_id") != b.team { fail unavailable() }
+    let url = string(api(.Open,"{}",app)?,"url")
+    defer url.zeroize()
+    let c = upgrade(url)?
+    defer close(move c)
     let last = ""
     let refresh = true
-    while true {
+    loop {
+        if before != versions(db)? || binding(db)? != .Some(b.clone()) { return }
         if refresh {
             let .Some(body) = home(db,b)? else { return }
-            if body != last { Socket.publish(body)?; last = body.clone() }
+            if body != last { let _ = api(.Publish,body,bot)?; last = body.clone() }
             refresh = false
         }
-        match Socket.next()? {
+        match next(c)? {
             .Stop => return
             .Refresh => refresh = true
             .Frame(json) => {
@@ -111,24 +105,45 @@ priv fn serve() needs { Socket, ftll.store.Sqlite, std.sys.Clock } fails { ftll.
                 if string(envelope,"type") == "disconnect" { return }
                 let id = string(envelope,"envelope_id")
                 if id.is_empty() { continue }
+                if before != versions(db)? { return }
                 receive(db,b,envelope,std.time.wall_ns()/1000000)?
-                Socket.ack(std.json.encode(Ack { envelope_id: id }))?
+                send(c,1,std.json.encode(Ack { envelope_id: id }))?
+                refresh = true
             }
         }
     }
 }
 
-pub fn handle(work: ftll.construct.Work) -> str needs { Socket, ftll.store.Sqlite, std.sys.Clock } fails { ftll.construct.Rejected } {
+priv fn run(dir: str, work: ftll.construct.Work) -> str needs { Host } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false)?
+    defer ftll.store.close(move db)
+    db.busy_timeout(5000)?
+    if work is .Job { name } && name == "slack" && binding(db)?.is_none() { return "" }
+    let before = versions(db)?
+    let vault = ftll.secrets.open(dir) catch { _ => fail unavailable() }
+    defer ftll.secrets.close(move vault)
+    let app = token(db,vault,true)?
+    defer ftll.secrets.wipe(move app)
+    let bot = token(db,vault,false)?
+    defer ftll.secrets.wipe(move bot)
+    if before != versions(db)? { fail unavailable() }
     if work is .Command { json, .. } {
         let .Ok(.SlackList { list, cursor }) = try std.json.decode<ftll.protocol.settings.Command>(json) else { fail unavailable() }
-        return std.json.encode(choices(list,cursor)?)
+        if cursor.len() > 1024 || !valid(cursor) { fail unavailable() }
+        let method = match list { .Channels => Method.Channels, .Members => Method.Members, .Workspace => Method.Workspace }
+        let data = api(method,if list == .Workspace { "{}" } else { cursor.clone() },bot)?
+        return std.json.encode(choices(list,cursor,data)?)
     }
-    if work is .Job { name } && name == "slack" {
-        serve() catch {
-            ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail unavailable()
-            _ => ?
-        }
+    if work is .Job { name } && name == "slack" && binding(db)? is .Some(b) {
+        serve(db,b,app,bot,before)?
         return ""
     }
     fail unavailable()
+}
+
+pub fn handle(work: ftll.construct.Work) -> str needs { Host } fails { ftll.construct.Rejected } {
+    run(ftll.construct.default_data_dir()?,work) catch {
+        ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail unavailable()
+        _ => ?
+    }
 }

@@ -29,3 +29,18 @@ test "only the bound member can open a Slack conversation or continue one" {
         assert !allowed("wss://example.slack.com@other.invalid/")
     }
 }
+
+test "Slack directory and socket frames are bounded and preserve cursor boundaries" {
+    provide { Tls } {
+        assert accept("dGhlIHNhbXBsZSBub25jZQ==")? == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        let mask: Vec<u8> = [55,250,33,61]
+        let bytes = frame(1,"Hello",mask)?
+        assert std.enc.hex_str(bytes.view_of()) == "818537fa213d7f9f4d5158"
+        assert route(.Members,"a+/=&x") == "GET /api/users.list?limit=20&cursor=a%2B%2F%3D%26x"
+        assert chunk_size("20000")? == 131072
+        assert (try chunk_size("20001")).is_err()
+        let directory = std.json.Value.parse(r#"{"members":[{"id":"U1","name":"one","profile":{"display_name":"One"}},{"id":"U2","is_bot":true,"name":"bot"},{"id":"U3","deleted":true,"name":"gone"}],"response_metadata":{"next_cursor":"same"}}"#)?
+        let .SlackList { choices: items, next: cursor } = choices(.Members,"same",directory)? else { fail unavailable() }
+        assert cursor.is_none() && items.len() == 1 && items[0].name == "One"
+    }
+}

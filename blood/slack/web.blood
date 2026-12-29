@@ -1,0 +1,174 @@
+namespace ftll.slack
+
+// Reuse ftll.link's OpenSSL client with system roots, hostname verification and SNI.
+// The relay flag that disables public root verification is always zero here.
+pub extern service Tls {
+    priv fn client(fd: i32, name: [u8], pinned: i32, mut no_roots: i32) -> Option<std.ffi.MutPtr<u8>> = "ftll_ssl_relay"
+    priv fn free(p: std.ffi.MutPtr<u8>) = "ftll_ssl_free"
+    priv fn step(p: std.ffi.MutPtr<u8>) -> i32 = "ftll_ssl_step"
+    priv fn pending(p: std.ffi.MutPtr<u8>) -> i32 = "ftll_ssl_pending"
+    priv fn read(p: std.ffi.MutPtr<u8>, mut into: [u8]) -> i32 = "ftll_ssl_read"
+    priv fn write(p: std.ffi.MutPtr<u8>, data: [u8]) -> i32 = "ftll_ssl_write"
+    priv fn sha1(data: [u8], @ptr mut out: [u8]) -> Option<std.ffi.MutPtr<u8>> = "SHA1"
+}
+
+pub bundle Network = { Tls, std.sys.Clock, std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Random }
+pub bundle Host = { Network, ftll.store.Sqlite, ftll.secrets.Sodium, std.sys.Fs, std.sys.Env }
+
+priv linear struct Connection { fd: std.os.Fd, ssl: std.ffi.MutPtr<u8> }
+
+priv fn close(move c: Connection) needs { Tls, std.sys.Net } {
+    let Connection { fd, ssl } = move c
+    Tls.free(ssl)
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn wait(c: Connection, status: i32, deadline: u64) needs { std.sys.Clock, std.os.Libc } fails { ftll.construct.Rejected } {
+    let interest = match status { -2 => std.os.POLLIN, -3 => std.os.POLLOUT, _ => fail unavailable() }
+    let now = std.sys.Clock.now()
+    if now >= deadline || std.os.term_poll(c.fd.borrow().raw_fd(),interest,((deadline-now)/1000000+1).to_i32()) <= 0 { fail unavailable() }
+}
+
+priv fn connect(host: str, deadline: u64) -> Connection needs { Network } fails { ftll.construct.Rejected } {
+    let fd = ftll.link.relay_socket(.Public("https://$host")) catch { _ => fail unavailable() }
+    let roots: i32 = 0
+    let ssl = {
+        errdefer std.sys.Net.close_quiet(move fd)
+        std.os.set_nonblocking(fd) catch { _ => fail unavailable() }
+        let .Some(p) = Tls.client(fd.borrow().raw_fd(),host,0,mut roots) else { fail unavailable() }
+        p
+    }
+    let c = Connection { fd: move fd, ssl }
+    errdefer close(move c)
+    loop {
+        let rc = Tls.step(c.ssl)
+        if rc == 1 { break }
+        wait(c,rc,deadline)?
+    }
+    move c
+}
+
+priv fn write(c: Connection, bytes: [u8], deadline: u64) needs { Network } fails { ftll.construct.Rejected } {
+    let pos: u64 = 0
+    while pos < bytes.len() {
+        if std.sys.Clock.now() >= deadline { fail unavailable() }
+        let rc = Tls.write(c.ssl,bytes[pos..bytes.len()])
+        if rc > 0 { pos += rc.to_u64() } else { wait(c,rc,deadline)? }
+    }
+}
+
+priv fn read(c: Connection, size: u64, deadline: u64) -> Vec<u8> needs { Network } fails { ftll.construct.Rejected } {
+    if size > 131072 { fail unavailable() }
+    let result = Vec.zeroed_u8(size)
+    let pos: u64 = 0
+    while pos < size {
+        if std.sys.Clock.now() >= deadline { fail unavailable() }
+        let rc = Tls.read(c.ssl,mut result.items.slice_mut(pos,size))
+        if rc > 0 { pos += rc.to_u64() } else { wait(c,rc,deadline)? }
+    }
+    move result
+}
+
+priv fn line(c: Connection, deadline: u64) -> str needs { Network } fails { ftll.construct.Rejected } {
+    let bytes = std.bytes.Bytes.new()
+    for _ in 0..8192 {
+        let b = read(c,1,deadline)?[0]
+        if b == 13 {
+            if read(c,1,deadline)?[0] != 10 { fail unavailable() }
+            return bytes.to_str() catch { _ => fail unavailable() }
+        }
+        if b == 10 { fail unavailable() }
+        bytes.push_byte(b)
+    }
+    fail unavailable()
+}
+
+priv fn headers(c: Connection, code: str, deadline: u64) -> Map<str,str> needs { Network } fails { ftll.construct.Rejected } {
+    if !line(c,deadline)?.starts_with("HTTP/1.1 $code ") { fail unavailable() }
+    let result: Map<str,str> = Map.new()
+    let total: u64 = 0
+    for _ in 0..128 {
+        let text = line(c,deadline)?
+        if text.is_empty() { return result }
+        total += text.len()
+        if total > 32768 { fail unavailable() }
+        let .Ok(parts) = try text.split_once(":") else { fail unavailable() }
+        let key = std.text.lower(parts.before)
+        if (key == "content-length" || key == "transfer-encoding" || key == "sec-websocket-accept") && result.get_view(key).is_some() { fail unavailable() }
+        result.insert(key,parts.after.trim())
+    }
+    fail unavailable()
+}
+
+priv fn chunk_size(text: str) -> u64 fails { ftll.construct.Rejected } {
+    if text.is_empty() || text.len() > 8 { fail unavailable() }
+    let n: u64 = 0
+    for i in 0..text.len() {
+        let .Some(v) = std.enc.hex_nibble(text.byte(i)) else { fail unavailable() }
+        n = 16*n+v.to_u64()
+    }
+    if n > 131072 { fail unavailable() }
+    n
+}
+
+priv fn response(c: Connection, deadline: u64) -> str needs { Network } fails { ftll.construct.Rejected } {
+    let h = headers(c,"200",deadline)?
+    let body: Vec<u8> = []
+    defer body.zeroize()
+    if h.get_view("transfer-encoding") is .Some(encoding) {
+        if std.text.lower(encoding) != "chunked" || h.get_view("content-length").is_some() { fail unavailable() }
+        loop {
+            let n = chunk_size(line(c,deadline)?)?
+            if n == 0 { break }
+            if body.len()+n > 131072 { fail unavailable() }
+            body.push_bytes(read(c,n,deadline)?)
+            if !line(c,deadline)?.is_empty() { fail unavailable() }
+        }
+    } else {
+        let len = std.num.parse_u64(h.get_cloned("content-length") ?? "") catch { _ => fail unavailable() }
+        body = read(c,len,deadline)?
+    }
+    std.text.from_utf8_slice(body) catch { _ => fail unavailable() }
+}
+
+priv fn escape(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if std.text.is_ascii_alnum(b) || b == 46 || b == 95 || b == 126 || b == 45 { out.push_byte(b) }
+        else {
+            out.push_byte(37)
+            out.push_byte(std.enc.hex_digit_upper(b.to_u64() >> 4))
+            out.push_byte(std.enc.hex_digit_upper(b.to_u64() & 15))
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn route(method: Method, payload: str) -> str {
+    let cursor = if payload.is_empty() { "" } else { "&cursor=${escape(payload)}" }
+    match method {
+        .Workspace => "POST /api/auth.test"
+        .Open => "POST /api/apps.connections.open"
+        .Publish => "POST /api/views.publish"
+        .Channels => "GET /api/conversations.list?types=public_channel%2Cprivate_channel&exclude_archived=true&limit=20$cursor"
+        .Members => "GET /api/users.list?limit=20$cursor"
+    }
+}
+
+priv fn api(method: Method, payload: str, token: ftll.secrets.Secret) -> std.json.Value needs { Network } fails { ftll.construct.Rejected } {
+    let deadline = std.sys.Clock.now()+10000000000
+    let body = if method is .Members || method is .Channels { "" } else { payload.clone() }
+    let request = std.bytes.of_str("${route(method,payload)} HTTP/1.1\r\nHost: slack.com\r\nConnection: close\r\nAuthorization: Bearer ")
+    defer request.zeroize()
+    request.push_bytes(token.expose())
+    request.push_bytes("\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${body.len()}\r\n\r\n$body")
+    let c = connect("slack.com",deadline)?
+    defer close(move c)
+    write(c,request,deadline)?
+    let raw = response(c,deadline)?
+    defer raw.zeroize()
+    let obj = parse(raw)?
+    if get(obj,"ok").as_bool() != .Some(true) { fail unavailable() }
+    obj
+}
