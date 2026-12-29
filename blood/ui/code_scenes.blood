@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 priv fn code_checkout(mut app: App, mut s: ftll.protocol.ThreadSnapshot, dirty: bool) {
+    app.feed.speech_recorder = true
     s.thread.project.value = "ftll"
     s.thread.machine = .Some(ftll.protocol.MachineId { value: "This Mac" })
     s.thread.model = .Some("openai/gpt-5.4")

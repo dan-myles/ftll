@@ -33,6 +33,8 @@ pub struct Speech {
     effects: Vec<VoiceEffect> = []
 }
 
+priv fn speech_available(app: App) -> bool { !app.headless || app.feed.speech_recorder }
+
 priv fn speech_speed(speed: u64) -> f32 {
     match speed { 1 => 1.25, 2 => 1.5, 3 => 0.75, _ => 1.0 }
 }
@@ -160,7 +162,7 @@ priv fn transport(app: App, mut v: ui.View<Msg>) {
         ftll.design.label(mut v, t, "elapsed", speech_time(s.elapsed.to_u64()), ftll.design.FONT_META_SMALL, t.ink3)
         v.row("progress", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
             for i in 0..26 {
-                let ink = if i < lit { t.ok } else { t.line_strong }
+                let ink = if i < lit { t.live } else { t.line_strong }
                 v.rect("bar-$i", ui.Box { w: .Fill, h: .Fixed(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(ink) }) })
             }
         }
@@ -168,6 +170,6 @@ priv fn transport(app: App, mut v: ui.View<Msg>) {
         ftll.design.label(mut v, t, "total", "≈${speech_time(std.f32.ceil(estimate).to_u64())}", ftll.design.FONT_META_SMALL, t.ink3)
         let speeds = ["1×", "1.25×", "1.5×", "0.75×"]
         ftll.design.button(mut v, t, "speed", speeds[s.speed], .Voice(.Speed))
-        icon_button(mut v, t, "stop", ftll.design.GLYPH_SQUARE, t.word("Stop reading"), .Voice(.Stop))
+        icon_button(mut v, t, "stop", ftll.design.GLYPH_X, t.word("Stop reading"), .Voice(.Stop))
     }
 }

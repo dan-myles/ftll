@@ -194,7 +194,7 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
                 ftll.design.label(mut v, t, "length", "$length / ${ftll.protocol.MAX_PROMPT_CHARS}", ftll.design.TEXT_CAPTION, if too_long { t.failure } else { t.ink2 })
             } else if width >= ftll.design.CODE_INSPECTOR + ftll.design.SIZE_MACHINE / 2.0 { context_usage(app, mut v) }
             // The snapshot host has no speech sink.
-            if !app.headless || app.speech.reading.is_some() {
+            if speech_available(app) {
                 icon_button(mut v, t, "dictate", ftll.design.GLYPH_MIC, t.word("Start dictation"), .Voice(.Dictate(field)))
             }
             let filled = has_excerpts(app) || git_review_count(app) > 0 || has_conversation(app) || !app.draft.trim().is_empty() || !app.attachments.is_empty() || !app.quote.is_empty()

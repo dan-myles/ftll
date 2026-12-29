@@ -4,6 +4,7 @@ namespace ftll.ui
 // Live playback and deterministic snapshots consume the same event sequence.
 pub struct SceneFeed {
     name: str = ""
+    speech_recorder: bool = false
     times: Vec<i64> = []
     thread: str = ""
 }
@@ -11,6 +12,11 @@ pub struct SceneFeed {
 priv fn motion_scene(name: str, dark: bool) -> Option<App> {
     let times: Vec<i64> = []
     let base = match name {
+        "motion-side" => {
+            times = [400, 500, 600, 700, 800, 900, 1000, 1100, 1800, 2500, 3200]
+            for i in 1..15 { times.push(3200 + i.to_i64() * 100) }
+            "side-nested"
+        }
         "motion-approval" => { times = [400]; "approval-command" }
         "motion-mentions" => { times = [300, 600, 1200, 1900]; "composer-idle" }
         "motion-references" => { times = [300, 1100]; "composer-idle" }
@@ -25,7 +31,7 @@ priv fn motion_scene(name: str, dark: bool) -> Option<App> {
         _ => return .None
     }
     let app = scene(base, dark)?
-    app.feed = SceneFeed { name: name.clone(), times: move times, thread: app.thread.value.clone() }
+    app.feed = SceneFeed { name: name.clone(), times: move times, thread: app.thread.value.clone(), speech_recorder: name == "motion-side" }
     if name == "motion-mentions" || name == "motion-references" {
         let files = name == "motion-mentions"
         let query = if files { "flash" } else { "9" }
@@ -102,6 +108,25 @@ priv fn feed_picker(mut app: App, step: u64) {
     filter_models(mut app.models)
 }
 
+// The sample recorder advances on scene time. It never starts the Mac synthesizer.
+priv fn feed_side(mut app: App, ms: i64) {
+    if ms == 400 {
+        let count = app.transcript.messages.len()
+        if count == 0 || app.transcript.messages[count-1].reply.is_none() { return }
+        let words = reply_text(app.transcript, count-1, true)
+        app.speech = Speech { reading: .Some(count-1), words: words.split(" ").len() }
+    }
+    if ms == 2500 || ms == 3900 { app.sidebar = !app.sidebar }
+    if app.speech.reading.is_none() { return }
+    if ms == 4600 { app.speech = Speech { generation: app.speech.generation+1 }; return }
+    if ms == 1100 || ms == 3200 { app.speech.paused = !app.speech.paused }
+    if ms == 1800 { app.speech.speed = (app.speech.speed+1) % 4 }
+    let first = std.num.min(ms-400,700).to_f32() / 1000.0
+    let second = std.num.max(0,ms-3200).to_f32() / 1000.0
+    app.speech.elapsed = first + second
+    app.speech.spoken = (first + second * speech_speed(app.speech.speed)) * app.speech.base / 60.0
+}
+
 priv fn feed_event(mut app: App, step: u64) {
     match app.feed.name {
         "motion-approval" => {
@@ -117,6 +142,7 @@ priv fn feed_event(mut app: App, step: u64) {
         "motion-references" | "motion-mentions" => provide { Scripted } { feed_completion(mut app, step) }
         "motion-compare" => compare_pick(mut app,"opencode/deepseek-v4.1-flash-free")
         "motion-sidebar" => feed_sidebar(mut app, step)
+        "motion-side" => feed_side(mut app, app.feed.times[step])
         "motion-thread" => feed_thread(mut app, step)
         "motion-pickers" => feed_picker(mut app, step)
         "motion-composer" => {

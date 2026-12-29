@@ -248,6 +248,7 @@ priv fn other_scene(name: str, dark: bool) -> Option<App> {
     }
     if name == "read-aloud" {
         let app = scene("diagrams", dark)?
+        app.feed.speech_recorder = true
         // The reference recorder is two seconds into the first reply.
         app.speech = Speech { reading: .Some(1), words: 42, spoken: 7.0, elapsed: 2.0 }
         return .Some(move app)

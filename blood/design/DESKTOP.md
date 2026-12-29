@@ -24,41 +24,45 @@ wrongly selected thread even when the score is low.
 
 ## Integrated capture
 
-At `144f8efd1` the audit checked all 1,320 reference files. Blood drew
-580 pairs, including all 560 ordinary screens, the Hill benchmark and
-19 motion samples. Of those pairs, 369 met the threshold and 211 exceeded
+At `0d81042cc` the audit checked all 1,320 reference files. Blood drew
+584 pairs, including all 560 ordinary screens, the Hill benchmark and
+23 motion samples. Of those pairs, 410 met the threshold and 174 exceeded
 it. No captures timed out, crashed, changed size or yielded unreadable
-pictures. All 80 missing names returned the unknown-scene diagnostic.
-They comprise 53 motion samples and 27 Hill layout or material studies.
+pictures. All 76 missing names returned the unknown-scene diagnostic.
+They comprise 49 motion samples and 27 Hill layout or material studies.
 Twenty-two names duplicate an earlier reference pair in both themes.
 
-- Code Streaming now shows a single edit row. Expanding it exposes the
-  original patches, including their nested previews. Code Changes restores
-  the two-file review summary. Its panel header, directory grouping,
-  change highlights and transcript spacing still differ.
-- The Compare picker appears in both themes. Its item spacing, composer
-  controls and shell still differ. The nested side-chat still renders,
-  but that does not establish live navigation through multiple ancestors.
-- Git and Machines have the most pairs over the threshold, 43 and 53
-  respectively. The review and pairing dialogs still differ in the
-  underlying page, panel layout and scrim. Swarm views differ in agent
-  metadata, activity placement and how much of the conversation fits.
-- The Settings captures that timed out during an earlier machine outage
-  succeeded here. The Secrets access, add and helper views all passed
-  the visual threshold in both themes.
-
-### Follow-up captures
-
-These targeted runs came after the inventory and do not change its totals.
-The overview now shows worker models, machine names and start times. Its
-block errors dropped from 13.56 and 14.90 to 7.71 and 9.56 in dark and
-light at `b7981fa24`. The narrow split still puts usage before the crew.
-At `29f4b0e5b` the action palette measured 3.66 and 5.05, and the search
-palette measured 5.72 and 7.77. Search results include thread, branch,
-pull request and message details. The input field, clipping of long
-snippets, sidebar ordering and overlay corners still differ.
+- Streaming measured 4.65 and 5.63 in dark and light. The command row
+  now separates its verb from the command and ends with a divider. The
+  list spacing, activity dots and sidebar tint are closer. Text baselines,
+  tool disclosure placement and the title bar still differ.
+- Code Changes measured 13.65 and 14.56. It shows the selected branch,
+  elapsed time, one-line commands, paragraph spacing, colored totals and
+  Review action. Its directory grouping, file tree, highlight colors,
+  card corners and transcript spacing still differ.
+- Read Aloud now opens the diagrams reply with elapsed time, estimated
+  duration and playback controls. It measured 6.26 and 7.46. The diagram
+  routing, formula typography, playback icons and message positions differ.
+- Git and Machines have the most pairs over the threshold, 41 and 33
+  respectively. The review and pairing dialogs still differ in their
+  underlying page, panel layout and scrim. The swarm overview measured
+  7.71 and 9.56. The narrow split still puts usage before the crew.
+- The action palette measured 3.60 and 4.90. Search results include thread,
+  branch, pull request and message details. The input field, clipping of
+  long snippets, sidebar ordering and overlay corners still differ.
+- All Secrets views met the threshold. Compare renders in both themes.
+  Nested side chat renders, but the picture cannot establish whether live
+  navigation through multiple ancestors works.
 
 ### Timed scenes
+
+After the inventory, `motion-side` measured 9.17 and 8.46 at its initial
+frame. Eight samples from 0 to 5,000 ms showed the reading controls open,
+pause, change speed, resume and close as the sidebar opened and closed.
+The split width, fork heading, sidebar rows and text baselines still differ.
+This fixture uses a playback clock and produces no audio. Code and Read
+Aloud also expose the speech controls in snapshots, as Rune attaches its
+recorder in those scenes.
 
 On the desktop binary, use `--scene motion-mentions --snap out.png
 --at-ms 2200 --light` to replay the file picker after model discovery.
