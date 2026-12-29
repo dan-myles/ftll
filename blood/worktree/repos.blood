@@ -112,3 +112,34 @@ pub fn pull(dir: str, managed: bool, fetched: Option<str>) -> ftll.protocol.Pull
     }
     ftll.protocol.Pulled { branch: branch.clone(), before, after: revision(dir, "HEAD")? }
 }
+
+// The caller owns the canonical repository parent, the per-repository lock
+// and the verified blob. Publish a first checkout only after Git finishes.
+pub fn receive_bundle(parent: str, leaf: str, key: ftll.protocol.RepoKey, url: str,
+    blob: Option<str>, branch: Option<str>) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    if !ftll.protocol.is_plain(leaf) || leaf.is_empty() || leaf == "." || leaf == ".." ||
+        leaf.contains("/") || leaf.contains("\\") || leaf.contains("\0") { fail .Invalid }
+    let dir = pin_cwd(parent)?
+    defer dir.close_quiet()
+    let path = "$parent/$leaf"
+    let exists = try { let _ = dir.fstatat(leaf, std.os.AT_SYMLINK_NOFOLLOW)?; true } catch {
+        std.os.Errno { code } => { if code != std.os.ENOENT { fail std.os.Errno { code } }; false }
+    }
+    if exists {
+        let repo = dir.open_dir_at_nofollow(leaf)?
+        defer repo.close_quiet()
+        let metadata = repo.open_dir_at_nofollow(".git")?
+        defer metadata.close_quiet()
+        apply_bundle(path, key, url, blob, branch, false)?
+    } else {
+        let stage = std.r#test.TempDir.new_in(parent, ".receive-")?
+        defer stage.close_quiet()
+        let tmp = pin_cwd(stage.path())?
+        defer tmp.close_quiet()
+        tmp.mkdir_at_bytes("repo", 448)?
+        apply_bundle(stage.join("repo")?, key, url, blob, branch, true)?
+        tmp.rename_at_bytes("repo", dir, leaf)?
+    }
+    path
+}

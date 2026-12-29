@@ -1,0 +1,30 @@
+namespace ftll.worktree
+
+test "failed first delivery is retryable and PR checkout refuses a stale review" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("delivery")?
+        defer temp.close_quiet()
+        let parent = temp.path()
+        let url = "https://github.com/fixture/test.git"
+        let .Some(key) = ftll.protocol.RepoKey.remote(url) else { assert false; return }
+        let file = "$parent/main.bundle"
+        let missing: Option<str> = try receive_bundle(parent, "checkout", key, url, .Some(file.clone()), .Some("main"))
+        assert missing.is_none() && !std.sys.Fs.exists("$parent/checkout")?
+        let dir = "$parent/source"
+        std.sys.Fs.make_dir_all(dir)?
+        let _ = read(dir, ["init", "-b", "main"])?
+        let _ = read(dir, ["-c", "user.name=Fixture", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "base"])?
+        let (tip, _) = send_bundle(dir, "main", [], file)?
+        let path = receive_bundle(parent, "checkout", key, url, .Some(file), .Some("main"))?
+        assert revision(path, "HEAD")? == tip
+        let options = WorktreeRequest { project_name: "Fixture", title: "", branch_prefix: "ftll/",
+            request: ftll.protocol.RequestId { value: "checkout" } }
+        let pr = ftll.protocol.PrInfo { number: 42, url: "", title: "An edit", state: .Open, head: "main",
+            base: "other", body: "", same_repo: true, additions: 0, deletions: 0, files: 0 }
+        let stale: Option<ftll.protocol.Workspace> = try checkout_pr(path, parent, options, pr,
+            .Construct { fetched: tip.clone(), expected: "stale" })
+        assert stale.is_none()
+        let tree = checkout_pr(path, parent, options, pr, .Construct { fetched: tip.clone(), expected: tip.clone() })?
+        assert revision(tree.path, "@{u}")? == tip && tree.path.ends_with("/pr-42-an-edit")
+    }
+}

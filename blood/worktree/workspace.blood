@@ -44,6 +44,11 @@ pub struct WorktreeRequest {
 // The parent belongs to the satellite. The caller has checked setup trust and holds the repository lock.
 pub fn create_worktree(project: str, parent: str, options: WorktreeRequest) -> ftll.protocol.Workspace
     needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    make_tree(project, parent, options, slug(options.title))?
+}
+
+priv fn make_tree(project: str, parent: str, options: WorktreeRequest, title: str) -> ftll.protocol.Workspace
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
     let request = options.request.clone()
     if request.value.is_empty() || request.value.contains("\0") || request.value.trim() != request.value { fail .Invalid }
     let source = options.base ?? "HEAD"
@@ -52,9 +57,9 @@ pub fn create_worktree(project: str, parent: str, options: WorktreeRequest) -> f
     check_oid(tip)?
     let name = slug(options.project_name)
     if name.is_empty() { name = "project" }
-    let stem = slug(options.title)
+    let stem = title.clone()
     if stem.is_empty() { stem = "thread-${tag(request)}" }
-    let root = std.os.DirFd.open_dir_nofollow(parent)?
+    let root = pin_cwd(parent)?
     defer root.close_quiet()
     root.mkdir_at_bytes(name, 448) catch {
         std.os.Errno { code } => { if code != std.os.EEXIST { fail std.os.Errno { code } } }
@@ -96,4 +101,52 @@ pub fn remove_worktree(project: str, path: str, force: bool)
     args.push("--")
     args.push(path.clone())
     let _ = git(project, args, 60, [])?
+}
+
+pub enum PullSource {
+    Construct { fetched: str, expected: str },
+    GitHub,
+    GitLab,
+}
+
+// The caller supplies the reviewed PR and holds the repository lock. Only
+// same-repository branches may become a local branch's push destination.
+pub fn checkout_pr(project: str, parent: str, options: WorktreeRequest, pr: ftll.protocol.PrInfo,
+    source: PullSource) -> ftll.protocol.Workspace
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    let .Some(origin) = remote(project, .None) else { fail .Invalid }
+    if origin.starts_with("-") || pr.number == 0 { fail .Invalid }
+    let local = "refs/ftll/pr/${pr.number}"
+    let track = pr.same_repo && !pr.head.is_empty()
+    let tracking = "refs/remotes/$origin/${pr.head}"
+    if track { let _ = read(project, ["check-ref-format", "refs/heads/${pr.head}"])? }
+    let linked = source is .Construct { .. }
+    if source is .Construct { fetched, expected } {
+        check_oid(fetched)?
+        if origin != "origin" || expected != fetched || revision(project, "$fetched^{commit}")? != fetched { fail .Invalid }
+        let _ = read(project, ["update-ref", local.clone(), fetched.clone()])?
+        if track { let _ = read(project, ["update-ref", tracking.clone(), fetched.clone()])? }
+    } else {
+        if upstream(project, false)? { fail .Invalid }
+        let group = if source is .GitLab { "merge-requests" } else { "pull" }
+        let _ = git(project, ["fetch", "--no-tags", "--quiet", "--", origin.clone(),
+            "+refs/$group/${pr.number}/head:$local"], 300, [])?
+    }
+    let title = "pr-${pr.number}-${slug(pr.title)}"
+    let end = std.num.min(48, title.len())
+    while end > 0 && title.byte(end - 1) == 45 { end -= 1 }
+    let request = options.clone()
+    request.base = .Some(local)
+    let tree = make_tree(project, parent, request, title[0..end])?
+    if track {
+        let spec = "+refs/heads/${pr.head}:$tracking"
+        let ready: Option<str> = if linked { .Some("") } else {
+            try git(project, ["fetch", "--no-tags", "--quiet", "--", origin.clone(), spec], 300, [])
+        }
+        if ready.is_some() {
+            // Tracking is optional. The checkout already exists if Git declines it.
+            let _ = read(tree.path, ["branch", "--set-upstream-to=$origin/${pr.head}"]) ?? ""
+        }
+    }
+    tree
 }

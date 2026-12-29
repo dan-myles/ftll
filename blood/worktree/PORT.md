@@ -13,7 +13,7 @@ Run on blocking workers with a trusted repository directory. Pass canonical abso
 | git/restore.rs | restore.blood plans one checkout and restores or deletes paths. exchange.blood stages complete grouped worktrees, checks both snapshots and exchanges roots atomically. Reverse the pair for undo. Satellite core: journal and recovery. |
 | git/actions.rs | changes.blood and hooks.blood commit and push. Missing combined action orchestration. Satellite core: generated messages and approvals. |
 | git/hooks.rs | hooks.blood previews, fingerprints, validates and runs reviewed hooks. Satellite core: approval persistence. |
-| git/workspace.rs | run.blood and workspace.blood validate and manage worktrees with request markers. Missing PR checkout. |
+| git/workspace.rs | run.blood and workspace.blood validate and manage worktrees with request markers. checkout_pr fetches GitHub and GitLab refs or verifies the Construct tip against the reviewed head. |
 | git/group.rs | group.blood validates grouped checkpoint identity. create_group.blood records request intent and validates nested linked checkouts on retry. Satellite core: ordered locks and ownership. |
 | git/cleanup.rs | repos.blood checks if the branch is safe to park. Satellite core: scheduling and archive metadata. |
 | git/retire.rs | retire.blood checks unmanaged files, renames the root, repairs linked paths and removes each worktree. Satellite core: lock the layout, check ownership and persist parked branches before removal. |
@@ -34,4 +34,4 @@ Run on blocking workers with a trusted repository directory. Pass canonical abso
 | git/autopilot.rs | Satellite core: composer gates, PR locks and scheduling. candidate.blood creates a detached checkout at the Construct commit. |
 | git/autopilot/checks.rs | candidate.blood selects checks, gates launch on trust, runs a cancellable process group and revalidates the checkout and push hooks. Satellite core: check the lease each poll, abort children and dispose of the candidate. |
 | git/autopilot/turn.rs | Satellite core: session guard, movement and agent dispatch. candidate.blood creates and discards worktrees. |
-| repos.rs | repos.blood lists heads and applies bundles. send.blood excludes known commits in one batch. Missing atomic checkout staging. Satellite core: blob ownership, locks, registration and migration. |
+| repos.rs | repos.blood lists heads and applies bundles. send.blood excludes known commits in one batch. receive_bundle stages new repositories beside the destination and publishes by rename. Satellite core: blob ownership, locks, registration and migration. |
