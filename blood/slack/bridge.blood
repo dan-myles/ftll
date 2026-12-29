@@ -1,0 +1,131 @@
+namespace ftll.slack
+
+@derive(Eq)
+pub struct Binding {
+    pub team: str
+    pub user: str
+    pub channel: str
+    pub project: str
+}
+
+priv fn key(b: Binding) -> str { "${b.team}/${b.user}/${b.channel}/${b.project}" }
+
+priv fn setting(v: ftll.protocol.settings.Values, name: str) -> str {
+    v.resolve("slack.$name",.None,.None).value.as_str() ?? ""
+}
+
+pub fn binding(db: ftll.store.Db) -> Option<Binding> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let v = ftll.construct.settings(db)?
+    if v.resolve("slack.enabled",.None,.None).value.as_bool() != .Some(true) { return .None }
+    let b = Binding { team: setting(v,"team"), user: setting(v,"user"), channel: setting(v,"channel"), project: setting(v,"project") }
+    if b.team.is_empty() || b.user.is_empty() || b.channel.is_empty() || b.project.is_empty() { return .None }
+    if db.integer("SELECT count(*) FROM hubs WHERE project=? AND enabled=1",[.Text(b.project.clone())])? == 0 { return .None }
+    .Some(b)
+}
+
+priv fn get(obj: std.json.Value, field: str) -> std.json.Value {
+    if obj.get_view(field) is .Some(v) { return v.to_owned() }
+    .Null
+}
+
+priv fn string(obj: std.json.Value, field: str) -> str { get(obj,field).as_str() ?? "" }
+
+priv fn timestamp(s: str) -> bool {
+    if s.is_empty() || s.len() > 32 { return false }
+    for i in 0..s.len() { if s.byte(i) != '.' && !std.text.is_ascii_digit(s.byte(i)) { return false } }
+    true
+}
+
+priv fn answer(db: ftll.store.Db, b: Binding, body: std.json.Value, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if string(body,"type") != "block_actions" || string(get(body,"team"),"id") != b.team || string(get(body,"user"),"id") != b.user || string(get(body,"view"),"type") != "home" { return }
+    let actions = get(body,"actions")
+    let .Some(action) = actions.at_view(0) else { return }
+    let .Ok(choice) = try std.json.decode<ftll.protocol.Triple<str,str,Option<u64>>>(string(action,"value")) else { return }
+    if choice.first != key(b) { return }
+    let .Some(json) = db.optional("SELECT json FROM queue_notices WHERE project=? AND id=? AND answered=0 AND level IN ('attention','urgent')",[.Text(b.project.clone()),.Text(choice.second.clone())])? else { return }
+    let notice = std.json.decode<ftll.protocol.hub.outbox.Notice>(json) catch { _ => fail .Invalid }
+    if notice.project.value != b.project || notice.id.value != choice.second || !notice.level.queued() || notice.answer.is_some() { return }
+    let reply: ftll.protocol.QueueAnswer = match choice.third {
+        .Some(i) => {
+            let .Some(text) = notice.options.get_cloned(i) else { return }
+            .Text { text }
+        }
+        .None if !notice.asks() => .Dismiss
+        _ => return
+    }
+    if binding(db)? == .Some(b.clone()) { ftll.construct.answer_notice(db,"notice:${choice.second}",reply,now)? }
+}
+
+pub fn receive(db: ftll.store.Db, b: Binding, envelope: std.json.Value, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let body = get(envelope,"payload")
+    if string(envelope,"type") == "interactive" { answer(db,b,body,now)?; return }
+    let event = get(body,"event")
+    if string(envelope,"type") != "events_api" || string(body,"team_id") != b.team || string(event,"user") != b.user || string(event,"channel") != b.channel || !get(event,"bot_id").is_null() || !get(event,"subtype").is_null() { return }
+    let mention = string(event,"type") == "app_mention"
+    if !mention && string(event,"type") != "message" { return }
+    let ts = string(event,"ts")
+    let root = get(event,"thread_ts").as_str() ?? ts.clone()
+    let text = string(event,"text")
+    if !timestamp(ts) || !timestamp(root) || text.trim().is_empty() || text.len() > 4096 { return }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if binding(db)? != .Some(b.clone()) { db.rollback(); return }
+    let scope = key(b)
+    if mention {
+        let _ = db.execute("INSERT OR IGNORE INTO slack_threads VALUES(?,?,?)",[.Text(scope.clone()),.Text(root.clone()),.Integer(now)])?
+        db.batch("DELETE FROM slack_threads WHERE rowid IN (SELECT rowid FROM slack_threads ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 256)")?
+    } else if root == ts || db.integer("SELECT count(*) FROM slack_threads WHERE binding=? AND root=?",[.Text(scope.clone()),.Text(root.clone())])? == 0 {
+        db.rollback()
+        return
+    }
+    let _ = db.execute("INSERT OR IGNORE INTO hub_inbox(project,kind,thread,machine,summary,detail,origin,at) VALUES(?,'manual_wake',NULL,NULL,?,'',?,?)",
+        [.Text(b.project.clone()),.Text("Slack thread $root: $text"),.Text("slack:$scope:$ts"),.Integer(now)])?
+    db.commit()?
+}
+
+@derive(std.Json)
+priv struct Plain { @std.Json(rename: "type") kind: str = "plain_text", text: str }
+
+@derive(std.Json)
+priv struct Button {
+    @std.Json(rename: "type") kind: str = "button"
+    text: Plain
+    action_id: str
+    value: str
+}
+
+@derive(std.Json)
+@std.Json(tag: "type",rename_all: "snake_case")
+priv enum Block {
+    Header { text: Plain }
+    Section { text: Plain }
+    Actions { elements: Vec<Button> }
+    Context { elements: Vec<Plain> }
+}
+
+@derive(std.Json)
+priv struct View { @std.Json(rename: "type") kind: str = "home", blocks: Vec<Block> }
+
+@derive(std.Json)
+priv struct Home { user_id: str, view: View }
+
+pub fn home(db: ftll.store.Db, b: Binding) -> Option<str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if binding(db)? != .Some(b.clone()) { return .None }
+    let blocks: Vec<Block> = [.Header { text: Plain { text: "Waiting on you" } }]
+    for json in db.strings("SELECT json FROM queue_notices WHERE project=? AND answered=0 AND level IN ('attention','urgent') ORDER BY at DESC,id LIMIT 10",[.Text(b.project.clone())])? {
+        let n = std.json.decode<ftll.protocol.hub.outbox.Notice>(json) catch { _ => fail .Invalid }
+        if n.project.value != b.project || !n.level.queued() || n.answer.is_some() { continue }
+        blocks.push(.Section { text: Plain { text: n.title.clone() } })
+        let buttons: Vec<Button> = []
+        for i in 0..std.num.max(n.options.len(),1) {
+            let label = n.options.get_cloned(i) ?? "Dismiss"
+            if std.text.char_count(label) > 75 { buttons = []; break }
+            let choice = ftll.protocol.Triple<str,str,Option<u64>> { first: key(b), second: n.id.value.clone(), third: if n.asks() { .Some(i) } else { .None } }
+            buttons.push(Button { action_id: "answer-$i", text: Plain { text: label }, value: std.json.encode(choice) })
+        }
+        if buttons.is_empty() { blocks.push(.Context { elements: [Plain { text: "Open FTLL to answer this question." }] }) }
+        else { blocks.push(.Actions { elements: buttons }) }
+    }
+    if blocks.len() == 1 { blocks.push(.Section { text: Plain { text: "No notices waiting." } }) }
+    .Some(std.json.encode(Home { user_id: b.user.clone(), view: View { blocks } }))
+}

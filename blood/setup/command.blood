@@ -1,0 +1,137 @@
+namespace ftll.setup
+
+pub service Machine {
+    fn forward(machine: str, request: str, cmd: ftll.protocol.setup.Command) -> ftll.protocol.setup.Report fails { ftll.construct.Rejected }
+}
+
+pub service Import {
+    fn begin() fails { ftll.construct.Rejected }
+    fn end()
+    fn scan(sources: Vec<ftll.protocol.setup.Source>) -> ftll.protocol.setup.Scan fails { ftll.construct.Rejected }
+    fn item(index: u64) -> ftll.protocol.config.Item fails { ftll.construct.Rejected }
+    fn secret(index: u64, name: str) -> ftll.protocol.config.SecretValue fails { ftll.construct.Rejected }
+}
+
+priv fn sources(input: Vec<ftll.protocol.setup.Source>) -> Vec<ftll.protocol.setup.Source> {
+    if input.is_empty() { return [.Claude,.OpenCode,.Codex,.Cursor] }
+    let result: Vec<ftll.protocol.setup.Source> = []
+    for source in input { if !result.contains(source) { result.push(source) } }
+    result
+}
+
+priv fn apply(db: ftll.store.Db, dir: str, request: str, selected: Vec<ftll.protocol.setup.Source>, wanted: Vec<str>, now: i64) -> str
+    needs { Import,ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock } fails { ftll.store.Error,ftll.construct.Rejected } {
+    if wanted.is_empty() { fail bad("Name at least one item to import") }
+    let receipt = "setup/import/$request"
+    if db.optional("SELECT reply FROM receipts WHERE request=?",[.Text(receipt.clone())])? is .Some(reply) { return reply.clone() }
+    let scan = Import.scan(selected)?
+    let indices: Vec<u64> = []
+    let secrets: Map<str,u64> = Map.new()
+    for i in 0..scan.found.len() {
+        let f = scan.found[i]
+        if !selected.contains(f.source) || !wanted.contains(f.item) { continue }
+        indices.push(i)
+        for entry in f.secrets { secrets.insert(entry.name.clone(),i) }
+    }
+    if indices.is_empty() { fail ftll.construct.Rejected { code: "not_found", message: "None of those items is on this machine any more" } }
+    let name = ftll.protocol.setup.LOADOUT
+    let result = ftll.protocol.setup.Imported { loadout: name.clone(), items: [] }
+    let names = secrets.keys()
+    names.sort()
+    let step: u64 = 0
+    for key in names {
+        let .Some(i) = secrets.get_cloned(key) else { fail bad("Missing import item") }
+        let present = false
+        for entry in scan.found[i].secrets { if entry.name == key && entry.has_value { present = true } }
+        if !present { result.unset.push(key.clone()); continue }
+        let value = Import.secret(i,key)?
+        let _ = ftll.loadouts.command(db,dir,"$request/$step",.SecretSet { name: key.clone(), value: move value },now)?
+        step += 1
+        result.stored.push(key.clone())
+    }
+    let items: Vec<ftll.protocol.config.Item> = []
+    for i in indices {
+        let item = Import.item(i)?
+        if item.reference() != scan.found[i].item { fail bad("Import selection changed") }
+        let prepared = match item {
+            .Mcp(server) => {
+                let _ = ftll.loadouts.command(db,dir,"$request/$step",.McpPut { server: server.clone() },now)?
+                step += 1
+                ftll.protocol.config.Item.McpRef(ftll.protocol.config.McpRef { name: server.name.clone() })
+            }
+            _ => item.clone()
+        }
+        result.items.push(prepared.reference())
+        items.push(move prepared)
+    }
+    let loadout = ftll.protocol.config.Loadout { name: name.clone(), description: "Copied from this machine's agent setups by ftll loadout import" }
+    let expect: ftll.protocol.config.Expect = .New
+    let rows = db.query("SELECT json,revision FROM config_loadouts WHERE name=?",[.Text(name.clone())])?
+    if !rows.is_empty() {
+        loadout = std.json.decode<ftll.protocol.config.Loadout>(rows[0][0].text()?) catch { _ => fail .Invalid }
+        expect = .At { revision: ftll.protocol.config.Rev { value: rows[0][1].integer()?.to_u64() } }
+    }
+    step += 1
+    for item in items {
+        let replaced = false
+        for i in 0..loadout.items.len() {
+            if loadout.items[i].reference() == item.reference() { loadout.items[i] = item.clone(); replaced = true; break }
+        }
+        if !replaced { loadout.items.push(item.clone()) }
+    }
+    let _ = ftll.loadouts.command(db,dir,"$request/$step",.LoadoutPut { loadout: move loadout, expect },now)?
+    step += 1
+    let _ = ftll.loadouts.command(db,dir,"$request/$step",.Assign { assignment: ftll.protocol.config.Assignment { loadout: name.clone(), scope: .Global } },now)?
+    let reply = std.json.encode(ftll.protocol.setup.Reply.Imported { imported: result })
+    db.save_receipt(receipt,reply)?
+    reply
+}
+
+pub fn command(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.setup.Command, now: i64) -> str
+    needs { Machine,Import,ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock,std.sys.Env } fails { ftll.store.Error,ftll.construct.Rejected } {
+    cmd.validate() catch { e => fail bad(e.message) }
+    let home = std.sys.Env.var("HOME")
+    let reply: ftll.protocol.setup.Reply = match cmd {
+        .State => .Progress { progress: progress(db,dir,home)? }
+        .Save { progress: input } => {
+            let p = save(db,request,input,now)?
+            p.folder = .Some(folder(dir,home))
+            .Progress { progress: p }
+        }
+        .Doctor { machine } | .Fix { machine, .. } => {
+            let target = match machine { .Some(m) => m.value.clone(), .None => ftll.construct.home_machine(ftll.construct.machines(db)?,.None)? }
+            let report = Machine.forward(target,request,cmd)?
+            if report.machine.value != target { fail bad("Wrong machine answered setup") }
+            .Report { report }
+        }
+        .ImportScan { sources: selected } => {
+            Import.begin()?
+            defer Import.end()
+            .Scan { scan: Import.scan(sources(selected))? }
+        }
+        .ImportApply { sources: selected, items } => {
+            Import.begin()?
+            defer Import.end()
+            return apply(db,dir,request,sources(selected),items,now)?
+        }
+    }
+    std.json.encode(reply)
+}
+
+pub fn handle_at(dir: str, work: ftll.construct.Work) -> str
+    needs { Machine,Import,ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock,std.sys.Env } fails { ftll.construct.Rejected } {
+    let .Command { request, json, .. } = work else { fail bad("Expected setup command") }
+    let cmd = std.json.decode<ftll.protocol.setup.Command>(json) catch { _ => fail bad("Invalid setup command") }
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail bad("Setup database unavailable") }
+    defer ftll.store.close(move db)
+    db.busy_timeout(5000) catch { _ => fail bad("Setup database busy") }
+    command(db,dir,request,cmd,std.time.wall_ns()/1000000) catch {
+        ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail bad("Setup storage failed")
+        _ => ?
+    }
+}
+
+pub fn handle(work: ftll.construct.Work) -> str
+    needs { Machine,Import,ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock,std.sys.Env } fails { ftll.construct.Rejected } {
+    handle_at(ftll.construct.default_data_dir()?,work)?
+}

@@ -1,0 +1,31 @@
+namespace ftll.slack
+
+test "only the bound member can open a Slack conversation or continue one" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        db.batch(r#"INSERT INTO hubs(project,updated) VALUES('p',0);
+            INSERT INTO settings_values(key,level,value) VALUES
+              ('slack.enabled','{"on":"global"}','true'),
+              ('slack.team','{"on":"global"}','"T1"'),
+              ('slack.user','{"on":"global"}','"U1"'),
+              ('slack.channel','{"on":"global"}','"C1"'),
+              ('slack.project','{"on":"global"}','"p"');"#)?
+        let .Some(b) = binding(db)? else { fail unavailable() }
+        let mention = r#"{"type":"events_api","payload":{"team_id":"T1","event":{"type":"app_mention","channel":"C1","user":"U1","text":"hello","ts":"1.0"}}}"#
+        let reply = r#"{"type":"events_api","payload":{"team_id":"T1","event":{"type":"message","channel":"C1","user":"U1","text":"again","ts":"1.1","thread_ts":"1.0"}}}"#
+        for raw in [reply.clone(),std.text.replace(mention,"U1","U2"),std.text.replace(mention,"T1","T2"),std.text.replace(mention,"C1","C2")] { receive(db,b,std.json.Value.parse(raw)?,0)? }
+        assert db.integer("SELECT count(*) FROM hub_inbox",[])? == 0
+        for raw in [mention.clone(),reply.clone(),mention.clone()] { receive(db,b,std.json.Value.parse(raw)?,1)? }
+        assert db.integer("SELECT count(*) FROM hub_inbox",[])? == 2
+        db.batch("UPDATE hubs SET enabled=0")?
+        receive(db,b,std.json.Value.parse(std.text.replace(reply,"1.1","1.2"))?,2)?
+        assert db.integer("SELECT count(*) FROM hub_inbox",[])? == 2
+        assert home(db,b)?.is_none()
+        assert allowed("wss://wss-primary.slack.com/link")
+        assert !allowed("wss://other.invalid/slack.com")
+        assert !allowed("wss://example.slack.com@other.invalid/")
+    }
+}

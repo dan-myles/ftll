@@ -1,0 +1,72 @@
+namespace ftll.setup
+
+priv fn bad(message: str) -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "bad_request", message: message.clone() }
+}
+
+pub fn folder(dir: str, home: Option<str>) -> str {
+    let root = match try std.text.rsplit_once(dir,"/") {
+        .Ok(pair) => if pair.before.is_empty() { "/" } else { pair.before }
+        _ => dir.clone()
+    }
+    if home is .Some(h) && !h.is_empty() {
+        if root == h { return "~" }
+        if root.starts_with("$h/") { return "~${root[h.len()..root.len()]}" }
+    }
+    root
+}
+
+priv fn has_projects(db: ftll.store.Db, dir: str) -> bool needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    for log in db.strings("SELECT log FROM mirrors",[])? {
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir,log)?,log,false)?
+        defer ftll.store.close(move mirror)
+        if mirror.integer("SELECT EXISTS(SELECT 1 FROM projects)",[])? == 1 { return true }
+    }
+    false
+}
+
+pub fn progress(db: ftll.store.Db, dir: str, home: Option<str>) -> ftll.protocol.setup.Progress needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT json,at FROM setup_progress WHERE id=1",[])?
+    let shown = folder(dir,home)
+    if rows.is_empty() { return ftll.protocol.setup.Progress { step: .Welcome, finished: has_projects(db,dir)?, folder: .Some(shown) } }
+    let p = std.json.decode<ftll.protocol.setup.Progress>(rows[0][0].text()?) catch { _ => fail .Invalid }
+    p.saved = .Some(rows[0][1].integer()?)
+    p.folder = .Some(shown)
+    p
+}
+
+pub fn save(db: ftll.store.Db, request: str, input: ftll.protocol.setup.Progress, now: i64) -> ftll.protocol.setup.Progress needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    input.validate() catch { e => fail bad(e.message) }
+    let p = input.clone()
+    p.folder = .None
+    p.saved = .None
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let key = "setup/$request"
+    if db.optional("SELECT reply FROM receipts WHERE request=?",[.Text(key.clone())])? is .Some(reply) {
+        db.commit()?
+        return std.json.decode<ftll.protocol.setup.Progress>(reply) catch { _ => fail .Invalid }
+    }
+    let _ = db.execute("INSERT INTO setup_progress(id,json,at) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json,at=excluded.at",[.Text(std.json.encode(p)),.Integer(now)])?
+    p.saved = .Some(now)
+    db.save_receipt(key,std.json.encode(p))?
+    db.commit()?
+    p
+}
+
+test "client folder and clock cannot replace Construct values or rewind onboarding on replay" {
+    provide { ftll.store.Sqlite, std.sys.Host } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        let p = ftll.protocol.setup.Progress { step: .Import, finished: false, folder: .Some("client"), saved: .Some(0) }
+        let _ = save(db,"first",p,42)?
+        assert db.strings("SELECT json FROM setup_progress",[])? == [r#"{"step":"import","finished":false}"#]
+        let _ = save(db,"second",ftll.protocol.setup.Progress { step: .Done, finished: true },43)?
+        assert save(db,"first",p,44)?.saved == .Some(42)
+        let state = progress(db,"/home/me/.ftll/commander",.Some("/home/me"))?
+        assert state.finished && state.saved == .Some(43) && state.folder == .Some("~/.ftll")
+        assert folder("/home/member/data/commander",.Some("/home/me")) == "/home/member/data"
+    }
+}

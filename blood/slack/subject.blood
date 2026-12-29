@@ -9,7 +9,7 @@ pub fn subject() -> ftll.construct.Subject {
         PRIMARY KEY(binding, root)
     );"#
         ]
-        commands: []
+        commands: ["settings.slack_list"]
         events: []
         jobs: ["slack"]
     }
