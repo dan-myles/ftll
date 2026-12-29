@@ -2,6 +2,13 @@ namespace ftll.tools
 
 priv fn terminal(db: ftll.store.Db,dir: str,call: Call,action: str) -> ftll.protocol.ToolResult
     needs { ftll.store.Sqlite,std.sys.Random,Router } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let usage = "Call it with `action` (list, open, run, read, close) and `thread`; run takes `input`."
+    require_fields(call.args,["action"],usage)?
+    match action {
+        "run" => require_fields(call.args,["thread","input"],usage)?
+        "open" | "list" | "read" | "close" => require_fields(call.args,["thread"],usage)?
+        _ => fail unknown_action(action,"one of `list`, `open`, `run`, `read`, `close`",usage)
+    }
     let t = lookup(db,dir,field(call.args,"thread"))?
     reach(db,call.agent,t,action!="list" && action!="read")?
     let machine = machine_of(t)?

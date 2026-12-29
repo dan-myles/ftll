@@ -31,7 +31,7 @@ priv fn build(row: Row, args: std.json.Value) -> ftll.protocol.Command fails { f
     }
     fields.push("command", .Str { value: row.tag.clone() })
     std.json.decode<ftll.protocol.Command>(fields.finish().encode()) catch {
-        _ => fail invalid("Those arguments don't make `${row.tag}`. See the tool's description for what `${field(args, "action")}` takes.")
+        _ => fail invalid("Those arguments don't make `${row.tag}`: data did not match any variant of untagged enum Command. See the tool's description for what `${field(args, "action")}` takes.")
     }
 }
 
@@ -74,4 +74,15 @@ priv fn rendered(json: str) -> ftll.protocol.ToolResult fails { ftll.construct.R
         return ftll.protocol.ToolResult.json(obj.finish())
     }
     ftll.protocol.ToolResult.json(redact(reply))
+}
+
+// Validate action names and required arguments before resolving a target.
+priv fn require_fields(args: std.json.Value, fields: Vec<str>, usage: str) fails { ftll.construct.Rejected } {
+    for key in fields {
+        if args.get_view(key).is_none() { fail invalid("Those arguments don't fit this tool: missing field `$key`. $usage") }
+    }
+}
+
+priv fn unknown_action(action: str, expected: str, usage: str) -> ftll.construct.Rejected {
+    invalid("Those arguments don't fit this tool: unknown variant `$action`, expected $expected. $usage")
 }

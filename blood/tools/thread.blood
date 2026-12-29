@@ -121,7 +121,7 @@ priv fn list(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolResul
             if threads.len() == limit { break }
         }
     }
-    ftll.protocol.ToolResult.json(Threads { threads })
+    rendered(std.json.encode(Threads { threads }))?
 }
 
 priv fn clip(text: str, max: u64, end: str) -> str {
@@ -222,7 +222,7 @@ priv fn wait(db: ftll.store.Db, dir: str, call: Call, id: str) -> ftll.protocol.
             return ftll.protocol.ToolResult.json(s)
         }
         if std.sys.Clock.now() >= end {
-            return ftll.protocol.ToolResult.json(Pending { thread: id.clone(), status: t.status, note: "Still going after $seconds s. Call wait again to keep waiting." })
+            return rendered(std.json.encode(Pending { thread: id.clone(), status: t.status, note: "Still going after $seconds s. Call wait again to keep waiting." }))?
         }
         std.sys.Clock.sleep(std.time.millis(250))
     }
@@ -230,6 +230,18 @@ priv fn wait(db: ftll.store.Db, dir: str, call: Call, id: str) -> ftll.protocol.
 
 priv fn thread_action(db: ftll.store.Db, dir: str, call: Call, action: str) -> ftll.protocol.ToolResult
     needs { Router, ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let usage = "Call it with `action` set to `launch` or `delegate` (with `brief`), `list`, `search` (with `query`), `read`, `wait`, `interrupt`, `settle` (each with `thread`), `send` (with `thread` and `text`), `organize` (with `thread` and `shelf`), or one of the one-command actions the description lists."
+    require_fields(call.args,["action"],usage)?
+    let fields: Vec<str> = match action {
+        "launch" | "delegate" => ["brief"]
+        "list" => []
+        "search" => ["query"]
+        "read" | "wait" | "interrupt" | "settle" | "move" => ["thread"]
+        "send" | "steer" => ["thread","text"]
+        "organize" => ["thread","shelf"]
+        _ => fail unknown_action(action,"one of `launch`, `delegate`, `list`, `search`, `read`, `wait`, `send`, `steer`, `interrupt`, `organize`, `settle`, `move`",usage)
+    }
+    require_fields(call.args,fields,usage)?
     if call.args.get_view("output_schema") is .Some(schema) && !schema.is_null() {
         if !schema.is_object() { fail invalid("`output_schema` is a JSON Schema object.") }
         if schema.encode().len() > 8192 { fail invalid("A schema is at most 8192 bytes.") }
@@ -245,7 +257,7 @@ priv fn thread_action(db: ftll.store.Db, dir: str, call: Call, action: str) -> f
             if !all && call.agent is .Thread(caller) && caller.project != hit.project { continue }
             hits.push(hit.clone())
         }
-        return ftll.protocol.ToolResult.json(Hits { hits })
+        return rendered(std.json.encode(Hits { hits }))?
     }
     if action == "wait" { return wait(db,dir,call,id)? }
     if action == "read" {
@@ -263,7 +275,7 @@ priv fn thread_action(db: ftll.store.Db, dir: str, call: Call, action: str) -> f
     }
     if action == "launch" || action == "delegate" {
         let child = launch(db,dir,call)?
-        if action == "launch" { return keep(db,call,ftll.protocol.ToolResult.json(LaunchResult { launched: child }))? }
+        if action == "launch" { return keep(db,call,rendered(std.json.encode(LaunchResult { launched: child }))?)? }
         let done = wait(db,dir,call,child.thread) catch { ftll.construct.Rejected { message, .. } => ftll.protocol.ToolResult.error(message), _ => ? }
         if done.error == .Some(true) { return keep(db,call,done)? }
         let merged = db.optional("SELECT json_set(?1,'$.launched',json(?2))", [.Text(done.text.clone()),.Text(std.json.encode(child))])? ?? done.text.clone()
@@ -277,7 +289,7 @@ priv fn thread_action(db: ftll.store.Db, dir: str, call: Call, action: str) -> f
         defer ftll.store.close(move mirror)
         let run = stop(mirror,call,id)?
         let result = StopResult { thread: id, status: if run.is_some() { "stopped" } else { "nothing was running" }, run }
-        return keep(db,call,ftll.protocol.ToolResult.json(result))?
+        return keep(db,call,rendered(std.json.encode(result))?)?
     }
     if action == "settle" || action == "organize" {
         let shelf: ftll.protocol.Shelf = if action == "settle" { .Settled } else {

@@ -89,7 +89,7 @@ priv fn send(db: ftll.store.Db, dir: str, call: Call, id: str, steer: bool) -> f
         }
     }
     let text = "${attribution(call.agent,depth)}${input.text}${instruction(call.args)}"
-    ftll.protocol.ToolResult.json(started(db,call,id,machine_of(t)?,depth,"send",behind,text,invasive)?)
+    rendered(std.json.encode(started(db,call,id,machine_of(t)?,depth,"send",behind,text,invasive)?))?
 }
 
 @derive(std.Json)

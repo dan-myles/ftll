@@ -60,7 +60,7 @@ priv fn grep(db: ftll.store.Db,dir: str,call: Call) -> ftll.protocol.ToolResult
         }
         if value.done is .Some(done) { result.complete = done.stopped.is_none() && done.partial!=.Some(true) && result.lines<limit }
     }
-    ftll.protocol.ToolResult.json(result)
+    rendered(std.json.encode(result))?
 }
 
 @derive(std.Json)
@@ -78,7 +78,10 @@ priv fn accounts(db: ftll.store.Db,dir: str,call: Call) -> ftll.protocol.ToolRes
     let machine: Option<ftll.protocol.MachineId> = if name.is_empty() { .None } else { .Some(ftll.protocol.MachineId { value: name.clone() }) }
     let command = ftll.protocol.Command.Provider(.List { machine: machine.clone() })
     let _ = allow(db,dir,call,command)?
-    let target = if machine.is_some() { name.clone() } else { ftll.construct.home_machine(ftll.construct.machines(db)?,.None)? }
+    let target = if machine.is_some() { name.clone() } else { ftll.construct.home_machine(ftll.construct.machines(db)?,.None) catch {
+        ftll.construct.Rejected { code: "unreachable",.. } => fail invalid("no machine has joined this construct yet Nothing ran; call again in a moment.")
+        _ => ?
+    } }
     let json = Router.satellite(target,"${call.request}/accounts",.Command(command))?
     let .Ok(.Catalog { catalog }) = try std.json.decode<ftll.protocol.provider.Reply>(json) else { fail invalid("Invalid provider catalog.") }
     let result = AccountList { machine: catalog.machine.clone(),harness: catalog.harness.clone(),default_model: catalog.default_model.clone() }
@@ -89,5 +92,5 @@ priv fn accounts(db: ftll.store.Db,dir: str,call: Call) -> ftll.protocol.ToolRes
         }
         result.providers.push(move provider)
     }
-    ftll.protocol.ToolResult.json(result)
+    rendered(std.json.encode(result))?
 }

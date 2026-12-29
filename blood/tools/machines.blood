@@ -29,6 +29,9 @@ priv struct Status { machine: ftll.protocol.machine.Machine, threads: Vec<Status
 
 priv fn machines(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, Router } fails { ftll.store.Error, ftll.construct.Rejected } {
     let action = field(call.args, "action")
+    let usage = "Call it with no arguments, or `action` set to `list`, or `status` with `machine`."
+    if action=="status" { require_fields(call.args,["machine"],usage)? }
+    else if action!="list" && !action.is_empty() { fail unknown_action(action,"`list` or `status`",usage) }
     let wanted = field(call.args, "machine")
     let list: Vec<Listed> = []
     let settings = ftll.construct.settings(db)?
@@ -61,8 +64,7 @@ priv fn machines(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
             build_host: if roles.build { .Some(true) } else { .None }, device_host: if roles.devices { .Some(true) } else { .None } })
     }
     if action == "status" { fail invalid("There is no machine $wanted. The machine tool's `list` has them.") }
-    if !action.is_empty() && action != "list" { fail invalid("Call it with no arguments, or `action` set to `list`, or `status` with `machine`.") }
-    ftll.protocol.ToolResult.json(MachineList { machines: list })
+    rendered(std.json.encode(MachineList { machines: list }))?
 }
 
 priv fn label_names(labels: Vec<ftll.protocol.fleet.Label>) -> Vec<str> {

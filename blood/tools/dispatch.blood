@@ -122,7 +122,8 @@ priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
         if call.tool == "ask_user" { return ask(db, t, call.request, call.run, call.args.encode(), call.now)? }
         if call.tool == "captain_drive" { return ftll.captain.tool(db, t.id.value, t.project.value, call.request, call.args.encode(), call.now)? }
     }
-    fail invalid("FTLL's construct cannot run ${call.tool} $action yet.")
+    if call.args.get_view("action").is_none() { fail invalid("Call ${call.tool} with an `action`; its description lists them.") }
+    fail invalid("${call.tool} has no action ${std.json.encode(action)}; its description lists them.")
 }
 
 priv fn run(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolResult needs { std.sys.Fs, std.sys.Env, Router, ftll.store.Sqlite, std.sys.Random, std.sys.Clock, ftll.link.OpenSsl } fails { ftll.store.Error } {
@@ -170,7 +171,7 @@ pub fn uplink(db: ftll.store.Db, dir: str, machine: str, input: ftll.protocol.To
             provide { ftll.chief.DreamChief } { return ftll.construct.trigger_dream(db,dir,t,input,now)? }
         }
         let turn: Option<str> = match input.run { .Some(r) => .Some(r.value.clone()), .None => .None }
-        let call = Call { agent: .Thread(move t), request: id.clone(), tool: input.tool.clone(), args: arguments(input.arguments)?, run: turn, now }
+        let call = Call { agent: .Thread(move t), request: id.clone(), tool: if input.tool=="machines" { "machine" } else { input.tool.clone() }, args: arguments(input.arguments)?, run: turn, now }
         run(db, dir, call)?
     } catch {
         ftll.construct.Rejected { message, .. } => ftll.protocol.ToolResult.error(message)
@@ -193,7 +194,7 @@ pub fn handle(db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64) 
         match cmd {
             .Call { tool, arguments: text } => {
                 let owner = device.clone() ?? "owner"
-                let call = Call { agent, request: "outside:$owner:$request", tool: tool.clone(), args: arguments(text)?, now }
+                let call = Call { agent, request: "outside:$owner:$request", tool: if tool=="machines" { "machine" } else { tool.clone() }, args: arguments(text)?, now }
                 std.json.encode(ftll.protocol.CoreReply.ToolResult { result_: run(db, dir, call)? })
             }
             .Questions => questions(db)?
