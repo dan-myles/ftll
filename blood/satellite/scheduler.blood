@@ -1,6 +1,7 @@
 namespace ftll.satellite
 
 priv struct WaitingCall {
+    covered: Option<Covered> = .None
     scheduled: Option<ftll.protocol.ResumeAt> = .None
     idle: Option<ftll.protocol.RunId> = .None
     call: MachineCall
@@ -164,6 +165,11 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         }
         if !live_reply(pending.call.command) && db.receipt(request.value)? is .Some(previous) {
             complete(mut run,listener,request,previous)?
+            continue
+        }
+        if pending.covered is .Some(grant) && !still_covered(db,pending.call,grant)? {
+            let outcome = refusal(db,pending.call,move_conflict("The approval is no longer covered"))?
+            complete(mut run,listener,request,outcome)?
             continue
         }
         if pending.scheduled is .Some(saved) {
@@ -487,6 +493,10 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                         ftll.protocol.RpcError { code, message } => refusal(db,pending.call,ftll.protocol.RpcError { code, message: message.clone() })?
                         e => fail e
                     }
+                    if prepared is .Deleted && pending.call.command is .Core(.ThreadDelete { thread }) && receipt.starts_with("{\"Ok\":") {
+                        let _ = queue.try_send(.RemoveAnswers(thread.clone()))
+                    }
+                    if prepared is .Answered(answer) && receipt.starts_with("{\"Ok\":") { schedule_covered(mut run,db,answer)? }
                     if prepared is .Message(message,_) && receipt.starts_with("{\"Ok\":") { dispatch_send(mut run,db,message,queue)? }
                     if prepared is .Created(created) && receipt.starts_with("{\"Ok\":") {
                         if created.setup { run.upkeep.push((created.thread.id.clone(),true)) }

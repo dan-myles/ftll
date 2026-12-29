@@ -1,0 +1,45 @@
+namespace ftll.satellite
+
+// A grant can release matching approvals already on screen. They share
+// the thread gate with explicit replies, revocations and session changes.
+priv struct Covered {
+    item: ftll.protocol.TurnItemId
+    session: ftll.backend.SessionId
+    grants: Vec<ftll.protocol.PermissionGrant>
+}
+
+priv fn schedule_covered(mut run: Scheduler, db: ftll.store.Db, pending: PendingAnswer)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if pending.grants.is_empty() || !pr_marks(db,pending.thread,"candidate/")?.is_empty() { return }
+    for raw in db.pending_requests(pending.thread.value)? {
+        if run.pending.len() >= 256 { return }
+        let item = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail .Invalid }
+        let .ApprovalRequest { approval, action, resources, .. } = item.body else { continue }
+        if !granted(pending.grants,action,resources) { continue }
+        let request = ftll.protocol.RequestId { value: "granted:${pending.thread.value}:${item.id.value}" }
+        if run.pending.contains(request) { continue }
+        let call = MachineCall { peer: .Client, request: request.clone(),
+            command: .Core(.ApprovalRespond { thread: pending.thread.clone(), approval: approval.clone(), decision: .Once }) }
+        let grant = Covered { item: item.id.clone(), session: pending.session.clone(), grants: pending.grants.clone() }
+        run.pending.insert(request.clone(),WaitingCall { call: move call, thread: pending.thread.clone(), replies: [], covered: .Some(move grant) })
+        run.waiting.push_back(move request)
+    }
+}
+
+// The card may have gone away, or the user may have revoked a grant
+// while another reply held the gate. Never reuse a card across sessions.
+priv fn still_covered(db: ftll.store.Db, call: MachineCall, grant: Covered) -> bool
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Core(.ApprovalRespond { thread, approval, decision: .Once }) = call.command else { return false }
+    if !pr_marks(db,thread,"candidate/")?.is_empty() { return false }
+    if db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])? != .Some(grant.session.value.clone()) { return false }
+    let .Some(raw) = db.request_item(thread.value,approval.value)? else { return false }
+    let item = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail .Invalid }
+    if item.id != grant.item || item.status != .Running { return false }
+    let .ApprovalRequest { action, resources, .. } = item.body else { return false }
+    let .Some(json) = db.thread(thread.value)? else { return false }
+    let owner = std.json.decode<ftll.protocol.Thread>(json) catch { _ => fail .Invalid }
+    let live: Vec<ftll.protocol.PermissionGrant> = []
+    for entry in grant.grants { if owner.grants.contains(entry) { live.push(entry.clone()) } }
+    granted(live,action,resources)
+}

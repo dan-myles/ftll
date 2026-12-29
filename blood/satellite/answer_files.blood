@@ -95,3 +95,14 @@ pub fn attach_answers(root: str, thread: ftll.protocol.ThreadId, request: ftll.p
         answers.insert(key.clone(),move values)
     }
 }
+
+// Only explicit deletion owns this cleanup. Relocation also emits
+// ThreadDeleted, but the conversation can still contain these paths.
+priv fn remove_answers(root: str, thread: ftll.protocol.ThreadId) needs { std.os.Libc } fails { std.os.Errno } {
+    let base = std.os.DirFd.open_dir_nofollow(root) catch {
+        std.os.Errno { code } if code == std.os.ENOENT => return
+        e => fail e
+    }
+    defer base.close_quiet()
+    base.remove_tree_at_bytes(component(thread.value))?
+}

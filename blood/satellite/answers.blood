@@ -54,6 +54,7 @@ pub fn prepare_answer(db: ftll.store.Db, thread: ftll.protocol.ThreadId, id: ftl
         return move pending
     }
     if pending.answer is .Decision(.Always) {
+        if !pr_marks(db,thread,"candidate/")?.is_empty() { fail move_conflict("Autopilot cannot save a grant. Approve this edit once or decline it.") }
         let .ApprovalRequest { action, always, .. } = item.body else { fail ftll.protocol.RpcError.bad_request("Only approvals can always allow") }
         if always.is_empty() { fail ftll.protocol.RpcError.bad_request("This request offers no always allow") }
         for pattern in always { pending.grants.push(ftll.protocol.PermissionGrant { action: action.clone(), pattern: pattern.clone() }) }

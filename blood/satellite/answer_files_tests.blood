@@ -29,5 +29,12 @@ test "answer bytes have stable confined paths and only custom questions accept t
             let result: Option<str> = try file_answer(root.path(),key,"no")
             assert result.is_none()
         }
+        let other = root.join("other")?
+        std.sys.write_text(other,"kept")?
+        std.sys.Fs.symlink(other,root.join("t_.._x/link")?)?
+        let thread = ftll.protocol.ThreadId { value: "t/../x" }
+        remove_answers(root.path(),thread)?
+        remove_answers(root.path(),thread)?
+        assert !std.sys.Fs.exists(path)? && std.sys.Fs.read_text(other)? == "kept"
     }
 }

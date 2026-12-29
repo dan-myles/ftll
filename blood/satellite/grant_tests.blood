@@ -1,0 +1,77 @@
+namespace ftll.satellite
+
+priv fn edit_card(id: str, target: str) -> ftll.protocol.TurnItemBody {
+    .ApprovalRequest { approval: ftll.protocol.ApprovalId { value: id.clone() }, action: "edit",
+        resources: [target.clone()], always: ["src/*"] }
+}
+
+test "Always allow covers only matching cards on that thread and revocation wins before dispatch" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        upsert_item(db,thread,.None,"one",.Running,edit_card("one","src/main.rs"),.None,2)?
+        upsert_item(db,thread,.None,"two",.Running,edit_card("two","src/lib.rs"),.None,3)?
+        upsert_item(db,thread,.None,"three",.Running,edit_card("three","docs/file"),.None,4)?
+        let first = prepare_answer(db,thread,ftll.protocol.ApprovalId { value: "one" },.Decision(.Always))?
+        let receipt = commit_answer(db,ftll.protocol.RequestId { value: "allow" },first,5)?
+        assert receipt.contains("accepted")
+        let run = Scheduler { state: Orchestrator {} }
+        schedule_covered(mut run,db,first)?
+        assert run.waiting.len() == 1
+        let .Some(id) = run.waiting.pop_front() else { fail ftll.store.Error.Invalid }
+        let .Some(job) = run.pending.remove(id) else { fail ftll.store.Error.Invalid }
+        let .Some(grant) = job.covered else { fail ftll.store.Error.Invalid }
+        assert still_covered(db,job.call,grant)?
+        let card = edit_card("next","src/new.rs")
+        let saved = thread_record(db,thread)?
+        assert verdict(saved,card,false,.None) == .Allow
+        let other = saved.clone()
+        other.grants = []
+        other.runtime_mode = .ApprovalRequired
+        assert verdict(other,card,false,.None) == .Ask
+        let _ = append_event(db,.ThreadPermissionRevoked { thread: thread.clone(), grant: first.grants[0].clone() },6)?
+        assert !still_covered(db,job.call,grant)?
+        assert verdict(thread_record(db,thread)?,card,false,.None) == .Ask
+    }
+}
+
+test "a candidate guard survives reopening and never borrows a thread grant" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let path = dir.join("satellite.db")?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let log = {
+            let db = ftll.store.open(path,[satellite_subject()])?
+            defer ftll.store.close(move db)
+            seed_thread(db)?
+            let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+            let _ = append_event(db,.ThreadRuntimeModeSet { thread: thread.clone(), mode: .FullAccess },2)?
+            let _ = append_event(db,.ThreadPermissionsGranted { thread: thread.clone(), grants: [ftll.protocol.PermissionGrant { action: "*", pattern: "*" }] },3)?
+            PrChange.Mark { thread: thread.clone(), key: "candidate/interrupted", at: 4 }.write(db)?
+            db.log()?
+        }
+        let reopened = ftll.store.open(path,[satellite_subject()])?
+        defer ftll.store.close(move reopened)
+        assert reopened.log()? == log
+        let guarded = !pr_marks(reopened,thread,"candidate/")?.is_empty()
+        assert guarded
+        let owner = thread_record(reopened,thread)?
+        let card = edit_card("edit","main.rs")
+        assert verdict(owner,card,guarded,.None) == .Allow
+        for action in ["shell","external_directory","subagent","ftll_git"] {
+            let ask = ftll.protocol.TurnItemBody.ApprovalRequest { approval: ftll.protocol.ApprovalId { value: "ap" }, action: action.clone(), resources: ["main.rs"] }
+            assert verdict(owner,ask,guarded,.None) == .Ask
+        }
+        let _ = append_event(reopened,.ThreadRuntimeModeSet { thread: thread.clone(), mode: .ApprovalRequired },5)?
+        assert verdict(thread_record(reopened,thread)?,card,guarded,.None) == .Ask
+        upsert_item(reopened,thread,.None,"edit",.Running,card,.None,6)?
+        let refused: Option<PendingAnswer> = try prepare_answer(reopened,thread,ftll.protocol.ApprovalId { value: "edit" },.Decision(.Always))
+        assert refused.is_none()
+        PrChange.Unmark { thread: thread.clone(), prefix: "candidate/" }.write(reopened)?
+        assert verdict(thread_record(reopened,thread)?,card,!pr_marks(reopened,thread,"candidate/")?.is_empty(),.None) == .Allow
+    }
+}
