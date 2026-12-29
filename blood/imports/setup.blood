@@ -44,9 +44,12 @@ priv layer Local(move home: str, move dir: str, move machine: str): ftll.setup.I
 }
 
 pub fn serve_setup(dir: str, machine: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
-    -> str needs { ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock,std.sys.Env } fails { ftll.construct.Rejected } {
+    -> str needs { ftll.loadouts.Host } fails { ftll.construct.Rejected } {
     let home = std.sys.Env.var("HOME") ?? ""
     provide { Local(move home,dir.clone(),machine.clone()) } {
-        ftll.setup.handle_at(dir,work,link)?
+        let before = ftll.loadouts.before_edit(dir)?
+        let reply = ftll.setup.handle_at(dir,work,link)?
+        ftll.loadouts.after_edit(dir,before,link)?
+        move reply
     }
 }

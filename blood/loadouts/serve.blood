@@ -61,3 +61,28 @@ pub fn serve(dir: str, move work: ftll.construct.Work, link: Option<view ftll.co
         _ => fail failed()
     }
 }
+
+// Vault edits and onboarding commit through their own connections. Only
+// changes to the published loadout revision require satellite delivery.
+pub fn before_edit(dir: str) -> u64 needs { ftll.store.Sqlite } fails { ftll.construct.Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
+    defer ftll.store.close(move db)
+    ftll.vaults.revision(db) catch { _ => fail failed() }
+}
+
+pub fn after_edit(dir: str, before: u64, link: Option<view ftll.construct.Live>)
+    needs { Host } fails { ftll.construct.Rejected } {
+    let .Some(live) = link else { return }
+    if before_edit(dir)? == before { return }
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
+    defer ftll.store.close(move db)
+    let _ = sync(db,dir,live,.None,false) catch { _ => fail failed() }
+}
+
+pub fn serve_secrets(dir: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
+    -> str needs { Host } fails { ftll.construct.Rejected } {
+    let before = before_edit(dir)?
+    let reply = ftll.vaults.handle_at(dir,move work)?
+    after_edit(dir,before,link)?
+    move reply
+}

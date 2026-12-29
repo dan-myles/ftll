@@ -30,7 +30,21 @@ test "agent secret policy, claims and receipts survive retry without plaintext" 
         assert stale.is_none()
         let blocked: Option<ftll.protocol.secret.Environment> = try ftll.vaults.dispatch(db,vault,who,"new",vars)
         assert blocked.is_none()
-        let _ = ftll.vaults.change(db,vault,"remove","KEY",.Some(2),.Remove,6)?
+        let (held,_,copy) = vault.scoped("KEY")?
+        ftll.secrets.wipe(move copy)
+        let next = ftll.secrets.secret(std.bytes.of_str("replacement"))?
+        defer ftll.secrets.wipe(move next)
+        let rotated = vault.rotate(held,next)?
+        who.machine = "two"
+        let interrupted: Option<ftll.protocol.secret.Environment> = try ftll.vaults.dispatch(db,vault,who,"during",vars)
+        assert interrupted.is_none()
+        let rejected: Option<str> = try ftll.vaults.change(db,vault,"edit","KEY",.Some(2),.Set { value: ftll.protocol.credential.Secret.new("replacement") },6)
+        assert rejected.is_none()
+        let _ = ftll.vaults.change(db,vault,"repair","KEY",.None,.Set { value: ftll.protocol.credential.Secret.new("replacement") },7)?
+        let .Policy { scope: .Some(saved), .. } = ftll.vaults.policy(db,vault,"KEY")? else { fail ftll.store.Error.Invalid }
+        assert saved.machines == ["two"]
+        vault.delete(rotated)?
+        let _ = ftll.vaults.change(db,vault,"remove","KEY",.Some(3),.Remove,8)?
         let .Policy { recent,scope: .None, .. } = ftll.vaults.policy(db,vault,"KEY")? else { fail ftll.store.Error.Invalid }
         assert recent.len() == 1
         for row in db.strings("SELECT snapshot FROM config_revisions UNION ALL SELECT reply FROM config_receipts UNION ALL SELECT json FROM events UNION ALL SELECT details FROM secret_uses",[])? {

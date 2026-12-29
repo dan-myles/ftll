@@ -84,7 +84,29 @@ pub fn change(db: ftll.store.Db, vault: ftll.secrets.Vault, request: str, name: 
     let rev = ftll.protocol.config.Rev { value: revision(db)?+1 }
     let events: Vec<ftll.protocol.config.Event> = []
     let description = "set secret $name"
-    if old == 0 {
+    let legacy = db.integer("SELECT count(*) FROM config_secrets WHERE name=?1 AND length(sealed)>0",[.Text(name.clone())])? != 0
+    if action is .Remove && (legacy || old > 0) {
+        if !legacy {
+            let held = published(db,name)?
+            let found: Option<(ftll.secrets.SecretRef,ftll.secrets.Scope,ftll.secrets.Secret)> = try { .Some(vault.scoped(name)?) } catch {
+                ftll.secrets.Error.NotFound => .None
+                e => fail e
+            }
+            match move found { .None => ()
+            .Some((reference,_,plain)) => {
+                ftll.secrets.wipe(move plain)
+                if held.version != reference.version || reference.metadata.owner != "loadout" { fail ftll.secrets.Error.Conflict }
+                vault.delete(reference)?
+            }
+            }
+            let _ = db.execute("DELETE FROM secret_refs WHERE name=?1 AND scheme='vault'",[.Text(name.clone())])?
+        }
+        let _ = db.execute("DELETE FROM config_secrets WHERE name=?1",[.Text(name.clone())])?
+        description = "removed secret $name"
+        events.push(.SecretRemoved { name: name.clone(),rev })
+    } else if legacy {
+        fail ftll.secrets.Error.Conflict
+    } else if old == 0 {
         if db.integer("SELECT count(*) FROM secret_refs WHERE name=?1",[.Text(name.clone())])? != 0 { fail ftll.secrets.Error.Conflict }
         if db.integer("SELECT count(*) FROM config_secrets",[])?.to_u64() >= ftll.protocol.config.MAX_SECRETS { fail ftll.secrets.Error.Conflict }
         let scope = match action {
@@ -95,18 +117,37 @@ pub fn change(db: ftll.store.Db, vault: ftll.secrets.Vault, request: str, name: 
         let .Create { value, .. } | .Set { value } = action else { fail ftll.secrets.Error.InvalidValue }
         let plain = ftll.secrets.secret(std.bytes.of_str(value.expose()))?
         defer ftll.secrets.wipe(move plain)
-        let reference = vault.put_scoped(name,plain,ftll.secrets.Metadata { owner: "loadout" },scope)?
+        let reference = vault.put_scoped(name,plain,ftll.secrets.Metadata { owner: "loadout" },scope) catch {
+            ftll.secrets.Error.Exists => {
+                let (held,previous,copy) = vault.scoped(name)?
+                defer ftll.secrets.wipe(move copy)
+                if held.metadata.owner != "loadout" { fail ftll.secrets.Error.Conflict }
+                let same = std.bytes.eq(plain.expose(),copy.expose())
+                if action is .Create && (!same || previous.canonical() != scope.canonical()) { fail ftll.secrets.Error.Conflict }
+                if same { move held } else { vault.rotate(held,plain)? }
+            }
+            e => fail e
+        }
         publish(db,reference,now)?
         events.push(.SecretSet { name: name.clone(),rev })
     } else {
-        let (held,previous,plain) = current(db,vault,name)?
+        // A failed commander commit can leave a newer sealed version. Only an
+        // unconditional set can publish it, and it keeps the sealed scope.
+        let committed = published(db,name)?
+        let (held,previous,plain) = vault.scoped(name)?
         defer ftll.secrets.wipe(move plain)
+        if held.metadata.owner != "loadout" || held.version < committed.version { fail ftll.secrets.Error.Conflict }
+        let repair = held.version != committed.version
+        if repair && (expect.is_some() || !(action is .Set)) { fail ftll.secrets.Error.Conflict }
         match action {
             .Create { .. } => fail ftll.secrets.Error.Conflict
             .Set { value } => {
                 let text = std.text.from_utf8_slice(plain.expose()) catch { _ => fail ftll.secrets.Error.InvalidValue }
                 defer text.zeroize()
-                if text != value.expose() {
+                if repair && text == value.expose() {
+                    publish(db,held,now)?
+                    events.push(.SecretSet { name: name.clone(),rev })
+                } else if text != value.expose() {
                     let replacement = ftll.secrets.secret(std.bytes.of_str(value.expose()))?
                     defer ftll.secrets.wipe(move replacement)
                     publish(db,vault.rotate(held,replacement)?,now)?
@@ -124,13 +165,7 @@ pub fn change(db: ftll.store.Db, vault: ftll.secrets.Vault, request: str, name: 
                     events.push(.SecretSet { name: name.clone(),rev })
                 }
             }
-            .Remove => {
-                vault.delete(held)?
-                let _ = db.execute("DELETE FROM secret_refs WHERE name=?1 AND scheme='vault'",[.Text(name.clone())])?
-                let _ = db.execute("DELETE FROM config_secrets WHERE name=?1",[.Text(name.clone())])?
-                description = "removed secret $name"
-                events.push(.SecretRemoved { name: name.clone(),rev })
-            }
+            .Remove => fail ftll.secrets.Error.NotFound
         }
     }
     let reply = record(db,request,now,description,events)?

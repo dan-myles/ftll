@@ -1,14 +1,21 @@
 namespace ftll.vaults
 
-priv fn current(db: ftll.store.Db, vault: ftll.secrets.Vault, name: str)
-    -> (ftll.secrets.SecretRef, ftll.secrets.Scope, ftll.secrets.Secret)
-    needs { ftll.store.Sqlite, ftll.secrets.Sodium } fails { ftll.store.Error, ftll.secrets.Error } {
+priv fn published(db: ftll.store.Db, name: str) -> ftll.secrets.SecretRef
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.secrets.Error } {
     if !ftll.protocol.config.is_secret_name(name) { fail ftll.secrets.Error.InvalidName }
     let .Some(raw) = db.optional("SELECT r.reference FROM config_secrets c JOIN secret_refs r ON c.name = r.name WHERE c.name = ?1 AND length(c.sealed) = 0 AND r.scheme = 'vault'",[.Text(name.clone())])? else { fail ftll.secrets.Error.NotFound }
     let held = std.json.decode<ftll.secrets.SecretRef>(raw) catch { _ => fail ftll.secrets.Error.Conflict }
+    if held.scheme != .Vault || held.name != name || held.metadata.owner != "loadout" { fail ftll.secrets.Error.Conflict }
+    move held
+}
+
+priv fn current(db: ftll.store.Db, vault: ftll.secrets.Vault, name: str)
+    -> (ftll.secrets.SecretRef, ftll.secrets.Scope, ftll.secrets.Secret)
+    needs { ftll.store.Sqlite, ftll.secrets.Sodium } fails { ftll.store.Error, ftll.secrets.Error } {
+    let held = published(db,name)?
     let (reference,scope,value) = vault.scoped(name)?
     errdefer ftll.secrets.wipe(move value)
-    if held.scheme != .Vault || held.name != name || held.version != reference.version || reference.metadata.owner != "loadout" {
+    if held.version != reference.version || reference.metadata.owner != "loadout" {
         fail ftll.secrets.Error.Conflict
     }
     (move reference,move scope,move value)
