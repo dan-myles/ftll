@@ -145,9 +145,11 @@ vec2 eclipse(vec2 p) {
   }
   vec2 d = q - vec2(0., 0.215);
   const float R = 0.330;
-  float r = length(d), a = atan(d.y, d.x);
-  float hair = fbm(vec2(a * 2.6 + 0.5 * sin(r * 5. + u_time * 0.1), r * 1.3 - u_time * 0.07), 5);
-  hair *= 0.35 + 1.5 * fbm(vec2(a * 11. + 20., r * 1.8 - u_time * 0.12), 4);
+  float r = length(d);
+  // Around the circle by direction, not angle, so the corona has no seam.
+  vec2 u = d / max(r, 1e-3);
+  float hair = fbm(u * 2.7 + 0.35 * sin(r * 5. + u_time * 0.1) + vec2(r * 0.7 - u_time * 0.07, 3.), 5);
+  hair *= 0.35 + 1.5 * fbm(u * 10. + vec2(20., r * 1.4 - u_time * 0.12), 4);
   float crown = exp(-2.7 * max(r - R, 0.)) * (0.10 + 1.9 * hair * hair * 2.2);
   float tone = 0.80 * crown + 0.9 * exp(-26. * abs(r - R)) + 0.02;
   // Baily's beads: the last light through the valleys at the edge.
@@ -233,7 +235,7 @@ vec2 trails(vec2 p) {
   float r = length(d), a = atan(d.y, d.x);
   float gas = fbm(p * 1.3 + vec2(3., u_time * 0.02), 5);
   float tone = 0.03 + 0.26 * smoothstep(0.42, 0.80, gas) + 0.16 * exp(-2.4 * abs(p.y + 0.36));
-  float turned = 0.7 + u_part * 2.4;
+  float turned = 0.7 + u_part * 1.5;
   for (int k = 0; k < 2; k++) {
     float n = r * (k == 0 ? 92. : 57.) + float(k) * 31.7;
     float ring = floor(n);
@@ -392,46 +394,6 @@ vec2 throat(vec2 p) {
   return vec2(tone, 8.);
 }
 
-// IX. A window, and in it everything that has been on this screen until now.
-vec2 windows(vec2 p) {
-  float cloud = fbm(vec2(p.x * 1.1 - u_time * 0.12, p.y * 2.6), 5);
-  float tone = 0.50 + 0.20 * p.y + 0.45 * smoothstep(0.48, 0.70, cloud);
-  float hill = -0.52 + 0.13 * sin(p.x * 1.5 + 0.8) + 0.05 * sin(p.x * 3.3);
-  if (p.y < hill) tone = 0.22 + 0.24 * (p.y - hill + 0.4) + 0.05 * noise(p * 60.);
-  float ramp = 9.;
-  float run = u_time * 0.95;
-  for (int k = 0; k < 8; k++) {
-    // From the nearest window to the farthest, each opening inside the last.
-    float n = float(k) - fract(run), id = floor(run) + float(k);
-    float s = exp2(1.35 - n * 0.82);
-    vec2 half_ = vec2(0.66, 0.46) * s;
-    vec2 at = 0.16 * s * vec2(sin(id * 2.4), cos(id * 1.7));
-    for (int j = 4; j >= 0; j--) {
-      vec2 q = p - at - float(j) * 0.050 * s * vec2(cos(id * 3.1), -0.8);
-      vec2 b = abs(q) - half_;
-      float out_ = max(b.x, b.y);
-      if (out_ > 0.) continue;
-      float bar = q.y - half_.y + 0.085 * s;
-      tone = 0.80; ramp = 9.;
-      if (out_ > -0.008 * s - 0.003) tone = 0.;
-      else if (bar > 0.) {
-        tone = 0.40 + 0.22 * step(0.5, fract(bar / s * 58.)) * step(q.x, half_.x - 0.17 * s);
-        vec2 box = abs(q - half_ + vec2(0.055, 0.043) * s) - 0.024 * s;
-        if (max(box.x, box.y) < 0.) tone = 0.98;
-        if (max(box.x, box.y) < -0.007 * s) tone = 0.62;
-      } else if (j == 0) {
-        vec2 in_ = abs(q + vec2(0., 0.040 * s)) - half_ + vec2(0.024, 0.062) * s;
-        if (max(in_.x, in_.y) < 0.) {
-          vec2 uv = (q + vec2(0., 0.040 * s)) / (half_ - vec2(0.024, 0.062) * s) * 0.5 + 0.5;
-          vec4 old = texture(u_last, uv);
-          tone = old.r * 1.04; ramp = floor(old.g * 16. + 0.5);
-        }
-      }
-    }
-  }
-  return vec2(tone, ramp);
-}
-
 // The dust the attractor is drawn over; its points are added afterwards.
 vec2 swarm(vec2 p) {
   float gas = fbm(p * 1.1 + fbm(p * 1.7 + u_time * 0.03, 3) * 1.4, 5);
@@ -457,8 +419,20 @@ vec2 see(vec2 p) {
   if (u_scene == 4) return swarm(p);
   if (u_scene == 5) return city(p);
   if (u_scene == 6) return orbit(p);
-  if (u_scene == 7) return throat(p);
-  return windows(p);
+  return throat(p);
+}
+
+// One long breath of smoke. It belongs to no vision, so it never breaks when
+// one becomes another; it is what carries them.
+float wisps(vec2 p) {
+  float t = u_time;
+  vec2 q = p * vec2(0.50, 1.15) + vec2(-t * 0.16, t * 0.05);
+  vec2 bend = vec2(fbm(q + t * 0.10, 3), fbm(q + vec2(5.2, 1.3) - t * 0.08, 3)) - 0.5;
+  q += bend * 2.4;
+  float broad = 1. - abs(2. * fbm(q * 0.9, 4) - 1.);
+  float fine = 1. - abs(2. * fbm(q * 1.7 + 3., 4) - 1.);
+  float body = smoothstep(0.34, 0.66, fbm(p * 0.8 + vec2(-t * 0.12, 7.), 3));
+  return (0.80 * pow(broad, 7.) + 0.55 * pow(fine, 14.)) * (0.22 + 0.78 * body);
 }
 
 void main() {
@@ -466,43 +440,32 @@ void main() {
   float back = mix(1.32, 1., smoothstep(0.5, 1.3, u_aspect));
   vec2 p = (v_uv * 2. - 1.) * vec2(u_aspect, 1.) * back;
   ivec2 at = ivec2(gl_FragCoord.xy);
-  float grid = bayer(at);
+  float smoke = wisps(p);
 
-  // The next vision opens in the heart of the last one, small and far away,
-  // and the camera falls through.
-  vec2 d = p - u_from;
-  float away = length(d);
-  float mouth = 3.3 * u_take * u_take;
-  float torn = fbm(d * 2.2 / (0.25 + mouth) + float(u_scene) * 5.3, 4) - 0.5;
-  float gap = away - mouth * (1. + 0.95 * torn) + 0.10 * (grid - 0.5) * (0.3 + mouth);
-  // For a moment after, squares of the picture forget which vision they are in.
-  float block = hash(floor(vec2(at) / 12.) + floor(u_time * 9.) * 1.7);
-  float stale = step(block, 0.20 * (1. - smoothstep(0.55, 1., u_take)) * step(0.12, u_take));
-
-  if (u_take < 1. && (gap > 0. || stale > 0.5)) {
-    // The old one keeps rushing past, pulled into threads as it goes.
-    vec2 wind = vec2(fbm(p * 1.6 + u_time * 0.8, 3), fbm(p * 1.6 + 7. - u_time * 0.8, 3)) - 0.5;
-    vec2 q = u_from + d * exp(-u_dt * (2.4 + 5.0 * u_take)) + wind * u_dt * 1.5;
+  // The next vision comes in along the smoke, grain by grain, while the last
+  // one goes on drifting underneath it.
+  vec2 bend = vec2(fbm(p * 0.9 + 2.0, 3), fbm(p * 0.9 + 9.0, 3)) - 0.5;
+  float tide = fbm(p * vec2(0.8, 1.7) + bend * 2.6 + float(u_scene) * 5.3, 5);
+  float order = 0.62 * smoothstep(0.24, 0.76, tide) + 0.38 * bayer(at);
+  if (order > u_take * 1.02) {
+    vec2 wind = vec2(fbm(p * 1.3 + u_time * 0.3, 3), fbm(p * 1.3 + 7. - u_time * 0.3, 3)) - 0.5;
+    vec2 q = u_from + (p - u_from) * exp(-u_dt * 0.05) + (wind * 0.42 + vec2(-0.045, 0.)) * u_dt * u_take;
+    vec2 size = vec2(textureSize(u_last, 0));
     vec2 uv = q / back / vec2(u_aspect, 1.) * 0.5 + 0.5;
-    uv += (vec2(hash(vec2(at) + u_time), hash(vec2(at) - u_time)) - 0.5) / vec2(textureSize(u_last, 0)) * 0.9;
-    vec4 old = texture(u_last, uv);
-    float brim = smoothstep(0.42, 0., gap) * smoothstep(0., 0.12, u_take);
-    old.r = clamp(old.r + 0.42 * brim * brim, 0., 1.);
-    // Near the mouth it is already being repainted in the next vision's inks.
-    if (grid < brim * 0.9) old.g = see(u_focus).y / 16.;
-    color = old;
+    // Whole grains move, by chance, so nothing blurs and no two inks mix.
+    vec2 chance = vec2(hash(vec2(at) + fract(u_time) * 91.), hash(vec2(at) - fract(u_time) * 57.)) - 0.5;
+    vec4 old = texelFetch(u_last, ivec2(clamp(floor(uv * size + chance), vec2(0.), size - 1.)), 0);
+    color = vec4(old.rg, smoke, 1.);
     return;
   }
 
-  float near = 0.13 + 0.87 * u_take * u_take * (3. - 2. * u_take);
-  vec2 q = (p - u_from * (1. - near)) / near;
-  // Within a vision the camera leans in, and then it falls.
-  float fall = 1.12 - 0.26 * u_part - 0.36 * pow(u_part, 4.);
-  q = u_focus + (q - u_focus) * fall + u_look * vec2(0.030, 0.018);
+  // Within a vision the camera only ever leans in, slowly.
+  float lean = 1.08 - 0.13 * u_part;
+  vec2 q = u_focus + (p - u_focus) * lean + u_look * vec2(0.030, 0.018);
   vec2 seen = see(q);
   // The foot of the frame stays dark enough to read a line of type on.
   float foot = 1. - 0.42 * smoothstep(0.17, 0.02, v_uv.y);
-  color = vec4(clamp(seen.x, 0., 1.) * foot, seen.y / 16., 0., 1.);
+  color = vec4(clamp(seen.x, 0., 1.) * foot, seen.y / 16., smoke, 1.);
 }`
 
 /** The Lorenz attractor, as sand: every point is one grain on one long path. */
@@ -521,18 +484,20 @@ void main() {
   float seed = hash(vec2(id, 3.)), other = hash(vec2(id, 7.));
   vec3 p = a_at;
   // It gathers out of the wind.
-  float gather = smoothstep(0.02, 0.32, u_part - seed * 0.12);
+  float gather = smoothstep(0.02, 0.40, u_part - seed * 0.14);
   float loose = 1. - gather;
   p += loose * vec3(3.2 * (seed - 0.3), 1.6 * (other - 0.5), 2. * (hash(vec2(id, 11.)) - 0.5));
   p += 0.014 * (vec3(seed, other, hash(vec2(id, 5.))) - 0.5);
-  float c = cos(0.9 * sin(u_time * 0.5)), s = sin(0.9 * sin(u_time * 0.5));
+  // It turns as it gathers, and its wings are open by the time the name is up.
+  float turn = 0.95 * (1. - smoothstep(0., 0.62, u_part)) - 0.22 * smoothstep(0.55, 1., u_part);
+  float c = cos(turn), s = sin(turn);
   p.xz = mat2(c, s, -s, c) * p.xz;
   float k = 2.6 / (2.6 - p.z);
   float fit = min(1., u_aspect * 0.86);
   // Light travels the path, so it reads as something still being written.
   float run = pow(0.5 + 0.5 * cos(6.2832 * (id / u_count * 26. - u_time * 0.8)), 10.);
   v_tone = (0.10 + 0.55 * run) * smoothstep(-1., 0.9, p.z + 0.3) * u_gain * (1. - 0.55 * loose);
-  gl_Position = vec4(p.xy * k * fit * (1.02 + 0.30 * u_part + 0.9 * pow(u_part, 6.)) / vec2(u_aspect, 1.) + vec2(0., 0.04), 0., 1.);
+  gl_Position = vec4(p.xy * k * fit * (1.02 + 0.14 * u_part) / vec2(u_aspect, 1.) + vec2(0., 0.04), 0., 1.);
   gl_PointSize = 1.;
 }`
 

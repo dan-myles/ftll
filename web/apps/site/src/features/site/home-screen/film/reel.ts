@@ -1,54 +1,51 @@
 /*
- * The film's running order: nine visions, every one found in the heart of the
- * one before. They come faster and faster, like a pulse, until they fall into
- * the attractor, which holds; and the name burns out of it.
+ * The film's running order: eight visions, each carried into the next on the
+ * same smoke, at the pace of slow breathing. The name drifts through it.
  */
 
 interface Part {
-  /** Where the camera leans, and where the next vision opens: x and y, with the frame's half height as 1. */
+  /** Where the camera leans: x and y, with the frame's half height as 1. */
   focus: readonly [number, number]
   /** The vision's number in the shader. */
   scene: number
   seconds: number
 }
 
-const DAWN: Part = { focus: [-0.13, 0.28], scene: 0, seconds: 1.7 }
-const ECLIPSE: Part = { focus: [0, 0.215], scene: 1, seconds: 1.4 }
-const HALL: Part = { focus: [0, -0.05], scene: 2, seconds: 1.3 }
-const TRAILS: Part = { focus: [0, 0.2], scene: 3, seconds: 1 }
+const DAWN: Part = { focus: [-0.13, 0.28], scene: 0, seconds: 6 }
+const ECLIPSE: Part = { focus: [0, 0.215], scene: 1, seconds: 5 }
+const HALL: Part = { focus: [0, -0.05], scene: 2, seconds: 4.8 }
+const TRAILS: Part = { focus: [0, 0.2], scene: 3, seconds: 4.8 }
 /** The attractor's scene, which is also drawn with points. */
 export const SWARM = 4
-const ATTRACTOR: Part = { focus: [0, 0.04], scene: SWARM, seconds: 3.6 }
-const CITY: Part = { focus: [-0.42, 0.34], scene: 5, seconds: 1 }
-const ORBS: Part = { focus: [0, 0.2], scene: 6, seconds: 1.25 }
-const THROAT: Part = { focus: [0, 0], scene: 7, seconds: 1.1 }
-const WINDOWS: Part = { focus: [0, 0], scene: 8, seconds: 1.25 }
+const ATTRACTOR: Part = { focus: [0, 0.04], scene: SWARM, seconds: 8 }
+const CITY: Part = { focus: [-0.42, 0.34], scene: 5, seconds: 4.8 }
+const ORBS: Part = { focus: [0, 0.2], scene: 6, seconds: 4.8 }
+const FLOWER: Part = { focus: [0, 0], scene: 7, seconds: 4.8 }
 
 const PARTS = [
   DAWN,
   ECLIPSE,
   HALL,
   ORBS,
-  THROAT,
-  WINDOWS,
+  FLOWER,
   CITY,
   TRAILS,
   ATTRACTOR,
 ] as const
 
-/** When the name burns in and when it is gone, in seconds. */
+/** When the name drifts in and when it is gone, in seconds. */
 const NAMES = [
-  [0.3, 2.3],
-  [5, 6.7],
-  [11.5, 13.45],
+  [1.2, 6.4],
+  [18, 23.2],
+  [37, 42.6],
 ] as const
 
 export const LENGTH = PARTS.reduce((sum, part) => sum + part.seconds, 0)
 
-/** Seconds it takes to fall from one vision into the next. */
-const FALL = 0.6
-/** Seconds the name takes to burn in, and out. */
-const BURN = 0.4
+/** Seconds one vision takes to become the next. */
+const MELT = 2.6
+/** Seconds the name takes to come, and to go. */
+const DRIFT = 1.7
 
 const ramp = (from: number, to: number, at: number) => {
   const x = Math.min(1, Math.max(0, (at - from) / (to - from)))
@@ -57,16 +54,14 @@ const ramp = (from: number, to: number, at: number) => {
 
 export interface Frame {
   focus: readonly [number, number]
-  /** The last vision's focus: where this one opens. */
+  /** The last vision's focus, which it goes on leaning toward. */
   from: readonly [number, number]
   /** How much of the name is there, 0 to 1. */
   name: number
   /** How far through its own run the vision is, 0 to 1. */
   part: number
   scene: number
-  /** How badly the picture is slipping. */
-  shake: number
-  /** How far the fall into this vision has got, 0 to 1. */
+  /** How much of the last vision this one has replaced, 0 to 1. */
   take: number
 }
 
@@ -96,18 +91,16 @@ export const frameAt = (time: number): Frame => {
   const now = wrap(time)
   const name = Math.max(
     ...NAMES.map(
-      ([up, down]) => ramp(up, up + BURN, now) * ramp(down, down - BURN, now),
+      ([up, down]) => ramp(up, up + DRIFT, now) * ramp(down, down - DRIFT, now),
     ),
   )
-  const take = Math.min(1, at / FALL)
+  const take = ramp(0, MELT, at)
   return {
     focus,
     from: before.focus,
     name,
     part: at / seconds,
     scene,
-    shake:
-      0.8 * Math.sin(Math.PI * take) ** 2 + 0.7 * Math.sin(Math.PI * name) ** 2,
     take,
   }
 }

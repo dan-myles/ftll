@@ -17,10 +17,12 @@ import {
 const GRAIN = 2.5
 const SMALL_GRAIN = 2
 const LEVELS = 6
+/** How fast things move inside a vision, against the clock. */
+const PACE = 0.36
 /** Grains of sand on the attractor. */
 const SAND = 120_000
 /** The still that stands in for the film: the first vision, fully up. */
-const STILL = 1.5
+const STILL = 4
 
 interface Pass {
   at: (name: string) => WebGLUniformLocation | null
@@ -221,7 +223,7 @@ const run = (
     gl.bindVertexArray(empty)
 
     aim(vision, scene)
-    gl.uniform1f(scene.at("u_time"), time)
+    gl.uniform1f(scene.at("u_time"), time * PACE)
     gl.uniform1f(scene.at("u_part"), now.part)
     gl.uniform1f(scene.at("u_aspect"), aspect)
     gl.uniform1f(scene.at("u_take"), now.take)
@@ -238,10 +240,15 @@ const run = (
       gl.blendFunc(gl.ONE, gl.ONE)
       gl.useProgram(grain.program)
       gl.bindVertexArray(grains)
-      gl.uniform1f(grain.at("u_time"), time)
+      gl.uniform1f(grain.at("u_time"), time * PACE)
       gl.uniform1f(grain.at("u_part"), now.part)
       gl.uniform1f(grain.at("u_aspect"), aspect)
-      gl.uniform1f(grain.at("u_gain"), now.take ** 2)
+      // The same sand on a smaller drawing piles up, so each grain weighs less.
+      const across = (vision.height * Math.min(1, aspect * 0.86)) / 360
+      gl.uniform1f(
+        grain.at("u_gain"),
+        now.take ** 2 * Math.min(1.25, across ** 1.5),
+      )
       gl.uniform1f(grain.at("u_count"), SAND)
       gl.drawArrays(gl.POINTS, 0, SAND)
       gl.bindVertexArray(empty)
@@ -251,9 +258,8 @@ const run = (
     aim(sheet, print)
     feed(print, "u_image", 0, vision)
     gl.uniform1f(print.at("u_cell"), cell)
-    gl.uniform1f(print.at("u_time"), time)
+    gl.uniform1f(print.at("u_time"), time * PACE)
     gl.uniform1f(print.at("u_name"), now.name)
-    gl.uniform1f(print.at("u_shake"), now.shake)
     gl.uniform2f(print.at("u_screen"), canvas.width, canvas.height)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
 
@@ -284,7 +290,7 @@ const run = (
     last = now
     time += dt
     step = dt
-    const k = 1 - Math.exp(-3 * dt)
+    const k = 1 - Math.exp(-1.6 * dt)
     look.x += (look.tx - look.x) * k
     look.y += (look.ty - look.y) * k
     draw()
@@ -305,7 +311,7 @@ const run = (
     look.tx = (event.clientX / innerWidth) * 2 - 1
     look.ty = 1 - (event.clientY / innerHeight) * 2
   }
-  // A press falls straight through to the next vision.
+  // A press moves on to the next vision.
   const onPress = () => {
     time = nextFrom(time)
   }

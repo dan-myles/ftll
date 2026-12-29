@@ -1,21 +1,20 @@
 /*
  * The press. A vision arrives as tone; each grain of the screen gets one flat
  * ink from its ramp, chosen by an 8 by 8 ordered dither. The name is set in
- * the same grains, so it can burn into the picture and out of it again.
+ * the same grains, so it can drift into the picture and out of it again.
  */
 
 /** Inks, dark to light, as sRGB. The last ramp is the wordmark's chrome, top to foot. */
 const RAMPS = [
-  ["#060309", "#34091f", "#8c1a22", "#e2511c", "#ffab45", "#fff3cf"],
-  ["#020309", "#07164a", "#1439c8", "#2f9bff", "#9be8ff", "#ffffff"],
-  ["#07040a", "#2a0d2c", "#7c1a4c", "#e23d62", "#ffa184", "#fff1e0"],
-  ["#020705", "#04261f", "#0a5a48", "#1fae84", "#a5f0c4", "#fbffe9"],
-  ["#040308", "#101a52", "#2f5fff", "#ff3f8e", "#ff9a3c", "#fff6e0"],
-  ["#ffffff", "#8fc0ff", "#2747c9", "#0a0b1c", "#ff4f8f", "#ff9a4a"],
-  ["#07090f", "#10303a", "#1f6a6e", "#e0674a", "#f9b78a", "#fff1d6"],
-  ["#0a0530", "#2417c9", "#8a1fff", "#ff35c4", "#8ef0ff", "#ffffff"],
-  ["#05030d", "#2a0f57", "#7420d6", "#ff4d9d", "#d6ff57", "#fdffe8"],
-  ["#00060f", "#06345a", "#0a7f86", "#6fb9c4", "#d8d3c8", "#ffffff"],
+  ["#0d0a10", "#2e1c28", "#6a3a3a", "#a8644a", "#d3a07a", "#ecdcc0"],
+  ["#0a0d14", "#1a2740", "#34507a", "#6688ab", "#a6bccb", "#e6e8e2"],
+  ["#0f0b12", "#2c2030", "#5c4150", "#946a6c", "#c9a08e", "#eadccb"],
+  ["#090d0d", "#18282a", "#345250", "#66877c", "#a5bba4", "#e4e6d2"],
+  ["#0a0a12", "#1d2342", "#42549a", "#a8688c", "#d6a080", "#efe2cc"],
+  ["#f4f1ea", "#a9c2e6", "#3f559f", "#12131f", "#cf6488", "#dfa06e"],
+  ["#0c1014", "#20343a", "#456466", "#b0776a", "#d9ae94", "#ece0cf"],
+  ["#0d0c1e", "#2c2c5c", "#5d5590", "#a877a0", "#b9c6d6", "#eeeae0"],
+  ["#0c0a14", "#2b2142", "#5c4682", "#a8688c", "#c9b98a", "#eeead4"],
 ] as const
 
 const ink = (hex: string) =>
@@ -51,11 +50,10 @@ uniform sampler2D u_image;
 uniform float u_cell;
 uniform float u_time;
 uniform float u_name;
-uniform float u_shake;
 uniform vec2 u_screen;
 out vec4 color;
 
-const vec3 INKS[60] = vec3[60](
+const vec3 INKS[54] = vec3[54](
   ${INKS});
 const int NAME[9] = int[9](${NAME});
 
@@ -96,40 +94,34 @@ bool lettered(ivec2 at) {
 void main() {
   vec2 size = floor(u_screen / u_cell);
   vec2 grain = floor(gl_FragCoord.xy / u_cell);
-  float beat = floor(u_time * 18.);
-
-  // A bad signal: whole rows slip sideways at the height of a change.
-  float row = floor(grain.y / (3. + 6. * hash(vec2(beat, 2.))));
-  float slip = step(1. - 0.30 * u_shake, hash(vec2(row, beat))) * (hash(vec2(row, beat + 9.)) - 0.5);
-  vec2 from = grain + vec2(floor(slip * u_shake * size.x * 0.10), 0.);
-  vec4 seen = texelFetch(u_image, ivec2(clamp(from, vec2(0.), size - 1.)), 0);
+  vec4 seen = texelFetch(u_image, ivec2(clamp(grain, vec2(0.), size - 1.)), 0);
   int ramp_ = int(seen.g * 16. + 0.5);
   // Behind the name, the picture sinks a stop or two.
-  seen.r *= mix(1., 0.46, u_name);
+  float tone = seen.r * mix(1., 0.55, u_name);
+  // Soft light: shadows never quite close and highlights never quite burn.
+  tone = 0.045 + 0.84 * tone - 0.16 * tone * tone;
+  tone += seen.b * (0.62 - 0.45 * tone);
   float grid = bayer(ivec2(grain));
-  vec3 c = pick(ramp_, seen.r, grid);
+  vec3 c = pick(ramp_, tone, grid);
 
   // The name. One letter pixel is a whole number of grains.
   float unit = max(2., floor(min(size.x * 0.70 / 30., size.y * 0.36 / 9.)));
   vec2 corner = floor((size - vec2(30., 9.) * unit) * 0.5) + vec2(0., floor(size.y * 0.02));
-  vec2 set = vec2(grain.x - corner.x + floor(slip * (1. - u_name) * 60.), corner.y + 9. * unit - 1. - grain.y);
+  vec2 set = vec2(grain.x - corner.x, corner.y + 9. * unit - 1. - grain.y);
   ivec2 letter = ivec2(floor(set / unit));
   ivec2 shadow = ivec2(floor((set - vec2(floor(unit * 0.6))) / unit));
-  // It arrives and leaves the way frost does: from its own grain outward.
-  float burn = 0.62 * noise(set / unit * 0.42 + 3.) + 0.38 * grid;
+  // It arrives and leaves the way the visions do: along the smoke.
+  float burn = 0.58 * noise(set / unit * vec2(0.17, 0.55) + 3.) + 0.42 * grid;
   float there = step(burn, u_name * 1.10 - 0.05);
   if (lettered(letter)) {
     float down = (set.y + 0.5) / (9. * unit);
     // Chrome shows you the room: the vision, upside down and a little bent.
     vec2 room = vec2(grain.x + (set.x / (30. * unit) - 0.5) * size.x * 0.30, size.y * (0.92 - 0.80 * grain.y / size.y));
     float bend = texelFetch(u_image, ivec2(clamp(room, vec2(0.), size - 1.)), 0).r;
-    float gleam = exp(-pow((set.x / (30. * unit) - fract(u_time * 0.55) * 2.2 + 0.6 + down * 0.12) * 12., 2.));
+    float gleam = exp(-pow((set.x / (30. * unit) - fract(u_time * 0.30) * 2.2 + 0.6 + down * 0.12) * 12., 2.));
     vec3 chrome = pick(5, down + 0.30 * (bend - 0.30) - 0.10 * gleam, grid);
-    chrome = mix(chrome, vec3(1.), step(grid, gleam * 0.85));
+    chrome = mix(chrome, vec3(0.957, 0.945, 0.918), step(grid, gleam * 0.5));
     c = mix(c, chrome, there);
-    // The burning edge.
-    float edge = there - step(burn, u_name * 1.10 - 0.14);
-    c = mix(c, vec3(1., 0.93, 0.80), edge * step(0.01, u_name) * step(u_name, 0.99));
   } else if (lettered(shadow) && grid < 0.5) {
     c = mix(c, vec3(0.02, 0.02, 0.05), there);
   }
@@ -166,8 +158,8 @@ out vec4 color;
 void main() {
   vec3 c = texture(u_image, v_uv).rgb;
   vec3 near = texture(u_near, v_uv).rgb, far = texture(u_far, v_uv).rgb;
-  c = c * 1.04 + near * near * 0.42 + far * far * 0.55;
+  c = c + near * near * 0.16 + far * far * 0.22;
   vec2 d = v_uv - 0.5;
-  c *= 1. - 0.42 * dot(d, d);
+  c *= 1. - 0.34 * dot(d, d);
   color = vec4(pow(clamp(c, 0., 1.), vec3(1. / 2.2)), 1.);
 }`
