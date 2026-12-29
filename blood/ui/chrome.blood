@@ -63,11 +63,14 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
     let find = v.scope_id().child("body").child("find").child("query")
     v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X5, 0.0) }) { mut v =>
         if !app.sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, "Show sidebar", .Sidebar) }
-        ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3)
-        ftll.design.label(mut v, t, "project", app.project, ftll.design.TEXT_UI, t.ink2)
-        ftll.design.icon(mut v, "separator", ftll.design.GLYPH_CHEVRON_RIGHT, t.ink3)
-        ftll.design.label(mut v, t, "name", app.status, ftll.design.TEXT_BAR_TITLE, t.ink)
-        v.describe_heading()
+        if !app.sidebar && !app.side.tabs.is_empty() { side_tabs(app, mut v) }
+        else {
+            ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3)
+            ftll.design.label(mut v, t, "project", app.project, ftll.design.TEXT_UI, t.ink2)
+            ftll.design.icon(mut v, "separator", ftll.design.GLYPH_CHEVRON_RIGHT, t.ink3)
+            ftll.design.label(mut v, t, "name", app.status, ftll.design.TEXT_BAR_TITLE, t.ink)
+            v.describe_heading()
+        }
         if files_waiting(app) { ftll.design.mark(mut v, t, "waiting", .Waiting) }
         if app.run.is_some() {
             ftll.design.mark(mut v, t, "mark", .Running)

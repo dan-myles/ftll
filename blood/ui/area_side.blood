@@ -4,6 +4,8 @@ pub struct SideArea {
     session: SideImport = SideImport {}
     publish: SidePublish = SidePublish {}
     setup: SideSetup = SideSetup {}
+    tabs: Vec<ftll.protocol.ThreadId> = []
+    tab_start: u64 = 0
     back: Vec<ftll.protocol.ThreadId> = []
     forward: Vec<ftll.protocol.ThreadId> = []
     list: SideList = SideList {}
@@ -75,6 +77,8 @@ pub enum SideMsg {
     Copy(bool)
     Code
     History(bool)
+    Tabs(u64)
+    CloseTab(u64)
     Jump(u64)
     Show(SideMenu)
     Edit(str)
@@ -125,12 +129,17 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             if app.side.menu != .None { app.side.list.held = false }
             app.side.list.selected.clear()
             app.side.list.load(shell)
+            let old = std.mem.replace(mut app.side.tabs, [])
+            for id in old { if app.side.list.index.contains(id) { app.side.tabs.push(id.clone()) } }
+            if app.side.list.index.contains(app.thread) { side_remember_tab(mut app.side, app.thread) }
             app.side.menu = .None
             app.side.drag = .None
         }
         .Thread(snapshot) => {
             let id = snapshot.thread.id
-            if id != app.thread || app.nav.page.is_some() || app.side.unread_intent == .Some(id.clone()) { return }
+            if id != app.thread || app.nav.page.is_some() { return }
+            side_remember_tab(mut app.side, id)
+            if app.side.unread_intent == .Some(id.clone()) { return }
             let through = snapshot.thread.sidebar.finished
             if app.side.reading is .Some((last, seen)) && last == id && seen >= through { return }
             app.side.reading = .Some((id.clone(), through))
@@ -138,7 +147,14 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
                 let _ = area_request(mut app, .Side, .Core(.ThreadMarkRead { thread: id.clone(), through }))
             }
         }
-        .Sidebar(record) => app.side.list.record(record)
+        .Sidebar(record) => {
+            app.side.list.record(record)
+            if record.event is .Core(.ThreadDeleted { thread }) && !app.side.list.index.contains(thread) {
+                for i in 0..app.side.tabs.len() {
+                    if app.side.tabs[i] == thread { let _ = app.side.tabs.remove(i) catch { std.NotFound {} => break }; break }
+                }
+            }
+        }
         .Import(serial, preview) => side_import_preview(mut app, serial, preview)
         .Reply(serial, reply) => {
             side_import_reply(mut app, serial, reply)

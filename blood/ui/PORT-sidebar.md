@@ -13,7 +13,7 @@ from the reply. A disconnected or unsupported request goes to app.problem.
 | sidebar/orchestrators.rs, rail.rs | sidebar_view.blood | Partial. Uses the Hub subscription for swarms and captains. Destination pages depend on their owners. |
 | sidebar/actions.rs, menus.rs, toasts.rs | sidebar_actions.blood, sidebar_menu.blood, area_side.blood | Partial. Multi-select, grouping, shelves, read, fork, title, delete confirmation, revision-checked undo. Missing new-window action and full toast lifecycle. |
 | sidebar/search.rs, filter.rs, archived.rs | sidebar_view.blood, sidebar_actions.blood | Partial. Filters loaded rows and searches through ThreadSearch on Return. No hit highlighting or jump to item. |
-| sidebar/tabs.rs | | Missing closed-sidebar tab strip. |
+| sidebar/tabs.rs | sidebar_tabs.blood, chrome.blood | Partial. Closed-sidebar tabs, paging, open and close with neighbour selection, ⌘W. No trackpad horizontal scroll. |
 | sidebar/tests.rs, scenes/sidebar.rs, organize/scenes.rs, create/scenes.rs | sidebar_scenes.blood | Partial. Scripted snapshots only. |
 | organize/mod.rs, threads.rs, view.rs, when.rs | sidebar_actions.blood, sidebar_menu.blood | Partial. Group, pin, settle, snooze presets and archive. Missing free-form civil times and saved view preferences. |
 | organize/identity.rs, relocate.rs, projects/ | sidebar_identity.blood, sidebar_menu.blood, sidebar_actions.blood | Partial. Project name, icon, color, pin, archive, restore and thread move. Missing checkout management, multi-machine transfer and project browser. |

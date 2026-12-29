@@ -176,6 +176,8 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             if app.side.drag is .Some(drag) { app.side.drag = .Some(SideDrag { slot: drag.slot, y: drag.y, delta: y - drag.y }) }
         }
         .Drop(y) => side_drop(mut app, y, mut cmds)
+        .Tabs(start) => app.side.tab_start = start
+        .CloseTab(n) => side_close_tab(mut app, n, mut cmds)
         .History(forward) => {
             loop {
                 let id = if forward { app.side.forward.pop() catch { std.NotFound {} => return } }

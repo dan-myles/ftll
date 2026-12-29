@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
-    let names: Vec<str> = ["sidebar", "import-conversation", "sidebar-side-chat", "sidebar-menu-before-forks", "sidebar-create", "sidebar-publish", "sidebar-menu", "sidebar-search", "sidebar-archived", "sidebar-settled", "sidebar-filter",
+    let names: Vec<str> = ["sidebar", "sidebar-tabs", "import-conversation", "sidebar-side-chat", "sidebar-menu-before-forks", "sidebar-create", "sidebar-publish", "sidebar-menu", "sidebar-search", "sidebar-archived", "sidebar-settled", "sidebar-filter",
         "sidebar-working", "sidebar-groups", "sidebar-confirm", "sidebar-rename", "sidebar-grouped", "sidebar-toast"]
     if !names.contains(name) { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
@@ -46,6 +46,11 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
             ftll.protocol.TranscriptMessage { role: .Assistant, text: "The event log keeps every completed write. When the window reconnects it requests the events after its last cursor." },
             ftll.protocol.TranscriptMessage { role: .User, text: "Let's add a test for two disconnects in a row." }
         ] }))
+    }
+    if name == "sidebar-tabs" {
+        app.sidebar = false
+        app.side.tabs.clear()
+        for i in [1u64, 2, 5] { let id = app.side.list.rows[i].data.id.clone(); side_remember_tab(mut app.side, id) }
     }
     if name == "sidebar-toast" { app.side.undo.push(SideUndo { thread: app.thread.clone(), before: ftll.protocol.Placement {}, revision: 1 }) }
     app.side.filter_text = app.side.list.query.clone()
