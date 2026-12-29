@@ -1,6 +1,6 @@
 # Construct subjects
 
-Add a dependency on `ftll.construct`. Export a pure `subject() -> ftll.construct.Subject`
+Add `Dep { name: "ftll.construct", allow_ffi: true }`. Export a pure `subject() -> ftll.construct.Subject`
 and a `handle(work: ftll.construct.Work) -> str fails { ftll.construct.Rejected }`
 with the services your package needs. The CLI composition layer registers each
 descriptor once with `subjects.register(your_package.subject())?` on a
@@ -25,5 +25,11 @@ names. This keeps construct independent of the feature packages.
   its task scope after recovery. Event and job results carry no reply body.
   Keep database claims atomic and network waits outside write transactions.
 
-The registration API is in `subjects.blood`. The host wiring and runtime
-dispatch are still pending.
+Pass the registered subjects to `open(path, subjects)` and move them into
+`listener.subjects` after `Listener.open(dir, endpoint, name)`. Provide the
+host layer for `Handlers` around `listener.accept(db, socket)`. A host with
+only core routes can provide `Handlers.Unavailable`, which rejects extensions.
+The command JSON includes the request's `kind` discriminator. Use
+`subjects.publish(log, record)` after committing an event and
+`subjects.run_job(subject, name)` for each registered task. The host owns
+event cursors and task lifetime.

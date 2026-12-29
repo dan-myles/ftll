@@ -1,7 +1,7 @@
 namespace ftll.construct
 
 test "an offline home gets only explicitly queued commands from authorized callers" {
-    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
+    provide { Handlers.Unavailable, std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
         let db = open(":memory:", Subjects.new())?
         defer ftll.store.close(move db)
         let event = std.json.decode<ftll.protocol.machine.Event>(r#"{"event":"machine.registered","machine":{"id":"home","name":"work","os":"macos","arch":"aarch64","software":"test","log":"log_a","status":"online","last_seen":8}}"#)?

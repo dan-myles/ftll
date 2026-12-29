@@ -31,6 +31,16 @@ pub fn devices(db: ftll.store.Db, fingerprint: Vec<u8>) -> Vec<ftll.protocol.mac
 priv fn device_request(db: ftll.store.Db, listener: Listener, caller: Caller, command: ftll.protocol.machine.Command, now: i64) -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
     match command {
         .DeviceList => std.json.encode(ftll.protocol.CoreReply.Devices { devices: devices(db, listener.fingerprint)? })
+        .DeviceRevoke { device } => {
+            let id = resolve_device(db, device.value)?
+            for current in devices(db, listener.fingerprint)? {
+                if current.id.value != id { continue }
+                let _ = revoke(db, id, now)?
+                let closed: u32 = if caller is .Device { id: client, .. } && client == id { 1 } else { 0 }
+                return std.json.encode(ftll.protocol.CoreReply.Revoked { device: current.clone(), closed })
+            }
+            fail .Invalid
+        }
         .DeviceApprove { device, scopes } => {
             let id = resolve_device(db, device.value)?
             approve(db, id, scopes)?

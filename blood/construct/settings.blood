@@ -1,0 +1,73 @@
+namespace ftll.construct
+
+pub fn settings(db: ftll.store.Db) -> ftll.protocol.settings.Values needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rev = db.integer("SELECT coalesce((SELECT rev FROM settings_rev WHERE id=1),0)", [])?
+    let entries: Vec<ftll.protocol.settings.Entry> = []
+    for row in db.query("SELECT key,level,value FROM settings_values ORDER BY key,level", [])? {
+        let level = std.json.decode<ftll.protocol.settings.Level>(row[1].text()?) catch { _ => fail .Invalid }
+        let value = std.json.Value.parse(row[2].text()?) catch { _ => fail .Invalid }
+        entries.push(ftll.protocol.settings.Entry { key: row[0].text()?, level, value })
+    }
+    ftll.protocol.settings.Values { rev: if rev < 0 { 0 } else { rev.to_u64() }, entries }
+}
+
+priv fn common_machine(db: ftll.store.Db, dir: str, members: Vec<ftll.protocol.Repository>) -> bool needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    for machine in machines(db)? {
+        let log = machine.log.value
+        if db.optional("SELECT machine FROM mirrors WHERE log=?1", [.Text(log.clone())])? != .Some(machine.id.value.clone()) { continue }
+        let mirror = ftll.store.open_mirror(mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        let together = for member in members {
+            if mirror.project(member.project.value)?.is_none() { break false }
+        } else { true }
+        if together { return true }
+    }
+    false
+}
+
+priv fn settings_reply(values: ftll.protocol.settings.Values) -> str {
+    std.json.encode(ftll.protocol.settings.Reply.Values { values: values.clone() })
+}
+
+pub fn settings_request(db: ftll.store.Db, dir: str, id: str, command: ftll.protocol.settings.Command, now: i64) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    if command is .Get { return settings_reply(settings(db)?) }
+    let .Set { key, level, value, expect } = command else { fail unsupported() }
+    let _ = ftll.protocol.settings.check_set(key, level, value) catch {
+        ftll.protocol.settings.Invalid { message } => fail Rejected { code: "bad_request", message: message.clone() }
+    }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.optional("SELECT reply FROM settings_receipts WHERE request=?1", [.Text(id.clone())])? is .Some(json) {
+        let saved = std.json.decode<ftll.protocol.settings.Values>(json) catch { _ => fail .Invalid }
+        db.commit()?
+        return settings_reply(saved)
+    }
+    let values = settings(db)?
+    if expect is .Some(rev) {
+        if rev != values.rev {
+            fail Rejected { code: "conflict", message: "settings changed since you looked (revision ${values.rev} now, not $rev); read them again" }
+        }
+    }
+    let location = std.json.encode(level)
+    if value is .Some(item) {
+        if values.get(key, level).is_none() && values.len() >= ftll.protocol.settings.MAX_ENTRIES {
+            fail Rejected { code: "bad_request", message: "a construct keeps at most ${ftll.protocol.settings.MAX_ENTRIES} values" }
+        }
+        if key == ftll.protocol.settings.REPOSITORIES {
+            let members = ftll.protocol.settings.repositories(item) catch { _ => fail bad_request() }
+            if !members.is_empty() && !common_machine(db, dir, members)? {
+                fail Rejected { code: "bad_request", message: "Register every repository on at least one common machine" }
+            }
+        }
+        let _ = db.execute("INSERT OR REPLACE INTO settings_values(key,level,value) VALUES(?1,?2,?3)", [.Text(key.clone()), .Text(location), .Text(item.encode())])?
+    } else {
+        let _ = db.execute("DELETE FROM settings_values WHERE key=?1 AND level=?2", [.Text(key.clone()), .Text(location)])?
+    }
+    values.put(key, level, value)
+    values.rev += 1
+    let _ = db.execute("INSERT OR REPLACE INTO settings_rev(id,rev) VALUES(1,?1)", [.Integer(values.rev.to_i64())])?
+    let _ = db.execute("INSERT INTO settings_receipts(request,reply,at) VALUES(?1,?2,?3)", [.Text(id.clone()), .Text(std.json.encode(values)), .Integer(now)])?
+    let _ = db.execute("DELETE FROM settings_receipts WHERE at<?1", [.Integer(std.i64.saturating_sub(now, 7 * DAY_MS))])?
+    db.commit()?
+    settings_reply(values)
+}

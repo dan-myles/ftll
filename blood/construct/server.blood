@@ -17,7 +17,7 @@ priv fn answer(state: State) -> str fails { Rejected } {
     }
 }
 
-pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener: Option<view Listener>) -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
+pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener: Option<view Listener>) -> str needs { Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let envelope = std.json.Value.parse(payload) catch { _ => fail bad_request() }
     let id = field(envelope, "id")?
     let .Some(request) = envelope.get_view("request") else { fail bad_request() }
@@ -27,12 +27,20 @@ pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener
     if tag == "machine.list" {
         return std.json.encode(ftll.protocol.CoreReply.Machines { machines: machines(db)? })
     }
-    if tag.starts_with("device.") {
+    if tag == "settings.get" || tag == "settings.set" {
+        let .Some(server) = listener else { fail unsupported() }
+        let command = std.json.decode<ftll.protocol.settings.Command>(request.encode()) catch { _ => fail bad_request() }
+        return settings_request(db, server.dir, id, command, now)?
+    }
+    if tag == "device.list" || tag == "device.approve" || tag == "device.pair" || tag == "device.revoke" {
         let .Some(server) = listener else { fail unsupported() }
         let command = std.json.decode<ftll.protocol.machine.Command>(request.encode()) catch { _ => fail bad_request() }
         return device_request(db, server, caller, command, now)?
     }
-    if tag != "project.add" && tag != "scratch.create" { fail unsupported() }
+    if tag != "project.add" && tag != "scratch.create" {
+        let .Some(server) = listener else { fail unsupported() }
+        return server.subjects.dispatch(caller, id, request)?
+    }
     if outbox_state(db, id)? is .Some(state) { return answer(state)? }
     let list = machines(db)?
     let target = home_machine(list, .None)?
@@ -58,7 +66,7 @@ priv fn now_ms() -> i64 needs { std.sys.Clock } {
     std.time.wall_ns() / 1000000
 }
 
-priv fn respond(db: ftll.store.Db, caller: Caller, id: u64, bytes: Vec<u8>, listener: Listener) -> ftll.link.Frame needs { ftll.store.Sqlite, std.sys.Clock, ftll.link.OpenSsl, std.sys.Random } {
+priv fn respond(db: ftll.store.Db, caller: Caller, id: u64, bytes: Vec<u8>, listener: Listener) -> ftll.link.Frame needs { Handlers, ftll.store.Sqlite, std.sys.Clock, ftll.link.OpenSsl, std.sys.Random } {
     try {
         let text = std.text.from_utf8(bytes) catch { _ => fail bad_request() }
         let reply = route(db, caller, text, now_ms(), .Some(listener))?
@@ -69,7 +77,7 @@ priv fn respond(db: ftll.store.Db, caller: Caller, id: u64, bytes: Vec<u8>, list
     }
 }
 
-pub fn serve_client(db: ftll.store.Db, stream: ftll.link.Stream, peer: Peer, listener: Listener) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError, ftll.store.Error } {
+pub fn serve_client(db: ftll.store.Db, stream: ftll.link.Stream, peer: Peer, listener: Listener) needs { Handlers, ftll.store.Sqlite, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError, ftll.store.Error } {
     let welcome = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: listener.name.clone(), machine: .Some(ftll.protocol.MachineId { value: listener.name.clone() }), max_frame: ftll.protocol.MAX_FRAME_BYTES.to_u32(), log: .Some(ftll.protocol.LogId { value: db.log()? }) }
     let caller: Option<Caller> = .None
     let hello = stream.accept(welcome) { h =>

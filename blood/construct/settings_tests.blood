@@ -1,0 +1,20 @@
+namespace ftll.construct
+
+test "settings receipts survive a later change and a stale revision rolls back" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let command = std.json.decode<ftll.protocol.settings.Command>(r#"{"command":"settings.set","key":"threads.slots","level":{"on":"machine","machine":"home"},"value":4,"expect":0}"#)?
+        let first = settings_request(db, "", "first", command, 1)?
+        let stale = try { let _ = settings_request(db, "", "stale", command, 2)?; false } catch {
+            Rejected { code: "conflict", .. } => true
+            _ => ?
+        }
+        assert stale
+        let clear = std.json.decode<ftll.protocol.settings.Command>(r#"{"command":"settings.set","key":"threads.slots","level":{"on":"machine","machine":"home"},"value":null,"expect":1}"#)?
+        let _ = settings_request(db, "", "next", clear, 3)?
+        assert settings_request(db, "", "first", command, 4)? == first
+        assert settings(db)?.rev == 2
+        assert settings(db)?.is_empty()
+    }
+}

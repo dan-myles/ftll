@@ -8,6 +8,8 @@ pub struct Listener {
     pub identity: ftll.link.ServerIdentity
     pub endpoint: ftll.link.Endpoint
     pub name: str
+    pub subjects: Subjects
+    priv dir: str
     priv local: str
     priv fingerprint: Vec<u8>
 }
@@ -24,10 +26,10 @@ pub fn Listener.open(dir: str, endpoint: ftll.link.Endpoint, name: str) -> Liste
             move token
         }
     }
-    Listener { identity, endpoint: endpoint.clone(), name: name.clone(), local, fingerprint }
+    Listener { subjects: Subjects.new(), dir: dir.clone(), identity, endpoint: endpoint.clone(), name: name.clone(), local, fingerprint }
 }
 
-pub fn Listener.serve(listener: Listener, db: ftll.store.Db, fd: view std.os.Fd) needs { Socket, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.link.LinkError, ftll.store.Error, std.os.Errno } {
+pub fn Listener.serve(listener: Listener, db: ftll.store.Db, fd: view std.os.Fd) needs { Handlers, Socket, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.link.LinkError, ftll.store.Error, std.os.Errno } {
     let raw = fd.borrow().raw_fd()
     std.os.set_nonblocking(fd)?
     let result = std.os.term_poll(raw, std.os.POLLIN, 10000)
@@ -44,7 +46,7 @@ pub fn Listener.serve(listener: Listener, db: ftll.store.Db, fd: view std.os.Fd)
     serve_client(db, stream, Peer { remote, secure }, listener)?
 }
 
-pub fn Listener.accept(listener: Listener, db: ftll.store.Db, socket: std.os.Fd) needs { Socket, std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { std.sys.IoError, ftll.store.Error } {
+pub fn Listener.accept(listener: Listener, db: ftll.store.Db, socket: std.os.Fd) needs { Handlers, Socket, std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { std.sys.IoError, ftll.store.Error } {
     let fd = std.sys.Net.accept(socket)?
     defer std.sys.Net.close_quiet(move fd)
     listener.serve(db, fd) catch {

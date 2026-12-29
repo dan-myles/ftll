@@ -9,3 +9,24 @@ test "a duplicate command cannot replace its handler or register any other route
     assert subjects.owner("b") == .None
     assert subjects.listeners("e") == ["one"]
 }
+
+priv layer Inspect: Handlers {
+    fn handle(subject: str, work: Work) -> str fails { Rejected } {
+        if work is .Command { request, device: .Some(client), .. } {
+            return "$subject/$request/$client"
+        }
+        fail bad_request()
+    }
+}
+
+test "subject commands carry the authenticated device and cannot bypass scopes" {
+    provide { Inspect } {
+        let subjects = Subjects.new()
+        subjects.register(Subject { name: "catalog", steps: [], commands: ["secret.create"], events: [], jobs: [] })?
+        let request = std.json.Value.parse(r#"{"kind":"command","command":"secret.create","device":"owner"}"#)?
+        let reader: Caller = .Device { id: "reader", scopes: ["read"] }
+        assert (try subjects.dispatch(reader, "a", request)).is_err()
+        let admin: Caller = .Device { id: "admin", scopes: ["read","admin"] }
+        assert subjects.dispatch(admin, "b", request)? == "catalog/b/admin"
+    }
+}
