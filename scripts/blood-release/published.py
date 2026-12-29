@@ -28,6 +28,16 @@ RELEASES = {
 }
 
 
+def baseline(value):
+    # A verified cache can outlive both the release and its Git tag.
+    if value in RELEASES or value == "latest-rust":
+        return value
+    if value >= "v0.3.0-nightly.202612190317.g496f79d" and re.fullmatch(
+            r"v0\.3\.0-nightly\.[0-9]{12}\.g[0-9a-f]{7}", value):
+        return value
+    raise argparse.ArgumentTypeError("Expected a published protocol-156 nightly or a known stable tag")
+
+
 def recent_rust():
     # A Rust nightly can still ship between the first rehearsal and cutover.
     # After cutover, never substitute a Blood nightly for the Rust baseline.
@@ -136,7 +146,7 @@ def catch_up(stack, peer, remote, folder, tag, old, server, client, stream):
 def run(stack, home, old, args):
     print("Starting", old, flush=True)
     rust = published(args.cache / old, old, home)
-    protocol = RELEASES[old]
+    protocol = RELEASES.get(old, 156)
     build = home / "candidate"
     build.mkdir()
     server, api, public = publish(stack, home, args.dist, args.tag)
@@ -274,20 +284,29 @@ if __name__ == "__main__":
     parser.add_argument("dist", type=Path)
     parser.add_argument("--tag", default="v99.0.0")
     parser.add_argument("--cache", type=Path, default=Path("target/r1/published"))
-    parser.add_argument("--old", choices=[*RELEASES, "latest-rust"], action="append")
+    parser.add_argument("--old", type=baseline, action="append")
+    parser.add_argument("--catalog-only", action="store_true",
+                        help="check the catalog against a verified nightly without installing a service")
     args = parser.parse_args()
     args.dist = args.dist.resolve()
     args.cache = args.cache.resolve()
     signal.signal(signal.SIGALRM, wire["timeout"])
-    selected = args.old or [*RELEASES, "latest-rust"]
+    selected = args.old or (["latest-rust"] if args.catalog_only else [*RELEASES, "latest-rust"])
     if "latest-rust" in selected:
         latest = recent_rust()
         print("Latest published Rust baseline", latest, flush=True)
-        RELEASES[latest] = 156
         selected = [latest if tag == "latest-rust" else tag for tag in selected]
     for old in dict.fromkeys(selected):
         signal.alarm(480)
         with ExitStack() as stack:
             home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
-            run(stack, home, old, args)
+            if args.catalog_only:
+                from catalog_roundtrip import run as roundtrip
+                if RELEASES.get(old, 156) != 156:
+                    parser.error("The catalog check requires a protocol-156 nightly")
+                candidate = home / "candidate"
+                candidate.mkdir()
+                roundtrip(published(args.cache / old, old, home), unpack(args.dist, candidate))
+            else:
+                run(stack, home, old, args)
         signal.alarm(0)

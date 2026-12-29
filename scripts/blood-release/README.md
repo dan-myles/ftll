@@ -139,70 +139,30 @@ update can overwrite FTLL.app.prev. For a return to Rust after two builds:
 
 See the rollback limits below before opening newer data with Rust.
 
-## Additional signing and watchdog checks
+## Catalog and installer checks
 
-Only a debug Rust build accepts a disposable verification key. Use it with
-its matching ftll-desktop for these checks. Its version string can match an
-older release even when its protocol and database schema are newer.
+Use the same release directory as above. The catalog check runs without
+a login service or OpenCode. It uses a verified published CLI, a loopback
+Executor and disposable credentials.
 
 ```sh
-export BLOOD_JOBS=3
-rust="$HOME/.ftll-coord/ref/bin/ftll"
+python3 -B scripts/blood-release/published.py "$dir/good" --catalog-only --old latest-rust
 scripts/blood-release/install-test.sh "$dir/good" v99.0.0
 blood/client/fixtures/check-release.sh "$dir/good/FTLL-macos-arm64.zip"
-python3 scripts/blood-release/rehearse.py "$rust" "$dir/good" --app
-python3 scripts/blood-release/rehearse.py "$rust" "$dir/good"
-scripts/blood-release/fail-start.sh "$dir/broken"
-python3 scripts/blood-release/rehearse.py "$rust" "$dir/broken" --expect rollback
-python3 scripts/blood-release/rehearse.py "$rust" --fleet
-python3 scripts/blood-release/rehearse.py "$rust" "$dir/good" --service
-python3 scripts/blood-release/rehearse.py "$rust" "$dir/broken" --service --expect rollback
-python3 -Bu scripts/blood-release/automatic.py
 ```
 
-To check the catalog across a rollback without installing an update, run
+Save the exact tag and the four files for the last protocol-156 nightly
+before it expires. Keep the CLI archive, Mac zip, SHA256SUMS and
+SHA256SUMS.minisig together under `CACHE/TAG/` outside the checkout.
+For offline checks, pass `--cache CACHE --old TAG` to published.py or
+desktop.py. Use the full tag, never a version inferred from the filename.
+The installer fixture checks the signature, a changed archive and recovery
+from a failed launch.
 
-```sh
-blood build ftll.cli.main --dev -o "$dir/ftll"
-python3 -B scripts/blood-release/catalog_roundtrip.py "$rust" "$dir/ftll"
-```
-
-In a disposable home, Rust creates a sealed endpoint, a vault secret, a
-global rule and an app on a loopback Executor stand-in. Blood rotates the
-secret and registers a second app. Rust reopens the same folder, then Blood
-opens it again. Each run calls the original deployed URLs against an
-authenticated local MCP server. The check also scans Blood backups for
-plaintext fixture values, restores one while stopped, then opens it in
-Blood and Rust and calls both URLs again. No provider or OpenCode
-installation is needed.
-
-For a nightly, pass the same tag to build.sh, install-test.sh and
-`rehearse.py --tag v99.0.0-nightly.202612290317.gabcdef0`. The client
-fixture uses version 99.0.0. It rejects a bad signature and a changed zip,
-restores the original app on a launch failure, then opens the new desktop
-directly in snapshot mode. The separate --app check starts with Rust inside
-FTLL.app and verifies the installed bundle, the previous copy and a snapshot launched
-through macOS Launch Services.
-
-The signed handoff also carries the catalog fixture through the watchdog.
-It checks the original gateway, rotates its vault secret on Blood, deploys
-a second app and calls both URLs from Rust after reverting the executable.
-
-The local server binds loopback. Rust creates a project, a thread, an endpoint
-account and a paired satellite. The rehearsal requests a signed fleet update,
-waits for the watchdog and checks identities over protocol 156. The failed
-build stops after opening the database and before announcing readiness. The
-fleet build compiles the disposable public key into a temporary source copy.
-After one satellite returns on Blood, the check stops the Construct, ages the
-rollout history seven days and reconnects the second satellite after restart.
-
-The --service runs install a temporary launchd job under a random label
-and remove it on exit. They compile Blood 98.0.0 with a disposable public key
-and use that build to manage a separate copy of the service executable.
-They check that --check leaves the PID alone, reject an invalid signature,
-then install the signed release. The new ready PID must match launchd and
-the original machine and project must come back on the expected version.
-For a nightly, the stable check must also ignore the candidate.
+The first CLI registers one app. The candidate rotates a secret and adds
+a second app. Both CLIs must still reach both URLs. The check scans a
+backup for plaintext secrets, restores it, starts the candidate and then
+reopens it with the published CLI.
 
 ## Rollback limits
 
@@ -234,8 +194,13 @@ a moved thread with its earlier context and local edit. Rust undid a
 two-repository restore made by Blood. Blood saw both recovered edits with
 the original Git heads and indexes.
 
-The live catalog can return directly to Rust. Before exporting a Rust-only
-catalog offline, open it once in Blood to seal the gateway tokens. A restored
+The live catalog can return directly to Rust. Published Rust reads the
+48-character gateway token directly from the live catalog. If a future
+release replaces it with a vault reference, Rust will no longer recognize
+the deployed URLs. Every registered app will lose access on downgrade
+until its original token is restored or the app is registered again.
+
+Before exporting a Rust-only catalog offline, open it once in Blood to seal the gateway tokens. A restored
 Blood snapshot needs one Blood startup with the matching vault before Rust
 can use those URLs. Allow RAM for a copy of the commander database while
 backing up legacy registrations. Protect Rust backups as credentials because
