@@ -95,6 +95,17 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
             }
             let _ = area_result(mut desk, origin, .Stored(origin.serial, move blob))
         }
+        .Unreachable(origin, request, command) => {
+            for i in 0..desk.pages.len() {
+                if desk.pages[i].state.transcript.host != origin.window || desk.pages[i].state.thread != origin.thread { continue }
+                let .Some(sent) = desk.pages[i].state.pending_submit else { return }
+                if sent.serial != origin.serial || sent.editing.is_some() { return }
+                let original = sent.clone()
+                ftll.ui.reject(mut desk.pages[i].state, origin.serial, "The machine is offline.")
+                ftll.ui.offer_offline(mut desk.pages[i].state, move request, move command, move original)
+                return
+            }
+        }
         .Failed(origin, reason) => {
             if local_failed(mut desk, origin, reason.clone()) { return }
             if area_result(mut desk, origin, .Failed(origin.serial, reason.clone())) { return }
@@ -111,7 +122,9 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
                 if desk.pages[i].state.preferences.host.pending.get_view(origin.serial) is .Some(.Resend(id)) {
                     let key = id.clone()
                     if reply is .Core(.Queued) { ftll.ui.preference_result(mut desk.pages[i].state, origin.serial, .Queued(move key)) }
-                    else { ftll.ui.preference_failed(mut desk.pages[i].state, origin.serial, "Could not confirm the queued message") }
+                    else if reply is .Core(.MessageSent { .. } | .MessageQueued { .. }) {
+                        ftll.ui.preference_result(mut desk.pages[i].state, origin.serial, .Completed)
+                    } else { ftll.ui.preference_failed(mut desk.pages[i].state, origin.serial, "Could not confirm the message") }
                     return
                 }
                 if desk.pages[i].state.area_pending.remove(origin.serial) is .Some(area) {

@@ -124,7 +124,15 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
         let compact = width > 0.0 && width < ftll.design.CODE_INSPECTOR
         v.row("controls", ui.Box { h: .Fixed(ftll.design.SIZE_SEND), align: .Center, gap: if compact { ftll.design.SPACE_X1 } else { ftll.design.SPACE_X2 } }) { mut v =>
             icon_button(mut v, t, "attach", ftll.design.GLYPH_PLUS, "Attach files", .Attach)
-            let name = if app.model.is_empty() || (compact && app.model.len() > 12) { "Model" } else { app.model.clone() }
+            let name = if app.model.is_empty() { "Model" } else { app.model.clone() }
+            if compact && v.measure_text(name, t.font(ftll.design.TEXT_UI)) > 142.0 {
+                for part in app.model.split("/") { if !part.is_empty() { name = part.clone() } }
+                let end = name.floor_char_boundary(std.num.min(name.len(), 64))
+                while end > 0 && v.measure_text(name[0..end], t.font(ftll.design.TEXT_UI)) > 128.0 {
+                    end = name.floor_char_boundary(end - 1)
+                }
+                if end < name.len() { name = name[0..end].clone(); name.push("…") }
+            }
             ftll.design.composer_choice(mut v, t, "model", name, "", app.models.picker == .Model)
             v.on_click(.Picker(.Model))
             v.describe_label("Choose a model")
