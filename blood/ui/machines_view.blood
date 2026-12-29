@@ -34,7 +34,7 @@ pub fn machines_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
             let name = side_machine_name(app,.Some(target.clone()))
             v.row("preparing-checkout",ui.Box { min_h: ftll.design.SIZE_BAR, align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X5,0.0) }) { mut v =>
                 ftll.design.mark(mut v,t,"status",.Running)
-                ftll.design.label(mut v,t,"message","Preparing $repo on $name",ftll.design.TEXT_UI,t.ink2)
+                ftll.design.label(mut v,t,"message",if t.language == .Spanish { "Preparando $repo en $name" } else { "Preparing $repo on $name" },ftll.design.TEXT_UI,t.ink2)
             }
         }
         v.row("nav", ui.Box { align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X4, ftll.design.SPACE_X2) }) { mut v =>
@@ -92,13 +92,13 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
                 let detail = c.detail.clone()
                 if c.command is .Provision(.Add) && s.fleet is .Some(f) && f.rent is .Some(r) {
                     let p = r.provider
-                    detail.push(" ${machine_cost(rental_remaining(p))} left of ${machine_cost(p.guard.monthly_cap_micro_dollars)} this month before pending reservations.")
+                    detail.push(if t.language == .Spanish { " Quedan ${machine_cost(rental_remaining(p))} de ${machine_cost(p.guard.monthly_cap_micro_dollars)} este mes sin contar las reservas pendientes." } else { " ${machine_cost(rental_remaining(p))} left of ${machine_cost(p.guard.monthly_cap_micro_dollars)} this month before pending reservations." })
                 }
                 if c.command is .Machine(.DeviceRevoke { device }) && s.fleet is .Some(f) {
                     for d in f.devices {
                         if d.id != device || d.status != .Active { continue }
                         if d.links == 1 { detail.push(" This closes 1 active link.") }
-                        else if d.links > 1 { detail.push(" This closes all ${d.links} active links.") }
+                        else if d.links > 1 { detail.push(if t.language == .Spanish { " Se cerrarán los ${d.links} enlaces activos." } else { " This closes all ${d.links} active links." }) }
                     }
                 }
                 v.col("summary",ui.Box { gap: ftll.design.SPACE_X4 }) { mut v =>
@@ -171,7 +171,7 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
                 ftll.design.label(mut v,t,"purpose","Your construct runs threads here.",ftll.design.TEXT_UI,t.ink2)
                 ftll.design.label(mut v,t,"summary","${f.machines.len()} machines, $online online",ftll.design.TEXT_CAPTION,t.ink2)
             } else {
-                ftll.design.paragraph(mut v,t,"title","Connected to your construct on ${f.commander}",t.ink,ftll.design.BRAND_PAGE_TITLE)
+                ftll.design.paragraph(mut v,t,"title",if t.language == .Spanish { "Conectado a tu constructo en ${f.commander}" } else { "Connected to your construct on ${f.commander}" },t.ink,ftll.design.BRAND_PAGE_TITLE)
                 ftll.design.label(mut v,t,"summary","Construct · $online online",ftll.design.TEXT_UI,t.ink2)
             }
         }
@@ -229,7 +229,7 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
                     if entry.host is .Some(h) { machine_roles(t, m, h, f.admin, mut v) }
                     machine_health(app, entry, mut v)
                     let count = counts.lookup(m.id.value) ?? 0
-                    if count > 0 { machine_button(mut v,t,"threads",if count == 1 { "1 thread" } else { "$count threads" },.Threads(m.id.value.clone())) }
+                    if count > 0 { machine_button(mut v,t,"threads",t.count(count, "thread", "threads"),.Threads(m.id.value.clone())) }
                 }
             }
         }
@@ -238,9 +238,9 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
     for d in f.devices {
         if d.status != .Active || d.role != .Client { continue }
         v.row("client-${d.id.value}", ui.Box { align: .Center }) { mut v =>
-            ftll.design.row(mut v, t, "name", d.name, ftll.design.Row { glyph: ftll.design.GLYPH_LAPTOP, detail: if d.links == 0 { t.word("Client · Offline") } else if d.links == 1 { t.word("Client · 1 link") } else { "Client · ${d.links} links" } })
+            ftll.design.row(mut v, t, "name", d.name, ftll.design.Row { glyph: ftll.design.GLYPH_LAPTOP, detail: if d.links == 0 { t.word("Client · Offline") } else if d.links == 1 { t.word("Client · 1 link") } else { if t.language == .Spanish { "Cliente · Enlaces: ${d.links}" } else { "Client · ${d.links} links" } } })
             if f.admin && f.you != .Some(d.id.clone()) {
-                ask_machine(mut v, t, "disconnect", t.word("Disconnect"), "Disconnect ${d.name}?", t.word("This revokes access. The client must pair again to reconnect."), .Machine(.DeviceRevoke { device: d.id.clone() }))
+                ask_machine(mut v, t, "disconnect", t.word("Disconnect"), if t.language == .Spanish { "¿Desconectar ${d.name}?" } else { "Disconnect ${d.name}?" }, t.word("This revokes access. The client must pair again to reconnect."), .Machine(.DeviceRevoke { device: d.id.clone() }))
             }
         }
     }
@@ -256,24 +256,24 @@ priv fn machine_health(app: App, entry: ftll.protocol.machine.FleetMachine, mut 
     if preparing_checkout(app) is .Some((target,repo)) && m.id == target {
         v.row("preparing",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.mark(mut v,t,"status",.Running)
-            ftll.design.label(mut v,t,"message","Preparing $repo",ftll.design.TEXT_UI,t.ink)
+            ftll.design.label(mut v,t,"message",if t.language == .Spanish { "Preparando $repo" } else { "Preparing $repo" },ftll.design.TEXT_UI,t.ink)
         }
     }
     if m.status == .Offline {
-        let age = if m.last_seen > 0 && app.now_ms >= m.last_seen { "Last seen ${(app.now_ms-m.last_seen)/60000} min ago. " } else { "" }
-        ftll.design.paragraph(mut v, t, "offline", "${age}Check the agent and its network connection.", t.ink3, ftll.design.TEXT_UI)
+        let age = if m.last_seen > 0 && app.now_ms >= m.last_seen { if t.language == .Spanish { "Última conexión hace ${(app.now_ms-m.last_seen)/60000} min. " } else { "Last seen ${(app.now_ms-m.last_seen)/60000} min ago. " } } else { "" }
+        ftll.design.paragraph(mut v, t, "offline", if t.language == .Spanish { "${age}Comprueba el agente y su conexión de red." } else { "${age}Check the agent and its network connection." }, t.ink3, ftll.design.TEXT_UI)
     } else if m.load is .Some(load) {
-        ftll.design.label(mut v, t, "runs", "${load.running_runs} running", ftll.design.TEXT_FIGURE, t.ink2)
+        ftll.design.label(mut v, t, "runs", if t.language == .Spanish { "${load.running_runs} en ejecución" } else { "${load.running_runs} running" }, ftll.design.TEXT_FIGURE, t.ink2)
     }
     if m.diverged is .Some(d) { ftll.design.paragraph(mut v, t, "diverged", d.reason, t.failure) }
     if entry.config is .Some(c) && !c.in_sync {
-        ftll.design.paragraph(mut v, t, "config", c.error.clone() ?? "Waiting for loadout revision ${c.wanted.value}.", if c.error.is_some() { t.failure } else { t.ink2 }, ftll.design.TEXT_UI)
+        ftll.design.paragraph(mut v, t, "config", c.error.clone() ?? if t.language == .Spanish { "Esperando la revisión ${c.wanted.value} del equipamiento." } else { "Waiting for loadout revision ${c.wanted.value}." }, if c.error.is_some() { t.failure } else { t.ink2 }, ftll.design.TEXT_UI)
     }
     if entry.backend is .Some(b) && b.healthy && b.version is .Some(version) && !b.supported.is_empty() && !b.supported.contains(version) {
         ftll.design.paragraph(mut v,t,"mismatch","${b.id} $version is outside the supported versions (${std.text.join(b.supported,", ")}). Run checks to review the update.",t.failure)
     }
     if entry.backend is .Some(b) && !b.healthy {
-        ftll.design.paragraph(mut v, t, "backend", b.error.clone() ?? "Check the ${b.id} installation.", t.failure)
+        ftll.design.paragraph(mut v, t, "backend", b.error.clone() ?? if t.language == .Spanish { "Comprueba la instalación de ${b.id}." } else { "Check the ${b.id} installation." }, t.failure)
     }
     if entry.host is .Some(h) {
         for i in 0..h.problems.len() { ftll.design.paragraph(mut v, t, "issue-$i", h.problems[i], t.failure, ftll.design.TEXT_UI) }
@@ -300,7 +300,7 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
         let peak = 4u32
         for runs in entry.history { peak = std.num.max(peak, runs) }
         let minutes = entry.history.len()*ftll.protocol.machine.HISTORY_STEP_SECS/60
-        ftll.design.heading(mut v, t, "history", "Active runs · Last $minutes min")
+        ftll.design.heading(mut v, t, "history", if t.language == .Spanish { "Ejecuciones activas · Últimos $minutes min" } else { "Active runs · Last $minutes min" })
         v.row("samples", ui.Box { h: .Fixed(36.0), gap: 3.0 }) { mut v =>
             for i in 0..entry.history.len() {
                 let n = entry.history[i]
@@ -309,7 +309,7 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
                 v.col_ix(i, ui.Box { h: .Fill, justify: .End }) { mut v =>
                     v.rect("bar", ui.Box { w: .Fill, h: .Fixed(h), style: v.style(ui.Style { bg: .Some(ink) }) })
                 }
-                v.describe_label("$n active runs")
+                v.describe_label(if t.language == .Spanish { "Ejecuciones activas: $n" } else { "$n active runs" })
             }
         }
     }
@@ -322,13 +322,13 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
     }
     if !repos.is_empty() { ftll.design.paragraph(mut v, t, "projects", "Projects · ${std.text.join(repos,", ")}", t.ink2) }
     if entry.config is .Some(config) {
-        let applied = if config.applied is .Some(rev) { "Applied ${rev.value}" } else { t.word("No revision reported") }
-        ftll.design.row(mut v, t, "revision", t.word("Loadout"), ftll.design.Row { detail: applied, meta: "Wanted ${config.wanted.value}" })
+        let applied = if config.applied is .Some(rev) { if t.language == .Spanish { "Aplicada ${rev.value}" } else { "Applied ${rev.value}" } } else { t.word("No revision reported") }
+        ftll.design.row(mut v, t, "revision", t.word("Loadout"), ftll.design.Row { detail: applied, meta: if t.language == .Spanish { "Deseada ${config.wanted.value}" } else { "Wanted ${config.wanted.value}" } })
         if config.took is .Some(took) {
             let result = match took {
                 .Live => t.word("Applied without restarting")
                 .Restarted => t.word("Restarted the backend")
-                .RestartWaiting { runs } => "Waiting for $runs active runs before restarting"
+                .RestartWaiting { runs } => if t.language == .Spanish { "Esperando a que terminen las ejecuciones activas ($runs) para reiniciar" } else { "Waiting for $runs active runs before restarting" }
                 .NoBackend => t.word("No backend is running")
             }
             ftll.design.paragraph(mut v,t,"effect",result,t.ink2)
@@ -362,7 +362,7 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
                 let finding = report.findings[i]
                 ftll.design.paragraph(mut v, t, "result-$i", finding.sentence, if finding.verdict == .Fail { t.failure } else { t.ink2 })
                 if f.admin && finding.fix is .Some(.InstallOpencode { version }) {
-                    ask_machine(mut v, t, "fix-$i", t.word("Install OpenCode"), "Install OpenCode $version?", "FTLL will install this version on $name.", .Update(.Opencode { machine: m.id.clone(), version: version.clone() }))
+                    ask_machine(mut v, t, "fix-$i", t.word("Install OpenCode"), if t.language == .Spanish { "¿Instalar OpenCode $version?" } else { "Install OpenCode $version?" }, if t.language == .Spanish { "FTLL instalará esta versión en $name." } else { "FTLL will install this version on $name." }, .Update(.Opencode { machine: m.id.clone(), version: version.clone() }))
                 }
             }
         }
@@ -373,16 +373,16 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
     }
     if !f.admin { return }
     if m.diverged.is_some() {
-        ask_machine(mut v, t, "remirror", t.word("Rebuild mirror"), "Rebuild the mirror for $name?", t.word("The Construct will replace its copy with the log on this machine. Any history found only in the mirror will be lost."), .Machine(.Remirror { machine: m.id.clone() }))
+        ask_machine(mut v, t, "remirror", t.word("Rebuild mirror"), if t.language == .Spanish { "¿Reconstruir la réplica de $name?" } else { "Rebuild the mirror for $name?" }, t.word("The Construct will replace its copy with the log on this machine. Any history found only in the mirror will be lost."), .Machine(.Remirror { machine: m.id.clone() }))
     }
     if online && !home && f.software is .Some(software) && ftll.protocol.build_of(software) is .Some(wanted) && ftll.protocol.build_of(m.software) is .Some(have) && wanted != have {
-        ask_machine(mut v, t, "upgrade", t.word("Update machine"), "Update $name?", t.word("FTLL will copy the Construct’s build to this machine and restart its agent. Active connections may drop."), .Update(.Machine { machine: m.id.clone() }))
+        ask_machine(mut v, t, "upgrade", t.word("Update machine"), if t.language == .Spanish { "¿Actualizar $name?" } else { "Update $name?" }, t.word("FTLL will copy the Construct’s build to this machine and restart its agent. Active connections may drop."), .Update(.Machine { machine: m.id.clone() }))
     }
     if can_transfer(app, f, app.thread, m.id) && app.side.list.index.lookup(app.thread) is .Some(index) {
         let thread = app.side.list.rows[index].data
         let interrupt = thread.status.is_running() || app.run.is_some()
         let warning = if interrupt { t.word("This interrupts the current run before transferring the thread.") } else { t.word("The thread will pause while FTLL transfers it.") }
-        ask_machine(mut v, t, "move", t.word("Move current thread"), "Move “${thread.title}” to $name?", "$warning If the session cannot travel, the new machine continues from a brief.", .Transfer(.Move { thread: thread.id.clone(), to: m.id.clone(), interrupt }))
+        ask_machine(mut v, t, "move", t.word("Move current thread"), if t.language == .Spanish { "¿Mover «${thread.title}» a $name?" } else { "Move “${thread.title}” to $name?" }, if t.language == .Spanish { "$warning Si la sesión no se puede trasladar, la nueva máquina continuará desde un resumen." } else { "$warning If the session cannot travel, the new machine continues from a brief." }, .Transfer(.Move { thread: thread.id.clone(), to: m.id.clone(), interrupt }))
     }
     let heading = false
     for row in app.side.list.rows {
@@ -404,7 +404,7 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
     }
     for d in f.devices {
         if d.role == .Satellite && d.name == m.name && d.status == .Active {
-            ask_machine(mut v, t, "disconnect", t.word("Disconnect"), "Disconnect $name?", t.word("This machine must pair again to reconnect. Its threads stay readable here. Files remain on the machine."), .Machine(.DeviceRevoke { device: d.id.clone() }))
+            ask_machine(mut v, t, "disconnect", t.word("Disconnect"), if t.language == .Spanish { "¿Desconectar $name?" } else { "Disconnect $name?" }, t.word("This machine must pair again to reconnect. Its threads stay readable here. Files remain on the machine."), .Machine(.DeviceRevoke { device: d.id.clone() }))
             break
         }
     }

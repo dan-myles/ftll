@@ -153,7 +153,7 @@ priv fn review_table(p: Preferences, status: ftll.protocol.UpdateStatus, fleet: 
             let row = fleet.participants[i-1]
             name = row.name.clone()
             detail = match row.target {
-                .Construct => "${p.construct} · Construct"
+                .Construct => if t.language == .Spanish { "${p.construct} · Constructo" } else { "${p.construct} · Construct" }
                 .Satellite => t.word("Satellite")
                 .Client { device } => if p.fleet.you == .Some(device.clone()) { t.word("This app") } else { t.word("Client") }
             }
@@ -188,7 +188,7 @@ priv fn review_table(p: Preferences, status: ftll.protocol.UpdateStatus, fleet: 
             if retry is .Some(cmd) {
                 v.spacer("retry-gap", .Fixed(ftll.design.SPACE_X2), .Hug)
                 ftll.design.button(mut v, t, "retry", t.word("Retry"), .Preferences(.ReviewCommand(cmd.clone())))
-                v.describe_click_label("Retry update on $name")
+                v.describe_click_label(if t.language == .Spanish { "Reintentar actualización en $name" } else { "Retry update on $name" })
             }
         }
         ftll.design.rule(mut v, t, "rule-$i")
@@ -217,14 +217,14 @@ priv fn update_sheet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
     let count = total - current
     let moving = live && moving_update(status, false)
     let title = if changed { t.word("The available release changed") } else if failures == 1 { t.word("One machine needs attention") }
-        else if failures > 1 { "$failures machines need attention" } else if moving { t.word("Updating machines") }
+        else if failures > 1 { if t.language == .Spanish { "Máquinas que requieren atención: $failures" } else { "$failures machines need attention" } } else if moving { t.word("Updating machines") }
         else if live || count == 0 { t.word("Fleet versions") } else { t.word("Update all machines") }
     let subtitle = if changed { t.word("Close this sheet and review the new version before updating.") }
-        else if failures == 1 { "$current of $total machines are on $version. Retry $failed separately." }
+        else if failures == 1 { if t.language == .Spanish { "$current de $total máquinas usan $version. Reintenta por separado en $failed." } else { "$current of $total machines are on $version. Retry $failed separately." } }
         else if moving { t.word("You can close this window. Updates will continue in the background.") }
-        else if live || count == 0 { "$current of $total machines are on $version." }
-        else if ours { "$count updates available. This Mac is already on $version." }
-        else { "Update $count machines to FTLL $version." }
+        else if live || count == 0 { if t.language == .Spanish { "$current de $total máquinas usan $version." } else { "$current of $total machines are on $version." } }
+        else if ours { if t.language == .Spanish { "Actualizaciones disponibles: $count. Este Mac ya usa $version." } else { "$count updates available. This Mac is already on $version." } }
+        else { if t.language == .Spanish { "Actualizar $count máquinas a FTLL $version." } else { "Update $count machines to FTLL $version." } }
     let apply = !changed && !live && count > 0 && status.unsupported.is_none()
     let actions = !changed && live && !p.services.pending_update
     let panel = v.style(ui.Style { overlay: true, blocks_input: true, ..ftll.design.surface(t, .Float) })
@@ -250,17 +250,17 @@ priv fn update_sheet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
                     if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
                     if apply {
                         ftll.design.row(mut v, t, "order", t.word("Each machine waits for running threads and builds to finish"),
-                            ftll.design.Row { detail: "${p.construct} updates first, then idle satellites. Other Macs ask before restarting the app." })
+                            ftll.design.Row { detail: if t.language == .Spanish { "Primero se actualiza ${p.construct} y luego los satélites inactivos. Los otros Mac preguntan antes de reiniciar la aplicación." } else { "${p.construct} updates first, then idle satellites. Other Macs ask before restarting the app." } })
                     }
                     for i in 0..fleet.participants.len() {
                         let member = fleet.participants[i]
                         let .Failed { reason } = member.progress else { continue }
                         let selected = review.selected == .Some(member.target.clone()) && review.logs.is_some()
                         v.row("failure-$i", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-                            ftll.design.row(mut v, t, "reason", "${member.name} couldn’t update", ftll.design.Row { detail: reason.clone() })
+                            ftll.design.row(mut v, t, "reason", if t.language == .Spanish { "No se pudo actualizar ${member.name}" } else { "${member.name} couldn’t update" }, ftll.design.Row { detail: reason.clone() })
                             if actions && !selected {
                                 ftll.design.button(mut v, t, "logs", t.word("View logs"), .Preferences(.ReviewCommand(.Logs { version: version.clone(), target: member.target.clone() })))
-                                v.describe_click_label("View update logs for ${member.name}")
+                                v.describe_click_label(if t.language == .Spanish { "Ver registros de actualización de ${member.name}" } else { "View update logs for ${member.name}" })
                             }
                         }
                         if selected && review.logs is .Some(entries) {

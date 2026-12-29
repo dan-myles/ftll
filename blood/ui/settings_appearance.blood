@@ -138,7 +138,7 @@ priv fn backdrop_choices(value: std.json.Value, t: ftll.design.Theme, mut v: ui.
                 ftll.design.label(mut v, t, "name", label, ftll.design.TEXT_UI, if selected { t.ink } else { t.ink2 })
             }
             v.on_click(.Preferences(.Set("appearance.backdrop", .Some(.Str { value: names[i].clone() }))))
-            v.describe_click_label(if selected { "$label, selected" } else { label.clone() })
+            v.describe_click_label(if selected { if t.language == .Spanish { "$label, seleccionado" } else { "$label, selected" } } else { label.clone() })
         }
     }
 }

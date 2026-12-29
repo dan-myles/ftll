@@ -78,7 +78,7 @@ priv fn backup_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         v.col("heading", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.label(mut v, t, "title", t.word("Backups"), ftll.design.BRAND_PAGE_TITLE, t.ink)
             v.describe_heading()
-            ftll.design.paragraph(mut v, t, "about", if first { t.word("Copies stay on the machine running your construct.") } else { "Stored on $host with your projects and settings." }, t.ink2)
+            ftll.design.paragraph(mut v, t, "about", if first { t.word("Copies stay on the machine running your construct.") } else { if t.language == .Spanish { "Se guarda en $host con tus proyectos y ajustes." } else { "Stored on $host with your projects and settings." } }, t.ink2)
         }
         if !first { backup_now(mut v, t, running) }
     }
@@ -89,22 +89,22 @@ priv fn backup_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         let keep = p.synced.resolve(d.key, .None, .None).value.as_i64() ?? 7
         v.row("retention", ui.Box { min_h: ftll.design.SIZE_SWARM_AGENT, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
             ftll.design.row(mut v, t, "label", d.title, ftll.design.Row { detail: if first { t.word("Maximum number of local copies.") } else { t.word("Remove older copies after this many backups.") } })
-            ftll.design.button(mut v, t, "keep", if keep == 1 { "1 backup" } else { "$keep backups" }, .Preferences(.Menu(d.key.clone())))
-            v.describe_click_label("Keep $keep backups")
+            ftll.design.button(mut v, t, "keep", t.count(keep.to_u64(), "backup", "backups"), .Preferences(.Menu(d.key.clone())))
+            v.describe_click_label(if t.language == .Spanish { if keep == 1 { "Conservar 1 copia" } else { "Conservar $keep copias" } } else { "Keep $keep backups" })
         }
         if p.menu == d.key {
             v.row("choices", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
                 v.spacer("space", .Fill, .Hug)
                 for count in [7i64, 14i64, 30i64] {
                     ftll.design.button(mut v, t, "keep-$count", "$count", .Preferences(.Set(d.key.clone(), .Some(std.json.Value.from_i64(count)))))
-                    v.describe_click_label("Keep $count backups")
+                    v.describe_click_label(if t.language == .Spanish { if count == 1 { "Conservar 1 copia" } else { "Conservar $count copias" } } else { "Keep $count backups" })
                 }
             }
             setting_row(p, d, t, mut v)
         }
     }
     let .Some(status) = p.services.backup else { return }
-    if status.error is .Some(error) { ftll.design.paragraph(mut v, t, "failure", "The last backup failed. $error", t.failure) }
+    if status.error is .Some(error) { ftll.design.paragraph(mut v, t, "failure", if t.language == .Spanish { "Falló la última copia de seguridad. $error" } else { "The last backup failed. $error" }, t.failure) }
     if status.progress is .Some(progress) && progress.total > 0 && running {
         ftll.design.meter(mut v, t, "progress", progress.completed.to_f32() / progress.total.to_f32(), t.live, t.line)
     }
@@ -119,7 +119,7 @@ priv fn backup_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if first {
         ftll.design.rule(mut v, t, "first-line")
         v.row("first", ui.Box { align: .Center, min_h: ftll.design.SIZE_RAIL }) { mut v =>
-            ftll.design.row(mut v, t, "empty", t.word("No backups yet"), ftll.design.Row { detail: "Create the first copy on $host now." })
+            ftll.design.row(mut v, t, "empty", t.word("No backups yet"), ftll.design.Row { detail: if t.language == .Spanish { "Crea la primera copia en $host ahora." } else { "Create the first copy on $host now." } })
             backup_now(mut v, t, false)
         }
     }
@@ -140,7 +140,7 @@ priv fn backup_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             if copies.exporting == entry.name { ftll.design.label(mut v, t, "exporting", t.word("Exporting…"), ftll.design.TEXT_UI, t.ink2) }
             else if p.fleet.loaded && p.fleet.admin && copies.exporting.is_empty() && !copies.saving {
                 ftll.design.button(mut v, t, "export", t.word("Export"), .Preferences(.Service(.Backup(.Export { name: entry.name.clone() }))))
-                v.describe_click_label("Export ${entry.name}")
+                v.describe_click_label(if t.language == .Spanish { "Exportar ${entry.name}" } else { "Export ${entry.name}" })
             }
         }
     }

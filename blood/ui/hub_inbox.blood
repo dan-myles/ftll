@@ -32,7 +32,7 @@ priv fn hub_inbox(app: App, mut v: ui.View<Msg>) {
                 detail: request_origin(app.side.list, row), status: .Some(.Waiting), height: 64.0
             })
             v.on_click(.Hub(.SelectTicket(.Some(row.revision))))
-            v.describe_click_label("Answer ${row.title}")
+            v.describe_click_label(if t.language == .Spanish { "Responder a ${row.title}" } else { "Answer ${row.title}" })
         }
         if count == 0 {
             ftll.design.label(mut v, t, "quiet", if app.files.loaded { t.word("All caught up") } else { t.word("Loading inbox…") }, ftll.design.FONT_BODY, t.ink2)

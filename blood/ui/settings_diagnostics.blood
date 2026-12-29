@@ -121,7 +121,7 @@ priv fn health_report(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>)
                     ftll.design.mark(mut v, t, "mark", status)
                     ftll.design.paragraph(mut v, t, "text", finding.sentence, t.ink)
                     if online && !busy && p.fleet.admin && finding.fix is .Some(.InstallOpencode { version }) {
-                        ftll.design.button(mut v, t, "fix", "Install OpenCode $version", .Preferences(.Health(.Fix(m.id.clone(), report.at_, version.clone()))))
+                        ftll.design.button(mut v, t, "fix", if t.language == .Spanish { "Instalar OpenCode $version" } else { "Install OpenCode $version" }, .Preferences(.Health(.Fix(m.id.clone(), report.at_, version.clone()))))
                     }
                 }
             }

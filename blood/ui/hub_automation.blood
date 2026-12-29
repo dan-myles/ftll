@@ -174,7 +174,7 @@ priv fn rules_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.paragraph(mut v, t, "url", "$base${ftll.protocol.automation.HOOK_PREFIX}${hook.id.value}", t.ink)
             ftll.design.button(mut v, t, "address", t.word("Copy address"), .Hub(.Rule(.CopyHook(false))))
         } else {
-            ftll.design.paragraph(mut v, t, "path", "On the Construct, use ${ftll.protocol.automation.HOOK_PREFIX}${hook.id.value}", t.ink)
+            ftll.design.paragraph(mut v, t, "path", if t.language == .Spanish { "En el constructo, usa ${ftll.protocol.automation.HOOK_PREFIX}${hook.id.value}" } else { "On the Construct, use ${ftll.protocol.automation.HOOK_PREFIX}${hook.id.value}" }, t.ink)
         }
         ftll.design.button(mut v, t, "token", t.word("Copy secret"), .Hub(.Rule(.CopyHook(true))))
         ftll.design.button(mut v, t, "done", t.word("Done"), .Hub(.Rule(.Dismiss)))
@@ -382,9 +382,9 @@ priv fn rule_schedule_view(app: App, mut v: ui.View<Msg>) {
                 v.row("days", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
                     for day in ftll.protocol.automation.Weekday.all() {
                         let selected = form.weekdays.contains(day)
-                        ftll.design.chip(mut v, t, day.short(), day.short(), if selected { .Focus } else { .Rest }, if selected { ftll.design.GLYPH_CHECK } else { "" })
+                        ftll.design.chip(mut v, t, day.short(), t.word(day.short()), if selected { .Focus } else { .Rest }, if selected { ftll.design.GLYPH_CHECK } else { "" })
                         v.on_click(.Hub(.Rule(.Weekday(day))))
-                        v.describe_click_label("${day.short()} selected $selected")
+                        v.describe_click_label(if t.language == .Spanish { "${t.word(day.short())}, ${if selected { "seleccionado" } else { "sin seleccionar" }}" } else { "${day.short()} selected $selected" })
                     }
                 }
                 if form.weekdays.is_empty() { ftll.design.label(mut v, t, "daily", t.word("Every day"), ftll.design.TEXT_UI, t.ink2) }

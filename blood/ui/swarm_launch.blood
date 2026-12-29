@@ -164,7 +164,7 @@ priv fn launch_view(app: App, mut v: ui.View<Msg>, form: BatchForm) {
                     v.row("actions", ui.Box { gap: 12.0 }) { mut v =>
                         v.spacer("space", .Fill, .Hug)
                         ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Construct(.Launch(.Cancel)), ftll.design.Button { tone: .Quiet })
-                        let title = if (try batch_tasks(app, form)) is .Ok(tasks) && !tasks.is_empty() { "Start ${tasks.len()} threads" } else { t.word("Start batch") }
+                        let title = if (try batch_tasks(app, form)) is .Ok(tasks) && !tasks.is_empty() { if t.language == .Spanish { "Iniciar ${tasks.len()} hilos" } else { "Start ${tasks.len()} threads" } } else { t.word("Start batch") }
                         ftll.design.button(mut v, t, "start", title, .Construct(.Launch(.Submit)), ftll.design.Button { tone: .Primary })
                     }
                 } else { ftll.design.label(mut v, t, "busy", t.word("Starting batch…"), ftll.design.TEXT_UI, t.ink2) }
@@ -215,7 +215,7 @@ priv fn launch_fields(app: App, mut v: ui.View<Msg>, form: BatchForm) {
             for i in 0..tasks.len() {
                 let key = tasks[i].key
                 let prompt = form.briefs.get(key) ?? ""
-                ftll.design.field(mut v, t, "brief-$i", "Custom instructions for $key", prompt, |move text| .Construct(.Launch(.Override(key.clone(), move text))))
+                ftll.design.field(mut v, t, "brief-$i", if t.language == .Spanish { "Instrucciones para $key" } else { "Custom instructions for $key" }, prompt, |move text| .Construct(.Launch(.Override(key.clone(), move text))))
             }
         }
     }

@@ -42,7 +42,7 @@ priv fn machine_panel(app: App, mut v: ui.View<Msg>) {
                     if lease.thread != app.thread || lease.expires <= app.now_ms { continue }
                     shown = true
                     if lease.id == s.lease { device_view(app,f,lease,true,mut v) }
-                    else { machine_button(mut v,t,lease.id,"Open ${lease.model}",.Watch(lease.id.clone())) }
+                    else { machine_button(mut v,t,lease.id,if t.language == .Spanish { "Abrir ${lease.model}" } else { "Open ${lease.model}" },.Watch(lease.id.clone())) }
                 }
                 if !shown { ftll.design.paragraph(mut v,t,"empty",t.word("No active device leases on this thread."),t.ink2) }
             }
@@ -55,7 +55,7 @@ priv fn machine_threads(app: App, mut v: ui.View<Msg>) {
     let id = ftll.protocol.MachineId { value: app.machines.threads_on.clone() }
     let label = side_machine_name(app,.Some(id.clone()))
     v.col("threads",ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
-        machine_heading(t,"Threads on $label",mut v)
+        machine_heading(t,if t.language == .Spanish { "Hilos en $label" } else { "Threads on $label" },mut v)
         v.scroll("list",ui.Box { max_h: std.num.max(90.0,v.height()-164.0) }) { mut v =>
             let shown = false
             for row in app.side.list.rows {
@@ -85,9 +85,9 @@ priv fn machine_connect(app: App, mut v: ui.View<Msg>) {
     let name = ob.nearby.get_cloned(ob.selected) ?? t.word("the Construct")
     let nearby = !ob.nearby.is_empty()
     v.col("connect",ui.Box { pad: ui.Insets.all(28.0), gap: if nearby && !waiting { 20.0 } else { 16.0 } }) { mut v =>
-        machine_heading(t,if waiting { "Waiting for $name" } else if nearby { t.word("Nearby constructs") } else { t.word("Connect to a construct") },mut v)
+        machine_heading(t,if waiting { if t.language == .Spanish { "Esperando a $name" } else { "Waiting for $name" } } else if nearby { t.word("Nearby constructs") } else { t.word("Connect to a construct") },mut v)
         if waiting {
-            ftll.design.paragraph(mut v,t,"approve","Check these words on $name, then approve this Mac there.",t.ink)
+            ftll.design.paragraph(mut v,t,"approve",if t.language == .Spanish { "Comprueba estas palabras en $name y aprueba allí este Mac." } else { "Check these words on $name, then approve this Mac there." },t.ink)
             ftll.design.phrase(mut v,t,"words",ob.phrase)
             ftll.design.label(mut v,t,"status",t.word("Waiting for approval…"),ftll.design.TEXT_UI,t.ink2)
         } else {
@@ -136,14 +136,14 @@ priv fn machine_move_menu(app: App, mut v: ui.View<Msg>) {
         let ready = !s.selected.is_empty() && can_transfer(app,f,app.thread,target)
         let warning = if busy { t.word("The current run will be interrupted.") } else { t.word("Sending pauses during the move.") }
         let help = if !app.composer.queue.is_empty() { t.word("Send or remove queued messages before moving this thread.") }
-            else if !s.selected.is_empty() && !thread_host_issue(app,target).is_empty() { "$name is unavailable. Reconnect it or choose another machine." }
-            else if ready { "$warning If the session cannot travel, $name will continue from a brief." } else { t.word("Choose an online machine with access to this project.") }
+            else if !s.selected.is_empty() && !thread_host_issue(app,target).is_empty() { if t.language == .Spanish { "$name no está disponible. Reconéctala o elige otra máquina." } else { "$name is unavailable. Reconnect it or choose another machine." } }
+            else if ready { if t.language == .Spanish { "$warning Si la sesión no se puede trasladar, $name continuará desde un resumen." } else { "$warning If the session cannot travel, $name will continue from a brief." } } else { t.word("Choose an online machine with access to this project.") }
         ftll.design.paragraph(mut v,t,"help",help,t.ink2)
         if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"issue",s.error,t.failure) }
         ftll.design.rule(mut v,t,"line")
         v.row("actions",ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.button(mut v,t,"cancel",t.word("Cancel"),.CloseArea(.Sheet),ftll.design.Button { tone: .Quiet })
-            ftll.design.button(mut v,t,"confirm",if ready { "Move to $name" } else { t.word("Move") },.Machines(.MoveNow(app.thread.clone(),target,busy)),ftll.design.Button { tone: .Primary, look: if ready && s.pending == 0 { .Rest } else { .Disabled } })
+            ftll.design.button(mut v,t,"confirm",if ready { if t.language == .Spanish { "Mover a $name" } else { "Move to $name" } } else { t.word("Move") },.Machines(.MoveNow(app.thread.clone(),target,busy)),ftll.design.Button { tone: .Primary, look: if ready && s.pending == 0 { .Rest } else { .Disabled } })
         }
     }
 }

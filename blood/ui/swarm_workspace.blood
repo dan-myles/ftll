@@ -92,22 +92,22 @@ priv fn captain_session(mut v: ui.View<Msg>, t: ftll.design.Theme, cap: ftll.pro
     ftll.design.label(mut v, t, "placement", t.word("Runs on"), ftll.design.FONT_SUBHEAD, t.ink)
     let lead = if cap.machine is .Some(machine) { machine.value.clone() } else { t.word("Any machine") }
     if cap.model is .Some(model) { lead.push(" · $model") }
-    ftll.design.paragraph(mut v, t, "lead", "Captain · $lead", t.ink)
+    ftll.design.paragraph(mut v, t, "lead", if t.language == .Spanish { "Capitán · $lead" } else { "Captain · $lead" }, t.ink)
     let crew = match cap.runs_on {
         .Any => t.word("Any machine")
         .Machines { machines } => std.text.join([id.value.clone() for id in machines], ", ")
     }
-    ftll.design.paragraph(mut v, t, "placement-crew", "Crew · $crew", t.ink)
-    ftll.design.label(mut v, t, "turns", "${cap.turns} of ${cap.settings.rotate_turns()} turns", ftll.design.TEXT_CAPTION, t.ink2)
+    ftll.design.paragraph(mut v, t, "placement-crew", if t.language == .Spanish { "Equipo · $crew" } else { "Crew · $crew" }, t.ink)
+    ftll.design.label(mut v, t, "turns", if t.language == .Spanish { "${cap.turns} de ${cap.settings.rotate_turns()} turnos" } else { "${cap.turns} of ${cap.settings.rotate_turns()} turns" }, ftll.design.TEXT_CAPTION, t.ink2)
     ftll.design.label(mut v, t, "activity", t.word("Recent activity"), ftll.design.FONT_SUBHEAD, t.ink)
     if !cap.pending.is_empty() {
-        let title = if cap.pending.len() == 1 { cap.pending[0].summary.clone() } else { "${cap.pending.len()} events" }
+        let title = if cap.pending.len() == 1 { cap.pending[0].summary.clone() } else { if t.language == .Spanish { "Eventos: ${cap.pending.len()}" } else { "${cap.pending.len()} events" } }
         ftll.design.row(mut v, t, "pending", title, ftll.design.Row { detail: t.word("Queued for the next wake"), status: .Some(.Waiting) })
     }
     for i in 0..std.num.min(8, cap.wakes.len()) {
         let wake = cap.wakes[i]
         let title = if wake.events == 1 && !wake.summaries.is_empty() { wake.summaries[0].clone() }
-            else if wake.events == 1 { "1 event" } else { "${wake.events} events" }
+            else { t.count(wake.events.to_u64(), "event", "events") }
         let state = match wake.state { .Sending => t.word("Waking"), .Sent => t.word("Sent"), .Done => t.word("Handled"), .Failed => t.word("Delivery failed") }
         let mark: ftll.design.Status = match wake.state { .Sending | .Sent => .Running, .Done => .Done, .Failed => .Failed }
         let detail = if now >= wake.at_ { "$state · ${side_age(now, wake.at_)}" } else { state.clone() }
@@ -169,19 +169,19 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
         }
     }
     if owner is .Named && (app.construct.swarm.tab == 0 || app.construct.swarm.tab == 4) && app.construct.swarm.board is .Some(board) && board.total > 0 {
-        ftll.design.button(mut v, t, "issues", "In progress · ${board.total}", .Construct(.Swarm(.Tab(3))))
+        ftll.design.button(mut v, t, "issues", if t.language == .Spanish { "En curso · ${board.total}" } else { "In progress · ${board.total}" }, .Construct(.Swarm(.Tab(3))))
         crew_tasks(mut v, t, board)
     }
-    let summary = if crew.len() == 1 { "1 agent" } else { "${crew.len()} agents" }
+    let summary = t.count(crew.len(), "agent", "agents")
     if owner is .Named { captain } {
         for cap in app.construct.hubs.captains {
             if cap.id != captain { continue }
             if cap.issues == 1 { summary.push(" · 1 open task") }
-            else if cap.issues > 1 { summary.push(" · ${cap.issues} open tasks") }
+            else if cap.issues > 1 { summary.push(if t.language == .Spanish { " · Tareas abiertas: ${cap.issues}" } else { " · ${cap.issues} open tasks" }) }
             break
         }
     }
-    if waiting > 0 { summary.push(" · $waiting waiting on you") }
+    if waiting > 0 { summary.push(if t.language == .Spanish { " · Pendientes: $waiting" } else { " · $waiting waiting on you" }) }
     ftll.design.label(mut v, t, "count", summary, ftll.design.TEXT_UI, t.ink2)
     ftll.design.label(mut v, t, "agents", t.word("Agents"), ftll.design.FONT_SUBHEAD, t.ink)
     v.col("crew", ui.Box {}) { mut v =>
@@ -217,7 +217,7 @@ priv fn crew_tasks(mut v: ui.View<Msg>, t: ftll.design.Theme, board: ftll.protoc
         ftll.design.row(mut v, t, "task-${task.seq}", task.title, ftll.design.Row { detail })
         if task.lease is .Some(lease) {
             v.on_click(.WatchThread(lease.thread.clone()))
-            v.describe_click_label("Open ${lease.title} working on ${task.title}")
+            v.describe_click_label(if t.language == .Spanish { "Abrir ${lease.title}, que trabaja en ${task.title}" } else { "Open ${lease.title} working on ${task.title}" })
         }
     }
 }

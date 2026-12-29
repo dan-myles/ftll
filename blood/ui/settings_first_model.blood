@@ -71,6 +71,6 @@ priv fn first_model_line(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Ms
     if p.first_model.is_empty() || p.synced.get("models.default", .Global) != .Some(.Str { value: p.first_model.clone() }) { return }
     let short = if (try p.first_model.split_once("/")) is .Ok(parts) { parts.after.clone() } else { p.first_model.clone() }
     let detail = if t.language == .Spanish { "Los hilos nuevos usan $short. Puedes cambiarlo en Ajustes, Chat." }
-        else { "New threads use $short. Change it in Settings, Chat." }
+        else { if t.language == .Spanish { "Los hilos nuevos usan $short. Puedes cambiarlo en Ajustes, Chat." } else { "New threads use $short. Change it in Settings, Chat." } }
     ftll.design.paragraph(mut v, t, "new-model", detail, t.ink2)
 }

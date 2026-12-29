@@ -34,7 +34,7 @@ priv fn worker_cell(p: Preferences, machine: ftll.protocol.machine.Machine, inde
         if cap.key == duty && cap.state == .Unavailable {
             let reason = cap.reason.clone() ?? t.word("Unavailable on this machine")
             ftll.design.paragraph(mut v, t, "unavailable", reason, t.ink3, ftll.design.FONT_CAPTION)
-            v.describe_label("$title on $name · $reason")
+            v.describe_label(if t.language == .Spanish { "$title en $name · $reason" } else { "$title on $name · $reason" })
             return
         }
         if !carrier.is_empty() && cap.key == carrier {
@@ -43,7 +43,7 @@ priv fn worker_cell(p: Preferences, machine: ftll.protocol.machine.Machine, inde
                 .Installing => t.word("Installing…")
                 .Failed => cap.reason.clone() ?? t.word("Didn’t install")
                 .Unavailable => cap.reason.clone() ?? ""
-                .Available => if cap.version is .Some(version) { "Version $version" } else { "" }
+                .Available => if cap.version is .Some(version) { if t.language == .Spanish { "Versión $version" } else { "Version $version" } } else { "" }
                 .Off => ""
             }
         }
@@ -54,12 +54,12 @@ priv fn worker_cell(p: Preferences, machine: ftll.protocol.machine.Machine, inde
     let figure = worker_label(host, machine, index, on)
     v.row("state", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
         if p.fleet.admin {
-            ftll.design.switch(mut v, t, "enabled", "$title on $name", on, .Preferences(.Duty(key.clone(), level.clone(), .Some(!on))), .Compact)
+            ftll.design.switch(mut v, t, "enabled", if t.language == .Spanish { "$title en $name" } else { "$title on $name" }, on, .Preferences(.Duty(key.clone(), level.clone(), .Some(!on))), .Compact)
         }
         ftll.design.label(mut v, t, "count", figure, ftll.design.TEXT_UI, if on { t.ink } else { t.ink2 })
         if index == 0 && p.fleet.admin {
             v.on_click(.Preferences(.ThreadCapacity(machine.id.clone())))
-            v.describe_click_label("Threads at once on $name · $figure")
+            v.describe_click_label(if t.language == .Spanish { "Hilos simultáneos en $name · $figure" } else { "Threads at once on $name · $figure" })
         }
     }
     if !note.is_empty() { ftll.design.paragraph(mut v, t, "note", note, if failed { t.failure } else { t.ink2 }, ftll.design.FONT_CAPTION) }
@@ -67,7 +67,7 @@ priv fn worker_cell(p: Preferences, machine: ftll.protocol.machine.Machine, inde
         ftll.design.label(mut v, t, "own", t.word("Set here"), ftll.design.FONT_CAPTION, t.ink2)
         if p.fleet.admin {
             ftll.design.button(mut v, t, "inherit", t.word("Use default"), .Preferences(.Duty(key.clone(), level.clone(), .None)), ftll.design.Button { tone: .Quiet })
-            v.describe_click_label("Use default for $title on $name")
+            v.describe_click_label(if t.language == .Spanish { "Usar valor predeterminado de $title en $name" } else { "Use default for $title on $name" })
         }
     }
 }
@@ -115,7 +115,7 @@ priv fn tool_matrix(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                             let on = p.synced.resolve(key, .None, .None).value.as_bool() ?? false
                             v.row("default", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
                                 if p.fleet.admin {
-                                    ftll.design.switch(mut v, t, "enabled", "$title on every machine", on, .Preferences(.Duty(key.clone(), .Global, .Some(!on))), .Compact)
+                                    ftll.design.switch(mut v, t, "enabled", if t.language == .Spanish { "$title en todas las máquinas" } else { "$title on every machine" }, on, .Preferences(.Duty(key.clone(), .Global, .Some(!on))), .Compact)
                                 }
                                 ftll.design.label(mut v, t, "value", if on { t.word("On") } else { t.word("Off") }, ftll.design.TEXT_UI, t.ink)
                             }
@@ -131,7 +131,7 @@ priv fn tool_matrix(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     v.row("footer", ui.Box { align: .Center }) { mut v =>
         ftll.design.label(mut v, t, "hint", t.word("Unavailable on this machine"), ftll.design.TEXT_UI, t.ink2)
         v.spacer("gap", .Fill, .Hug)
-        ftll.design.label(mut v, t, "online", if online == 1 { "1 machine online" } else { "$online machines online" }, ftll.design.TEXT_CODE, t.live)
+        ftll.design.label(mut v, t, "online", if online == 1 { t.word("1 machine online") } else { if t.language == .Spanish { "$online máquinas en línea" } else { "$online machines online" } }, ftll.design.TEXT_CODE, t.live)
     }
 }
 

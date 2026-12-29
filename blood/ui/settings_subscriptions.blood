@@ -21,13 +21,13 @@ priv fn subscription_usage(p: Preferences, a: ftll.protocol.credential.Account, 
             let window = match meter.window {
                 .Rolling => t.word("Rolling"), .Weekly => t.word("Weekly"), .Monthly => t.word("Monthly"), .Budget => t.word("Budget"), .Requests => t.word("Request rate"), .Tokens => "Tokens"
             }
-            let note = "$window · $percent% used"
+            let note = if t.language == .Spanish { "$window · $percent % usado" } else { "$window · $percent% used" }
             if limited { note.push(" · Limit reached") }
             else if percent >= 80 { note.push(" · Near limit") }
             if meter.resets_at is .Some(reset) && reset > now && now >= 0 {
                 let minutes = (reset - now) / 60000
-                if minutes >= 60 { note.push(" · Resets in ${minutes / 60} h") }
-                else if minutes > 0 { note.push(" · Resets in $minutes min") }
+                if minutes >= 60 { note.push(if t.language == .Spanish { " · Se restablece en ${minutes / 60} h" } else { " · Resets in ${minutes / 60} h" }) }
+                else if minutes > 0 { note.push(if t.language == .Spanish { " · Se restablece en $minutes min" } else { " · Resets in $minutes min" }) }
                 else { note.push(" · Resets in under a minute") }
             }
             ftll.design.paragraph(mut v, t, "meter-$i", note, if limited { t.signal } else { t.ink2 }, ftll.design.TEXT_UI)
@@ -42,7 +42,7 @@ priv fn subscriptions_view(p: Preferences, now: i64, t: ftll.design.Theme, mut v
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.label(mut v, t, "title", t.word("Subscriptions"), ftll.design.BRAND_PAGE_TITLE, t.ink)
             v.describe_heading()
-            ftll.design.paragraph(mut v, t, "detail", "Add as many accounts as you like. Your Construct stores them on ${p.construct}.", t.ink2)
+            ftll.design.paragraph(mut v, t, "detail", if t.language == .Spanish { "Añade tantas cuentas como quieras. El constructo las guarda en ${p.construct}." } else { "Add as many accounts as you like. Your Construct stores them on ${p.construct}." }, t.ink2)
         }
         ftll.design.button(mut v, t, "add", t.word("Add account"), login_msg(.List), ftll.design.Button { tone: .Primary })
     }
@@ -67,14 +67,14 @@ priv fn subscriptions_view(p: Preferences, now: i64, t: ftll.design.Theme, mut v
                 }
                 if a.state is .NeedsSignIn || a.state is .Expiring {
                     ftll.design.button(mut v, t, "renew", t.word("Sign in again"), login_msg(.Renew(a.id.clone())))
-                    v.describe_label("Sign in to $title again")
+                    v.describe_label(if t.language == .Spanish { "Volver a iniciar sesión en $title" } else { "Sign in to $title again" })
                 }
                 if a.active != .Some(true) {
                     ftll.design.button(mut v, t, "activate", t.word("Make active"), vault_msg(.Activate(a.id.clone())), ftll.design.Button { tone: .Quiet })
-                    v.describe_label("Make $title active")
+                    v.describe_label(if t.language == .Spanish { "Activar $title" } else { "Make $title active" })
                 }
                 ftll.design.button(mut v, t, "manage", t.word("Manage"), vault_msg(.Manage(a.id.clone())), ftll.design.Button { tone: .Quiet })
-                v.describe_label("Manage $title")
+                v.describe_label(if t.language == .Spanish { "Gestionar $title" } else { "Manage $title" })
             }
         }
     }

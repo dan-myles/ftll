@@ -38,10 +38,10 @@ priv fn resolved_config(mut s: MachinesArea, value: ftll.protocol.config.Effecti
 priv fn machine_config(app: App, c: ftll.protocol.config.MachineState, admin: bool, mut v: ui.View<Msg>) {
     let t = app.theme
     if c.applied_at is .Some(at) && at > 0 && at <= app.now_ms {
-        ftll.design.label(mut v,t,"when","Last applied ${(app.now_ms-at)/60000} min ago",ftll.design.TEXT_UI,t.ink2)
+        ftll.design.label(mut v,t,"when",if t.language == .Spanish { "Última aplicación hace ${(app.now_ms-at)/60000} min" } else { "Last applied ${(app.now_ms-at)/60000} min ago" },ftll.design.TEXT_UI,t.ink2)
     }
     if c.error_at is .Some(at) && at > 0 && at <= app.now_ms && c.error.is_some() {
-        ftll.design.label(mut v,t,"failed","Failed ${(app.now_ms-at)/60000} min ago",ftll.design.TEXT_UI,t.failure)
+        ftll.design.label(mut v,t,"failed",if t.language == .Spanish { "Falló hace ${(app.now_ms-at)/60000} min" } else { "Failed ${(app.now_ms-at)/60000} min ago" },ftll.design.TEXT_UI,t.failure)
     }
     if c.in_sync { return }
     let facts: Vec<str> = []
@@ -50,8 +50,8 @@ priv fn machine_config(app: App, c: ftll.protocol.config.MachineState, admin: bo
     for kind in kinds { facts.push("${c.items.lookup(kind) ?? 0} $kind") }
     if !facts.is_empty() { ftll.design.paragraph(mut v,t,"counts","Wanted · ${std.text.join(facts,", ")}",t.ink2) }
     if !admin { return }
-    if c.applied_hash is .Some(hash) { ftll.design.paragraph(mut v,t,"applied","Applied hash · $hash",t.ink2,ftll.design.TEXT_FIGURE) }
-    if !c.wanted_hash.is_empty() { ftll.design.paragraph(mut v,t,"wanted","Wanted hash · ${c.wanted_hash}",t.ink2,ftll.design.TEXT_FIGURE) }
+    if c.applied_hash is .Some(hash) { ftll.design.paragraph(mut v,t,"applied",if t.language == .Spanish { "Hash aplicado · $hash" } else { "Applied hash · $hash" },t.ink2,ftll.design.TEXT_FIGURE) }
+    if !c.wanted_hash.is_empty() { ftll.design.paragraph(mut v,t,"wanted",if t.language == .Spanish { "Hash deseado · ${c.wanted_hash}" } else { "Wanted hash · ${c.wanted_hash}" },t.ink2,ftll.design.TEXT_FIGURE) }
     if app.machines.config is .Some(diff) && diff.ready && diff.id == c.machine.value && diff.wanted == c.wanted_hash {
         ftll.design.heading(mut v,t,"items",t.word("Wanted configuration"))
         ftll.design.paragraph(mut v,t,"note",t.word("Only the current configuration is available. FTLL has no item history for the applied revision."),t.ink2)

@@ -156,12 +156,12 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
                             if entries.is_empty() { ftll.design.paragraph(mut v,t,"none-$i",t.word("No update events recorded."),t.ink3) }
                             for j in 0..entries.len() {
                                 let event = entries[j]
-                                let ago = if app.now_ms >= event.at { " · ${(app.now_ms-event.at)/1000} s ago" } else { "" }
-                                ftll.design.row(mut v,t,"event-$i-$j",update_progress(event.progress),ftll.design.Row { meta: "Attempt ${event.attempt}$ago" })
+                                let ago = if app.now_ms >= event.at { if t.language == .Spanish { " · Hace ${(app.now_ms-event.at)/1000} s" } else { " · ${(app.now_ms-event.at)/1000} s ago" } } else { "" }
+                                ftll.design.row(mut v,t,"event-$i-$j",update_progress(event.progress),ftll.design.Row { meta: if t.language == .Spanish { "Intento ${event.attempt}$ago" } else { "Attempt ${event.attempt}$ago" } })
                             }
                         }
                         if m.progress is .Failed && f.admin {
-                            ask_machine(mut v, t, "retry-$i", t.word("Retry"), "Retry on ${m.name}?", "This retries the update to ${plan.version}. The target may restart.", .Update(.Retry { version: plan.version.clone(), target: m.target.clone(), attempt: m.attempt }))
+                            ask_machine(mut v, t, "retry-$i", t.word("Retry"), if t.language == .Spanish { "¿Reintentar en ${m.name}?" } else { "Retry on ${m.name}?" }, if t.language == .Spanish { "Se reintentará la actualización a ${plan.version}. La máquina puede reiniciarse." } else { "This retries the update to ${plan.version}. The target may restart." }, .Update(.Retry { version: plan.version.clone(), target: m.target.clone(), attempt: m.attempt }))
                         }
                     }
                 }
@@ -171,7 +171,7 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
                 }
                 if status.available is .Some(update) && f.admin && status.fleet.is_none() && status.unsupported.is_none() {
                     ftll.design.paragraph(mut v, t, "notes", update.notes, t.ink2)
-                    ask_machine(mut v, t, "install", t.word("Review update"), "Update fleet to ${update.version}?", t.word("This updates the Construct and participating machines. Connections may drop as they restart."), .Update(.Fleet { version: update.version.clone() }))
+                    ask_machine(mut v, t, "install", t.word("Review update"), if t.language == .Spanish { "¿Actualizar la flota a ${update.version}?" } else { "Update fleet to ${update.version}?" }, t.word("This updates the Construct and participating machines. Connections may drop as they restart."), .Update(.Fleet { version: update.version.clone() }))
                 }
             }
         }
@@ -189,11 +189,11 @@ priv fn pending_machines(f: ftll.protocol.machine.Fleet, t: ftll.design.Theme, m
                 ftll.design.label(mut v,t,"name",d.name,ftll.design.TEXT_UI_STRONG,t.ink)
                 if v.width() > 860.0 { ftll.design.label(mut v,t,"role",if d.role == .Satellite { t.word("Wants to join as a machine") } else { t.word("Wants to connect as a client") },ftll.design.TEXT_UI,t.ink2) }
                 v.spacer("fill",.Fill,.Hug)
-                ask_machine(mut v, t, "deny", t.word("Deny"), "Deny ${d.name}?", t.word("This cancels the pairing request."), .Machine(.DeviceRevoke { device: d.id.clone() }))
+                ask_machine(mut v, t, "deny", t.word("Deny"), if t.language == .Spanish { "¿Rechazar a ${d.name}?" } else { "Deny ${d.name}?" }, t.word("This cancels the pairing request."), .Machine(.DeviceRevoke { device: d.id.clone() }))
                 if d.phrase is .Some(words) && !words.is_empty() {
                     let scopes = [scope.name() for scope in d.scopes]
                     let access = if scopes.is_empty() { if d.role == .Satellite { t.word("This satellite will join your fleet.") } else { t.word("This client will connect to the Construct.") } } else { "Requested access · ${std.text.join(scopes,", ")}." }
-                    ask_machine(mut v, t, "allow", t.word("Compare phrase"), "Let ${d.name} join?", "Compare these six words with ${d.name}. Only approve if they match in this order. $access", .Machine(.DeviceApprove { device: d.id.clone(), scopes: .Some(d.scopes.clone()) }))
+                    ask_machine(mut v, t, "allow", t.word("Compare phrase"), if t.language == .Spanish { "¿Permitir que se una ${d.name}?" } else { "Let ${d.name} join?" }, if t.language == .Spanish { "Compara estas seis palabras con las de ${d.name}. Aprueba solo si coinciden en este orden. $access" } else { "Compare these six words with ${d.name}. Only approve if they match in this order. $access" }, .Machine(.DeviceApprove { device: d.id.clone(), scopes: .Some(d.scopes.clone()) }))
                 }
             }
             if d.phrase is .Some(words) { ftll.design.phrase(mut v,t,"words",words) }
@@ -222,7 +222,7 @@ priv fn machine_roles(t: ftll.design.Theme, m: ftll.protocol.machine.Machine, ho
             }
             if admin {
                 let action = if enabled[i] { t.word("Turn off") } else { t.word("Turn on") }
-                let title = "$action ${names[i]} on ${m.display_name()}?"
+                let title = if t.language == .Spanish { "¿$action ${names[i]} en ${m.display_name()}?" } else { "$action ${names[i]} on ${m.display_name()}?" }
                 let detail = if i == 4 && !enabled[i] { t.word("New work will stop going to this machine. Existing work can finish.") } else { t.word("This overrides the fleet default for this machine.") }
                 v.on_click(.Machines(.Ask(MachineChange { title, detail, command: .Settings(.Set { key: keys[i].clone(), level: .Machine { machine: m.id.clone() }, value: .Some(.Bool(!enabled[i])), expect: .None }) })))
             }

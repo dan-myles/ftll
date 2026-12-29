@@ -30,7 +30,7 @@ priv fn activity_page(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<M
         if builds && !h.roles.build || !builds && !h.roles.devices { continue }
         let m = e.machine
         v.row(m.id.value, ui.Box { align: .Center }) { mut v =>
-            let capacity = if m.status == .Offline { t.word("Offline") } else if builds { "${h.builds_running}/${h.roles.build_slots} builds" } else { "${h.devices_leased}/${h.device_capacity} devices" }
+            let capacity = if m.status == .Offline { t.word("Offline") } else if builds { if t.language == .Spanish { "Compilaciones: ${h.builds_running}/${h.roles.build_slots}" } else { "${h.builds_running}/${h.roles.build_slots} builds" } } else { if t.language == .Spanish { "Dispositivos: ${h.devices_leased}/${h.device_capacity}" } else { "${h.devices_leased}/${h.device_capacity} devices" } }
             ftll.design.row(mut v, t, "host", m.display_name(), ftll.design.Row { detail: capacity })
             v.on_click(.Machines(.Host(m.id.value.clone())))
             if builds && app.machines.build_host != m.id.value {
@@ -38,12 +38,12 @@ priv fn activity_page(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<M
             }
             if f.admin && m.status == .Online {
                 for c in h.capabilities {
-                    if c.state == .Installing { ftll.design.label(mut v,t,"install-${c.key}","Installing ${c.key}…",ftll.design.TEXT_UI,t.ink2) }
+                    if c.state == .Installing { ftll.design.label(mut v,t,"install-${c.key}",if t.language == .Spanish { "Instalando ${c.key}…" } else { "Installing ${c.key}…" },ftll.design.TEXT_UI,t.ink2) }
                     if c.state != .Unavailable && c.state != .Failed { continue }
                     if c.reason is .Some(reason) { ftll.design.paragraph(mut v,t,"issue-${c.key}",reason,t.failure) }
                     if c.key != "simlock" && c.key != "baku" { continue }
                     let tool: ftll.protocol.fleet.Tool = if c.key == "simlock" { .Simlock } else { .Baku }
-                    ask_machine(mut v, t, c.key, "Install ${c.key}", "Install ${c.key} on ${m.display_name()}?", t.word("FTLL will download and run the installer on this machine."), .Fleet(.Setup { machine: m.id.clone(), tool }))
+                    ask_machine(mut v, t, c.key, if t.language == .Spanish { "Instalar ${c.key}" } else { "Install ${c.key}" }, if t.language == .Spanish { "¿Instalar ${c.key} en ${m.display_name()}?" } else { "Install ${c.key} on ${m.display_name()}?" }, t.word("FTLL will download and run the installer on this machine."), .Fleet(.Setup { machine: m.id.clone(), tool }))
                 }
             }
         }
@@ -76,7 +76,7 @@ priv fn build_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fl
         }
         if b.dirty { detail.push(" with changes") }
         if b.host is .Some(id) {
-            for host in f.machines { if host.machine.id == id { detail.push(" on ${host.machine.display_name()}") } }
+            for host in f.machines { if host.machine.id == id { detail.push(if t.language == .Spanish { " en ${host.machine.display_name()}" } else { " on ${host.machine.display_name()}" }) } }
         }
         if b.started_at is .Some(started) {
             let end = b.ended_at ?? app.now_ms
@@ -84,7 +84,7 @@ priv fn build_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fl
                 detail.push(" · ${(end-started)/1000} s")
             }
         }
-        if b.exit_code is .Some(code) { detail.push(" · Exit $code") }
+        if b.exit_code is .Some(code) { detail.push(if t.language == .Spanish { " · Salida $code" } else { " · Exit $code" }) }
         ftll.design.rule(mut v, t, "before-${b.id}")
         v.row(b.id, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.row(mut v, t, "build", b.target.clone() ?? b.command.clone(), ftll.design.Row { status: .Some(status), meta: label.clone(), detail: detail.clone(), height: if s.thread_panel { 54.0 } else { 48.0 } })
@@ -135,8 +135,8 @@ priv fn device_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.f
         count += 1
     }
     v.row("devices",ui.Box { align: .Center }) { mut v =>
-        let detail = if count == 0 { t.word("No active leases.") } else if count == 1 { "1 active lease" } else { "$count active leases" }
-        if common { for e in f.machines { if e.machine.id.value == host { detail.push(" on ${e.machine.display_name()}") } } }
+        let detail = if count == 0 { t.word("No active leases.") } else if count == 1 { "1 active lease" } else { if t.language == .Spanish { "Concesiones activas: $count" } else { "$count active leases" } }
+        if common { for e in f.machines { if e.machine.id.value == host { detail.push(if t.language == .Spanish { " en ${e.machine.display_name()}" } else { " on ${e.machine.display_name()}" }) } } }
         v.col("summary",ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.label(mut v,t,"title",t.word("Devices"),ftll.design.BRAND_PAGE_TITLE,t.ink)
             ftll.design.label(mut v,t,"count",detail,ftll.design.TEXT_UI,t.ink2)
@@ -157,7 +157,7 @@ priv fn device_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.f
 }
 
 priv fn release_device(mut v: ui.View<Msg>, t: ftll.design.Theme, lease: ftll.protocol.fleet.Lease) {
-    ask_machine(mut v,t,"release",t.word("Release"),"Release ${lease.model}?",t.word("This ends the lease and disconnects the device from its thread."),.Fleet(.Release { lease: lease.id.clone() }))
+    ask_machine(mut v,t,"release",t.word("Release"),if t.language == .Spanish { "¿Liberar ${lease.model}?" } else { "Release ${lease.model}?" },t.word("This ends the lease and disconnects the device from its thread."),.Fleet(.Release { lease: lease.id.clone() }))
 }
 
 priv fn device_view(app: App, f: ftll.protocol.machine.Fleet, lease: ftll.protocol.fleet.Lease, focus: bool, mut v: ui.View<Msg>) {
@@ -168,7 +168,7 @@ priv fn device_view(app: App, f: ftll.protocol.machine.Fleet, lease: ftll.protoc
     for e in f.machines { if e.machine.id == lease.host { host = e.machine.display_name() } }
     let info = "$system ${lease.os} · $host"
     let left = lease.expires-app.now_ms
-    if app.now_ms > 0 && left > 0 { info.push(" · ${(left+59999)/60000} min left") }
+    if app.now_ms > 0 && left > 0 { info.push(if t.language == .Spanish { " · Quedan ${(left+59999)/60000} min" } else { " · ${(left+59999)/60000} min left" }) }
     let title = if app.side.list.index.lookup(lease.thread) is .Some(index) { app.side.list.rows[index].data.title.clone() } else { t.word("Open thread") }
     let phone = if s.phones[1].id == lease.id { s.phones[1] } else { s.phones[0] }
     let watching = phone.id == lease.id && left > 0

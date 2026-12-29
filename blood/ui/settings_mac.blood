@@ -156,7 +156,7 @@ priv fn mac_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         ftll.design.rule(mut v, t, "before")
         v.row("role", ui.Box { align: .Center, gap: ftll.design.SPACE_X5, min_h: ftll.design.SIZE_SWARM_AGENT }) { mut v =>
             ftll.design.icon(mut v, "mac", ftll.design.GLYPH_LAPTOP, t.ink2, ftll.design.SIZE_SWARM_AGENT)
-            let title = if local { t.word("This Mac runs your construct") } else if p.construct.is_empty() { t.word("Not connected") } else { "Connected to your construct on ${p.construct}" }
+            let title = if local { t.word("This Mac runs your construct") } else if p.construct.is_empty() { t.word("Not connected") } else { if t.language == .Spanish { "Conectado a tu constructo en ${p.construct}" } else { "Connected to your construct on ${p.construct}" } }
             let detail = if local { t.word("Your projects, threads and accounts live here.") } else { t.word("This Mac is a viewer. Your construct assigns work to the machines in your fleet.") }
             v.col("summary", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
                 ftll.design.label(mut v, t, "role", title, ftll.design.TEXT_DEVICE_TITLE, t.ink)
@@ -183,7 +183,7 @@ priv fn mac_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             let label = if path.contains("Application Support") || path.contains(".config/") { t.word("Preferences") } else if local { t.word("Construct data") } else { t.word("Pairing data") }
             mac_line(t, mut v, label, path, mac_size(survey.folders.lookup(path) ?? 0), i)
         }
-        mac_line(t, mut v, t.word("Keychain"), t.word("The macOS Keychain"), "${survey.accounts} items")
+        mac_line(t, mut v, t.word("Keychain"), t.word("The macOS Keychain"), if t.language == .Spanish { "Elementos: ${survey.accounts}" } else { "${survey.accounts} items" })
         mac_line(t, mut v, t.word("Login service"), if survey.services.is_empty() { t.word("Off") } else { std.text.join(survey.services, ", ") })
         if survey.shim is .Some(path) { mac_line(t, mut v, t.word("Command line"), path) }
         if survey.port is .Some(port) { mac_line(t, mut v, t.word("Local port"), "$port") }
@@ -217,7 +217,7 @@ priv fn mac_confirmation(p: Preferences, survey: MacSurvey, task: MacTask, t: ft
         ftll.design.row(mut v, t, "backup", t.word("Last backup"), ftll.design.Row { meta: backup })
     }
     if remove && (survey.local != .Some(false) || p.local) {
-        let prompt = "Type ${p.construct} to confirm"
+        let prompt = if t.language == .Spanish { "Escribe ${p.construct} para confirmar" } else { "Type ${p.construct} to confirm" }
         ftll.design.field(mut v, t, "name", prompt, p.mac.typed, |move value| mac_msg(.Type(move value)))
         v.describe_label(prompt)
     }

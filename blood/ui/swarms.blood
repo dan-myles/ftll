@@ -334,7 +334,7 @@ priv fn swarm_row(mut v: ui.View<Msg>, t: ftll.design.Theme, row: SwarmSummary, 
                 ftll.design.label(mut v, t, "status", row.status, ftll.design.TEXT_UI_STRONG, if row.status == "Needs you" { t.signal } else { t.ink2 })
             }
             if wide {
-                let age = if row.at <= 0 { t.word("Unknown") } else if now - row.at < 60000 { t.word("Just now") } else { "${side_age(now, row.at)} ago" }
+                let age = if row.at <= 0 { t.word("Unknown") } else if now - row.at < 60000 { t.word("Just now") } else { if t.language == .Spanish { "Hace ${side_age(now, row.at)}" } else { "${side_age(now, row.at)} ago" } }
                 v.col("agents", ui.Box { w: .Fixed(82.0) }) { mut v => ftll.design.label(mut v, t, "count", "${row.agents}", ftll.design.TEXT_UI, t.ink) }
                 v.col("time", ui.Box { w: .Fixed(112.0) }) { mut v => ftll.design.label(mut v, t, "age", age, ftll.design.TEXT_UI, t.ink2) }
             }
@@ -449,7 +449,7 @@ priv fn swarm_batches(app: App, mut v: ui.View<Msg>) {
                 let group: u64 = match task.state { .Waiting => 2, .Failed => 3, .Done => 4, .Canceled => 5, _ => 1 }
                 if page.group != 0 && group != page.group { continue }
                 count += 1
-                let detail = if task.attempt == 0 { "" } else { "Try ${task.attempt}" }
+                let detail = if task.attempt == 0 { "" } else { if t.language == .Spanish { "Intento ${task.attempt}" } else { "Try ${task.attempt}" } }
                 if task.machine.is_some() {
                     if !detail.is_empty() { detail.push(" · ") }
                     detail.push(side_machine_name(app, task.machine))
@@ -531,7 +531,7 @@ priv fn swarm_view(app: App, mut v: ui.View<Msg>) {
                 let group = swarm_group(row.status)
                 if group > 0 { counts[group] += 1 }
             }
-            let labels: Vec<str> = ["All swarms  ${counts[0]}", "Active  ${counts[1]}", "Paused  ${counts[2]}", "Finished  ${counts[3]}"]
+            let labels: Vec<str> = [if t.language == .Spanish { "Todos los enjambres  ${counts[0]}" } else { "All swarms  ${counts[0]}" }, if t.language == .Spanish { "Activos  ${counts[1]}" } else { "Active  ${counts[1]}" }, if t.language == .Spanish { "En pausa  ${counts[2]}" } else { "Paused  ${counts[2]}" }, if t.language == .Spanish { "Finalizados  ${counts[3]}" } else { "Finished  ${counts[3]}" }]
             v.col("filter-strip", ui.Box { pad: ui.Insets { top: 14.0 } }) { mut v =>
                 ftll.design.tabs(mut v, t, "filters", labels, page.filter, |i| .Construct(.Swarm(.Filter(i))))
                 ftll.design.rule(mut v, t, "edge")

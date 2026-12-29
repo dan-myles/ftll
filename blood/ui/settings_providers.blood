@@ -51,7 +51,7 @@ priv fn provider_row(p: Preferences, item: ftll.protocol.provider.Provider, enab
     let key = "provider-${item.id}"
     let open = p.menu == key
     let title = if item.name.is_empty() { item.id.clone() } else { item.name.clone() }
-    let detail = if !enabled { t.word("Turned off") } else if item.models.len() == 1 { "1 model" } else { "${item.models.len()} models" }
+    let detail = if !enabled { t.word("Turned off") } else if item.models.len() == 1 { "1 model" } else { if t.language == .Spanish { "Modelos: ${item.models.len()}" } else { "${item.models.len()} models" } }
     ftll.design.rule(mut v, t, "before-$key")
     v.row(key, ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
         ftll.design.row(mut v, t, "name", title, ftll.design.Row { detail: detail.clone(), glyph: if item.models.is_empty() { "" } else if open { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT } })
@@ -60,14 +60,14 @@ priv fn provider_row(p: Preferences, item: ftll.protocol.provider.Provider, enab
             v.describe_click_label("$title · $detail")
         }
         ftll.design.button(mut v, t, "add", t.word("Add account"), .Preferences(.Catalog(.Account(item.id.clone()))), ftll.design.Button { tone: .Quiet })
-        v.describe_click_label("Add account for $title")
-        ftll.design.switch(mut v, t, "enabled", "Enable $title", enabled, .Preferences(.Catalog(.Enable(item.id.clone(), !enabled, p.synced.rev))))
+        v.describe_click_label(if t.language == .Spanish { "Añadir cuenta de $title" } else { "Add account for $title" })
+        ftll.design.switch(mut v, t, "enabled", if t.language == .Spanish { "Activar $title" } else { "Enable $title" }, enabled, .Preferences(.Catalog(.Enable(item.id.clone(), !enabled, p.synced.rev))))
     }
     if !open { return }
     for i in 0..item.models.len() {
         let model = item.models[i]
         let name = if model.name.is_empty() { model.id.clone() } else { model.name.clone() }
-        let context = if model.context is .Some(limit) { "${usage_count(limit)} context" } else { model.status.clone() ?? "" }
+        let context = if model.context is .Some(limit) { if t.language == .Spanish { "Contexto: ${usage_count(limit)}" } else { "${usage_count(limit)} context" } } else { model.status.clone() ?? "" }
         ftll.design.row(mut v, t, "$key-$i", name, ftll.design.Row { detail: item.model_ref(model), meta: context })
     }
 }
@@ -79,7 +79,7 @@ priv fn providers_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
     else if provider_machine(p) is .Some(id) { name = id.value.clone() }
     for machine in p.fleet.machines { if machine.id.value == name { name = machine.display_name(); break } }
     let about = if project { t.word("Switches apply to this project. Choose a machine or Everywhere to set models.") }
-        else if p.level is .Global { "Showing models on $name. Changes apply everywhere." } else { t.word("Available models depend on this machine.") }
+        else if p.level is .Global { if t.language == .Spanish { "Modelos de $name. Los cambios se aplican en todas partes." } else { "Showing models on $name. Changes apply everywhere." } } else { t.word("Available models depend on this machine.") }
     let selected = for i in 0..p.targets.len() { if p.targets[i] == p.level { break i } } else { 0 }
     let labels = [target_name(level) for level in p.targets]
     ftll.design.rule(mut v, t, "scope-rule")
@@ -100,14 +100,14 @@ priv fn providers_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
             v.row("model", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center }) { mut v =>
                 ftll.design.row(mut v, t, "title", d.title, ftll.design.Row { detail: d.about.clone() })
                 ftll.design.button(mut v, t, "choose", label, .Preferences(.Catalog(.Discover(d.key.clone()))))
-                v.describe_click_label("Text model · $label")
+                v.describe_click_label(if t.language == .Spanish { "Modelo de texto · $label" } else { "Text model · $label" })
             }
         }
     }
-    let harness = if p.browser.loading { "Asking OpenCode on $name…" } else { "OpenCode on $name hasn’t answered." }
+    let harness = if p.browser.loading { if t.language == .Spanish { "Consultando a OpenCode en $name…" } else { "Asking OpenCode on $name…" } } else { if t.language == .Spanish { "OpenCode en $name no ha respondido." } else { "OpenCode on $name hasn’t answered." } }
     if p.browser.catalog is .Some(catalog) {
         let server = if catalog.server is .Managed { t.word("run by FTLL") } else { t.word("external server") }
-        harness = "${catalog.harness} on $name, $server."
+        harness = if t.language == .Spanish { "${catalog.harness} en $name, $server." } else { "${catalog.harness} on $name, $server." }
         let off = disabled_providers(p)
         v.row("providers.disabled", ui.Box { align: .Center }) { mut v =>
             ftll.design.label(mut v, t, "title", t.word("Model providers"), ftll.design.FONT_BODY_STRONG, t.ink)

@@ -68,10 +68,10 @@ priv fn hub_threads(app: App, mut v: ui.View<Msg>) {
                 ftll.design.row(mut v, t, "thread-$i", thread.title, ftll.design.Row { status: mark, meta: hub_age(app.now_ms, thread.updated_at),
                     detail: thread.activity.clone() ?? "" })
                 v.on_click(.WatchThread(thread.id.clone()))
-                v.describe_click_label("Open ${thread.title}")
+                v.describe_click_label(if t.language == .Spanish { "Abrir ${thread.title}" } else { "Open ${thread.title}" })
             }
             if !folded && stop < end {
-                ftll.design.button(mut v, t, "more", "Show ${end - stop} more", .Hub(.ToggleThreads(group)))
+                ftll.design.button(mut v, t, "more", if t.language == .Spanish { "Ver ${end - stop} más" } else { "Show ${end - stop} more" }, .Hub(.ToggleThreads(group)))
             }
         }
         start = end

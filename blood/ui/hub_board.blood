@@ -286,7 +286,7 @@ priv fn board_cards(app: App, mut v: ui.View<Msg>, page: ftll.protocol.hub.board
                         for index in 0..lanes[lane].len() {
                             let task = page.tasks[lanes[lane][index]]
                             let meta = if task.lease is .Some(lease) { "${lease.title} · ${lease.machine.value}" }
-                                else if task.review is .Some(review) { if review.waiting == .Some(true) { t.word("Waiting for your grant") } else { "Round ${review.round} of ${review.cap}" } }
+                                else if task.review is .Some(review) { if review.waiting == .Some(true) { t.word("Waiting for your grant") } else { if t.language == .Spanish { "Ronda ${review.round} de ${review.cap}" } else { "Round ${review.round} of ${review.cap}" } } }
                                 else if lane == 3 { t.word("Waiting for dependencies") } else if task.status.settled() { task.status.words() } else { t.word("Unassigned") }
                             v.col("card-${task.seq}", ui.Box { h: .Fixed(108.0), gap: ftll.design.SPACE_X2, style: v.style(t.interactive(ui.Color.clear(), .Rest)) }) { mut v =>
                                 ftll.design.rule(mut v, t, "rule")
@@ -295,7 +295,7 @@ priv fn board_cards(app: App, mut v: ui.View<Msg>, page: ftll.protocol.hub.board
                                 ftll.design.label(mut v, t, "meta", meta, ftll.design.TEXT_CAPTION, t.ink2)
                             }
                             v.on_click(.Hub(.Board(.Open(.Some(task.seq)))))
-                            v.describe_click_label("Open task ${task.seq}, ${task.title}")
+                            v.describe_click_label(if t.language == .Spanish { "Abrir tarea ${task.seq}, ${task.title}" } else { "Open task ${task.seq}, ${task.title}" })
                             if keys { board_card_keys(mut v, root, columns, lanes, page, lane, index) }
                             v.on_drag { ev =>
                                 let target = board_drop(ev, lane, index, columns, heights)
@@ -332,7 +332,7 @@ priv fn hub_overlay(app: App, mut v: ui.View<Msg>) {
             v.scroll("form", ui.Box { w: .Fixed(std.num.min(if sharing { 550.0 } else { 576.0 }, v.width())), max_h: v.height() - ftll.design.SPACE_X6,
                 style: panel, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
                 if sharing && app.hub.reader.share is .Some(details) {
-                    ftll.design.label(mut v, t, "title", "Share ${app.hub.reader.title}", ftll.design.TEXT_TITLE, t.ink)
+                    ftll.design.label(mut v, t, "title", if t.language == .Spanish { "Compartir ${app.hub.reader.title}" } else { "Share ${app.hub.reader.title}" }, ftll.design.TEXT_TITLE, t.ink)
                     reader_share(app, mut v, details)
                 } else { board_form(app, mut v) }
             }
@@ -358,7 +358,7 @@ priv fn board_form(app: App, mut v: ui.View<Msg>) {
         ftll.design.field(mut v, t, "channel", t.word("Channel"), b.channel, |move text| .Hub(.Board(.Destination(move text))))
     }
     if b.answer is .Some(post) {
-        ftll.design.heading(mut v, t, "reply", "Reply to ${post.author}", post.channel)
+        ftll.design.heading(mut v, t, "reply", if t.language == .Spanish { "Responder a ${post.author}" } else { "Reply to ${post.author}" }, post.channel)
         ftll.design.paragraph(mut v, t, "question", post.body, t.ink2)
     }
     hub_editor(mut v, t, b.editor, .Board)
@@ -397,11 +397,11 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
             }
             if detail.result is .Some(result) { ftll.design.paragraph(mut v, t, "result", result, t.ink2) }
             for link in detail.depends_on {
-                ftll.design.row(mut v, t, "depends-${link.seq}", link.title, ftll.design.Row { detail: "Depends on #${link.seq}", meta: link.status.words() })
+                ftll.design.row(mut v, t, "depends-${link.seq}", link.title, ftll.design.Row { detail: if t.language == .Spanish { "Depende de #${link.seq}" } else { "Depends on #${link.seq}" }, meta: link.status.words() })
                 v.on_click(.Hub(.Board(.Open(.Some(link.seq)))))
             }
             for link in detail.dependents {
-                ftll.design.row(mut v, t, "dependent-${link.seq}", link.title, ftll.design.Row { detail: "Needed by #${link.seq}", meta: link.status.words() })
+                ftll.design.row(mut v, t, "dependent-${link.seq}", link.title, ftll.design.Row { detail: if t.language == .Spanish { "Necesario para #${link.seq}" } else { "Needed by #${link.seq}" }, meta: link.status.words() })
                 v.on_click(.Hub(.Board(.Open(.Some(link.seq)))))
             }
             for art in detail.artifacts {
@@ -461,7 +461,7 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
     }
     if tasks {
         v.col("facets", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            let status: Vec<BoardFacet> = [BoardFacet { text: "All ${board_count(page.total)}", on: q.status.is_none(), action: .Status(.None) }]
+            let status: Vec<BoardFacet> = [BoardFacet { text: if t.language == .Spanish { "Todas ${board_count(page.total)}" } else { "All ${board_count(page.total)}" }, on: q.status.is_none(), action: .Status(.None) }]
             for pair in page.counts {
                 status.push(BoardFacet { text: "${pair.first.words()} ${board_count(pair.second)}", on: q.status == .Some(pair.first), action: .Status(.Some(pair.first)) })
             }
@@ -549,7 +549,7 @@ priv fn board_facets(app: App, mut v: ui.View<Msg>, key: str, items: [BoardFacet
                     ftll.design.label(mut v, t, "value", facet.text, ftll.design.TEXT_UI, if facet.on { t.ink } else { t.ink2 })
                 }
                 v.on_click(.Hub(.Board(facet.action.clone())))
-                if key == "labels" { v.describe_click_label(if facet.on { "Remove ${facet.text} filter" } else { "Filter by ${facet.text}" }) }
+                if key == "labels" { v.describe_click_label(if facet.on { if t.language == .Spanish { "Quitar filtro ${facet.text}" } else { "Remove ${facet.text} filter" } } else { if t.language == .Spanish { "Filtrar por ${facet.text}" } else { "Filter by ${facet.text}" } }) }
                 else { v.describe_radio(facet.on) }
             }
         }

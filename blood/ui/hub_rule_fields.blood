@@ -40,7 +40,7 @@ priv fn rule_item_view(mut v: ui.View<Msg>, t: ftll.design.Theme, form: RuleForm
         v.row("pager", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             if i < count {
                 if i > 0 { icon_button(mut v, t, "prev", ftll.design.GLYPH_CHEVRON_LEFT, t.word("Previous item"), .Hub(.Rule(.Item(.Select(i - 1))))) }
-                ftll.design.label(mut v, t, "item", "Item ${i + 1} of $count", ftll.design.TEXT_UI_STRONG, t.ink)
+                ftll.design.label(mut v, t, "item", if t.language == .Spanish { "Elemento ${i + 1} de $count" } else { "Item ${i + 1} of $count" }, ftll.design.TEXT_UI_STRONG, t.ink)
                 if i + 1 < count { icon_button(mut v, t, "next", ftll.design.GLYPH_CHEVRON_RIGHT, t.word("Next item"), .Hub(.Rule(.Item(.Select(i + 1))))) }
                 icon_button(mut v, t, "remove", ftll.design.GLYPH_X, t.word("Remove this item"), .Hub(.Rule(.Item(.Remove(i)))))
             }

@@ -70,14 +70,14 @@ priv fn machine_rows(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
         let name = machine.display_name()
         let detail = "${machine.os} · ${machine.arch} · ${machine.software}"
         let status = if online { t.word("Online") } else { t.word("Offline") }
-        if online && machine.load is .Some(load) { status = "${load.running_threads} threads" }
+        if online && machine.load is .Some(load) { status = if t.language == .Spanish { "Hilos: ${load.running_threads}" } else { "${load.running_threads} threads" } }
         ftll.design.rule(mut v, t, "line-${machine.id.value}")
         v.row("machine-${machine.id.value}", ui.Box { align: .Center, min_h: ftll.design.SIZE_RAIL, gap: ftll.design.SPACE_X3 }) { mut v =>
             ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail, meta: status, status: .Some(if online { .Online } else { .Idle }) })
             if p.fleet.admin {
                 let target: ftll.protocol.settings.Level = if selected { .Global } else { level.clone() }
                 ftll.design.button(mut v, t, "manage", if selected { t.word("Done") } else { t.word("Manage") }, .Preferences(.Target(move target)))
-                v.describe_click_label(if selected { "Done managing $name" } else { "Manage $name" })
+                v.describe_click_label(if selected { if t.language == .Spanish { "Terminar de gestionar $name" } else { "Done managing $name" } } else { if t.language == .Spanish { "Gestionar $name" } else { "Manage $name" } })
             }
         }
         if selected && p.fleet.admin {
@@ -107,7 +107,7 @@ priv fn pause_notifications(mut p: Preferences, now: i64, minutes: i64) needs { 
 priv fn notification_pause(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let until = p.paused ?? 0
     let active = until > now
-    let detail = if active { "Paused, ${(until - now + 59999) / 60000} minutes left. The Inbox still keeps everything." }
+    let detail = if active { if t.language == .Spanish { "En pausa, quedan ${(until - now + 59999) / 60000} min. La bandeja sigue guardándolo todo." } else { "Paused, ${(until - now + 59999) / 60000} minutes left. The Inbox still keeps everything." } }
         else { t.word("Hold every notification for a while. The Inbox still keeps everything.") }
     v.row("pause", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.row(mut v, t, "title", t.word("Pause notifications"), ftll.design.Row { detail })

@@ -144,7 +144,7 @@ priv fn usage_view(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg
             let name = model.model.clone() ?? t.word("OpenCode default")
             let output = usage_total(model.usage.output, model.usage.reasoning)
             let detail = if es { "${usage_count(model.usage.input)} de entrada · ${usage_count(output)} de salida · ${usage_count(model.usage.cache_read)} leídos de caché · ${usage_count(model.usage.cache_write)} escritos en caché" }
-                else { "${usage_count(model.usage.input)} in · ${usage_count(output)} out · ${usage_count(model.usage.cache_read)} cache read · ${usage_count(model.usage.cache_write)} cache write" }
+                else { if t.language == .Spanish { "${usage_count(model.usage.input)} entrada · ${usage_count(output)} salida · ${usage_count(model.usage.cache_read)} lectura de caché · ${usage_count(model.usage.cache_write)} escritura de caché" } else { "${usage_count(model.usage.input)} in · ${usage_count(output)} out · ${usage_count(model.usage.cache_read)} cache read · ${usage_count(model.usage.cache_write)} cache write" } }
             ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail, meta: usage_cost(model.cost) })
             if ftll.protocol.settings.is_model(name) {
                 let label = if es { if model.custom { "Editar precio" } else { "Fijar precio" } } else if model.custom { "Edit price" } else { "Set price" }
@@ -158,7 +158,7 @@ priv fn usage_view(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg
 priv fn app_update_view(connection: Connection, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if connection.phase is .Upgrade { version,host: false,installing } {
         v.row("app-ready", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.row(mut v, t, "app-version", "FTLL $version for this Mac",
+            ftll.design.row(mut v, t, "app-version", if t.language == .Spanish { "FTLL $version para este Mac" } else { "FTLL $version for this Mac" },
                 ftll.design.Row { detail: if installing { t.word("Installing…") } else { t.word("Restart FTLL to finish updating.") } })
             if !installing { ftll.design.button(mut v, t, "restart", t.word("Restart to update"), link_msg(.Upgrade)) }
         }
@@ -166,7 +166,7 @@ priv fn app_update_view(connection: Connection, t: ftll.design.Theme, mut v: ui.
         ftll.design.paragraph(mut v, t, "app-busy", t.word("Downloading and verifying the app…"), t.ink2)
     } else if connection.offer is .Some(offer) && (connection.phase is .Connected || connection.phase is .Back) {
         v.row("app", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.row(mut v, t, "app-version", "FTLL ${offer.version} for this Mac",
+            ftll.design.row(mut v, t, "app-version", if t.language == .Spanish { "FTLL ${offer.version} para este Mac" } else { "FTLL ${offer.version} for this Mac" },
                 ftll.design.Row { detail: t.word("Choose Download to keep working until you’re ready to restart.") })
             ftll.design.button(mut v, t, "app-download", t.word("Download"), link_msg(.MatchApp(false)))
             if offer.build.is_some() {
@@ -180,14 +180,14 @@ priv fn updates_view(status: ftll.protocol.UpdateStatus, t: ftll.design.Theme, m
     let line = match status.phase {
         .Idle => if status.available.is_some() { t.word("Update available") } else if status.checked.is_some() { t.word("Up to date") } else { t.word("Not checked yet") }
         .Checking => t.word("Checking for updates")
-        .Downloading { version } => "Downloading $version"
-        .Waiting { running, builds, .. } => "Waiting for $running turns and $builds builds"
-        .Ready { version } => "Ready to install $version"
-        .Applying { version } => "Installing $version"
+        .Downloading { version } => if t.language == .Spanish { "Descargando $version" } else { "Downloading $version" }
+        .Waiting { running, builds, .. } => if t.language == .Spanish { "Esperando turnos ($running) y compilaciones ($builds)" } else { "Waiting for $running turns and $builds builds" }
+        .Ready { version } => if t.language == .Spanish { "Listo para instalar $version" } else { "Ready to install $version" }
+        .Applying { version } => if t.language == .Spanish { "Instalando $version" } else { "Installing $version" }
         .Failed { error } => error.clone()
     }
     v.row("construct", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.row(mut v, t, "status", "Construct ${status.current}", ftll.design.Row { detail: line.clone() })
+        ftll.design.row(mut v, t, "status", if t.language == .Spanish { "Constructo ${status.current}" } else { "Construct ${status.current}" }, ftll.design.Row { detail: line.clone() })
         if status.phase is .Ready && status.unsupported.is_none() {
             ftll.design.button(mut v, t, "now", t.word("Update now"), .Preferences(.Service(.Update(.Now))))
         } else if status.phase is .Idle || status.phase is .Failed {

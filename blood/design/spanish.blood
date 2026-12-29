@@ -385,6 +385,7 @@ priv fn es_4(english: str) -> str {
         "step" => "paso"
         "task" => "tarea"
         "this connection can't fetch pictures" => "esta conexión no permite descargar imágenes"
+        "turn" => "turno"
         "wake" => "activación"
         _ => english.clone()
     }
@@ -538,6 +539,7 @@ priv fn es_5(english: str) -> str {
         "the construct answered something else" => "el constructo respondió otra cosa"
         "thing" => "elemento"
         "to do" => "pendiente"
+        "turns" => "turnos"
         "wakes" => "activaciones"
         "yours" => "tuyo"
         _ => english.clone()
@@ -2282,6 +2284,7 @@ priv fn es_14(english: str) -> str {
 
 priv fn es_15(english: str) -> str {
     match english {
+        "1 agent working" => "1 agente trabajando"
         "1 batch running" => "1 lote en marcha"
         "Add another account to your construct. You can switch accounts when you choose." => "Añade otra cuenta a tu constructo. Puedes cambiar de cuenta cuando quieras."
         "Add to Executor" => "Añadir a Executor"
@@ -2443,6 +2446,7 @@ priv fn es_15(english: str) -> str {
         "Update this app" => "Actualizar la aplicación"
         "Use up to 64 letters, digits or underscores. Start with a letter or underscore." => "Usa hasta 64 letras, dígitos o guiones bajos. Empieza por una letra o un guion bajo."
         "Waiting for you" => "Pendiente de ti"
+        "Waits for input" => "Espera respuesta"
         "Webhook created" => "Webhook creado"
         "When FTLL tells you about what waits on you. The Inbox always keeps everything." => "Cuándo te avisa FTLL de lo que requiere tu atención. La bandeja conserva todo."
         "Where they live" => "Ubicación"
@@ -2469,6 +2473,7 @@ priv fn es_16(english: str) -> str {
         ", checks failing" => ", verificaciones fallidas"
         ", checks passing" => ", verificaciones correctas"
         ", checks running" => ", verificaciones en curso"
+        "1 machine online" => "1 máquina en línea"
         "A code block in " => "Un bloque de código en "
         "Add a model identifier for a connected provider." => "Añade un identificador de modelo de un proveedor conectado."
         "Add offline mode" => "Añadir modo sin conexión"
@@ -2893,6 +2898,7 @@ priv fn es_18(english: str) -> str {
 priv fn es_19(english: str) -> str {
     match english {
         "1 earlier tool call" => "1 llamada anterior"
+        "1 machine connected" => "1 máquina conectada"
         "1Password reference" => "Referencia de 1Password"
         "Across all machines" => "En todos los equipos"
         "Add a subscription." => "Añade una suscripción."

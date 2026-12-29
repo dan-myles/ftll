@@ -88,7 +88,7 @@ priv fn boat_view(p: Preferences, rent: ftll.protocol.provision.Rent, area: Mach
         machine_art(area, t, 3, ftll.design.SIZE_RAIL + ftll.design.SPACE_X2, true, mut v)
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
             ftll.design.label(mut v, t, "title", "Boat", ftll.design.TEXT_FLEET_HEAD, t.ink)
-            let status = if !provider.connected { t.word("No account connected") } else if total == 1 { t.word("Connected · 1 machine") } else { "Connected · $total machines" }
+            let status = if !provider.connected { t.word("No account connected") } else if total == 1 { t.word("Connected · 1 machine") } else { if t.language == .Spanish { "Conectado · $total máquinas" } else { "Connected · $total machines" } }
             ftll.design.label(mut v, t, "status", status, ftll.design.TEXT_UI, t.ink2)
         }
         if provider.connected { ftll.design.button(mut v, t, "disconnect", t.word("Disconnect"), .Preferences(.Boat(.Disconnect))) }
@@ -121,7 +121,7 @@ priv fn boat_view(p: Preferences, rent: ftll.protocol.provision.Rent, area: Mach
             v.row("action-$i", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
                 ftll.design.icon(mut v, "icon", if i == 0 { ftll.design.GLYPH_LOCK } else { ftll.design.GLYPH_PANEL_RIGHT }, t.ink2)
                 if i == 0 {
-                    ftll.design.row(mut v, t, "key", t.word("API key"), ftll.design.Row { detail: "Stored on $host" })
+                    ftll.design.row(mut v, t, "key", t.word("API key"), ftll.design.Row { detail: if t.language == .Spanish { "Se guarda en $host" } else { "Stored on $host" } })
                     ftll.design.button(mut v, t, "replace", t.word("Replace key"), .Preferences(.Boat(.Key)))
                 } else {
                     ftll.design.row(mut v, t, "machines", t.word("Rented machines"), ftll.design.Row { detail: t.word("View active sessions and costs.") })
@@ -137,7 +137,7 @@ priv fn boat_view(p: Preferences, rent: ftll.protocol.provision.Rent, area: Mach
     if provider.scope is .Some(scope) { ftll.design.paragraph(mut v, t, "scope", scope, t.ink2) }
     ftll.design.paragraph(mut v, t, "key-scope", t.word("Use a scoped key with only sandbox.create, sandbox.read, sandbox.update, sandbox.stop, sandbox.resume, sandbox.delete-own and exec. Satellites never see the key."), t.ink2)
     ftll.design.row(mut v, t, "sizes", t.word("Sizes"), ftll.design.Row { meta: std.text.join(limits.sizes, ", ") })
-    ftll.design.row(mut v, t, "ttl", t.word("Auto-stop"), ftll.design.Row { meta: "${limits.ttl_default_secs / 60} minutes · maximum ${limits.ttl_max_secs / 60}" })
+    ftll.design.row(mut v, t, "ttl", t.word("Auto-stop"), ftll.design.Row { meta: if t.language == .Spanish { "${limits.ttl_default_secs / 60} min · máximo ${limits.ttl_max_secs / 60}" } else { "${limits.ttl_default_secs / 60} minutes · maximum ${limits.ttl_max_secs / 60}" } })
     ftll.design.row(mut v, t, "extend", t.word("Auto-extend"), ftll.design.Row { meta: if limits.auto_extend { t.word("On") } else { t.word("Off") } })
     ftll.design.row(mut v, t, "max", t.word("Running at once"), ftll.design.Row { meta: "${limits.max_running}" })
     ftll.design.row(mut v, t, "spend", t.word("Monthly cap"), ftll.design.Row { meta: usage_cost(limits.monthly_cap_micro_dollars.to_f64()/1000000.0) })

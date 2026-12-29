@@ -5,9 +5,9 @@ priv fn hub_activity(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proje
     if path == "usage" {
         let m = hub.metrics
         ftll.design.heading(mut v, t, "usage-title", t.word("Last 24 hours"))
-        let wakes = if m.wakes_day == 1 { "1 wake" } else { "${m.wakes_day} wakes" }
-        ftll.design.paragraph(mut v, t, "counts", "$wakes · ${m.finished_day} finished · ${m.failed_day} failed", t.ink)
-        ftll.design.paragraph(mut v, t, "tasks", "Board · ${m.tasks_open} open · ${m.tasks_done} done", t.ink2)
+        let wakes = t.count(m.wakes_day.to_u64(), "wake", "wakes")
+        ftll.design.paragraph(mut v, t, "counts", if t.language == .Spanish { "$wakes · Finalizados: ${m.finished_day} · Fallidos: ${m.failed_day}" } else { "$wakes · ${m.finished_day} finished · ${m.failed_day} failed" }, t.ink)
+        ftll.design.paragraph(mut v, t, "tasks", if t.language == .Spanish { "Tablero · Abiertas: ${m.tasks_open} · Hechas: ${m.tasks_done}" } else { "Board · ${m.tasks_open} open · ${m.tasks_done} done" }, t.ink2)
         ftll.design.label(mut v, t, "spend", t.word("Spend by role"), ftll.design.TEXT_UI_STRONG, t.ink)
         if m.usage.is_empty() { ftll.design.paragraph(mut v, t, "none", t.word("No recorded spend."), t.ink2) }
         for i in 0..m.usage.len() {
@@ -19,9 +19,9 @@ priv fn hub_activity(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proje
                 .Some(.Dream) => t.word("Dream")
                 .None => t.word("Other")
             }
-            let runs = if usage.runs == 1 { "1 run" } else { "${usage.runs} runs" }
+            let runs = t.count(usage.runs.to_u64(), "run", "runs")
             ftll.design.row(mut v, t, "usage-$i", title, ftll.design.Row {
-                detail: "$runs · ${usage.input} input · ${usage.output} output", meta: usage_cost(usage.cost)
+                detail: if t.language == .Spanish { "$runs · Entrada: ${usage.input} · Salida: ${usage.output}" } else { "$runs · ${usage.input} input · ${usage.output} output" }, meta: usage_cost(usage.cost)
             })
         }
         return
@@ -53,7 +53,7 @@ priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.projec
                     started = data.created_at
                 }
                 if !machine.is_empty() { facts.push(machine.clone()) }
-                if started > 0 { facts.push("Started ${turn_time(started, app.zone_seconds)}") }
+                if started > 0 { facts.push(if t.language == .Spanish { "Inicio ${turn_time(started, app.zone_seconds)}" } else { "Started ${turn_time(started, app.zone_seconds)}" }) }
                 let status = hub_status(worker.status)
                 if worker.status == .Idle && app.hub.activity.threads.lookup(worker.thread) is .Some(recent) &&
                    !recent.runs.is_empty() && recent.runs[recent.runs.len()-1].status == .Completed { status = .Done }
@@ -73,7 +73,7 @@ priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.projec
                 ftll.design.row(mut v, t, worker.thread.value, worker.title, ftll.design.Row { status: .Some(hub_status(worker.status)), detail: machine })
             }
             v.on_click(.WatchThread(worker.thread.clone()))
-            v.describe_click_label("Open ${worker.title}")
+            v.describe_click_label(if t.language == .Spanish { "Abrir ${worker.title}" } else { "Open ${worker.title}" })
         }
     }
     if stop < hub.workers.len() {

@@ -103,7 +103,7 @@ priv fn machine_thread_strip(app: App, mut v: ui.View<Msg>) {
             // The holder switches only at CleaningUp. Failed moves keep the
             // original pin, but a disconnected client may have missed a retry.
             let retained = x.step == .Failed && app.connection == "Connected" && row.data.machine == .Some(x.from_.clone())
-            let title = if retained { "Your thread and changes stayed on $source" } else { "${side_transfer_text(x)} · $source → $target" }
+            let title = if retained { if t.language == .Spanish { "Tu hilo y los cambios se quedaron en $source" } else { "Your thread and changes stayed on $source" } } else { "${side_transfer_text(x)} · $source → $target" }
             ftll.design.row(mut v,t,"progress",title,ftll.design.Row { detail, indent: 0.0 })
             if retained && move_source_online(app) {
                 ftll.design.button(mut v,t,"retry",t.word("Try again"),.Machines(.RetryMove(x.id.clone())))

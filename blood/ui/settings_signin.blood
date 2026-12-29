@@ -191,7 +191,7 @@ priv fn login_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                 v.row("${provider.id}-$id", ui.Box { align: .Center }) { mut v =>
                     ftll.design.row(mut v, t, "name", provider.name, ftll.design.Row { detail: method.label.clone() })
                     ftll.design.button(mut v, t, "choose", t.word("Sign in"), login_msg(.Choose(provider.id.clone(), id.clone())))
-                    v.describe_label("Sign in to ${provider.name}")
+                    v.describe_label(if t.language == .Spanish { "Iniciar sesión en ${provider.name}" } else { "Sign in to ${provider.name}" })
                 }
             }
         }
@@ -201,13 +201,13 @@ priv fn login_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         }
     } else {
         let title = if form.wait is .Some(flow) && flow.paste == .Some(true) { t.word("Paste the sign-in response") }
-            else if form.done { t.word("Signed in") } else if !form.result.is_empty() { t.word("Sign-in failed") } else { "Sign in to ${form.provider}" }
+            else if form.done { t.word("Signed in") } else if !form.result.is_empty() { t.word("Sign-in failed") } else { if t.language == .Spanish { "Iniciar sesión en ${form.provider}" } else { "Sign in to ${form.provider}" } }
         ftll.design.label(mut v, t, "provider", title, ftll.design.TEXT_SHEET_TITLE, t.ink)
         v.describe_heading()
         if form.wait is .Some(flow) {
             let provider = for item in p.providers { if item.id == form.provider { break item.name.clone() } } else { form.provider.clone() }
             ftll.design.label(mut v, t, "service", provider, ftll.design.FONT_SUBHEAD, t.ink)
-            let instruction = if flow.paste == .Some(true) { t.word("Sign in, then paste the code the page shows.") } else { "Finish signing in on ${flow.machine.value}." }
+            let instruction = if flow.paste == .Some(true) { t.word("Sign in, then paste the code the page shows.") } else { if t.language == .Spanish { "Termina de iniciar sesión en ${flow.machine.value}." } else { "Finish signing in on ${flow.machine.value}." } }
             ftll.design.paragraph(mut v, t, "status", instruction, t.ink2)
             if p.remote.live && !flow.url.is_empty() && p.local && (p.fleet.home.is_none() || p.fleet.home == .Some(flow.machine.clone())) {
                 ftll.design.button(mut v, t, "browser", t.word("Open sign-in page"), .Preferences(.BrowserLogin))

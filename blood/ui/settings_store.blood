@@ -100,8 +100,8 @@ priv fn store_controls(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
         let host = if p.construct.is_empty() { t.word("the new machine") } else { p.construct.clone() }
         ftll.design.rule(mut v, t, "before-verify")
         v.row("verify", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-            ftll.design.row(mut v, t, "moved", "Verify your construct on $host", ftll.design.Row {
-                detail: "The vault needs to trust $host before it can open saved secrets.", height: ftll.design.SIZE_ROW_TWO })
+            ftll.design.row(mut v, t, "moved", if t.language == .Spanish { "Verifica tu constructo en $host" } else { "Verify your construct on $host" }, ftll.design.Row {
+                detail: if t.language == .Spanish { "La bóveda necesita confiar en $host para abrir los secretos guardados." } else { "The vault needs to trust $host before it can open saved secrets." }, height: ftll.design.SIZE_ROW_TWO })
             ftll.design.button(mut v, t, "check", t.word("Verify"), .Preferences(.Store(.Check)), ftll.design.Button { tone: .Primary })
         }
         ftll.design.rule(mut v, t, "before-host")

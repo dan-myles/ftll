@@ -17,21 +17,21 @@ priv fn host_reading(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, 
         if devices && !checks_busy(checks, id) && !checks.errors.contains(id) && checks.reports.get_view(id) is .Some(report) {
             for finding in report.findings {
                 if finding.area == .Some(.DeviceMirror) && finding.verdict != .Ok {
-                    health_line(t, mut v, title, "Check Simlock on $name", .Waiting)
+                    health_line(t, mut v, title, if t.language == .Spanish { "Comprobar Simlock en $name" } else { "Check Simlock on $name" }, .Waiting)
                     return
                 }
             }
         }
         let .Some(host) = p.fleet.hosts.get_view(id) else { continue }
         if (devices && !host.roles.devices) || (!devices && !host.roles.build) { continue }
-        if host.roles.cordon == .Some(true) { health_line(t, mut v, title, "$name · Draining", .Running); return }
+        if host.roles.cordon == .Some(true) { health_line(t, mut v, title, if t.language == .Spanish { "$name · Terminando trabajo" } else { "$name · Draining" }, .Running); return }
         let state = for cap in host.capabilities { if cap.key == key { break cap.state } } else { ftll.protocol.fleet.CapState.Unavailable }
-        if state == .Installing { health_line(t, mut v, title, "$name · Installing…", .Running); return }
-        if state != .Available { health_line(t, mut v, title, "$name · Unavailable", .Offline); return }
+        if state == .Installing { health_line(t, mut v, title, if t.language == .Spanish { "$name · Instalando…" } else { "$name · Installing…" }, .Running); return }
+        if state != .Available { health_line(t, mut v, title, if t.language == .Spanish { "$name · No disponible" } else { "$name · Unavailable" }, .Offline); return }
         if ready.is_empty() { ready = name.clone() }
     }
     if ready.is_empty() { health_line(t, mut v, title, t.word("No host online"), .Idle) }
-    else { health_line(t, mut v, title, "$ready · Ready", .Done) }
+    else { health_line(t, mut v, title, if t.language == .Spanish { "$ready · Listo" } else { "$ready · Ready" }, .Done) }
 }
 
 priv fn diagnosis_summary(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
@@ -87,13 +87,13 @@ priv fn diagnosis_summary(p: Preferences, now: i64, t: ftll.design.Theme, mut v:
         if live { health_line(t, mut v, t.word("Construct connection"), route, .Online) }
         else if c.phase is .Connecting || c.phase is .Reconnecting { health_line(t, mut v, t.word("Construct connection"), t.word("Connecting…"), .Running) }
         else { health_line(t, mut v, t.word("Construct connection"), t.word("Disconnected"), .Failed) }
-        if !failed.is_empty() { health_line(t, mut v, t.word("Store integrity"), "Failed on $failed", .Failed) }
+        if !failed.is_empty() { health_line(t, mut v, t.word("Store integrity"), if t.language == .Spanish { "Falló en $failed" } else { "Failed on $failed" }, .Failed) }
         else if checking { health_line(t, mut v, t.word("Store integrity"), t.word("Checking…"), .Running) }
         else if online == 0 || verified != online { health_line(t, mut v, t.word("Store integrity"), t.word("Not verified"), .Idle) }
         else { health_line(t, mut v, t.word("Store integrity"), t.word("Passed"), .Done) }
         if online == 0 { health_line(t, mut v, t.word("Agent sessions"), t.word("No machines online"), .Idle) }
         else if !loaded { health_line(t, mut v, t.word("Agent sessions"), t.word("Waiting for load"), .Idle) }
-        else { health_line(t, mut v, t.word("Agent sessions"), "$active active", .Done) }
+        else { health_line(t, mut v, t.word("Agent sessions"), if t.language == .Spanish { "En actividad: $active" } else { "$active active" }, .Done) }
         host_reading(p, t, mut v, false)
         host_reading(p, t, mut v, true)
     }
@@ -101,12 +101,12 @@ priv fn diagnosis_summary(p: Preferences, now: i64, t: ftll.design.Theme, mut v:
         style: v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_CARD }) }) { mut v =>
         let age = if checking { t.word("Checking…") } else if online == 0 { t.word("No machines online") }
             else if latest <= 0 || now < latest { t.word("No recent check") } else if now - latest < 60000 { t.word("Just now") }
-            else if now - latest < 3600000 { "${(now - latest) / 60000} min ago" } else { backup_date(latest) }
+            else if now - latest < 3600000 { if t.language == .Spanish { "Hace ${(now - latest) / 60000} min" } else { "${(now - latest) / 60000} min ago" } } else { backup_date(latest) }
         ftll.design.label(mut v, t, "time", "ftll doctor   ·   $age", ftll.design.TEXT_CODE, t.ink)
         if online > 0 && !checking {
-            let extra = if missing == 0 { "" } else { "   $missing unavailable" }
+            let extra = if missing == 0 { "" } else { if t.language == .Spanish { "   No disponibles: $missing" } else { "   $missing unavailable" } }
             let warning = if warnings == 1 { "warning" } else { "warnings" }
-            ftll.design.paragraph(mut v, t, "totals", "$passed passed   $warnings $warning   $failures failed$extra", if failures > 0 { t.failure } else { t.ink2 }, ftll.design.TEXT_CODE)
+            ftll.design.paragraph(mut v, t, "totals", if t.language == .Spanish { "Correctas: $passed   $warnings $warning   Fallidas: $failures$extra" } else { "$passed passed   $warnings $warning   $failures failed$extra" }, if failures > 0 { t.failure } else { t.ink2 }, ftll.design.TEXT_CODE)
         }
     }
     ftll.design.rule(mut v, t, "before-report")

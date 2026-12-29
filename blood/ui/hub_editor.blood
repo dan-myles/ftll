@@ -26,8 +26,8 @@ priv fn hub_editor(mut v: ui.View<Msg>, t: ftll.design.Theme, draft: HubDraft, o
             v.row_ix(i, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 draft_row(mut v, t, d, i, owner, key)
                 if owner == .Source { return }
-                icon_button(mut v, t, "add", ftll.design.GLYPH_PLUS, "Insert below line ${i + 1}", .Hub(.Draft(owner, generation, key, .Insert(i + 1))))
-                icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Remove line ${i + 1}", .Hub(.Draft(owner, generation, key, .Remove(i))))
+                icon_button(mut v, t, "add", ftll.design.GLYPH_PLUS, if t.language == .Spanish { "Insertar debajo de la línea ${i + 1}" } else { "Insert below line ${i + 1}" }, .Hub(.Draft(owner, generation, key, .Insert(i + 1))))
+                icon_button(mut v, t, "remove", ftll.design.GLYPH_X, if t.language == .Spanish { "Eliminar línea ${i + 1}" } else { "Remove line ${i + 1}" }, .Hub(.Draft(owner, generation, key, .Remove(i))))
             }
         }
         if start + 40 < d.lines.len() { ftll.design.button(mut v, t, "next", t.word("Next lines"), .Hub(.Draft(owner, generation, key, .Page(start + 40)))) }

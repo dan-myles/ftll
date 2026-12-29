@@ -160,7 +160,7 @@ priv fn shortcut_view(app: App, mut v: ui.View<Msg>) {
         }
         if conflicts.lookup(id) is .Some(other) {
             v.row("conflict-$id",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.label(mut v,t,"note","Also assigned to $other",ftll.design.TEXT_UI,t.failure)
+                ftll.design.label(mut v,t,"note",if t.language == .Spanish { "También asignado a $other" } else { "Also assigned to $other" },ftll.design.TEXT_UI,t.failure)
                 v.spacer("gap",.Fill,.Hug)
                 ftll.design.button(mut v,t,"other",t.word("Unbind the other"),.Shortcut(.Unbind(other.clone())))
             }

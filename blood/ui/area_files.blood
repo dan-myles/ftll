@@ -240,7 +240,7 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
         }
         .FeedStopped(id, reason) if app.files.browser.grep == .Some(id) => {
             app.files.browser.grep = .None
-            app.files.browser.status = "Partial results. $reason"
+            app.files.browser.status = if app.theme.language == .Spanish { "Resultados parciales. $reason" } else { "Partial results. $reason" }
         }
         .Shell(_) => follow_inbox(mut app)
         .Thread(snapshot) => {

@@ -180,7 +180,7 @@ priv fn stage_view(app: App, mut v: ui.View<Msg>) {
             let status = if s.closed { t.word("Closed") } else if s.stage.busy.is_some() { t.word("Building") } else { t.word("Complete") }
             ftll.design.label(mut v, t, "state", status, ftll.design.TEXT_UI, t.ink2)
             v.spacer("gap", .Fill, .Hug)
-            ftll.design.label(mut v, t, "number", "Take $current of ${s.stage.takes.len()}", ftll.design.TEXT_CAPTION, t.ink2)
+            ftll.design.label(mut v, t, "number", if t.language == .Spanish { "Toma $current de ${s.stage.takes.len()}" } else { "Take $current of ${s.stage.takes.len()}" }, ftll.design.TEXT_CAPTION, t.ink2)
             ftll.design.button(mut v, t, "reset", t.word("Reset view"), .Construct(.Scene(.Reset)))
         }
         let style = v.style(ui.Style { clip_children: true, bg: .Some(t.well) })

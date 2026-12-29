@@ -632,7 +632,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
                 v.spacer("space", .Fill, .Hug)
                 ftll.design.button(mut v, t, "close", t.word("Close Studio"), .Hub(.Studio(false)))
             }
-            ftll.design.label(mut v, t, "revision", "Revision ${app.hub.reader.version}", ftll.design.TEXT_UI, t.ink2)
+            ftll.design.label(mut v, t, "revision", if t.language == .Spanish { "Revisión ${app.hub.reader.version}" } else { "Revision ${app.hub.reader.version}" }, ftll.design.TEXT_UI, t.ink2)
             ftll.design.rule(mut v, t, "line")
         }
         if app.hub.studio.monitor {
@@ -646,7 +646,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
             if !app.hub.studio.missing.is_empty() {
                 let names = std.text.join(app.hub.studio.missing, ", ")
                 ftll.design.label(mut v, t, "libraries", t.word("Allow external libraries?"), ftll.design.TEXT_UI_STRONG, t.ink)
-                ftll.design.paragraph(mut v, t, "consent", "Artifacts on this Mac will be able to load scripts from $names. These scripts can read data shared with each artifact.", t.ink2)
+                ftll.design.paragraph(mut v, t, "consent", if t.language == .Spanish { "Los artefactos de este Mac podrán cargar scripts de $names. Estos scripts pueden leer los datos compartidos con cada artefacto." } else { "Artifacts on this Mac will be able to load scripts from $names. These scripts can read data shared with each artifact." }, t.ink2)
                 if app.hub.library_error { ftll.design.paragraph(mut v, t, "failed", t.word("Couldn’t save this permission. Libraries are still blocked."), t.failure) }
                 if !app.hub.library_request.is_empty() { ftll.design.label(mut v, t, "saving", t.word("Saving permission…"), ftll.design.TEXT_UI, t.ink2) }
                 else if !app.hub.studio.monitor { ftll.design.button(mut v, t, "allow", t.word("Allow on this Mac"), .Hub(.Libraries(app.hub.generation))) }
@@ -692,9 +692,9 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
         }
         if path == "history" || path == "usage" || path == "dreams" { hub_activity(app, mut v, hub, path); return }
         let goal = hub.settings.goal.clone() ?? (if app.hub.name.is_empty() { t.word("Overview") } else { app.hub.name.clone() })
-        let agents = if hub.workers.len() == 1 { "1 agent" } else { "${hub.workers.len()} agents" }
+        let agents = t.count(hub.workers.len(), "agent", "agents")
         let facts = "${app.hub.name} · $agents"
-        if hub.session_started_at > 0 { facts.push(" · Started ${turn_time(hub.session_started_at, app.zone_seconds)}") }
+        if hub.session_started_at > 0 { facts.push(if t.language == .Spanish { " · Inicio ${turn_time(hub.session_started_at, app.zone_seconds)}" } else { " · Started ${turn_time(hub.session_started_at, app.zone_seconds)}" }) }
         if hub.paused { facts.push(" · Paused") }
         let wide = app.hub.width >= 710.0
         v.col("summary", ui.Box { gap: ftll.design.SPACE_X4 }) { mut v =>

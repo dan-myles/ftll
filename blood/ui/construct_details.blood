@@ -100,7 +100,7 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
         }
         if app.composer.usage is .Some(usage) {
             let context = "${usage.context_tokens}"
-            if usage.context_window is .Some(limit) { context.push(" of $limit") }
+            if usage.context_window is .Some(limit) { context.push(if t.language == .Spanish { " de $limit" } else { " of $limit" }) }
             if app.composer.session_from.is_some() { context.push(" since the session was cleared") }
             ftll.design.row(mut v, t, "usage", t.word("Context"), ftll.design.Row { meta: context })
         }
@@ -168,12 +168,12 @@ priv fn add_detail(mut totals: ThreadTotals, item: ftll.protocol.TurnItem) {
 priv fn detail_usage(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let totals = app.construct.totals
-    let turns = if totals.turns.len() == 1 { "1 turn" } else { "${totals.turns.len()} turns" }
-    ftll.design.row(mut v, t, "turns", t.word("Usage"), ftll.design.Row { meta: "${totals.input} in · ${totals.output} out · $turns" })
+    let turns = t.count(totals.turns.len(), "turn", "turns")
+    ftll.design.row(mut v, t, "turns", t.word("Usage"), ftll.design.Row { meta: if t.language == .Spanish { "${totals.input} de entrada · ${totals.output} de salida · $turns" } else { "${totals.input} in · ${totals.output} out · $turns" } })
     if totals.cost > 0.0 {
         let cents = (totals.cost * 100.0 + 0.5).to_u64()
         let amount = "${100 + cents % 100}"
-        ftll.design.row(mut v, t, "cost", t.word("Estimated cost"), ftll.design.Row { meta: "USD ${cents / 100}.${amount[1..]}" })
+        ftll.design.row(mut v, t, "cost", t.word("Estimated cost"), ftll.design.Row { meta: if t.language == .Spanish { "${cents / 100},${amount[1..]} USD" } else { "USD ${cents / 100}.${amount[1..]}" } })
     }
     if !totals.order.is_empty() {
         ftll.design.label(mut v, t, "agents", t.word("Subagents"), ftll.design.TEXT_UI_STRONG, t.ink)
@@ -228,7 +228,7 @@ priv fn reply_facts(mut v: ui.View<Msg>, t: ftll.design.Theme, totals: ThreadTot
         if facts.cost > 0.0 {
             let cents = (facts.cost * 100.0 + 0.5).to_u64()
             let fraction = "${100 + cents % 100}"
-            words.push("USD ${cents / 100}.${fraction[1..]}")
+            words.push(if t.language == .Spanish { "${cents / 100},${fraction[1..]} USD" } else { "USD ${cents / 100}.${fraction[1..]}" })
         }
     }
     if !words.is_empty() {

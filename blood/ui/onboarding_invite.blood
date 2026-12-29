@@ -83,7 +83,7 @@ priv fn setup_machines(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
         }
     } else if !ob.joined.is_empty() {
         setup_copy(t, mut v, form_width, t.word("Your fleet is online."), t.word("This Mac runs your construct and coordinates the other machines. Each new machine needs its own link."))
-        ftll.design.paragraph(mut v, t, "joined", "${ob.joined} joined", t.ink)
+        ftll.design.paragraph(mut v, t, "joined", if t.language == .Spanish { "Se unió ${ob.joined}" } else { "${ob.joined} joined" }, t.ink)
         if ob.lan { ftll.design.button(mut v, t, "again", t.word("Create link"), setup_msg(.AddMachine)) }
     } else {
         if ob.lan { setup_copy(t, mut v, form_width, t.word("Ready for another machine."), t.word("Use a pairing link to run threads on another computer.")) }
@@ -96,7 +96,7 @@ priv fn setup_machines(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
         return if ob.lan { t.word("Create link") } else if ob.fixed.is_empty() { t.word("Enable access") } else { t.word("Continue") }
     }
     let count = ob.online
-    ftll.design.row(mut v, t, "online", if count == 1 { "1 machine connected" } else { "$count machines connected" }, ftll.design.Row { status: .Some(if count > 0 { .Online } else { .Offline }) })
+    ftll.design.row(mut v, t, "online", if count == 1 { t.word("1 machine connected") } else { if t.language == .Spanish { "$count máquinas conectadas" } else { "$count machines connected" } }, ftll.design.Row { status: .Some(if count > 0 { .Online } else { .Offline }) })
     if ob.waiting && ob.invitation.is_none() { t.word("Check again") }
     else if !ob.joined.is_empty() && !ob.waiting { t.word("Open fleet map") }
     else { t.word("Done") }

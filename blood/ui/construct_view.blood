@@ -19,12 +19,12 @@ priv fn construct_panel(mut v: ui.View<Msg>, app: App) {
                         ftll.design.label(mut v, t, "title", t.word("Today"), ftll.design.TEXT_TITLE, t.ink)
                         ftll.design.row(mut v, t, "waiting", t.word("Waiting on you"), ftll.design.Row { meta: "${today.waiting_on_you}" })
                         ftll.design.row(mut v, t, "issues", t.word("Open issues"), ftll.design.Row { meta: "${today.open_issues}" })
-                        ftll.design.row(mut v, t, "machines", t.word("Machines"), ftll.design.Row { meta: "${today.online} online · ${today.offline} offline" })
+                        ftll.design.row(mut v, t, "machines", t.word("Machines"), ftll.design.Row { meta: if t.language == .Spanish { "${today.online} en línea · ${today.offline} sin conexión" } else { "${today.online} online · ${today.offline} offline" } })
                         ftll.design.row(mut v, t, "tokens", "Tokens", ftll.design.Row { meta: "${today.tokens}" })
                         ftll.design.row(mut v, t, "batches", t.word("Batches"), ftll.design.Row { meta: "${today.batches}" })
                         ftll.design.row(mut v, t, "ideas", "Ideas", ftll.design.Row { meta: "${today.ideas_today}" })
                         if today.budget > 0 {
-                            ftll.design.row(mut v, t, "budget", t.word("Reserved"), ftll.design.Row { meta: "${today.reserved} of ${today.budget}" })
+                            ftll.design.row(mut v, t, "budget", t.word("Reserved"), ftll.design.Row { meta: if t.language == .Spanish { "${today.reserved} de ${today.budget}" } else { "${today.reserved} of ${today.budget}" } })
                         }
                         if today.paused is .Some(reason) { ftll.design.paragraph(mut v, t, "paused", reason, t.ink2) }
                         let cleanup = today.cleanup

@@ -71,7 +71,7 @@ priv fn setup_tools(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, w
         return ""
     }
     if es { setup_copy(t, mut v, width, "Configura Executor.", "Executor permite que los agentes usen las herramientas conectadas. Las claves se quedan en $name.") }
-    else { setup_copy(t, mut v, width, t.word("Set up Executor."), "Executor makes connected tools available to agents. Keys stay on $name.") }
+    else { setup_copy(t, mut v, width, t.word("Set up Executor."), if t.language == .Spanish { "Executor permite que los agentes usen herramientas conectadas. Las claves se quedan en $name." } else { "Executor makes connected tools available to agents. Keys stay on $name." }) }
     v.col("options", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
         setup_choice(t, mut v, "managed", if es { "Dejar que FTLL lo gestione" } else { "Let FTLL manage it" },
             if es { "Instalar e iniciar Executor aquí." } else { "Install and start Executor here." }, ob.managed, .Manage(true))
@@ -89,7 +89,7 @@ priv fn setup_tools(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, w
             ftll.design.card(mut v, t, "command") { mut v =>
                 ftll.design.label(mut v, t, "install", "npm i executor@$pinned", ftll.design.TEXT_CODE, t.ink)
                 let detail = if es { "En $folder/commander/executor, unos 480 MB en disco. Todo queda en la carpeta de FTLL." }
-                    else { "Into $folder/commander/executor, about 480 MB on disk, nothing outside FTLL’s folder." }
+                    else { if t.language == .Spanish { "En $folder/commander/executor, unos 480 MB en disco. No se instala nada fuera de la carpeta de FTLL." } else { "Into $folder/commander/executor, about 480 MB on disk, nothing outside FTLL’s folder." } }
                 ftll.design.paragraph(mut v, t, "storage", detail, t.ink3, ftll.design.TEXT_UI)
             }
             return if es { "Instalar y continuar" } else { "Install and continue" }

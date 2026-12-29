@@ -40,7 +40,7 @@ priv fn local_accounts(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
         v.row(item.id, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.row(mut v, t, "label", item.label, ftll.design.Row { detail: item.integration.clone() })
             if item.unsupported is .Some(reason) { ftll.design.paragraph(mut v, t, "reason", reason, t.ink2) }
-            else { ftll.design.switch(mut v, t, "choice", "Import ${item.label}", p.vault.picked.contains(item.id), vault_msg(.Pick(item.id.clone()))) }
+            else { ftll.design.switch(mut v, t, "choice", if t.language == .Spanish { "Importar ${item.label}" } else { "Import ${item.label}" }, p.vault.picked.contains(item.id), vault_msg(.Pick(item.id.clone()))) }
         }
     }
     if !p.vault.picked.is_empty() {

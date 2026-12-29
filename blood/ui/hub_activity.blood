@@ -144,7 +144,7 @@ priv fn activity_lane(app: App, mut v: ui.View<Msg>, index: u64, worker: ftll.pr
         }
     }
     v.on_click(.WatchThread(worker.thread.clone()))
-    v.describe_click_label("Open ${worker.title}, activity in the last 15 minutes")
+    v.describe_click_label(if t.language == .Spanish { "Abrir ${worker.title}, actividad de los últimos 15 minutos" } else { "Open ${worker.title}, activity in the last 15 minutes" })
 }
 
 priv fn activity_chart(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub, links: bool = false) {

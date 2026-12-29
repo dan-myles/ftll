@@ -205,7 +205,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
         setup_starting(p, t, mut v, form_width)
         return
     } else if ob.pairing && p.connection.phase is .Upgrade { version, installing, .. } {
-        setup_copy(t, mut v, form_width, t.word("Update this app to connect."), "This construct needs FTLL $version.")
+        setup_copy(t, mut v, form_width, t.word("Update this app to connect."), if t.language == .Spanish { "Este constructo necesita FTLL $version." } else { "This construct needs FTLL $version." })
         if installing { ftll.design.paragraph(mut v, t, "install", t.word("Installing FTLL"), t.ink2) }
         else { ftll.design.button(mut v, t, "upgrade", t.word("Update this app"), link_msg(.Upgrade)) }
         if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
@@ -219,9 +219,9 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
             .Commander => {
                 let name = if p.construct.is_empty() || !p.local { t.word("this Mac") } else { p.construct.clone() }
                 let folder = ob.folder ?? "~/.ftll"
-                setup_copy(t, mut v, form_width, "Run your construct on $name", t.word("The construct holds your projects, threads and keys. Every other machine you add runs threads for it."))
-                setup_choice(t, mut v, "local", if name == "this Mac" { t.word("This Mac runs your construct") } else { "$name runs your construct" },
-                    "Everything stays in $folder on this Mac. Other machines you add run threads for it.", ob.here, .Role(true))
+                setup_copy(t, mut v, form_width, if t.language == .Spanish { "Ejecuta tu constructo en $name" } else { "Run your construct on $name" }, t.word("The construct holds your projects, threads and keys. Every other machine you add runs threads for it."))
+                setup_choice(t, mut v, "local", if name == "this Mac" { t.word("This Mac runs your construct") } else { if t.language == .Spanish { "$name ejecuta tu constructo" } else { "$name runs your construct" } },
+                    if t.language == .Spanish { "Todo se queda en $folder en este Mac. Las demás máquinas que añadas ejecutan hilos para él." } else { "Everything stays in $folder on this Mac. Other machines you add run threads for it." }, ob.here, .Role(true))
                 setup_choice(t, mut v, "remote", t.word("Connect to a construct you already run"),
                     t.word("Paste an app link from Machines or ftll pair --role client. For a nearby construct, compare the six words."), !ob.here, .Role(false))
                 if ob.here {

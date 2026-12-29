@@ -170,7 +170,7 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
             v.key(.Escape, ui.Mods {}, .Hub(.Memory(.Back)))
             ftll.design.button(mut v, t, "back", t.word("Back to file"), .Hub(.Memory(.Back)))
             if m.compare is .Some(revision) {
-                ftll.design.heading(mut v, t, "path", m.path, "Revision $revision")
+                ftll.design.heading(mut v, t, "path", m.path, if t.language == .Spanish { "Revisión $revision" } else { "Revision $revision" })
                 ftll.design.paragraph(mut v, t, "patch", m.patch, t.ink)
                 if revision != m.revision {
                     ftll.design.button(mut v, t, "revert", if m.confirm { t.word("Confirm restore") } else { t.word("Restore this revision") }, .Hub(.Memory(.Revert)))
@@ -178,7 +178,7 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
             } else {
                 v.col("history", ui.Box {}) { mut v =>
                     for rev in m.history {
-                        ftll.design.row(mut v, t, "rev-${rev.revision}", "Revision ${rev.revision}", ftll.design.Row {
+                        ftll.design.row(mut v, t, "rev-${rev.revision}", if t.language == .Spanish { "Revisión ${rev.revision}" } else { "Revision ${rev.revision}" }, ftll.design.Row {
                             detail: rev.note.clone(), meta: hub_age(app.now_ms, rev.at_)
                         })
                         v.on_click(.Hub(.Memory(.Compare(rev.revision))))
@@ -188,7 +188,7 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
             return
         }
         v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.heading(mut v, t, "path", m.path, "Revision ${m.revision}")
+            ftll.design.heading(mut v, t, "path", m.path, if t.language == .Spanish { "Revisión ${m.revision}" } else { "Revision ${m.revision}" })
             if !m.edit { ftll.design.button(mut v, t, "history", t.word("History"), .Hub(.Memory(.History))) }
             if m.edit { ftll.design.button(mut v, t, "compare", t.word("Compare latest"), .Hub(.Memory(.CheckLatest))) }
             if m.edit { ftll.design.button(mut v, t, "save", t.word("Save"), .Hub(.Memory(.Save))) }
@@ -218,7 +218,7 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
                 if m.section == 0 && file.section != .Rules { continue }
                 if m.section == 1 && file.section != .Notes { continue }
                 if m.section == 2 && file.section != .Journal { continue }
-                ftll.design.row(mut v, t, file.path, file.path, ftll.design.Row { detail: "Revision ${file.revision}", meta: hub_age(app.now_ms, file.at_) })
+                ftll.design.row(mut v, t, file.path, file.path, ftll.design.Row { detail: if t.language == .Spanish { "Revisión ${file.revision}" } else { "Revision ${file.revision}" }, meta: hub_age(app.now_ms, file.at_) })
                 v.on_click(.Hub(.Memory(.Read(file.path.clone()))))
             }
         }
@@ -281,8 +281,8 @@ priv fn memory_conflict(app: App, mut v: ui.View<Msg>, revision: u64, text: str)
             v.scroll("form", ui.Box { w: .Fixed(std.num.min(576.0, v.width())), max_h: v.height() - ftll.design.SPACE_X6,
                 style: panel, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
                 let title = if app.hub.memory.path == "INSTRUCTIONS.md" { t.word("Rules") } else { app.hub.memory.path.clone() }
-                ftll.design.label(mut v, t, "title", "$title changed while you edited", ftll.design.TEXT_TITLE, t.ink)
-                ftll.design.heading(mut v, t, "revision", "Latest revision $revision", t.word("Review both versions before saving."))
+                ftll.design.label(mut v, t, "title", if t.language == .Spanish { "$title cambió mientras editabas" } else { "$title changed while you edited" }, ftll.design.TEXT_TITLE, t.ink)
+                ftll.design.heading(mut v, t, "revision", if t.language == .Spanish { "Última revisión $revision" } else { "Latest revision $revision" }, t.word("Review both versions before saving."))
                 if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "error", app.hub.problem, t.failure) }
                 ftll.design.label(mut v, t, "your-label", t.word("Your changes"), ftll.design.TEXT_UI_STRONG, t.ink)
                 ftll.design.paragraph(mut v, t, "your-copy", std.text.join(app.hub.memory.editor.file.lines, "\n"), t.ink)

@@ -39,7 +39,7 @@ priv fn json_artifact(mut v: ui.View<Msg>, t: ftll.design.Theme, tree: JsonTree)
             v.spacer("indent", .Fixed(std.num.min(row.depth, 10).to_f32() * 12.0), .Hug)
             if branch {
                 icon_button(mut v, t, "fold", if open { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT },
-                    if open { "Collapse ${row.label}" } else { "Expand ${row.label}" }, .Hub(.Reader(.Fold(i))))
+                    if open { if t.language == .Spanish { "Contraer ${row.label}" } else { "Collapse ${row.label}" } } else { if t.language == .Spanish { "Ampliar ${row.label}" } else { "Expand ${row.label}" } }, .Hub(.Reader(.Fold(i))))
             }
             ftll.design.paragraph(mut v, t, "value", row.label, t.ink, ftll.design.TEXT_CODE)
         }

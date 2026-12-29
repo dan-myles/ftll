@@ -44,7 +44,7 @@ priv fn swarms_view(p: Preferences, hubs: ftll.protocol.hub.project.Hubs, t: ftl
         v.row(name, ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
             ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail: if enabled { t.word("Running") } else { t.word("Off") }, status: .Some(if enabled { .Running } else { .Idle }) })
             ftll.design.label(mut v, t, "label", t.word("Allow messages"), ftll.design.TEXT_UI, t.ink2)
-            ftll.design.switch(mut v, t, "messages", "Allow messages to $name", allow, .Preferences(.Swarm(.Configure {
+            ftll.design.switch(mut v, t, "messages", if t.language == .Spanish { "Permitir mensajes a $name" } else { "Allow messages to $name" }, allow, .Preferences(.Swarm(.Configure {
                 project: project.clone(), settings: ftll.protocol.hub.project.Settings { accept_messages: .Some(!allow) }
             })))
             if enabled { ftll.design.button(mut v, t, "open", t.word("Open"), .Hub(.Project(project.clone()))) }

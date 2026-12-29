@@ -166,7 +166,7 @@ priv fn catalog_view(p: Preferences, d: ftll.protocol.settings.Def, value: std.j
             }
             v.row("buttons", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.button(mut v, t, "edit", if d.control is .Models && value.len() == 0 { t.word("Add model") } else { t.word("Edit") }, .Preferences(.Catalog(.Open(d.key.clone()))))
-                v.describe_label("Edit ${d.title}")
+                v.describe_label(if t.language == .Spanish { "Editar ${d.title}" } else { "Edit ${d.title}" })
                 if changed { ftll.design.button(mut v, t, "reset", t.word("Reset"), .Preferences(.Set(d.key.clone(), .None))) }
             }
         } else {
@@ -221,7 +221,7 @@ priv fn model_choices(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.des
             if !query.is_empty() && !std.text.lower("$id ${model.name}").contains(query) { continue }
             let title = if model.name.is_empty() { id.clone() } else { model.name.clone() }
             ftll.design.button(mut v, t, id, title, .Preferences(.Set(d.key.clone(), .Some(.Str { value: id.clone() }))))
-            v.describe_click_label("Use $title from ${provider.name}")
+            v.describe_click_label(if t.language == .Spanish { "Usar $title de ${provider.name}" } else { "Use $title from ${provider.name}" })
             found += 1
             if found == 12 { ftll.design.paragraph(mut v, t, "refine", t.word("Type to filter the catalog."), t.ink2); return }
         }

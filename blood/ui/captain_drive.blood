@@ -205,7 +205,7 @@ priv fn drive_view(app: App, mut v: ui.View<Msg>) {
         let roots: Vec<str> = if d.captain == construct_id() { ["memory/USER.md", "AGENTS.md"] } else { ["AGENTS.md", "CREW.md", "NOTES.md"] }
         for path in roots {
             let existing = for f in d.files { if f.path == path { break true } } else { false }
-            if !existing { ftll.design.button(mut v, t, "create-$path", "Create $path", .Construct(.Drive(.New(path.clone())))) }
+            if !existing { ftll.design.button(mut v, t, "create-$path", if t.language == .Spanish { "Crear $path" } else { "Create $path" }, .Construct(.Drive(.New(path.clone())))) }
         }
         if d.captain != construct_id() {
             ftll.design.field(mut v, t, "path", "reports/summary.md", d.new_path, |move value| .Construct(.Drive(.Path(move value))))
@@ -217,12 +217,12 @@ priv fn drive_view(app: App, mut v: ui.View<Msg>) {
         }
         return
     }
-    ftll.design.heading(mut v, t, "file", d.path, "Revision ${d.revision}")
+    ftll.design.heading(mut v, t, "file", d.path, if t.language == .Spanish { "Revisión ${d.revision}" } else { "Revision ${d.revision}" })
     if d.editing {
         if d.first >= 32 { ftll.design.button(mut v, t, "prev", t.word("Previous lines"), .Construct(.Drive(.Page(d.first - 32)))) }
         for i in d.first..std.num.min(d.first + 32, d.lines.len()) {
             v.row_ix(i, ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                ftll.design.field(mut v, t, "line", "Line ${i + 1}", d.lines[i], |move value| .Construct(.Drive(.Line(i, move value))))
+                ftll.design.field(mut v, t, "line", if t.language == .Spanish { "Línea ${i + 1}" } else { "Line ${i + 1}" }, d.lines[i], |move value| .Construct(.Drive(.Line(i, move value))))
                 v.on_key(.Enter, ui.Mods {}, .Construct(.Drive(.Insert(i + 1))))
                 icon_button(mut v, t, "insert", ftll.design.GLYPH_PLUS, t.word("Insert line below"), .Construct(.Drive(.Insert(i + 1))))
                 icon_button(mut v, t, "remove", ftll.design.GLYPH_X, t.word("Remove line"), .Construct(.Drive(.Remove(i))))
@@ -241,7 +241,7 @@ priv fn drive_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.button(mut v, t, "history", t.word("History"), .Construct(.Drive(.History)))
         }
         for r in d.revisions {
-            ftll.design.row(mut v, t, "revision-${r.revision}", "Revision ${r.revision}", ftll.design.Row { meta: "${r.bytes} bytes" })
+            ftll.design.row(mut v, t, "revision-${r.revision}", if t.language == .Spanish { "Revisión ${r.revision}" } else { "Revision ${r.revision}" }, ftll.design.Row { meta: "${r.bytes} bytes" })
             v.on_click(.Construct(.Drive(.Read(d.path.clone(), .Some(r.revision)))))
         }
         ftll.design.paragraph(mut v, t, "text", d.text, t.ink)
@@ -249,7 +249,7 @@ priv fn drive_view(app: App, mut v: ui.View<Msg>) {
             for change in chief.proposals {
                 if change.path != d.path { continue }
                 v.col_ix(change.id, ui.Box { gap: 8.0 }) { mut v =>
-                    ftll.design.heading(mut v, t, "proposed", t.word("Suggested update"), "Dream ${change.run}")
+                    ftll.design.heading(mut v, t, "proposed", t.word("Suggested update"), if t.language == .Spanish { "Sueño ${change.run}" } else { "Dream ${change.run}" })
                     ftll.design.paragraph(mut v, t, "proposal", change.text, t.ink)
                     v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
                         ftll.design.button(mut v, t, "accept", t.word("Apply"), .Construct(.Drive(.Review(change.id, true))), ftll.design.Button { tone: .Primary })
@@ -311,7 +311,7 @@ priv fn drive_document(app: App, mut v: ui.View<Msg>) {
     if d.history_open {
         if d.revisions.is_empty() { ftll.design.paragraph(mut v, t, "empty", t.word("No revisions yet."), t.ink2) }
         for r in d.revisions {
-            ftll.design.row(mut v, t, "revision-${r.revision}", "Revision ${r.revision}", ftll.design.Row { meta: "${r.bytes} bytes" })
+            ftll.design.row(mut v, t, "revision-${r.revision}", if t.language == .Spanish { "Revisión ${r.revision}" } else { "Revision ${r.revision}" }, ftll.design.Row { meta: "${r.bytes} bytes" })
             v.on_click(.Construct(.Drive(.Read(d.path.clone(), .Some(r.revision)))))
         }
         return
@@ -327,14 +327,14 @@ priv fn drive_document(app: App, mut v: ui.View<Msg>) {
     ftll.design.rule(mut v, t, "divider")
     v.row("history", ui.Box { align: .Center }) { mut v =>
         v.col("detail", ui.Box { gap: 4.0 }) { mut v =>
-            ftll.design.label(mut v, t, "revision", "Revision ${d.revision}", ftll.design.TEXT_UI_STRONG, t.ink)
+            ftll.design.label(mut v, t, "revision", if t.language == .Spanish { "Revisión ${d.revision}" } else { "Revision ${d.revision}" }, ftll.design.TEXT_UI_STRONG, t.ink)
             for file in d.files {
                 if file.path != d.path || file.revision != d.revision || file.at_ <= 0 || file.at_ > app.now_ms { continue }
                 let actor = match file.actor {
                     .User => "you", .Pm | .Captain => t.word("the orchestrator"), .Worker => "an agent",
                     .Errand => "an errand", .Dream => "a dream", .System => t.word("the system")
                 }
-                ftll.design.label(mut v, t, "author", "Updated by $actor · ${side_age(app.now_ms, file.at_)}", ftll.design.TEXT_UI, t.ink2)
+                ftll.design.label(mut v, t, "author", if t.language == .Spanish { "Actualizado por $actor · ${side_age(app.now_ms, file.at_)}" } else { "Updated by $actor · ${side_age(app.now_ms, file.at_)}" }, ftll.design.TEXT_UI, t.ink2)
                 break
             }
         }

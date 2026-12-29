@@ -171,7 +171,7 @@ priv fn captain_editor(app: App, mut v: ui.View<Msg>, edit: CaptainEdit) {
                 }
             }
         } else if edit.confirm_delete {
-            ftll.design.paragraph(mut v, t, "warning", "Delete ${edit.name}, its Drive and its chat? The agents’ threads will remain. You can’t undo this.", t.ink)
+            ftll.design.paragraph(mut v, t, "warning", if t.language == .Spanish { "¿Eliminar ${edit.name}, su Drive y su chat? Los hilos de los agentes se conservarán. No podrás deshacerlo." } else { "Delete ${edit.name}, its Drive and its chat? The agents’ threads will remain. You can’t undo this." }, t.ink)
             ftll.design.button(mut v, t, "delete", t.word("Delete swarm and chat"), .Construct(.Captain(.Confirm(edit.captain.clone()))))
         } else {
             ftll.design.field(mut v, t, "name", t.word("Name"), edit.name, |move text| .Construct(.Captain(.Name(move text))))

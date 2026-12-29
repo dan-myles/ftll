@@ -8,7 +8,7 @@ priv fn minutes_text(n: i64) -> str {
 
 priv fn quiet_times(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let zone = p.synced.resolve("attention.timezone", .None, .None).value.as_str() ?? ""
-    let detail = if zone.is_empty() { t.word("Local time on your Construct.") } else { "Local time in $zone." }
+    let detail = if zone.is_empty() { t.word("Local time on your Construct.") } else { if t.language == .Spanish { "Hora local en $zone." } else { "Local time in $zone." } }
     v.row("quiet", ui.Box { align: .Center, min_h: ftll.design.SIZE_THREAD_TWO, gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.row(mut v, t, "when", t.word("From and until"), ftll.design.Row { detail })
         for key in ["attention.quiet_from", "attention.quiet_to"] {
@@ -79,7 +79,7 @@ priv fn notification_settings(p: Preferences, now: i64, t: ftll.design.Theme, mu
                 ftll.design.row(mut v, t, "title", if key == "attention.timezone" { t.word("Time zone") } else { d.title.clone() })
                 if p.synced.get(key, .Global).is_some() && p.menu != key {
                     ftll.design.button(mut v, t, "reset", t.word("Reset"), .Preferences(.Set(key.clone(), .None)), ftll.design.Button { tone: .Quiet })
-                    v.describe_click_label("Reset ${d.title}")
+                    v.describe_click_label(if t.language == .Spanish { "Restablecer ${d.title}" } else { "Reset ${d.title}" })
                 }
                 ftll.design.button(mut v, t, "edit", label, .Preferences(.Menu(key.clone())))
                 v.describe_click_label("${d.title}, $label")

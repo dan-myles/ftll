@@ -34,7 +34,7 @@ priv fn host_chip(app: App, mut v: ui.View<Msg>, compact: bool) {
     let icon = compact || v.measure_text(label,app.theme.font(ftll.design.TEXT_UI)) > 140.0
     ftll.design.composer_choice(mut v,app.theme,"host-chip",if icon { "" } else { label.clone() },if icon { ftll.design.GLYPH_SERVER } else { "" },open)
     v.on_click(.Machines(.HostMenu))
-    v.describe_click_label("Where this thread runs · $label")
+    v.describe_click_label(if app.theme.language == .Spanish { "Dónde se ejecuta este hilo · $label" } else { "Where this thread runs · $label" })
 }
 
 priv fn host_menu(app: App, mut v: ui.View<Msg>) {
@@ -59,7 +59,7 @@ priv fn host_menu(app: App, mut v: ui.View<Msg>) {
             v.col("picker",ui.Box { max_w: ftll.design.SIZE_GREETING, style, pad: ui.Insets.all(ftll.design.SPACE_X3), gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.label(mut v,t,"title",t.word("Run this thread on"),ftll.design.TEXT_UI_STRONG,t.ink3)
                 v.scroll("hosts",ui.Box { max_h: (v.height()-bottom-96.0).clamp(ftll.design.SIZE_ROW_TWO,340.0) }) { mut v =>
-                    ftll.design.row(mut v,t,"auto",t.word("Any machine"),ftll.design.Row { detail: "Now on $here", selected: pin.is_none(), meta: if pin.is_none() { "✓" } else { "" } })
+                    ftll.design.row(mut v,t,"auto",t.word("Any machine"),ftll.design.Row { detail: if t.language == .Spanish { "Ahora en $here" } else { "Now on $here" }, selected: pin.is_none(), meta: if pin.is_none() { "✓" } else { "" } })
                     v.on_click(.Machines(.ChooseHost(app.thread.clone(),.None)))
                     for id in host_choices(app) {
                         let issue = thread_host_issue(app,id)

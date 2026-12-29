@@ -84,7 +84,7 @@ priv fn rental_view(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
     let p = r.provider
     let g = p.guard
     let cost = machine_cost(p.spent_micro_dollars)
-    ftll.design.row(mut v, t, "provider", p.account.clone() ?? p.name.clone(), ftll.design.Row { detail: "$cost spent · ${machine_cost(g.monthly_cap_micro_dollars)} monthly cap", meta: if p.connected { t.word("Connected") } else { t.word("Disconnected") } })
+    ftll.design.row(mut v, t, "provider", p.account.clone() ?? p.name.clone(), ftll.design.Row { detail: if t.language == .Spanish { "Gasto: $cost · Límite mensual: ${machine_cost(g.monthly_cap_micro_dollars)}" } else { "$cost spent · ${machine_cost(g.monthly_cap_micro_dollars)} monthly cap" }, meta: if p.connected { t.word("Connected") } else { t.word("Disconnected") } })
     if p.warn { ftll.design.paragraph(mut v,t,"warn",t.word("You’ve used at least 80% of the monthly cap."),t.ink) }
     if !p.connected { ftll.design.paragraph(mut v, t, "setup", t.word("Connect Boat in Settings to manage rented machines."), t.ink2); return }
     if rental_limit(r) is .Some(reason) { ftll.design.paragraph(mut v,t,"limit",reason,t.failure) }
@@ -93,14 +93,14 @@ priv fn rental_view(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
         let name = vm.name
         let state = vm.provider_state
         ftll.design.card(mut v, t, vm.id) { mut v =>
-            ftll.design.row(mut v, t, "host", name, ftll.design.Row { detail: "${vm.size} · Provider: $state · Agent: ${vm.health}", meta: machine_cost(vm.cost_micro_dollars) })
+            ftll.design.row(mut v, t, "host", name, ftll.design.Row { detail: if t.language == .Spanish { "${vm.size} · Proveedor: $state · Agente: ${vm.health}" } else { "${vm.size} · Provider: $state · Agent: ${vm.health}" }, meta: machine_cost(vm.cost_micro_dollars) })
             if vm.session_micro_dollars is .Some(spent) {
-                ftll.design.label(mut v,t,"session","This session · ${machine_cost(spent)}",ftll.design.TEXT_FIGURE,t.ink2)
+                ftll.design.label(mut v,t,"session",if t.language == .Spanish { "Esta sesión · ${machine_cost(spent)}" } else { "This session · ${machine_cost(spent)}" },ftll.design.TEXT_FIGURE,t.ink2)
             }
             if !vm.provider_status.is_empty() { ftll.design.paragraph(mut v,t,"status",vm.provider_status,t.ink2) }
             if vm.error is .Some(e) { ftll.design.paragraph(mut v, t, "issue", e, t.failure) }
             if vm.stops_at is .Some(at) && at > app.now_ms && app.now_ms > 0 {
-                ftll.design.paragraph(mut v, t, "stop", "Scheduled to stop in ${(at-app.now_ms+59999)/60000} minutes.", t.ink2)
+                ftll.design.paragraph(mut v, t, "stop", if t.language == .Spanish { "Parada prevista en ${(at-app.now_ms+59999)/60000} min." } else { "Scheduled to stop in ${(at-app.now_ms+59999)/60000} minutes." }, t.ink2)
             }
             if vm.op is .Some(op) { ftll.design.paragraph(mut v, t, "operation", op, t.ink2) }
             if f.admin {
@@ -109,13 +109,13 @@ priv fn rental_view(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
                         machine_button(mut v,t,"progress",t.word("View setup"),.SetupProgress(vm.id.clone()))
                     } else if vm.op.is_none() {
                         if state == "running" {
-                            ask_machine(mut v, t, "drain", t.word("Drain and stop"), "Drain $name?", t.word("New work stops now. Charges continue until existing work finishes and the machine stops."), .Provision(.Drain { id: vm.id.clone(), then: .Stop }))
-                            ask_machine(mut v, t, "now", t.word("Stop now"), "Stop $name now?", t.word("Running work will be interrupted. The disk is kept and may still incur charges."), .Provision(.Stop { id: vm.id.clone() }))
+                            ask_machine(mut v, t, "drain", t.word("Drain and stop"), if t.language == .Spanish { "¿Dejar que $name termine el trabajo?" } else { "Drain $name?" }, t.word("New work stops now. Charges continue until existing work finishes and the machine stops."), .Provision(.Drain { id: vm.id.clone(), then: .Stop }))
+                            ask_machine(mut v, t, "now", t.word("Stop now"), if t.language == .Spanish { "¿Detener $name ahora?" } else { "Stop $name now?" }, t.word("Running work will be interrupted. The disk is kept and may still incur charges."), .Provision(.Stop { id: vm.id.clone() }))
                         } else if state == "stopped" {
-                            ask_machine(mut v, t, "resume", t.word("Resume"), "Resume $name?", t.word("This starts the machine and resumes provider charges."), .Provision(.Resume { id: vm.id.clone() }))
+                            ask_machine(mut v, t, "resume", t.word("Resume"), if t.language == .Spanish { "¿Reanudar $name?" } else { "Resume $name?" }, t.word("This starts the machine and resumes provider charges."), .Provision(.Resume { id: vm.id.clone() }))
                             machine_button(mut v,t,"delete",t.word("Delete"),.Ask(delete_rental(vm)))
                         }
-                        if vm.error.is_some() { ask_machine(mut v, t, "retry", t.word("Retry"), "Retry setup for $name?", t.word("Retrying may restart billable work."), .Provision(.Retry { id: vm.id.clone() })) }
+                        if vm.error.is_some() { ask_machine(mut v, t, "retry", t.word("Retry"), if t.language == .Spanish { "¿Reintentar la configuración de $name?" } else { "Retry setup for $name?" }, t.word("Retrying may restart billable work."), .Provision(.Retry { id: vm.id.clone() })) }
                     }
                 }
             }
@@ -182,8 +182,8 @@ priv fn rental_progress(app: App, mut v: ui.View<Msg>) {
                 let running = vm.provider_state == "running"
                 let installed = running && (vm.health == "pairing" || vm.health == "registered" || vm.health == "healthy" || vm.health == "degraded")
                 let active = rental_setup(vm)
-                let title = if vm.ready { "${vm.name} is ready" } else if vm.op == .Some("cancel") { "Cancelling setup for ${vm.name}" }
-                    else if active { "Setting up ${vm.name}" } else { "Setup ended for ${vm.name}" }
+                let title = if vm.ready { if t.language == .Spanish { "${vm.name} está lista" } else { "${vm.name} is ready" } } else if vm.op == .Some("cancel") { if t.language == .Spanish { "Cancelando configuración de ${vm.name}" } else { "Cancelling setup for ${vm.name}" } }
+                    else if active { if t.language == .Spanish { "Configurando ${vm.name}" } else { "Setting up ${vm.name}" } } else { if t.language == .Spanish { "Terminó la configuración de ${vm.name}" } else { "Setup ended for ${vm.name}" } }
                 v.row("heading",ui.Box { align: .Center }) { mut v =>
                     v.text_box("title",title,.Fill,.Hug,v.style(ui.Style { color: .Some(t.ink), font: t.font(ftll.design.TEXT_IMAGE_TITLE) }))
                     icon_button(mut v,t,"close",ftll.design.GLYPH_X,t.word("Hide"),.CloseArea(.Sheet))
@@ -191,7 +191,7 @@ priv fn rental_progress(app: App, mut v: ui.View<Msg>) {
                 let install = if installed { t.word("Done") } else if !active { t.word("Incomplete") } else if running { t.word("Installing") } else { t.word("Waiting") }
                 let join = if !installed { t.word("Waiting") } else if vm.health == "pairing" { t.word("Pairing") } else { vm.health.clone() }
                 let done = if vm.ready { 3u64 } else if installed { 2u64 } else if running { 1u64 } else { 0u64 }
-                let labels = [t.word("Create VM"),t.word("Install FTLL"),"Join ${f.commander}"]
+                let labels = [t.word("Create VM"),t.word("Install FTLL"),if t.language == .Spanish { "Unirse a ${f.commander}" } else { "Join ${f.commander}" }]
                 let states = [if running { t.word("Running") } else { vm.provider_state.clone() },install,join]
                 v.col("steps",ui.Box {}) { mut v =>
                     for i in 0..3 {
@@ -211,7 +211,7 @@ priv fn rental_progress(app: App, mut v: ui.View<Msg>) {
                 ftll.design.rule(mut v,t,"line")
                 v.row("actions",ui.Box { align: .Center, justify: .End, gap: ftll.design.SPACE_X3 }) { mut v =>
                     if active && f.admin && r.provider.connected && s.pending == 0 {
-                        let review = MachineChange { title: "Cancel setup for ${vm.name}?", action: "Cancel setup",
+                        let review = MachineChange { title: if t.language == .Spanish { "¿Cancelar la configuración de ${vm.name}?" } else { "Cancel setup for ${vm.name}?" }, action: "Cancel setup",
                             detail: t.word("This permanently deletes the new machine and its disk. Charges already incurred may still apply."),
                             command: .Provision(.Cancel { id: vm.id.clone() }) }
                         ftll.design.button(mut v,t,"cancel",t.word("Cancel"),.Machines(.Ask(move review)),ftll.design.Button { tone: .Quiet, large: true })

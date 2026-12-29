@@ -87,7 +87,7 @@ priv fn home_group(app: App, mut v: ui.View<Msg>, title: str, section: HomeGroup
                 ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_HOME_SECTION, t.ink)
                 v.describe_heading()
                 v.spacer("space", .Fill, .Hug)
-                let count = if section.count == 1 { "1 thread" } else { "${section.count} threads" }
+                let count = t.count(section.count, "thread", "threads")
                 ftll.design.label(mut v, t, "count", count, ftll.design.TEXT_CAPTION, t.ink3)
             }
         }
@@ -100,15 +100,15 @@ priv fn home_group(app: App, mut v: ui.View<Msg>, title: str, section: HomeGroup
                 if thread.activity is .Some(activity) { detail = activity.clone() }
                 if thread.machine is .Some(machine) { age = "${machine.value}  $age" }
             }
-            if thread.status is .NeedsApproval { detail.push(" · Waits for approval") }
-            if thread.status is .NeedsInput { detail.push(" · Waits for input") }
+            if thread.status is .NeedsApproval { detail.push(" · ${t.word("Waits for approval")}") }
+            if thread.status is .NeedsInput { detail.push(" · ${t.word("Waits for input")}") }
             ftll.design.rule(mut v, t, "line-$slot")
             ftll.design.row(mut v, t, thread.id.value, thread.title, ftll.design.Row {
                 status: .Some(hub_status(thread.status)), detail: move detail, height: 64.0,
                 meta: move age
             })
             v.on_click(.WatchThread(thread.id.clone()))
-            v.describe_click_label("Open ${thread.title}")
+            v.describe_click_label(if t.language == .Spanish { "Abrir ${thread.title}" } else { "Open ${thread.title}" })
         }
     }
 }
@@ -139,16 +139,16 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
         if row.ask is .Notice || row.ask is .Restricted { break false }
     } else { true }
     let runs = summary.running.count
-    let title = if n > 0 && decisions { if n == 1 { t.word("One decision needs you.") } else { "$n decisions need you." } }
-        else if n > 1 { "$n items in your Inbox." } else if n == 1 { t.word("One item in your Inbox.") }
-        else if runs > 1 { "$runs agents working" } else if runs == 1 { "1 agent working" } else { t.word("All quiet") }
-    let thread_unit = if summary.listed == 1 { "thread" } else { "threads" }
-    let project_unit = if summary.projects == 1 { "project" } else { "projects" }
+    let title = if n > 0 && decisions { if n == 1 { t.word("One decision needs you.") } else { if t.language == .Spanish { "Tienes $n decisiones pendientes." } else { "$n decisions need you." } } }
+        else if n > 1 { if t.language == .Spanish { "Tienes $n elementos en la bandeja." } else { "$n items in your Inbox." } } else if n == 1 { t.word("One item in your Inbox.") }
+        else if runs > 1 { if t.language == .Spanish { "$runs agentes trabajando" } else { "$runs agents working" } } else if runs == 1 { t.word("1 agent working") } else { t.word("All quiet") }
+    let thread_unit = t.word(if summary.listed == 1 { "thread" } else { "threads" })
+    let project_unit = t.word(if summary.projects == 1 { "project" } else { "projects" })
     let subtitle = if summary.projects == 0 { t.word("Add a project to start your first thread.") }
-        else if runs == 0 || n == 0 { "${summary.listed} $thread_unit in ${summary.projects} $project_unit" }
+        else if runs == 0 || n == 0 { if t.language == .Spanish { "${summary.listed} $thread_unit en ${summary.projects} $project_unit" } else { "${summary.listed} $thread_unit in ${summary.projects} $project_unit" } }
         else if runs == 1 { t.word("One thread is running.") }
-        else if summary.machines > 1 { "$runs threads are running across ${summary.machines} machines." }
-        else { "$runs threads are running." }
+        else if summary.machines > 1 { if t.language == .Spanish { "Hay $runs hilos activos en ${summary.machines} máquinas." } else { "$runs threads are running across ${summary.machines} machines." } }
+        else { if t.language == .Spanish { "Hay $runs hilos activos." } else { "$runs threads are running." } }
     v.row("hero", ui.Box { min_h: 128.0, align: .Center, gap: ftll.design.SPACE_X6 }) { mut v =>
         if app.home_mark is .Some(art) && app.hub.width >= 700.0 {
             ftll.design.artwork(mut v, "symbol", art, ftll.design.SIZE_HOME_SYMBOL)
@@ -175,7 +175,7 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
                             detail: row.meta.clone(), status: .Some(.Waiting), height: 64.0
                         })
                         v.on_click(.Hub(.Ticket(row.revision)))
-                        v.describe_click_label("Answer ${row.title}")
+                        v.describe_click_label(if t.language == .Spanish { "Responder a ${row.title}" } else { "Answer ${row.title}" })
                         ftll.design.button(mut v, t, "review", t.word("Review"), .Hub(.Ticket(row.revision)))
                     }
                 }
@@ -189,10 +189,10 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
                     for worker in hub.workers { if worker.status is .NeedsInput || worker.status is .NeedsApproval { count += 1 } }
                     ftll.design.rule(mut v, t, "line-$i")
                     ftll.design.row(mut v, t, "swarm-$i", name, ftll.design.Row {
-                        detail: if count == 0 { t.word("Swarm · Paused") } else { "Swarm · $count waiting on you" }, status: .Some(.Waiting), height: 64.0
+                        detail: if count == 0 { t.word("Swarm · Paused") } else { if t.language == .Spanish { "Enjambre · Pendientes: $count" } else { "Swarm · $count waiting on you" } }, status: .Some(.Waiting), height: 64.0
                     })
                     v.on_click(.Hub(.Project(hub.project.clone())))
-                    v.describe_click_label("Open $name overview")
+                    v.describe_click_label(if t.language == .Spanish { "Abrir resumen de $name" } else { "Open $name overview" })
                 }
                 home_group(app, mut v, "", summary.waiting)
             }
@@ -220,8 +220,8 @@ priv fn home_welcome(app: App, mut v: ui.View<Msg>) {
     if selected is .Some(p) {
         let project = list.projects[p]
         init = project.git == .Some(false)
-        title = if init { t.word("Not a git repo") } else { "Start a thread in ${project.name}" }
-        detail = if init { "Initialize Git in ${project.name} to start a thread." } else { t.word("Ask an agent a question or describe a change.") }
+        title = if init { t.word("Not a git repo") } else { if t.language == .Spanish { "Iniciar hilo en ${project.name}" } else { "Start a thread in ${project.name}" } }
+        detail = if init { if t.language == .Spanish { "Inicializa Git en ${project.name} para iniciar un hilo." } else { "Initialize Git in ${project.name} to start a thread." } } else { t.word("Ask an agent a question or describe a change.") }
     }
     v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: ftll.design.SPACE_X4, pad: ui.Insets { bottom: ftll.design.SPACE_X10, left: ftll.design.SPACE_X4, right: ftll.design.SPACE_X4 } }) { mut v =>
         let size = ftll.design.SIZE_EMPTY_SYMBOL

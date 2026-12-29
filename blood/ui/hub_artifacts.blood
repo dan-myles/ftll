@@ -128,10 +128,10 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
                 let item = reader.list[i]
                 v.row("item-${item.slug}", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                     ftll.design.row(mut v, t, item.slug, item.title, ftll.design.Row {
-                        detail: "${item.kind.name()} · Version ${item.version}", meta: hub_age(app.now_ms, item.updated)
+                        detail: if t.language == .Spanish { "${item.kind.name()} · Versión ${item.version}" } else { "${item.kind.name()} · Version ${item.version}" }, meta: hub_age(app.now_ms, item.updated)
                     })
                     v.on_click(.Hub(.Artifact(item.slug.clone())))
-                    v.describe_click_label("Open ${item.title}")
+                    v.describe_click_label(if t.language == .Spanish { "Abrir ${item.title}" } else { "Open ${item.title}" })
                     let pinned = item.pinned ?? false
                     ftll.design.button(mut v, t, "pin", if pinned { t.word("Unpin") } else { t.word("Pin") }, .Hub(.Reader(.Pin(item.slug.clone(), !pinned))))
                     ftll.design.button(mut v, t, "archive", if reader.archived { t.word("Restore") } else { t.word("Archive") }, .Hub(.Reader(.Archive(item.slug.clone(), !reader.archived))))
@@ -158,7 +158,7 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
             for i in start..stop {
                 let item = reader.list[i]
                 ftll.design.row(mut v, t, item.slug, item.title, ftll.design.Row { selected: item.slug == reader.slug,
-                    detail: "${item.kind.name()} · Version ${item.version}", meta: hub_age(app.now_ms, item.updated) })
+                    detail: if t.language == .Spanish { "${item.kind.name()} · Versión ${item.version}" } else { "${item.kind.name()} · Version ${item.version}" }, meta: hub_age(app.now_ms, item.updated) })
                 v.on_click(.Hub(.Artifact(item.slug.clone())))
             }
             if start >= 10 { ftll.design.button(mut v, t, "prev", t.word("Previous"), .Hub(.Reader(.Page(start - 10)))) }
@@ -175,7 +175,7 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
         }
     }
     if reader.version < reader.latest {
-        ftll.design.button(mut v, t, "latest", "Viewing version ${reader.version} · Open latest (${reader.latest})", .Hub(.Reader(.Version(reader.latest))))
+        ftll.design.button(mut v, t, "latest", if t.language == .Spanish { "Versión ${reader.version} · Abrir la última (${reader.latest})" } else { "Viewing version ${reader.version} · Open latest (${reader.latest})" }, .Hub(.Reader(.Version(reader.latest))))
     }
     if reader.tagging {
         ftll.design.field(mut v, t, "tags-input", t.word("Tags separated by commas"), reader.tags, |move s| .Hub(.Reader(.Tags(move s))))
@@ -183,19 +183,19 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
     }
     if reader.reference is .Some(reference) {
         let location = if reference.line is .Some(n) { "${reference.path}:$n" } else { reference.path.clone() }
-        ftll.design.row(mut v, t, "reference", location, ftll.design.Row { detail: "Open file on ${reference.machine.value}" })
+        ftll.design.row(mut v, t, "reference", location, ftll.design.Row { detail: if t.language == .Spanish { "Abrir archivo en ${reference.machine.value}" } else { "Open file on ${reference.machine.value}" } })
         v.on_click(.Hub(.Checkout))
-        v.describe_click_label("Open $location in the publisher’s checkout")
+        v.describe_click_label(if t.language == .Spanish { "Abrir $location en la copia de trabajo del editor" } else { "Open $location in the publisher’s checkout" })
         ftll.design.row(mut v, t, "publisher", t.word("Open source thread"), ftll.design.Row {})
         v.on_click(.WatchThread(reference.thread.clone()))
         if !reference.snippet.is_empty() { ftll.design.paragraph(mut v, t, "snippet", reference.snippet, t.ink) }
     }
     for task in reader.tasks {
-        ftll.design.row(mut v, t, "task-${task.seq}", task.title, ftll.design.Row { detail: "Task #${task.seq}", meta: task.status.words() })
+        ftll.design.row(mut v, t, "task-${task.seq}", task.title, ftll.design.Row { detail: if t.language == .Spanish { "Tarea #${task.seq}" } else { "Task #${task.seq}" }, meta: task.status.words() })
         v.on_click(.Navigate(Route { area: .Hub, path: "board/${task.seq}" }))
     }
     for version in reader.versions {
-        ftll.design.button(mut v, t, "version-${version.version}", "Version ${version.version} · ${version.title}", .Hub(.Reader(.Version(version.version))))
+        ftll.design.button(mut v, t, "version-${version.version}", if t.language == .Spanish { "Versión ${version.version} · ${version.title}" } else { "Version ${version.version} · ${version.title}" }, .Hub(.Reader(.Version(version.version))))
     }
     if reader.source {
         v.col("source-lines", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
@@ -220,11 +220,11 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
         let comment = reader.comments[i]
         v.col("comment-${comment.id}", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             let who = comment.actor.as_str()
-            let about = if comment.parent is .Some(parent) { "Reply to #$parent" } else { "Version ${comment.version}" }
+            let about = if comment.parent is .Some(parent) { if t.language == .Spanish { "Responder a #$parent" } else { "Reply to #$parent" } } else { if t.language == .Spanish { "Versión ${comment.version}" } else { "Version ${comment.version}" } }
             ftll.design.heading(mut v, t, "author", "$who · #${comment.id}", about)
             if comment.outdated == .Some(true) {
-                ftll.design.paragraph(mut v, t, "outdated", "This passage is missing from version ${reader.version}.", t.ink2)
-                if comment.version != reader.version { ftll.design.button(mut v, t, "original", "Open version ${comment.version}", .Hub(.Reader(.Version(comment.version)))) }
+                ftll.design.paragraph(mut v, t, "outdated", if t.language == .Spanish { "Este fragmento no está en la versión ${reader.version}." } else { "This passage is missing from version ${reader.version}." }, t.ink2)
+                if comment.version != reader.version { ftll.design.button(mut v, t, "original", if t.language == .Spanish { "Abrir versión ${comment.version}" } else { "Open version ${comment.version}" }, .Hub(.Reader(.Version(comment.version)))) }
             }
             if comment.anchor is .Text { quote, .. } { ftll.design.paragraph(mut v, t, "quote", quote, t.ink2) }
             ftll.design.paragraph(mut v, t, "text", comment.text, t.ink)
@@ -240,7 +240,7 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
     if start >= 25 { ftll.design.button(mut v, t, "prev", t.word("Previous comments"), .Hub(.Reader(.Comments(start - 25)))) }
     if stop < reader.comments.len() { ftll.design.button(mut v, t, "next", t.word("Next comments"), .Hub(.Reader(.Comments(stop)))) }
     if reader.parent is .Some(parent) {
-        ftll.design.button(mut v, t, "cancel", "Cancel reply to #$parent", .Hub(.Reader(.Reply(.None))))
+        ftll.design.button(mut v, t, "cancel", if t.language == .Spanish { "Cancelar respuesta a #$parent" } else { "Cancel reply to #$parent" }, .Hub(.Reader(.Reply(.None))))
     } else if !reader.text.is_empty() {
         ftll.design.field(mut v, t, "quote", t.word("Quote from this version (optional)"), reader.quote, |move text| .Hub(.Reader(.Quote(move text))))
     }
