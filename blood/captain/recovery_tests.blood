@@ -20,7 +20,8 @@ test "Drive retries survive rotation and crew cannot read or overwrite the plan"
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = tmp.path()
-        let _ = reconcile(db, dir, DriveCursor {})?
+        let event = db.optional("SELECT json FROM events WHERE seq=1", [])? ?? ""
+        let _ = run(db, dir, .Event { log: "test", seq: 1, json: event }, 5)?
         let path = "$dir/captains/c/NOTES.md"
         std.sys.Fs.remove(path)?
         let _ = reconcile(db, dir, DriveCursor {})?

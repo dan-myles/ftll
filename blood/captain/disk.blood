@@ -81,3 +81,23 @@ pub fn reconcile(db: ftll.store.Db, dir: str, cursor: DriveCursor) -> DriveCurso
     }
     DriveCursor { through: last, captains: ids_key }
 }
+
+// A delayed event always copies the current revision. Never use the event's
+// old contents or recreate a file for a captain that has since been deleted.
+priv fn project_event(db: ftll.store.Db, dir: str, json: str) needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, ftll.construct.Rejected, std.sys.IoError } {
+    let event = std.json.decode<ftll.protocol.captain.Event>(json) catch { _ => fail .Invalid }
+    match event {
+        .DriveWritten { captain, path, .. } => {
+            let current = read(db, captain.value, path, .None)?
+            if current.revision == 0 { return }
+            let .Some(nonce) = db.optional("SELECT hex(randomblob(16))", [])? else { fail .Invalid }
+            copy_file(dir, captain.value, current, nonce)?
+        }
+        .Deleted { .. } | .Demoted { .. } => {
+            let ids: Set<str> = Set.new()
+            for id in db.strings("SELECT id FROM captains", [])? { let _ = ids.insert(id.clone()) }
+            sweep(dir, ids)?
+        }
+        _ => fail .Invalid
+    }
+}
