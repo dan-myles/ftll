@@ -51,6 +51,7 @@ test "publication consumes exactly the checked candidate and loses authority on 
         let rows = db.strings("SELECT work FROM autopilot_work",[])?
         assert rows.len() == 1
         let w = std.json.decode<Work>(rows[0])?
+        assert snapshot(db)?[0].thread == thread
         assert current(db,w)?
         assert !same(db,w)?
         assert total(db,100)? == 50000
@@ -63,6 +64,9 @@ test "publication consumes exactly the checked candidate and loses authority on 
         assert !advance(db,w,"checks","push",.Some(v.head.clone()),100)?
         assert advance(db,w,"checks","push",.Some(checked.clone()),100)?
         assert !advance(db,w,"checks","push",.Some(checked.clone()),100)?
+        assert !advance(db,w,"push","publishing",.Some(v.head.clone()),100)?
+        assert advance(db,w,"push","publishing",.Some(checked.clone()),100)?
+        assert !advance(db,w,"push","publishing",.Some(checked.clone()),100)?
         let _ = control(db,"pause",.Pause { thread: thread.clone() },false,101)?
         assert control(db,"on",on,false,102)? == first
         assert !current(db,w)?
@@ -116,6 +120,9 @@ test "the provider, complete page and commit must agree before a green rollup co
             "reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]},"reviews":{"pageInfo":{"hasPreviousPage":false},"nodes":[]},"comments":{"pageInfo":{"hasPreviousPage":false},"nodes":[]},
             "commits":{"nodes":[{"commit":{"oid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","statusCheckRollup":{"state":"SUCCESS","contexts":{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"test","status":"COMPLETED","conclusion":"SUCCESS","checkSuite":{"app":{"slug":"ci"}}}]}}}}]}
         }}}}"#
+        provide { FixtureApi(json.clone()) } {
+            assert observe_remote(b,0) is .Open(_)
+        }
         let compare = std.json.Value.parse(r#"{"ahead_by":1,"behind_by":0}"#)?
         let .Open(v) = observation(b,std.json.Value.parse(json)?,compare,0) else { fail ftll.store.Error.Invalid }
         assert v.green && v.author_owned && v.clean && v.merge_allowed
@@ -200,7 +207,46 @@ priv layer LocalCarry: Carry {
     fn step(_machine: ftll.protocol.MachineId, _request: str, _step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response { .Uncertain }
     fn fetch(_b: Binding, _head: str, _base: str) -> bool { false }
     fn transfer(_b: Binding, _id: str) -> bool { false }
-    fn push(b: Binding, base: str, lease: str, refspec: str) -> bool {
-        b.branch == "fix" && lease == "--force-with-lease=refs/heads/fix:$base" && refspec.ends_with(":refs/heads/fix")
+    fn push(w: Work, candidate: str, lease: str, refspec: str) -> bool {
+        let b = w.binding
+        let base = w.view.head
+        b.branch == "fix" && lease == "--force-with-lease=refs/heads/fix:$base" && refspec == "$candidate:refs/heads/fix"
+    }
+}
+
+test "an outside push pauses the lease until a person resumes on that head" {
+    provide { Owner, Changed, std.sys.Host, ftll.store.Sqlite } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(ftll.chief.subject())?
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        let t = ftll.protocol.ThreadId { value: "t" }
+        let on = ftll.protocol.autopilot.Command.On { thread: t.clone() }
+        let _ = control(db,"start",on,false,1)?
+        let j = job(db,t,1)?
+        j.view = .Some(fixture())
+        j.personal = true
+        save(db,j)?
+        tick(db,2)?
+        let paused = job(db,t,2)?
+        assert paused.paused && !paused.personal && paused.generation != j.generation
+        let _ = tool_at(db,"t","agent",r#"{"action":"on"}"#,3)?
+        assert job(db,t,3)?.paused
+        let _ = control(db,"resume",on,false,4)?
+        tick(db,5)?
+        assert !job(db,t,5)?.paused
+        assert db.integer("SELECT count(*) FROM autopilot_work",[])? == 0
+    }
+}
+
+priv layer FixtureApi(move response: str): ftll.repos.GitHub {
+    fn budget() -> ftll.protocol.GitHubBudget { ftll.protocol.GitHubBudget { authenticated: true } }
+    fn diff(_path: str) -> str fails { ftll.construct.Rejected } { fail conflict("Unexpected diff") }
+    fn request(method: str, path: str, body: str, fresh: bool) -> str fails { ftll.construct.Rejected } {
+        if !fresh { fail conflict("Stale read") }
+        if path == "/graphql" && method == "POST" && body.contains(r#""number":7"#) && body.contains("AutopilotFields") { return response.clone() }
+        if method == "GET" && path.starts_with("/repos/example/project/compare/") { return r#"{"ahead_by":1,"behind_by":0}"# }
+        fail conflict("Unexpected forge call")
     }
 }

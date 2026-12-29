@@ -28,33 +28,35 @@ pub service Carry {
     fn step(machine: ftll.protocol.MachineId, request: str, step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response
     fn fetch(binding: Binding, head: str, base: str) -> bool
     fn transfer(binding: Binding, candidate: str) -> bool
-    fn push(binding: Binding, base: str, lease: str, refspec: str) -> bool
+    fn push(work: Work, candidate: str, lease: str, refspec: str) -> bool
 }
 
-priv fn call(args: Vec<str>) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Env } {
-    let cmd = std.sys.command(std.sys.Env.var("FTLL_GH") ?? "gh")
-    cmd.args = ["api","--hostname","github.com"]
-    cmd.timeout_ns = 30000000000
-    cmd.stderr = .Null
-    for arg in args {
-        if arg.contains("\0") { return .None }
-        cmd.args.push(arg.clone())
-    }
-    let .Ok(output) = try std.sys.run_bytes(cmd,8388608) else { return .None }
-    if output.timed_out || output.truncated || output.status != (.Code { code: 0 }) { return .None }
-    let .Ok(raw) = try std.text.from_utf8_slice(output.stdout) else { return .None }
+@derive(std.Json)
+priv struct Variables { owner: str, repo: str, number: u64 }
+
+@derive(std.Json)
+priv struct Input { id: str, @std.Json(omit_empty) value: Option<str> }
+
+@derive(std.Json)
+priv struct Graph<T> { query: str, variables: T }
+
+priv fn call(method: str, path: str, body: str) -> Option<std.json.Value> needs { ftll.repos.GitHub } {
+    let .Ok(raw) = try ftll.repos.GitHub.request(method,path,body,true) else { return .None }
+    if raw.len() > 8388608 { return .None }
     let .Ok(json) = try std.json.Value.parse(raw) else { return .None }
     if json.get_view("errors").is_some() { return .None }
     .Some(json.clone())
 }
 
-priv fn pull(b: Binding, query: str) -> Option<std.json.Value> needs { std.sys.Process, std.sys.Env } {
+priv fn pull(b: Binding, query: str) -> Option<std.json.Value> needs { ftll.repos.GitHub } {
     if !binding_valid(b) { return .None }
     let parts = b.repo.parts()
-    call(["graphql","-f","query=$query","-f","owner=${parts[1]}","-f","repo=${parts[2]}","-F","number=${b.number}"])
+    let variables = Variables { owner: parts[1].clone(),repo: parts[2].clone(),number: b.number }
+    call("POST","/graphql",std.json.encode(Graph<Variables> { query: query.clone(),variables }))
 }
 
-priv fn observe_remote(b: Binding, started: i64) -> Read needs { std.sys.Process, std.sys.Env } {
+priv fn observe_remote(b: Binding, started: i64) -> Read needs { ftll.repos.GitHub } {
+    if ftll.repos.GitHub.budget().waiting_until is .Some(until) { return .Limited(until) }
     let .Some(graph) = pull(b,PULL) else { return .Incomplete }
     let pr = field(field(field(graph,"data"),"repository"),"pullRequest")
     if field(pr,"number").as_u64() != .Some(b.number) { return .Incomplete }
@@ -62,15 +64,15 @@ priv fn observe_remote(b: Binding, started: i64) -> Read needs { std.sys.Process
     let head = string(pr,"headRefOid") ?? ""
     let base = string(pr,"baseRefOid") ?? ""
     if !oid(head) || !oid(base) { return .Incomplete }
-    let .Some(compare) = call(["/repos/${b.repo.short()}/compare/$base...$head?per_page=1"]) else { return .Incomplete }
+    let .Some(compare) = call("GET","/repos/${b.repo.short()}/compare/$base...$head?per_page=1","") else { return .Incomplete }
     observation(b,graph,compare,started)
 }
 
-priv fn change(query: str, id: str, extra: Option<str>) -> bool needs { std.sys.Process, std.sys.Env } {
+priv fn change(query: str, id: str, extra: Option<str>) -> bool needs { ftll.repos.GitHub } {
     if id.is_empty() || id.len() > 256 || !ftll.protocol.is_plain(id) { return false }
-    let args: Vec<str> = ["graphql","-f","query=$query","-f","id=$id"]
-    if extra is .Some(value) { args.push("-f"); args.push("value=$value") }
-    call(args).is_some()
+    let variables = Input { id: id.clone(), value: extra.clone() }
+    let body = std.json.encode(Graph<Input> { query: query.clone(),variables })
+    call("POST","/graphql",body).is_some()
 }
 
 priv const READY: str = r#"mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id isDraft}}}"#
@@ -91,10 +93,10 @@ priv fn pinned(dir: str, w: Work, id: str) -> bool needs { Git, Carry } fails { 
     let rewrite = w.cause is .Some(c) && c.key == "base"
     let parent = if rewrite { w.view.base.clone() } else { w.view.head.clone() }
     let _ = git(i,["merge-base","--is-ancestor",parent,id.clone()])?
-    Carry.push(b,w.view.base,"--force-with-lease=$branch:${w.view.head}","$id:$branch")
+    Carry.push(w,id,"--force-with-lease=$branch:${w.view.head}","$id:$branch")
 }
 
-pub layer GitHub(move dir: str): Remote needs { Git, Carry } {
+pub layer GitHub(move dir: str): Remote needs { Git, Carry, ftll.repos.GitHub } {
     fn read(b: Binding, started: i64) -> Read { observe_remote(b,started) }
     fn step(machine: ftll.protocol.MachineId, request: str, step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response {
         Carry.step(machine,request,step)

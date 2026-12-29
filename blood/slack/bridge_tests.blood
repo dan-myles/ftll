@@ -20,9 +20,16 @@ test "only the bound member can open a Slack conversation or continue one" {
         assert db.integer("SELECT count(*) FROM hub_inbox",[])? == 0
         for raw in [mention.clone(),reply.clone(),mention.clone()] { receive(db,b,std.json.Value.parse(raw)?,1)? }
         assert db.integer("SELECT count(*) FROM hub_inbox",[])? == 2
+        let json = r#"{"id":"n","project":"p","thread":"t","machine":"m","at":0,"level":"attention","title":"Choose","options":["First","Second"]}"#
+        let _ = db.execute("INSERT INTO queue_notices(id,project,thread,level,dedupe,at,json) VALUES('n','p','t','attention','n',0,?)",[.Text(json.clone())])?
+        let stale: Option<()> = try guarded_answer(db,b,"n","stale",.Text { text: "First" },2)
+        assert stale.is_none()
+        assert db.integer("SELECT count(*) FROM queue_answers",[])? == 0
+        guarded_answer(db,b,"n",json,.Text { text: "Second" },3)?
+        assert db.integer("SELECT count(*) FROM queue_answers",[])? == 1
         db.batch("UPDATE hubs SET enabled=0")?
         receive(db,b,std.json.Value.parse(std.text.replace(reply,"1.1","1.2"))?,2)?
-        assert db.integer("SELECT count(*) FROM hub_inbox",[])? == 2
+        assert db.integer("SELECT count(*) FROM hub_inbox",[])? == 3
         assert home(db,b)?.is_none()
         assert allowed("wss://wss-primary.slack.com/link")
         assert !allowed("wss://other.invalid/slack.com")

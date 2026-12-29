@@ -117,6 +117,17 @@ pub fn check_object(dir: str, b: Binding, parent: str, id: str, scope: Vec<str>)
     let root = std.r#test.TempDir.with_prefix("ftll-preview-") catch { _ => fail conflict("Cannot create private index") }
     defer root.close_quiet()
     let i = Index { repo: "$dir/repos/${b.repo.as_str()}.git", dir: root.path() }
-    let _ = git(i,["merge-base","--is-ancestor",parent.clone(),id.clone()])?
+    // Re-open every intermediate object. A final diff alone can hide a
+    // sensitive file introduced and removed in the same rebase.
+    let rows = git(i,["rev-list","--parents","--reverse","--max-count=33","$parent..$id"])?.lines()
+    if rows.is_empty() || rows.len() > 32 { fail conflict("Unexpected candidate history") }
+    let last = parent.clone()
+    for row in rows {
+        let pair = row.split(" ")
+        if pair.len() != 2 || !oid(pair[0]) || pair[1] != last { fail conflict("Unexpected candidate parent") }
+        if rows.len() > 1 && workflow(inspect(i,last,pair[0],scope)?) { fail conflict("Workflow change in rebase") }
+        last = pair[0].clone()
+    }
+    if last != id { fail conflict("Unexpected candidate tip") }
     inspect(i,parent,id,scope)?
 }

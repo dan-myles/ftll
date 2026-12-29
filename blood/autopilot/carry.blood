@@ -1,0 +1,83 @@
+namespace ftll.autopilot
+
+priv fn upstream(b: Binding) -> str needs { ftll.repos.Checkouts } fails { ftll.construct.Rejected } {
+    let p = ftll.repos.Checkouts.checkout(b.machine,b.thread)?
+    let .Some(url) = p.remote else { fail conflict("Missing remote") }
+    if !binding_valid(b) || p.id != b.project || p.trust != .Trusted || p.repo != .Some(b.repo.clone()) ||
+        ftll.protocol.RepoKey.remote(url) != p.repo || p.sidebar.archived || p.sidebar.scratch {
+        fail conflict("The linked checkout changed")
+    }
+    url.clone()
+}
+
+priv fn fetch_pair(b: Binding, head: str, base: str) -> bool needs { ftll.repos.Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs } fails { ftll.construct.Rejected } {
+    let url = upstream(b)?
+    ftll.repos.Checkouts.lock(b.repo)?
+    defer ftll.repos.Checkouts.unlock(b.repo)
+    let m = ftll.repos.open(ftll.repos.Checkouts.root(),url)?
+    ftll.repos.refresh(m,true)?
+    m.tip(b.branch)? == head && m.tip(b.base)? == base
+}
+
+priv fn transfer_object(b: Binding, id: str) -> bool needs { Git, ftll.repos.Checkouts } fails { ftll.construct.Rejected } {
+    let url = upstream(b)?
+    let m = {
+        ftll.repos.Checkouts.lock(b.repo)?
+        defer ftll.repos.Checkouts.unlock(b.repo)
+        ftll.repos.open(ftll.repos.Checkouts.root(),url)?
+    }
+    // candidate takes the mirror lock around publication of its private ref.
+    ftll.repos.candidate(m,b.machine,id)?
+    true
+}
+
+priv fn push_checked(w: Work, id: str, lease: str, refspec: str) -> bool
+    needs { Git, Host, ftll.repos.Checkouts, ftll.repos.GitHub, ftll.store.Sqlite } fails { ftll.construct.Rejected, ftll.store.Error } {
+    let b = w.binding.clone()
+    if !oid(id) || !oid(w.view.head) || !oid(w.view.base) || lease != "--force-with-lease=refs/heads/${b.branch}:${w.view.head}" ||
+        refspec != "$id:refs/heads/${b.branch}" { return false }
+    let url = upstream(b)?
+    ftll.repos.Checkouts.lock(b.repo)?
+    defer ftll.repos.Checkouts.unlock(b.repo)
+    let m = ftll.repos.open(ftll.repos.Checkouts.root(),url)?
+    ftll.repos.refresh(m,true)?
+    if m.tip(b.branch)? != w.view.head || m.tip(b.base)? != w.view.base { return false }
+    let .Open(fresh) = observe_remote(b,w.started) else { return false }
+    if std.json.encode(fresh) != std.json.encode(w.view) { return false }
+    let db = ftll.store.connect(Host.path(),false)?
+    defer ftll.store.close(move db)
+    // Consume the exact checked object once, after waiting for the mirror.
+    // A crash beyond this point must be reconciled without another push.
+    if !advance(db,w,"push","publishing",.Some(id.clone()),ftll.repos.Checkouts.now())? { return false }
+    m.push_pinned(b.branch,w.view.head,id)?
+    true
+}
+
+pub layer Linked(live: ftll.construct.Live): Carry needs { Git, Host, ftll.repos.Checkouts, ftll.repos.GitHub, ftll.store.Sqlite, std.sys.Clock } {
+    fn step(machine: ftll.protocol.MachineId, request: str, step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response {
+        if step is .Update { lease, candidate, .. } {
+            let .Ok(p) = try ftll.repos.Checkouts.checkout(machine,lease.thread) else { return .Uncertain }
+            if p.repo != .Some(lease.repo.clone()) || p.trust != .Trusted { return .Uncertain }
+            let .Ok(head) = try ftll.repos.fetch(machine,p.id,.Branch(lease.branch.clone())) else { return .Uncertain }
+            if head != candidate { return .Uncertain }
+        }
+        satellite(live,machine,request,step)
+    }
+    fn fetch(b: Binding, head: str, base: str) -> bool { fetch_pair(b,head,base) ?? false }
+    fn transfer(b: Binding, id: str) -> bool { transfer_object(b,id) ?? false }
+    fn push(w: Work, id: str, lease: str, refspec: str) -> bool {
+        let result: Option<bool> = try push_checked(w,id,lease,refspec)
+        result ?? false
+    }
+}
+
+/// The listener supplies its authenticated satellite broker for this job.
+pub fn serve(live: ftll.construct.Live, work: ftll.construct.Work) -> str
+    needs { Git, ftll.store.Sqlite, std.sys.Clock, ftll.repos.Checkouts, ftll.repos.GitHub } fails { ftll.construct.Rejected } {
+    let dir = ftll.repos.Checkouts.root()
+    provide { Mirrors(dir.clone()) } {
+        provide { Linked(live) } {
+            provide { GitHub(dir.clone()) } { handle(work)? }
+        }
+    }
+}

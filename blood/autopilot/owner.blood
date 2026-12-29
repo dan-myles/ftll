@@ -11,6 +11,9 @@ priv fn binding(dir: str, thread: ftll.protocol.ThreadId, idle: bool) -> Binding
     defer ftll.store.close(move mirror)
     let .Some(json) = mirror.project(owner.thread.project.value)? else { fail conflict("This machine no longer has the checkout") }
     let project = std.json.decode<ftll.protocol.Project>(json) catch { _ => fail .Invalid }
+    if idle && (project.trust != .Trusted || project.sidebar.archived || project.sidebar.scratch || owner.thread.status == .NeedsApproval || owner.thread.status == .NeedsInput) {
+        fail conflict("Check project trust and any unanswered requests")
+    }
     let .Some(repo) = project.repo else { fail conflict("Choose a GitHub repository") }
     let b = Binding { thread: thread.clone(), project: owner.thread.project.clone(), machine: ftll.protocol.MachineId { value: owner.machine.clone() }, repo: repo.clone(), number: pr.number, branch: pr.head.clone(), base: pr.base.clone() }
     if !binding_valid(b) || project.id != b.project || ftll.protocol.RepoKey.remote(project.remote ?? "") != .Some(repo.clone()) ||

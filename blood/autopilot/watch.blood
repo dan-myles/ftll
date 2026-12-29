@@ -167,6 +167,9 @@ priv fn observe(db: ftll.store.Db, j0: Job, revision: i64, now: i64) needs { Hos
             } else if j.view is .Some(old) && old.head != v.head && j.awaiting.is_none() {
                 job_invalidate(mut j,db)?
                 j.paused = true
+                j.personal = false
+                j.view = .Some(v.clone())
+                j.observed = .Some(now)
                 j.summary = "A person pushed a new commit"
             } else {
                 j.awaiting = .None

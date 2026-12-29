@@ -53,7 +53,23 @@ priv fn answer(db: ftll.store.Db, b: Binding, body: std.json.Value, now: i64) ne
         .None if !notice.asks() => .Dismiss
         _ => return
     }
-    if binding(db)? == .Some(b.clone()) { ftll.construct.answer_notice(db,"notice:${choice.second}",reply,now)? }
+    guarded_answer(db,b,choice.second,json,reply,now)?
+}
+
+// answer_notice owns its transaction. A connection-local guard checks the
+// exact notice, settings revision and enabled hub at its first write.
+priv fn guarded_answer(db: ftll.store.Db, b: Binding, id: str, original: str, reply: ftll.protocol.QueueAnswer, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let revision = db.integer("SELECT coalesce((SELECT rev FROM settings_rev WHERE id=1),0)",[])?
+    if binding(db)? != .Some(b.clone()) { return }
+    db.batch("CREATE TEMP TABLE slack_expected(id TEXT,project TEXT,json TEXT,rev INTEGER)")?
+    defer { db.batch("DROP TRIGGER IF EXISTS temp.slack_guard; DROP TABLE temp.slack_expected") ?? () }
+    let _ = db.execute("INSERT INTO temp.slack_expected VALUES(?,?,?,?)",[.Text(id.clone()),.Text(b.project.clone()),.Text(original.clone()),.Integer(revision)])?
+    db.batch("CREATE TEMP TRIGGER slack_guard BEFORE UPDATE ON main.queue_notices
+        WHEN NOT EXISTS(SELECT 1 FROM slack_expected e JOIN hubs h ON h.project=e.project AND h.enabled
+        WHERE e.id=OLD.id AND e.project=OLD.project AND e.json=OLD.json AND NOT OLD.answered
+        AND e.rev=coalesce((SELECT rev FROM settings_rev WHERE id=1),0))
+        BEGIN SELECT RAISE(ABORT,'Slack binding or notice changed'); END")?
+    ftll.construct.answer_notice(db,"notice:$id",reply,now)?
 }
 
 pub fn receive(db: ftll.store.Db, b: Binding, envelope: std.json.Value, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {

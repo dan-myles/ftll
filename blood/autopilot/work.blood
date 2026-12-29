@@ -23,7 +23,7 @@ priv fn advance(db: ftll.store.Db, w: Work, before: str, after: str, candidate: 
     errdefer db.rollback()
     if !current(db,w)? { db.rollback(); return false }
     let value: ftll.store.Value = match candidate { .Some(id) => .Text(id.clone()), .None => .Null }
-    let changed = db.execute("UPDATE autopilot_work SET phase=?1,candidate=coalesce(?2,candidate) WHERE request=?3 AND phase=?4 AND superseded=0 AND (?4!='checks' OR candidate=?2)",[.Text(after.clone()),value,.Text(w.request.clone()),.Text(before.clone())])?
+    let changed = db.execute("UPDATE autopilot_work SET phase=?1,candidate=coalesce(?2,candidate) WHERE request=?3 AND phase=?4 AND superseded=0 AND (?4 NOT IN ('checks','push','publishing') OR candidate=?2)",[.Text(after.clone()),value,.Text(w.request.clone()),.Text(before.clone())])?
     if changed == 1 { audit(db,w.request,after,w.binding,candidate.clone() ?? w.view.head.clone(),now)? }
     db.commit()?
     changed == 1
@@ -163,7 +163,7 @@ priv fn execute(db: ftll.store.Db, w: Work, now: i64) -> Outcome needs { Host, R
     if !current(db,w)? || !Remote.publish(w,id) { return .Hold }
     let .Open(published) = Remote.read(w.binding,w.started) else { return .Hold }
     if published.head != id || published.id != w.view.id { return .Hold }
-    if !advance(db,w,"push","update",.Some(id.clone()),now)? { return .UpdateNeeded(id) }
+    if !advance(db,w,"publishing","update",.Some(id.clone()),now)? { return .UpdateNeeded(id) }
     let result = Remote.step(w.binding.machine,"${w.request}-update",.Update { lease: w.lease.clone(), head: w.view.head.clone(), candidate: id.clone() })
     if !(result is .Updated) { return .UpdateNeeded(id) }
     if !respond(db,w,cause,id,now)? { return .Hold }
@@ -216,7 +216,7 @@ pub fn recover(db: ftll.store.Db, now: i64) needs { Host, Remote, ftll.store.Sql
             let spent = match reply { .Proposal { tokens, .. } => tokens, _ => 50000 }
             let _ = account(db,w,spent,now)?
         }
-        if (phase == "push" || phase == "update") && row[2] is .Text(id) && !blocked(db)? {
+        if (phase == "push" || phase == "publishing" || phase == "update") && row[2] is .Text(id) && !blocked(db)? {
             if Remote.read(w.binding,w.started) is .Open(v) && v.head == id && v.id == w.view.id { outcome = .UpdateNeeded(id.clone()) }
         }
         finish(db,w,outcome,now)?
