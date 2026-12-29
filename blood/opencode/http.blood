@@ -71,7 +71,8 @@ priv fn field(obj: std.json.Value, key: str) -> std.json.Value {
 }
 
 priv fn string(obj: std.json.Value, key: str) -> str {
-    field(obj, key).as_str() ?? ""
+    let .Some(value) = obj.get_view(key) else { return "" }
+    value.as_str() ?? ""
 }
 
 pub fn version(c: Client) -> str needs { Network } fails { Error } {

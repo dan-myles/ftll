@@ -24,6 +24,7 @@ priv fn read_loop(reader: Reader) needs { ftll.store.Sqlite } fails { ftll.store
     let db = ftll.store.connect(reader.path,false)?
     defer ftll.store.close(move db)
     db.batch("PRAGMA query_only=ON")?
+    db.cache_statements()
     let clients: Map<u64,Connection> = Map.new()
     loop {
         let .Ok(job) = try reader.input.recv() else { return }

@@ -147,7 +147,7 @@ priv fn Session.step(mut session: Session, mut state: Broker, mut mirrors: Mirro
                     Rejected { code, message } => { frames.push(error_frame(id, code, message)); true }
                     _ => ?
                 }
-                if !routed { frames.push(respond(db, session.caller, id, bytes, listener, mut session.subscriptions, mut notices)) }
+                if !routed { frames.push(respond(mut mirrors, db, session.caller, id, bytes, listener, mut session.subscriptions, mut notices)) }
             }
             .Cancel(id) => {
                 state.calls.retain { call => call.client != session.slot || call.id != id }

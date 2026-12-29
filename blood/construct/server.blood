@@ -157,10 +157,10 @@ priv fn now_ms() -> i64 needs { std.sys.Clock } {
     std.time.wall_ns() / 1000000
 }
 
-priv fn respond(db: ftll.store.Db, caller: Caller, id: u64, bytes: Vec<u8>, listener: Listener, mut subscriptions: Vec<Subscription>, mut notices: Vec<str>) -> ftll.link.Frame needs { FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Fs, Handlers, ftll.store.Sqlite, std.sys.Clock, ftll.link.OpenSsl, std.sys.Random } {
+priv fn respond(mut mirrors: MirrorBatch, db: ftll.store.Db, caller: Caller, id: u64, bytes: Vec<u8>, listener: Listener, mut subscriptions: Vec<Subscription>, mut notices: Vec<str>) -> ftll.link.Frame needs { FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Fs, Handlers, ftll.store.Sqlite, std.sys.Clock, ftll.link.OpenSsl, std.sys.Random } {
     try {
         let text = std.text.from_utf8(bytes) catch { _ => fail bad_request() }
-        let reply = subscribe(db, listener, caller, text, mut subscriptions, mut notices)?
+        let reply = subscribe(mut mirrors, db, listener, caller, text, mut subscriptions, mut notices)?
         ftll.link.Frame.Reply(id, std.bytes.of_str(reply))
     } catch {
         Rejected { code, message } => ftll.link.Frame.Error(id, std.bytes.of_str(std.json.encode(Rejected { code, message })))

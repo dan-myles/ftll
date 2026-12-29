@@ -247,7 +247,7 @@ priv fn read_subscription(mut sub: Subscription, mut mirrors: MirrorBatch, db: f
     }
 }
 
-priv fn subscribe(db: ftll.store.Db, listener: Listener, caller: Caller, payload: str, mut subscriptions: Vec<Subscription>, mut notices: Vec<str>) -> str needs { FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Fs, Handlers, ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+priv fn subscribe(mut mirrors: MirrorBatch, db: ftll.store.Db, listener: Listener, caller: Caller, payload: str, mut subscriptions: Vec<Subscription>, mut notices: Vec<str>) -> str needs { FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Fs, Handlers, ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.store.Error, Rejected } {
     let envelope = std.json.Value.parse(payload) catch { _ => fail bad_request() }
     let .Some(request) = envelope.get_view("request") else { fail bad_request() }
     if field(request, "kind")? == "command" {
@@ -270,8 +270,6 @@ priv fn subscribe(db: ftll.store.Db, listener: Listener, caller: Caller, payload
         _ => .None
     }
     let sub = Subscription { id, request: plain, cursor }
-    let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
-    defer close_mirrors(move mirrors)
     read_subscription(mut sub, mut mirrors, db, listener, caller, mut notices)?
     subscriptions.push(move sub)
     std.json.encode(ftll.protocol.CoreReply.Subscribed)

@@ -31,13 +31,15 @@ pub fn next_event(mut stream: http.HttpStream, mut decoder: Decoder, wake_on_com
             decoder.chunk = move chunk
             decoder.at = 0
         }
-        let b = decoder.chunk[decoder.at]
+        // A line can span chunks, including in the middle of a UTF-8
+        // character. Copy each span once and validate the complete line.
+        let start = decoder.at
+        let end = std.bytes.find_byte(decoder.chunk,start,decoder.chunk.len(),10)
+        if end-start > MAX_EVENT-line.len() { fail .Gap }
+        line.push_bytes(decoder.chunk.view_of()[start..end])
+        decoder.at = end
+        if end == decoder.chunk.len() { continue }
         decoder.at += 1
-        if b != 10 {
-            if line.len() >= MAX_EVENT { fail .Gap }
-            line.push_byte(b)
-            continue
-        }
         let text = line.to_str() catch { _ => fail .Gap }
         line.clear()
         if text.ends_with("\r") { text = text[0..text.len() - 1].clone() }
