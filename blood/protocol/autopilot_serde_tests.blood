@@ -1,0 +1,46 @@
+namespace ftll.protocol.autopilot
+
+test "serde autopilot Command" {
+    for line in [
+        r#"{"command":"autopilot.status","thread":"sample"}"#,
+        r#"{"command":"autopilot.candidate","thread":"sample","entry":"example"}"#,
+        r#"{"command":"autopilot.on","thread":"sample"}"#,
+        r#"{"command":"autopilot.off","thread":"sample"}"#,
+        r#"{"command":"autopilot.pause","thread":"sample"}"#,
+        r#"{"command":"autopilot.configure","thread":"sample","limits":{"attempts":1,"tokens":1},"personal":true,"merge_when_ready":true}"#,
+        r#"{"command":"autopilot.pause_all","paused":true}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde autopilot Reply" {
+    for line in [
+        r#"{"reply":"autopilot.status","thread":"sample","number":1,"state":"off","summary":"example","limits":{"attempts":1,"tokens":1},"spent":1,"turns":1,"personal":false,"history":[],"merge_when_ready":true,"globally_paused":true,"chief_paused":true,"paused":true,"observed":null,"ahead":null,"behind":null,"conflicts":true,"risky":true,"passed":1,"checks":1}"#,
+        r#"{"reply":"autopilot.candidate","entry":"example","oid":"example","diff":"example"}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde autopilot Response" {
+    for line in [
+        r#"{"outcome":"bound"}"#,
+        r#"{"outcome":"verified"}"#,
+        r#"{"outcome":"updated"}"#,
+        r#"{"outcome":"busy"}"#,
+        r#"{"outcome":"refused","reason":"example"}"#,
+        r#"{"outcome":"uncertain"}"#,
+        r#"{"outcome":"proposal","patch":null,"tokens":1,"run":"sample"}"#,
+        r#"{"outcome":"checked"}"#,
+        r#"{"outcome":"failed","check":"example"}"#,
+    ] {
+        let message = std.json.decode<Response>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
