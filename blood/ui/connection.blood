@@ -74,6 +74,7 @@ pub enum ConnectionAction {
 }
 
 pub fn connection_lost(mut p: Preferences, now: u64, move reason: str, mut cmds: ui.Cmds<Msg>) {
+    close_directory(mut p)
     p.connection.visible = true
     if p.connection.forgetting { return }
     p.connection.busy = false
@@ -94,6 +95,7 @@ pub fn connection_lost(mut p: Preferences, now: u64, move reason: str, mut cmds:
 }
 
 pub fn connection_ready(mut p: Preferences, move name: str, route: ftll.protocol.machine.Route, rtt: Option<u32>, mut cmds: ui.Cmds<Msg>) {
+    close_directory(mut p)
     if p.connection.forgetting { return }
     if !p.construct.is_empty() && p.construct != name { p.connection.unsent = .None; p.connection.receipt = "" }
     let back = p.construct == name && (p.connection.phase is .Offline || p.connection.phase is .Reconnecting)

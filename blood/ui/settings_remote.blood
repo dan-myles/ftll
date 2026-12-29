@@ -200,6 +200,7 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     }
     let key = stream_key(asked)
     if !key.is_empty() && app.preferences.remote.latest.lookup(key) != .Some(id) { return }
+    if asked is .Slack(list) { directory_result(mut app.preferences, list, input); return }
     if asked is .GitHubBudget && (!app.preferences.open || app.preferences.page != .SourceControl) { return }
     if asked is .BrowseProviders(level, machine) {
         if !app.preferences.open || app.preferences.page != .Providers || app.preferences.searching || app.preferences.level != level { return }
@@ -354,11 +355,6 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
         }
         .Account(.Usage { reports }) if asked is .Allowance => p.allowance = reports.clone()
         .Secret(.Overview { value }) if asked is .Secrets => store_overview(mut p, value)
-        .Settings(.SlackList { choices, next }) => {
-            if asked is .Slack(list) && p.open && (p.page == .Notifications || p.searching) {
-                p.slack = .Some(DirectoryPage { list, choices: choices.clone(), next: next.clone() })
-            }
-        }
         .Repos(.Budget { budget }) if asked is .GitHubBudget => {
             if p.page == .SourceControl && p.open { p.services.github = .Some(budget.clone()) }
         }

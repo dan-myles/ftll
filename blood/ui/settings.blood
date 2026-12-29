@@ -176,8 +176,7 @@ pub fn Preferences.refresh_rows(mut p: Preferences) {
     let _ = p.remote.latest.remove("provider-browser")
     p.rent = .None
     p.disconnecting = false
-    p.slack = .None
-    let _ = p.remote.latest.remove("slack")
+    close_directory(mut p)
     let _ = p.remote.latest.remove("boat")
     let _ = p.remote.latest.remove("policy")
     let _ = p.remote.latest.remove("local")
@@ -206,6 +205,7 @@ fn Preferences.select(mut p: Preferences, page: ftll.protocol.settings.Page) {
 }
 
 fn Preferences.submit(mut p: Preferences, key: str, value: Option<std.json.Value>) needs { Client } {
+    close_directory(mut p)
     p.menu = ""
     p.editing = ""
     p.draft = ""
@@ -332,7 +332,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             }
         }
         .Browse(list, cursor) => read_directory(mut p, list, move cursor)
-        .CloseDirectory => { p.slack = .None; let _ = p.remote.latest.remove("slack") }
+        .CloseDirectory => close_directory(mut p)
         .Reach(reach) => load_network(mut p, .Some(reach))
         .CopyInvitation | .CopyLogin(_) | .BrowserLogin => ()
         .LoginFlow(event) => login_update(mut p, move event)
@@ -401,7 +401,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .Close => {
             if p.mac.review.is_some() { p.mac.review = .None; p.mac.typed = "" }
             else if p.services.review.is_some() { p.services.review = .None; p.error = "" }
-            else if p.slack.is_some() { p.slack = .None }
+            else if p.slack.is_some() { close_directory(mut p) }
             else if p.login.listing { login_update(mut p, .Cancel) }
             else if !p.catalog.key.is_empty() { p.catalog = CatalogEdit {}; p.error = "" }
             else if p.services.form.open || !p.services.form.manage.is_empty() { p.services.form = ToolForm {} }
@@ -462,11 +462,10 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             }
         }
         .Menu(key) => p.menu = if p.menu == key { "" } else { move key }
-        .Edit(key, text) => { p.slack = .None; p.editing = move key; p.draft = move text; p.error = "" }
+        .Edit(key, text) => { close_directory(mut p); p.editing = move key; p.draft = move text; p.error = "" }
         .Save(key) => p.save(key)
         .Set(key, value) => {
             let adjusting = p.menu == key && key == "worktrees.cleanup_archived_days" && value.is_some()
-            p.slack = .None
             p.submit(key, value)
             if adjusting { p.menu = key.clone() }
             if !p.remote.live && key == "usage.prices" && p.error.is_empty() { load_service(mut p) }

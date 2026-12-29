@@ -2,27 +2,52 @@ namespace ftll.ui
 
 pub struct DirectoryPage {
     list: ftll.protocol.settings.SlackList
-    choices: Vec<ftll.protocol.settings.SlackChoice>
-    next: Option<str>
+    choices: Vec<ftll.protocol.settings.SlackChoice> = []
+    next: Option<str> = .None
+    loading: bool = false
+    error: str = ""
+}
+
+priv fn close_directory(mut p: Preferences) {
+    p.slack = .None
+    let _ = p.remote.latest.remove("slack")
+}
+
+priv fn directory_result(mut p: Preferences, list: ftll.protocol.settings.SlackList, input: AreaInput) {
+    if !p.open { return }
+    let .Some(page) = p.slack else { return }
+    if page.list != list || !page.loading { return }
+    p.slack = .Some(match input {
+        .Reply(_, .Settings(.SlackList { choices, next })) => DirectoryPage { list, choices: choices.clone(), next: next.clone() }
+        .Failed(_, reason) => DirectoryPage { list, error: reason.clone() }
+        _ => DirectoryPage { list, error: "No Slack directory received." }
+    })
 }
 
 priv fn read_directory(mut p: Preferences, list: ftll.protocol.settings.SlackList, move cursor: str) needs { Client } {
-    p.slack = .None
+    close_directory(mut p)
+    p.slack = .Some(DirectoryPage { list, loading: true })
     p.error = ""
     if p.remote.live { p.remote.queue(.Settings(.SlackList { list, cursor }), .Slack(list)); return }
-    let result = Client.preferences(.Settings(.SlackList { list, cursor }), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+    let result = Client.preferences(.Settings(.SlackList { list, cursor }), p) catch { Unavailable { reason } => { p.slack = .Some(DirectoryPage { list, error: move reason }); return } }
     if result is .Settings(.SlackList { choices, next }) {
         p.slack = .Some(DirectoryPage { list, choices: choices.clone(), next: next.clone() })
-    } else { p.error = "No Slack directory received." }
+    } else { p.slack = .Some(DirectoryPage { list, error: "No Slack directory received." }) }
 }
 
 priv fn slack_picker(p: Preferences, key: str, value: std.json.Value, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
     let lists: [ftll.protocol.settings.SlackList; 3] = [.Workspace, .Channels, .Members]
     for list in lists {
         if list.key() != key { continue }
         if p.slack is .Some(page) && page.list == list {
-            ftll.design.button(mut v, t, "close", "Close", .Preferences(.CloseDirectory))
-            if page.choices.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No matches on this page.", t.ink2) }
+            ftll.design.button(mut v, t, "close", if es { "Cerrar" } else { "Close" }, .Preferences(.CloseDirectory))
+            if page.choices.is_empty() {
+                let text = if page.loading { if es { "Leyendo Slack…" } else { "Reading Slack…" } }
+                    else if !page.error.is_empty() { page.error.clone() }
+                    else if es { "Sin resultados en esta página." } else { "No matches on this page." }
+                ftll.design.paragraph(mut v, t, "empty", text, t.ink2)
+            }
             v.scroll("choices", ui.Box { max_h: ftll.design.SIZE_ROW * 5.0 }) { mut v =>
                 for choice in page.choices {
                     let name = if list == .Channels { "#${choice.name}" } else { choice.name.clone() }
@@ -32,8 +57,8 @@ priv fn slack_picker(p: Preferences, key: str, value: std.json.Value, t: ftll.de
                 }
             }
             if page.next is .Some(cursor) {
-                ftll.design.button(mut v, t, "next", "Next page", .Preferences(.Browse(list, cursor.clone())))
+                ftll.design.button(mut v, t, "next", if es { "Página siguiente" } else { "Next page" }, .Preferences(.Browse(list, cursor.clone())))
             }
-        } else { ftll.design.button(mut v, t, "browse", "Choose", .Preferences(.Browse(list, ""))) }
+        } else { ftll.design.button(mut v, t, "browse", if es { "Elegir" } else { "Choose" }, .Preferences(.Browse(list, ""))) }
     }
 }
