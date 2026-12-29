@@ -21,6 +21,16 @@ priv fn prepare_art(mut sh: ui.Window, mut g: Gallery) -> bool needs { ui.Window
         g.art.push(art)
     }
     let names = artwork_names(g.page)
+    if g.page.starts_with("backdrop/sky/") {
+        let modes: [Sky; 4] = [.Nebula, .Horizon, .Streaks, .Rise]
+        let frost: Frost = if g.page.ends_with("soft") { .Soft } else if g.page.ends_with("grain") { .Grain } else { .Pixel }
+        for mode in modes {
+            let .Some(pixels) = sky_print(g.t, mode, SIZE_SIDEBAR.to_u32(), 720, frost) else { return false }
+            let .Some(art) = upload(mut sh, pixels) else { return false }
+            g.art.push(art)
+        }
+        names = ["brand/wordmark-small", if g.t.dark { "station/dark-strip" } else { "station/light-strip" }]
+    }
     if tour_page(g.page) is .Some(tour) {
         names = tour.assets()
         let link = tour.link()
@@ -175,6 +185,27 @@ priv fn busy_gallery(mut v: ui.View<Event>, g: Gallery) {
                 }
             }
             progress(mut v, g.t, "progress", SIZE_MACHINE, 0.64, g.selected)
+        }
+    }
+}
+
+priv fn sky_gallery(mut v: ui.View<Event>, g: Gallery) {
+    let t = g.t.clone()
+    t.ink3 = t.ink3.mix_srgb(t.ink2, 0.85)
+    let names: [str; 4] = ["Nebula", "Horizon", "Streaks", "Rise"]
+    v.row("skies", ui.Box { gap: SPACE_X2, justify: .Center }) { mut v =>
+        for i in 0..4 {
+            v.col_ix(i, ui.Box { w: ui.Sizing.fixed(SIZE_SIDEBAR) }) { mut v =>
+                masthead(mut v, t, "title", g.art[4], if i == 0 { .Some(g.art[5]) } else { .None })
+                v.stack("sample", ui.Box { h: ui.Sizing.fixed(720.0) }) { mut v =>
+                    artwork(mut v, "sky", g.art[i], SIZE_SIDEBAR)
+                    v.col("list", ui.Box { pad: ui.Insets.all(SPACE_X3) }) { mut v =>
+                        heading(mut v, t, "name", names[i])
+                        row(mut v, t, "project", "Threads", Row { selected: true, meta: "7" })
+                        row(mut v, t, "forge", "forge", Row { status: .Some(.Running), meta: "now" })
+                    }
+                }
+            }
         }
     }
 }

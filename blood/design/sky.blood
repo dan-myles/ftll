@@ -1,0 +1,179 @@
+namespace ftll.design
+
+@derive(Copy, Eq) pub enum Sky { Nebula, Horizon, Streaks, Rise }
+
+@overflow(wrap)
+priv fn scatter(x: u32, y: u32, seed: u32) -> f32 {
+    let h = (x*0x8da6b343) ^ (y*0xd8163841) ^ (seed*0xcb1ab31f)
+    h = (h ^ (h >> 13))*0x5bd1e995
+    ((h ^ (h >> 15)) & 0xffffff).to_f32()/16777216.0
+}
+
+priv fn clouds(x: f32, y: f32, count: u32, seed: u32) -> f32 {
+    let sum: f32 = 0.0
+    let weight: f32 = 0.5
+    let freq: f32 = 1.0
+    let norm: f32 = 0.0
+    for i in 0..count.to_u64() {
+        let n = seed + i.to_u32()*17
+        let a = x*freq
+        let b = y*freq
+        let u = smooth(fract(a))
+        let v = smooth(fract(b))
+        let ix = a.to_u32()
+        let iy = b.to_u32()
+        let top = scatter(ix,iy,n)*(1.0-u)+scatter(ix+1,iy,n)*u
+        let bottom = scatter(ix,iy+1,n)*(1.0-u)+scatter(ix+1,iy+1,n)*u
+        sum += (top*(1.0-v)+bottom*v)*weight
+        norm += weight
+        weight *= 0.5
+        freq *= 2.03
+    }
+    sum/norm
+}
+
+priv fn stars(x: u32, y: u32, density: f32) -> f32 {
+    let k = (scatter(x,y,7)-(1.0-density))/density
+    if k > 0.0 { 0.25+0.75*k*k } else { 0.0 }
+}
+
+priv fn rgb(value: u32) -> [f32; 3] {
+    let c = ui.Color.from_rgb(value,1.0)
+    [c.r,c.g,c.b]
+}
+
+priv fn add_light(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
+    [a[0]+b[0]*k,a[1]+b[1]*k,a[2]+b[2]*k]
+}
+
+priv fn tint(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
+    [a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k,a[2]+(b[2]-a[2])*k]
+}
+
+priv fn sky_light(mode: Sky, u: f32, v: f32, aspect: f32, x: u32, y: u32) -> [f32; 3] {
+    let space = rgb(0x060710)
+    if mode == .Nebula {
+        let wx = clouds(u*2.2,v*2.2,4,3)
+        let wy = clouds(u*2.2+5.2,v*2.2+1.3,4,4)
+        let density = clouds(u*2.6+wx*1.6,v*2.6+wy*1.6,5,11)
+        let gas = smooth((density-0.42)/0.36)
+        let hue = clouds(u*1.3+9.0,v*1.3,3,21)
+        let color = if hue < 0.5 { tint(rgb(0x5c34aa),rgb(0xc4488c),smooth((hue-0.25)*4.0)) }
+            else { tint(rgb(0x5c34aa),rgb(0x2896aa),smooth((hue-0.5)*4.0)) }
+        let core = smooth((density-0.66)/0.24)
+        let c = add_light(tint(space,color,gas*0.85),tint(color,[1.0,0.9,0.95],0.4),core*0.5)
+        let dust = smooth((clouds(u*5.0+2.0,v*5.0,4,31)-0.55)*5.0)
+        return add_light(tint(c,space,dust*gas*0.55),[0.9,0.92,1.0],stars(x,y,0.012)*(1.0-gas*0.7))
+    }
+    if mode == .Streaks {
+        let dx = u-0.78
+        let dy = v-aspect*0.16
+        let d = std.f32.sqrt(dx*dx+dy*dy)
+        let angle = (std.f32.atan2(dy,dx)/6.2831853+0.5)*520.0
+        let i = angle.to_u32()
+        let across = 1.0-std.f32.abs(fract(angle)-0.5)*2.0
+        let along = (d-0.05-scatter(i,0,41)*0.9)/(0.15+scatter(i,1,43)*0.8)
+        let k = scatter(i,2,47)
+        let on = if k > 0.55 && along > 0.0 && along < 1.0 { std.f32.pow(along,0.8)*std.f32.pow(1.0-along,0.3)*across*across*across } else { 0.0 }
+        let white: [f32; 3] = [1.0,1.0,1.0]
+        let blue = rgb(0x6e96ff)
+        let color = tint(tint(white,blue,0.6),rgb(0xff7896),smooth((d-0.2)/1.2)*0.5)
+        let c = add_light(rgb(0x040610),tint(blue,white,0.3),std.f32.exp(-d/0.08)*0.5)
+        return add_light(add_light(c,color,on*(0.4+k*0.8)),white,stars(x,y,0.004)*0.6)
+    }
+    let rise: f32 = if mode == .Rise { 0.95 } else { 0.32 }
+    let reach: f32 = if mode == .Rise { 0.16 } else { 0.08 }
+    let dx = u-0.5
+    let dy = v-aspect+rise-3.0
+    let d = std.f32.sqrt(dx*dx+dy*dy)-3.0
+    let z = v-aspect*0.3-dx*0.6
+    let band = std.f32.exp(-z*z*18.0)
+    let c = add_light(space,rgb(0x3c325a),band*clouds(u*6.0,v*6.0,4,5)*0.9)
+    c = add_light(c,[0.9,0.92,1.0],stars(x,y,0.012)*(1.0-band*0.3))
+    if d < 0.0 {
+        let rim = std.num.clamp(1.0+d/(reach*4.0),0.0,1.0)
+        c = tint(rgb(0x0a0c16),rgb(0x182448),rim*rim)
+    }
+    let glow = if d >= 0.0 { std.f32.exp(-d/reach) } else { std.f32.exp(d/(reach*2.5))*0.6 }
+    let sun = std.f32.exp(-(u-0.18)*(u-0.18)/0.03)
+    let line = std.f32.exp(-d*d/0.000036)
+    add_light(c,tint(rgb(0x468cff),rgb(0xffaa6e),sun*0.35),glow*0.24+line*(0.45+sun*0.16))
+}
+
+priv fn srgb_encode(x: f32) -> f32 {
+    let v = std.num.clamp(x,0.0,1.0)
+    if v <= 0.0031308 { v*12.92 } else { 1.055*std.f32.pow(v,1.0/2.4)-0.055 }
+}
+
+priv fn srgb_decode(x: f32) -> f32 {
+    let v = std.num.clamp(x,0.0,1.0)
+    if v <= 0.04045 { v/12.92 } else { std.f32.pow((v+0.055)/1.055,2.4) }
+}
+
+priv fn sky_fit(c: [f32; 3], dark: bool, bound: f32) -> [f32; 3] {
+    let lum = c[0]*0.2126+c[1]*0.7152+c[2]*0.0722
+    if dark && lum > bound { tint([0.0,0.0,0.0],c,bound/lum) }
+    else if !dark && lum < bound { tint(c,[1.0,1.0,1.0],(bound-lum)/std.num.max(0.0001,1.0-lum)) }
+    else { c }
+}
+
+pub fn sky_print(t: Theme, mode: Sky, width: u32, height: u32, frost: Frost = .Pixel) -> Option<image.Image> {
+    let w = width.to_u64()
+    let h = height.to_u64()
+    if w == 0 || h == 0 || w*h > 4194304 { return .None }
+    let levels: f32 = if frost == .Pixel { 5.0 } else { 6.0 }
+    let radius: u64 = match frost { .Soft => 14, .Grain => 9, .Pixel => 6 }
+    let steps: f32 = if frost == .Pixel { 14.0 } else { 22.0 }
+    let crisp: f32 = match frost { .Soft => 0.0, .Grain => 0.5, .Pixel => 0.62 }
+    let grain: f32 = match frost { .Soft => 1.6, .Grain => 1.2, .Pixel => 0.8 }
+    let src = Vec.filled<f32>(w*h*3,0.0)
+    let tmp = Vec.filled<f32>(w*h*3,0.0)
+    for i in 0..(w*h) {
+        let x = i%w
+        let y = i/w
+        let c = sky_light(mode,(x.to_f32()+0.5)/w.to_f32(),(y.to_f32()+0.5)/w.to_f32(),h.to_f32()/w.to_f32(),x.to_u32(),y.to_u32())
+        for k in 0..3 { src[i*3+k] = srgb_decode(std.f32.floor(srgb_encode(c[k])*levels+bayer(x,y))/levels) }
+    }
+    for _ in 0..3 {
+        blur_axis(src,mut tmp,w,h,radius,true)
+        blur_axis(tmp,mut src,w,h,radius,false)
+    }
+    let base = if t.dark { t.base } else { t.panel }
+    let ground: [f32; 3] = [base.r,base.g,base.b]
+    let ink = luminance(t.ink3)*0.15+luminance(t.ink2)*0.85
+    let bound = if t.dark { (ink+0.05)/4.75-0.05 } else { (std.num.min(ink,luminance(t.ink2))+0.05)*4.75-0.05 }
+    let out = Vec.filled<u8>(w*h*4,255)
+    for i in 0..(w*h) {
+        let x = i%w
+        let y = i/w
+        let c: [f32; 3] = [src[i*3],src[i*3+1],src[i*3+2]]
+        if mode == .Rise {
+            let star = stars(x.to_u32(),y.to_u32(),0.0035)*(1.0-smooth((y.to_f32()/h.to_f32()-0.25)/0.35))*0.55
+            c = add_light(c,[0.95,0.95,0.95],star)
+        }
+        if t.dark { c = tint(c,ground,0.42) } else {
+            let peak = std.num.max(0.0001,std.num.max(c[0],std.num.max(c[1],c[2])))
+            let strength = std.num.min(1.0,peak*2.2)*0.192
+            for k in 0..3 { c[k] = ground[k]*(1.0-strength*(1.0-c[k]/peak)) }
+        }
+        c = sky_fit(c,t.dark,bound)
+        if crisp > 0.0 {
+            let lum = srgb_encode(c[0]*0.2126+c[1]*0.7152+c[2]*0.0722)
+            let shift = (std.f32.floor(lum*steps+bayer(x/2,y/2))/steps-lum)*crisp*(if t.dark { 1.0 } else { 0.5 })
+            for k in 0..3 { c[k] = srgb_decode(srgb_encode(c[k])+shift) }
+            c = sky_fit(c,t.dark,bound)
+        }
+        let noise = (scatter(x.to_u32(),y.to_u32(),91)-0.5)*2.0*grain
+        for k in 0..3 { out[i*4+k] = byte(srgb_encode(c[k])*255.0+noise) }
+    }
+    .Some(image.Image { w: width, h: height, pixels: move out })
+}
+
+pub fn masthead<M>(mut v: ui.View<M>, t: Theme, key: str, logo: Art, strip: Option<Art>) {
+    let show = strip is .Some(_) && t.texture != .Off
+    let height = if show { STATION_STRIP } else { SIZE_BAR }
+    v.stack(key, ui.Box { h: ui.Sizing.fixed(height), style: v.style(ui.Style { bg: .Some(t.panel), clip_children: true }) }) { mut v =>
+        if strip is .Some(art) && show { backdrop(mut v, t, "sky", art.id, ui.Size.new(SIZE_SIDEBAR, height)) }
+        v.col("title", ui.Box { pad: ui.Insets.all(SPACE_X4) }) { mut v => artwork(mut v, "logo", logo, CHROME_WIDTH) }
+    }
+}

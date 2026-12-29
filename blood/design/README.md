@@ -237,3 +237,12 @@ let drawn = ftll.design.tour_picture(mut v, ftll.design.setup_theme(t), "example
 
 Use `SETUP_HEADING`, `SETUP_GREETING` and `TOUR_TITLE` for the lightweight headings.
 The gallery includes all 15 illustrations under `tour/` at 910 by 900.
+
+## Illustrated sidebars
+
+For a generated sky, prepare `sky_print(t, .Nebula, width, height, .Pixel)` on
+a worker and upload the result once. The other skies are `.Horizon`, `.Rise`
+and `.Streaks`. Choose `.Soft` or `.Grain` for a less pronounced dot pattern.
+On glass mix `ink3` toward `ink2` by 0.85 as in the sky gallery. Use
+`masthead(mut v, t, "header", wordmark, .Some(strip))` for Lookout and pass
+`.None` for the plain title. The three `backdrop/sky/` scenes show all four skies.

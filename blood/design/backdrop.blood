@@ -20,16 +20,22 @@ priv fn haze(y: f32) -> f32 {
 }
 
 priv fn blur_axis(src: [f32], mut out: Vec<f32>, w: u64, h: u64, radius: u64, horizontal: bool) {
-    for y in 0..h {
-        for x in 0..w {
-            for c in 0..3 {
-                let total: f32 = 0.0
-                for i in 0..(2 * radius + 1) {
-                    let sx = if horizontal { std.num.min(w - 1, std.num.max(x + i, radius) - radius) } else { x }
-                    let sy = if horizontal { y } else { std.num.min(h - 1, std.num.max(y + i, radius) - radius) }
-                    total += src[(sy * w + sx) * 3 + c]
-                }
-                out[(y * w + x) * 3 + c] = total / (2 * radius + 1).to_f32()
+    // Slide a fixed-width sum, repeating the nearest sample beyond each edge.
+    let lines = if horizontal { h } else { w }
+    let n = if horizontal { w } else { h }
+    let stride = if horizontal { 3u64 } else { 3*w }
+    let scale = 1.0/(radius*2+1).to_f32()
+    for line in 0..lines {
+        let start = if horizontal { line*w*3 } else { line*3 }
+        for c in 0..3 {
+            let base = start+c
+            let total = src[base]*(radius+1).to_f32()
+            for i in 1..(radius+1) { total += src[base+std.num.min(i,n-1)*stride] }
+            for i in 0..n {
+                out[base+i*stride] = total*scale
+                let left = std.num.max(i,radius)-radius
+                let right = std.num.min(i+radius+1,n-1)
+                total += src[base+right*stride]-src[base+left*stride]
             }
         }
     }

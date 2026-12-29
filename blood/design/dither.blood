@@ -156,13 +156,15 @@ pub fn landscape_print(t: Theme, spec: Landscape) -> Option<image.Image> {
         12,4,4,4,4,4,14, 0,4,4,31,4,4,0, 4,4,31,4,4,4,3, 3,4,31,4,4,4,4, 10,10,31,10,31,10,10, 14,17,23,21,23,16,15
     ]
     let pixels = Vec.filled<u8>(w * h * 4, 0)
+    if t.texture == .Off { return .Some(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }) }
+    let strength: f32 = if t.texture == .Quiet { QUIET } else { 1.0 }
     let reveal = if t.reduced_motion { 1.0 } else { spec.reveal }
     for y in 0..((h + ch - 1) / ch) {
         let v = (y.to_f32() + 0.5) * ch.to_f32() / h.to_f32()
         for x in 0..((w + cw - 1) / cw) {
             let u = (x.to_f32() + 0.5) * cw.to_f32() / w.to_f32()
             if hash_cell(x.to_f32() + spec.seed, y.to_f32() + spec.seed) > reveal * 1.15 { continue }
-            let tone = landscape(u * w.to_f32() / h.to_f32() + spec.drift, v, spec.seed)
+            let tone = landscape(u * w.to_f32() / h.to_f32() + (if t.reduced_motion { 0.0 } else { spec.drift }), v, spec.seed)
             let keep = smooth(u / 0.04) * smooth((1.0 - u) / 0.04)
             if spec.fade > 0.0 && spec.fade < 1.0 { keep *= 1.0 - smooth((v - spec.fade) / (1.0 - spec.fade)) }
             let threshold = bayer(x, y)
@@ -179,7 +181,7 @@ pub fn landscape_print(t: Theme, spec: Landscape) -> Option<image.Image> {
                     pixels[j] = ui.linear_to_srgb_u8(ink.r)
                     pixels[j + 1] = ui.linear_to_srgb_u8(ink.g)
                     pixels[j + 2] = ui.linear_to_srgb_u8(ink.b)
-                    pixels[j + 3] = byte(alpha * 255.0)
+                    pixels[j + 3] = byte(alpha * strength * 255.0)
                 }
             }
         }

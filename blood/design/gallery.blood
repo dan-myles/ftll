@@ -124,6 +124,7 @@ priv fn draw(g: Gallery, mut v: ui.View<Event>) {
     v.col("root", ui.Box { h: .Fill, align: .Center, justify: .Center, style }) { mut v =>
         if g.page.starts_with("logo/") && !g.page.ends_with("-icon") { logo_gallery(mut v, g) }
         else if g.page.starts_with("brand/") || g.page.starts_with("logo/") { brand_gallery(mut v, g) }
+        else if g.page.starts_with("backdrop/sky/") { sky_gallery(mut v, g) }
         else if g.page == "gallery/busy" || g.page == "backdrop/photo" { busy_gallery(mut v, g) }
         else if g.page.starts_with("transcript/markdown/") || g.page.starts_with("transcript/running/") || g.page == "kit/text-input/states" || g.page == "kit/button/variants" || g.page == "kit/diff/unified" || g.page == "kit/markdown/document" || g.page == "kit/code/rust" { document_gallery(mut v, g) }
         else if tour_page(g.page) is .Some(tour) {
