@@ -41,7 +41,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | lib.rs | app.blood, client.blood | Partial |
 | links.rs | links.blood | Partial |
 | motion/mod.rs | chrome.blood, find.blood, pickers.blood, ../design/overlays.blood | Partial. Sidebar and find layout, picker entrance. Picker exit and motion scenes incomplete. |
-| notify/mod.rs | client.blood, ../desktop/main.blood | Partial |
+| notify/mod.rs | thread_alerts.blood, hub_alerts.blood, area_side.blood, area_files.blood, ../desktop/hub_alerts.blood | Partial. The shared shell reports completion and failure. Queue alerts follow the Construct’s notify flag. The host suppresses foreground duplicates and withdraws answered requests. A hidden Mac probe verified dispatch, quiet hours and Dock badge changes after local and remote answers. A headless check routed clicks to the matching thread or Inbox ticket and ignored stale IDs. Visible macOS delivery, physical clicks and screen reader announcements remain unverified. |
 | palette/index.rs | palette.blood via fuzzy | Partial |
 | palette/mod.rs | palette.blood | Partial |
 | palette/scenes.rs | scenes.blood | Partial |
