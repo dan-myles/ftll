@@ -1,0 +1,83 @@
+namespace ftll.worktree
+
+priv fn changes(dir: str, from_tree: str, to_tree: str) -> Vec<ftll.protocol.RestoreFile>
+    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    check_oid(from_tree)?
+    check_oid(to_tree)?
+    let raw = execute(dir, ["diff", "--name-status", "--no-renames", "-z", from_tree.clone(), to_tree.clone(), "--"],
+        60, [], ftll.protocol.DIFF_MAX_BYTES, true)?
+    let fields = raw.split("\0")
+    let rows: Vec<ftll.protocol.RestoreFile> = []
+    let i: u64 = 0
+    while i + 1 < fields.len() {
+        let kind: ftll.protocol.FileChange = match fields[i] {
+            "A" => .Added, "D" => .Deleted, "T" => .Mode, _ => .Modified,
+        }
+        validate_paths([fields[i + 1].clone()])?
+        rows.push(ftll.protocol.RestoreFile { path: fields[i + 1].clone(), change: kind, yours: false })
+        i += 2
+    }
+    rows
+}
+
+pub fn restore_plan(dir: str, run: ftll.protocol.RunId, before: str, last: str, later_turns: u32) -> ftll.protocol.RestorePlan
+    needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.Random } fails { Error, std.sys.IoError, std.os.Errno } {
+    let now = capture(dir)?
+    let personal = Set.new<str>()
+    for row in changes(dir, last, now)? { let _ = personal.insert(row.path.clone()) }
+    let rows = changes(dir, now, before)?
+    let files: Vec<ftll.protocol.RestoreFile> = []
+    let yours: u32 = 0
+    for first in [true, false] {
+        for row in rows {
+            if personal.contains(row.path) != first { continue }
+            if first { yours += 1 }
+            if files.len() < ftll.protocol.MAX_RESTORE_FILES {
+                let item = row.clone()
+                item.yours = first
+                files.push(item)
+            }
+        }
+    }
+    let more = (rows.len() - files.len()).to_u32()
+    ftll.protocol.RestorePlan { run: run.clone(), now, files, more, yours, later_turns }
+}
+
+priv fn remove_leaf(dir: std.os.DirFd, names: [str], at: u64) needs { std.os.Libc } fails { std.os.Errno } {
+    if at + 1 == names.len() { dir.unlink_at(names[at], 0)?; return }
+    let sub = dir.open_dir_at_nofollow(names[at])?
+    defer sub.close_quiet()
+    remove_leaf(sub, names, at + 1)?
+    dir.unlink_at(names[at], std.os.AT_REMOVEDIR) catch {
+        std.os.Errno { code } => { if code != std.os.ENOTEMPTY && code != std.os.EEXIST { fail std.os.Errno { code } } }
+    }
+}
+
+// Apply only to a private staging copy or under the caller's recovery journal.
+pub fn put_back(dir: str, expect: str, target: str) -> u32
+    needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.Random } fails { Error, std.sys.IoError, std.os.Errno } {
+    let rows = changes(dir, expect, target)?
+    let root = std.os.DirFd.open_dir_nofollow(dir)?
+    defer root.close_quiet()
+    if capture(dir)? != expect { fail .Invalid }
+    let batch: Vec<str> = []
+    let size: u64 = 0
+    for row in rows {
+        if row.change == .Deleted { continue }
+        if batch.len() == 200 || size + row.path.len() > 98304 {
+            restore_tracked(dir, target, batch)?
+            batch.clear()
+            size = 0
+        }
+        batch.push(row.path.clone())
+        size += row.path.len()
+    }
+    if !batch.is_empty() { restore_tracked(dir, target, batch)? }
+    for row in rows {
+        if row.change != .Deleted { continue }
+        let names = row.path.split("/")
+        if names.len() > 256 { fail .Invalid }
+        remove_leaf(root, names, 0)?
+    }
+    rows.len().to_u32()
+}

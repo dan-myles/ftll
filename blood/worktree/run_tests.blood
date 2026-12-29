@@ -69,3 +69,19 @@ test "checkpoint trees belong to the original layout" {
     assert decode_trees([a.clone(), b.clone()], value)?.len() == 2
     assert (try decode_trees([b.clone(), a.clone()], value)).is_err()
 }
+
+test "a restore refuses a stale tree without touching later work" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("stale")?
+        defer tmp.close_quiet()
+        let dir = tmp.path()
+        let _ = read(dir, ["init", "-b", "main"])?
+        let original = capture(dir)?
+        std.sys.write_text("$dir/file", "change")?
+        let reviewed = capture(dir)?
+        std.sys.write_text("$dir/file", "later")?
+        let result: Option<u32> = try put_back(dir, reviewed, original)
+        assert result.is_none()
+        assert std.sys.Fs.read_text("$dir/file")? == "later"
+    }
+}
