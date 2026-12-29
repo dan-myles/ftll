@@ -4,9 +4,6 @@ pub service Fleet {
     fn database() -> str
     fn now() -> i64
     fn candidates() -> Vec<Candidate>
-    fn wake(build: str)
-    fn wanted(thread: ftll.protocol.ThreadId) -> bool fails { ftll.construct.Rejected }
-    fn follow(build: str)
     fn call(machine: str, request: str, command: ftll.protocol.BuildCommand) -> ftll.protocol.BuildReply fails { ftll.construct.Rejected }
     fn carry(source: str, destination: str, blob: ftll.protocol.BlobRef) fails { ftll.construct.Rejected }
     fn log_dir() -> str
@@ -49,6 +46,9 @@ priv fn finish(db: ftll.store.Db, id: str, status: ftll.protocol.HostStatus, now
             build.error = status.error.clone()
             build.artifacts = status.artifacts.clone()
             build.ended_at = .Some(now)
+        }
+        if build.log_len > 0 {
+            let _ = db.execute("INSERT OR IGNORE INTO build_tails(id) VALUES(?)",[.Text(id.clone())])?
         }
         save(db,build)?
     }
@@ -103,31 +103,17 @@ pub fn drive(db: ftll.store.Db, id: str) needs { ftll.store.Sqlite, Fleet } fail
     }
     let .Status { value } = reply else { fail refused("Missing host status.") }
     finish(db,id,value,Fleet.now())?
-    if value.running || value.log_len > 0 { Fleet.follow(id) }
 }
 
 priv fn dispatch(work: ftll.construct.Work) -> str needs { ftll.store.Sqlite, Fleet, std.sys.Fs } fails { ftll.store.Error, ftll.construct.Rejected, std.sys.IoError } {
     let db = ftll.store.connect(Fleet.database(),false)?
     defer ftll.store.close(move db)
     match work {
-        .Job { name } if name == "place" => {
-            for row in db.query("SELECT id,thread FROM builds WHERE state IN ('queued','syncing','running')",[])? {
-                let .Text(id) = row[0] else { fail ftll.store.Error.Invalid }
-                let .Text(thread) = row[1] else { fail ftll.store.Error.Invalid }
-                if !Fleet.wanted(ftll.protocol.ThreadId { value: thread.clone() })? { let _ = cancel(db,id,Fleet.now())? }
-            }
-            let _ = place(db,Fleet.candidates(),Fleet.now())?
-            for row in db.query("SELECT id FROM builds WHERE state IN ('syncing','running') ORDER BY seq", [])? {
-                if row[0] is .Text(id) { Fleet.wake(id) }
-            }
-            ""
-        }
         .Command { json, .. } => {
             let cmd = std.json.decode<ftll.protocol.BuildCommand>(json) catch { _ => fail refused("Invalid build request.") }
             let reply: ftll.protocol.BuildReply = match cmd {
                 .Cancel { build } => {
                     let updated = cancel(db,build,Fleet.now())?
-                    if !updated.state.is_done() { Fleet.wake(build) }
                     .One { build: updated }
                 }
                 .Logs { build, after } => {

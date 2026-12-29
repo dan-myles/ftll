@@ -19,25 +19,26 @@ priv fn counter(bytes: Vec<u8>) -> Option<ftll.protocol.fleet.BuildProgress> {
     .Some(ftll.protocol.fleet.BuildProgress { completed: done.to_u32(), total: total.to_u32() })
 }
 
-pub service Tail {
-    fn read(host: ftll.protocol.MachineId, ticket: ftll.protocol.LaneTicket) -> Option<Vec<u8>> fails { ftll.construct.Rejected }
-    fn close(host: ftll.protocol.MachineId, ticket: ftll.protocol.LaneTicket)
-}
-
-// Run on the build's log worker, independently of cancellation and status.
-pub fn watch(db: ftll.store.Db, id: str) needs { Fleet, Tail, ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, ftll.construct.Rejected, std.sys.IoError } {
+// Resume from durable bytes, including after a replacement satellite link.
+priv fn watch(db: ftll.store.Db, live: ftll.construct.Live, id: str)
+    needs { Fleet, ftll.store.Sqlite, std.sys.Fs, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected, std.sys.IoError } {
     let build = get(db,id)?
     let .Some(host) = build.host else { fail refused("No log host.") }
     let dir = Fleet.log_dir()
     let (_,base,len) = latest(dir,id)?
     let after = base+len
-    let .Watching { ticket } = Fleet.call(host.value,"$id/watch/$after",.Watch { build: id.clone(),after })? else { fail refused("No build log.") }
-    defer Tail.close(host,ticket)
-    if ticket.kind != .Tail { fail refused("Unexpected build lane.") }
+    if after >= build.log_len {
+        if build.state.is_done() { let _ = db.execute("DELETE FROM build_tails WHERE id=?",[.Text(id.clone())])? }
+        return
+    }
+    let reader = live.watch_tail(host.value,payload("$id/watch/$after",.Watch { build: id.clone(),after }),10000)?
+    defer { live.close_tail(reader) ?? () }
     let line: Vec<u8> = []
-    while true {
-        let .Some(bytes) = Tail.read(host,ticket)? else { return }
-        if bytes.is_empty() || bytes.len() > ftll.protocol.DATA_CHUNK { fail refused("Invalid build log frame.") }
+    let deadline = std.sys.Clock.now()+250000000
+    while after < build.log_len && std.sys.Clock.now() < deadline {
+        let .Some(bytes) = live.read_tail(reader)? else { return }
+        if bytes.is_empty() { std.sys.Clock.sleep(std.time.millis(10)); continue }
+        if bytes.len() > ftll.protocol.DATA_CHUNK { fail refused("Invalid build log frame.") }
         after = append(dir,id,after,bytes)?
         let progress: Option<ftll.protocol.fleet.BuildProgress> = .None
         for b in bytes {

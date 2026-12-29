@@ -135,7 +135,6 @@ pub fn tool(db: ftll.store.Db, request: str, arguments: str) -> str
             authorize(db,caller,request,spec)?
             let item = Submit { request: request.clone(), key: key.clone(), thread: caller.thread.clone(), project: caller.project.clone(), caller: caller.machine.clone(), spec }
             let queued = submit(db,item,Fleet.now())?
-            Fleet.wake(queued.id)
             seconds = wait
             queued.id.clone()
         }
@@ -147,7 +146,6 @@ pub fn tool(db: ftll.store.Db, request: str, arguments: str) -> str
     match action {
         .Cancel { .. } => {
             let updated = cancel(db,id,Fleet.now())?
-            if !updated.state.is_done() { Fleet.wake(id) }
             return std.json.encode(shown(updated))
         }
         .Artifacts { into,.. } => return artifacts(caller,request,build,into)?

@@ -1,9 +1,8 @@
 # Construct builds
 
 Register `subject()` as `build` on the commander database. Dispatch its commands
-and the `place` job through `handle`. Register `tool` with the agent tool router.
-The CLI still needs to provide the services below. Keep the Rust implementation
-until the host has exercised them together.
+and the `place` job through `serve_work(dir,work,live)`. Register `tool` with the agent tool router.
+Use `Routed(db,dir,live)` with the tool router’s authenticated `Agent` layer.
 
 | Rust under ftll-commander/src/build | Blood | Coverage |
 | --- | --- | --- |
@@ -14,13 +13,12 @@ until the host has exercised them together.
 | progress.rs | progress.blood | Tail lane reader and bounded Cargo and Ninja counters. |
 | tool.rs | tool.blood | Link-derived caller, approval, grants, submission, listing, waits, logs, cancellation and artifact placement. |
 
-Use `candidates` to filter online, uncordoned builders. Call `contribute` for
-builds and per-host counts on fleet snapshots. The host supplies `Fleet` with online eligible builders, mirrored thread
-liveness, routing and blob transport. Serialize `drive` per build and repeat it
-on reconnect, cancellation and status deadlines. Run `watch` independently on
-`follow`, with one writer per build, and bind `Tail` to the selected host.
-`Agent` resolves its caller from the authenticated link and owns approval and
-wait UI. Open a separate connection per worker.
+The construct schedules one place job at a time with Live. Routed merges
+detected and configured labels and checks duties and cordons. The job checks
+thread liveness, places queued work, drives running builds, then consumes
+generation-bound Watch lanes. build_tails keeps unfinished log transfers
+across restarts. Live.carry checks blob size and digest. Agent owns approval
+and resolves the caller from the authenticated link. Use wait_for on a worker.
 
 The recovery test uses SQLite and a local host fixture. It reopens a running
 build, proves its slot stays occupied and reads a log by byte offset. A crash

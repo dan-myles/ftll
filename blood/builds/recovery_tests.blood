@@ -4,9 +4,6 @@ priv layer Local: Fleet {
     fn database() -> str { ":memory:" }
     fn now() -> i64 { 12 }
     fn candidates() -> Vec<Candidate> { [] }
-    fn wake(_build: str) {}
-    fn wanted(_thread: ftll.protocol.ThreadId) -> bool fails { ftll.construct.Rejected } { true }
-    fn follow(_build: str) {}
     fn log_dir() -> str { "" }
     fn carry(_source: str, _destination: str, _blob: ftll.protocol.BlobRef) fails { ftll.construct.Rejected } { fail refused("Unexpected transfer.") }
     fn call(machine: str, request: str, command: ftll.protocol.BuildCommand) -> ftll.protocol.BuildReply fails { ftll.construct.Rejected } {
