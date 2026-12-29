@@ -1,0 +1,136 @@
+namespace ftll.construct
+
+pub struct Feeds {
+    priv next: u64
+    priv links: Map<str, u64>
+    priv logs: Map<str, u64>
+}
+
+pub fn Feeds.new() -> Feeds {
+    Feeds { next: 1, links: Map.new(), logs: Map.new() }
+}
+
+@derive(Copy)
+pub struct Cursor {
+    pub generation: u64
+    pub seq: i64
+    pub at: Option<i64>
+    pub diverged: bool
+}
+
+pub fn mirror_path(dir: str, log: str) -> str fails { Rejected } {
+    if !plain(log) { fail Rejected { code: "bad_request", message: "Invalid mirror log id" } }
+    "$dir/mirrors/$log.sqlite"
+}
+
+pub fn Feeds.register(mut feeds: Feeds, db: ftll.store.Db, mirror: ftll.store.Db, machine: ftll.protocol.machine.Machine, now: i64) -> Cursor needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let log = machine.log.value
+    let id = machine.id.value
+    if mirror.log()? != log { fail .WrongLog }
+    let seq = mirror.last_seq()?
+    let at: Option<i64> = if seq == 0 { .None } else { .Some(mirror.integer("SELECT at FROM events WHERE seq=?1", [.Integer(seq)])?) }
+    let .Some(load) = machine.load else { fail .Invalid }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let current = machine.clone()
+    current.status = .Online
+    current.last_seen = now
+    current.route = .None
+    current.last_mirrored = .None
+    current.diverged = .None
+    current.label = .None
+    let same = false
+    for old in machines(db)? {
+        if old.id.value != id { continue }
+        current.label = old.label.clone()
+        if old.log.value == log {
+            current.diverged = old.diverged.clone()
+            same = old.name == machine.name && old.os == machine.os && old.arch == machine.arch && old.software == machine.software
+        }
+    }
+    let diverged = current.diverged.is_some()
+    if same {
+        apply_machine(db, .Online { machine: machine.id.clone(), load }, now)?
+    } else {
+        apply_machine(db, .Registered { machine: move current }, now)?
+    }
+    let _ = db.execute("INSERT INTO mirrors(log,machine) VALUES(?1,?2) ON CONFLICT(log) DO UPDATE SET machine=excluded.machine,resume=NULL",
+        [.Text(log.clone()), .Text(id.clone())])?
+    db.commit()?
+    let generation = feeds.next
+    feeds.next += 1
+    feeds.links.insert(id.clone(), generation)
+    if !diverged { feeds.logs.insert(log.clone(), generation) }
+    Cursor { generation, seq, at, diverged }
+}
+
+pub fn Feeds.disconnect(mut feeds: Feeds, db: ftll.store.Db, id: str, log: str, generation: u64, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if feeds.logs.lookup(log) == .Some(generation) { let _ = feeds.logs.remove(log) }
+    if feeds.links.lookup(id) != .Some(generation) { return }
+    record_machine(db, .Offline { machine: ftll.protocol.MachineId { value: id.clone() }, last_seen: now }, now)?
+    let _ = feeds.links.remove(id)
+}
+
+priv fn append_batch(mirror: ftll.store.Db, records: Vec<ftll.protocol.EventRecord>, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    mirror.batch("BEGIN IMMEDIATE")?
+    errdefer mirror.rollback()
+    let start = mirror.last_seq()?
+    let last = start
+    for record in records {
+        if record.seq.value <= last.to_u64() { continue }
+        if record.seq.value > std.i64.MAX.to_u64() || record.event.is_commander_event() { fail .Invalid }
+        last = record.seq.value.to_i64()
+        let thread: Option<str> = match record.event.thread() {
+            .Some(id) => .Some(id.value.clone())
+            .None => .None
+        }
+        mirror.mirror(ftll.store.LogRow { seq: last, at: record.at, thread, shell: record.event.in_shell(), json: std.json.encode(record.event) })?
+    }
+    if last > start {
+        let _ = mirror.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('last_mirrored',?1)", [.Integer(now)])?
+    }
+    mirror.commit()?
+}
+
+pub fn relay_shell(db: ftll.store.Db, mirror: ftll.store.Db) -> i64 needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let log = mirror.log()?
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let from = db.integer("SELECT relayed FROM mirrors WHERE log=?1", [.Text(log.clone())])?
+    let through = mirror.last_seq()?
+    if through < from { fail .WrongLog }
+    let count: i64 = 0
+    for row in mirror.events_after(from, .None)? {
+        if row.seq > through { break }
+        if row.thread is .Some(thread) {
+            if db.optional("SELECT holder FROM transfer_moves WHERE thread=?1", [.Text(thread.clone())])? is .Some(holder) {
+                if holder != log { continue }
+            }
+        }
+        let _ = db.relay(row)?
+        count += 1
+    }
+    let _ = db.execute("UPDATE mirrors SET relayed=?2 WHERE log=?1", [.Text(log), .Integer(through)])?
+    db.commit()?
+    count
+}
+
+pub fn Feeds.ingest(mut feeds: Feeds, db: ftll.store.Db, mirror: ftll.store.Db, generation: u64, records: Vec<ftll.protocol.EventRecord>, now: i64) -> i64 needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    if feeds.logs.lookup(mirror.log()?) != .Some(generation) {
+        fail Rejected { code: "conflict", message: "Mirror feed superseded" }
+    }
+    append_batch(mirror, records, now)?
+    relay_shell(db, mirror)?
+}
+
+pub fn recover(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Fs } fails { ftll.store.Error, Rejected, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/mirrors")?
+    for row in db.query("SELECT log,relayed FROM mirrors ORDER BY log", [])? {
+        let log = row[0].text()?
+        let path = mirror_path(dir, log)?
+        let mirror = ftll.store.open_mirror(path, log, row[1].integer()? == 0)?
+        defer ftll.store.close(move mirror)
+        let _ = relay_shell(db, mirror)?
+    }
+    recover_registry(db, now)?
+}

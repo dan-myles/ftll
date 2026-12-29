@@ -1,0 +1,28 @@
+namespace ftll.construct
+
+test "recovery relays a committed mirror batch once and rejects a superseded feed" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let mirror = ftll.store.open_mirror(":memory:", "log_a", true)?
+        defer ftll.store.close(move mirror)
+        let feeds = Feeds.new()
+        let machine = std.json.decode<ftll.protocol.machine.Machine>(r#"{"id":"m","name":"work","os":"macos","arch":"aarch64","software":"test","log":"log_a","status":"online","last_seen":1,"load":{"running_runs":0}}"#)?
+        let first = feeds.register(db, mirror, machine, 1)?
+        let event = std.json.decode<ftll.protocol.EventRecord>(r#"{"seq":1,"at":2,"event":"thread.deleted","thread":"deleted"}"#)?
+        append_batch(mirror, [event.clone()], 3)?
+        assert relay_shell(db, mirror)? == 1
+        assert relay_shell(db, mirror)? == 0
+        let second = feeds.register(db, mirror, machine, 4)?
+        assert second.seq == 1 && second.at == .Some(2)
+        let superseded = try { let _ = feeds.ingest(db, mirror, first.generation, [], 5)?; false } catch {
+            Rejected { code: "conflict", .. } => true
+            _ => ?
+        }
+        assert superseded
+        feeds.disconnect(db, "m", "log_a", first.generation, 6)?
+        assert machines(db)?[0].status == .Online
+        assert feeds.ingest(db, mirror, second.generation, [event], 7)? == 0
+        assert db.events_after(0, .None)?.len() == 1
+    }
+}
