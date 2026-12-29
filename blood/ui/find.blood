@@ -60,9 +60,10 @@ priv fn find_reveal(mut app: App, p: Point) {
         }
     }
     let line = app.transcript.messages[p.row].blocks[p.block]
-    if !line.detail.is_empty() && !std.text.lower(line.text).contains(std.text.lower(app.find.query.trim())) {
+    if !line.detail.is_empty() && !(line.kind == .Thought && line.expanded) && !std.text.lower(line.text).contains(std.text.lower(app.find.query.trim())) {
         toggle_detail(mut app.transcript, p)
     }
+    app.find.revision = app.transcript.revision
     sync_height(mut app.transcript, p.row)
     app.transcript.follow = false
     app.transcript.scroll = app.transcript.heights.top(p.row) + app.transcript.messages[p.row].heights.top(p.block)

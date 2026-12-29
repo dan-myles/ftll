@@ -123,7 +123,7 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { bg: .Some(t.raised), border: .Some(t.line_strong), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_COMPOSER })
     v.col("composer", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X3), gap: ftll.design.SPACE_X3, style }) { mut v =>
         composer_context(app, mut v)
-        let hint = if app.run.is_some() && app.prompts.steer { "Steer the agent…" } else if app.run.is_some() { "Queue a follow-up…" } else if app.transcript.messages.is_empty() { "Describe a change or ask a question…" } else { "Ask a follow-up…" }
+        let hint = if app.editing.is_some() { "Edit the queued message" } else if app.run.is_some() && app.prompts.steer { "Steer the agent…" } else if app.run.is_some() { "Queue a follow-up…" } else if app.transcript.messages.is_empty() { "Describe a change or ask a question…" } else { "Ask a follow-up…" }
         draft_view(app, mut v, hint)
         let length = prompt_counter(app.draft)
         let too_long = length > ftll.protocol.MAX_PROMPT_CHARS
@@ -222,7 +222,14 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>) {
             goal_panel(app, mut v)
             let search = ftll.design.float_progress(mut v, t, "find-motion", app.find.open)
             if app.find.open || search > 0.0 { find_bar(app, mut v, search) }
-            transcript_view(app, mut v)
+            v.stack("history", ui.Box { h: .Fill }) { mut v =>
+                transcript_view(app, mut v)
+                if !app.transcript.follow && app.transcript.bottom() > app.transcript.scroll {
+                    v.col("jump",ui.Box { h: .Fill, justify: .End, align: .Center, pad: ui.Insets.all(ftll.design.SPACE_X2) }) { mut v =>
+                        ftll.design.button(mut v,t,"latest","Jump to latest",.Latest)
+                    }
+                }
+            }
             if app.context || (!app.transcript.dragging && app.transcript.anchor != app.transcript.head) {
                 v.row("selection", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), gap: ftll.design.SPACE_X2 }) { mut v =>
                     ftll.design.button(mut v, t, "copy", "Copy", .Copy)

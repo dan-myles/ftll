@@ -1,0 +1,118 @@
+namespace ftll.ui
+
+// Only the preview is clipped. Expanding a call uses the complete text.
+priv fn activity_tail(text: str, lines: u64) -> str {
+    let end = text.trim_end().len()
+    let count: u64 = 0
+    let start = end
+    while start > 0 {
+        if text.byte(start-1) == 10 {
+            count += 1
+            if count == lines { break }
+        }
+        start -= 1
+    }
+    let out = ""
+    for line in text[start..end].clone().split("\n") {
+        if !out.is_empty() { out.push("\n") }
+        let n: u64 = 0
+        for c in line.chars() {
+            if n == 400 { out.push("…"); break }
+            std.text.push_char(mut out,c)
+            n += 1
+        }
+    }
+    move out
+}
+
+priv fn code_calls(mut detail: str, args: std.json.Value, metadata: Option<ftll.protocol.JsonValue>) -> str {
+    let code = call_argument(args,["code"])
+    if !code.is_empty() { detail = move code }
+    let .Some(raw) = metadata else { return "" }
+    let meta = std.json.Value.parse(raw.text) ?? .Null
+    let .List { items } = meta.get("toolCalls") ?? .Null else { return "" }
+    for i in 0..items.len() {
+        let call = items[i]
+        let tool = call_argument(call,["tool"])
+        let status = call_argument(call,["status"])
+        detail.push("\n$tool")
+        if (try call.get("input")).ok() is .Some(input) { detail.push("  ${input.encode()}") }
+        if !status.is_empty() { detail.push(" · $status") }
+    }
+    if items.len() == 1 { "1 call" } else if items.len() == 0 { "" } else { "${items.len()} calls" }
+}
+
+priv fn stream_command(mut line: Line, delta: str) {
+    let .Some(call) = line.call else { return }
+    if line.expanded { line.text.push(delta) }
+    else { line.detail.push(delta) }
+    let full = if line.expanded { line.text } else { line.detail }
+    let start = std.num.min(call.output_at,full.len())
+    let preview = call.heading.clone()
+    if start < full.len() { preview.push("\n${activity_tail(full[start..full.len()],6)}") }
+    if line.expanded { line.detail = move preview }
+    else { line.text = move preview }
+    line.layout = Wrap {}
+}
+
+priv fn thought(item: ftll.protocol.TurnItem, body: str, streaming: bool) -> Message {
+    let title = if streaming { "Thinking…" } else { "Thought" }
+    if !streaming && item.started_at is .Some(start) && item.ended_at is .Some(end) && end > start {
+        title.push(" for ${elapsed_work(end-start)}")
+    }
+    let message = single(Line { text: move title, detail: body.clone(), kind: .Thought })
+    if streaming { message.push(Line { text: activity_tail(body,3), kind: .Quote }) }
+    move message
+}
+
+priv fn show_thought(mut message: Message, open: bool) {
+    resize_blocks(mut message,1)
+    message.blocks[0].expanded = open
+    let body = message.blocks[0].detail.clone()
+    if open {
+        let parsed = markdown(body)
+        for line in move parsed.blocks {
+            if line.until > 0 { line.until += 1 }
+            let hidden = line.hidden
+            message.push(move line)
+            if hidden { message.heights.set(message.blocks.len()-1,0) }
+        }
+    } else if message.blocks[0].text == "Thinking…" {
+        message.push(Line { text: activity_tail(body,3), kind: .Quote })
+    }
+}
+
+priv fn lifecycle(mut t: Transcript, id: ftll.protocol.RunId, status: ftll.protocol.RunStatus) {
+    if status != .Interrupted && status != .Failed { return }
+    let text = if status == .Interrupted { "Turn interrupted" } else { "Turn failed" }
+    let message = single(Line { text, kind: .Command, failed: status == .Failed })
+    message.turn = .Some(id.clone())
+    t.push(move message)
+}
+
+priv fn file_changes(item: ftll.protocol.TurnItem, diffs: Vec<ftll.protocol.FilePatch>, move info: Call) -> Message {
+    let m = Message {}
+    for i in 0..diffs.len() {
+        let diff = diffs[i]
+        let title = "${diff.path}   +${diff.additions}  −${diff.deletions}"
+        m.push(Line { text: title, kind: .Command, review: item.run.clone(), call: if i == 0 { .Some(info.clone()) } else { .None } })
+        let index = patch_index(diff.patch)
+        if index.lines.is_empty() { m.push(Line { text: diff.patch.clone(), kind: .Code }); continue }
+        let fold = m.blocks.len() + 14
+        for n in 0..index.lines.len() {
+            if n == 14 { m.push(Line { text: "Show ${index.lines.len()-14} more lines", kind: .Disclosure, expanded: true }) }
+            let row = index.lines[n]
+            let old = if row.old == 0 { " " } else { "${row.old}" }
+            let new = if row.new == 0 { " " } else { "${row.new}" }
+            let sign = if row.kind == .Add { "+" } else if row.kind == .Remove { "−" } else { " " }
+            let text = "$old   $new   $sign ${diff.patch[row.start..row.end]}"
+            m.push(Line { text, kind: .Code, passed: row.kind == .Add, failed: row.kind == .Remove })
+        }
+        if index.lines.len() > 14 {
+            m.push(Line { text: "" })
+            m.blocks[fold].until = m.blocks.len()
+            disclose(mut m,fold)
+        }
+    }
+    move m
+}

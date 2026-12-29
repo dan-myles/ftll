@@ -1,6 +1,8 @@
 namespace ftll.ui
 
 pub struct Call {
+    heading: str = ""
+    output_at: u64 = 0
     glyph: str
     result: str
     failed: bool = false
@@ -38,7 +40,9 @@ priv fn call_row(item: ftll.protocol.TurnItem) -> Message {
             verb = if running { "Running" } else { "Ran" }
             target = command.clone()
             detail = command.clone()
-            if output is .Some(s) { detail.push("\n"); detail.push(s) }
+            detail.push("\n")
+            info.output_at = detail.len()
+            if output is .Some(s) { detail.push(s) }
             if exit_code is .Some(code) {
                 info.failed = failed || code != 0
                 info.result = if code == 0 && !failed { "Passed" } else { "Exit $code" }
@@ -53,10 +57,10 @@ priv fn call_row(item: ftll.protocol.TurnItem) -> Message {
                 info.counts.push((diff.additions.to_u64(), diff.deletions.to_u64()))
                 info.added += diff.additions.to_u64()
                 info.removed += diff.deletions.to_u64()
-                if !detail.is_empty() { detail.push("\n") }
-                detail.push(diff.patch)
+
             }
-            if diffs.is_empty() && !failed && !running { info.paths.push(path.clone()) }
+            if !diffs.is_empty() { info.result = ""; return file_changes(item,diffs,move info) }
+            if !failed && !running { info.paths.push(path.clone()) }
             if detail.is_empty() { detail = path.clone() }
         }
         .ApprovalRequest { action, resources, decision, diff, .. } => {
@@ -67,18 +71,27 @@ priv fn call_row(item: ftll.protocol.TurnItem) -> Message {
             for file in resources { detail.push("$file\n") }
             if diff is .Some(s) { detail.push(s) }
         }
-        .Tool { name, input, output, .. } => {
+        .Tool { name, input, output, metadata, .. } => {
             let args = std.json.Value.parse(input) ?? .Null
             detail = input.clone()
-            if output is .Some(s) { detail.push("\n"); detail.push(s) }
             match name {
+                "execute" => {
+                    verb = if running { "Running code" } else { "Ran code" }
+                    target = code_calls(mut detail,args,metadata)
+                }
+                "skill" => { verb = if running { "Loading skill" } else { "Loaded skill" }; target = call_argument(args,["id","name"]) }
+                "question" => { verb = if running { "Asking" } else { "Asked" }; target = call_argument(args,["question"]) }
+                "websearch" | "codesearch" => {
+                    verb = if running { "Searching the web" } else { "Searched the web" }
+                    target = call_argument(args,["query"])
+                }
                 "read" | "view" | "edit" | "write" => {
                     let edit = name == "edit" || name == "write"
                     info.glyph = if edit { ftll.design.GLYPH_PENCIL } else { ftll.design.GLYPH_FILE_TEXT }
                     verb = if edit { if running { "Editing" } else { "Edited" } } else if running { "Reading" } else { "Read" }
                     target = call_argument(args, ["filePath", "file_path", "path"])
                 }
-                "grep" | "search" | "websearch" | "codesearch" => {
+                "grep" | "search" => {
                     info.glyph = ftll.design.GLYPH_SEARCH
                     verb = if running { "Searching" } else { "Searched" }
                     target = call_argument(args, ["pattern", "query"])
@@ -93,8 +106,14 @@ priv fn call_row(item: ftll.protocol.TurnItem) -> Message {
                     verb = if running { "Fetching" } else { "Fetched" }
                     target = call_argument(args, ["url"])
                 }
-                _ => { verb = if running { "Using" } else { "Used" }; target = name.clone() }
+                _ => {
+                    if (try name.find("_")).ok() is .Some(at) && at > 0 && at+1 < name.len() {
+                        verb = if running { "Calling" } else { "Called" }
+                        target = "${name[0..at]} › ${name[at+1..name.len()]}"
+                    } else { verb = if running { "Using" } else { "Used" }; target = name.clone() }
+                }
             }
+            if output is .Some(s) { detail.push("\n"); detail.push(s) }
         }
         _ => return single(Line { text: "" })
     }
@@ -108,7 +127,10 @@ priv fn call_row(item: ftll.protocol.TurnItem) -> Message {
     if (try target.find("\n")).ok() is .Some(n) { target = target[0..n].clone() }
     if target.len() > 256 { target = target[0..target.floor_char_boundary(256)].clone(); target.push("…") }
     if !target.is_empty() { verb.push("  $target") }
-    single(Line { text: move verb, kind: .Command, detail, call: .Some(move info) })
+    if info.operation { info.heading = verb.clone() }
+    let line = Line { text: move verb, kind: .Command, detail, call: .Some(move info) }
+    if running && item.body is .CommandExecution { stream_command(mut line,"") }
+    single(move line)
 }
 
 // Keep the protocol item index stable. Only the first row gains a summary.
@@ -173,12 +195,13 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
             i += 1
         }
         let count = if calls == 1 { "1 tool call" } else { "$calls tool calls" }
-        if i - row == 1 || failed || calls == 0 { continue }
+        if calls <= 6 || t.messages[row].blocks.len() != 1 { continue }
+        if failed { count.push(" · Failed") }
         let label = if ms > 0 && !timed { "Worked for ${elapsed_work(ms)} · $count" } else { count.clone() }
         timed = true
         let original = std.mem.replace(mut t.messages[row].blocks[0], Line {
-            text: move label, kind: .Command, fold_end: i, expanded: true,
-            call: .Some(Call { glyph: ftll.design.GLYPH_CHECK, result: "" })
+            text: move label, kind: .Command, fold_end: i - 3, expanded: true,
+            call: .Some(Call { glyph: ftll.design.GLYPH_CHECK, failed, result: "" })
         })
         t.messages[row].push(move original)
         fold_calls(mut t, row)

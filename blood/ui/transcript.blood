@@ -20,6 +20,7 @@ pub struct Line {
     call: Option<Call> = .None
     fold_end: u64 = 0
     review: Option<ftll.protocol.RunId> = .None
+    failed: bool = false
     passed: bool = false
     spans: Vec<syntax.Span> = []
     links: Vec<Link> = []

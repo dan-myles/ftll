@@ -16,7 +16,9 @@ priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syn
     let x = origin + advance(w, span.start)
     let face = span_font(theme, line, span.tone, w.font)
     let color = theme.ink
-    if line.kind == .Plan && line.passed { color = theme.ink3 }
+    if line.failed { color = theme.failure }
+    else if line.kind == .Plan && line.passed { color = theme.ink3 }
+    else if line.kind == .Code && line.passed { color = theme.ok }
     else if line.kind == .Code { color = ftll.design.code_ink(theme, span.tone) }
     else if styled_text(line.kind) {
         let style = ftll.design.rich_style(theme, rich_role(line, span.tone))
@@ -185,9 +187,9 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         if line.call is .Some(info) { call_icons(mut v, theme, line, info) }
         if line.review is .Some(run) {
             v.row("changes", ui.Box { h: .Fill, align: .Center }) { mut v =>
-                ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, theme.ink3)
+                if line.kind == .Disclosure { ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, theme.ink3) }
                 v.spacer("fill", .Fill, .Hug)
-                ftll.design.button(mut v, theme, "review", "Review", .Navigate(Route {
+                ftll.design.button(mut v, theme, "review", if line.kind == .Command { "Open diff" } else { "Review" }, .Navigate(Route {
                     area: .Git, place: .Panel, path: "turn/${run.value}"
                 }), ftll.design.Button { tone: .Quiet })
             }

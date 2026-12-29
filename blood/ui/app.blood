@@ -109,6 +109,7 @@ pub enum Msg {
     Edge
     Activate(Point)
     Release
+    Latest
     Scroll { dy: f32, height: f32 }
     All
     Copy
@@ -288,6 +289,11 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             app.transcript.edge = 0.0
         }
         .Release => { app.transcript.dragging = false; app.transcript.edge = 0.0 }
+        .Latest => {
+            app.transcript.follow = true
+            app.transcript.scroll = app.transcript.bottom()
+            refresh(mut app)
+        }
         .Scroll { dy, height } => {
             app.transcript.height = height
             app.transcript.scroll_by(dy)

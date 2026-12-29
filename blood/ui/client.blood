@@ -208,6 +208,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
                 finish_calls(mut app.transcript, run, ms)
                 reply_footer(mut app.transcript, run)
                 hub_finish_turn(mut app.transcript, run)
+                lifecycle(mut app.transcript,run,if outcome_ is .Interrupted { .Interrupted } else if outcome_ is .Failed { .Failed } else { .Completed })
                 app.models.accounts.running = .None
                 app.stopped = outcome_ is .Interrupted
                 app.run = .None
@@ -229,17 +230,22 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
     let message = match item.body {
         .UserMessage { text, attachments } => user_message(item.id, text, attachments)
         .AssistantMessage { text, streaming } => markdown(text, streaming)
-        .Reasoning { text, .. } => single(Line { text: "Thought", detail: text.clone(), kind: .Thought })
+        .Reasoning { text, streaming } => thought(item,text,streaming)
         .Tool { name, .. } if name == ftll.protocol.VISUAL_TOOL || name == "ftll_3d" => single(Line { text: name.clone(), kind: .Command })
         .Tool | .CommandExecution | .FileChange | .ApprovalRequest => call_row(item)
-        .Error { message } | .SystemNotice { message } => single(Line { text: message.clone() })
+        .Error { message } => single(Line { text: message.clone(), kind: .Quote, failed: true })
+        .SystemNotice { message } => single(Line { text: message.clone(), kind: .Quote })
         .UserInputRequest { title, .. } => single(Line { text: title.clone() })
-        .Compaction { reason, .. } => single(Line { text: reason.clone() })
+        .Compaction { reason, summary } => {
+            let m = single(Line { text: "Context compacted · $reason", kind: .Command })
+            if summary is .Some(text) && !text.is_empty() { m.push(Line { text: text.clone(), kind: .Quote }) }
+            move m
+        }
         .Subagent { description, .. } => single(Line { text: description.clone() })
         .TodoList { todos } => todo_message(todos)
         .Usage => return
     }
-    message.author = !(item.body is .UserMessage || item.body is .SystemNotice || item.body is .Compaction)
+    message.author = !(item.body is .UserMessage || item.body is .Error || item.body is .SystemNotice || item.body is .Compaction)
     if message.author && item.started_at is .Some(ms) && ms > 0 { message.time = turn_time(ms, app.zone_seconds) }
     message.turn = item.run.clone()
     if item.body is .AssistantMessage { message.reply = item.run.clone() }
@@ -252,6 +258,13 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
         if app.transcript.messages[row].blocks[0].fold_end > 0 {
             if !app.transcript.messages[row].blocks[0].expanded { fold_calls(mut app.transcript, row) }
         }
+        if app.transcript.messages[row].blocks[0].expanded && app.transcript.messages[row].blocks[0].fold_end == 0 &&
+           message.blocks[0].call.is_some() && !message.blocks[0].detail.is_empty() {
+            let title = std.mem.replace(mut message.blocks[0].text,"")
+            message.blocks[0].text = std.mem.replace(mut message.blocks[0].detail,move title)
+            message.blocks[0].expanded = true
+        }
+        if message.blocks[0].kind == .Thought && app.transcript.messages[row].blocks[0].expanded { show_thought(mut message,true) }
         app.transcript.messages[row] = move message
         sync_height(mut app.transcript, row)
     } else {
@@ -267,11 +280,16 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
 pub fn append_delta(mut transcript: Transcript, row: u64, text: str) {
     if row >= transcript.messages.len() { return }
     transcript.revision += 1
+    if transcript.messages[row].blocks[0].call is .Some(call) && call.operation {
+        stream_command(mut transcript.messages[row].blocks[0],text)
+        sync_height(mut transcript,row)
+        return
+    }
     if transcript.messages[row].blocks[0].kind == .Thought {
-        if transcript.messages[row].blocks[0].expanded {
-            transcript.messages[row].blocks[0].text.push(text)
-            transcript.messages[row].blocks[0].layout = Wrap {}
-        } else { transcript.messages[row].blocks[0].detail.push(text) }
+        transcript.messages[row].blocks[0].detail.push(text)
+        let open = transcript.messages[row].blocks[0].expanded
+        show_thought(mut transcript.messages[row],open)
+        sync_height(mut transcript,row)
         return
     }
     transcript.messages[row].append(text)
@@ -307,15 +325,16 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
     for run in snapshot.runs {
         if run.status == .Completed || run.status == .Running { eligible.insert(run.id.clone(), true) }
     }
-    let completed: Map<ftll.protocol.RunId, i64> = Map.new()
-    for run in snapshot.runs { if !(run.status is .Running) { completed.insert(run.id.clone(), (run.ended_at ?? run.started_at) - run.started_at) } }
+    let completed: Map<ftll.protocol.RunId, (i64,ftll.protocol.RunStatus)> = Map.new()
+    for run in snapshot.runs { if !(run.status is .Running) { completed.insert(run.id.clone(), ((run.ended_at ?? run.started_at) - run.started_at,run.status)) } }
     for i in 0..snapshot.items.len() {
         let item = snapshot.items[i]
         upsert(mut app, item, item.run is .Some(key) && eligible.contains(key))
-        if item.run is .Some(id) && completed.lookup(id) is .Some(duration) && (i + 1 == snapshot.items.len() || snapshot.items[i + 1].run != item.run) {
+        if item.run is .Some(id) && completed.lookup(id) is .Some((duration,status)) && (i + 1 == snapshot.items.len() || snapshot.items[i + 1].run != item.run) {
             finish_calls(mut app.transcript, id, duration)
             reply_footer(mut app.transcript, id)
             hub_finish_turn(mut app.transcript, id)
+            lifecycle(mut app.transcript,id,status)
         }
     }
     if app.project_id != snapshot.thread.project { app.models = Models {} }

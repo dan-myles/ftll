@@ -77,7 +77,7 @@ priv fn local_mentions(app: App, query: str) -> Vec<Mention> {
         let folder = ""
         for part in std.text.replace(path,"\\","/").split("/") { folder = part.clone() }
         if !std.text.lower(p.name).contains(query) && !std.text.lower(folder).contains(query) { continue }
-        projects.push(Mention { label: p.name.clone(), detail: "Project · $path", text: "@${std.json.encode(path)}" })
+        projects.push(Mention { label: p.name.clone(), detail: "Project", text: "@${std.json.encode(path)}" })
         if projects.len() == 4 { break }
     }
     let models: Vec<Mention> = []
