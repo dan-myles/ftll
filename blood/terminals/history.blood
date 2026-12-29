@@ -1,0 +1,86 @@
+namespace ftll.terminals
+
+pub struct History {
+    priv bytes: std.VecDeque<u8> = std.VecDeque.new(),
+    priv lines: std.VecDeque<u64> = std.VecDeque.new(),
+    priv parser: vt.Terminal = vt.Terminal.new(1, 1),
+    priv offset: u64 = 0,
+}
+
+pub fn History.new() -> History { History {} }
+
+pub fn History.start(h: History) -> u64 { h.offset }
+
+pub fn History.end(h: History) -> u64 { h.offset + h.bytes.len() }
+
+priv fn trim(mut h: History) {
+    let cut = h.offset
+    while h.lines.len() > ftll.protocol.HISTORY_LINES {
+        cut = h.lines.pop_front() ?? cut
+    }
+    if h.end() - cut > ftll.protocol.HISTORY_BYTES {
+        let min = h.end() - ftll.protocol.HISTORY_BYTES
+        while cut < min && !h.lines.is_empty() { cut = h.lines.pop_front() ?? min }
+        if cut < min {
+            cut = min
+            while cut < h.end() {
+                let .Some(b) = h.bytes.get(cut - h.offset) else { break }
+                if (b & 192) != 128 { break }
+                cut += 1
+            }
+        }
+    }
+    if cut == h.offset { return }
+    let dropped = Vec.with_capacity<u8>(cut - h.offset)
+    while h.offset < cut {
+        dropped.push(h.bytes.pop_front() ?? 0)
+        h.offset += 1
+    }
+    h.parser.feed(dropped)
+}
+
+pub fn History.push(mut h: History, chunk: [u8]) {
+    for byte in chunk {
+        h.bytes.push_back(byte)
+        if byte == 10 {
+            let end = h.end()
+            h.lines.push_back(end)
+        }
+        if h.bytes.len() > ftll.protocol.HISTORY_BYTES + ftll.protocol.MAX_OUTPUT { trim(mut h) }
+    }
+    trim(mut h)
+}
+
+priv fn preamble(h: History) -> Vec<u8> {
+    let modes = h.parser.modes()
+    let text = ""
+    if h.parser.is_alt_screen() { text.push("\x1b[?1049h") }
+    if modes.bracketed_paste { text.push("\x1b[?2004h") }
+    if modes.app_cursor { text.push("\x1b[?1h") }
+    if modes.mouse_encoding == .Sgr { text.push("\x1b[?1006h") }
+    if modes.focus_events { text.push("\x1b[?1004h") }
+    match modes.mouse_tracking {
+        .Normal => text.push("\x1b[?1000h"),
+        .Button => text.push("\x1b[?1002h"),
+        .Any => text.push("\x1b[?1003h"),
+        _ => {},
+    }
+    if !modes.cursor_visible { text.push("\x1b[?25l") }
+    if modes.app_keypad { text.push("\x1b=") }
+    std.bytes.of_str(text)
+}
+
+pub fn History.replay(h: History, after: Option<u64>) -> Option<ftll.protocol.TerminalFrame> {
+    if after is .Some(at) {
+        if at == h.end() { return .None }
+        if at >= h.offset && at < h.end() {
+            let n = std.num.min(h.end() - at, ftll.protocol.MAX_OUTPUT)
+            let data = Vec.with_capacity<u8>(n)
+            for i in 0..n {
+                if h.bytes.get(at - h.offset + i) is .Some(byte) { data.push(byte) }
+            }
+            return .Some(.Output(data))
+        }
+    }
+    .Some(.Reset { offset: h.offset, preamble: preamble(h) })
+}

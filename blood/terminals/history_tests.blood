@@ -1,0 +1,14 @@
+namespace ftll.terminals
+
+test "terminal replay is bounded and restores dropped modes at the retained offset" {
+    let history = History.new()
+    history.push("\x1b[?2004h\n")
+    for _ in 0..5000 { history.push("x\n") }
+    assert history.start() == 9
+    let .Some(.Reset { offset, preamble }) = history.replay(.Some(0)) else { assert false; return }
+    assert offset == 9
+    assert std.text.from_utf8(preamble)? == "\x1b[?2004h"
+    let .Some(.Output(bytes)) = history.replay(.Some(history.end() - 2)) else { assert false; return }
+    assert std.text.from_utf8(bytes)? == "x\n"
+    assert history.replay(.Some(history.end())).is_none()
+}
