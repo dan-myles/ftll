@@ -166,6 +166,13 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
             for index in 0..lanes.len() { notify_reader(mut run,lanes,index)? }
         }
         let wake = std.num.min(run.activity.wake,run.busy.wake)
+        for request in run.stopping.keys_view() {
+            if run.stopping.lookup(request) is .Some(deadline) { wake = std.num.min(wake,deadline) }
+        }
+        if now >= wake {
+            finish_stops(mut run,db,listener,std.sys.Clock.wall().ns/1000000)?
+            continue
+        }
         let job = if wake == std.u64.MAX {
             listener.jobs.recv() catch { _ => fail ftll.link.LinkError.Closed }
         } else {

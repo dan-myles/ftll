@@ -103,3 +103,38 @@ pub fn commit_move(db: ftll.store.Db, call: MachineCall, at: i64) -> str
         .Ok(.Core(.Accepted))
     })?
 }
+
+// Keep the thread reservation until the event stream confirms the stop.
+// The backend accepting an interrupt alone says nothing about the last write.
+priv fn move_interrupt(db: ftll.store.Db, call: MachineCall, agents: bool) -> Option<Preparation>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let .Transfer(.Freeze { thread, transfer, interrupt: true, .. }) = call.command else { return .None }
+    call.authorize()?
+    check_move_id(transfer)?
+    if held_move(db,thread)?.is_some() { return .None }
+    let .Some(id) = db.optional("SELECT id FROM runs WHERE thread=?1 AND status='running' ORDER BY rowid DESC LIMIT 1",
+        [.Text(thread.value.clone())])? else { return .None }
+    if !agents { fail unsupported_feature("OpenCode is unavailable") }
+    let run = ftll.protocol.RunId { value: move id }
+    let session = stop_delivery(db,thread,run)?
+    .Some(.Interrupt(move session,move run))
+}
+
+priv fn finish_stops(mut run: Scheduler, db: ftll.store.Db, listener: Listener, now: i64)
+    needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error, ftll.link.LinkError } {
+    for request in run.stopping.keys() {
+        let .Some(deadline) = run.stopping.lookup(request) else { continue }
+        let .Some(pending) = run.pending.get_view(request) else { fail ftll.store.Error.Invalid }
+        let running = db.integer("SELECT EXISTS(SELECT 1 FROM runs WHERE thread=?1 AND status='running')",
+            [.Text(pending.thread.value.clone())])? != 0
+        if running && std.sys.Clock.now() < deadline { continue }
+        let outcome = if running {
+            refusal(db,pending.call,move_conflict("The run did not stop in time, so the thread stayed here."))?
+        } else {
+            let .Some(reply) = machine_immediate(db,pending.call,run.state.max_mode,now)? else { fail ftll.store.Error.Invalid }
+            move reply
+        }
+        let _ = run.stopping.remove(request)
+        complete(mut run,listener,request,outcome)?
+    }
+}

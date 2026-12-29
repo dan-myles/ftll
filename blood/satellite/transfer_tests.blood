@@ -149,3 +149,31 @@ test "group replay preserves checkpoint trees and refuses edits made after landi
         assert changed.is_none()
     }
 }
+
+test "only an authorized interrupting freeze can mark a delivery stopped and the run must end first" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let message = prepared(db)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "send" },message,.Queue,2,.None)?
+        let call = move_call("freeze",.Freeze { thread: thread.clone(), transfer: "stop", to: ftll.protocol.MachineId { value: "there" }, interrupt: true })
+        call.peer = .Client
+        let forbidden: Option<Option<Preparation>> = try move_interrupt(db,call,true)
+        assert forbidden.is_none()
+        assert db.integer("SELECT stopped FROM outbox",[])? == 0
+        call.peer = .Commander
+        let .Some(.Interrupt(session,run)) = move_interrupt(db,call,true)? else { fail ftll.store.Error.Invalid }
+        assert session.value == "s1" && run == message.run.id
+        assert db.integer("SELECT stopped FROM outbox",[])? == 1
+        let ready: Option<()> = try freeze_ready(db,thread)
+        assert ready.is_none()
+        assert db.receipt(call.request.value)?.is_none()
+        finish_run(db,thread,run,.Interrupted { reason: "Stopped for a move" },3)?
+        assert move_interrupt(db,call,true)?.is_none()
+        assert commit_move(db,call,4)?.contains("accepted")
+        assert held_move(db,thread)? == .Some("stop")
+    }
+}

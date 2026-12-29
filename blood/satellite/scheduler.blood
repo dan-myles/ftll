@@ -7,6 +7,7 @@ priv struct WaitingCall {
 }
 
 priv struct Scheduler {
+    stopping: Map<ftll.protocol.RequestId,u64> = Map.new()
     retired: Vec<ftll.protocol.ThreadId> = []
     busy: StandIns = StandIns {}
     activity: Activity = Activity {}
@@ -98,6 +99,7 @@ priv fn immediate(db: ftll.store.Db, call: MachineCall, now: i64) -> Option<Queu
 
 priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queue: std.sync.Channel<Work>, now: i64)
     needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.link.LinkError } {
+    if !run.stopping.is_empty() { finish_stops(mut run,db,listener,now)? }
     if run.restarting { return }
     let count = run.waiting.len()
     for _ in 0..count {
@@ -148,6 +150,19 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         if !pr_marks(db,pending.thread,"candidate/")?.is_empty() && !(pending.call.command is .Core(.RunInterrupt { .. })) {
             let result = refusal(db,pending.call,move_conflict("Autopilot has not restored this session yet"))?
             complete(mut run,listener,request,result)?
+            continue
+        }
+        let stop = move_interrupt(db,pending.call,run.agents) catch {
+            ftll.protocol.RpcError { code, message } => {
+                let outcome = refusal(db,pending.call,ftll.protocol.RpcError { code, message: message.clone() })?
+                complete(mut run,listener,request,outcome)?
+                continue
+            }
+            e => fail e
+        }
+        if stop is .Some(task) {
+            if queue.try_send(.Prepare(request.clone(),task.clone())) is .Err(_) { fail ftll.link.LinkError.Closed }
+            run.active += 1
             continue
         }
         if machine_immediate(db,pending.call,run.state.max_mode,now)? is .Some(outcome) {
@@ -320,6 +335,10 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                 .Some(applied_config(mut run,db,machine.reply,now)?)
             } else { .None }
             let .Some(pending) = run.pending.get_view(request) else { fail ftll.store.Error.Invalid }
+            if result is .Ok(.Interrupted) && pending.call.command is .Transfer(.Freeze { .. }) {
+                run.stopping.insert(request.clone(),std.sys.Clock.now()+60000000000)
+                return
+            }
             let outcome = match result {
                 .Err(error) => refusal(db,pending.call,error)?
                 .Ok(prepared) => {
