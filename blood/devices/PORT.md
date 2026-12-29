@@ -6,8 +6,8 @@ Run machine operations on blocking workers. Setup takes installer bytes and chec
 | --- | --- |
 | fleet.rs | fleet.blood probes macOS and Linux tools. Missing Windows tools. Satellite core: cache and refresh. |
 | build/pack.rs | pack.blood reads and writes FTLLPACK1 with descriptor-relative extraction. Missing recursive folder collection and directory replacement. |
-| build/host.rs | Missing mirror management, slot checkout, command execution, log capture and artifact collection. |
-| build/tree.rs | Missing source snapshot, bundle and patch generation. |
+| build/host.rs | build.blood manages mirrors and slots and runs non-secret builds with a process group deadline and merged log. Missing subdirectory runs, cancellation and artifact collection. |
+| build/tree.rs | build.blood captures dirty and untracked files and creates thin bundles. Missing artifact placement. Satellite core: blob storage and transfer. |
 | build/secret.rs | Missing merged output pipe and streaming redaction. Do not run secret builds. |
 | build/mod.rs | Satellite core: slot assignment, cancellation, transfer, build records and routing. |
 | devices/mod.rs | Satellite core: lease ownership, subscription routing and recovery. Missing catalog conversion. |

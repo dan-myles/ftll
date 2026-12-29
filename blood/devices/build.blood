@@ -1,0 +1,161 @@
+namespace ftll.devices
+
+@derive(Copy, Eq)
+pub enum BuildError { Invalid, Git, TooLarge, Timeout, Secrets, Subdirectory }
+
+pub struct Snapshot {
+    pub commit: str,
+    pub diff: Vec<u8>,
+    pub untracked: Vec<u8>,
+}
+
+priv fn build_id(id: str) -> bool {
+    !id.is_empty() && id.len() <= 64 && ftll.protocol.is_plain(id) && !id.contains(".")
+}
+
+pub fn project_folder(project: ftll.protocol.ProjectId) -> str {
+    if build_id(project.value) { return project.value.clone() }
+    std.enc.hex_32(std.crypto.sha256(project.value))[0..32].clone()
+}
+
+priv fn oid(id: str) fails { BuildError } {
+    if id.len() < 7 || id.len() > 64 { fail .Invalid }
+    for i in 0..id.len() { if std.enc.hex_nibble(id.byte(i)).is_none() { fail .Invalid } }
+}
+
+priv fn git_bytes(dir: str, args: Vec<str>, seconds: u64) -> Vec<u8>
+    needs { std.sys.Process, std.sys.Env } fails { BuildError, std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    cmd.cwd = dir.clone()
+    cmd.args = args.clone()
+    cmd.timeout_ns = seconds * 1000000000
+    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C"]
+    for (key, value) in std.sys.Env.vars() {
+        if !key.starts_with("GIT_") && key != "LC_ALL" { env.push("$key=$value") }
+    }
+    cmd.env = .Some(env)
+    let out = std.sys.run_bytes(cmd, ftll.protocol.MAX_DIRTY)?
+    if out.timed_out { fail .Timeout }
+    if out.truncated { fail .TooLarge }
+    if out.status != (.Code { code: 0 }) { fail .Git }
+    move out.stdout
+}
+
+pub fn snapshot(dir: str) -> Snapshot needs { std.sys.Process, std.sys.Env, std.os.Libc }
+    fails { BuildError, std.sys.IoError, std.os.Errno } {
+    let root = std.os.DirFd.open_dir_nofollow(dir)?
+    defer root.close_quiet()
+    let commit = std.text.from_utf8_lossy(git_bytes(dir, ["rev-parse", "--verify", "HEAD^{commit}"], 20)?).trim()
+    oid(commit)?
+    let diff = git_bytes(dir, ["diff", "--binary", "--no-ext-diff", "--no-color", "HEAD"], 60)?
+    let listed = git_bytes(dir, ["ls-files", "--others", "--exclude-standard", "-z"], 60)?
+    let text = std.text.from_utf8(listed) catch { _ => fail .Invalid }
+    let names: Vec<str> = []
+    for path in text.split("\0") { if !path.is_empty() { names.push(path.clone()) } }
+    let untracked: Vec<u8> = if names.is_empty() { [] } else { pack(root, names, ftll.protocol.MAX_DIRTY)? }
+    Snapshot { commit, diff, untracked }
+}
+
+// The output path is a fresh file name in the caller's private blob staging directory.
+pub fn bundle(dir: str, build: str, commit: str, have: [str], output: str)
+    needs { std.sys.Process, std.sys.Env } fails { BuildError, std.sys.IoError } {
+    if !build_id(build) || build.contains("-") || !output.starts_with("/") || have.len() > 16 { fail .Invalid }
+    oid(commit)?
+    let name = "refs/ftll/build/$build"
+    let args: Vec<str> = ["bundle", "create", "--quiet", output.clone(), name.clone()]
+    for id in have {
+        oid(id)?
+        let ok: Option<Vec<u8>> = try git_bytes(dir, ["cat-file", "-e", "$id^{commit}"], 20)
+        if ok.is_some() { args.push("^$id") }
+    }
+    let _ = git_bytes(dir, ["update-ref", "--no-deref", name.clone(), commit.clone()], 20)?
+    let result: Option<Vec<u8>> = try git_bytes(dir, args, 600)
+    let _ = git_bytes(dir, ["update-ref", "--no-deref", "-d", name.clone(), commit.clone()], 20)?
+    if result.is_none() { fail .Git }
+}
+
+pub fn have(mirror: str, commit: str) -> ftll.protocol.BuildReply
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { BuildError, std.sys.IoError } {
+    oid(commit)?
+    if !std.sys.Fs.exists("$mirror/HEAD")? { return .Have { has: false, heads: [] } }
+    let has: Option<Vec<u8>> = try git_bytes(mirror, ["cat-file", "-e", "$commit^{commit}"], 20)
+    let refs = git_bytes(mirror, ["for-each-ref", "--sort=-committerdate", "--count=16", "--format=%(objectname)", "refs/ftll/synced"], 20)?
+    .Have { has: has.is_some(), heads: std.text.from_utf8_lossy(refs).lines() }
+}
+
+// The owner holds the project mirror lock and supplies verified private blob locations.
+pub fn checkout(project: str, slot: u32, build: str, commit: str, bundle_path: Option<str>, patch: Option<str>, extra: [u8]) -> str
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { BuildError, std.sys.IoError, std.os.Errno } {
+    if !project.starts_with("/") || !build_id(build) || extra.len() > ftll.protocol.MAX_DIRTY { fail .Invalid }
+    oid(commit)?
+    let root = std.os.DirFd.open_dir_nofollow(project)?
+    defer root.close_quiet()
+    let mirror = "$project/repo.git"
+    let dir = "$project/slot-$slot"
+    root.mkdir_at_bytes("repo.git", 448) catch {
+        std.os.Errno { code } => { if code != std.os.EEXIST { fail std.os.Errno { code } } }
+    }
+    let repo = root.open_dir_at_nofollow("repo.git")?
+    defer repo.close_quiet()
+    if !std.sys.Fs.exists("$mirror/HEAD")? { let _ = git_bytes(mirror, ["init", "--bare", "--quiet"], 20)? }
+    let synced = "refs/ftll/synced/$commit"
+    if bundle_path is .Some(file) {
+        if !file.starts_with("/") { fail .Invalid }
+        let _ = git_bytes(mirror, ["fetch", "--quiet", "--no-tags", "--", file.clone(), "+refs/ftll/build/$build:$synced"], 600)?
+    }
+    let _ = git_bytes(mirror, ["cat-file", "-e", "$commit^{commit}"], 20)?
+    let _ = git_bytes(mirror, ["update-ref", synced.clone(), commit.clone()], 20)?
+    let old = git_bytes(mirror, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/ftll/synced"], 20)?
+    let names = std.text.from_utf8_lossy(old).lines()
+    for i in 32..names.len() {
+        if names[i].starts_with("refs/ftll/synced/") { let _ = git_bytes(mirror, ["update-ref", "-d", names[i].clone()], 20)? }
+    }
+    if !std.sys.Fs.exists(dir)? {
+        let _ = git_bytes(mirror, ["worktree", "prune"], 20)?
+        let _ = git_bytes(mirror, ["worktree", "add", "--force", "--detach", dir.clone(), commit.clone()], 600)?
+    } else {
+        let current = root.open_dir_at_nofollow("slot-$slot")?
+        defer current.close_quiet()
+        let common = git_bytes(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], 20)?
+        if std.sys.Fs.resolve(std.text.from_utf8_lossy(common).trim())? != std.sys.Fs.resolve(mirror)? { fail .Invalid }
+        let _ = git_bytes(dir, ["checkout", "--force", "--quiet", "--detach", commit.clone()], 600)?
+        let _ = git_bytes(dir, ["clean", "-ffdq"], 600)?
+    }
+    if patch is .Some(file) {
+        if !file.starts_with("/") { fail .Invalid }
+        let _ = git_bytes(dir, ["apply", "--binary", "--whitespace=nowarn", "--", file.clone()], 600)?
+    }
+    if !extra.is_empty() {
+        let work = root.open_dir_at_nofollow("slot-$slot")?
+        defer work.close_quiet()
+        let _ = unpack(work, extra)?
+    }
+    dir
+}
+
+pub fn run_build(slot: str, build: str, spec: ftll.protocol.BuildSpec, log: str) -> std.sys.Exit
+    needs { std.sys.Process, std.sys.Env } fails { BuildError, std.sys.IoError, ftll.protocol.InvalidBuild } {
+    spec.check()?
+    if !build_id(build) || !slot.starts_with("/") || !log.starts_with("/") || spec.command.contains("\0") { fail .Invalid }
+    if spec.has_secrets() { fail .Secrets }
+    if spec.dir.is_some() { fail .Subdirectory }
+    let cmd = std.sys.command("sh")
+    cmd.args = ["-c", spec.command.clone()]
+    cmd.cwd = slot.clone()
+    cmd.stdout = .File { path: log.clone(), append: true }
+    cmd.stderr = .MergeStdout
+    cmd.timeout_ns = spec.timeout_secs * 1000000000
+    let entries = Map.new<str, str>()
+    for (key, value) in std.sys.Env.vars() { entries.insert(key.clone(), value.clone()) }
+    for pair in spec.env { entries.insert(pair.first.clone(), pair.second.clone()) }
+    entries.insert("FTLL_BUILD", build.clone())
+    let env: Vec<str> = []
+    for key in entries.keys_view() {
+        let .Some(value) = entries.lookup(key) else { fail .Invalid }
+        env.push("$key=$value")
+    }
+    cmd.env = .Some(env)
+    let result = std.sys.run_bytes(cmd, 65536)?
+    if result.timed_out { fail .Timeout }
+    result.status
+}

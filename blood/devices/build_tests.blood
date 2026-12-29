@@ -1,0 +1,10 @@
+namespace ftll.devices
+
+test "build paths and revisions cannot supply options or leave the build root" {
+    for text in ["", "..", "a/b", "-c=option", "a\0b"] { assert !build_id(text) }
+    assert build_id("build-1")
+    assert (try oid("--help")).is_err()
+    assert (try oid("0123456^")).is_err()
+    let safe = project_folder(ftll.protocol.ProjectId { value: "../escape" })
+    assert safe.len() == 32 && build_id(safe)
+}
