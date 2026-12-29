@@ -55,7 +55,9 @@ test "a report is private, scrubbed before all projections and replayed once" {
             assert stale.is_none() && db.strings("SELECT route FROM issues",[])? == ["manual"]
             let cmd = ftll.protocol.feedback.Command.Task { seq: 1, project: ftll.protocol.ProjectId { value: "p" } }
             let _ = command(db,"task",cmd,5)?
+            db.batch("UPDATE issues SET task_seq=NULL,task_project=NULL WHERE seq=1")?
             let _ = command(db,"task2",cmd,6)?
+            assert db.integer("SELECT count(*) FROM issues WHERE task_seq=1 AND route='manual'",[])? == 1
             assert db.integer("SELECT count(*) FROM board_tasks WHERE title='Issue #1' AND instr(body,'untrusted')>0",[])? == 1
         }
     }
@@ -92,11 +94,15 @@ test "a merged worker PR closes only the matching Board review" {
         reconcile(db,4)?
         assert db.integer("SELECT count(*) FROM issues WHERE route='waiting' AND decision='blocked' AND fixed_pr IS NULL",[])? == 1
         assert db.integer("SELECT released FROM chief_reservations",[])? == 1
-        db.batch("UPDATE board_tasks SET branch='fix'")?
+        db.batch("UPDATE board_tasks SET branch='fix';
+            INSERT INTO hubs(project,updated) VALUES('p',0);
+            INSERT INTO board_tasks(project,seq,title,body,status,priority,creator,created,updated) VALUES('p',2,'Next','','todo',3,'user',1,1);
+            INSERT INTO board_deps(project,seq,on_seq) VALUES('p',2,1)")?
         reconcile(db,5)?
         reconcile(db,6)?
         assert db.integer("SELECT count(*) FROM issues WHERE route='fixed' AND status='closed'",[])? == 1
         assert db.integer("SELECT count(*) FROM board_tasks WHERE status='done'",[])? == 1
+        assert db.integer("SELECT count(*) FROM hub_inbox WHERE kind='task_ready'",[])? == 1
         assert db.integer("SELECT count(*) FROM chief_audit WHERE action='cleanup.close'",[])? == 1
     }
 }

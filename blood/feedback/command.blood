@@ -7,6 +7,15 @@ priv fn task(db: ftll.store.Db, seq: u64, project: str, automatic: bool, now: i6
     if s.task is .Some(link) { return link.seq.to_i64() }
     if !automatic && s.cleanup is .Some(.NeedsYou { .. }) { fail refused("A decision is pending") }
     let args: Vec<ftll.store.Value> = [.Text(project.clone())]
+    let request = "feedback-task/$seq"
+    if db.optional("SELECT outcome FROM board_receipts WHERE request=?", [.Text(request.clone())])? is .Some(outcome) {
+        let prior = db.query("SELECT t.seq FROM board_tasks t WHERE t.project=?1 AND t.seq=json_extract(?2,'$.Ok.task.seq') AND json_type(?2,'$.Ok.task.seq')='integer'",
+            [.Text(project.clone()),.Text(outcome.clone())])?
+        if prior.len() != 1 { fail refused("Cannot verify the previous Board task") }
+        let existing = prior[0][0].integer()?
+        let _ = db.execute("UPDATE issues SET task_project=?,task_seq=?,route='manual' WHERE seq=?",[.Text(project.clone()),.Integer(existing),.Integer(seq.to_i64())])?
+        return existing
+    }
     let n = db.integer("SELECT coalesce((SELECT seq FROM board_next WHERE project=?),1)",args)?
     if n > 100000 { fail refused("The Board is full") }
     let data: Vec<str> = [s.title.clone(),item.intent.clone(),item.details.clone(),item.workaround.clone() ?? ""]
@@ -20,6 +29,9 @@ priv fn task(db: ftll.store.Db, seq: u64, project: str, automatic: bool, now: i6
     let labels = s.tags.clone()
     labels.push("issue")
     for label in labels { let _ = db.execute("INSERT OR IGNORE INTO board_labels VALUES(?,?,?)",[.Text(project.clone()),.Integer(n),.Text(label.clone())])? }
+    let .Some(created) = ftll.construct.board_task(db,project,n.to_u64())? else { fail .Invalid }
+    let _ = db.execute("INSERT INTO board_receipts(request,outcome,at) VALUES(?,json_object('Ok',json_object('task',json(?))),?)",
+        [.Text(request),.Text(std.json.encode(created)),.Integer(now)])?
     let _ = db.execute("UPDATE issues SET task_project=?,task_seq=?,route=?,updated=? WHERE seq=?",[.Text(project.clone()),.Integer(n),.Text(if automatic { "assigned" } else { "manual" }),.Integer(now),.Integer(seq.to_i64())])?
     n
 }

@@ -55,6 +55,27 @@ pub layer Mirrors(move dir: str, move caller: Option<ftll.protocol.ThreadId>): R
     }
 }
 
+// Both snapshots come from the authenticated satellite connection.
+pub layer LinkedReporter(move dir: str, move caller: ftll.protocol.ThreadId, move checkout: Option<ftll.protocol.feedback.Checkout>,
+    move backend: Option<ftll.protocol.machine.BackendHealth>): Registry needs { ftll.store.Sqlite, std.sys.Random } {
+    fn path() -> str { "$dir/commander.sqlite" }
+    fn repository(project: ftll.protocol.ProjectId) -> str fails { ftll.construct.Rejected } {
+        provide { Mirrors(dir.clone(),.Some(caller.clone())) } { Registry.repository(project)? }
+    }
+    fn reporter() -> ftll.protocol.feedback.Report fails { ftll.construct.Rejected } {
+        let r = provide { Mirrors(dir.clone(),.Some(caller.clone())) } { Registry.reporter()? }
+        if checkout.is_some() { r.checkout = checkout.clone() }
+        if backend is .Some(b) {
+            let suffix = if b.healthy { "${b.id} ${b.version.clone() ?? ""} healthy" } else { "${b.id} unhealthy: ${b.error.clone() ?? "no reason given"}" }
+            r.health = std.text.join("${r.health}, $suffix".split_whitespace()," ")
+        }
+        r
+    }
+    fn may_triage(thread: ftll.protocol.ThreadId, project: str) -> bool {
+        caller == thread && (triage(dir,thread.value,project) ?? false)
+    }
+}
+
 pub bundle Secrets = { ftll.store.Sqlite, ftll.secrets.Sodium, ftll.vaults.Aes, ftll.keychain.Security, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Process }
 
 priv fn values(dir: str) -> Vec<str> needs { Secrets } fails { ftll.store.Error, ftll.secrets.Error, ftll.keychain.Error, std.sys.IoError } {
@@ -66,15 +87,28 @@ priv fn values(dir: str) -> Vec<str> needs { Secrets } fails { ftll.store.Error,
     errdefer { for i in 0..result.len() { result[i].zeroize() } }
     let configs = db.strings("SELECT name FROM config_secrets",[])?
     if db.integer("SELECT count(*) FROM config_secrets WHERE length(sealed)>0",[])? != 0 { fail ftll.secrets.Error.Unavailable }
+    let store = db.optional("SELECT store FROM secret_store WHERE id=1",[])?
+    let choice = std.json.decode<ftll.protocol.secret.Store>(store ?? r#"{"kind":"vault"}"#) catch { _ => fail ftll.secrets.Error.Unavailable }
     let seen: Set<str> = Set.new()
-    for row in db.query("SELECT name,reference FROM secret_refs",[])? {
+    for row in db.query("SELECT name,reference,scheme FROM secret_refs",[])? {
         let reference = std.json.decode<ftll.secrets.SecretRef>(row[1].text()?) catch { _ => fail ftll.secrets.Error.Unavailable }
-        if reference.name != row[0].text()? || reference.scheme != .Vault { fail ftll.secrets.Error.Unavailable }
-        let value = vault.resolve(reference)?
+        if reference.name != row[0].text()? || reference.scheme.name() != row[2].text()? { fail ftll.secrets.Error.Unavailable }
+        let value = match reference.scheme {
+            .Vault => vault.resolve(reference)?
+            .Helper => {
+                let .Helper { argv } = choice else { fail ftll.secrets.Error.WrongStore }
+                ftll.secrets.Provider.Helper(argv.clone()).resolve(reference)?
+            }
+            .Deadbolt => {
+                let .Deadbolt { program, vault: name } = choice else { fail ftll.secrets.Error.WrongStore }
+                ftll.secrets.Provider.Deadbolt { program: program.clone(), vault: name.clone(), env: [] }.resolve(reference)?
+            }
+            _ => fail ftll.secrets.Error.WrongStore
+        }
         defer ftll.secrets.wipe(move value)
         let raw = std.text.from_utf8_slice(value.expose()) catch { _ => fail ftll.secrets.Error.InvalidValue }
         let config = configs.contains(reference.name)
-        if config && reference.metadata.owner == "loadout" { let _ = seen.insert(reference.name.clone()) }
+        if config && reference.scheme == .Vault && reference.metadata.owner == "loadout" { let _ = seen.insert(reference.name.clone()) }
         if config || std.text.char_count(raw.trim()) >= 6 { result.push(move raw) } else { raw.zeroize() }
     }
     if seen.len() != configs.len() { fail ftll.secrets.Error.Unavailable }
