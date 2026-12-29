@@ -199,6 +199,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             app.side.list.now = app.now_ms
             if app.side.menu != .None { app.side.list.held = false }
             app.side.list.selected.clear()
+            alert_snapshot(mut app.hub.notices, app.side.list, shell)
             app.side.list.load(shell)
             if side_index_open(app) { side_index_sync(mut app) }
             let old = std.mem.replace(mut app.side.tabs, [])
@@ -221,7 +222,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             }
         }
         .Sidebar(record) => {
-            app.side.list.record(record)
+            alert_record(mut app.hub.notices, mut app.side.list, record)
             if side_index_open(app) && record.event is .Core(.ProjectUpdated | .ProjectAdded) { side_index_sync(mut app) }
             if record.event is .Core(.ThreadDeleted { thread }) && !app.side.list.index.contains(thread) {
                 for i in 0..app.side.tabs.len() {

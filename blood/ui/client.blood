@@ -197,7 +197,6 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
                 app.models.accounts.running = .None
                 app.stopped = outcome_ is .Interrupted
                 app.run = .None
-                app.notice = .Some(app.status.clone())
             }
         }
         _ => ()

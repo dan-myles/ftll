@@ -1,0 +1,72 @@
+namespace ftll.ui
+
+// The shell covers every thread, including ones without an open transcript.
+// Compare against the sidebar before folding each replacement or event.
+priv fn thread_alert(mut notices: HubNotices, list: SideList, before: ftll.protocol.Thread, after: ftll.protocol.Thread) {
+    if notices.quiet || after.sidebar.shelf is .Archived | .Settled | .Snoozed { return }
+    let message = if !notices.queue_loaded && before.status != after.status && after.status == .NeedsApproval { "Needs approval" }
+        else if !notices.queue_loaded && before.status != after.status && after.status == .NeedsInput { "Has a question" }
+        else if after.sidebar.finished > before.sidebar.finished && after.status == .Idle { "Finished" }
+        else if after.sidebar.finished > before.sidebar.finished && after.status == .Failed { "Failed" }
+        else { return }
+    if list.project_index.lookup(after.project) is .Some(i) {
+        let project = list.projects[i]
+        if project.sidebar.archived { return }
+        if !project.sidebar.scratch { message.push(" in ${project.name}") }
+    }
+    notices.changes.push(HubAlert { id: "thread-${after.id.value}", thread: after.id.value.clone(), title: after.title.clone(), body: move message })
+}
+
+priv fn alert_snapshot(mut notices: HubNotices, list: SideList, shell: ftll.protocol.ShellSnapshot) {
+    for thread in shell.threads {
+        if list.index.lookup(thread.id) is .Some(i) { thread_alert(mut notices, list, list.rows[i].data, thread) }
+    }
+}
+
+priv fn alert_record(mut notices: HubNotices, mut list: SideList, record: ftll.protocol.EventRecord) {
+    if record.event is .Core(.RunFinished | .ThreadStatusChanged) && record.event.thread() is .Some(id) && list.index.lookup(id) is .Some(i) {
+        let before = list.rows[i].data.clone()
+        list.record(record)
+        thread_alert(mut notices, list, before, list.rows[i].data)
+    } else { list.record(record) }
+}
+
+// The Construct decides which requests interrupt quiet hours. Never post the
+// initial inbox or replay a held request when its notification policy changes.
+priv fn queue_alerts(mut notices: HubNotices, list: SideList, queue: ftll.protocol.Queue) {
+    notices.quiet = queue.held.is_some() || queue.mode == .Quiet
+    let previous = std.mem.replace(mut notices.entries, Map.new())
+    for entry in queue.entries {
+        notices.entries.insert(entry.key.clone(), true)
+        if previous.remove(entry.key).is_some() || !notices.queue_loaded || entry.notify != .Some(true) { continue }
+        let title = "FTLL"
+        let thread = ""
+        if entry.thread is .Some(id) {
+            thread = id.value.clone()
+            if list.index.lookup(id) is .Some(i) { title = list.rows[i].data.title.clone() }
+        }
+        notices.changes.push(HubAlert { id: "queue-${entry.key}", thread, title, body: entry.title.clone() })
+    }
+    for key in previous.keys() { notices.changes.push(HubAlert { id: "queue-$key", withdraw: true }) }
+    if queue.digest is .Some(digest) && notices.digest != digest.id {
+        notices.digest = digest.id.clone()
+        if notices.queue_loaded {
+            let title = if digest.count == 1 { "1 update from your swarms" } else { "${digest.count} updates from your swarms" }
+            notices.changes.push(HubAlert { id: "digest", title, body: std.text.join(digest.titles, " · ") })
+        }
+    }
+    notices.queue_loaded = true
+}
+
+pub fn visible_thread(app: App) -> str {
+    if app.preferences.open || app.nav.page.is_some() || app.preferences.setup.open { return "" }
+    app.thread.value.clone()
+}
+
+pub fn visible_alert(app: App) -> str {
+    if app.preferences.open { return "" }
+    if app.nav.page is .Some(page) && page.area == .Files && page.path == "inbox" {
+        if decision_current(app.files.inbox) is .Some(i) { return "queue-${app.files.inbox.rows[i].source}" }
+    }
+    ""
+}

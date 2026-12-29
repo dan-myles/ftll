@@ -236,6 +236,7 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             share_pending(mut app.files)
         }
         .Feed(id, .Plain(.Queue { value })) if app.files.feed == .Some(id) => {
+            queue_alerts(mut app.hub.notices, app.side.list, value)
             refresh_inbox(mut app.files.inbox, mut app.files.revision, value.entries)
             let total = value.total.to_u64()
             app.files.inbox.omitted = if total > value.entries.len() { total - value.entries.len() } else { 0 }

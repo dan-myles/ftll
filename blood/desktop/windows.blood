@@ -20,6 +20,7 @@ priv struct Desktop {
     updater: AppUpdater = AppUpdater {}
     badge: Option<u64> = .None
     prompts: PromptStore = PromptStore {}
+    viewing: str = ""
     drafts: DraftStore = DraftStore {}
     discard_files: bool = false
     wake: Option<i32> = .None

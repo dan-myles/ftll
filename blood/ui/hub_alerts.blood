@@ -2,6 +2,7 @@ namespace ftll.ui
 
 pub struct HubAlert {
     pub id: str
+    pub thread: str = ""
     pub title: str = ""
     pub body: str = ""
     pub withdraw: bool = false
@@ -13,6 +14,10 @@ pub fn waiting_on_you(app: App) -> u64 {
 }
 
 priv struct HubNotices {
+    quiet: bool = false
+    queue_loaded: bool = false
+    entries: Map<str, bool> = Map.new()
+    digest: str = ""
     waiting: u64 = 0
     seen: Map<ftll.protocol.ProjectId, bool> = Map.new()
     changes: Vec<HubAlert> = []
@@ -64,6 +69,18 @@ pub fn hub_alerts(mut app: App) -> Vec<HubAlert> {
 }
 
 pub fn hub_clicked(app: App, id: str) -> Option<Msg> {
+    if id.starts_with("thread-") && id.len() > 7 {
+        let thread = ftll.protocol.ThreadId { value: id[7..].clone() }
+        if app.side.list.index.contains(thread) { return .Some(.WatchThread(move thread)) }
+        return .None
+    }
+    if id == "digest" { return .Some(.Navigate(Route { area: .Files, path: "inbox" })) }
+    if id.starts_with("queue-") && id.len() > 6 {
+        for ticket in app.files.inbox.rows {
+            if ticket.source == id[6..] && !ticket.stale { return .Some(.Hub(.Ticket(ticket.revision))) }
+        }
+        return .None
+    }
     if !id.starts_with("swarm-") || id.len() <= 6 { return .None }
     let project = ftll.protocol.ProjectId { value: id[6..].clone() }
     if !app.side.list.project_index.contains(project) { return .None }

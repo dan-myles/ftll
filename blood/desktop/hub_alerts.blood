@@ -13,21 +13,34 @@ priv fn hub_alerts(mut desk: Desktop, mut r: ui.app.Runner<u64, Action>, focused
     let looking = if front && desk.pages[active].state.nav.page is .Some(page) && page.area == .Hub && page.path != "home" {
         "swarm-${desk.pages[active].state.hub.project.value}"
     } else { "" }
+    let thread = if front { ftll.ui.visible_thread(desk.pages[active].state) } else { "" }
+    let entry = if front { ftll.ui.visible_alert(desk.pages[active].state) } else { "" }
+    let viewing = if !entry.is_empty() { entry.clone() } else if !thread.is_empty() { "thread-$thread" } else { "" }
+    if desk.viewing != viewing {
+        desk.viewing = move viewing
+        if !desk.viewing.is_empty() {
+            ui.desktop.dismiss_notification(desk.viewing) catch { _ => std.sys.Stdio.eprintln("Could not dismiss opened notification") }
+        }
+    }
     for i in 0..desk.pages.len() {
         let changes = ftll.ui.hub_alerts(mut desk.pages[i].state)
         if i != 0 { continue }
         for change in changes {
             if change.withdraw {
-                ui.desktop.dismiss_notification(change.id) catch { _ => std.sys.Stdio.eprintln("Could not dismiss swarm notification") }
-            } else if looking != change.id {
+                ui.desktop.dismiss_notification(change.id) catch { _ => std.sys.Stdio.eprintln("Could not dismiss notification") }
+            } else if looking != change.id && entry != change.id && (thread.is_empty() || change.thread != thread) {
                 let note = ui.desktop.Notification { title: change.title.clone(), body: change.body.clone(), identifier: .Some(change.id.clone()) }
-                ui.desktop.notify(note) catch { _ => std.sys.Stdio.eprintln("Could not deliver swarm notification") }
+                ui.desktop.notify(note) catch { _ => std.sys.Stdio.eprintln("Could not deliver notification") }
             }
         }
     }
     let .Some(id) = ui.desktop.poll_notification_click() catch { _ => { std.sys.Stdio.eprintln("Could not read notification clicks"); return } } else { return }
     let .Some(msg) = ftll.ui.hub_clicked(desk.pages[active].state, id) else { return }
     let window = desk.pages[active].id
+    if native_window(r.window_handle(window)) is .Some(target) {
+        Cocoa.toggle(app_object(), Cocoa.sel_register(c"unhide:"), Object { raw: 0 })
+        Cocoa.toggle(target, Cocoa.sel_register(c"makeKeyAndOrderFront:"), Object { raw: 0 })
+    }
     let action = Action.Page { id: window, msg: move msg }
     let _ = r.send(mut desk, window, move action, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
 }
