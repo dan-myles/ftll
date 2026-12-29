@@ -14,17 +14,29 @@ priv fn review_sidebar(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let r = app.git.reviews
     let labels: Vec<str> = if r.issues { ["Open", "Assigned", "Mine", "Closed"] } else { ["Open", "Needs my review", "Mine", "Closed"] }
+    let orders: Vec<str> = ["Newest", "Updated", "Oldest", "Largest", "Smallest", "Ready first", "Blocked first"]
     v.col("browser", ui.Box { w: .Fixed(review_list_width(v.width())), h: .Fill, gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X3) }) { mut v =>
         ftll.design.tabs(mut v, t, "filters", labels, r.filter, |i| .Git(.Review(.Filter(i))))
         ftll.design.field(mut v, t, "query", "Search", r.query, |move q| .Git(.Review(.Query(move q))))
         v.on_key(.Enter, ui.Mods {}, .Git(.Review(.Filter(r.filter))))
         v.row("search", git_bar()) { mut v =>
-            git_button(mut v, t, "save", "Save search", .Review(.Save))
+            git_button(mut v, t, "save", "Save", .Review(.Save))
+            if !r.issues { git_button(mut v, t, "sort", orders[r.order], .Review(.Order)) }
             v.spacer("space", .Fill, .Hug)
             git_button(mut v, t, "search", "Search", .Review(.Filter(r.filter)))
         }
         v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
-            for i in 0..r.saved.len() { git_button(mut v, t, "saved-$i", r.saved[i], .Review(.Saved(i))) }
+            for i in 0..r.saved.len() {
+                let saved = r.saved[i]
+                if saved.issues != r.issues { continue }
+                v.row("saved-$i", git_bar()) { mut v =>
+                    let label = labels[saved.filter]
+                    let detail = if r.issues { label.clone() } else { "$label · ${orders[saved.order]}" }
+                    ftll.design.row(mut v, t, "open", saved.query, ftll.design.Row { detail })
+                    v.on_click(.Git(.Review(.Saved(i))))
+                    icon_button(mut v, t, "forget", ftll.design.GLYPH_X, "Forget search", .Git(.Review(.Forget(i))))
+                }
+            }
             if r.issues {
                 for issue in r.tickets {
                     let author = issue.author.clone() ?? ""
@@ -119,6 +131,7 @@ priv fn review_conversation(app: App, mut v: ui.View<Msg>, p: ftll.protocol.Pull
         let line = if comment.line is .Some(n) { "$n" } else { "outdated" }
         let side = if comment.side == .Left { "before" } else { "after" }
         git_copy(mut v, t, "line-${comment.id}", "$author · ${comment.path} · $side $line\n${comment.body}")
+        if comment.line.is_some() { git_button(mut v, t, "locate-${comment.id}", "Show in diff", .Review(.Locate(comment.id))) }
         git_button(mut v, t, "reply-${comment.id}", "Reply", .Review(.Respond(.Some(comment.parent ?? comment.id))))
     }
     review_composer(app, mut v, p.row.state.is_open())
@@ -149,6 +162,7 @@ priv fn review_content(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView
                 ftll.design.row(mut v, t, "stop-$i", "${i + 1} · ${stop.title}", ftll.design.Row { detail: stop.path.clone() })
                 v.on_click(.Git(.Review(.Stop(i))))
                 git_copy(mut v, t, "note-$i", stop.note)
+                git_switch(mut v, t, "visited-$i", "Reviewed", r.visited.contains(i), .Git(.Review(.Visit(i))))
             }
         }
         .Stack => {
@@ -193,7 +207,30 @@ priv fn review_detail(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView)
     }
     if r.tab == .Files {
         if r.cut { git_copy(mut v, t, "cut", "The machine returned a partial diff") }
+        if r.tour is .Some(i) && i < r.stops.len() {
+            let stop = r.stops[i]
+            git_copy(mut v, t, "guide", "${i + 1} of ${r.stops.len()} · ${stop.title}\n${stop.note}")
+            v.row("tour", git_bar()) { mut v =>
+                if i > 0 { git_button(mut v, t, "prev", "Previous", .Review(.Stop(i - 1))) }
+                git_button(mut v, t, "seen", if r.visited.contains(i) { "Reviewed ✓" } else { "Mark reviewed" }, .Review(.Visit(i)))
+                if i + 1 < r.stops.len() { git_button(mut v, t, "next", "Next", .Review(.Stop(i + 1))) }
+                git_button(mut v, t, "end", "End tour", .Review(.EndTour))
+            }
+        }
         patch_view(app, mut v)
+        let reader = app.git.reader
+        if reader.anchor.is_some() && reader.file < reader.files.len() && reader.cursor < reader.index.lines.len() {
+            let row = reader.index.lines[reader.cursor]
+            let n = if reader.left { row.old } else { row.new }
+            for c in p.inline {
+                if c.path != reader.files[reader.file].path || c.line != .Some(n) || reader.left != (c.side == .Left) { continue }
+                let author = c.author.clone() ?? "Reviewer"
+                v.row("inline-${c.id}", git_bar()) { mut v =>
+                    v.text_box("text", "$author · ${c.body}", .Fill, .Fill, v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
+                    git_button(mut v, t, "reply", "Reply", .Review(.Respond(.Some(c.parent ?? c.id))))
+                }
+            }
+        }
     } else {
         v.scroll("detail-$tab", ui.Box { h: .Fill, gap: ftll.design.SPACE_X3 }) { mut v => review_content(app, mut v, p) }
     }

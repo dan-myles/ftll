@@ -31,10 +31,12 @@ priv fn selected_patch(r: PatchReader) -> str {
     if r.file >= r.files.len() || r.cursor >= r.index.lines.len() { return "" }
     let .Some(text) = r.files[r.file].patch else { return "" }
     let result = ""
+    let first = true
     for i in std.num.min(a, r.cursor)..=std.num.max(a, r.cursor) {
         let l = r.index.lines[i]
         if r.split && (if r.left { l.old == 0 } else { l.new == 0 }) { continue }
-        if !result.is_empty() { result.push("\n") }
+        if !first { result.push("\n") }
+        first = false
         result.push(text[l.start..l.end])
     }
     result
@@ -49,6 +51,7 @@ fn patch_update(mut app: App, move msg: PatchMsg) {
             if r.file >= r.files.len() || r.anchor.is_none() || r.note.trim().is_empty() { return }
             let line = r.index.lines[r.cursor]
             let n = if r.left { line.old } else { line.new }
+            if n == 0 { app.git.error = "End the selection on a line of code"; return }
             if !app.draft.is_empty() { app.draft.push("\n\n") }
             app.draft.push("${r.files[r.file].path}:$n\n```\n${selected_patch(r)}\n```\n${r.note}")
             app.git.reader.note = ""
@@ -143,7 +146,12 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
     v.row("summary", git_bar()) { mut v =>
         git_button(mut v, t, "scope", "$label  ⌄", .Show(.Scope))
         v.spacer("gap", .Fill, .Hug)
-        ftll.design.label(mut v, t, "count", "${r.files.len()} files", ftll.design.TEXT_UI, t.ink3)
+        let count = if r.files.len() == 1 { "1 file" } else { "${r.files.len()} files" }
+        ftll.design.label(mut v, t, "count", count, ftll.design.TEXT_UI, t.ink3)
+        if r.added + r.removed > 0 {
+            ftll.design.label(mut v, t, "added", "+${r.added}", ftll.design.TEXT_UI, t.ok)
+            ftll.design.label(mut v, t, "removed", "−${r.removed}", ftll.design.TEXT_UI, t.failure)
+        }
     }
     patch_view(app, mut v)
     v.row("footer", git_bar()) { mut v =>
@@ -160,7 +168,10 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
 fn patch_view(app: App, mut v: ui.View<Msg>) {
     let r = app.git.reader
     let t = app.theme
-    if r.files.is_empty() { ftll.design.label(mut v, t, "empty", "No changes", ftll.design.TEXT_UI, t.ink3); return }
+    if r.files.is_empty() {
+        if app.git.error.is_empty() { ftll.design.label(mut v, t, "empty", "No changes", ftll.design.TEXT_UI, t.ink3) }
+        return
+    }
     v.key(.Down, ui.Mods { opt: true }, .Git(.Read(.Step(false))))
     v.key(.Up, ui.Mods { opt: true }, .Git(.Read(.Step(true))))
     v.key(.Right, ui.Mods { opt: true, cmd: true }, .Git(.Read(.NextFile(false))))

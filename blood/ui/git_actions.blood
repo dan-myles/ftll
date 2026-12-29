@@ -23,6 +23,8 @@ pub struct GitProposal {
 pub struct GitWorkspace {
     status: Option<ftll.protocol.GitStatus> = .None
     refs: Vec<ftll.protocol.GitRef> = []
+    truncated: bool = false
+    searched: str = ""
     trees: Vec<ftll.protocol.WorktreeInfo> = []
     branch: str = ""
     current: str = ""
@@ -46,6 +48,7 @@ pub enum GitEdit {
     Toggle(str)
     Review(Option<ftll.protocol.HookChoice>)
     Hook(u32)
+    FindRefs
     Switch(str)
     Create
     Stay
@@ -169,6 +172,12 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             app.git.form.script = ""
             git_send(mut app, .Repo(.GitHookPreview { hooks, index }))
         }
+        .FindRefs => {
+            let name = app.git.workspace.branch.trim().clone()
+            let query: Option<str> = if name.is_empty() { .None } else { .Some(name.clone()) }
+            app.git.workspace.searched = move name
+            git_send(mut app, .Core(.GitRefs { thread, query, limit: ftll.protocol.MAX_REFS }))
+        }
         .Switch(branch) => git_propose(mut app.git, "Switch branch", "Check out $branch in this workspace.", .Core(.GitSwitch { thread, branch }))
         .Stay => app.git.workspace.stay = !app.git.workspace.stay
         .Create => {
@@ -238,7 +247,8 @@ fn git_edit(mut app: App, move edit: GitEdit) {
 fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
     let sent = std.mem.replace(mut app.git.sent, .None)
     match reply {
-        .Core(.GitRefs { refs, .. }) => {
+        .Core(.GitRefs { refs, truncated }) => {
+            app.git.workspace.truncated = truncated
             app.git.workspace.refs = refs.clone()
             for branch in refs { if branch.current { app.git.workspace.current = branch.name.clone() } }
         }

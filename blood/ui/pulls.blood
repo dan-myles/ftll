@@ -3,6 +3,13 @@ namespace ftll.ui
 @derive(Copy, Eq)
 pub enum ReviewTab { Conversation, Checks, Files, Guide, Stack, Autopilot }
 
+pub struct ReviewSearch {
+    query: str
+    filter: u64 = 0
+    order: u64 = 0
+    issues: bool = false
+}
+
 pub struct Reviews {
     issues: bool = false
     filter: u64 = 0
@@ -17,6 +24,7 @@ pub struct Reviews {
     loaded: bool = false
     cut: bool = false
     path: str = ""
+    location: Option<u64> = .None
     body: str = ""
     name: str = ""
     reply: Option<u64> = .None
@@ -24,7 +32,10 @@ pub struct Reviews {
     pilot: Option<ftll.protocol.autopilot.Status> = .None
     merge: bool = false
     delete_branch: bool = false
-    saved: Vec<str> = []
+    saved: Vec<ReviewSearch> = []
+    order: u64 = 0
+    tour: Option<u64> = .None
+    visited: Set<u64> = Set.new()
 }
 
 pub enum ReviewMsg {
@@ -33,6 +44,11 @@ pub enum ReviewMsg {
     Query(str)
     Save
     Saved(u64)
+    Forget(u64)
+    Order
+    Visit(u64)
+    EndTour
+    Locate(u64)
     Select(u64)
     Tab(ReviewTab)
     Name(str)
@@ -60,14 +76,40 @@ fn review_ready(p: ftll.protocol.PullsView) -> bool {
     p.row.state == .Open && p.row.review == .Approved && p.row.checks == .Passing && p.mergeable == .Clean && !p.head_oid.is_empty()
 }
 
+priv fn review_blocked(r: ftll.protocol.PullsRow) -> u64 {
+    if r.state == .Draft || r.checks == .Pending || r.checks == .Failing || r.review == .ChangesRequested { 1 } else { 0 }
+}
+
+priv fn review_order(mut r: Reviews) {
+    let order = r.order
+    r.rows.sort_by(|a: ftll.protocol.PullsRow, b: ftll.protocol.PullsRow| -> std.Ordering {
+        let left = a.additions.to_u64() + a.deletions.to_u64()
+        let right = b.additions.to_u64() + b.deletions.to_u64()
+        match order {
+            1 => b.updated.cmp(a.updated)
+            2 => a.number.cmp(b.number)
+            3 => right.cmp(left)
+            4 => left.cmp(right)
+            5 => review_blocked(a).cmp(review_blocked(b)).then(b.updated.cmp(a.updated))
+            6 => review_blocked(b).cmp(review_blocked(a)).then(b.updated.cmp(a.updated))
+            _ => b.number.cmp(a.number)
+        }
+    })
+}
+
 fn review_list(mut app: App, issues: bool, index: u64) {
     if index > 3 { return }
+    if issues != app.git.reviews.issues { pilot_leave(mut app) }
     let project = app.project_id.clone()
     let query = app.git.reviews.query.clone()
-    let saved = std.mem.replace(mut app.git.reviews.saved, [])
+    if app.git.screen != .Pulls || app.git.reviews.issues != issues {
+        let saved = std.mem.replace(mut app.git.reviews.saved, [])
+        let order = app.git.reviews.order
+        app.git.reader = PatchReader { split: app.git.reader.split }
+        app.git.reviews = Reviews { issues, order, query: query.clone(), saved: move saved }
+    }
     app.git.screen = .Pulls
-    app.git.reader = PatchReader { split: app.git.reader.split }
-    app.git.reviews = Reviews { issues, filter: index, query: query.clone(), saved: move saved }
+    app.git.reviews.filter = index
     if issues {
         let filter: ftll.protocol.IssuesFilter = match index { 1 => .Assigned, 2 => .Created, 3 => .Closed, _ => .Open }
         git_send(mut app, .Issues(.Plain(.List { project, filter, query, limit: ftll.protocol.MAX_ISSUES })))
@@ -80,6 +122,7 @@ fn review_list(mut app: App, issues: bool, index: u64) {
 priv fn review_read(mut app: App, number: u64) {
     let project = app.project_id.clone()
     if app.git.reviews.number != number {
+        pilot_leave(mut app)
         app.git.reviews.page = .None
         app.git.reviews.issue = .None
         app.git.reviews.tab = .Conversation
@@ -99,7 +142,10 @@ priv fn review_read(mut app: App, number: u64) {
 priv fn review_reset_diff(mut g: GitArea) {
     g.reader = PatchReader { split: g.reader.split }
     g.reviews.stops.clear()
+    g.reviews.tour = .None
+    g.reviews.visited = Set.new()
     g.reviews.path = ""
+    g.reviews.location = .None
     g.reviews.loaded = false
     g.reviews.cut = false
 }
@@ -187,19 +233,48 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
         .Query(text) => app.git.reviews.query = move text
         .Save => {
             let q = app.git.reviews.query.trim().clone()
-            if !q.is_empty() && !app.git.reviews.saved.contains(q) { app.git.reviews.saved.push(move q) }
+            let filter = app.git.reviews.filter
+            let order = app.git.reviews.order
+            for saved in app.git.reviews.saved {
+                if saved.query == q && saved.filter == filter && saved.order == order && saved.issues == issues { return }
+            }
+            if !q.is_empty() { app.git.reviews.saved.push(ReviewSearch { query: move q, filter, order, issues }) }
         }
         .Saved(i) => {
             if i >= app.git.reviews.saved.len() { return }
-            app.git.reviews.query = app.git.reviews.saved[i].clone()
-            let filter = app.git.reviews.filter
+            let saved = app.git.reviews.saved[i]
+            let filter = saved.filter
+            app.git.reviews.order = saved.order
+            app.git.reviews.query = saved.query.clone()
             review_list(mut app, issues, filter)
+        }
+        .Forget(i) => { let _ = app.git.reviews.saved.remove(i) catch { std.NotFound {} => return } }
+        .Order => {
+            app.git.reviews.order = (app.git.reviews.order + 1) % 7
+            review_order(mut app.git.reviews)
+        }
+        .Visit(i) => {
+            if !app.git.reviews.visited.remove(i) { let _ = app.git.reviews.visited.insert(i) }
+        }
+        .EndTour => app.git.reviews.tour = .None
+        .Locate(id) => {
+            let .Some(p) = app.git.reviews.page else { return }
+            for c in p.inline {
+                if c.id != id || c.line.is_none() { continue }
+                app.git.reviews.tour = .None
+                app.git.reviews.location = .Some(id)
+                app.git.reviews.path = c.path.clone()
+                if app.git.reviews.loaded { review_jump(mut app.git, ftll.design.code_font(app.theme, .Plain).line_height) }
+                review_files(mut app)
+                return
+            }
         }
         .Select(n) => review_read(mut app, n)
         .Body(text) => app.git.reviews.body = move text
         .Name(text) => app.git.reviews.name = move text
         .Respond(parent) => { app.git.reviews.reply = parent; app.git.reviews.tab = .Conversation }
         .Tab(tab) => {
+            if tab != .Autopilot { pilot_leave(mut app) }
             app.git.reviews.tab = tab
             if tab == .Files { review_files(mut app) }
             if tab == .Autopilot { pilot_update(mut app, .Refresh) }
@@ -210,8 +285,10 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
         .Work => git_propose(mut app.git, "Work on pull request", "Create a new thread and check out #$number in a worktree.", .Core(.ThreadCreate { project, workspace: .PullRequest { number } }))
         .Stop(i) => {
             if i >= app.git.reviews.stops.len() { return }
+            app.git.reviews.tour = .Some(i)
+            app.git.reviews.location = .None
             app.git.reviews.path = app.git.reviews.stops[i].path.clone()
-            if app.git.reviews.loaded { review_jump(mut app.git) }
+            if app.git.reviews.loaded { review_jump(mut app.git, ftll.design.code_font(app.theme, .Plain).line_height) }
             review_files(mut app)
         }
         action => {
@@ -264,6 +341,13 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
 }
 
 fn review_confirm(mut app: App, move command: ftll.protocol.Command) {
+    if command is .Autopilot(action) {
+        let admin = action is .Configure || action is .PauseAll
+        if !pilot_linked(app.git) || (admin && !app.git.admin) {
+            app.git.error = "The linked pull request or your permissions changed. Refresh Autopilot."
+            return
+        }
+    }
     if command is .Pulls(.Act { number, act, .. }) && (act is .Review || act is .Merge || act is .LineComment) {
         app.git.reviews.verifying = .Some(act.clone())
         review_read(mut app, number)
@@ -273,11 +357,30 @@ fn review_confirm(mut app: App, move command: ftll.protocol.Command) {
     git_send(mut app, move command)
 }
 
-priv fn review_jump(mut g: GitArea) {
+priv fn review_jump(mut g: GitArea, pitch: f32) {
+    let location = std.mem.replace(mut g.reviews.location, .None)
     let path = std.mem.replace(mut g.reviews.path, "")
     if path.is_empty() { return }
     for i in 0..g.reader.files.len() {
-        if g.reader.files[i].path == path { g.reader.select_file(i); return }
+        if g.reader.files[i].path != path { continue }
+        g.reader.select_file(i)
+        let .Some(id) = location else { return }
+        let .Some(p) = g.reviews.page else { return }
+        for c in p.inline {
+            if c.id != id { continue }
+            let left = c.side == .Left
+            for j in 0..g.reader.index.lines.len() {
+                let l = g.reader.index.lines[j]
+                let line = if left { l.old } else { l.new }
+                if line != 0 && c.line == .Some(line) {
+                    g.reader.jump(j, pitch)
+                    g.reader.left = left
+                    return
+                }
+            }
+        }
+        g.error = "The commented line is outside this patch"
+        return
     }
     g.error = "This file is missing from the returned patch"
 }
@@ -288,6 +391,7 @@ priv fn review_page(mut app: App, page: ftll.protocol.PullsView) {
     if number != app.git.reviews.number { app.git.error = "Unexpected pull request number"; return }
     let same = app.git.reviews.page is .Some(old) && old.head_oid == page.head_oid && old.row.head == page.row.head && old.row.base == page.row.base
     if !same {
+        pilot_leave(mut app)
         review_reset_diff(mut app.git)
         app.git.reviews.tab = .Conversation
         app.git.reviews.reply = .None
@@ -320,11 +424,16 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
     match reply {
         .Pulls(.List { rows, .. }) => {
             app.git.reviews.rows = rows.clone()
-            if !rows.is_empty() { review_read(mut app, rows[0].number) }
+            review_order(mut app.git.reviews)
+            for row in rows { if row.number == number { review_read(mut app, number); return } }
+            if !rows.is_empty() { let first = app.git.reviews.rows[0].number; review_read(mut app, first) }
+            else { app.git.reviews.page = .None; app.git.reviews.number = 0; review_reset_diff(mut app.git) }
         }
         .Issues(.List { rows, .. }) => {
             app.git.reviews.tickets = rows.clone()
+            for row in rows { if row.number == number { review_read(mut app, number); return } }
             if !rows.is_empty() { review_read(mut app, rows[0].number) }
+            else { app.git.reviews.issue = .None; app.git.reviews.number = 0 }
         }
         .Issues(.View { view_ }) if view_.row.number == number => {
             app.git.reviews.issue = .Some(view_.clone())
@@ -335,6 +444,8 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
         .Pulls(.View { view_ }) => review_page(mut app, view_)
         .Pulls(.Guide { head, stops }) if app.git.reviews.page is .Some(p) && p.head_oid == head => {
             app.git.reviews.stops = stops.clone()
+            app.git.reviews.tour = .None
+            app.git.reviews.visited = Set.new()
         }
         .Pulls(.Diff { files, cut }) => {
             let .Some(page) = app.git.reviews.page else { return }
@@ -354,7 +465,7 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
             app.git.reader.select_file(0)
             app.git.reviews.cut = cut == .Some(true)
             app.git.reviews.loaded = true
-            review_jump(mut app.git)
+            review_jump(mut app.git, ftll.design.code_font(app.theme, .Plain).line_height)
         }
         .Core(.Accepted) if sent is .Some(.Pulls(.Act { .. })) || sent is .Some(.Issues(.Act { .. })) => {
             app.git.reviews.body = ""
@@ -366,7 +477,7 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
             app.git.reviews.issue = .None
             review_read(mut app, number)
         }
-        .Autopilot(.Status { value }) if value.thread == app.thread && value.number == number => app.git.reviews.pilot = .Some(value.clone())
+        .Autopilot(.Status { value }) if value.thread == app.thread && value.number == number && pilot_linked(app.git) => app.git.reviews.pilot = .Some(value.clone())
         .Core(.Accepted) if sent is .Some(.Autopilot(_)) => pilot_update(mut app, .Refresh)
         _ => { app.git.sent = move sent; git_action_reply(mut app, reply) }
     }

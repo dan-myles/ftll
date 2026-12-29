@@ -1,19 +1,35 @@
 namespace ftll.ui
 
 @derive(Copy)
-pub enum PilotMsg { Refresh, On, Off, Pause, Attempts(bool), Tokens(bool), Personal, Merge, Save }
+pub enum PilotMsg { Refresh, On, Off, Pause, Attempts(bool), Tokens(bool), Personal, Merge, Save, Global }
+
+fn pilot_linked(g: GitArea) -> bool {
+    let .Some(link) = g.workspace.linked else { return false }
+    link.number == g.reviews.number && link.state.is_open() && !link.watch
+}
+
+fn pilot_leave(mut app: App) {
+    let id = app.git.fleet
+    if id != 0 { area_unfollow(mut app, id) }
+    app.git.fleet = 0
+    app.git.admin = false
+    if app.git.proposal is .Some(p) && p.command is .Autopilot(_) { app.git.proposal = .None }
+}
 
 fn pilot_update(mut app: App, msg: PilotMsg) {
     let thread = app.thread.clone()
     let number = app.git.reviews.number
     let .Some(link) = app.git.workspace.linked else { app.git.error = "Link this pull request to the thread first"; return }
-    if link.number != number || !link.state.is_open() || link.watch {
+    if !pilot_linked(app.git) {
         app.git.error = "Autopilot requires the thread’s open pull request with watching off"
         return
     }
+    if !(msg is .Refresh) && app.git.reviews.pilot.is_none() { return }
     let detail = "Thread · ${app.status}\nPull request #$number · ${link.title}\n"
+    if (msg is .On || msg is .Pause) && app.git.reviews.pilot is .Some(s) && (s.globally_paused || s.chief_paused) { return }
     match msg {
         .Refresh => {
+            if app.git.fleet == 0 { app.git.fleet = area_follow(mut app, .Git, .SubscribeFleet) }
             app.git.reviews.pilot = .None
             git_send(mut app, .Autopilot(.Status { thread }))
         }
@@ -21,6 +37,7 @@ fn pilot_update(mut app: App, msg: PilotMsg) {
         .Off => git_propose(mut app.git, "Turn off Autopilot", detail, .Autopilot(.Off { thread }))
         .Pause => git_propose(mut app.git, "Pause Autopilot", detail, .Autopilot(.Pause { thread }))
         action => {
+            if !app.git.admin { app.git.error = "Only an admin can change these settings"; return }
             let .Some(status) = app.git.reviews.pilot.clone() else { return }
             if status.thread != thread || status.number != number { return }
             match action {
@@ -34,6 +51,12 @@ fn pilot_update(mut app: App, msg: PilotMsg) {
                 }
                 .Personal => status.personal = !status.personal
                 .Merge => status.merge_when_ready = !status.merge_when_ready
+                .Global => {
+                    let paused = !status.globally_paused
+                    let label = if paused { "Pause Autopilot everywhere" } else { "Resume Autopilot everywhere" }
+                    git_propose(mut app.git, label, "This affects all projects and machines. Individual pauses still apply.", .Autopilot(.PauseAll { paused }))
+                    return
+                }
                 .Save => {
                     let limits = status.limits
                     let personal = status.personal
@@ -60,10 +83,22 @@ fn pilot_view(app: App, mut v: ui.View<Msg>) {
     if s.globally_paused || s.chief_paused { git_copy(mut v, t, "global", "Paused by the Construct") }
     git_copy(mut v, t, "spent", "Attempts used · ${s.turns}     Tokens used · ${s.spent}\nChecks passed · ${s.passed} of ${s.checks}")
     v.row("control", git_bar()) { mut v =>
-        if s.state == .Off || s.state == .Paused { git_button(mut v, t, "on", "Enable…", .Review(.Pilot(.On))) }
-        else { git_button(mut v, t, "pause", "Pause…", .Review(.Pilot(.Pause))) }
+        if !s.globally_paused && !s.chief_paused {
+            if s.state == .Off || s.paused { git_button(mut v, t, "on", if s.paused { "Resume…" } else { "Enable…" }, .Review(.Pilot(.On))) }
+            else { git_button(mut v, t, "pause", "Pause…", .Review(.Pilot(.Pause))) }
+        }
         if s.state != .Off { git_button(mut v, t, "off", "Turn off…", .Review(.Pilot(.Off))) }
         git_button(mut v, t, "refresh", "Refresh", .Review(.Pilot(.Refresh)))
+    }
+    if s.conflicts { git_copy(mut v, t, "conflicts", "Resolve merge conflicts before continuing") }
+    if s.risky { git_copy(mut v, t, "risk", "Review the proposed change in the inbox") }
+    if s.risky || s.state == .NeedsYou {
+        ftll.design.button(mut v, t, "inbox", "Review pending approvals", .Navigate(Route { area: .Files, path: "inbox" }))
+    }
+    for i in 0..s.history.len() { git_copy(mut v, t, "step-$i", s.history[i].summary) }
+    if !app.git.admin {
+        git_copy(mut v, t, "limits", "Attempt limit · ${s.limits.attempts}     Token limit · ${s.limits.tokens}\nOnly an admin can change these settings.")
+        return
     }
     v.row("attempts", git_bar()) { mut v =>
         git_copy(mut v, t, "label", "Attempts · ${s.limits.attempts}")
@@ -78,5 +113,5 @@ fn pilot_view(app: App, mut v: ui.View<Msg>) {
     git_switch(mut v, t, "personal", "Allow rebases on my private branch", s.personal, .Git(.Review(.Pilot(.Personal))))
     git_switch(mut v, t, "merge", "Merge when ready in this repository", s.merge_when_ready, .Git(.Review(.Pilot(.Merge))))
     git_button(mut v, t, "save", "Review settings…", .Review(.Pilot(.Save)))
-    for i in 0..s.history.len() { git_copy(mut v, t, "step-$i", s.history[i].summary) }
+    git_button(mut v, t, "global-pause", if s.globally_paused { "Resume Autopilot everywhere…" } else { "Pause Autopilot everywhere…" }, .Review(.Pilot(.Global)))
 }

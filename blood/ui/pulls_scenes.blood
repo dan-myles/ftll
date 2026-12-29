@@ -9,7 +9,7 @@ priv fn sample_pull(i: u64, title: str, author: str) -> ftll.protocol.PullsRow {
 }
 
 fn review_scene(name: str, dark: bool) -> Option<App> {
-    let names: Vec<str> = ["pulls", "pulls-files", "pulls-checks", "pulls-guide", "pulls-stack", "pulls-merge", "pulls-inline", "pulls-review", "pulls-approved", "pulls-saved", "issues", "autopilot-working", "state-pulls-empty", "state-pulls-loading", "pulls-no-gh"]
+    let names: Vec<str> = ["pulls", "pulls-tour", "pulls-files", "pulls-checks", "pulls-guide", "pulls-stack", "pulls-merge", "pulls-inline", "pulls-review", "pulls-approved", "pulls-saved", "issues", "autopilot-working", "state-pulls-empty", "state-pulls-loading", "pulls-no-gh"]
     if !names.contains(name) { return .None }
     let .Some(app) = scene("demo", dark) else { return .None }
     app.nav.page = .Some(Route { area: .Git, path: "pulls" })
@@ -46,12 +46,16 @@ fn review_scene(name: str, dark: bool) -> Option<App> {
     app.git.pending = .Some(1)
     git_area_receive(mut app, .Reply(1, .Pulls(.View { view_: move page })))
     match name {
-        "pulls-files" | "pulls-inline" => {
+        "pulls-files" | "pulls-inline" | "pulls-tour" => {
             app.git.reviews.tab = .Files
             app.git.pending = .Some(2)
             git_area_receive(mut app, .Reply(2, .Pulls(.Diff { files: [ftll.protocol.Patch { path: "src/hub.rs",
                 patch: .Some("@@ -40,4 +40,5 @@ impl Store {\n     fn count(&self) -> usize {\n-        self.rows.len()\n+        let totals = self.totals();\n+        totals.open\n     }\n }\n") }] })))
-            if name == "pulls-inline" { app.git.reader.jump(4, 20.0); app.git.reader.note = "Does this include archived threads?" }
+            if name == "pulls-tour" {
+                app.git.reviews.stops = [ftll.protocol.PullsStop { path: "src/hub.rs", title: "Read the totals", note: "Start with the counter that replaces a scan of every row." }]
+                review_update(mut app, .Stop(0))
+            }
+            if name == "pulls-inline" { app.git.reader.jump(4, 20.0); app.git.reader.note = "Can we cover archived threads in the migration?" }
         }
         "pulls-merge" => app.git.reviews.merge = true
         "pulls-checks" => app.git.reviews.tab = .Checks
@@ -60,8 +64,10 @@ fn review_scene(name: str, dark: bool) -> Option<App> {
             app.git.reviews.stops = [ftll.protocol.PullsStop { path: "src/hub.rs", title: "Read the totals", note: "Start with the counter that replaces a scan of every row." }]
         }
         "pulls-stack" => app.git.reviews.tab = .Stack
-        "pulls-saved" => app.git.reviews.saved = ["author:ana", "label:perf"]
+        "pulls-saved" => app.git.reviews.saved = [ReviewSearch { query: "author:ana" }, ReviewSearch { query: "label:perf", order: 3 }]
         "autopilot-working" => {
+            app.git.workspace.linked = .Some(ftll.protocol.ThreadPr { number: 96, url: "", state: .Open, checks: .Passing, review: .Approved, title: "Hub overview counts" })
+            app.git.admin = true
             app.git.reviews.tab = .Autopilot
             app.git.reviews.pilot = .Some(ftll.protocol.autopilot.Status {
                 thread: app.thread.clone(), number: 96, state: .Working, summary: "Reviewing feedback on the totals migration",

@@ -109,6 +109,8 @@ pub struct PatchReader {
     finding: bool = false
     query: str = ""
     note: str = ""
+    added: u64 = 0
+    removed: u64 = 0
     first_file: u64 = 0
     columns: u64 = 0
     tops: Vec<u64> = []
@@ -161,7 +163,7 @@ fn PatchReader.step(mut r: PatchReader, back: bool, target: PatchTarget, pitch: 
         for k in 0..size {
             let j = if back { size - k - 1 } else { k }
             let i = if search { j } else { idx.changes[j] }
-            if distance == 0 && (if back { i >= r.cursor } else { i <= r.cursor }) { continue }
+            if distance == 0 && (r.anchor.is_some() || r.cursor != 0 || back) && (if back { i >= r.cursor } else { i <= r.cursor }) { continue }
             let line = idx.lines[i]
             if search && !std.text.lower(s[line.start..line.end]).contains(q) { continue }
             if file != r.file { r.select_file(file) }

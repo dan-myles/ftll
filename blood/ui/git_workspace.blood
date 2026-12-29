@@ -82,6 +82,11 @@ priv fn git_branches(app: App, mut v: ui.View<Msg>) {
     let w = app.git.workspace
     git_title(mut v, t, "Branches")
     git_input(mut v, t, "name", "Find or create a branch", w.branch, .Branch)
+    v.on_key(.Enter, ui.Mods {}, .Git(.Edit(.FindRefs)))
+    if w.truncated || !w.searched.is_empty() {
+        if w.truncated { git_copy(mut v, t, "partial", "Showing the first ${w.refs.len()} matches") }
+        git_button(mut v, t, "refs", if w.branch.is_empty() { "Show all branches" } else { "Search all branches" }, .Edit(.FindRefs))
+    }
     git_input(mut v, t, "from", "Start from HEAD or enter a ref", w.base, .From)
     git_switch(mut v, t, "stay", "Keep current checkout", w.stay, .Git(.Edit(.Stay)))
     git_button(mut v, t, "create", "Create branch…", .Edit(.Create))
