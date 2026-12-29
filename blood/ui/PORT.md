@@ -61,7 +61,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | terminal/keys.rs | terminal_keys.blood via vt | Partial |
 | terminal/mod.rs | terminal.blood | Partial |
 | terminal/scenes.rs | scenes.blood | Partial |
-| terminal/session.rs | terminal.blood, scripted_terminal.blood, ../desktop/terminals.blood | Partial. List, attach, resize, input, detach and close. Shared windows receive subsequent output but lack a replay of the already attached pane. |
+| terminal/session.rs | terminal.blood, scripted_terminal.blood, ../desktop/terminals.blood | Partial. List, attach, resize, input, detach and close. Verified two new panes in a live app against Rust by sending exit 21 and exit 22 and checking each pane’s title. Shared windows receive subsequent output but lack a replay of the already attached pane. |
 | terminal/view.rs | terminal_view.blood, chrome.blood | Partial. Tabs, split rows or columns, zoom and focus. Nested splits and draggable dividers missing. |
 | theme.rs | ../design/theme.blood | Partial |
 | thread/diff.rs | tool_rows.blood, area_git.blood | Partial. Changed files, line counts and turn-scoped Review. Per-file drilldown still differs. |
@@ -86,4 +86,4 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | widgets/menu.rs |  | Missing |
 | widgets/mod.rs |  | Missing |
 | widgets/toast.rs |  | Missing |
-| windows.rs | ../desktop/windows.blood, ../desktop/main.blood | Partial. Connection timers and setup route to the owning window. Window placement is missing. |
+| windows.rs | ../desktop/windows.blood, ../desktop/main.blood | Partial. Connection timers and setup route to the owning window. window_state.blood restores placement. Reopening all prior threads and tabs remains missing. |
