@@ -133,7 +133,7 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
         v.row("request", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
             v.col("copy", ui.Box { gap: 4.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                 ftll.design.paragraph(mut v, t, "question", entry.title, t.ink, ftll.design.TEXT_UI_STRONG)
-                if !entry.detail.is_empty() { ftll.design.label(mut v, t, "detail", entry.detail, ftll.design.TEXT_UI, t.ink2) }
+                if !entry.detail.is_empty() { ftll.design.paragraph(mut v, t, "detail", entry.detail, t.ink2, ftll.design.TEXT_UI) }
             }
             ftll.design.button(mut v, t, "review", t.word("Open Inbox"), .Navigate(Route { area: .Files, path: "inbox" }))
         }
@@ -186,6 +186,18 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
             agent_row(mut v, t, worker)
         }
     }
+    if app.construct.swarm.tab == 0 && lead.is_some() {
+        let shown: u64 = 0
+        for batch in app.construct.hubs.batches {
+            if !batch.of(project,owner) || !batch.settled() { continue }
+            if shown == 0 { ftll.design.heading(mut v,t,"settled",t.word("Batches")) }
+            ftll.design.row(mut v,t,"settled-${batch.id.value}",batch.title,ftll.design.Row { detail: batch_progress(t, batch.rollup()), meta: t.word(batch.state.name()) })
+            v.on_click(.Construct(.Swarm(.Batch(batch.id.value.clone()))))
+            v.describe_click_label(batch.title)
+            shown += 1
+            if shown == 3 { break }
+        }
+    }
     v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
         if owner is .Named { captain } {
             ftll.design.button(mut v, t, "wake", t.word("Wake now"), .Construct(.Swarm(.Wake(captain.clone()))))
@@ -196,12 +208,12 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
         }
     }
     if owner is .Named { captain } {
-        for cap in app.construct.hubs.captains {
-            if cap.id == captain { captain_session(mut v, t, cap, app.now_ms); break }
-        }
         v.row("leave", ui.Box { gap: 8.0 }) { mut v =>
             ftll.design.button(mut v, t, "demote", t.word("Make it a thread"), .Construct(.Captain(.Leave(captain.clone(), false))), ftll.design.Button { tone: .Quiet })
             ftll.design.button(mut v, t, "delete", t.word("Delete…"), .Construct(.Captain(.Leave(captain.clone(), true))), ftll.design.Button { tone: .Quiet })
+        }
+        for cap in app.construct.hubs.captains {
+            if cap.id == captain { captain_session(mut v, t, cap, app.now_ms); break }
         }
         ftll.design.button(mut v, t, "settings", t.word("Swarm settings"), .Construct(.Captain(.Edit(captain.clone(), false))), ftll.design.Button { tone: .Quiet })
     }

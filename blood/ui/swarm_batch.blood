@@ -40,7 +40,7 @@ priv fn batch_workspace(app: App, mut v: ui.View<Msg>, b: ftll.protocol.swarm.Ba
             ftll.design.heading(mut v,t,"list",t.word("Batches"))
             for other in app.construct.hubs.batches {
                 if !other.of(b.project,b.owner) { continue }
-                ftll.design.row(mut v,t,other.id.value,other.title,ftll.design.Row { detail: batch_progress(other.rollup()), selected: other.id == b.id })
+                ftll.design.row(mut v,t,other.id.value,other.title,ftll.design.Row { detail: batch_progress(t, other.rollup()), selected: other.id == b.id })
                 v.on_click(.Construct(.Swarm(.Batch(if other.id == b.id { "" } else { other.id.value.clone() }))))
                 v.describe_click_label(other.title)
             }
@@ -74,15 +74,17 @@ priv fn batch_latest(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, b: ftl
     ftll.design.paragraph(mut v,t,"time",meta,t.ink2,ftll.design.TEXT_UI)
     let progress = if t.language == .Spanish { "${r.landed()} de ${r.total()} finalizados · ${r.running} en curso · ${r.waiting} en espera · ${r.queued} en cola" }
         else { "${r.landed()} of ${r.total()} landed · ${r.running} at work · ${r.waiting} waiting on you · ${r.queued} queued" }
-    ftll.design.paragraph(mut v,t,"progress",if b.settled() { batch_progress(r) } else { progress },t.ink,ftll.design.TEXT_UI_STRONG)
+    ftll.design.paragraph(mut v,t,"progress",if b.settled() { batch_progress(t, r) } else { progress },t.ink,ftll.design.TEXT_UI_STRONG)
     let recent: Vec<u64> = []
     for i in 0..b.items.len() {
         let item = b.items[i]
         if item.state == .Waiting {
             if item.thread is .Some(id) {
                 v.row("ask-$i",ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                    ftll.design.label(mut v,t,"task",item.key,ftll.design.TEXT_UI_STRONG,t.signal)
-                    v.spacer("space",.Fill,.Hug)
+                    v.col("question",ui.Box { gap: 6.0 }) { mut v =>
+                        ftll.design.paragraph(mut v,t,"task",if t.language == .Spanish { "${item.key} necesita tu respuesta" } else { "${item.key} needs you" },t.signal,ftll.design.TEXT_UI_STRONG)
+                        ftll.design.label(mut v,t,"thread",t.word("Open the thread"),ftll.design.TEXT_UI,t.ink)
+                    }
                     ftll.design.button(mut v,t,"review",t.word("Review"),.WatchThread(id.clone()),ftll.design.Button { tone: .Primary })
                 }
                 for ticket in app.construct.session.state.queue {

@@ -201,8 +201,7 @@ priv fn launch_fields(app: App, mut v: ui.View<Msg>, form: BatchForm) {
             ftll.design.label(mut v,t,"swarm",owner,ftll.design.TEXT_UI_STRONG,t.ink)
         }
         if wide {
-            let scope = if t.language == .Spanish { "${form.repositories.len()} repos · ${machines.len()} máquinas" }
-                else { "${form.repositories.len()} repos · ${machines.len()} machines" }
+            let scope = "${t.count(form.repositories.len(), "repo", "repos")} · ${t.count(machines.len(), "machine", "machines")}"
             ftll.design.label(mut v,t,"scope",scope,ftll.design.TEXT_CAPTION,t.ink2)
         }
     }
@@ -220,8 +219,7 @@ priv fn launch_fields(app: App, mut v: ui.View<Msg>, form: BatchForm) {
         ftll.design.paragraph(mut v,t,"help",t.word("Separate tasks with commas. Leave this empty to run once per repository."),t.ink2,ftll.design.TEXT_CAPTION)
     }
     ftll.design.label(mut v, t, "repos", t.word("Repos"), ftll.design.TEXT_UI_STRONG, t.ink)
-    let names = ""
-    for id in form.repositories { if !names.is_empty() { names.push(", ") }; names.push(repo_label(app,id)) }
+    let names = std.text.join([repo_label(app, id) for id in form.repositories], ", ")
     swarm_choice(mut v,t,"choose",if names.is_empty() { t.word("Choose a repository") } else { names },.Construct(.Launch(.Repositories)))
     if form.repos_open {
         for id in attached {

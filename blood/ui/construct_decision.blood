@@ -36,11 +36,14 @@ priv fn decision_comparison(mut v: ui.View<Msg>, t: ftll.design.Theme, card: ftl
         if labels.is_empty() { continue }
         ftll.design.rule(mut v, t, "before-$i")
         v.row("comparison-$i", ui.Box { gap: 18.0, align: .Center }) { mut v =>
-            v.row("flow", ui.Box { w: .Fixed(308.0), h: .Fixed(84.0), align: .Center, justify: .Center, gap: 6.0,
+            v.row("flow", ui.Box { w: .Fixed(308.0), h: .Fixed(84.0), align: .Center, justify: .Center, gap: 0.0,
                 style: v.style(ui.Style { border: .Some(t.line), border_w: 1.0, radius: ftll.design.RADIUS_CARD }) }) { mut v =>
                 for n in 0..labels.len() {
-                    if n > 0 { ftll.design.label(mut v, t, "arrow-$n", "→", ftll.design.TEXT_READ, t.ink2) }
-                    v.row_ix(n, ui.Box { w: .Hug, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style {
+                    if n > 0 {
+                        v.rect("line-$n", ui.Box { w: .Fixed(if labels.len() == 2 { 34.0 } else { 14.0 }), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.ink2) }) })
+                        ftll.design.label(mut v, t, "arrow-$n", "›", ftll.design.TEXT_READ, t.ink2)
+                    }
+                    v.row_ix(n, ui.Box { w: .Hug, pad: ui.Insets.xy(if labels.len() == 2 { 21.0 } else { 14.0 }, 10.0), style: v.style(ui.Style {
                         bg: .Some(t.panel), border_w: 1.0, border: .Some(t.line), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
                         ftll.design.label(mut v, t, "node", labels[n], ftll.design.TEXT_UI, t.ink)
                     }

@@ -150,21 +150,32 @@ priv fn pilot_options(mut v: ui.View<Msg>, t: ftll.design.Theme, s: ftll.protoco
         v.spacer("fill", .Fill, .Hug)
         git_button(mut v, t, "cancel", t.word("Cancel"), .Review(.Pilot(.Cancel)))
     }
+    v.col("options", ui.Box { gap: 4.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(t.raised), radius: ftll.design.RADIUS_CARD }) }) { mut v =>
+        pilot_limits(mut v,t,s)
+    }
+}
+
+priv fn pilot_limits(mut v: ui.View<Msg>, t: ftll.design.Theme, s: ftll.protocol.autopilot.Status) {
     git_copy(mut v, t, "usage", if t.language == .Spanish { "Uso · Intentos: ${s.turns} · Tokens: ${s.spent}" } else { "Used · ${s.turns} attempts · ${s.spent} tokens" })
-    v.row("attempts", git_bar()) { mut v =>
-        git_copy(mut v, t, "label", if t.language == .Spanish { "Intentos · ${s.limits.attempts}" } else { "Attempts · ${s.limits.attempts}" })
+    v.row("attempts", ui.Box { align: .Center }) { mut v =>
+        git_copy(mut v,t,"label",if t.language == .Spanish { "Intentos por causa" } else { "Attempts per cause" })
+        v.spacer("space",.Fill,.Hug)
         git_button(mut v, t, "less", "−", .Review(.Pilot(.Attempts(false))))
+        git_copy(mut v,t,"attempts","${s.limits.attempts}")
         git_button(mut v, t, "more", "+", .Review(.Pilot(.Attempts(true))))
     }
-    v.row("tokens", git_bar()) { mut v =>
-        git_copy(mut v, t, "label", if t.language == .Spanish { "Presupuesto de tokens · ${s.limits.tokens}" } else { "Token budget · ${s.limits.tokens}" })
+    v.row("tokens", ui.Box { align: .Center }) { mut v =>
+        git_copy(mut v,t,"label",if t.language == .Spanish { "Presupuesto de tokens" } else { "Token budget" })
+        v.spacer("space",.Fill,.Hug)
         git_button(mut v, t, "less", "−", .Review(.Pilot(.Tokens(false))))
+        let tokens = s.limits.tokens
+        git_copy(mut v,t,"tokens",if tokens >= 1000 && tokens % 1000 == 0 { "${tokens / 1000}k" } else { "$tokens" })
         git_button(mut v, t, "more", "+", .Review(.Pilot(.Tokens(true))))
     }
     git_switch(mut v, t, "personal", t.word("Allow rebases on my private branch"), s.personal, .Git(.Review(.Pilot(.Personal))))
     git_switch(mut v, t, "merge", t.word("Merge when ready in this repository"), s.merge_when_ready, .Git(.Review(.Pilot(.Merge))))
-    ftll.design.paragraph(mut v, t, "explain", t.word("Merging applies to this repository. GitHub still enforces reviews and checks. Only mark a branch private if nobody else pushes to it."), t.ink2)
-    v.row("actions", git_bar()) { mut v =>
+    ftll.design.paragraph(mut v, t, "explain", t.word("Merging applies to this repository. GitHub still enforces reviews and checks. Only mark a branch private if nobody else pushes to it."), t.ink2, ftll.design.TEXT_UI)
+    v.row("actions", ui.Box { align: .Center }) { mut v =>
         git_button(mut v, t, "global-pause", if s.globally_paused { t.word("Resume everywhere…") } else { t.word("Pause everywhere…") }, .Review(.Pilot(.Global)))
         v.spacer("space", .Fill, .Hug)
         ftll.design.button(mut v, t, "save", t.word("Review settings…"), .Git(.Review(.Pilot(.Save))), ftll.design.Button { tone: .Primary })

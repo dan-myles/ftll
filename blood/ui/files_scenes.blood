@@ -83,8 +83,9 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
         return .Some(move app)
     }
     if name.starts_with("files-") { return workspace_scene(name, dark) }
+    if name == "autopilot-decision" { return pilot_review_scene(dark) }
     let inbox = name == "inbox-held" || name == "inbox-live" || name == "inbox-decision" || name == "inbox-queue" || name == "inbox-question" || name == "inbox-brief"
-        || name == "git-push-inbox" || name == "autopilot-decision" || name == "inbox-private"
+        || name == "git-push-inbox" || name == "inbox-private"
     let question = name == "question" || name == "question-files" || name == "question-single" || name == "inbox-question"
     if !inbox && !question && name != "approval-command" && name != "approval-edit" && name != "approval-offline" { return .None }
     let app = App {
@@ -170,9 +171,6 @@ Index: apps/daemon/src/store/checkpoint.rs
         } else if name == "git-push-inbox" {
             ftll.protocol.QueueEntry { key: "push:1", at: 0, title: "Push feat/wal to origin", kind: .Approval,
                 push_hooks: .Some(ftll.protocol.PushHooks { destination: "origin/feat/wal", project: app.project_id.clone(), names: ["pre-push"], digest: "preview" }) }
-        } else if name == "autopilot-decision" {
-            ftll.protocol.QueueEntry { key: "autopilot:1", at: 0, title: "Merge the event log changes?", kind: .Question,
-                thread: .Some(app.thread.clone()), options: [ftll.protocol.autopilot.ALLOW, "Keep working"] }
         } else if name == "inbox-private" {
             ftll.protocol.QueueEntry { key: "ask:1", at: 0, title: "Connect the preview environment", kind: .Question, secret_name: .Some("Preview token") }
         } else {

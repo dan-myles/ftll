@@ -208,11 +208,30 @@ priv fn special_review(app: App, mut v: ui.View<Msg>, row: Ticket) -> bool {
     if row.review.candidate && row.review.oid.is_empty() {
         ftll.design.button(mut v, t, "review", t.word("Review proposed change"), .Files(.Review(rev, .Preview(0))))
     }
-    if !row.review.preview.is_empty() { ftll.design.paragraph(mut v, t, "preview", row.review.preview, t.ink, ftll.design.TEXT_CODE) }
+    if !row.review.preview.is_empty() {
+        if row.review.candidate && row.review.preview.len() <= 16384 && row.review.preview.split("\n").len() <= 120 {
+            candidate_preview(mut v,t,row.review.preview)
+        } else { ftll.design.paragraph(mut v, t, "preview", row.review.preview, t.ink, ftll.design.TEXT_CODE) }
+    }
     if row.review.hooks.is_some() {
         let choices: Vec<ftll.protocol.HookChoice> = [.Once, .Always, .Skip]
         for choice in choices { ftll.design.button(mut v, t, choice.label(), choice.label(), .Files(.Review(rev, .Hook(choice)))) }
         return true
     }
     false
+}
+
+// Keep the complete commit and patch visible, including mode and path changes.
+priv fn candidate_preview(mut v: ui.View<Msg>, t: ftll.design.Theme, text: str) {
+    let lines = text.split("\n")
+    v.col("preview",ui.Box { style: v.style(ui.Style { bg: .Some(t.well) }) }) { mut v =>
+        for i in 0..lines.len() {
+            let line = lines[i]
+            let bg = if line.starts_with("+") { t.add_bg } else if line.starts_with("-") { t.del_bg }
+                else if line.starts_with("@@") { t.raised } else { t.well }
+            v.row_ix(i,ui.Box { pad: ui.Insets.xy(8.0,1.0), style: v.style(ui.Style { bg: .Some(bg) }) }) { mut v =>
+                ftll.design.paragraph(mut v,t,"line",line,t.ink,ftll.design.TEXT_CODE)
+            }
+        }
+    }
 }

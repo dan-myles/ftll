@@ -78,7 +78,9 @@ priv fn side_swarm(app: App, mut v: ui.View<Msg>, key: str, name: str, goal: Opt
         } else if worker.status is .NeedsApproval || worker.status is .NeedsInput { count += 1 }
     }
     let status: ftll.design.Status = if count > 0 || paused || state == .Waiting { .Waiting } else if state == .Working || state == .Starting { .Running } else { .Idle }
-    let selected = app.nav.page is .Some(route) && route.area == .Construct && route.path.starts_with("swarms") && app.construct.swarm.selected == key
+    let selected = if app.nav.page is .Some(route) {
+        route.area == .Construct && route.path.starts_with("swarms") && app.construct.swarm.selected == key
+    } else { pm is .Some(id) && id == app.thread }
     let style = if selected { ftll.design.selected_row(app.theme) } else { app.theme.interactive(app.theme.row_ground, .Rest) }
     v.col("swarm-$key", ui.Box { style: v.style(style) }) { mut v =>
         ftll.design.orchestrator_row(mut v, app.theme, key, ftll.design.OrchestratorRow {

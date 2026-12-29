@@ -172,6 +172,7 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
         "autopilot-working" => {
             let .Some(linked) = linked_scene("git-pr-tab", dark) else { return .None }
             app = move linked
+            app.zone_seconds = -18000
             app.nav.panel = .Some(Route { area: .Git, place: .Panel, path: "linked" })
             app.git.reviews.number = 128
             app.git.workspace.linked = .Some(ftll.protocol.ThreadPr { number: 128, url: "https://github.com/you/ftll/pull/128", state: .Open,
@@ -252,4 +253,29 @@ priv fn feed_review(mut app: App, step: u64) {
         8 => { let _ = app.git.reviews.rows.remove(0) catch { std.NotFound {} => return } }
         _ => ()
     }
+}
+
+priv fn pilot_review_scene(dark: bool) -> Option<App> {
+    let app = review_scene("autopilot-needs-you",dark)?
+    app.nav.page = .Some(Route { area: .Files, path: "inbox" })
+    app.files.loaded = true
+    let card = ftll.protocol.Decision {
+        question: "Allow this change to PR #128?", context: "ftll/outbox-answers into main. 1 of 3 attempts, 38,500 of 300,000 tokens.",
+        why_human: "The proposed fix changes the workflow that runs on GitHub.",
+        links: [.Thread { label: "Thread that owns the pull request", thread: app.thread.clone() },
+            .Web { label: "Pull request #128", url: "https://github.com/you/ftll/pull/128" }],
+        options: [
+            ftll.protocol.OptionChange { label: "Keep on hold", consequence: "Leave the workflow unchanged. Other fixes can continue." },
+            ftll.protocol.OptionChange { label: "Check again", consequence: "Read GitHub again without granting access or resetting attempts." },
+            ftll.protocol.OptionChange { label: ftll.protocol.autopilot.ALLOW, consequence: "Allow only this checked commit." }
+        ] }
+    let entry = ftll.protocol.QueueEntry { key: "autopilot:1", at: app.now_ms - 120000, title: card.question.clone(), kind: .Notice,
+        thread: .Some(app.thread.clone()), machine: .Some(ftll.protocol.MachineId { value: "ftll" }),
+        options: [opt.label.clone() for opt in card.options], decision_card: .Some(move card) }
+    refresh_inbox(mut app.files.inbox, mut app.files.revision, [move entry])
+    app.files.inbox.rows[0].review.pending = .Some(1)
+    let reply: ftll.protocol.Reply = .Autopilot(.Candidate { entry: "autopilot:1", oid: "9c65477ab0ca35381897ec93fca668f9d2ad3384",
+        diff: "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -9,4 +9,4 @@\n   test:\n-    runs-on: ubuntu-22.04\n+    runs-on: ubuntu-24.04\n     steps:\n       - uses: actions/checkout@v4" })
+    review_reply(mut app.files.inbox,1,.Some(reply),"")
+    .Some(move app)
 }

@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
-    if name.starts_with("batch-") || name == "named-directory" || name == "named-create" { return batch_scene(name, dark) }
+    if name.starts_with("batch-") || name.starts_with("motion-batch") || name == "named-directory" || name == "named-create" { return batch_scene(name, dark) }
     if name == "construct" { return construct_area_scene("commander", dark) }
     if name == "motion-named-swarm" { return swarm_scene("named-swarm", dark) }
     if name == "commander-ideas" || name == "commander-decision" || name == "commander-morning" {
@@ -105,7 +105,7 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
     let named = name.starts_with("named-")
     app.construct.hubs.captains.push(ftll.protocol.captain.Captain {
         id: ftll.protocol.captain.CaptainId { value: "parity" }, name: if named { "Parity" } else { "Release checks" },
-        settings: ftll.protocol.hub.project.Settings { goal: .Some(if named { "Close the core parity gaps with T3 Code, one at a time." } else { "Verify desktop builds on every supported platform." }) },
+        settings: ftll.protocol.hub.project.Settings { goal: .Some(if named { "Close the CORE parity gaps with T3 Code, one at a time." } else { "Verify desktop builds on every supported platform." }) },
         project: app.project_id.clone(), state: .Waiting, runs_on: .Any, thread: .Some(app.thread.clone()),
         issues: 4, turns: 4, session_started_at: 0, created_at: 0, crew })
     app.construct.swarm.named = name == "named-swarms"
@@ -172,9 +172,9 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
             app.now_ms = 64818000
         }
         app.construct.session.state.queue.push(ftll.protocol.QueueEntry { key: "shortcut", kind: .Question, at: 0,
-            title: "Which shortcut should open the palette?", thread: .Some(app.construct.hubs.captains[0].crew[1].thread.clone()), in_thread: .Some(true) })
-        item(mut app, .UserMessage { text: "Work down the core rows in PARITY.md. Keep each change small and run the parity checker.", attachments: [] })
-        item(mut app, .AssistantMessage { text: "Three agents are out on studio. Each has CREW.md, so each runs the parity checker before it reports. I’ll review each as it lands.", streaming: false })
+            title: "Which shortcut should open the palette?", detail: "The current shortcut also opens the file picker.", thread: .Some(app.construct.hubs.captains[0].crew[1].thread.clone()), in_thread: .Some(true) })
+        item(mut app, .UserMessage { text: "Work down the CORE rows in PARITY.md. Keep each change small and run the parity checker.", attachments: [] })
+        item(mut app, .AssistantMessage { text: "Three agents are out on studio: the diff view, the keybindings table and palette ranking. Each has CREW.md, so each runs the parity checker before it reports. I’ll review each as it lands.", streaming: false })
         if name == "named-swarm-advanced" {
             app.construct.swarm.projects[0].checkouts.push(ftll.protocol.placement.Checkout { machine: ftll.protocol.MachineId { value: "studio" }, path: "ftll" })
             let editor = captain_settings(app.construct.hubs.captains[0], false)
@@ -337,7 +337,15 @@ priv fn construct_inbox(name: str, dark: bool) -> App {
     app.files.loaded = true
     app.now_ms = 1764950400000
     app.zone_seconds = -21600
-    side_location_scene(mut app, "projects")
+    let project = ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "ftll" }, name: "ftll", path: "/src/ftll", created_at: 0 }
+    let threads: Vec<ftll.protocol.Thread> = []
+    for title in ["Port the diff view", "Measure text on Metal", "Pair a new machine", "Build the base image"] {
+        let i = threads.len()
+        threads.push(ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "thread-$i" }, project: project.id.clone(), title: title.clone(),
+            backend: "opencode", status: if i == 2 { .NeedsInput } else { .Running }, created_at: 0, updated_at: app.now_ms - i.to_i64(),
+            machine: if i % 2 == 0 { .None } else { .Some(ftll.protocol.MachineId { value: "forge" }) } })
+    }
+    side_area_receive(mut app, .Shell(ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 1 }, projects: [project], threads }))
     app.side.list.working = false
     app.side.list.layout()
     let ideas = name == "commander-ideas"

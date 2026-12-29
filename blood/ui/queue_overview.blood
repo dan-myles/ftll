@@ -5,15 +5,18 @@ priv struct Overview {
     digest: Option<ftll.protocol.QueueDigest> = .None
     quiet_until: Option<i64> = .None
     pause: Option<i64> = .None
+    pause_menu: bool = false
     open: bool = false
     pending: Option<u64> = .None
     error: str = ""
 }
 
 @derive(Copy)
-pub enum OverviewAction { Toggle, Dismiss(i64), Pause(i64), Resume }
+pub enum OverviewAction { Toggle, PauseMenu, Dismiss(i64), Pause(i64), Resume }
 
 priv fn queue_overview(mut app: App, action: OverviewAction) {
+    if action is .PauseMenu { app.files.overview.pause_menu = !app.files.overview.pause_menu; return }
+    app.files.overview.pause_menu = false
     if action is .Toggle { app.files.overview.open = !app.files.overview.open; return }
     if app.files.overview.pending.is_some() { return }
     let command: ftll.protocol.QueueCommand = match action {
@@ -55,9 +58,9 @@ priv fn brief_since(at: i64, offset: i64) -> str {
 priv fn overview_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let state = app.files.overview
-    v.scroll("overview", ui.Box { h: .Fill, pad: ui.Insets.all(ftll.design.SPACE_X5), gap: ftll.design.SPACE_X3 }) { mut v =>
+    v.scroll("overview", ui.Box { h: .Fill, pad: ui.Insets.all(32.0), gap: 14.0 }) { mut v =>
         v.row("title", ui.Box { gap: 18.0, align: .Center, pad: ui.Insets.xy(0.0, 20.0) }) { mut v =>
-            if app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "construct", mark, 88.0) }
+            if app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "construct", mark, 112.0) }
             v.col("heading", ui.Box { gap: 6.0 }) { mut v =>
                 ftll.design.paragraph(mut v, t, "title", t.word("While you were away"), t.ink, ftll.design.FONT_DISPLAY)
                 if state.brief is .Some(b) && b.from_ > 0 { ftll.design.label(mut v, t, "since", brief_since(b.from_, app.zone_seconds), ftll.design.TEXT_UI, t.ink2) }

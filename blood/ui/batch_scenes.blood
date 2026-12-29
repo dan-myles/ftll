@@ -5,7 +5,7 @@ priv fn batch_scene(name: str, dark: bool) -> Option<App> {
         "named-create" | "named-directory" => "named-swarms",
         "batch-start" | "batch-review" | "batch-repos" => "named-swarm-launch",
         "batch-view" | "batch-view-settled" => "named-swarm-batch",
-        "batch-settled" => "swarms-project",
+        "batch-settled" | "motion-batch" | "motion-batch-catch-up" | "motion-batch-view" => "swarms-project",
         _ => return .None
     }
     let app = swarm_scene(source, dark)?
@@ -46,8 +46,9 @@ priv fn batch_scene(name: str, dark: bool) -> Option<App> {
         }
         app.construct.swarm.launch = .Some(move form)
     } else {
-        let finished = name.ends_with("-settled")
+        let finished = name.ends_with("-settled") || name == "motion-batch-catch-up"
         let batch = app.construct.hubs.batches[0].clone()
+        app.zone_seconds = -21600
         app.now_ms = SAMPLE_TIME
         batch.items.clear()
         batch.title = "Move crates to edition 2024"
@@ -60,16 +61,27 @@ priv fn batch_scene(name: str, dark: bool) -> Option<App> {
             app.construct.swarm.report_requested = true
             app.construct.swarm.report = "Move crates to edition 2024\n11 done, 1 failed · 4m 12s\n\nftll-protocol · done\nMoved ftll-protocol to edition 2024. All tests pass.\n\nftll-link · failed\nIts agent’s turn failed both times."
         }
+        // Four concurrent slots. Each following crate starts when a slot frees.
+        let slots: Vec<i64> = [6300, 11340, 16380, 21420]
+        let durations: Vec<i64> = [63000, 94500, 56700, 75600, 50400, 69300, 81900, 56700, 88200, 44100, 75600, 37800]
+        let sample: i64 = if finished { 315000 } else if name == "batch-view" { 138600 } else { 151200 }
+        let blocked = false
         for key in ["protocol", "client", "store", "link", "mcp", "backend", "opencode", "satellite", "commander", "design", "ui", "keychain"] {
             let i = batch.items.len()
-            let state: ftll.protocol.swarm.ItemState = if i == 3 { .Failed } else if finished || i < 5 { .Done }
-                else if i == 5 { .Waiting } else if i < 9 { .Running } else { .Queued }
+            let slot: u64 = 0
+            for n in 1..slots.len() { if slots[n] < slots[slot] { slot = n } }
+            let start = slots[slot]
+            let end = start + durations[i]
+            slots[slot] = end
+            let state: ftll.protocol.swarm.ItemState = if end <= sample { if i == 3 { .Failed } else { .Done } }
+                else if start > sample { .Queued } else if name == "batch-view" && !blocked { blocked = true; .Waiting } else { .Running }
             let row = ftll.protocol.swarm.Item { project: app.project_id.clone(), key: "ftll-$key", state, attempt: if i == 3 { 2 } else { 1 } }
             if state != .Queued {
-                row.started_at = .Some(batch.created_at + i.to_i64() * 7000)
+                row.started_at = .Some(batch.created_at + start)
                 if state == .Done || state == .Failed {
-                    row.ended_at = .Some(batch.created_at + 104000 + i.to_i64() * 8000)
-                    row.note = .Some(if state == .Done { "Moved ftll-$key to edition 2024. All tests pass." } else { "Its agent’s turn failed both times." })
+                    row.ended_at = .Some(batch.created_at + end)
+                    if state == .Done { row.answer = .Some("Moved ftll-$key to edition 2024. All tests pass.") }
+                    else { row.note = .Some("Its agent’s turn failed both times.") }
                 }
                 row.machine = .Some(ftll.protocol.MachineId { value: if i % 2 == 0 { "studio" } else { "this-mac" } })
                 row.thread = .Some(ftll.protocol.ThreadId { value: "t-ftll-$key" })
@@ -79,6 +91,21 @@ priv fn batch_scene(name: str, dark: bool) -> Option<App> {
         if name == "batch-view" {
             app.construct.hubs.captains[0].name = "Rust upgrades"
             app.construct.hubs.captains[0].settings.goal = .Some("Move the workspace to Rust edition 2024")
+        }
+        if source == "swarms-project" {
+            let hub = hub_area_scene("hub",dark)?
+            batch.project = hub.hub.project.clone()
+            for task in mut batch.items { task.project = batch.project.clone() }
+            hub.hub.snapshot.batches = [batch.clone()]
+            if name == "motion-batch-view" {
+                hub.nav.panel = .None
+                hub.nav.page = .Some(Route { area: .Construct, path: "swarms-view/${batch.id.value}" })
+                hub.construct.hubs = hub.hub.snapshot.clone()
+                hub.construct.swarm.selected = "project/${batch.project.value}"
+                hub.construct.swarm.batch = batch.id.value.clone()
+                hub.construct.swarm.tab = 1
+            }
+            return .Some(move hub)
         }
         app.construct.hubs.batches[0] = move batch
     }
