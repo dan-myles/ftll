@@ -124,10 +124,10 @@ priv fn diagnose(why: ftll.construct.Rejected) -> ftll.protocol.machine.SshFailu
     let message = why.message
     let problem: ftll.protocol.machine.SshProblem = match message {
         "SSH host key verification failed." => .HostKey
-        "SSH login refused." => .AuthRefused
+        "SSH login refused." | "SSH tried too many identities." => .AuthRefused
         "SSH could not reach the machine." | "SSH could not resolve the host name." |
         "The SSH port refused the connection." | "SSH timed out while checking the remote machine." |
-        "SSH disconnected during installation." => .Unreachable
+        "SSH disconnected during installation." | "There is no network route to the SSH host." => .Unreachable
         "FTLL requires macOS or Linux." | "Unsupported SSH architecture." => .UnsupportedPlatform
         "Missing satellite executable." | "The installed FTLL differs and copying is disabled." => .NoBinary
         "Update this Construct before replacing a newer remote FTLL." => .RemoteNewer
@@ -137,13 +137,21 @@ priv fn diagnose(why: ftll.construct.Rejected) -> ftll.protocol.machine.SshFailu
     }
     let fix = match problem {
         .HostKey => "Verify the host fingerprint with the machine owner before trusting the key."
+        .AuthRefused if message.contains("too many") => "Choose the login key with IdentityFile and set IdentitiesOnly yes for this host."
         .AuthRefused => "Check that your SSH key can log in without a password prompt."
+        .Unreachable if message.contains("resolve") => "Check the SSH alias and DNS settings on the Construct."
+        .Unreachable if message.contains("refused") => "Check the port and enable remote login on the machine."
+        .Unreachable if message.contains("network route") => "Connect the Construct to the network or VPN that reaches this machine."
         .Unreachable => "Check the address, port and network connection."
         .UnsupportedPlatform => "Choose a Linux or macOS machine running on Arm64 or x86-64."
+        .NoBinary if message.contains("disabled") => "Install the matching FTLL version or allow copying over SSH."
         .NoBinary => "Provide a matching FTLL build for this machine."
         .RemoteNewer => "Update the Construct first."
         .NameTaken => "Choose a different name."
         .NeverOnline => "Check the satellite service and connection."
+        .Other if message.contains("configuration") => "Check the options and permissions of your SSH configuration on the Construct."
+        .Other if message.contains("probe") || message.contains("output") => "Check that the remote shell starts quietly and supports noninteractive commands."
+        .Other if message.contains("could not join") => "Check that the machine can reach the Construct and retry with a new pairing link."
         .Other if message.contains("service could not") => "Check the remote user service manager and its logs before reinstalling."
         .Other if message.contains("checksum") => "Verify the binary source and retry the copy."
         .Other if message.contains("remote FTLL") || message.contains("machine name") => "Check the remote folder permissions and available disk space."

@@ -1,7 +1,7 @@
 namespace ftll.repos
 
 test "publish consumes a matching approval and never replaces a concurrent push" {
-    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl } {
+    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl, ftll.store.Sqlite } {
         let temp = std.r#test.TempDir.with_prefix("ftll-mirror")?
         defer temp.close_quiet()
         let root = temp.path()
@@ -53,6 +53,11 @@ test "publish consumes a matching approval and never replaces a concurrent push"
         ticket.push(mirror, "worker", step, .Some(file.clone()))?
         assert (try ticket.push(mirror, "worker", step, .None)).is_err()
         assert git(remote, ["rev-parse","main"])? == tip
+        let dir = "${mirror.path}/ftll-claims"
+        let prior = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+        std.sys.Fs.write_durable("$dir/$prior","",.Stable)?
+        compact_claims(mirror)?
+        assert !std.sys.Fs.exists("$dir/$prior")? && !record_claim(dir,prior)?
         let duplicate = approve(mirror,"worker",step)?
         assert (try duplicate.push(mirror,"worker",step,.None)).is_err()
         let _ = git(worker, commit)?

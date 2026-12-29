@@ -26,8 +26,10 @@ and load, cordons machines and revokes the satellite device.
 An ambiguous create keeps its reservation after cancellation until the machine
 is found. After the provider's 24-hour idempotency window it needs manual
 reconciliation. A persisted pairing interrupted by a crash can require Retry.
-Detailed failure reporting and fleet controls remain. A failed drain may leave a
-machine cordoned. Verify old vault references before cutover. Use `contribute`
+Setup errors use the pinned script’s exit codes. The ledger reports provider
+failures without copying provider output. A failed drain restores only a
+cordon that this service installed. A new administrator edit supersedes that
+ownership. An ambiguous stop or deletion still reconciles before release. Verify old vault references before cutover. Use `contribute`
 for the admin fleet snapshot.
 
 Tests exercise lost replies and adoption, ID and owner changes, month splitting,

@@ -34,6 +34,7 @@ test "pending requests reserve spend and a lost create can be adopted only once"
         assert blocked is .None
         let lost: Option<Vec<str>> = try reconcile(db, "owner", now)
         assert lost is .None
+        assert db.optional("SELECT error FROM provision_intents WHERE request_id='a'",[])? == .Some("Provider check failed. Reply lost.")
         assert spend(db, now, true)? == 18000
         let vm = Vm { owner: "owner", intent: id, id: "vm", state: "running", status: "ready" }
         provide { Adopt(vm.clone()) } {

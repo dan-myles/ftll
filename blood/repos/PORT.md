@@ -9,7 +9,7 @@ authenticated routing and transport.
 | --- | --- | --- |
 | mod.rs, carry.rs | carry.blood, refresh.blood, fetch.blood, upstream.blood | Placement, queued clone and cancellation checks, existing checkouts, exact branch and PR tips, candidate refs and blob handoff. |
 | mirror.rs | mirror.blood | Bare mirrors, refresh timestamps and backoff, checked effective URLs, atomic fetch, branch and tag bundles, batch exclusions and selected extra refs. |
-| publish.rs | forward.blood, actions.blood, publish.blood, upstream.blood, review.blood | Forward scope, link generation, pinned source and target, single-use filesystem claim, ancestry and lease, PR lookup and creation. |
+| publish.rs | forward.blood, actions.blood, publish.blood, upstream.blood, review.blood | Forward scope, link generation, pinned source and target, single-use SQLite claim, ancestry and lease, PR lookup and creation. |
 | create.rs | github.blood, upstream.blood | Account selection, project and visibility checks, creation receipt, first push and identity recheck. |
 | github.rs, github/cache.rs | github.blood, cache.blood | Account-scoped HTTP interface, conditional REST reads, revision-guarded cache, expiry and storage limits. |
 | issues.rs, pulls.rs | graph.blood, pulls.blood, queries.blood | Issue search, pages and thread references, thread PR selector and checks. |
@@ -35,7 +35,9 @@ For actions which create a commit, the commit ID first becomes available
 on the authenticated satellite. The Construct checks it against the received
 bundle. A PR uses the forwarded text and must match the published revision.
 A lost push reply leaves the claim consumed. Review the remote before
-issuing a new request. Claims currently remain on disk.
+issuing a new request. The request IDs have no expiry. A unique digest index in each
+mirror keeps replay protection. Maintenance and publication both compact
+legacy claim files after the database commits.
 
 Tests exercise a local Git round trip with ftll.worktree, URL rewriting,
 changed approvals, duplicate use, concurrent upstream moves, changed PR heads,

@@ -1,0 +1,34 @@
+namespace ftll.builds
+
+// The wire names just a build. Derive the caller, project, destination and
+// environment from the current assignment and the thread's owning log.
+priv fn build_environment(db: ftll.store.Db, dir: str, link: view ftll.construct.Live,
+    machine: str, generation: u64, id: str) -> str
+    needs { ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Fs,std.sys.Random,std.sys.Clock }
+    fails { ftll.store.Error,ftll.construct.Rejected } {
+    let denied = ftll.construct.Rejected { code: "forbidden",message: "This build cannot receive an environment." }
+    link.check_origin(machine,generation)?
+    let rows = db.query("SELECT json,caller,spec FROM builds WHERE id=? AND host=? AND state IN ('syncing','running')",
+        [.Text(id.clone()),.Text(machine.clone())])?
+    if rows.len() != 1 { fail denied }
+    let build = decode(rows[0][0])?
+    if build.id != id || build.cancelling == .Some(true) || !(build.state is .Syncing | .Running) ||
+        build.host != .Some(ftll.protocol.MachineId { value: machine.clone() }) { fail denied }
+    let caller = rows[0][1].text()?
+    let spec = std.json.decode<ftll.protocol.BuildSpec>(rows[0][2].text()?) catch { _ => fail denied }
+    if !spec.has_secrets() || !spec.artifacts.is_empty() { fail denied }
+    let vars: Map<str,str> = Map.new()
+    for pair in spec.env { vars.insert(pair.first.clone(),pair.second.clone()) }
+    let vault = ftll.secrets.open(dir) catch { _ => fail denied }
+    defer ftll.secrets.close(move vault)
+    let who = ftll.vaults.agent(db,dir,caller,build.thread,machine,"build")?
+    if who.project != .Some(build.project.clone()) { fail denied }
+    link.check_origin(machine,generation)?
+    let current = get(db,id)?
+    if current.cancelling == .Some(true) || current.host != build.host || current.thread != build.thread ||
+        current.project != build.project || !(current.state is .Syncing | .Running) { fail denied }
+    let env = ftll.vaults.dispatch(db,vault,who,"build/$id",vars) catch { _ => fail denied }
+    defer ftll.vaults.clear_environment(move env)
+    link.check_origin(machine,generation)?
+    std.json.encode(env)
+}

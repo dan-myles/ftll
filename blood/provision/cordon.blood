@@ -1,0 +1,70 @@
+namespace ftll.provision
+
+// Save ownership and the previous machine override in the same transaction
+// as the fleet setting. An administrator writing that key takes ownership,
+// even if they choose the same value again.
+priv fn cordon_subject() -> ftll.construct.Subject {
+    ftll.construct.Subject {
+        name: "provision_cordons"
+        steps: [r#"CREATE TABLE provision_cordons(level TEXT PRIMARY KEY, previous TEXT);
+            CREATE TRIGGER provision_cordon_insert AFTER INSERT ON settings_values
+            WHEN NEW.key='fleet.cordon' BEGIN DELETE FROM provision_cordons WHERE level=NEW.level; END;
+            CREATE TRIGGER provision_cordon_update AFTER UPDATE ON settings_values
+            WHEN OLD.key='fleet.cordon' BEGIN DELETE FROM provision_cordons WHERE level=OLD.level; END;
+            CREATE TRIGGER provision_cordon_delete AFTER DELETE ON settings_values
+            WHEN OLD.key='fleet.cordon' BEGIN DELETE FROM provision_cordons WHERE level=OLD.level; END;"#]
+        commands: [],events: [],jobs: []
+    }
+}
+
+priv fn change_cordon(db: ftll.store.Db, machine: str, enabled: bool)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let level = ftll.protocol.settings.Level.Machine { machine: ftll.protocol.MachineId { value: machine.clone() } }
+    let location = std.json.encode(level)
+    let args: Vec<ftll.store.Value> = [.Text(location.clone())]
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if enabled {
+        let before = db.optional("SELECT value FROM settings_values WHERE key='fleet.cordon' AND level=?",args)?
+        if before == .Some("true") { db.commit()?; return }
+        if before.is_none() && db.integer("SELECT count(*) FROM settings_values",[])?.to_u64() >= ftll.protocol.settings.MAX_ENTRIES { fail .Invalid }
+        let old: ftll.store.Value = match before { .Some(value) => .Text(value.clone()), .None => .Null }
+        let _ = db.execute("INSERT OR REPLACE INTO settings_values VALUES('fleet.cordon',?,'true')",args)?
+        let _ = db.execute("INSERT INTO provision_cordons VALUES(?,?)",[.Text(location.clone()),old])?
+    } else {
+        let saved = db.query("SELECT previous FROM provision_cordons WHERE level=?",args)?
+        if saved.is_empty() { db.commit()?; return }
+        if saved[0][0] is .Null {
+            let _ = db.execute("DELETE FROM settings_values WHERE key='fleet.cordon' AND level=?",args)?
+        } else {
+            let _ = db.execute("UPDATE settings_values SET value=? WHERE key='fleet.cordon' AND level=?",[saved[0][0].clone(),.Text(location.clone())])?
+        }
+    }
+    db.batch("INSERT INTO settings_rev VALUES(1,1) ON CONFLICT(id) DO UPDATE SET rev=rev+1; COMMIT")?
+}
+
+test "release only the cordon installed by this drain, even after reopening" {
+    provide { ftll.store.Sqlite,std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let file = "${tmp.path()}/ledger.sqlite"
+        {
+            let db = ftll.store.connect(file,true)?
+            defer ftll.store.close(move db)
+            db.batch("CREATE TABLE settings_values(key TEXT,level TEXT,value TEXT,PRIMARY KEY(key,level)); CREATE TABLE settings_rev(id INTEGER PRIMARY KEY,rev INTEGER)")?
+            for step in cordon_subject().steps { db.batch(step)? }
+            change_cordon(db,"builder",true)?
+            change_cordon(db,"builder",true)?
+            assert db.integer("SELECT rev FROM settings_rev",[])? == 1
+        }
+        let db = ftll.store.connect(file,false)?
+        defer ftll.store.close(move db)
+        change_cordon(db,"builder",false)?
+        assert db.integer("SELECT count(*) FROM settings_values",[])? == 0
+        change_cordon(db,"builder",true)?
+        db.batch("UPDATE settings_values SET value='true'")?
+        change_cordon(db,"builder",false)?
+        assert db.integer("SELECT count(*) FROM settings_values WHERE value='true'",[])? == 1
+        assert db.integer("SELECT count(*) FROM provision_cordons",[])? == 0
+    }
+}

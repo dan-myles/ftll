@@ -27,8 +27,13 @@ for its lost deadline. A local ftll up with a second satellite took a queued bui
 second host, transferred a dirty checkout and returned both output lines,
 Ninja progress and the artifact digest. The test seeded the queue with submit.
 A test caller invoked the artifact tool and received the expected 17 bytes
-on the source machine. Full agent dispatch and live lane reconnection still
-need checks.
+on the source machine. An OpenCode stand-in then called the build tool through a real
+thread MCP session. A loopback proxy dropped the builder after the first log
+line. The builder finished offline. On reconnect the waiting call returned
+success and the agent retrieved the 17-byte artifact. Both log lines appeared
+exactly once. The build.secrets uplink checks the link generation, host,
+current thread and project, cancellation and stored spec before the vault
+authorizes one delivery. A private build then used a synthetic value scoped to the builder, worker and project. The vault recorded exactly one dispatch and one use.
 
 Use `ftll.builds.register` to keep the shared schema at Rust version 1.
 The separate `build_tails` subject takes ownership of the original Blood

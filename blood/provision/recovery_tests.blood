@@ -85,3 +85,49 @@ test "a busy drain keeps its original deadline through health and provider updat
         }
     }
 }
+
+priv layer Draining(db: ftll.store.Db): Satellites needs { ftll.store.Sqlite } {
+    fn version() -> str { "fixture" }
+    fn verified() -> Pins fails { ftll.construct.Rejected } { fail refuse("Unexpected download.") }
+    fn pair(_machine: str,_roles: Vec<str>,_ttl: u64) -> str fails { ftll.construct.Rejected } { fail refuse("Unexpected pairing.") }
+    fn inspect(_machine: str) -> View fails { ftll.construct.Rejected } {
+        View { registered: true,online: true,ftll: "fixture",opencode: OPENCODE,healthy: true,busy: 0 }
+    }
+    fn cordon(machine: str,enabled: bool) fails { ftll.construct.Rejected } {
+        change_cordon(db,machine,enabled) catch { _ => fail refuse("Cordon error.") }
+    }
+    fn forget(_machine: str) fails { ftll.construct.Rejected } { fail refuse("Unexpected removal.") }
+}
+
+priv layer DeniedStop(move vm: Vm): Provider {
+    fn setup(_observed: Vm,_stdin: str) fails { ftll.construct.Rejected } { fail refuse("Unexpected setup.") }
+    fn owned(_owner: str) -> Vec<Vm> fails { ftll.construct.Rejected } { [vm.clone()] }
+    fn get(_id: str) -> Option<Vm> fails { ftll.construct.Rejected } { .Some(vm.clone()) }
+    fn create(_key: str,_spec: Spec) -> Vm fails { ftll.construct.Rejected } { fail refuse("Unexpected create.") }
+    fn change(_before: Vm,op: str,_ttl: u64) -> Vm fails { ftll.construct.Rejected } {
+        assert op == "stop"
+        fail ftll.construct.Rejected { code: "change_refused",message: "Boat refused this key or permission." }
+    }
+}
+
+test "a refused stop restores scheduling while keeping the rental on the ledger" {
+    provide { std.sys.Host,ftll.store.Sqlite } {
+        let subjects = ftll.construct.Subjects.new()
+        register(mut subjects)?
+        let db = ftll.construct.open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        set_guard(db,defaults())?
+        db.batch("UPDATE provision_providers SET secret='fixture'")?
+        let now: i64 = 1706743800000
+        let id = record(db,"owner","one",.Add { provider: "boat",size: "small" },now)?
+        db.batch("UPDATE provision_intents SET machine=json_extract(spec,'$.name'),op='drain',provider_id='vm',provider_state='running',provider_status='draining for stop',health='healthy'")?
+        let vm = Vm { id: "vm",intent: id,owner: "owner",state: "running",status: "ready" }
+        provide { LocalRuntime("",now),Draining(db),DeniedStop(move vm) } {
+            let status: Option<()> = try poll(db)
+            assert status.is_none()
+            assert db.integer("SELECT count(*) FROM provision_intents WHERE op IS NULL AND provider_state='running' AND error LIKE 'Boat refused%'",[])? == 1
+            assert db.integer("SELECT rev FROM settings_rev",[])? == 2
+            assert db.integer("SELECT count(*) FROM settings_values WHERE key='fleet.cordon'",[])? == 0
+        }
+    }
+}

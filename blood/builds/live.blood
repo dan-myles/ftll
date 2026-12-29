@@ -40,10 +40,14 @@ pub layer Routed(db: ftll.store.Db, dir: str, live: view ftll.construct.Live): F
 }
 
 pub fn serve_work(dir: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str
-    needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    needs { ftll.secrets.Sodium, ftll.store.Sqlite, std.sys.Clock, std.sys.Random, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
     let .Some(link) = live else { fail refused("No construct link for builds.") }
     let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail refused("Cannot open the build queue.") }
     defer ftll.store.close(move db)
+    if work is .Uplink { machine,generation,tag: "build.secrets",json,.. } {
+        let .Ok(.BuildSecrets { build }) = try std.json.decode<ftll.protocol.machine.Request>(json) else { fail refused("Invalid build request.") }
+        return build_environment(db,dir,link,machine,generation,build) catch { _ => fail refused("Cannot supply this build environment.") }
+    }
     provide { Routed(db,dir,link) } {
         if work is .Job { name: "place" } {
             tick(db,dir,link) catch { ftll.construct.Rejected { code,message } => fail ftll.construct.Rejected { code,message }, _ => fail refused("Cannot update the build queue.") }

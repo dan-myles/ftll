@@ -14,8 +14,9 @@ for SSH work, and use `contribute(mut snapshot,jobs(state))` for admin views.
 The connect job runs one queued add or one due reconnect. The broker checks
 the registered machine and owns the child. Only a successful registration
 is saved. Removal writes the updated settings before asking the broker to
-detach. Service installs use a five-minute pairing for the chosen machine. Byte-level copy progress and full diagnostic
-parity remain.
+detach. Service installs use a five-minute pairing for the chosen machine. Host key, identity, DNS, network, configuration, copy and service failures
+have local remedies. Remote output stays private. Byte-level copy progress
+and suggested shell commands remain unimplemented.
 
 The parser test rejects malformed and duplicate fields. A temporary loopback
 OpenSSH server exercised probe, copy of a harmless fixture through a quoted

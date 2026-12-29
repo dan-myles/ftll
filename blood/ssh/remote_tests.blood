@@ -8,3 +8,10 @@ test "probe refuses injected machine names, duplicate keys and partial output" {
     }
     assert quote("a'b") == r#"'a'"'"'b'"#
 }
+
+test "SSH failures give local instructions without echoing remote diagnostics" {
+    let error = diagnose(probe_failure("Private banner. Too many authentication failures"))
+    assert error.problem is .AuthRefused && error.fix.contains("IdentitiesOnly")
+    assert error.said.is_none() && !std.json.encode(error).contains("Private banner")
+    assert diagnose(probe_failure("WARNING: REVOKED HOST KEY DETECTED!")).problem is .HostKey
+}

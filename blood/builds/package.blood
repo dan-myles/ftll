@@ -2,6 +2,8 @@ Package {
     name: "ftll.builds"
     ffi: Ffi {}
     deps: [
+        Dep { name: "ftll.vaults", allow_ffi: true }
+        Dep { name: "ftll.secrets", allow_ffi: true }
         Dep { name: "ftll.construct", allow_ffi: true }
         Dep { name: "ftll.store", allow_ffi: true }
         Dep { name: "ftll.link", allow_ffi: true }

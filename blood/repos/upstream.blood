@@ -19,7 +19,7 @@ priv fn receive(m: Mirror, machine: ftll.protocol.MachineId, source: str, commit
 }
 
 pub fn Actions.publish(mut actions: Actions, generation: u64, machine: ftll.protocol.MachineId, step: ftll.protocol.Publish, serial: str)
-    -> ftll.protocol.GitActionDone needs { Checkouts, GitHub, std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    -> ftll.protocol.GitActionDone needs { Checkouts, GitHub, std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl, ftll.store.Sqlite } fails { ftll.construct.Rejected } {
     if actions.machine != machine.value || actions.generation != generation { fail reject("Satellite link changed.") }
     let project = Checkouts.checkout(machine,step.thread)?
     let .Some(key) = project.repo else { fail reject("Missing managed repository.") }

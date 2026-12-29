@@ -191,6 +191,8 @@ pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.c
                 if (try Checkouts.lock(key)).is_err() { continue }
                 defer Checkouts.unlock(key)
                 let .Ok(m) = try open(dir,url) else { continue }
+                let compacted: Option<()> = try compact_claims(m)
+                if compacted.is_none() { failed = true }
                 if (try refresh(m,false)).is_err() { failed = true }
             }
             if failed { fail reject("Some repository mirrors could not refresh.") }

@@ -46,7 +46,7 @@ pub fn Actions.take(mut actions: Actions, generation: u64, machine: ftll.protoco
 }
 
 pub fn Actions.pull(mut actions: Actions, generation: u64, machine: ftll.protocol.MachineId, m: Mirror, step: ftll.protocol.Publish)
-    -> ftll.protocol.ThreadPr needs { GitHub, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    -> ftll.protocol.ThreadPr needs { GitHub, std.sys.Fs, ftll.link.OpenSsl, ftll.store.Sqlite } fails { ftll.construct.Rejected } {
     if generation != actions.generation || machine.value != actions.machine { fail reject("This satellite link was replaced.") }
     let .Some(p) = actions.pending.get_cloned(step.request.value) else { fail reject("No pending action.") }
     let .Some(input) = p.text else { fail reject("No approved pull request.") }

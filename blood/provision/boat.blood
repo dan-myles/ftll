@@ -187,7 +187,20 @@ pub layer Boat: Provider needs { Transport } {
             if running.as_bool() == .Some(false) {
                 let code = state.get("exitCode") ?? .Null
                 let timeout = state.get("timedOut") ?? .Null
-                if code.as_u64() != .Some(0) || timeout.as_bool() == .Some(true) { fail refuse("Boat satellite setup failed.") }
+                if timeout.as_bool() == .Some(true) { fail refuse("Boat setup timed out.") }
+                // Only our pinned script's exit codes cross the trust boundary.
+                // Boat output can contain credentials or arbitrary terminal text.
+                match code.as_u64() {
+                    .Some(0) => ()
+                    .Some(40) => fail refuse("Boat could not download the pinned release.")
+                    .Some(41) => fail refuse("The FTLL download failed checksum verification.")
+                    .Some(42) => fail refuse("Boat could not verify or unpack OpenCode.")
+                    .Some(43) => fail refuse("The installed OpenCode version does not match the release.")
+                    .Some(44) => fail refuse("The satellite could not join. Check logs/join.log on the rental.")
+                    .Some(45) => fail refuse("The satellite service could not start. Check user systemd on the rental.")
+                    .Some(46) => fail refuse("The FTLL release archive is missing its executable.")
+                    _ => fail refuse("Boat satellite setup failed. Check the rental logs.")
+                }
                 return
             }
         }

@@ -26,7 +26,7 @@ priv fn fleet_view(db: ftll.store.Db, live: ftll.construct.Live, machine: str) -
     view_
 }
 
-pub layer RentedFleet(db: ftll.store.Db,dir: str,live: view ftll.construct.Live): Satellites
+pub layer RentedFleet(db: ftll.store.Db,_dir: str,live: view ftll.construct.Live): Satellites
     needs { ftll.store.Sqlite,std.sys.Clock,std.sys.Random,std.sys.Env,std.sys.Process,ftll.release.Verify } {
     fn version() -> str { ftll.link.VERSION.clone() }
     fn verified() -> Pins fails { ftll.construct.Rejected } {
@@ -41,13 +41,7 @@ pub layer RentedFleet(db: ftll.store.Db,dir: str,live: view ftll.construct.Live)
         fleet_view(db,live,machine) catch { _ => fail refuse("Cannot check the rental in the fleet.") }
     }
     fn cordon(machine: str, enabled: bool) fails { ftll.construct.Rejected } {
-        let level = ftll.protocol.settings.Level.Machine { machine: ftll.protocol.MachineId { value: machine.clone() } }
-        let settings = ftll.construct.settings(db) catch { _ => fail refuse("Cannot read the fleet settings.") }
-        if settings.get(ftll.protocol.fleet.CORDON,level) is .Some(saved) && saved.as_bool() == .Some(enabled) { return }
-        let command = ftll.protocol.settings.Command.Set { key: ftll.protocol.fleet.CORDON.clone(),level,
-            value: .Some(.Bool { value: enabled }),expect: .Some(settings.rev) }
-        let request = std.Uuid.v4() catch { _ => fail refuse("Cannot identify the cordon change.") }
-        let _ = ftll.construct.settings_request(db,dir,"provision-cordon-${request.text()}",command,now_ms()) catch { _ => fail refuse("Cannot change the rental cordon.") }
+        change_cordon(db,machine,enabled) catch { _ => fail refuse("Cannot change the rental cordon.") }
     }
     fn forget(machine: str) fails { ftll.construct.Rejected } {
         let ids = db.strings("SELECT id FROM devices WHERE role='satellite' AND name=?",[.Text(machine.clone())]) catch { _ => fail refuse("Cannot find the rental device.") }

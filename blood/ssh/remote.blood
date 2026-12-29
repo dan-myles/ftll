@@ -106,19 +106,29 @@ priv fn parse(out: str, chosen: Option<str>) -> Probe fails { ftll.construct.Rej
     Probe { triple: "$arch-$os", name, sha256: digest, version }
 }
 
+// Classify the bounded diagnostic without returning server banners,
+// filesystem paths, terminal escapes or authentication details.
+priv fn probe_failure(stderr: str) -> ftll.construct.Rejected {
+    let said = std.text.ascii_lower_str(stderr)
+    if said.contains("host key verification failed") || said.contains("remote host identification has changed") ||
+        said.contains("host key is known for") || said.contains("revoked host key") { return bad("SSH host key verification failed.") }
+    if said.contains("too many authentication failures") { return bad("SSH tried too many identities.") }
+    if said.contains("permission denied") || said.contains("authentication failed") { return bad("SSH login refused.") }
+    if said.contains("could not resolve hostname") { return bad("SSH could not resolve the host name.") }
+    if said.contains("connection refused") { return bad("The SSH port refused the connection.") }
+    if said.contains("timed out") { return bad("SSH timed out while checking the remote machine.") }
+    if said.contains("no route to host") || said.contains("network is unreachable") { return bad("There is no network route to the SSH host.") }
+    if said.contains("bad configuration option") || said.contains("bad owner or permissions") { return bad("SSH rejected the local configuration.") }
+    bad("SSH could not reach the machine.")
+}
+
 pub fn probe(remote: Kept, name: Option<str>) -> Probe needs { std.sys.Env, std.sys.Process } fails { ftll.construct.Rejected } {
     let cmd = command(remote,PROBE_SCRIPT,[],45)?
     let out = std.sys.run_bytes(cmd,65536) catch { _ => fail bad("Cannot run SSH.") }
     if out.timed_out { fail bad("SSH timed out while checking the remote machine.") }
     if out.truncated { fail bad("SSH probe output exceeded 64 KiB.") }
     if out.status != (.Code { code: 0 }) {
-        let said = std.text.ascii_lower_str(std.text.from_utf8_lossy(out.stderr))
-        if said.contains("host key verification failed") || said.contains("remote host identification has changed") { fail bad("SSH host key verification failed.") }
-        if said.contains("permission denied") { fail bad("SSH login refused.") }
-        if said.contains("could not resolve hostname") { fail bad("SSH could not resolve the host name.") }
-        if said.contains("connection refused") { fail bad("The SSH port refused the connection.") }
-        if said.contains("connection timed out") { fail bad("SSH timed out while checking the remote machine.") }
-        fail bad("SSH could not reach the machine.")
+        fail probe_failure(std.text.from_utf8_lossy(out.stderr))
     }
     let text = std.text.from_utf8(out.stdout) catch { _ => fail bad("Invalid SSH output.") }
     parse(text,name)?

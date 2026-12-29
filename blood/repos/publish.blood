@@ -16,7 +16,7 @@ priv fn approve(m: Mirror, machine: str, step: ftll.protocol.Publish) -> Approva
     Approval { directory: m.path.clone(), machine: machine.clone(), url: m.url.clone(), step: step.clone(), expected: m.tip(step.branch)? }
 }
 
-priv fn receive_approved(approval: Approval, m: Mirror, authenticated: str, step: ftll.protocol.Publish, bundle: Option<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+priv fn receive_approved(approval: Approval, m: Mirror, authenticated: str, step: ftll.protocol.Publish, bundle: Option<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl, ftll.store.Sqlite } fails { ftll.construct.Rejected } {
     if approval.directory != m.path || authenticated != approval.machine || step != approval.step || m.url != approval.url {
         fail reject("No matching publish approval.")
     }
@@ -75,7 +75,7 @@ pub fn Mirror.push_pinned(m: Mirror, branch: str, expected: str, commit: str)
 }
 
 pub fn Approval.push(approval: Approval, m: Mirror, authenticated: str, step: ftll.protocol.Publish, bundle: Option<str>)
-    needs { std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl, ftll.store.Sqlite } fails { ftll.construct.Rejected } {
     receive_approved(approval,m,authenticated,step,bundle)?
     check_review(approval,m)?
     send_approved(approval,m)?
@@ -85,7 +85,7 @@ pub fn Publication.repository(p: Publication) -> ftll.protocol.RepoKey { p.repo.
 
 priv fn first_push(p: Publication, m: Mirror, machine: ftll.protocol.MachineId, project: ftll.protocol.ProjectId,
     request: ftll.protocol.RequestId, branch: str, commit: str, bundle: Option<str>,generation: u64,serial: str)
-    needs { GitHub, Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    needs { GitHub, Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs, ftll.link.OpenSsl, ftll.store.Sqlite } fails { ftll.construct.Rejected } {
     let authenticated = machine.value
     if p.machine != authenticated || p.project != project.value || p.request != request.value ||
         p.repo != m.key || m.url != "https://${p.repo.as_str()}.git" { fail reject("Mismatched publication.") }
@@ -98,16 +98,47 @@ priv fn first_push(p: Publication, m: Mirror, machine: ftll.protocol.MachineId, 
     send_approved(approval,m)?
 }
 
-// Exclusive creation also covers cloned tickets and simultaneous workers.
+// Request IDs have no expiry. Retain just the digest in a unique index.
 // Keep the claim on failure. A lost push response has an unknown outcome.
 priv fn claim(m: Mirror, machine: str, request: str, phase: str)
-    needs { std.sys.Fs, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    needs { std.sys.Fs, ftll.link.OpenSsl, ftll.store.Sqlite } fails { ftll.construct.Rejected } {
     let parts: Vec<str> = [machine.clone(),request.clone(),phase.clone()]
     let identity = std.json.encode(parts)
     let digest = ftll.link.sha256(std.bytes.of_str(identity)) catch { _ => fail reject("Cannot identify publish request.") }
     let dir = "${m.path}/ftll-claims"
     std.sys.Fs.make_dir_all(dir) catch { _ => fail reject("Cannot record approval.") }
-    let fd = std.sys.Fs.open("$dir/${std.enc.hex_str(digest)}",.ReadWriteCreateNew) catch { _ => fail reject("Cannot claim this approval again.") }
-    defer std.sys.Fs.close_quiet(move fd)
-    std.sys.Fs.sync(fd,.Stable) catch { _ => fail reject("Cannot save approval.") }
+    let used = record_claim(dir,std.enc.hex_str(digest)) catch { _ => fail reject("Cannot save approval.") }
+    if !used { fail reject("Cannot claim this approval again.") }
+}
+
+// Import loose claims before removing them. A crash during migration leaves
+// either representation sufficient to reject the same request on restart.
+priv fn record_claim(dir: str, digest: str) -> bool needs { std.sys.Fs,ftll.store.Sqlite }
+    fails { std.sys.IoError,ftll.store.Error } {
+    let db = ftll.store.connect("$dir/used.sqlite",true)?
+    defer ftll.store.close(move db)
+    db.batch("PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS spent(digest TEXT PRIMARY KEY) WITHOUT ROWID; BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let loose: Vec<str> = []
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.kind != .File || entry.name.len() != 64 || !oid(entry.name) { continue }
+        let _ = db.execute("INSERT OR IGNORE INTO spent VALUES(?)",[.Text(entry.name.clone())])?
+        loose.push(entry.name.clone())
+    }
+    let claimed = !digest.is_empty() && db.execute("INSERT OR IGNORE INTO spent VALUES(?)",[.Text(digest.clone())])? == 1
+    db.commit()?
+    for name in loose { std.sys.Fs.remove("$dir/$name") ?? () }
+    claimed
+}
+
+// Compact old mirrors during maintenance even if no further push is made.
+priv fn compact_claims(m: Mirror) needs { std.sys.Fs,ftll.store.Sqlite } fails { std.sys.IoError,ftll.store.Error } {
+    let dir = "${m.path}/ftll-claims"
+    if !std.sys.Fs.exists(dir)? { return }
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.kind == .File && entry.name.len() == 64 && oid(entry.name) {
+            let _ = record_claim(dir,"")?
+            return
+        }
+    }
 }

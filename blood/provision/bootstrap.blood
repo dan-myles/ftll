@@ -61,7 +61,7 @@ priv fn bootstrap(db: ftll.store.Db, id: str, provider: str, spec: Spec, now: i6
         let health = if !state.online { "offline" }
             else if state.healthy && state.ftll == Satellites.version() && state.opencode == OPENCODE { "healthy" }
             else { "degraded" }
-        let _ = db.execute("UPDATE provision_intents SET machine=?2,health=?3,op=CASE WHEN ?3='healthy' AND op IN ('create','bootstrap','resume') THEN NULL ELSE op END,error=CASE WHEN ?3!='healthy' THEN error END,updated_at=CASE WHEN op='drain' THEN updated_at ELSE ?4 END WHERE id=?1 AND provider_state='running' AND coalesce(op,'') NOT IN ('delete','cancel')", [.Text(id.clone()),.Text(machine.clone()),.Text(health),.Integer(now)])?
+        let _ = db.execute("UPDATE provision_intents SET machine=?2,health=?3,op=CASE WHEN ?3='healthy' AND op IN ('create','bootstrap','resume') THEN NULL ELSE op END,error=CASE WHEN ?3!='healthy' OR coalesce(op,'') NOT IN ('create','bootstrap','resume') THEN error END,updated_at=CASE WHEN op='drain' THEN updated_at ELSE ?4 END WHERE id=?1 AND provider_state='running' AND coalesce(op,'') NOT IN ('delete','cancel')", [.Text(id.clone()),.Text(machine.clone()),.Text(health),.Integer(now)])?
         return
     }
     let rows = db.query("SELECT duties FROM provision_intents WHERE id=? AND op='bootstrap' AND health='pending' AND provider_state='running' AND error IS NULL", [.Text(id.clone())])?
@@ -76,9 +76,9 @@ priv fn bootstrap(db: ftll.store.Db, id: str, provider: str, spec: Spec, now: i6
     if db.execute("UPDATE provision_intents SET health='pairing',updated_at=? WHERE id=? AND health='pending' AND op='bootstrap' AND provider_state='running'", [.Integer(now),.Text(id.clone())])? != 1 { return }
     let .Some(owner) = spec.labels.get_cloned("ftll.commander") else { fail refuse("Missing Boat owner.") }
     Provider.setup(Vm { id: provider.clone(), intent: id.clone(), owner, state: "running", status: "ready" },body) catch {
-        _ => {
-            let _ = db.execute("UPDATE provision_intents SET error='Setup was interrupted. Check the satellite before retrying.' WHERE id=? AND op='bootstrap'", [.Text(id.clone())])?
-            fail refuse("Satellite setup failed.")
+        ftll.construct.Rejected { message,.. } => {
+            let _ = db.execute("UPDATE provision_intents SET error=? WHERE id=? AND op='bootstrap'", [.Text(message.clone()),.Text(id.clone())])?
+            fail refuse(message)
         }
     }
 }
@@ -131,8 +131,8 @@ priv fn update_health(db: ftll.store.Db, owner: str, now: i64) needs { ftll.stor
         let .Text(data) = row[2] else { fail ftll.store.Error.Invalid }
         let spec = std.json.decode<Spec>(data) catch { _ => fail ftll.store.Error.Invalid }
         bootstrap(db,id,provider,spec,now) catch {
-            ftll.construct.Rejected { .. } => {
-                let _ = db.execute("UPDATE provision_intents SET error=coalesce(error,'Unable to verify the satellite. Check setup before retrying.') WHERE id=? AND op='bootstrap'", [.Text(id.clone())])?
+            ftll.construct.Rejected { message,.. } => {
+                let _ = db.execute("UPDATE provision_intents SET error=coalesce(error,?) WHERE id=? AND op='bootstrap'", [.Text(message.clone()),.Text(id.clone())])?
             }
             _ => ?
         }

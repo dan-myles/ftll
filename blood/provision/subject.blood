@@ -26,6 +26,7 @@ pub fn register(mut all: ftll.construct.Subjects) fails { ftll.construct.Rejecte
     })?
     all.register(subject())?
     all.register(poll_subject())?
+    all.register(cordon_subject())?
     // Record the transition in the same transaction as the intent. Polls
     // that only change timestamps do not add entries. Never copy job output.
     all.register(ftll.construct.Subject {

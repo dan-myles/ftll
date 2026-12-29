@@ -32,6 +32,7 @@ priv fn maintain(db: ftll.store.Db, owner: str, now: i64) needs { ftll.store.Sql
         let machine = spec.satellite.clone().unwrap_or(spec.name.clone())
         if row[3] is .Text(state) && state == "deleted" {
             Satellites.forget(machine)?
+            Satellites.cordon(machine,false)?
             let _ = db.execute("UPDATE provision_intents SET error=NULL WHERE id=? AND provider_state='deleted'",[.Text(id.clone())])?
             continue
         }
@@ -57,6 +58,7 @@ priv fn drain_pending(db: ftll.store.Db, owner: str) needs { ftll.store.Sqlite, 
             .Text("draining for stop") => "stop"
             .Text("draining for delete") => "delete"
             _ => {
+                if row[1] is .Text(machine) && (try Satellites.cordon(machine,false)).is_err() { continue }
                 let _ = db.execute("UPDATE provision_intents SET op=NULL,error='Drain interrupted. Review before trying again.' WHERE id=? AND op='drain'",[.Text(id.clone())])?
                 continue
             }
@@ -65,7 +67,10 @@ priv fn drain_pending(db: ftll.store.Db, owner: str) needs { ftll.store.Sqlite, 
             // A slow drain must not delay another machine's stop deadline.
             // updated_at records the start even across provider observations.
             let .Integer(started) = row[3] else { fail ftll.store.Error.Invalid }
-            if (try Satellites.cordon(machine,true)).is_err() { continue }
+            if (try Satellites.cordon(machine,true)).is_err() {
+                let _ = db.execute("UPDATE provision_intents SET error='Could not cordon this machine. Check fleet settings.' WHERE id=? AND op='drain'",[.Text(id.clone())])?
+                continue
+            }
             if Runtime.now() < started + 3600000 {
                 let .Ok(info) = try Satellites.inspect(machine) else { continue }
                 if !info.online || info.busy > 0 { continue }

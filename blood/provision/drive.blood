@@ -41,7 +41,7 @@ priv fn observe(db: ftll.store.Db, vm: Vm, now: i64) needs { ftll.store.Sqlite }
         }
     }
     let stop: ftll.store.Value = match vm.stops_at { .Some(t) => .Integer(t), .None => .Null }
-    let _ = db.execute("UPDATE provision_intents SET provider_id=?2,provider_state=?3,error=CASE WHEN ?3='deleted' THEN 'Satellite removal pending' WHEN error='Provider state could not be confirmed. Check Boat before retrying.' THEN NULL ELSE error END,provider_status=CASE WHEN op='drain' THEN provider_status ELSE ?4 END,stops_at=?5,updated_at=CASE WHEN op='drain' THEN updated_at ELSE ?6 END,last_session_ms=CASE WHEN NOT ?7 AND running_since IS NOT NULL THEN ?6-running_since ELSE last_session_ms END,running_since=CASE WHEN ?7 THEN coalesce(running_since,?6) END,health=CASE WHEN NOT ?7 AND health NOT IN ('pending','pairing') THEN 'offline' ELSE health END,op=CASE WHEN ?3='deleted' THEN NULL WHEN op='cancel' THEN op WHEN op IN ('create','bootstrap') AND ?3='running' THEN 'bootstrap' WHEN op IN ('create','bootstrap') AND ?3 IN ('stopped','errored') THEN NULL WHEN op='resume' AND ?3='running' AND health='pending' THEN 'bootstrap' WHEN op='stop' AND ?3='stopped' THEN NULL ELSE op END WHERE id=?1", [.Text(vm.intent.clone()),.Text(vm.id.clone()),.Text(vm.state.clone()),.Text(vm.status.clone()),stop,.Integer(now),.Integer(if billed { 1 } else { 0 })])?
+    let _ = db.execute("UPDATE provision_intents SET provider_id=?2,provider_state=?3,error=CASE WHEN ?3='deleted' THEN 'Satellite removal pending' WHEN error LIKE 'Provider check failed.%' OR error='Provider state could not be confirmed. Check Boat before retrying.' THEN NULL ELSE error END,provider_status=CASE WHEN op='drain' THEN provider_status ELSE ?4 END,stops_at=?5,updated_at=CASE WHEN op='drain' THEN updated_at ELSE ?6 END,last_session_ms=CASE WHEN NOT ?7 AND running_since IS NOT NULL THEN ?6-running_since ELSE last_session_ms END,running_since=CASE WHEN ?7 THEN coalesce(running_since,?6) END,health=CASE WHEN NOT ?7 AND health NOT IN ('pending','pairing') THEN 'offline' ELSE health END,op=CASE WHEN ?3='deleted' THEN NULL WHEN op='cancel' THEN op WHEN op IN ('create','bootstrap') AND ?3='running' THEN 'bootstrap' WHEN op IN ('create','bootstrap') AND ?3 IN ('stopped','errored') THEN NULL WHEN op='resume' AND ?3='running' AND health='pending' THEN 'bootstrap' WHEN op='stop' AND ?3='stopped' THEN NULL ELSE op END WHERE id=?1", [.Text(vm.intent.clone()),.Text(vm.id.clone()),.Text(vm.state.clone()),.Text(vm.status.clone()),stop,.Integer(now),.Integer(if billed { 1 } else { 0 })])?
     db.commit()?
 }
 
@@ -83,8 +83,14 @@ pub fn reconcile(db: ftll.store.Db, owner: str, now: i64) -> Vec<str> needs { ft
     for row in rows {
         let .Text(id) = row[0] else { fail refuse("Invalid intent.") }
         reconcile_one(db,owner,now,id,row,listed) catch {
-            ftll.construct.Rejected { .. } => {
-                let _ = db.execute("UPDATE provision_intents SET error='Provider state could not be confirmed. Check Boat before retrying.' WHERE id=? AND provider_state!='deleted' AND error IS NULL",[.Text(id.clone())])?
+            ftll.construct.Rejected { code: "change_refused",message } => {
+                // A definitive rejection ends the requested operation. A
+                // timeout or lost reply still needs reconciliation.
+                let _ = db.execute("UPDATE provision_intents SET op=NULL,error=? WHERE id=? AND provider_state='running' AND op IN ('stop','delete')",[.Text(message.clone()),.Text(id.clone())])?
+                failed = true
+            }
+            ftll.construct.Rejected { message,.. } => {
+                let _ = db.execute("UPDATE provision_intents SET error=? WHERE id=? AND provider_state!='deleted' AND (error IS NULL OR error LIKE 'Provider check failed.%')",[.Text("Provider check failed. $message"),.Text(id.clone())])?
                 failed = true
             }
             _ => ?

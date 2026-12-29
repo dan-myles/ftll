@@ -72,8 +72,12 @@ priv layer MockCommands: Transport {
         }
         if method == "POST" && path == "/sandboxes/bx_23456789/commands" {
             assert body.contains("bash -s") && body.contains("stdin")
+            if body.contains("checksum") { return .Some(r#"{"processId":43}"#) }
             if body.contains("invalid") { return .Some(r#"{"processId":"../unexpected"}"#) }
             return .Some(r#"{"processId":42}"#)
+        }
+        if method == "GET" && path == "/sandboxes/bx_23456789/commands/43" {
+            return .Some(r#"{"running":false,"exitCode":41,"stderr":"untrusted diagnostic"}"#)
         }
         if method == "GET" && path == "/sandboxes/bx_23456789/commands/42" {
             return .Some(r#"{"running":false,"exitCode":0}"#)
@@ -88,5 +92,7 @@ test "only a validated process id can be polled during setup" {
         Provider.setup(vm,"fixture")?
         let .Err(why) = try Provider.setup(vm,"invalid") else { fail refuse("Invalid process accepted.") }
         assert why.message.contains("Invalid Boat process")
+        let .Err(failure) = try Provider.setup(vm,"checksum") else { fail refuse("Invalid download accepted.") }
+        assert failure.message.contains("checksum") && !failure.message.contains("untrusted")
     }
 }
