@@ -11,6 +11,7 @@ pub struct HubArea {
     manage: bool = false
     goal: str = ""
     confirm_stop: bool = false
+    groups: HubThreads = HubThreads {}
     activity: ActivityCache = ActivityCache {}
     dream: DreamReview = DreamReview {}
     rules: ProjectRules = ProjectRules {}
@@ -40,7 +41,7 @@ pub enum HubMsg {
     Start(ftll.protocol.ProjectId)
     Initialize(ftll.protocol.ProjectId)
     Activity(u64, u64)
-    Workers(u64)
+    ToggleThreads(u64)
     Choose
     Project(ftll.protocol.ProjectId)
     ProjectMemory(ftll.protocol.ProjectId, bool)
@@ -119,7 +120,9 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             app.hub.timed_out = false
             cmds.send(.Preferences(.Connection(.Retry)))
         }
-        .Workers(start) => app.hub.activity.workers = start
+        .ToggleThreads(group) => {
+            if !app.hub.groups.open.remove(group) { let _ = app.hub.groups.open.insert(group) }
+        }
         .Activity(filter, offset) => { app.hub.activity.dirty = app.hub.activity.dirty || filter != app.hub.activity.filter; app.hub.activity.filter = filter; app.hub.activity.offset = offset }
         .Choose => app.hub.choosing = !app.hub.choosing
         .Project(project) | .ProjectMemory(project, _) => {
@@ -201,7 +204,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             app.hub.choosing = false
             app.hub.ticket = .None
             app.hub.activity.offset = 0
-            app.hub.activity.workers = 0
+            app.hub.groups = HubThreads {}
             app.hub.activity.lanes_dirty = true
             app.hub.activity.dirty = true
             app.hub.activity.filter = 0
@@ -346,6 +349,7 @@ priv fn hub_area_commands(app: App, mut entries: Vec<CommandEntry>) {
 priv fn hub_area_receive(mut app: App, input: AreaInput) {
     match input {
         .Shell(_) => {
+            app.hub.groups.dirty = true
             app.hub.home_dirty = true
             app.hub.studio.dirty = true
             if app.hub.feed == 0 {
@@ -356,6 +360,7 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
         .Thread(snapshot) => remember_turns(mut app.hub.activity, snapshot)
         .Sidebar(record) => {
             if record.event is .Core(.ItemTextAppended | .ItemUpserted) { return }
+            app.hub.groups.dirty = true
             app.hub.home_dirty = true
             app.hub.studio.dirty = true
         }
@@ -363,6 +368,7 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             hub_notices(mut app, value)
             hub_focus(mut app.transcript, value.is_pm(app.thread), app.hub.all_activity)
             side_hubs(mut app.side, value)
+            app.hub.groups.dirty = true
             app.hub.home_dirty = true
             app.hub.activity.lanes_dirty = true
             app.hub.activity.dirty = true
@@ -452,6 +458,11 @@ priv fn hub_area_apply(mut app: App, event: ftll.protocol.Event) {
 }
 priv fn hub_area_prepare(mut app: App, _host: u64, width: f32, _height: f32) -> bool {
     app.hub.width = std.num.max(width, 128.0)
+    if app.hub.groups.dirty && app.nav.page is .Some(page) && page.area == .Hub && page.path == "threads" {
+        app.hub.groups.dirty = false
+        app.hub.groups.rows = project_threads(app.side.list, app.hub.snapshot, app.hub.project)
+        return true
+    }
     let overview = app.nav.panel is .Some(panel) && panel.area == .Hub
     let history = app.nav.page is .Some(page) && page.area == .Hub && (page.path == "history" || page.path == "overview")
     if app.hub.activity.dirty && (overview || history) {
@@ -610,7 +621,7 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
     if path == "overview" && app.hub.manage { hub_manage(app, mut v); return }
     for hub in app.hub.snapshot.hubs {
         if hub.project != app.hub.project { continue }
-        if path == "threads" { hub_workers(app, mut v, hub, true); return }
+        if path == "threads" { hub_threads(app, mut v); return }
         if path == "chat" {
             if hub.pm is .Some(id) { ftll.design.button(mut v, t, "chat", "Open swarm chat", .WatchThread(id.clone())) }
             else { ftll.design.label(mut v, t, "empty", "The swarm has no active chat.", ftll.design.TEXT_UI, t.ink2) }
@@ -663,7 +674,7 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
                 ftll.design.button(mut v, t, "inbox", "Inbox", .Navigate(Route { area: .Hub, path: "inbox" }))
             }
         }
-        hub_workers(app, mut v, hub, false)
+        hub_workers(app, mut v, hub)
         v.row("settings", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.button(mut v, t, "settings", if hub.enabled { "Swarm settings" } else { "Start swarm" }, .Hub(.Manage))
             if hub.enabled && !hub.paused { ftll.design.button(mut v, t, "wake", "Wake now", .Hub(.Wake)) }

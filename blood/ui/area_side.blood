@@ -123,7 +123,9 @@ pub enum SideMsg {
     Owners
     Owner(u64)
     Visibility
-    Publish(bool)
+    Publish(Option<ftll.protocol.HookChoice>)
+    RememberHooks
+    Published(bool)
     Hook(u64)
     Parent(str)
     Machine(Option<ftll.protocol.MachineId>)
@@ -174,6 +176,12 @@ priv fn side_area_commands(app: App, mut entries: Vec<CommandEntry>) {
         entries.push(CommandEntry { id: "side.pin", title: "Pin or unpin thread", command: .Area(.Side, 5), chord: 'p', shift: true, shortcut: "⇧⌘P" })
         entries.push(CommandEntry { id: "side.settle", title: "Settle or reopen thread", command: .Area(.Side, 6), chord: 's', shift: true, shortcut: "⇧⌘S" })
         entries.push(CommandEntry { id: "side.shelve", title: "Archive thread", command: .Area(.Side, 7), chord: 'e', shortcut: "⌘E" })
+    }
+    if app.connection == "Connected" {
+        entries.push(CommandEntry { id: "project.new", title: "New project", command: .Area(.Side, 16) })
+        if app.nav.page.is_none() && app.side.list.index.contains(app.thread) {
+            entries.push(CommandEntry { id: "project.publish", title: "Publish this project to GitHub", command: .Area(.Side, 17) })
+        }
     }
     entries.push(CommandEntry { id: "side.project", title: "Add project", command: .Area(.Side, 4) })
 }

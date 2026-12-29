@@ -209,6 +209,13 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
                 return
             }
             app.sidebar = true
+            if code == 16 { cmds.send(.Side(.Show(.Create))); return }
+            if code == 17 {
+                let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
+                let .Some(p) = app.side.list.project_index.lookup(app.side.list.rows[i].data.project) else { return }
+                cmds.send(.Side(.Show(.Publish(p))))
+                return
+            }
             if code == 15 {
                 let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
                 side_pick(mut app.side.list, i, .None, false, false)
@@ -418,7 +425,14 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             }
         }
         .Visibility => { if side_publish_editable(app.side.publish) { app.side.publish.private = !app.side.publish.private } }
-        .Publish(allow) => side_publish(mut app, allow)
+        .RememberHooks => if app.side.publish.sending.is_none() && !app.side.publish.script.is_empty() { app.side.publish.remember = !app.side.publish.remember }
+        .Publish(choice) => side_publish(mut app, choice)
+        .Published(open) => if app.side.menu is .Publish && !app.side.publish.url.is_empty() {
+            let url = app.side.publish.url.clone()
+            if !open { app.clipboard = .Some(move url) }
+            else if url.starts_with("https://github.com/") { app.url = .Some(move url) }
+            else { app.problem = "Expected a GitHub URL" }
+        }
         .Hook(n) => side_hook(mut app, n)
         .Import(p) => side_import_start(mut app, p)
         .Preview(page) => { if page < app.side.session.pages.len() { app.side.session.page = page } }

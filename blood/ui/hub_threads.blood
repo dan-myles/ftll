@@ -1,0 +1,79 @@
+namespace ftll.ui
+
+@derive(Eq, Ord)
+priv struct HubThread {
+    group: u64
+    newest: i64
+    id: ftll.protocol.ThreadId
+}
+
+priv struct HubThreads {
+    dirty: bool = true
+    rows: Vec<HubThread> = []
+    open: Set<u64> = Set.new()
+}
+
+priv fn thread_group(thread: ftll.protocol.Thread) -> u64 {
+    if thread.sidebar.shelf is .Archived { return 5 }
+    if thread.sidebar.shelf is .Settled { return 4 }
+    if thread.status is .NeedsApproval | .NeedsInput { return 0 }
+    if thread.status == .Running { return 1 }
+    if thread.sidebar.shelf is .Snoozed { return 3 }
+    2
+}
+
+priv fn project_threads(list: SideList, hubs: ftll.protocol.hub.project.Hubs, project: ftll.protocol.ProjectId) -> Vec<HubThread> {
+    let rows: Vec<HubThread> = []
+    for hub in hubs.hubs {
+        if hub.project != project { continue }
+        for row in list.rows {
+            let thread = row.data
+            if row.deleted || thread.project != project || hub.is_pm(thread.id) { continue }
+            rows.push(HubThread { group: thread_group(thread), newest: -thread.updated_at, id: thread.id.clone() })
+        }
+        break
+    }
+    rows.sort()
+    rows
+}
+
+priv fn hub_threads(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let rows = app.hub.groups.rows
+    if rows.is_empty() {
+        ftll.design.paragraph(mut v, t, "empty", "This project has no other threads.", t.ink2)
+        return
+    }
+    let names = ["Waiting on you", "Working", "Idle", "Reminder set", "Settled", "Archived"]
+    let start: u64 = 0
+    while start < rows.len() {
+        let group = rows[start].group
+        let end = start + 1
+        while end < rows.len() && rows[end].group == group { end += 1 }
+        let open = app.hub.groups.open.contains(group)
+        let folded = group >= 4
+        let stop = if open { end } else if folded { start } else { std.num.min(end, start + 40) }
+        v.col("group-$group", ui.Box {}) { mut v =>
+            let title = names[group]
+            let toggle = folded || end - start > 40
+            let icon = if !toggle { "" } else if open { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }
+            ftll.design.row(mut v, t, "header", title, ftll.design.Row { glyph: icon, meta: "${end - start}" })
+            if toggle { v.on_click(.Hub(.ToggleThreads(group))) }
+            for i in start..stop {
+                let .Some(slot) = app.side.list.index.lookup(rows[i].id) else { continue }
+                let thread = app.side.list.rows[slot].data
+                let mark: Option<ftll.design.Status> = if folded { .Some(.Done) }
+                    else if group < 2 || thread.status == .Failed { .Some(hub_status(thread.status)) } else { .None }
+                ftll.design.rule(mut v, t, "line-$i")
+                ftll.design.row(mut v, t, "thread-$i", thread.title, ftll.design.Row { status: mark, meta: hub_age(app.now_ms, thread.updated_at),
+                    detail: thread.activity.clone() ?? "" })
+                v.on_click(.WatchThread(thread.id.clone()))
+                v.describe_click_label("Open ${thread.title}")
+            }
+            if !folded && stop < end {
+                ftll.design.button(mut v, t, "more", "Show ${end - stop} more", .Hub(.ToggleThreads(group)))
+            }
+        }
+        start = end
+    }
+}

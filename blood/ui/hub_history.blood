@@ -26,13 +26,12 @@ priv fn hub_activity(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proje
     activity_list(app, mut v, hub)
 }
 
-priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub, all: bool) {
+priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub) {
     let t = app.theme
-    let start = if all && app.hub.activity.workers < hub.workers.len() { app.hub.activity.workers } else { 0 }
-    let stop = std.num.min(hub.workers.len(), start + (if all { 40 } else { 5 }))
+    let stop = std.num.min(hub.workers.len(), 5)
     v.col("workers", ui.Box {}) { mut v =>
-        ftll.design.heading(mut v, t, "heading", if all { "Threads" } else { "Agents" }, "${hub.workers.len()}")
-        for i in start..stop {
+        ftll.design.heading(mut v, t, "heading", "Agents", "${hub.workers.len()}")
+        for i in 0..stop {
             let worker = hub.workers[i]
             let machine = if worker.machine is .Some(id) { id.value.clone() } else { "" }
             ftll.design.rule(mut v, t, "line-$i")
@@ -41,9 +40,7 @@ priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.projec
             v.describe_click_label("Open ${worker.title}")
         }
     }
-    if start >= 40 { ftll.design.button(mut v, t, "prev", "Previous threads", .Hub(.Workers(start - 40))) }
     if stop < hub.workers.len() {
-        if all { ftll.design.button(mut v, t, "next", "Next threads", .Hub(.Workers(stop))) }
-        else { ftll.design.button(mut v, t, "more", "All threads", .Navigate(Route { area: .Hub, path: "threads" })) }
+        ftll.design.button(mut v, t, "more", "All threads", .Navigate(Route { area: .Hub, path: "threads" }))
     }
 }

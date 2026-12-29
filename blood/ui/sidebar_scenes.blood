@@ -111,6 +111,7 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
                 app.side.publish = SidePublish { accounts: ["dan", "acme", "weather-labs"], branch: "main", picking: name == "publish-owners" }
                 if name == "published" { app.side.publish.url = "https://github.com/dan/ftll" }
                 if name == "publish-hooks" {
+                    app.side.publish.script = "#!/bin/sh\ngit diff --check HEAD"
                     app.side.publish.hooks = .Some(ftll.protocol.PushHooks { project: app.project_id.clone(), destination: "origin/main", names: [".git/hooks/pre-push"], digest: "fixture" })
                 }
             }

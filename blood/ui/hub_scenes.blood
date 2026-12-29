@@ -104,6 +104,14 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         if i < 3 { hub.workers.push(ftll.protocol.hub.project.Worker { thread: id.clone(), title: names[i].clone(), status: statuses[i] }) }
         app.recent.push(names[i].clone())
     }
+    if name == "hub-threads" {
+        shell.threads[4].sidebar.shelf = .Snoozed { until: .Some(app.now_ms + 3600000) }
+        for i in 0..2 {
+            shell.threads.push(ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "closed-$i" }, project: project.clone(),
+                title: if i == 0 { "Update dependencies" } else { "Review old drafts" }, backend: "opencode", status: .Idle,
+                sidebar: ftll.protocol.ThreadSidebar { shelf: if i == 0 { .Settled } else { .Archived } }, created_at: 0, updated_at: 0 })
+        }
+    }
     if name == "hub-overview" {
         app.files.loaded = true
         refresh_inbox(mut app.files.inbox, mut app.files.revision, [

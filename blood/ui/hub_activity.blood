@@ -10,7 +10,6 @@ priv struct ActivityCache {
     order: Vec<ftll.protocol.ThreadId> = []
     filter: u64 = 0
     offset: u64 = 0
-    workers: u64 = 0
 }
 
 priv struct RecentTurns {

@@ -26,7 +26,7 @@ of repositories leaves the project's choice alone.
 | organize/projects/mod.rs, view.rs | sidebar_projects.blood | Project and checkout browser with branch reads limited to four in flight. Counts refresh on opening and project changes. Attaching a checkout is a placement request. |
 | organize/import.rs | sidebar_import.blood | Local preview and paging, shortened warning, explicit import, preserves existing drafts. Optional conversation.txt attachment after confirmation. Cancels on shell replacement. |
 | create/mod.rs, view.rs | sidebar_create.blood, sidebar_menu.blood | Partial. Add a folder, create or clone on a known machine, refresh or cancel clones, select checkout, base branch or repository group. Browse and filter GitHub repositories, then confirm the clone URL and destination. Custom repository folder names are missing. |
-| create/publish.rs | sidebar_publish.blood | Partial. Private by default, owner picker and name review, branch, hook script preview and one-time approval. No persistent hook allowance. Command probes only, no external publish. |
+| create/publish.rs | sidebar_publish.blood | Partial. Private by default, owner picker and name review, branch, hook script preview, one-time approval and, after review, skip or remember by fingerprint. Published URLs can be copied or opened on GitHub. Command probes only, no external publish. |
 | scenes/hill.rs | sidebar_hill.blood | Benchmark, closed sidebar, time order, Inbox, Search and Settings. The historical layout and material studies have no direct equivalents. |
 | speech.rs | Desktop and composer owner U0 | Separate work. |
 

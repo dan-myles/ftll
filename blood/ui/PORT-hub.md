@@ -13,7 +13,7 @@ Paths in the first column are relative to `native/crates/ftll-ui/src`. Complete 
 | hub/activity.rs, hub/dreams.rs, hub/dreams | hub_history.blood, hub_activity.blood, hub_dream.blood | Tool history is limited to loaded thread data. Older unloaded tool calls are absent. Wake and usage summaries, dream schedules, run review and revert use project snapshots. |
 | hub/outbox.rs | hub_inbox.blood, decision_view.blood, area_files.blood | Project questions use shared Inbox origin labels. They lack the dedicated “project swarm asks” attribution. |
 | hub/automation | hub_automation.blood, hub_rule_fields.blood | Start-thread model and machine settings survive edits but have no selectors here. Batch items and event filters are editable. |
-| hub/threads.rs, hub/workspace.rs | hub_history.blood, area_hub.blood, hub_split.blood | The Threads page lists swarm workers. It lacks the six collapsible groups for all project threads. The overview opens beside chat with a fixed divider. |
+| hub/threads.rs, hub/workspace.rs | hub_history.blood, area_hub.blood, hub_split.blood | hub_threads.blood groups project threads by status and shelf, excluding current and former PM sessions. Settled and Archived start folded. The overview uses the shared panel grip. |
 | hub/notify.rs, hub/turn.rs | hub_alerts.blood, hub_turn.blood, ../desktop/hub_alerts.blood, images.blood | Complete. Handles waiting transitions, withdrawal, clicks, queue counts, wake summaries and folding completed background work. Questions and notices stay visible. |
 
 ## Keyboard
@@ -47,6 +47,5 @@ Studio uses the reference chart stand-in in the scripted scene. A snapshot
 cannot verify WebKit, delivery, or an approval. The expanded reader keeps
 the app sidebar, and comments flow below the document. Sharing excludes comments
 by default. Opting in includes only reviewed comments on that version.
-The swarm chat uses a fixed-width overview panel. Rune also lets the user
-drag the divider. Worker rows, recent activity and the alert still have
+The swarm chat uses the shared right panel, with different width limits from Rune. Worker rows, recent activity and the alert still have
 different spacing and controls.
