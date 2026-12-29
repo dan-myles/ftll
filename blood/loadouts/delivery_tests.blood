@@ -80,3 +80,23 @@ test "legacy migration publishes authenticated loadout rows without claiming pri
         assert db.integer("SELECT count(*) FROM config_secrets WHERE name='PRIVATE' AND length(sealed)>0 AND attempted=1",[])? == 1
     }
 }
+
+test "restart receipts keep validated counts and cannot roll back a replacement hash" {
+    provide { std.sys.Host,ftll.store.Sqlite } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(dir.join("commander.sqlite")?,subjects)?
+        defer ftll.store.close(move db)
+        let id = ftll.protocol.MachineId { value: "one" }
+        let rev = ftll.protocol.config.Rev { value: 1 }
+        let note = "deadbolt unlocked, 2 references resolve"
+        applied(db,id,rev,"old",.Live,.Some(.Some("untrusted echo")))?
+        applied(db,id,rev,"new",.RestartWaiting { runs: 1 },.Some(.Some(note.clone())))?
+        applied(db,id,rev,"old",.Restarted,.None)?
+        applied(db,id,rev,"new",.Restarted,.None)?
+        assert db.integer("SELECT count(*) FROM events WHERE instr(json,'untrusted echo')>0",[])? == 0
+        assert db.optional("SELECT deadbolt FROM config_machines WHERE applied_hash='new' AND took=?1",[.Text(std.json.encode(ftll.protocol.config.Took.Restarted))])? == .Some(note.clone())
+    }
+}

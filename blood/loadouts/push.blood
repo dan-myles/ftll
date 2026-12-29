@@ -37,17 +37,36 @@ priv fn payload(db: ftll.store.Db, dir: str, machine: ftll.protocol.MachineId, p
     move out
 }
 
-priv fn applied(db: ftll.store.Db, machine: ftll.protocol.MachineId, rev: ftll.protocol.config.Rev, hash: str, took: ftll.protocol.config.Took)
+// Only the protocol's count is public. Never persist free-form backend text.
+priv fn deadbolt_note(note: Option<str>) -> Option<str> {
+    let .Some(text) = note else { return .None }
+    if text.len() > 64 { return .None }
+    let words = text.split(" ")
+    if words.len() != 5 { return .None }
+    let count = std.num.parse_u32(words[2]) ?? 0
+    let safe = if count == 1 { "deadbolt unlocked, 1 reference resolves" } else { "deadbolt unlocked, $count references resolve" }
+    if safe == text { .Some(move safe) } else { .None }
+}
+
+priv fn applied(db: ftll.store.Db, machine: ftll.protocol.MachineId, rev: ftll.protocol.config.Rev, hash: str, took: ftll.protocol.config.Took, note: Option<Option<str>>)
     needs { ftll.store.Sqlite,std.sys.Clock } fails { ftll.store.Error } {
     let now = std.sys.Clock.wall().ns/1000000
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
-    let changed = db.execute("INSERT INTO config_machines(machine,applied_rev,applied_hash,applied_at,took) VALUES(?1,?2,?3,?4,?5)
-        ON CONFLICT(machine) DO UPDATE SET applied_rev=?2,applied_hash=?3,applied_at=?4,took=?5,error=NULL,error_hash=NULL,error_at=NULL
-        WHERE applied_rev IS NULL OR applied_rev<?2 OR (applied_rev=?2 AND (applied_hash IS NOT ?3 OR took IS NOT ?5 OR error IS NOT NULL))",
-        [.Text(machine.value.clone()),.Integer(rev.value.to_i64()),.Text(hash.clone()),.Integer(now),.Text(std.json.encode(took))])?
+    let deadbolt = if note is .Some(sent) { deadbolt_note(sent) } else {
+        // Restart notices omit the note. Recheck the receipt under the write
+        // lock so a late notice cannot undo a newer apply at the same rev.
+        let stored = db.optional("SELECT coalesce(deadbolt,'') FROM config_machines WHERE machine=?1 AND applied_rev=?2 AND applied_hash=?3 AND error IS NULL",
+            [.Text(machine.value.clone()),.Integer(rev.value.to_i64()),.Text(hash.clone())])?
+        if stored.is_none() { db.rollback(); return }
+        deadbolt_note(stored)
+    }
+    let changed = db.execute("INSERT INTO config_machines(machine,applied_rev,applied_hash,applied_at,took,deadbolt) VALUES(?1,?2,?3,?4,?5,?6)
+        ON CONFLICT(machine) DO UPDATE SET applied_rev=?2,applied_hash=?3,applied_at=?4,took=?5,deadbolt=?6,error=NULL,error_hash=NULL,error_at=NULL
+        WHERE applied_rev IS NULL OR applied_rev<?2 OR (applied_rev=?2 AND (applied_hash IS NOT ?3 OR took IS NOT ?5 OR deadbolt IS NOT ?6 OR error IS NOT NULL))",
+        [.Text(machine.value.clone()),.Integer(rev.value.to_i64()),.Text(hash.clone()),.Integer(now),.Text(std.json.encode(took)),if deadbolt is .Some(text) { .Text(text.clone()) } else { .Null }])?
     if changed > 0 {
-        let event = ftll.protocol.config.Event.Applied { machine: machine.clone(),rev,hash: hash.clone(),took,deadbolt: .None }
+        let event = ftll.protocol.config.Event.Applied { machine: machine.clone(),rev,hash: hash.clone(),took,deadbolt: move deadbolt }
         let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,NULL,0,?2)",[.Integer(now),.Text(std.json.encode(event))])?
     }
     db.commit()?
@@ -80,9 +99,9 @@ pub fn deliver(db: ftll.store.Db, dir: str, live: ftll.construct.Live, machine: 
     let raw = live.request(machine.value,move bytes,120000) catch { _ => fail failed() }
     defer raw.zeroize()
     let reply = std.json.decode_bytes<ftll.protocol.config.Reply>(raw) catch { _ => fail failed() }
-    let .Applied { rev: received,hash: digest,took, .. } = reply else { fail failed() }
+    let .Applied { rev: received,hash: digest,took,deadbolt } = reply else { fail failed() }
     if received.value != rev.value || digest != hash { fail failed() }
-    applied(db,machine,rev,hash,took)?
+    applied(db,machine,rev,hash,took,.Some(move deadbolt))?
 }
 
 pub fn sync(db: ftll.store.Db, dir: str, live: ftll.construct.Live, target: Option<ftll.protocol.MachineId>, force: bool)

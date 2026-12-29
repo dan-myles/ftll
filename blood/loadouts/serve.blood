@@ -19,7 +19,7 @@ priv fn hook(db: ftll.store.Db, dir: str, link: Option<view ftll.construct.Live>
             let notice = std.json.decode<ftll.protocol.machine.UplinkNotice>(json) catch { _ => fail invalid("Invalid notice") }
             let .ConfigApplied { rev,hash,took } = notice else { fail invalid("Expected config notice") }
             if db.integer("SELECT count(*) FROM config_machines WHERE machine=?1 AND applied_rev=?2 AND applied_hash=?3",[.Text(machine.clone()),.Integer(rev.value.to_i64()),.Text(hash.clone())])? != 1 { fail conflict("Unexpected restart receipt") }
-            applied(db,id,rev,hash,took)?
+            applied(db,id,rev,hash,took,.None)?
         }
         _ => fail invalid("Unknown loadout request")
     }
@@ -41,12 +41,9 @@ priv fn route(db: ftll.store.Db, dir: str, move work: ftll.construct.Work, link:
                 let .Some(live) = link else { fail failed() }
                 return std.json.encode(sync(db,dir,live,machine,true)?)
             }
-            let changed = cmd.changes()
-            let reply = command(db,dir,request,move cmd,std.sys.Clock.wall().ns/1000000)?
-            if link is .Some(live) && changed {
-                let _ = sync(db,dir,live,.None,false)?
-            }
-            move reply
+            // The delivery job observes the committed revision. A machine
+            // failure belongs in config.status, not in this edit's reply.
+            command(db,dir,request,move cmd,std.sys.Clock.wall().ns/1000000)?
         }
         _ => fail invalid("Unsupported loadout request")
     }
@@ -76,7 +73,10 @@ pub fn after_edit(dir: str, before: u64, link: Option<view ftll.construct.Live>)
     if before_edit(dir)? == before { return }
     let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
     defer ftll.store.close(move db)
-    let _ = sync(db,dir,live,.None,false) catch { _ => fail failed() }
+    // Try immediately for a secret change. The delivery job retries
+    // unconfirmed revisions, using fresh values and current scopes.
+    let pushed: Option<ftll.protocol.config.Reply> = try sync(db,dir,live,.None,false)
+    if pushed.is_none() { return }
 }
 
 pub fn serve_secrets(dir: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
