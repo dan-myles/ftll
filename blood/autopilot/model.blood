@@ -1,0 +1,183 @@
+namespace ftll.autopilot
+
+@derive(std.Json, Eq)
+pub struct Binding {
+    pub thread: ftll.protocol.ThreadId
+    pub project: ftll.protocol.ProjectId
+    pub machine: ftll.protocol.MachineId
+    pub repo: ftll.protocol.RepoKey
+    pub number: u64
+    pub branch: str
+    pub base: str
+}
+
+@derive(std.Json, Eq)
+pub struct Cause {
+    pub key: str
+    pub evidence: str
+    pub summary: str
+    pub ask: bool
+}
+
+@derive(std.Json)
+pub struct Observation {
+    pub updated: Option<i64> = .None
+    pub pending_checks: bool = false
+    pub id: str
+    pub head: str
+    pub base: str
+    pub draft: bool
+    pub conflicts: bool
+    pub ahead: u32
+    pub behind: u32
+    pub passed: u32
+    pub checks: u32
+    pub green: bool
+    pub clean: bool
+    pub author_owned: bool
+    pub merge_allowed: bool = false
+    pub last_reply: Map<str,str> = Map.new()
+    pub files: Vec<str>
+    pub causes: Vec<Cause>
+}
+
+@derive(std.Json)
+priv struct Decision {
+    key: str
+    cause: str
+    evidence: str
+    reason: str
+    @std.Json(rename: "at") time: i64
+    dismissed: bool
+}
+
+@derive(std.Json)
+priv struct Job {
+    binding: Binding
+    generation: str
+    active: bool = false
+    paused: bool = false
+    state: ftll.protocol.autopilot.State = .Off
+    summary: str = "Autopilot is off"
+    limits: ftll.protocol.autopilot.Limits = ftll.protocol.autopilot.Limits { attempts: 3, tokens: 300000 }
+    observed: Option<i64> = .None
+    due: i64
+    interval: i64 = 60000
+    sweep: Option<i64> = .None
+    errors: u8 = 0
+    view: Option<Observation> = .None
+    scope: Option<Vec<str>> = .None
+    issue: Option<u64> = .None
+    started: i64
+    spent: u64 = 0
+    turns: u8 = 0
+    attempts: Map<str,u8> = Map.new()
+    decisions: Vec<Decision> = []
+    awaiting: Option<str> = .None
+    handed: Option<str> = .None
+    personal: bool = false
+    history: Vec<ftll.protocol.autopilot.Activity> = []
+    pending: Option<Cause> = .None
+    reviews: Map<str,std.json.Value> = Map.new()
+    failed: Map<str,str> = Map.new()
+}
+
+@derive(std.Json)
+pub struct Work {
+    pub request: str
+    pub binding: Binding
+    pub generation: str
+    pub lease: ftll.protocol.autopilot.Lease
+    pub started: i64
+    pub view: Observation
+    pub cause: Option<Cause>
+    pub merge: bool
+}
+
+priv fn conflict(message: str) -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "conflict", message: message.clone() }
+}
+
+priv fn fresh() -> str needs { std.sys.Random } fails { ftll.construct.Rejected } {
+    let bytes = std.sys.Random.bytes(16) catch { _ => fail conflict("Cannot create a generation") }
+    std.enc.hex_str(bytes)
+}
+
+priv fn binding_args(b: Binding) -> Vec<ftll.store.Value> {
+    [.Text(b.repo.as_str().to_owned()), .Integer(b.number.to_i64())]
+}
+
+priv fn binding_valid(b: Binding) -> bool {
+    b.repo.as_str().starts_with("github.com/") && b.number > 0 && b.number <= 2147483647 && b.branch != b.base &&
+        ftll.protocol.branch_ok(b.branch) && ftll.protocol.branch_ok(b.base)
+}
+
+priv fn binding_lease(b: Binding, epoch: i64) -> ftll.protocol.autopilot.Lease {
+    ftll.protocol.autopilot.Lease { thread: b.thread.clone(), epoch, repo: b.repo.clone(), number: b.number, branch: b.branch.clone(), base: b.base.clone() }
+}
+
+priv fn oid(value: str) -> bool {
+    if value.len() != 40 { return false }
+    for i in 0..40 { if std.enc.hex_nibble(value.byte(i)).is_none() { return false } }
+    true
+}
+
+priv fn policy(db: ftll.store.Db, repo: str) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.integer("SELECT EXISTS(SELECT 1 FROM autopilot_policy WHERE repo=? AND enabled=1)", [.Text(repo.clone())])? != 0
+}
+
+priv fn chief_paused(db: ftll.store.Db) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.integer("SELECT EXISTS(SELECT 1 FROM chief WHERE id=1 AND paused!=0)", [])? != 0
+}
+
+priv fn blocked(db: ftll.store.Db) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    policy(db, "")? || chief_paused(db)?
+}
+
+priv fn job_status(j: Job, db: ftll.store.Db) -> ftll.protocol.autopilot.Status needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let s = ftll.protocol.autopilot.Status {
+        thread: j.binding.thread.clone(), number: j.binding.number, state: j.state, summary: j.summary.clone(), limits: j.limits,
+        spent: j.spent, turns: j.turns, personal: j.personal, history: j.history.clone(), merge_when_ready: policy(db,j.binding.repo.as_str())?,
+        globally_paused: policy(db,"")?, chief_paused: chief_paused(db)?, paused: j.paused, observed: j.observed,
+        conflicts: false, risky: !j.decisions.is_empty(), passed: 0, checks: 0
+    }
+    if j.view is .Some(v) {
+        s.ahead = .Some(v.ahead)
+        s.behind = .Some(v.behind)
+        s.conflicts = v.conflicts
+        s.passed = v.passed
+        s.checks = v.checks
+    }
+    if j.active && (s.paused || s.globally_paused || s.chief_paused) {
+        s.state = .Paused
+        s.summary = if s.chief_paused { "The Construct is paused" } else if s.globally_paused { "Autopilot is paused everywhere" } else { "Autopilot is paused" }
+    }
+    s
+}
+
+priv fn load(db: ftll.store.Db, b: Binding) -> Option<Job> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Some(json) = db.optional("SELECT job FROM autopilot WHERE repo=? AND number=?", binding_args(b))? else { return .None }
+    .Some(std.json.decode<Job>(json) catch { _ => fail .Invalid })
+}
+
+priv fn schedule(db: ftll.store.Db, j: Job) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let b = j.binding.clone()
+    let pause = j.paused || blocked(db)?
+    let old = db.query("SELECT generation,active,paused FROM autopilot_delivery WHERE machine=? AND thread=?", [.Text(b.machine.value.clone()),.Text(b.thread.value.clone())])?
+    if !j.active && (old.is_empty() || old[0][1].integer()? == 0) { return }
+    if !old.is_empty() && old[0][0].text()? == j.generation && (old[0][1].integer()? != 0) == j.active && (old[0][2].integer()? != 0) == pause { return }
+    let _ = db.execute("INSERT OR REPLACE INTO autopilot_delivery(machine,thread,binding,generation,active,paused,due) VALUES(?,?,?,?,?,?,0)",
+        [.Text(b.machine.value.clone()),.Text(b.thread.value.clone()),.Text(std.json.encode(b)),.Text(j.generation.clone()),.Integer(if j.active { 1 } else { 0 }),.Integer(if pause { 1 } else { 0 })])?
+}
+
+priv fn save(db: ftll.store.Db, j: Job) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args = binding_args(j.binding)
+    args.push(.Text(j.binding.thread.value.clone()))
+    args.push(.Integer(if j.active { 1 } else { 0 }))
+    args.push(if j.active && !j.paused { .Integer(j.due) } else { .Null })
+    args.push(.Text(std.json.encode(j)))
+    args.push(.Text(std.json.encode(job_status(j,db)?)))
+    let _ = db.execute("INSERT INTO autopilot(repo,number,thread,active,due,job,status) VALUES(?,?,?,?,?,?,?) ON CONFLICT(repo,number) DO UPDATE SET thread=excluded.thread,active=excluded.active,due=excluded.due,job=excluded.job,status=excluded.status,revision=revision+1",args)?
+    schedule(db,j)?
+    announce(db,j)?
+}

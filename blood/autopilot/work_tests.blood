@@ -1,0 +1,73 @@
+namespace ftll.autopilot
+
+priv layer Owner: Host {
+    fn path() -> str { ":memory:" }
+    fn resolve(thread: ftll.protocol.ThreadId) -> Binding fails { ftll.construct.Rejected } {
+        let .Some(repo) = ftll.protocol.RepoKey.parse("github.com/example/project") else { fail conflict("fixture") }
+        Binding { thread: thread.clone(), project: ftll.protocol.ProjectId { value: "p" }, machine: ftll.protocol.MachineId { value: "m" }, repo, number: 7, branch: "fix", base: "main" }
+    }
+    fn idle(_binding: Binding) -> bool { true }
+    fn exclusive(_binding: Binding) -> bool { true }
+}
+
+priv fn fixture() -> Observation {
+    Observation { id: "pr", head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", base: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", draft: false, conflicts: false, ahead: 1, behind: 0, passed: 0, checks: 1, green: false, clean: false, author_owned: true,
+        files: ["file.rs"], causes: [Cause { key: "check/build", evidence: "123", summary: "Build failed", ask: false }] }
+}
+
+priv layer Changed: Remote {
+    fn read(_binding: Binding, _started: i64) -> Read {
+        let v = fixture()
+        v.head = "dddddddddddddddddddddddddddddddddddddddd"
+        .Open(v)
+    }
+    fn step(_machine: ftll.protocol.MachineId, _request: str, _step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response { .Uncertain }
+    fn prepare(_work: Work, _patch: Option<str>) -> Option<Candidate> { .None }
+    fn publish(_work: Work, _candidate: str) -> bool { false }
+    fn ready(_work: Work) -> bool { false }
+    fn merge(_work: Work) -> bool { false }
+}
+
+test "publication consumes exactly the checked candidate and loses authority on pause or a new tip" {
+    provide { Owner, Changed, ftll.store.Sqlite, std.sys.Host } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(ftll.chief.subject())?
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        let thread = ftll.protocol.ThreadId { value: "t" }
+        let on = ftll.protocol.autopilot.Command.On { thread: thread.clone() }
+        let first = control(db,"on",on,false,100)?
+        db.batch("UPDATE autopilot_delivery SET due=NULL")?
+        let j = job(db,thread,100)?
+        let v = fixture()
+        choose(mut j,v,100)?
+        stage(db,mut j,v,100)?
+        save(db,j)?
+        let rows = db.strings("SELECT work FROM autopilot_work",[])?
+        assert rows.len() == 1
+        let w = std.json.decode<Work>(rows[0])?
+        assert current(db,w)?
+        assert !same(db,w)?
+        assert total(db,100)? == 50000
+        assert advance(db,w,"claimed","propose",.None,100)?
+        assert account(db,w,1234,100)?
+        assert !account(db,w,1234,100)?
+        assert total(db,100)? == 1234
+        let checked = "cccccccccccccccccccccccccccccccccccccccc"
+        assert advance(db,w,"accounted","checks",.Some(checked.clone()),100)?
+        assert !advance(db,w,"checks","push",.Some(v.head.clone()),100)?
+        assert advance(db,w,"checks","push",.Some(checked.clone()),100)?
+        assert !advance(db,w,"checks","push",.Some(checked.clone()),100)?
+        let _ = control(db,"pause",.Pause { thread: thread.clone() },false,101)?
+        assert control(db,"on",on,false,102)? == first
+        assert !current(db,w)?
+        recover(db,103)?
+        assert db.integer("SELECT count(*) FROM autopilot_work",[])? == 0
+        let next = job(db,thread,103)?
+        assert next.paused && next.spent == 1234 && next.turns == 1
+        next.turns = 6
+        choose(mut next,v,104)?
+        assert next.pending.is_none() && next.state == .NeedsYou
+    }
+}

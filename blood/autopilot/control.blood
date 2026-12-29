@@ -1,0 +1,134 @@
+namespace ftll.autopilot
+
+pub service Host {
+    fn path() -> str
+    fn resolve(thread: ftll.protocol.ThreadId) -> Binding fails { ftll.construct.Rejected }
+    fn idle(binding: Binding) -> bool
+    fn exclusive(binding: Binding) -> bool
+}
+
+priv fn audit(db: ftll.store.Db, request: str, action: str, b: Binding, summary: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT INTO chief_audit(action,target,summary,reason,outcome,request,at) VALUES(?1,?2,?3,?4,?3,?5,?6)",
+        [.Text("autopilot.$action"),.Text(b.thread.value.clone()),.Text(summary.clone()),.Text("Pull request #${b.number}"),.Text(request.clone()),.Integer(now)])?
+}
+
+priv fn job_ask(mut j: Job, cause: str, evidence: str, reason: str, now: i64) needs { std.sys.Random } fails { ftll.construct.Rejected } {
+    j.state = .NeedsYou
+    j.summary = reason.clone()
+    for d in j.decisions { if d.cause == cause && d.evidence == evidence { return } }
+    j.decisions.push(Decision { key: "autopilot:${fresh()?}", cause: cause.clone(), evidence: evidence.clone(), reason: reason.clone(), time: now, dismissed: false })
+}
+
+priv fn announce(db: ftll.store.Db, j: Job) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let b = j.binding.clone()
+    let _ = db.execute("DELETE FROM autopilot_questions WHERE repo=? AND number=?", binding_args(b))?
+    for d in j.decisions {
+        if d.dismissed { continue }
+        let start = d.cause == "start"
+        let entry = ftll.protocol.QueueEntry { key: d.key.clone(), kind: .Notice, at: d.time,
+            title: if start { "Turn on Autopilot for PR #${b.number}?" } else { "Recheck PR #${b.number} or keep this change on hold?" },
+            detail: d.reason.clone(), project: .Some(b.project.clone()), machine: .Some(b.machine.clone()), thread: .Some(b.thread.clone()),
+            options: [if start { "Turn on Autopilot" } else { "Check again" }, "Keep on hold"] }
+        let _ = db.execute("INSERT INTO autopilot_questions VALUES(?,?,?,?,?)",[.Text(d.key.clone()),.Text(b.repo.as_str().to_owned()),.Integer(b.number.to_i64()),.Integer(d.time),.Text(std.json.encode(entry))])?
+    }
+}
+
+priv fn job_invalidate(mut j: Job, db: ftll.store.Db) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    j.generation = fresh()?
+    j.pending = .None
+    j.reviews = Map.new()
+    let _ = db.execute("UPDATE autopilot_work SET superseded=1 WHERE repo=? AND number=?", binding_args(j.binding))?
+}
+
+priv fn set_policy(db: ftll.store.Db, repo: str, enabled: bool) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT INTO autopilot_policy VALUES(?,?) ON CONFLICT(repo) DO UPDATE SET enabled=excluded.enabled",[.Text(repo.clone()),.Integer(if enabled { 1 } else { 0 })])?
+}
+
+priv fn job(db: ftll.store.Db, thread: ftll.protocol.ThreadId, now: i64) -> Job needs { Host, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if db.optional("SELECT job FROM autopilot WHERE active=1 AND thread=?", [.Text(thread.value.clone())])? is .Some(json) {
+        return std.json.decode<Job>(json) catch { _ => fail .Invalid }
+    }
+    let b = Host.resolve(thread)?
+    if !binding_valid(b) || b.thread != thread { fail conflict("Choose a linked GitHub pull request") }
+    if load(db,b)? is .Some(old) {
+        if old.binding == b { return old.clone() }
+        if old.active || !old.decisions.is_empty() { fail conflict("Another thread owns this pull request") }
+        let next = old.clone()
+        next.binding = b.clone()
+        next.personal = false
+        return next
+    }
+    Job { binding: b, generation: fresh()?, due: now, started: now }
+}
+
+pub fn control(db: ftll.store.Db, request: str, cmd: ftll.protocol.autopilot.Command, agent: bool, now: i64) -> str needs { Host, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if agent && (cmd is .Configure { .. } || cmd is .PauseAll { .. } || cmd is .Candidate { .. }) { fail conflict("Only a person can change Autopilot policy") }
+    let intent = "[${std.json.encode(cmd)},$agent]"
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let before = db.query("SELECT intent,result FROM autopilot_receipts WHERE request=?", [.Text(request.clone())])?
+    if !before.is_empty() {
+        if before[0][0].text()? != intent { fail conflict("Request already used for another action") }
+        db.commit()?
+        return before[0][1].text()?
+    }
+    let result = std.json.encode(ftll.protocol.CoreReply.Accepted)
+    if cmd is .PauseAll { paused } {
+        set_policy(db,"",paused)?
+        for json in db.strings("SELECT job FROM autopilot WHERE active=1", [])? {
+            let j = std.json.decode<Job>(json) catch { _ => fail .Invalid }
+            schedule(db,j)?
+        }
+        let _ = db.execute("UPDATE autopilot SET due=?,revision=revision+1 WHERE active=1 AND due IS NOT NULL",[.Integer(now)])?
+        if paused { db.batch("UPDATE autopilot_work SET superseded=1")? }
+    } else {
+        let .Some(thread) = cmd.thread() else { fail conflict("Missing thread") }
+        let j = job(db,thread,now)?
+        if cmd is .On { .. } || cmd is .Configure { .. } {
+            if j.binding != Host.resolve(thread)? { fail conflict("The linked pull request changed") }
+        }
+        match cmd {
+            .On { .. } if !j.active || j.paused => {
+                if agent { job_ask(mut j,"start","opt-in","An agent requested Autopilot. Only you can authorize work on this branch.",now)? }
+                else {
+                    job_invalidate(mut j,db)?
+                    if !j.active { j.started = now; j.handed = .None; j.view = .None; j.observed = .None }
+                    j.active = true
+                    j.paused = false
+                    j.due = now
+                    j.state = .Waiting
+                    j.summary = "Checking the pull request"
+                }
+            }
+            .Off { .. } => {
+                job_invalidate(mut j,db)?
+                j.active = false
+                j.paused = false
+                j.personal = false
+                j.decisions = []
+                j.awaiting = .None
+                j.failed = Map.new()
+                j.state = .Off
+                j.summary = "Autopilot is off"
+            }
+            .Pause { .. } if j.active && !j.paused => { job_invalidate(mut j,db)?; j.paused = true }
+            .Configure { limits, personal, merge_when_ready, .. } => {
+                if limits.attempts < 1 || limits.attempts > 5 || limits.tokens < 50000 || limits.tokens > 2000000 { fail conflict("Choose 1 to 5 attempts and 50,000 to 2,000,000 tokens") }
+                job_invalidate(mut j,db)?
+                j.limits = limits
+                j.personal = personal
+                j.due = now
+                set_policy(db,j.binding.repo.as_str(),merge_when_ready)?
+            }
+            .Candidate { .. } => fail conflict("No reviewable candidate")
+            _ => ()
+        }
+        result = std.json.encode(ftll.protocol.autopilot.Reply.Status { value: job_status(j,db)? })
+        if cmd is .Status { .. } { db.commit()?; return result }
+        save(db,j)?
+        audit(db,request,"control",j.binding,j.summary,now)?
+    }
+    let _ = db.execute("INSERT INTO autopilot_receipts VALUES(?,?,?)",[.Text(request.clone()),.Text(intent),.Text(result.clone())])?
+    db.commit()?
+    result
+}

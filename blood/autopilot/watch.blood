@@ -1,0 +1,170 @@
+namespace ftll.autopilot
+
+pub enum Read { Open(Observation), Closed, Limited(i64), Incomplete }
+
+pub service Remote {
+    fn read(binding: Binding, started: i64) -> Read
+    fn step(machine: ftll.protocol.MachineId, request: str, step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response
+    fn prepare(work: Work, patch: Option<str>) -> Option<Candidate>
+    fn publish(work: Work, candidate: str) -> bool
+    fn ready(work: Work) -> bool
+    fn merge(work: Work) -> bool
+}
+
+pub struct Candidate {
+    pub oid: str
+    pub parent: str
+    pub paths: Vec<str>
+    pub added: u64
+    pub deleted: u64
+    pub changes: str
+}
+
+priv fn total(db: ftll.store.Db, now: i64) -> i64 needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.integer("SELECT coalesce((SELECT sum(tokens) FROM chief_usage WHERE at>=?),0)+coalesce((SELECT sum(tokens) FROM chief_reservations WHERE released=0 AND at>=?),0)",
+        [.Integer(now - now % 86400000),.Integer(now - 7200000)])?
+}
+
+priv fn confirmed(db: ftll.store.Db, j: Job) -> Option<i64> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rows = db.query("SELECT epoch,binding FROM autopilot_delivery WHERE machine=? AND thread=? AND generation=? AND active=1 AND paused=0 AND due IS NULL",
+        [.Text(j.binding.machine.value.clone()),.Text(j.binding.thread.value.clone()),.Text(j.generation.clone())])?
+    if rows.is_empty() { return .None }
+    let held = std.json.decode<Binding>(rows[0][1].text()?) catch { _ => fail .Invalid }
+    if held != j.binding { return .None }
+    .Some(rows[0][0].integer()?)
+}
+
+priv fn bind(db: ftll.store.Db, now: i64) needs { Remote, ftll.store.Sqlite } fails { ftll.store.Error } {
+    for row in db.query("SELECT epoch,binding,active,paused FROM autopilot_delivery WHERE due<=? ORDER BY due LIMIT 32", [.Integer(now)])? {
+        let b = std.json.decode<Binding>(row[1].text()?) catch { _ => fail .Invalid }
+        let epoch = row[0].integer()?
+        let active = row[2].integer()? != 0
+        let paused = row[3].integer()? != 0
+        if active && !paused && blocked(db)? { continue }
+        let result = Remote.step(b.machine, "ap-bind-$epoch", .Bind { lease: binding_lease(b, epoch), active, paused })
+        let _ = db.execute("UPDATE autopilot_delivery SET due=? WHERE epoch=?", [if result is .Bound { .Null } else { .Integer(now + 5000) },.Integer(epoch)])?
+    }
+}
+
+priv fn choose(mut j: Job, v: Observation, now: i64) needs { std.sys.Random } fails { ftll.construct.Rejected } {
+    j.pending = .None
+    j.observed = .Some(now)
+    j.errors = 0
+    j.interval = if v.pending_checks || (v.updated ?? now) > now - 1800000 { 60000 } else { 300000 }
+    j.due = now + j.interval
+    j.state = .Waiting
+    j.summary = "Waiting on CI"
+    if j.scope.is_none() { j.scope = .Some(v.files.clone()) }
+    let decisions: Vec<Decision> = []
+    for d in j.decisions {
+        if d.cause == "uncertain" || d.cause == "handoff" || d.cause == "checkout" {
+            decisions.push(d.clone())
+            j.state = .NeedsYou
+        } else {
+            for c in v.causes { if c.key == d.cause && c.evidence == d.evidence { decisions.push(d.clone()) } }
+        }
+    }
+    j.decisions = move decisions
+    j.view = .Some(v.clone())
+    if j.state == .NeedsYou { j.summary = "Check the last action in Construct"; return }
+    for c in v.causes {
+        let held = false
+        for d in j.decisions { if c.key == d.cause { held = true } }
+        if held { continue }
+        if c.ask || j.reviews.get_cloned(c.key).is_some() {
+            job_ask(mut j,c.key,c.evidence,"Review this request on the pull request before continuing.",now)?
+        } else if (j.attempts.get_cloned(c.key) ?? 0) >= j.limits.attempts {
+            job_ask(mut j,c.key,c.evidence,"The same problem reached its attempt limit.",now)?
+        } else if j.turns >= 6 || std.u64.saturating_add(j.spent,50000) > j.limits.tokens {
+            job_ask(mut j,"budget","limit","This pull request has no room for another turn.",now)?
+        } else if j.pending.is_none() { j.pending = .Some(c.clone()) }
+    }
+    if v.checks == 0 && v.causes.is_empty() { job_ask(mut j,"checks",v.head,"No checks reported. Verify the change by hand.",now)? }
+    if !j.decisions.is_empty() { j.state = .NeedsYou; j.summary = "Review the open decisions in Construct" }
+    else if v.green && v.clean && !v.draft && !v.conflicts && v.behind == 0 && v.causes.is_empty() && !v.pending_checks && v.checks > 0 && v.passed == v.checks {
+        j.state = .Ready
+        j.summary = "Ready for review"
+    }
+}
+
+priv fn stage(db: ftll.store.Db, mut j: Job, v: Observation, now: i64) needs { Host, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Some(epoch) = confirmed(db,j)? else { return }
+    let b = j.binding.clone()
+    if !Host.idle(b) || blocked(db)? || Host.resolve(b.thread)? != b { return }
+    if db.integer("SELECT count(*) FROM autopilot_work WHERE repo=? AND number=?", binding_args(b))? != 0 { return }
+    let merge = policy(db,b.repo.as_str())? && v.merge_allowed && j.state == .Ready
+    let handoff = j.decisions.is_empty() && v.causes.is_empty() && v.green && v.passed == v.checks && v.checks > 0 && !v.pending_checks && !v.conflicts && v.behind == 0 &&
+        (v.draft || (v.clean && (j.handed != .Some(v.head.clone()) || merge)))
+    if j.pending.is_none() && !handoff { return }
+    let id = "ap-${fresh()?}"
+    if j.pending is .Some(c) {
+        if c.key == "base" && (!j.personal || !v.author_owned || !Host.exclusive(b)) {
+            job_ask(mut j,"checkout",v.head,"Rebasing requires a personal branch and exclusive checkout.",now)?
+            return
+        }
+        if total(db,now)? > 1950000 {
+            job_ask(mut j,"daily","limit","Waiting for the Construct's daily budget",now)?
+            return
+        }
+        let _ = db.execute("INSERT INTO chief_reservations(request,tokens,at) VALUES(?,50000,?)",[.Text(id.clone()),.Integer(now)])?
+    }
+    let w = Work { request: id.clone(), binding: b.clone(), generation: j.generation.clone(), lease: binding_lease(b,epoch), started: j.started, view: v.clone(), cause: j.pending.clone(), merge }
+    let args = binding_args(b)
+    args.push(.Text(id.clone()))
+    args.push(.Text(std.json.encode(w)))
+    args.push(.Integer(now))
+    let _ = db.execute("INSERT INTO autopilot_work VALUES(?,?,?,?,'claimed',NULL,?,0)",args)?
+    j.state = .Working
+    j.summary = if handoff { "Checking review readiness" } else { "Preparing the next fix" }
+    audit(db,id,"claim",b,j.summary,now)?
+}
+
+priv fn observe(db: ftll.store.Db, j0: Job, revision: i64, now: i64) needs { Host, Remote, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let b = j0.binding.clone()
+    if blocked(db)? || !j0.active || j0.paused { return }
+    let read = if (try Host.resolve(b.thread)) is .Ok(current) && current == b { Remote.read(b,j0.started) } else { Read.Closed }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if blocked(db)? || db.integer("SELECT revision FROM autopilot WHERE repo=? AND number=?",binding_args(b))? != revision { db.rollback(); return }
+    let j = j0.clone()
+    j.pending = .None
+    match read {
+        .Closed => {
+            job_invalidate(mut j,db)?
+            j.active = false
+            j.personal = false
+            j.decisions = []
+            j.state = .Off
+            j.summary = "The pull request closed or changed owner"
+        }
+        .Limited(until) => {
+            j.state = .Waiting
+            j.due = std.num.max(now + 60000,until)
+            j.summary = "Waiting for GitHub’s rate limit to reset"
+        }
+        .Open(v) if oid(v.head) && oid(v.base) && !v.id.is_empty() => {
+            if j.awaiting is .Some(expected) && v.head != expected {
+                job_ask(mut j,"uncertain",v.head,"A different commit is on the branch. Check the last push.",now)?
+                j.due = now + 60000
+            } else if j.view is .Some(old) && old.head != v.head && j.awaiting.is_none() {
+                job_invalidate(mut j,db)?
+                j.paused = true
+                j.summary = "A person pushed a new commit"
+            } else {
+                j.awaiting = .None
+                choose(mut j,v,now)?
+                stage(db,mut j,v,now)?
+            }
+        }
+        _ => {
+            j.errors = std.u8.saturating_add(j.errors,1)
+            j.interval = std.num.min(900000,60000 << std.num.min(j.errors - 1,4).to_i64())
+            j.due = now + j.interval
+            j.state = .Waiting
+            j.summary = "GitHub did not confirm the branch, checks and reviews"
+            if j.errors >= 3 { job_ask(mut j,"read","incomplete","Three incomplete reads. Check repository access and the linked branches.",now)? }
+        }
+    }
+    save(db,j)?
+    db.commit()?
+}
