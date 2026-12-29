@@ -48,7 +48,7 @@ priv fn lane_event(mut bridge: Bridge, frame: ftll.link.Frame) {
     bridge.buffers.insert(id,move buffer)
 }
 
-priv fn lane_step(mut bridge: Bridge, action: LaneAction, mut link: ftll.link.Link, stream: ftll.link.Stream)
+priv fn lane_step(mut bridge: Bridge, action: LaneAction, mut link: ftll.link.Link, stream: ftll.link.Stream, mut wires: ftll.link.LaneWires)
     -> Option<LaneResult> needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
     let frames: Vec<ftll.link.Frame> = []
     let step = lane_transition(mut bridge,action,mut link.lanes,mut frames)?
@@ -58,7 +58,7 @@ priv fn lane_step(mut bridge: Bridge, action: LaneAction, mut link: ftll.link.Li
                 ftll.link.LinkError.Protocol(_) | ftll.link.LinkError.Timeout => fail ftll.link.LinkError.LaneReset("Request closed")
                 e => fail e
             }
-        } else { link.write(stream,frame)? }
+        } else { wires.write(mut link,stream,frame)? }
     }
     move step
 }
@@ -146,7 +146,7 @@ priv fn close_lane_jobs(move jobs: Vec<LaneJob>) {
     }
 }
 
-priv fn lane_jobs(calls: view std.sync.Shared<std.sync.Mutex<Calls>>, mut bridge: Bridge, mut link: ftll.link.Link, stream: ftll.link.Stream)
+priv fn lane_jobs(calls: view std.sync.Shared<std.sync.Mutex<Calls>>, mut bridge: Bridge, mut link: ftll.link.Link, stream: ftll.link.Stream, mut wires: ftll.link.LaneWires)
     needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
     let jobs = std.sync.Shared.with_mutex(calls) { mut state => std.mem.replace(mut state.lanes,Vec.new_linear<LaneJob>()) }
     defer close_lane_jobs(move jobs)
@@ -155,7 +155,7 @@ priv fn lane_jobs(calls: view std.sync.Shared<std.sync.Mutex<Calls>>, mut bridge
         let job = jobs.pop_linear() catch { _ => fail ftll.link.LinkError.Closed }
         let LaneJob { slot, action, until, answer } = move job
         if std.sys.Clock.now() >= until { end_lane_job(move answer); continue }
-        let step = lane_step(mut bridge,action,mut link,stream) catch {
+        let step = lane_step(mut bridge,action,mut link,stream,mut wires) catch {
             ftll.link.LinkError.LaneReset(_) => { end_lane_job(move answer); continue }
             e => { end_lane_job(move answer); fail e }
         }

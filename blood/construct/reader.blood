@@ -94,6 +94,9 @@ priv fn port_input(mut session: Session, input: Input, mut frames: Vec<ftll.link
         i -= 1
         let lane = session.ports[i].lane
         let stale = now >= session.ports[i].expires
+        // Rust may drop a finished sender before its task reads our end.
+        // Once both ends arrived, a trailing reset cannot revoke queued data.
+        if !stale && session.ports[i].incoming.end && session.ports[i].outgoing.finished { continue }
         let ok = !stale && relay_side(mut session.lanes,lane,mut session.ports[i].incoming,mut session.ports[i].outgoing,input,mut frames,now,!session.ports[i].upload,mut session.ports[i].ready)?
         if !ok {
             if stale { frames.push(.LaneReset(lane,"Transfer expired")) }

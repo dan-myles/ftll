@@ -15,6 +15,14 @@ pub fn Reconnect.new<C>() -> Reconnect<C> {
     Reconnect { backoff: ftll.retry.Backoff.standard() }
 }
 
+// Expose the same retry schedule to callers with their own poller.
+pub fn Reconnect.next_delay<C>(mut state: Reconnect<C>) -> u64 needs { std.sys.Random } fails { std.os.Errno } {
+    let bits = std.bytes.load_u64_be(std.sys.Random.bytes(8)?,0) >> 11
+    let delay = state.backoff.delay_ns(state.attempt,bits.to_f64()/9007199254740992.0)
+    if state.attempt < std.u32.MAX { state.attempt += 1 }
+    delay
+}
+
 pub fn Reconnect.run<C: std.Clone>(mut state: Reconnect<C>, hello: ftll.protocol.Hello, token: std.tasks.CancelToken,
     dial: () -> Result<Stream, LinkError>,
     resume: (mut Link, Stream, ftll.protocol.Welcome, Option<C>) -> Result<(), LinkError> from {},
@@ -46,9 +54,7 @@ pub fn Reconnect.run<C: std.Clone>(mut state: Reconnect<C>, hello: ftll.protocol
             if r.code != .Pending { fail .Refused(move r) }
         }
         if token.is_cancelled() { return }
-        let bits = std.bytes.load_u64_be(std.sys.Random.bytes(8)?, 0) >> 11
-        let delay = state.backoff.delay_ns(state.attempt, bits.to_f64() / 9007199254740992.0)
-        if state.attempt < std.u32.MAX { state.attempt += 1 }
+        let delay = state.next_delay()?
         status(.Retrying(state.attempt, delay))
         let end = std.sys.Clock.now() + delay
         loop {
@@ -79,9 +85,7 @@ pub fn Reconnect.machine<C: std.Clone>(mut state: Reconnect<C>,target: IrohTarge
         if result is .Err(.PinMismatch) { fail .PinMismatch }
         if result is .Err(.InvalidHandshake) { fail .InvalidHandshake }
         if token.is_cancelled() { return }
-        let bits = std.bytes.load_u64_be(std.sys.Random.bytes(8)?,0) >> 11
-        let delay = state.backoff.delay_ns(state.attempt,bits.to_f64()/9007199254740992.0)
-        if state.attempt < std.u32.MAX { state.attempt += 1 }
+        let delay = state.next_delay()?
         status(.Retrying(state.attempt,delay))
         let until = std.sys.Clock.now()+delay
         loop {

@@ -14,7 +14,7 @@ processes use `std.sys.ProcSys`.
 | src/frame.rs | frame.blood, frame_tests.blood |
 | src/handshake.rs | handshake.blood, behavior_tests.blood |
 | src/iroh.rs | quic.blood, quic_host.blood, quic.c, relay.blood, relay_host.blood, qad.blood, path.blood, pkarr.blood, tls.blood, quic_tests.blood, relay_tests.blood |
-| src/lane.rs | lane.blood, lane_tests.blood, quic.blood |
+| src/lane.rs | lane.blood, lane_tests.blood, quic.blood, uplink.blood |
 | src/link.rs | link.blood, readiness.blood, behavior_tests.blood. The caller drives dispatch |
 | src/machine.rs | machine.blood |
 | src/nearby.rs | nearby.blood, mdns.blood, mdns_tests.blood |

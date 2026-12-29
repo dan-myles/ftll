@@ -69,7 +69,7 @@ priv fn write_reply(mut link: ftll.link.Link, stream: ftll.link.Stream, frame: f
     }
 }
 
-priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
+priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64, mut registered: Option<u64>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
     fails { ftll.link.LinkError, std.sys.IoError, std.sys.DnsError, std.os.Errno } {
     if relay.target is .Some(dest) && dest.route is .Iroh(target,seed) {
@@ -88,7 +88,7 @@ priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
                 }
             }
             let .Ok(watch) = try ftll.link.NetworkWatch.start() else { return .Err(.Closed) }
-            relay_frames(relay,mut poll,slot,stream,peer,mut link,.Some(move watch)) catch {
+            relay_frames(relay,mut poll,slot,stream,peer,mut link,mut registered,.Some(move watch)) catch {
                 std.sys.IoError { .. } => return .Err(.Closed)
                 e => return .Err(move e)
             }
@@ -101,22 +101,25 @@ priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
     let hello = if relay.target is .Some(target) { target.hello(relay.info) } else { satellite_hello(relay.info,.None) }
     let peer = stream.dial(hello)?
     let link = ftll.link.Link.new(true,hello.max_frame,peer.max_frame)?
-    relay_frames(relay,mut poll,slot,stream,peer,mut link,.None)?
+    relay_frames(relay,mut poll,slot,stream,peer,mut link,mut registered,.None)?
 }
 
 // Stream readiness includes QUIC retransmit deadlines. The same poller
 // wakes on database replies, so an idle connection needs no periodic spin.
 priv fn relay_frames(relay: Relay, mut poll: std.sys.Poller, slot: u64, stream: ftll.link.Stream,
-    peer: ftll.protocol.Welcome, mut link: ftll.link.Link, move network: Option<ftll.link.NetworkWatch>)
+    peer: ftll.protocol.Welcome, mut link: ftll.link.Link, mut registered: Option<u64>, move network: Option<ftll.link.NetworkWatch>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
     fails { ftll.link.LinkError, std.sys.IoError } {
     register(mut link,stream,peer,relay.info)?
+    registered = .Some(std.sys.Clock.now())
     update_registered(relay.data,ftll.link.VERSION)?
     let live = Vec.new_linear<InFlight>()
     defer Vec.drain_with(move live) { move flight =>
         let InFlight { answer, .. } = move flight
         disconnect_answer(move answer)
     }
+    let wires = ftll.link.LaneWires.new(stream)
+    defer wires.close()
     let bridge = Bridge {}
     std.sync.Shared.with_mutex(relay.calls) { mut state => state.slot = slot; state.upgrade = .None }
     defer disconnect_calls(relay.calls)
@@ -152,9 +155,9 @@ priv fn relay_frames(relay: Relay, mut poll: std.sys.Poller, slot: u64, stream: 
             if relay.jobs.try_send(.Heartbeat(slot)) is .Err(_) { fail ftll.link.LinkError.Closed }
             next = std.sys.Clock.now()+HEARTBEAT_NS
         }
-        lane_jobs(relay.calls,mut bridge,mut link,stream)?
+        lane_jobs(relay.calls,mut bridge,mut link,stream,mut wires)?
         issue_calls(relay.calls,mut live,mut link,stream)?
-        let frame = link.poll_frame(stream)?
+        let frame = wires.poll(mut link,stream)?
         let write = link.flush_ready(stream)?
         match frame {
             .Wait(read) => if relay.results.len() == 0 { wait_link(mut poll,read,write,next)? }
@@ -194,12 +197,12 @@ priv fn run_relay(move relay: Relay) -> bool
         return false
     }
     let slot: u64 = RELAY_BASE
-    let delay: u64 = 250000000
+    let retry = ftll.link.Reconnect.new<u64>()
     loop {
         slot += 1
-        let start = std.sys.Clock.now()
+        let registered: Option<u64> = .None
         let result: Option<()> = try {
-            relay_session(relay,mut poll,slot) catch {
+            relay_session(relay,mut poll,slot,mut registered) catch {
                 ftll.link.LinkError.Refused(reason) => {
                     let tag = upgrade_tag(reason)
                     std.sync.Shared.with_mutex(relay.calls) { mut calls => calls.upgrade = tag.clone() }
@@ -209,6 +212,8 @@ priv fn run_relay(move relay: Relay) -> bool
                         std.sync.Shared.with_mutex(relay.calls) { mut calls => calls.revoked = true }
                         return false
                     }
+                    // Keep the job channel open while a signed upgrade is staged.
+                    if reason.code != .Pending && tag.is_none() { return false }
                     fail ftll.link.LinkError.Refused(reason.clone())
                 }
                 _ => ?
@@ -217,7 +222,8 @@ priv fn run_relay(move relay: Relay) -> bool
         if relay.results.is_closed() || result.is_some() { return true }
         if relay.target.is_none() { return false }
         if relay.jobs.send(.Left(slot)) is .Err(_) { return false }
-        if std.sys.Clock.now()-start >= HEARTBEAT_NS { delay = 250000000 }
+        if registered is .Some(start) && std.sys.Clock.now()-start >= HEARTBEAT_NS { retry = ftll.link.Reconnect.new<u64>() }
+        let .Ok(delay) = try retry.next_delay() else { return false }
         let until = std.sys.Clock.now()+delay
         let ready: Vec<std.sys.PollEvent> = []
         loop {
@@ -226,7 +232,6 @@ priv fn run_relay(move relay: Relay) -> bool
             if now >= until { break }
             if (try std.sys.Poll.wait(mut poll,mut ready,.Some(until-now))).is_err() { return false }
         }
-        delay = std.num.min(delay*2,30000000000)
     }
 }
 

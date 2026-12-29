@@ -232,3 +232,26 @@ test "project moves honor swarm ownership and reorder joins online and queued ma
         }
     }
 }
+
+test "a finished Rust tail keeps its last bytes across a trailing reset" {
+    provide { std.sys.Host } {
+        let session = Session { slot: 1, caller: .Owner, name: "remote", satellite: true, lanes: ftll.link.Lanes.new(false, 131072) }
+        let frames: Vec<ftll.link.Frame> = []
+        let pin = PortKey { slot: 1, generation: 1, serial: 0, lane: 0 }
+        let now = std.sys.Clock.now()/1000000
+        for lane in [1u64,3u64] {
+            let ticket = ftll.protocol.LaneTicket { lane: ftll.protocol.LaneId { value: lane },kind: .Tail }
+            let .Some(bytes) = port_step(mut session,pin,.Accept(pin,ticket),[],now,mut frames)? else { fail bad_request() }
+            let key = std.json.decode_bytes<PortKey>(bytes)?
+            port_input(mut session,.Frame(.LaneCredit(lane,131072)),mut frames)?
+            port_input(mut session,.Frame(.LaneData(lane,[42])),mut frames)?
+            if lane == 1 { port_input(mut session,.Frame(.LaneEnd(lane)),mut frames)? }
+            port_input(mut session,.Frame(.LaneReset(lane,"dropped")),mut frames)?
+            if lane == 1 {
+                assert port_step(mut session,key,.Read(key,false),[],now,mut frames)? == .Some([1,42])
+                assert port_step(mut session,key,.Read(key,false),[],now,mut frames)? == .Some([])
+            }
+            assert session.ports.is_empty()
+        }
+    }
+}

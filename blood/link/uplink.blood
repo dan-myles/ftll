@@ -1,0 +1,116 @@
+namespace ftll.link
+
+// A dialer owns the control stream and its lane streams on the same poller.
+// The ticket holder opens a QUIC stream. TCP, TLS and stdio share the link.
+pub linear struct LaneWires {
+    priv streams: Vec<Wire>
+    priv next: u64 = 0
+}
+
+pub fn LaneWires.new(_control: view Stream) -> LaneWires from { _control } { LaneWires { streams: Vec.new_linear<Wire>() } }
+
+pub fn LaneWires.close(move wires: LaneWires) needs { OpenSsl,std.os.Libc } {
+    let LaneWires { streams,.. } = move wires
+    Vec.drain_with(move streams) { move wire => dispose_wire(move wire) }
+}
+
+priv fn wire_index(wires: LaneWires, id: u64) -> Option<u64> {
+    for i in 0..wires.streams.len() {
+        if wires.streams[i].lane == .Some(id) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn add_wire(mut wires: LaneWires, control: Stream, lane: Option<u64>, now: u64) -> bool
+    needs { OpenSsl } fails { LinkError } {
+    let .Some(handle) = control.quic else { fail .Closed }
+    let .Some(p) = OpenSsl.stream(handle,if lane.is_none() { 1 } else { 0 }) else { return false }
+    if wires.streams.len() >= 64 { OpenSsl.free(p); fail .Protocol("too many lane streams") }
+    let io = Stream { input: control.input,output: control.output,ssl: .Some(p),quic: .Some(handle) }
+    wires.streams.push_linear(Wire { io,lane,deadline: if lane.is_none() { now+HANDSHAKE_NS } else { now+ftll.protocol.TICKET_TTL_MS*1000000 } })
+    true
+}
+
+pub fn LaneWires.write(mut wires: LaneWires, mut link: Link, control: Stream, frame: Frame)
+    needs { OpenSsl,std.os.Libc,std.sys.Clock } fails { LinkError } {
+    if control.quic.is_none() { link.write(control,frame)?; return }
+    let .Some(id) = lane_number(frame) else { fail .Protocol("expected a lane frame") }
+    let now = std.sys.Clock.now()
+    if frame is .LaneAccept(_,_) {
+        if wire_index(wires,id).is_some() || !add_wire(mut wires,control,.Some(id),now)? { fail .Protocol("cannot open lane") }
+    }
+    let .Some(i) = wire_index(wires,id) else {
+        if frame is .LaneReset(_,_) | .LaneCredit(_,_) { return }
+        fail .Protocol("missing lane stream")
+    }
+    if frame is .LaneEnd(_) | .LaneReset(_,_) { wires.streams[i].sent_end = true }
+    if frame is .LaneReset(_,_) { wires.streams[i].received_end = true }
+    enqueue(mut wires.streams[i].output,frame,link.peer_limit)?
+    record(mut link,frame,true,now)
+}
+
+priv fn uplink_frame(mut wires: LaneWires, i: u64, mut link: Link, control: Stream, move frame: Frame)
+    -> Option<Frame> needs { OpenSsl,std.os.Libc,std.sys.Clock } fails { LinkError } {
+    let now = std.sys.Clock.now()
+    link.last_read = now
+    if wires.streams[i].lane is .Some(id) {
+        check_lane(frame,id)?
+        if wires.streams[i].received_end && !(frame is .LaneCredit(_,_) | .LaneReset(_,_)) { fail .Protocol("data after lane end") }
+        if frame is .LaneEnd(_) | .LaneReset(_,_) { wires.streams[i].received_end = true }
+        if frame is .LaneReset(_,_) { wires.streams[i].sent_end = true }
+        if frame is .LaneCredit(_,_) { wires.streams[i].deadline = std.u64.MAX }
+        return dispatch(mut link,control,move frame,now)?
+    }
+    let .LaneAccept(id,window) = frame else { fail .Protocol("expected lane accept") }
+    if wire_index(wires,id).is_some() { fail .Protocol("duplicate lane") }
+    let response = link.lanes.confirm(id,window,now/1000000)?
+    wires.streams[i].lane = .Some(id)
+    wires.streams[i].deadline = std.u64.MAX
+    record(mut link,frame,false,now)
+    wires.write(mut link,control,response)?
+    if response is .LaneCredit(_,_) { .Some(move frame) } else { .None }
+}
+
+pub fn LaneWires.poll(mut wires: LaneWires, mut link: Link, control: Stream) -> Step<Frame>
+    needs { OpenSsl,std.os.Libc,std.sys.Clock } fails { LinkError } {
+    let step = link.poll_frame(control)?
+    let .Wait(wake) = step else { return move step }
+    if control.quic.is_none() { return .Wait(wake) }
+    let now = std.sys.Clock.now()
+    for n in 0..8 {
+        if !add_wire(mut wires,control,.None,now)? { break }
+        if n == 7 { wake.until = now }
+    }
+    let remaining = wires.streams.len()
+    while remaining > 0 {
+        remaining -= 1
+        if wires.next >= wires.streams.len() { wires.next = 0 }
+        let i = wires.next
+        if flush_wire(mut wires.streams[i])? is .Wait(w) { wake.until = std.num.min(wake.until,w.until) }
+        if wires.streams[i].sent_end && wires.streams[i].received_end {
+            if wires.streams[i].output.size == 0 {
+                if wires.streams[i].io.ssl is .Some(p) { let _ = OpenSsl.conclude(p,0) }
+                let wire = wires.streams.swap_remove(i) catch { _ => fail .Closed }
+                dispose_wire(move wire)
+                continue
+            }
+            wires.next += 1
+            continue
+        }
+        wires.next += 1
+        let deadline = std.num.min(wires.streams[i].deadline,link.last_read+IDLE_NS)
+        match wire_packet(mut wires.streams[i],link.local_limit,deadline)? {
+            .Wait(w) => wake.until = std.num.min(wake.until,w.until)
+            .Ready(frame) => {
+                if uplink_frame(mut wires,i,mut link,control,move frame)? is .Some(event) { return .Ready(move event) }
+                wake.until = now
+            }
+        }
+    }
+    // A later SSL read may have processed datagrams for an earlier stream.
+    if control.ssl is .Some(p) && OpenSsl.pending(p) > 0 { wake.until = now }
+    for wire in wires.streams {
+        if !(wire.received_end && wire.sent_end) && wire.io.ssl is .Some(p) && OpenSsl.pending(p) > 0 { wake.until = now }
+    }
+    .Wait(wake)
+}
