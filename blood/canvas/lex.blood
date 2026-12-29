@@ -1,0 +1,107 @@
+namespace ftll.canvas
+
+pub struct Refused { pub why: str }
+
+@derive(Copy, Eq)
+priv enum Unit { Plain, Pt, Pct, Ms, S, Deg }
+
+priv enum Token {
+    Ref { node: str, spot: Anchor, dx: f64, dy: f64 }, Key(str), List(Vec<Token>),
+    Word(str), Quoted(str), Number { value: f64, unit: Unit }, Expr(str), Live(str), Param(str),
+    Eq, Arrow, Comma, Colon, Plus, Left, Right, End,
+}
+
+priv struct Span { token: Token, start: u64, end: u64 }
+priv struct Cursor { tokens: Vec<Span>, at: u64 = 0 }
+
+priv fn byte(s: str, at: u64) -> u8 { if at < s.len() { s.byte(at) } else { 0 } }
+priv fn digit(c: u8) -> bool { std.text.is_ascii_digit(c) }
+priv fn alpha(c: u8) -> bool { std.text.is_ascii_alpha(c) }
+priv fn name_byte(c: u8) -> bool {
+    alpha(c) || digit(c) || c == '_' || c == '-' || c == '.' || c == '/'
+}
+
+priv fn quoted(line: str, mut i: u64) -> str fails { Refused } {
+    let out = ""
+    let start = i
+    while i < line.len() {
+        let c = line.byte(i)
+        if c == '"' || c == '\\' {
+            out.push(line[start..i])
+            i += 1
+            if c == '"' { return out }
+            match byte(line,i) {
+                'n' => out.push("\n"),
+                '"' => out.push("\""),
+                '\\' => out.push("\\"),
+                _ => fail Refused { why: "Unknown string escape." },
+            }
+            start = i + 1
+        }
+        i += 1
+    }
+    fail Refused { why: "Unclosed string." }
+}
+
+priv fn number(text: str) -> f64 fails { Refused } {
+    let n = std.num.parse_f64(text) ?? std.f64.NAN
+    if !n.is_finite() || n.abs() > 1e6 { fail Refused { why: "Numbers stay within a million." } }
+    n
+}
+
+priv fn lex(line: str) -> Cursor fails { Refused } {
+    if line.len() > LINE_BYTES { fail Refused { why: "Line exceeds 8192 bytes." } }
+    let tokens: Vec<Span> = []
+    let i: u64 = 0
+    while i < line.len() {
+        let start = i
+        let c = line.byte(i)
+        i += 1
+        let next = byte(line,i)
+        let token: Token = match c {
+            ' ' | '\t' | '\r' => continue,
+            '#' => break,
+            '"' => .Quoted(quoted(line,mut i)?),
+            '{' => {
+                let depth: u64 = 1
+                while i < line.len() && depth > 0 {
+                    if line.byte(i) == '{' { depth += 1 }
+                    if line.byte(i) == '}' { depth -= 1 }
+                    i += 1
+                }
+                if depth != 0 { fail Refused { why: "Unclosed expression." } }
+                .Expr(line[start+1..i-1].trim())
+            },
+            '@' | '$' => {
+                while name_byte(byte(line,i)) || byte(line,i) == ':' { i += 1 }
+                let text = line[start+1..i].clone()
+                if c == '@' { .Live(text) } else { .Param(text) }
+            },
+            '=' => .Eq, ',' => .Comma, ':' => .Colon, '+' => .Plus, '(' => .Left, ')' => .Right,
+            '-' if next == '>' => { i += 1
+                .Arrow },
+            _ if digit(c) || ((c == '.' || c == '-') && digit(next)) || (c == '-' && next == '.') => {
+                while digit(byte(line,i)) || byte(line,i) == '.' { i += 1 }
+                let value = number(line[start..i])?
+                let suffix = i
+                while alpha(byte(line,i)) || byte(line,i) == '%' { i += 1 }
+                let unit: Unit = match line[suffix..i] {
+                    "" => .Plain, "pt" => .Pt, "%" => .Pct, "ms" => .Ms, "s" => .S, "deg" => .Deg,
+                    _ => fail Refused { why: "Use pt, %, ms, s or deg." },
+                }
+                .Number { value, unit }
+            },
+            '-' if tokens.is_empty() => .Word("-"),
+            _ if alpha(c) || c == '_' || c == '.' => {
+                while name_byte(byte(line,i)) || byte(line,i) == '>' {
+                    if line.byte(i) == '-' && byte(line,i+1) == '>' { break }
+                    i += 1
+                }
+                .Word(line[start..i].clone())
+            },
+            _ => fail Refused { why: "Unexpected character. Quote text containing punctuation." },
+        }
+        tokens.push(Span { token, start, end: i })
+    }
+    Cursor { tokens }
+}

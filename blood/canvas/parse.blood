@@ -1,0 +1,126 @@
+namespace ftll.canvas
+
+priv enum Anchor { Pin(str), Along(f64) }
+
+priv struct Arg { name: str, raw: Token, source: str }
+priv struct Args { positional: Vec<Arg> = [], named: Vec<Arg> = [] }
+
+priv fn peek(c: Cursor, offset: u64 = 0) -> Token {
+    if c.at + offset >= c.tokens.len() { return .End }
+    c.tokens[c.at + offset].token.clone()
+}
+
+priv fn next(mut c: Cursor) -> Token {
+    let t = peek(c)
+    if c.at < c.tokens.len() { c.at += 1 }
+    t
+}
+
+priv fn word(mut c: Cursor) -> str fails { Refused } {
+    let .Word(w) = next(mut c) else { fail Refused { why: "Expected a word or id." } }
+    w
+}
+
+priv fn points(mut c: Cursor) -> f64 fails { Refused } {
+    if next(mut c) is .Number { value, unit } {
+        if unit == .Plain || unit == .Pt { return value }
+    }
+    fail Refused { why: "Offsets take points." }
+}
+
+priv fn reference(mut c: Cursor, node: str, move spot: Anchor, negative: Option<f64> = .None) -> Token fails { Refused } {
+    let dx: f64 = 0.0
+    let dy: f64 = 0.0
+    let offset = negative.is_some()
+    if negative is .Some(n) { dx = n }
+    else if peek(c) is .Plus {
+        c.at += 1
+        dx = points(mut c)?
+        offset = true
+    } else if peek(c) is .Number { value, unit } {
+        if value < 0.0 && (unit == .Plain || unit == .Pt) {
+            dx = points(mut c)?
+            offset = true
+        }
+    }
+    if offset {
+        let .Comma = next(mut c) else { fail Refused { why: "Expected +dx,dy." } }
+        dy = points(mut c)?
+    }
+    .Ref { node: node.clone(), spot, dx, dy }
+}
+
+priv fn key(mut c: Cursor, move text: str) -> Token {
+    while peek(c) is .Colon {
+        match peek(c,1) {
+            .Word(w) => text.push(":$w"),
+            .Number { value, unit: .Plain } => text.push(":$value"),
+            _ => break,
+        }
+        c.at += 2
+    }
+    .Key(text)
+}
+
+priv fn item(mut c: Cursor) -> Token fails { Refused } {
+    let t = next(mut c)
+    match t {
+        .Word(w) if peek(c) is .Colon => {
+            c.at += 1
+            match next(mut c) {
+                .Number { value, unit: .Pct } => reference(mut c,w,.Along(value/100.0))?,
+                .Number { value, unit: .Plain } => key(mut c,"$w:$value"),
+                .Quoted(label) => .Key("$w:$label"),
+                .Word(rest) => {
+                    if pins().contains(rest) { return reference(mut c,w,.Pin(rest.clone()))? }
+                    if peek(c) is .Comma {
+                        let i = rest.find("-") ?? rest.len()
+                        if i < rest.len() && pins().contains(rest[0..i]) {
+                            let n = std.num.parse_f64(rest[i+1..]) ?? std.f64.NAN
+                            if n.is_finite() && n.abs() <= 1e6 {
+                                return reference(mut c,w,.Pin(rest[0..i].clone()),.Some(-n))?
+                            }
+                        }
+                    }
+                    key(mut c,"$w:$rest")
+                },
+                _ => fail Refused { why: "Expected a pin, share or key." },
+            }
+        },
+        .Word(_) | .Quoted(_) | .Number { .. } | .Expr(_) | .Live(_) | .Param(_) => t.clone(),
+        _ => fail Refused { why: "Expected a value." },
+    }
+}
+
+priv fn value(mut c: Cursor) -> Token fails { Refused } {
+    let first = item(mut c)?
+    let .Comma = peek(c) else { return first }
+    let items: Vec<Token> = [first]
+    while peek(c) is .Comma {
+        if items.len() == 256 { fail Refused { why: "A list holds at most 256 items." } }
+        c.at += 1
+        items.push(item(mut c)?)
+    }
+    .List(items)
+}
+
+priv fn arguments(mut c: Cursor, line: str) -> Args fails { Refused } {
+    let args = Args {}
+    let seen: Set<str> = Set.new()
+    while c.at < c.tokens.len() {
+        let name = ""
+        if peek(c) is .Word(w) {
+            if peek(c,1) is .Eq {
+                if !seen.insert(w.clone()) { fail Refused { why: "$w is given twice." } }
+                name = w.clone()
+                c.at += 2
+            }
+        }
+        let start = c.at
+        let raw = value(mut c)?
+        let source = line[c.tokens[start].start..c.tokens[c.at-1].end].clone()
+        let arg = Arg { name, raw, source }
+        if arg.name.is_empty() { args.positional.push(arg) } else { args.named.push(arg) }
+    }
+    args
+}

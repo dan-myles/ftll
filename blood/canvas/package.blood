@@ -1,0 +1,1 @@
+Package { name: "ftll.canvas", caps: [], deps: [Dep { name: "ftll.chart" }, Dep { name: "ftll.protocol" }] }

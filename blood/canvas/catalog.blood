@@ -1,0 +1,503 @@
+namespace ftll.canvas
+
+@derive(Eq)
+pub enum Kind { Number, Length, Point, Time, Angle, Word(Vec<str>), Tone, Text, List, Field, Bool }
+@derive(Copy, Eq)
+pub enum Press { None, Say, Decide, Open }
+
+pub struct Prop { pub name: str, pub kind: Kind, pub doc: str }
+pub struct Block {
+    pub name: str, pub doc: str, pub slots: Vec<str>, pub props: Vec<Prop>,
+    pub press: Press, pub width: f64, pub height: f64,
+}
+
+pub const TRAIL_ID: str = "decided"
+pub const SHARE: str = "a share 0-1"
+
+pub fn tones() -> Vec<str> { [
+    "ink", "muted", "faint", "silver", "copper", "sage", "live", "fail", "ok",
+] }
+pub fn styles() -> Vec<str> { [
+    "display", "title", "heading", "body", "label", "caption", "figure", "mono",
+] }
+pub fn deltas() -> Vec<str> { ["time", "cost", "risk", "waits", "load", "data"] }
+pub fn undo() -> Vec<str> { ["undoable", "costly", "one-way"] }
+pub fn decisions() -> Vec<str> { ["option", "compare", "whatif", "decide"] }
+pub fn pins() -> Vec<str> { ["tl", "t", "tr", "l", "c", "r", "bl", "b", "br"] }
+
+priv fn p(name: str, move kind: Kind, doc: str) -> Prop {
+    Prop { name: name.clone(), kind, doc: doc.clone() }
+}
+pub fn common() -> Vec<Prop> { [
+    p(
+        "at",
+        .Point,
+        "where its pin sits: x,y in points or %, or another node's spot",
+    ),
+    p("w", .Length, "width"),
+    p("h", .Length, "height"),
+    p("pin", .Word(pins()), "which point of it sits at `at`"),
+    p("tone", .Tone, "colour token"),
+    p("alpha", .Number, "0..1"),
+    p(
+        "enter",
+        .Word(["rise", "fade", "grow", "draw", "none"]),
+        "how it arrives",
+    ),
+    p("exit", .Word(["fade", "sink", "none"]), "how it leaves"),
+    p(
+        "via",
+        .Word(["glide", "snap", "settle"]),
+        "how a change moves",
+    ),
+    p("delay", .Time, "before it enters, up to 2s"),
+    p(
+        "stagger",
+        .Time,
+        "between its children entering, up to 200ms",
+    ),
+    p(
+        "for",
+        .Time,
+        "how long it moves on its own, 1s to 30s (default 8s)",
+    ),
+    p("while", .Number, "a live value: moves while it is not 0"),
+    p("label", .Text, "what a screen reader says"),
+    p(
+        "focus",
+        .Bool,
+        "bring this decision into focus; the others wait as tags",
+    ),
+] }
+
+pub fn block(name: str) -> Option<Block> {
+    match name {
+        "text" => .Some(Block {
+            name: "text",
+            doc: "Words that wrap in its width.",
+            slots: ["words"],
+            props: [
+                p("style", .Word(styles()), "type style (body)"),
+                p("align", .Word(["start", "center", "end"]), "alignment"),
+            ],
+            press: .None,
+            width: 320.0, height: 0.0,
+        }),
+        "group" => .Some(Block {
+            name: "group",
+            doc: "Places and fades its children together; a component's use is one.",
+            slots: [],
+            props: [],
+            press: .None,
+            width: 0.0, height: 0.0,
+        }),
+        "label" => .Some(Block {
+            name: "label",
+            doc: "\"Name · value\" over a muted second line: the studies' label.",
+            slots: ["title", "note"],
+            props: [p("style", .Word(styles()), "the title's type style (heading)")],
+            press: .None,
+            width: 260.0, height: 0.0,
+        }),
+        "tag" => .Some(Block {
+            name: "tag",
+            doc: "A small pill on a strand or a dial, in its tone.",
+            slots: ["words"],
+            props: [],
+            press: .None,
+            width: 0.0, height: 0.0,
+        }),
+        "metric" => .Some(Block {
+            name: "metric",
+            doc: "One figure in Geist Pixel with its name above.",
+            slots: ["name", "value"],
+            props: [
+                p("unit", .Text, "after the value"),
+                p("delta", .Text, "a change beside it, such as +12%"),
+            ],
+            press: .None,
+            width: 200.0, height: 76.0,
+        }),
+        "panel" => .Some(Block {
+            name: "panel",
+            doc: "A frosted plate: what text sits on over a field.",
+            slots: [],
+            props: [p(
+                "glass",
+                .Word(["frosted", "smoked", "solid"]),
+                "material (frosted)",
+            )],
+            press: .None,
+            width: 320.0, height: 200.0,
+        }),
+        "rect" => .Some(Block {
+            name: "rect",
+            doc: "A rectangle.",
+            slots: [],
+            props: [
+                p("r", .Word(["key", "card", "sheet", "pill"]), "corner"),
+                p("fill", .Tone, "fill tone"),
+                p("line", .Tone, "outline tone"),
+            ],
+            press: .None,
+            width: 120.0, height: 80.0,
+        }),
+        "field" => .Some(Block {
+            name: "field",
+            doc: "A dither field: the ground of a composition. Text over it needs a panel or a hole.",
+            slots: [],
+            props: [
+                p(
+                    "mode",
+                    .Word(["drift", "still"]),
+                    "drift moves while the canvas does",
+                ),
+                p("density", .Number, "0..1 (0.6)"),
+            ],
+            press: .None,
+            width: 480.0, height: 320.0,
+        }),
+        "strand" => .Some(Block {
+            name: "strand",
+            doc: "Grains streaming along a curve in lanes: the westbound strand.",
+            slots: [],
+            props: [
+                p("from", .Point, "start"),
+                p("to", .Point, "end"),
+                p("bend", .Point, "a point the curve bends through"),
+                p("lanes", .Number, "parallel lanes (4)"),
+                p("spread", .Length, "distance between lanes (10)"),
+                p("n", .Number, "grains (600, at most 4000)"),
+                p(
+                    "flow",
+                    .Number,
+                    "speed in shares of its length per second (0.08); live values drive it",
+                ),
+                p(
+                    "wobble",
+                    .Field,
+                    "sideways offset per grain in points, over u, i and t",
+                ),
+            ],
+            press: .None,
+            width: 0.0, height: 0.0,
+        }),
+        "grains" => .Some(Block {
+            name: "grains",
+            doc: "A particle field: each grain placed by expressions over i, u and t, in shares of its box.",
+            slots: [],
+            props: [
+                p("n", .Number, "grains (1200, at most 4000)"),
+                p("x", .Field, "0..1 across its box"),
+                p("y", .Field, "0..1 down its box"),
+                p("size", .Field, "grain size in points (1.4)"),
+                p("fade", .Field, "grain opacity 0..1"),
+            ],
+            press: .None,
+            width: 480.0, height: 480.0,
+        }),
+        "dial" => .Some(Block {
+            name: "dial",
+            doc: "A graduated rim with a pointer. Angles run clockwise from the right.",
+            slots: [],
+            props: [
+                p("value", .Number, "progress from 0 to 1 (0)"),
+                p(
+                    "readout",
+                    .Word(["percent", "off"]),
+                    "center percentage when a value is available, or off for a clock",
+                ),
+                p("from", .Angle, "start (-225deg)"),
+                p("to", .Angle, "end (45deg)"),
+                p("ticks", .Number, "intervals (60, up to 180)"),
+                p("marks", .List, "quoted degree:label pairs"),
+            ],
+            press: .None,
+            width: 400.0, height: 400.0,
+        }),
+        "timeline" => .Some(Block {
+            name: "timeline",
+            doc: "A horizontal timeline. Give angles and a square box for a rim.",
+            slots: [],
+            props: [
+                p("from", .Angle, "start of the rim (-225deg)"),
+                p("to", .Angle, "end of the rim (45deg)"),
+                p("now", .Number, "progress from 0 to 1 (0)"),
+                p("ticks", .Number, "intervals (60, up to 180)"),
+                p(
+                    "events",
+                    .List,
+                    "quoted share:label pairs, such as \"25%:Ship\"",
+                ),
+            ],
+            press: .None,
+            width: 520.0, height: 88.0,
+        }),
+        "slabs" => .Some(Block {
+            name: "slabs",
+            doc: "Stacked dithered shelves with one pulled forward.",
+            slots: [],
+            props: [
+                p("n", .Number, "shelves (6, up to 24)"),
+                p(
+                    "lift",
+                    .Number,
+                    "shelf to pull forward, counting from 1 at the top (0 for none)",
+                ),
+                p(
+                    "depth",
+                    .Number,
+                    "projected depth as a share of height (0.16)",
+                ),
+                p("labels", .List, "shelf names from the top"),
+            ],
+            press: .None,
+            width: 460.0, height: 440.0,
+        }),
+        "graph" => .Some(Block {
+            name: "graph",
+            doc: "A directed graph. Anchor at 0% through 100% by node order.",
+            slots: [],
+            props: [
+                p("nodes", .List, "quoted id:label pairs (up to 64)"),
+                p("edges", .List, "quoted a>b links (up to 128)"),
+                p(
+                    "layout",
+                    .Word(["tree", "flow", "radial"]),
+                    "top down, across or around the center",
+                ),
+            ],
+            press: .None,
+            width: 560.0, height: 320.0,
+        }),
+        "chart" => .Some(Block {
+            name: "chart",
+            doc: "A native chart. Supply a spec or a series of values with optional labels.",
+            slots: [],
+            props: [
+                p("spec", .Text, "quoted ftll_chart JSON"),
+                p(
+                    "kind",
+                    .Word(["line", "bar", "area", "scatter"]),
+                    "chart type for series (line)",
+                ),
+                p(
+                    "series",
+                    .List,
+                    "numbers, quoted label:value pairs or a live series",
+                ),
+            ],
+            press: .None,
+            width: 520.0, height: 300.0,
+        }),
+        "spark" => .Some(Block {
+            name: "spark",
+            doc: "A trend over a list of numbers or recent changes to one live reading.",
+            slots: [],
+            props: [
+                p("values", .List, "numbers or one live binding"),
+                p("n", .Number, "most recent readings to keep (64, up to 256)"),
+            ],
+            press: .None,
+            width: 200.0, height: 56.0,
+        }),
+        "line" => .Some(Block {
+            name: "line",
+            doc: "A straight connector between points or anchors. Without endpoints it spans its box.",
+            slots: [],
+            props: [
+                p("from", .Point, "start"),
+                p("to", .Point, "end"),
+                p("weight", .Number, "stroke in points (1.5)"),
+                p("dash", .Number, "dash length in points (0 for solid)"),
+            ],
+            press: .None,
+            width: 180.0, height: 2.0,
+        }),
+        "circle" => .Some(Block {
+            name: "circle",
+            doc: "A circle centered in its box. Defaults to a silver outline.",
+            slots: [],
+            props: [
+                p("fill", .Tone, "fill tone"),
+                p("line", .Tone, "outline tone"),
+                p("weight", .Number, "outline width in points (1.5)"),
+            ],
+            press: .None,
+            width: 80.0, height: 80.0,
+        }),
+        "path" => .Some(Block {
+            name: "path",
+            doc: "Draw a path in shares of the box. Use M L Q C Z and absolute coordinates.",
+            slots: [],
+            props: [
+                p("d", .Text, "path data, up to 128 commands"),
+                p("line", .Tone, "stroke tone (silver)"),
+                p("weight", .Number, "stroke in points (2)"),
+                p("fill", .Tone, "fill tone"),
+                p("trim", .Number, "portion of the stroke to draw, 0..1"),
+            ],
+            press: .None,
+            width: 260.0, height: 140.0,
+        }),
+        "image" => .Some(Block {
+            name: "image",
+            doc: "An image already loaded from an artifact blob on this device.",
+            slots: [],
+            props: [
+                p("blob", .Text, "quoted SHA-256 blob id"),
+                p(
+                    "fit",
+                    .Word(["contain", "cover", "stretch"]),
+                    "contain the image, crop to cover or stretch",
+                ),
+            ],
+            press: .None,
+            width: 360.0, height: 240.0,
+        }),
+        "say" => .Some(Block {
+            name: "say",
+            doc: "A chip that sends its words to Iris as the person's message when pressed.",
+            slots: ["words"],
+            props: [p("primary", .Bool, "the one filled chip on the screen")],
+            press: .Say,
+            width: 0.0, height: 36.0,
+        }),
+        "decide" => .Some(Block {
+            name: "decide",
+            doc: "The chip for a decision-queue entry: its words are the entry's own option.",
+            slots: ["entry"],
+            props: [p(
+                "option",
+                .Number,
+                "which of the entry's options (its recommended one)",
+            )],
+            press: .Decide,
+            width: 0.0, height: 36.0,
+        }),
+        "option" => .Some(Block {
+            name: "option",
+            doc: "One choice: its title, why, what it changes (time cost risk waits load data), whether it can be undone, and Iris's pick. Its confirm answers the queue entry in that entry's own words; without an entry it says its title.",
+            slots: ["title", "why"],
+            props: [
+                p(
+                    "entry",
+                    .Text,
+                    "the decision-queue entry it answers, such as chief:spread-ios",
+                ),
+                p("pick", .Number, "which of the entry's options, from 0"),
+                p(
+                    "time",
+                    .Text,
+                    "what it does to time: \"-3 min\", \"until 19:10\"",
+                ),
+                p("cost", .Text, "what it costs: \"$2\", \"40 GB\""),
+                p("risk", .Text, "what could go wrong"),
+                p("waits", .Text, "who waits, and how long"),
+                p("load", .Text, "what it does to a machine's load"),
+                p("data", .Text, "what it does to data"),
+                p("undo", .Word(undo()), "undoable, costly or one-way (required)"),
+                p(
+                    "recommended",
+                    .Bool,
+                    "Iris's pick: the default focus, unless it is one-way",
+                ),
+            ],
+            press: .Decide,
+            width: 300.0, height: 0.0,
+        }),
+        "compare" => .Some(Block {
+            name: "compare",
+            doc: "Two or three options side by side (its children, such as cmp.a and cmp.b).",
+            slots: ["title"],
+            props: [],
+            press: .None,
+            width: 0.0, height: 0.0,
+        }),
+        "whatif" => .Some(Block {
+            name: "whatif",
+            doc: "A control the person drags across stops to preview the outcome Iris projected at each; only its confirm commits, answering the entry's option at that stop.",
+            slots: ["title"],
+            props: [
+                p(
+                    "entry",
+                    .Text,
+                    "the decision-queue entry; its options line up with the stops",
+                ),
+                p(
+                    "stops",
+                    .List,
+                    "value:projection at each stop: \"2:Forge 66%, atlas 41%\"",
+                ),
+                p(
+                    "value",
+                    .Number,
+                    "the stop shown first, from 0 (Iris's recommendation)",
+                ),
+                p("on", .Text, "a node the drag previews on"),
+                p(
+                    "prop",
+                    .Text,
+                    "the prop of `on` set to the stop's value while dragging",
+                ),
+            ],
+            press: .Decide,
+            width: 420.0, height: 0.0,
+        }),
+        "deadline" => .Some(Block {
+            name: "deadline",
+            doc: "What happens if the person does nothing, and by when.",
+            slots: ["title", "outcome"],
+            props: [p("by", .Text, "when: 18:00, tonight, or a live value")],
+            press: .None,
+            width: 420.0, height: 0.0,
+        }),
+        "waiting" => .Some(Block {
+            name: "waiting",
+            doc: "Who waits on this decision, and on what.",
+            slots: ["who", "what"],
+            props: [],
+            press: .None,
+            width: 360.0, height: 0.0,
+        }),
+        "decided" => .Some(Block {
+            name: "decided",
+            doc: "A compact trail of earlier decisions on this canvas, each with when and why.",
+            slots: [],
+            props: [p(
+                "items",
+                .List,
+                "\"14:52: kept Europe in Frankfurt, as promised\", newest last",
+            )],
+            press: .None,
+            width: 360.0, height: 0.0,
+        }),
+        "calm" => .Some(Block {
+            name: "calm",
+            doc: "When nothing needs deciding: one calm line, and what would change that.",
+            slots: ["line", "watch"],
+            props: [],
+            press: .None,
+            width: 520.0, height: 0.0,
+        }),
+        "open" => .Some(Block {
+            name: "open",
+            doc: "A quiet chip that opens a thread, swarm, machine, pull request or build in the app.",
+            slots: ["words", "target"],
+            props: [],
+            press: .Open,
+            width: 0.0, height: 36.0,
+        }),
+        _ => .None,
+    }
+}
+
+pub fn names() -> Vec<str> {
+    ["text", "group", "label", "tag", "metric", "panel", "rect", "field", "strand", "grains", "dial", "timeline", "slabs", "graph", "chart", "spark", "line", "circle", "path", "image", "say", "decide", "option", "compare", "whatif", "deadline", "waiting", "decided", "calm", "open"]
+}
+
+pub fn Block.prop(b: Block, name: str) -> Option<Prop> {
+    for prop in b.props { if prop.name == name { return .Some(prop.clone()) } }
+    for prop in common() { if prop.name == name { return .Some(prop.clone()) } }
+    .None
+}

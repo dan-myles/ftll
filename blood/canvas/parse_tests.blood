@@ -1,0 +1,25 @@
+namespace ftll.canvas
+
+test "skip oversized statements even when split across updates" {
+    let s = resume()
+    assert s.push("```canvas\n").is_empty()
+    assert s.push("x".repeat(8192)).is_empty()
+    let lines = s.push("x\nlabel = text \"東京\"\n```\n")
+    assert lines.len() == 1 && lines[0].n == 3
+    assert !s.position().inside
+    assert (try lex("x".repeat(8193))).is_err()
+}
+
+test "bound lists and numbers before compiling properties" {
+    let repeated = "1,".repeat(256)
+    let cursor = lex("${repeated}1")?
+    assert (try value(mut cursor)).is_err()
+    assert (try lex("1000001pt")).is_err()
+    let line = "approval:t1:a1 at=go:b-24,0"
+    let c = lex(line)?
+    let args = arguments(mut c,line)?
+    let .Key(k) = args.positional[0].raw else { assert false
+        return }
+    assert k == "approval:t1:a1"
+    assert args.named[0].source == "go:b-24,0"
+}

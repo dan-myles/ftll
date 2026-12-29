@@ -1,0 +1,71 @@
+namespace ftll.canvas
+
+priv const LINE_BYTES: u64 = 8192
+priv const OPEN: str = "```canvas"
+
+@derive(Copy, Eq)
+pub struct Position { pub bytes: u64 = 0, pub line: u64 = 0, pub inside: bool = false }
+pub struct Line { pub n: u64, pub text: str, pub after: Position }
+pub struct Stream {
+    priv at: Position = Position {},
+    priv pending: str = "",
+    priv length: u64 = 0,
+}
+
+pub fn resume(at: Position = Position {}) -> Stream { Stream { at } }
+pub fn Stream.position(s: Stream) -> Position { s.at }
+
+pub fn Stream.push(mut s: Stream, text: str) -> Vec<Line> {
+    let lines: Vec<Line> = []
+    let start: u64 = 0
+    while start < text.len() {
+        let end = text.find_from("\n",start) ?? text.len()
+        s.length += end - start
+        if s.length <= LINE_BYTES { s.pending.push(text[start..end]) }
+        if end == text.len() { break }
+        start = end + 1
+        s.at.bytes += s.length + 1
+        s.at.line += 1
+        let valid = s.length <= LINE_BYTES
+        s.length = 0
+        let line = std.mem.take(mut s.pending)
+        if !valid { continue }
+        let trimmed = line.trim()
+        if !s.at.inside { s.at.inside = trimmed == OPEN }
+        else if trimmed.starts_with("```") { s.at.inside = false }
+        else { lines.push(Line { n: s.at.line, text: line, after: s.at }) }
+    }
+    lines
+}
+
+pub fn Stream.catch_up(mut s: Stream, whole: str) -> Vec<Line> {
+    let offset = s.at.bytes + s.length
+    if offset > whole.len() || !whole.is_char_boundary(offset) { return [] }
+    s.push(whole[offset..])
+}
+
+pub enum Part { Text(str), Drawing }
+
+pub fn parts(text: str) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let start: u64 = 0
+    let at: u64 = 0
+    let inside = false
+    while at < text.len() {
+        let end = text.find_from("\n",at) ?? text.len()
+        let line = text[at..end].trim()
+        let next = if end == text.len() { end } else { end + 1 }
+        if !inside && line == OPEN {
+            if at > start { out.push(.Text(text[start..at].clone())) }
+            inside = true
+        } else if inside && line.starts_with("```") {
+            out.push(.Drawing)
+            inside = false
+            start = next
+        }
+        at = next
+    }
+    if inside { out.push(.Drawing) }
+    else if start < text.len() { out.push(.Text(text[start..text.len()].clone())) }
+    out
+}
