@@ -1,34 +1,44 @@
 # Home and project hub
 
-Relative to native/crates/ftll-ui/src. All entries still block cutover.
+Paths in the first column are relative to `native/crates/ftll-ui/src`. Complete means the listed controls and data paths are implemented. The verification limits below apply across the table.
 
-| Rust | Blood | Coverage |
+| Rust | Blood | Coverage and remaining gaps |
 | --- | --- | --- |
-| home.rs | home.blood | Partial. Activity ranked from the shared sidebar index, queue rows, swarm links, add or create project, initialize Git, thread selection and new thread. Connecting, retry and machine setup links. Count of machines running threads and activity labels. Five-second first-contact deadline. Connection pause unavailable. |
-| hub/mod.rs, hub/overview.rs, hub/keys.rs, hub/settings.rs | area_hub.blood | Partial. Independent project picker, goal, start, stop, agent messages, hub feed, project workers, pause, resume, wake, chat, swarm route and palette navigation. |
-| hub/scenes.rs | hub_scenes.blood | Partial. Home, Home review, empty project list, first thread, offline, overview, board, artifacts, activity, usage, memory and dreams. |
-| hub/board | hub_board.blood, hub_editor.blood | Partial. Server paging, facets, sort, task detail with dependency and artifact links, status changes by drag or button, deferred updates during drag and stale move checks, create task, post, reply and review actions. Priority, labels, dependencies, artifact links and channels are editable at creation. One to three columns. Option-1 and Option-2 select tasks and posts, Option-arrows page, Command-Option-N starts a draft, Command-Return sends and Escape goes back. Review feedback is tied to the task, round, request and task timestamp seen when typing began. Missing keyboard parity. |
-| hub/artifacts | hub_artifacts.blood, hub_reader.blood, hub_studio.blood, hub_bridge.blood | Partial. See below. |
-| hub/memory.rs, hub/memory | hub_memory.blood, hub_editor.blood | Partial. File creation and sections, line editor, revision guard, habit and request actions. Revision browser with diff and guarded revert. Compare a draft with the latest saved text and replace only the reviewed revision. The shared file editor handles multiline paste, caret splits and focus. Shift-arrow and gutter selection, cut, paste, undo and redo span lines in memory, board drafts and artifact comments. |
-| hub/activity.rs, hub/dreams.rs, hub/dreams | hub_history.blood, hub_activity.blood, hub_dream.blood | Partial. Snapshot wakes, sessions, metrics, dream scheduling and model settings, segmented step progress, revision counts, run review, linked proposals, start, stop and confirmed revert. Fifteen-minute chart of recorded runs and events, tool filter and paged history. Tool results reflect item status. Limited to recent loaded thread data. |
-| hub/outbox.rs | hub_inbox.blood, decision_view.blood, area_files.blood | Partial. Filters tickets by project and uses shared decision controls. |
-| hub/automation | hub_automation.blood | Partial. Project list, recent fires, create a swarm wake on task, issue, PR or thread events, pause, resume, run and delete. Edit names, instructions, trigger, schedule, action, existing thread and batch source. Unchanged trigger filters and template options survive edits. Interval, weekly and one-off schedules, previews and thread creation. Project batches open in the shared swarm form. Webhook creation, explicit one-time secret copy and rotation, and fixed batch items for scheduled and event triggers. Webhook batches also support JSON pointers. Missing per-item override controls and individual event filter controls. |
-| hub/threads.rs, hub/workspace.rs | hub_history.blood, area_hub.blood, hub_split.blood | Partial. Paged agents and shared thread navigation. |
-| hub/notify.rs, hub/turn.rs | hub_alerts.blood, hub_turn.blood, ../desktop/hub_alerts.blood, images.blood | Partial. Wake summaries and expandable events. Live desktop loop handles waiting transitions, withdrawal and clicks. For me folds completed background turns and keeps questions and notices visible. All activity or a wake opens the work. Dock and sidebar use the queue total, with thread and swarm counts before subscription. |
+| home.rs | home.blood | Home has no connection pause control. Retry, machine setup, the first-contact deadline, project and thread creation, activity and queue links are available. |
+| hub/mod.rs, hub/overview.rs, hub/keys.rs, hub/settings.rs | area_hub.blood, settings_fleet.blood | Start and stop are available from project controls and Settings. The command palette lacks direct start and stop actions. |
+| hub/scenes.rs | hub_scenes.blood | Complete for named Home and hub reference scenes, including split chat. Visual parity has not been verified across every state. |
+| hub/board | hub_board.blood, hub_board_keys.blood, hub_editor.blood | Complete. Includes paging, sorting, filtering, linked tasks and artifacts, review, drag with stale checks, keyboard moves, drafts and replies. Review feedback is tied to the task, round, request and task timestamp seen when typing began. |
+| hub/artifacts | hub_artifacts.blood, hub_reader.blood, hub_studio.blood, hub_libraries.blood, hub_bridge.blood | Quoting across Markdown markup may require selecting the source or entering the quote manually. |
+| hub/memory.rs, hub/memory | hub_memory.blood, hub_editor.blood | Complete. Includes habits, requests, multiline editing, selection, undo, redo, concurrent version comparison, revision diffs and guarded restore. |
+| hub/activity.rs, hub/dreams.rs, hub/dreams | hub_history.blood, hub_activity.blood, hub_dream.blood | Tool history is limited to loaded thread data. Older unloaded tool calls are absent. Wake and usage summaries, dream schedules, run review and revert use project snapshots. |
+| hub/outbox.rs | hub_inbox.blood, decision_view.blood, area_files.blood | Project questions use shared Inbox origin labels. They lack the dedicated “project swarm asks” attribution. |
+| hub/automation | hub_automation.blood, hub_rule_fields.blood | Start-thread model and machine settings survive edits but have no selectors here. Batch items and event filters are editable. |
+| hub/threads.rs, hub/workspace.rs | hub_history.blood, area_hub.blood, hub_split.blood | The Threads page lists swarm workers. It lacks the six collapsible groups for all project threads. The overview opens beside chat with a fixed divider. |
+| hub/notify.rs, hub/turn.rs | hub_alerts.blood, hub_turn.blood, ../desktop/hub_alerts.blood, images.blood | Complete. Handles waiting transitions, withdrawal, clicks, queue counts, wake summaries and folding completed background work. Questions and notices stay visible. |
 
-The desktop shell owns live startup, area command transport, thread selection and native view lifetime.
+## Keyboard
+
+Option-1 and Option-2 switch between tasks and posts. Option-Down enters at the first item and Option-Up at the last. Arrow keys move within a lane or across nonempty lanes. Return opens a task or replies to a post. Command-Option-T, D and X move the focused task to Todo, Done and Cancelled respectively. Blocked tasks cannot move to Done. Option-Left and Option-Right page through results. Command-Option-N starts a draft, Command-Return sends and Escape goes back.
+
+## Automations and Studio
+
+Fixed batches store each key, input, instruction override and project override separately. Webhooks can instead take items from a JSON pointer. Task events filter by status, unblocking or lease expiry, PR events by thread, and thread completion by thread and outcome. Leave the thread ID blank for all threads.
+
+The desktop shell owns live startup, command transport, thread selection and native view lifetime. Studio exposes the existing `window.ftll` API. The native consent button saves library hosts in the device’s `studio_cdns` preference, shared across artifacts. Each document receives only the approved hosts it names from cdnjs.cloudflare.com, cdn.jsdelivr.net and unpkg.com. A failed save leaves new hosts blocked. Document scripts cannot grant access.
+
 Listing, title picker, expanded reader, pinning, archiving, inline text, worker-decoded static previews, sharing, versions, tag edits, linked tasks and source threads, quoted comments, replies, resolution and explicit HTML opening use the area transport.
-The injected script is the existing window.ftll API required by artifact documents.
-Authority stays in Blood. CDN permission lasts for this document only. Read-only source selection can quote the chosen occurrence across lines. Selections spanning Markdown markup can require manual quoting. Saved per-device grants are missing. The headless desktop drag check moved a sample task to Done and inspected the accessible task title and history rows.
+
+## Verification
+
+The headless desktop drag check moved a sample task to Done and inspected accessible task titles and history rows.
 A 10,004-row history rendered 380 accessibility nodes. With 10,412 generated tasks, the headless desktop
 requested and displayed pages of 50, 50 and 12 at offsets 0, 5,000 and 10,400. A temporary feed supplied
-the pages. Keyboard events exercised creation, Escape, next page and task/post switching. A separate
+the pages. Keyboard events exercised creation, Escape, paging, task/post switching, focus, moving a task to Done, opening it and replying to a post. A temporary automation probe round-tripped overrides, multiline input, event filters and webhook batch sources. A separate
 probe checked multiline paste, splitting UTF-8 at the caret, rejecting stale edits and saving with the
 expected revision. Live VoiceOver, a live board with thousands of cards,
 native notification delivery, the visible Dock badge and full motion parity remain unverified.
 
 On an isolated Blood server with a scripted OpenCode backend, the project manager posted a note and a question, claimed and completed a task, and returned to idle. The live desktop client saw the task in Done and answered through the shared Inbox controls. The queue and board waiting counts both returned to zero. A dream worker read its inputs and filed a summary. The local WebKit fixture checked sandbox restrictions, topic updates and document replacement.
-
 
 The [desktop inventory](../design/SCENES.md) compares the shared sidebar,
 project inbox decisions, artifact views, memory conflict and stale board

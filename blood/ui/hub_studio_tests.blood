@@ -21,7 +21,7 @@ test "Studio binds writes to the visible document and requires a store declarati
     assert app.area_ops[0] is .Command(_, .Artifact(.Kv { project, slug, set: .Some(set) })) && project == app.project_id && slug == "mine" && set.key == "name"
 }
 
-test "Studio scripts cannot grant network access or carry consent across documents" {
+test "Studio only enables named approved hosts after a native preference save" {
     let app = App { theme: ftll.design.theme(true) }
     app.hub.project = ftll.protocol.ProjectId { value: "project" }
     app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
@@ -29,11 +29,32 @@ test "Studio scripts cannot grant network access or carry consent across documen
     studio_open(mut app)
     hub_message(mut app, 1, r#"{"v":1,"op":"allow","cdns":["example.org"]}"#)
     assert hub_document(app).cdns.is_empty()
-    studio_open(mut app, true)
+    assert app.hub.library_request.is_empty()
+    studio_consent(mut app, 0)
+    assert app.hub.library_request.is_empty()
+    studio_consent(mut app, 1)
+    assert app.hub.library_request == ["unpkg.com"]
+    let root = std.json.Value.parse(r#"{"language":"es","studio_cdns":["other.example","cdn.jsdelivr.net",3]}"#)?
+    write_studio_prefs(app, mut root)
+    assert root.get("language")?.as_str() == .Some("es")
+    assert saved_libraries(root) == ["cdn.jsdelivr.net", "unpkg.com"]
+    assert hub_document(app).cdns.is_empty()
+    studio_prefs_result(mut app, false)
+    assert app.hub.library_error && hub_document(app).cdns.is_empty()
+    studio_consent(mut app, 1)
+    load_studio_prefs(mut app, root)
+    studio_prefs_result(mut app, true)
     let hosts = hub_document(app).cdns
     assert hosts.len() == 1 && hosts[0] == "unpkg.com"
+    let fresh = App { theme: ftll.design.theme(true) }
+    load_studio_prefs(mut fresh, root)
+    fresh.hub.reader = app.hub.reader.clone()
+    studio_open(mut fresh)
+    assert hub_document(fresh).cdns == ["unpkg.com"]
+    app.hub.reader.text = "https://cdnjs.cloudflare.com/lib.js https://cdn.jsdelivr.net/lib.js"
     studio_open(mut app)
-    assert hub_document(app).cdns.is_empty()
+    assert hub_document(app).cdns == ["cdn.jsdelivr.net"]
+    assert app.hub.studio.missing == ["cdnjs.cloudflare.com"]
 }
 
 test "Studio seed values remain JSON inside a document or fragment" {

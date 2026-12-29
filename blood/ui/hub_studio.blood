@@ -9,6 +9,7 @@ priv struct StudioPage {
     slug: str = ""
     html: str = ""
     cdns: Vec<str> = []
+    missing: Vec<str> = []
     topics: Vec<str> = []
     monitor: bool = false
     height: f32 = 420.0
@@ -260,10 +261,10 @@ priv fn studio_refresh(mut app: App) {
     app.hub.studio.seen = seen
 }
 
-// Only a native button can grant access. The grant dies with this document.
+// Only the native permission button can grant access.
 priv fn studio_libraries(html: str) -> Vec<str> {
     let named: Vec<str> = []
-    for host in ["cdnjs.cloudflare.com", "cdn.jsdelivr.net", "unpkg.com"] {
+    for host in STUDIO_HOSTS {
         if html.contains("//$host/") { named.push(host.clone()) }
     }
     named

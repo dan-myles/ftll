@@ -18,6 +18,9 @@ pub struct HubArea {
     board: ProjectBoard = ProjectBoard {}
     release: Vec<ui.ImageId> = []
     reader: Reader = Reader {}
+    libraries: Vec<str> = []
+    library_request: Vec<str> = []
+    library_error: bool = false
     studio: StudioPage = StudioPage {}
     generation: u64 = 0
     contact_due: i64 = 0
@@ -51,6 +54,7 @@ pub enum HubMsg {
     Memory(MemoryAction)
     Dream(DreamAction)
     Board(BoardAction)
+    BoardFocus(ui.Id)
     Open(Route)
     Close(Place)
     Command(u32)
@@ -161,6 +165,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
         .Rule(action) => rule_update(mut app, move action)
         .Memory(action) => memory_update(mut app, move action)
         .Dream(action) => dream_update(mut app, move action)
+        .BoardFocus(id) => if !app.hub.board.compose && !app.palette.open && app.nav.sheet.is_none() { cmds.focus(id) }
         .Board(action) => board_update(mut app, move action)
         .Open(route) => {
             if route.place == .Panel {
@@ -228,9 +233,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             let cmd = ftll.protocol.hub.artifact.Command.Read { project: app.hub.project.clone(), slug: move slug }
             artifact_request(mut app, move cmd)
         }
-        .Libraries(generation) => {
-            if generation == app.hub.generation && hub_studio(app).is_some() { studio_open(mut app, true) }
-        }
+        .Libraries(generation) => studio_consent(mut app, generation)
         .Studio(open) => {
             if open { studio_open(mut app) }
             else { app.hub.studio = StudioPage {}; app.hub.generation += 1 }
@@ -549,14 +552,13 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
             }
         } else { v.rect("studio", ui.Box { h: .Fill, max_h: app.hub.studio.height }) }
         v.col("permissions", ui.Box { pad: ui.Insets.all(pad), gap: ftll.design.SPACE_X3 }) { mut v =>
-            if app.hub.studio.cdns.is_empty() {
-                let hosts = studio_libraries(app.hub.studio.html)
-                if !hosts.is_empty() {
-                    let names = std.text.join(hosts, ", ")
-                    ftll.design.label(mut v, t, "libraries", "Allow external libraries?", ftll.design.TEXT_UI_STRONG, t.ink)
-                    ftll.design.paragraph(mut v, t, "consent", "Scripts from $names can read the data available to this page.", t.ink2)
-                    if !app.hub.studio.monitor { ftll.design.button(mut v, t, "allow", "Allow for this page", .Hub(.Libraries(app.hub.generation))) }
-                }
+            if !app.hub.studio.missing.is_empty() {
+                let names = std.text.join(app.hub.studio.missing, ", ")
+                ftll.design.label(mut v, t, "libraries", "Allow external libraries?", ftll.design.TEXT_UI_STRONG, t.ink)
+                ftll.design.paragraph(mut v, t, "consent", "Artifacts on this Mac will be able to load scripts from $names. These scripts can read data shared with each artifact.", t.ink2)
+                if app.hub.library_error { ftll.design.paragraph(mut v, t, "failed", "Couldn’t save this permission. Libraries are still blocked.", t.failure) }
+                if !app.hub.library_request.is_empty() { ftll.design.label(mut v, t, "saving", "Saving permission…", ftll.design.TEXT_UI, t.ink2) }
+                else if !app.hub.studio.monitor { ftll.design.button(mut v, t, "allow", "Allow on this Mac", .Hub(.Libraries(app.hub.generation))) }
             }
             if !app.hub.studio.topics.is_empty() {
                 ftll.design.rule(mut v, t, "line")

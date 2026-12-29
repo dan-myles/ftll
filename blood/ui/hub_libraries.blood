@@ -1,0 +1,54 @@
+namespace ftll.ui
+
+// Rust stores an allowlist of library hosts per device. The open document
+// gets only the intersection with the URLs it actually names.
+priv const STUDIO_HOSTS: [str; 3] = ["cdnjs.cloudflare.com", "cdn.jsdelivr.net", "unpkg.com"]
+
+priv fn saved_libraries(root: std.json.Value) -> Vec<str> {
+    let hosts: Vec<str> = []
+    let value = root.get("studio_cdns") ?? .Null
+    if value is .List { items } {
+        for i in 0..items.len() {
+            if items[i].as_str() is .Some(host) && !hosts.contains(host) {
+                for allowed in STUDIO_HOSTS {
+                    if allowed == host { hosts.push(host.clone()); break }
+                }
+            }
+        }
+    }
+    hosts
+}
+
+priv fn studio_consent(mut app: App, generation: u64) {
+    if generation != app.hub.generation || hub_studio(app).is_none() || !app.hub.library_request.is_empty() { return }
+    let page = app.hub.studio
+    if page.slug != app.hub.reader.slug || page.html != app.hub.reader.text { return }
+    app.hub.library_error = false
+    app.hub.library_request = page.missing.clone()
+}
+
+pub fn load_studio_prefs(mut app: App, root: std.json.Value) {
+    let hosts = saved_libraries(root)
+    if hosts == app.hub.libraries { return }
+    app.hub.libraries = move hosts
+    let page = app.hub.studio
+    if !page.monitor && !page.slug.is_empty() && page.project == app.hub.project && page.slug == app.hub.reader.slug && page.html == app.hub.reader.text {
+        for host in studio_libraries(page.html) {
+            if page.cdns.contains(host) != app.hub.libraries.contains(host) { studio_open(mut app); return }
+        }
+    }
+}
+
+pub fn write_studio_prefs(app: App, mut root: std.json.Value) {
+    let prior = saved_libraries(root)
+    let items = std.buf.new<std.json.Value>()
+    for host in STUDIO_HOSTS {
+        if prior.contains(host) || app.hub.library_request.contains(host) { items.push(std.json.Value.Str { value: host.clone() }) }
+    }
+    root = replacing(root, "studio_cdns", .List { items: move items })
+}
+
+pub fn studio_prefs_result(mut app: App, saved: bool) {
+    app.hub.library_request.clear()
+    app.hub.library_error = !saved
+}

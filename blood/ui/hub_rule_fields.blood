@@ -1,0 +1,89 @@
+namespace ftll.ui
+
+pub enum RuleItem {
+    Add
+    Select(u64)
+    Remove(u64)
+    Key(u64, str)
+    Input(u64, str)
+    Brief(u64, str)
+    Project(u64, str)
+}
+
+priv fn rule_item_edit(mut form: RuleForm, move edit: RuleItem) {
+    if edit is .Add {
+        if form.items.len() >= ftll.protocol.swarm.MAX_ITEMS { return }
+        form.item = form.items.len()
+        form.items.push(ftll.protocol.swarm.ItemSpec { key: "" })
+        return
+    }
+    if edit is .Select(i) { if i < form.items.len() { form.item = i }; return }
+    let i = form.item
+    if i >= form.items.len() { return }
+    match move edit {
+        .Remove(n) if n == i => {
+            let _ = form.items.remove(i) catch { std.NotFound {} => return }
+            if i > 0 && i == form.items.len() { form.item -= 1 }
+        }
+        .Key(n, text) if n == i => form.items[i].key = move text
+        .Input(n, text) if n == i => form.items[i].input = if text.is_empty() { .None } else { .Some(move text) }
+        .Brief(n, text) if n == i => form.items[i].brief = if text.is_empty() { .None } else { .Some(move text) }
+        .Project(n, text) if n == i => form.items[i].project = if text.trim().is_empty() { .None } else { .Some(ftll.protocol.ProjectId { value: text.trim() }) }
+        _ => ()
+    }
+}
+
+priv fn rule_item_view(mut v: ui.View<Msg>, t: ftll.design.Theme, form: RuleForm) {
+    let i = form.item
+    let count = form.items.len()
+    v.col("batch-items", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+        v.row("pager", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            if i < count {
+                if i > 0 { icon_button(mut v, t, "prev", ftll.design.GLYPH_CHEVRON_LEFT, "Previous item", .Hub(.Rule(.Item(.Select(i - 1))))) }
+                ftll.design.label(mut v, t, "item", "Item ${i + 1} of $count", ftll.design.TEXT_UI_STRONG, t.ink)
+                if i + 1 < count { icon_button(mut v, t, "next", ftll.design.GLYPH_CHEVRON_RIGHT, "Next item", .Hub(.Rule(.Item(.Select(i + 1))))) }
+                icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Remove this item", .Hub(.Rule(.Item(.Remove(i)))))
+            }
+            if count < ftll.protocol.swarm.MAX_ITEMS { ftll.design.button(mut v, t, "new", "Add item", .Hub(.Rule(.Item(.Add)))) }
+        }
+        if i >= count { return }
+        let item = form.items[i]
+        let project = if item.project is .Some(id) { id.value.clone() } else { "" }
+        v.col_ix(i, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.field(mut v, t, "key", "Item key", item.key, |move s| .Hub(.Rule(.Item(.Key(i, move s)))))
+            ftll.design.field(mut v, t, "input", "Input (optional)", item.input.clone() ?? "", |move s| .Hub(.Rule(.Item(.Input(i, move s)))))
+            ftll.design.field(mut v, t, "brief", "Override instructions (optional)", item.brief.clone() ?? "", |move s| .Hub(.Rule(.Item(.Brief(i, move s)))))
+            ftll.design.field(mut v, t, "project", "Override project ID (optional)", project, |move s| .Hub(.Rule(.Item(.Project(i, move s)))))
+        }
+    }
+}
+
+priv fn rule_filter(mut v: ui.View<Msg>, t: ftll.design.Theme, rules: ProjectRules) {
+    let form = rules.form
+    if rules.trigger == 0 {
+        let states: Vec<Option<str>> = [.None, .Some("todo"), .Some("in_progress"), .Some("in_review"), .Some("done"), .Some("cancelled"), .Some("unblocked"), .Some("lease_expired")]
+        let labels = ["Any status", "To do", "In progress", "In review", "Done", "Cancelled", "Unblocked", "Lease expired"]
+        for row in 0..3 {
+            v.row("states-$row", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                let start = row * 3
+                for i in start..std.num.min(start + 3, states.len()) {
+                    let state = states[i].clone()
+                    let label = labels[i]
+                    let on = form.task_state == state
+                    ftll.design.chip(mut v, t, "status-$i", label, if on { .Focus } else { .Rest })
+                    v.on_click(.Hub(.Rule(.TaskState(move state))))
+                    v.describe_radio(on)
+                }
+            }
+        }
+    }
+    if rules.trigger == 3 {
+        let selected: u64 = match form.ending { .Any => 0, .Completed => 1, .Failed => 2 }
+        ftll.design.segmented(mut v, t, "ending", ["Any result", "Completed", "Failed"], selected, 275.0) { i =>
+            .Hub(.Rule(.Ending(if i == 1 { .Completed } else if i == 2 { .Failed } else { .Any })))
+        }
+    }
+    if rules.trigger == 2 || rules.trigger == 3 {
+        ftll.design.field(mut v, t, "event-thread", "Thread ID (blank for all threads)", form.event_thread, |move s| .Hub(.Rule(.EventThread(move s))))
+    }
+}

@@ -1,0 +1,41 @@
+namespace ftll.ui
+
+// The rendered order differs from the server's sort order. Use the same
+// lanes and ids as the cards so focus also reveals an offscreen target.
+priv fn board_card_id(root: ui.Id, columns: u64, lane: u64, seq: u64) -> ui.Id {
+    root.child("lanes").child("row-${lane / columns}").child("lane-$lane").child("card-$seq")
+}
+
+priv fn board_entry(mut v: ui.View<Msg>, first: ui.Id, last: ui.Id) {
+    v.key(.Down, ui.Mods { opt: true }, .Hub(.BoardFocus(first)))
+    v.key(.Up, ui.Mods { opt: true }, .Hub(.BoardFocus(last)))
+}
+
+priv fn board_card_keys(mut v: ui.View<Msg>, root: ui.Id, columns: u64, lanes: [Vec<u64>],
+    page: ftll.protocol.hub.board.BoardPage, lane: u64, index: u64) {
+    let task = page.tasks[lanes[lane][index]]
+    v.on_key(.Enter, ui.Mods {}, .Hub(.Board(.Open(.Some(task.seq)))))
+    for forward in [false, true] {
+        if (forward && index + 1 < lanes[lane].len()) || (!forward && index > 0) {
+            let next = if forward { index + 1 } else { index - 1 }
+            let seq = page.tasks[lanes[lane][next]].seq
+            v.on_key(if forward { .Down } else { .Up }, ui.Mods {}, .Hub(.BoardFocus(board_card_id(root, columns, lane, seq))))
+        }
+        let other = lane
+        while (forward && other + 1 < lanes.len()) || (!forward && other > 0) {
+            other = if forward { other + 1 } else { other - 1 }
+            if lanes[other].is_empty() { continue }
+            let next = std.num.min(index, lanes[other].len() - 1)
+            let seq = page.tasks[lanes[other][next]].seq
+            v.on_key(if forward { .Right } else { .Left }, ui.Mods {}, .Hub(.BoardFocus(board_card_id(root, columns, other, seq))))
+            break
+        }
+    }
+    for status in [ftll.protocol.hub.board.TaskStatus.Todo, .Done, .Cancelled] {
+        if task.status == status || (status == .Done && task.blocked == .Some(true)) { continue }
+        let ch = if status == .Done { 'd' } else if status == .Todo { 't' } else { 'x' }
+        v.on_key(.Char { ch }, ui.Mods { cmd: true, opt: true }, .Hub(.Board(.Move(task.seq, status))))
+    }
+}
+
+priv fn board_post_id(root: ui.Id, id: u64) -> ui.Id { root.child("post-$id").child("reply") }

@@ -255,6 +255,15 @@ priv fn board_cards(app: App, mut v: ui.View<Msg>, page: ftll.protocol.hub.board
     let lanes: Vec<Vec<u64>> = [[], [], [], [], [], []]
     for i in 0..page.tasks.len() { lanes[board_lane(page.tasks[i])].push(i) }
     let columns: u64 = if app.hub.width < 410.0 { 1 } else if app.hub.width < 655.0 { 2 } else { 3 }
+    let root = v.scope_id()
+    let keys = !app.hub.board.compose && !app.palette.open && app.nav.sheet.is_none()
+    if keys {
+        let first = for i in 0..lanes.len() { if !lanes[i].is_empty() { break i } } else { return }
+        let last = lanes.len() - 1
+        while last > first && lanes[last].is_empty() { last -= 1 }
+        board_entry(mut v, board_card_id(root, columns, first, page.tasks[lanes[first][0]].seq),
+            board_card_id(root, columns, last, page.tasks[lanes[last][lanes[last].len() - 1]].seq))
+    }
     let heights: Vec<f32> = []
     for row in 0..(6 / columns) {
         let n: u64 = 1
@@ -287,6 +296,7 @@ priv fn board_cards(app: App, mut v: ui.View<Msg>, page: ftll.protocol.hub.board
                             }
                             v.on_click(.Hub(.Board(.Open(.Some(task.seq)))))
                             v.describe_click_label("Open task ${task.seq}, ${task.title}")
+                            if keys { board_card_keys(mut v, root, columns, lanes, page, lane, index) }
                             v.on_drag { ev =>
                                 let target = board_drop(ev, lane, index, columns, heights)
                                 if task.blocked == .Some(true) && target == .Some(.Done) { target = .None }
@@ -470,15 +480,26 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
             channels.push(BoardFacet { text: channel.clone(), on: q.channel == .Some(channel.clone()), action: .Channel(channel.clone()) })
         }
         board_facets(app, mut v, "channels", channels)
-        for post in page.posts {
+        let root = v.scope_id()
+        let keys = !b.compose && !app.palette.open && app.nav.sheet.is_none()
+        if keys && !page.posts.is_empty() {
+            board_entry(mut v, board_post_id(root, page.posts[0].id), board_post_id(root, page.posts[page.posts.len() - 1].id))
+        }
+        for i in 0..page.posts.len() {
+            let post = page.posts[i]
             v.col("post-${post.id}", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.heading(mut v, t, "author", post.author, post.channel)
                 ftll.design.paragraph(mut v, t, "body", post.body, t.ink)
                 ftll.design.button(mut v, t, "reply", "Reply", .Hub(.Board(.Compose(.Some(post.id)))))
+                if keys {
+                    v.on_key(.Enter, ui.Mods {}, .Hub(.Board(.Compose(.Some(post.id)))))
+                    if i > 0 { v.on_key(.Up, ui.Mods {}, .Hub(.BoardFocus(board_post_id(root, page.posts[i-1].id)))) }
+                    if i + 1 < page.posts.len() { v.on_key(.Down, ui.Mods {}, .Hub(.BoardFocus(board_post_id(root, page.posts[i+1].id)))) }
+                }
             }
         }
     }
-    if !app.palette.open && app.nav.sheet.is_none() {
+    if !b.compose && !app.palette.open && app.nav.sheet.is_none() {
         if q.offset >= q.limit { v.key(.Left, ui.Mods { opt: true }, .Hub(.Board(.Page(q.offset - q.limit)))) }
         if q.offset + q.limit < page.total { v.key(.Right, ui.Mods { opt: true }, .Hub(.Board(.Page(q.offset + q.limit)))) }
     }

@@ -86,14 +86,18 @@ priv fn artifact_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.artif
     }
 }
 
-priv fn studio_open(mut app: App, allow: bool = false) {
+priv fn studio_open(mut app: App) {
+    app.hub.library_error = false
     let reader = app.hub.reader
     if reader.kind != .Html || reader.text.is_empty() || reader.slug.is_empty() { return }
     app.hub.generation += 1
     let page = StudioPage {
         project: app.hub.project.clone(), slug: reader.slug.clone(), html: reader.text.clone(), topics: studio_topics(reader.text)
     }
-    if allow { page.cdns = studio_libraries(reader.text) }
+    for host in studio_libraries(reader.text) {
+        if app.hub.libraries.contains(host) { page.cdns.push(host.clone()) }
+        else { page.missing.push(host.clone()) }
+    }
     app.hub.studio = move page
     app.hub.studio.refresh = true
     studio_refresh(mut app)
