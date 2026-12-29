@@ -2,6 +2,7 @@ namespace ftll.satellite
 
 priv fn set_shelf_delay(mut run: Scheduler, settings: Option<ftll.protocol.settings.MachineSettings>) {
     run.shelf_wake = 0
+    run.settle_on_merge = if settings is .Some(snapshot) { snapshot.get("threads.settle_on_merge",.None).as_bool() ?? true } else { true }
     run.settle_seconds = if run.state.config is .Some(config) { config.settle_after } else { .Some(604800) }
     if settings is .Some(snapshot) && snapshot.values.get_view("threads.settle_days") is .Some(value) && value.as_u64() is .Some(days) {
         if days == 0 { run.settle_seconds = .None }

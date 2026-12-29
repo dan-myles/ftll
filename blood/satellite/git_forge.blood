@@ -229,7 +229,7 @@ priv fn prepare_forge(worker: Worker, job: ForgeJob) -> Prepared
     .Forged(move result)
 }
 
-priv fn save_forge(db: ftll.store.Db, call: MachineCall, result: ForgeResult, now: i64)
+priv fn save_forge(db: ftll.store.Db, call: MachineCall, result: ForgeResult, now: i64, settle: bool)
     -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     transact(db,call.request,{ =>
         if result.report is .Some(page) && result.previous is .Some(before) && call.command is .Core(.GitPrRefresh { thread }) {
@@ -239,9 +239,14 @@ priv fn save_forge(db: ftll.store.Db, call: MachineCall, result: ForgeResult, no
             notify_watch(db,owner,next,page,now) catch { e => return .Err(.Store(e)) }
         }
         if result.event is .Some(event) {
+            let placement: Option<ftll.protocol.ThreadId> = .None
             if result.previous is .Some(before) && event is .ThreadPrUpdated { thread,pr } {
                 let current = changing(db,thread) catch { _ => return .Err(.Store(.Invalid)) }
                 if current.pr != .Some(before.clone()) { return .Err(.Store(.Invalid)) }
+                if settle && !before.watch && before.state.is_open() && pr.state == .Merged &&
+                    current.sidebar.shelf == .Active && !current.status.is_running() {
+                    placement = .Some(thread.clone())
+                }
                 if before.watch && !pr.watch {
                     let _ = db.execute("DELETE FROM git_pr_marks WHERE thread=?1 AND key=?2",
                         [.Text(thread.value.clone()),.Text("watch:${pr.number}")]) catch { e => return .Err(.Store(e)) }
@@ -270,6 +275,10 @@ priv fn save_forge(db: ftll.store.Db, call: MachineCall, result: ForgeResult, no
                     [.Text(thread.value.clone()),.Text("ignore:${pr.number}")]) catch { e => return .Err(.Store(e)) }
             }
             let _ = append_event(db,event.clone(),now) catch { e => return .Err(.Store(e)) }
+            if placement is .Some(thread) {
+                let place = ftll.protocol.Placement { shelf: .Settled }
+                let _ = append_event(db,.ThreadPlaced { thread: thread.clone(),place },now) catch { e => return .Err(.Store(e)) }
+            }
         }
         .Ok(result.reply.clone())
     })?

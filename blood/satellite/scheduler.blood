@@ -11,6 +11,7 @@ priv struct WaitingCall {
 priv struct Scheduler {
     resume_wake: u64 = 0
     idle: Idle = Idle {}
+    settle_on_merge: bool = true
     shelf_wake: u64 = 0
     settle_seconds: Option<u64> = .None
     pulled: bool = false
@@ -446,6 +447,11 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                         let receipt = commit_message(db,request,message,delivery,now,run.state.limit)?
                         if receipt.starts_with("{\"Ok\":") { dispatch_send(mut run,db,message,queue)? }
                         return complete(mut run,listener,request,receipt)?
+                    }
+                    if prepared is .Forged(forge) {
+                        let settle = run.settle_on_merge && !run.delivering.contains(pending.thread) && run.draining != .Some(pending.thread.clone())
+                        let outcome = save_forge(db,pending.call,forge,now,settle)?
+                        return complete(mut run,listener,request,outcome)?
                     }
                     let previous: Option<str> = if prepared is .Created(created) && created.relocation is .Some(change) {
                         db.optional("SELECT session FROM sessions WHERE thread=?1 AND backend=?2",[.Text(change.before.id.value.clone()),.Text(created.thread.backend.clone())])?
