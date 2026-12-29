@@ -65,7 +65,7 @@ pub fn follow_link(mut app: App, url: str) {
     let target = destination(url) catch { InvalidLink { reason } => { app.problem = move reason; return } }
     match move target {
         .Thread(id) => {
-            if id != app.thread { app.problem = "This thread isn't loaded." }
+            if id != app.thread { app.watch = .Some(move id) }
             else { app.transcript.follow = true }
         }
         .Draft(draft) => {

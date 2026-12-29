@@ -102,6 +102,13 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
         let focused = first
         let changed = false
         if live {
+            let now = std.sys.Clock.wall().ns / 1000000
+            for i in 0..desk.pages.len() { desk.pages[i].state.now_ms = now }
+            while !desk.abandoned.is_empty() {
+                let key = desk.abandoned[desk.abandoned.len() - 1]
+                if ops.try_send(.Unfollow(key)).is_err() { break }
+                let _ = desk.abandoned.pop() catch { std.NotFound {} => break }
+            }
             for _ in 0..128 {
                 let .Ok(update) = updates.try_recv() else { break }
                 if update is .Restarted { return 0 }
@@ -119,6 +126,10 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
             if changed { for page in desk.pages { r.invalidate(page.id) } }
         }
         for i in 0..desk.pages.len() {
+            if open_thread(mut desk.pages[i], desk.store, ops, live) {
+                r.invalidate(desk.pages[i].id)
+                changed = true
+            }
             if live {
                 ftll.ui.load_logins(mut desk.pages[i].state)
                 let open = desk.pages[i].state.terminal.is_some()
@@ -153,7 +164,11 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
                 if !uploaded { std.sys.Stdio.eprintln("Image upload failed"); return 2 }
                 desk.pages[i].mounted = true
             }
-            if ftll.ui.prepare(mut desk.pages[i].state, r.window_handle(id), info.w, info.h) {
+            let redraw = ftll.ui.prepare(mut desk.pages[i].state, r.window_handle(id), info.w, info.h)
+            let _ = r.with_window(id) { mut w =>
+                if ftll.ui.area_window(mut desk.pages[i].state, mut w) { redraw = true }
+            }
+            if area_effects(mut desk.pages[i].state, ops, live) || redraw {
                 r.invalidate(id)
                 changed = true
             }
@@ -188,7 +203,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
             return 0
         }
         for event in desktop_events(registered == 0, windows != r.open_count(), probe) {
-            let action: Action = if event == "new-window" { .Open }
+            let action: Action = if event == "new-window" { .Open(focused) }
                 else if event.starts_with("/") { .Page { id: focused, msg: .Drop(event.clone()) } }
                 else { continue }
             let _ = r.send(mut desk, focused, move action, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))

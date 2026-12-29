@@ -36,8 +36,7 @@ priv fn sidebar(mut app: ftll.ui.App, store: ftll.client.Store, ops: std.sync.Ch
     if thread.id != app.thread && app.creating.is_some() { return }
     if thread.id != app.thread {
         if ops.try_send(.Watch(thread.id.clone())).is_err() { app.problem = "Cannot subscribe to thread"; return }
-        ftll.ui.reset_thread(mut app)
-        app.thread = thread.id.clone()
+        ftll.ui.switch_thread(mut app, thread.id.clone())
         app.serial += 1
     }
     app.project_id = thread.project.clone()
@@ -56,14 +55,40 @@ priv fn sidebar(mut app: ftll.ui.App, store: ftll.client.Store, ops: std.sync.Ch
 priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move update: ftll.client.Update) needs { ftll.ui.Client } {
     match move update {
         .Shell(snapshot) => {
-            desk.store.reset(move snapshot)
+            desk.store.reset(snapshot.clone())
+            broadcast(mut desk, .Shell(move snapshot))
             for i in 0..desk.pages.len() { sidebar(mut desk.pages[i].state, desk.store, ops) }
         }
         .Sidebar(record) => {
             desk.store.apply(record)
+            broadcast(mut desk, .Sidebar(move record))
             for i in 0..desk.pages.len() { sidebar(mut desk.pages[i].state, desk.store, ops) }
         }
+        .Thread(snapshot) => broadcast(mut desk, .Thread(move snapshot))
+        .Event(record) => broadcast(mut desk, .Event(move record.event))
+        .Feed(id, item) => area_feed(mut desk, id, .Feed(id, move item))
+        .FeedStopped(id, reason) => area_feed(mut desk, id, .FeedStopped(id, move reason))
+        .Screen(lease, bytes) => broadcast(mut desk, .Screen(move lease, move bytes))
+        .Ended(.Screen(lease)) => broadcast(mut desk, .Ended(lease.clone()))
+        .Bytes(origin, bytes) => { let _ = area_result(mut desk, origin, .Bytes(origin.serial, move bytes)) }
+        .Stored(origin, blob) => { let _ = area_result(mut desk, origin, .Stored(origin.serial, move blob)) }
+        .Failed(origin, reason) => {
+            if area_result(mut desk, origin, .Failed(origin.serial, reason.clone())) { return }
+            for i in 0..desk.pages.len() {
+                if desk.pages[i].state.transcript.host == origin.window && desk.pages[i].state.thread == origin.thread {
+                    ftll.ui.reject(mut desk.pages[i].state, origin.serial, reason)
+                    return
+                }
+            }
+        }
         .Reply(origin, reply) => {
+            for i in 0..desk.pages.len() {
+                if desk.pages[i].state.transcript.host != origin.window { continue }
+                if desk.pages[i].state.area_pending.remove(origin.serial) is .Some(area) {
+                    ftll.ui.area_receive(mut desk.pages[i].state, .Reply(origin.serial, move reply), .Some(area))
+                    return
+                }
+            }
             for i in 0..desk.pages.len() {
                 if desk.pages[i].state.transcript.host != origin.window || desk.pages[i].state.thread != origin.thread { continue }
                 if ftll.ui.acknowledge(mut desk.pages[i].state, origin.serial, reply) {
@@ -95,18 +120,11 @@ priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
             app.preferences.connection.phase = .Upgrade { version: version.clone(), host: false, installing: false }
         }
         .Connected(reset) => {
-            if reset { app = ftll.ui.App { theme: ftll.design.theme(app.theme.dark), status: "Connected" } }
+            if reset { app = ftll.ui.App { window_id: app.window_id, serial: app.serial, theme: ftll.design.theme(app.theme.dark), status: "Connected" } }
             app.connection = "Connected"
             app.problem = ""
         }
         .Problem(reason) => app.problem = reason.clone()
-        .Failed(origin, reason) => {
-            if origin.thread == app.thread && origin.window == app.transcript.host {
-                ftll.ui.reject(mut app, origin.serial, reason)
-            }
-        }
-        .Thread(snapshot) => ftll.ui.restore(mut app, snapshot)
-        .Event(record) => ftll.ui.apply(mut app, record.event)
         .Terminal(thread, frame) => {
             if app.thread != thread { return }
             ftll.ui.terminal_frame(mut app, frame)

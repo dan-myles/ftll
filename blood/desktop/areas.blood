@@ -1,0 +1,81 @@
+namespace ftll.desktop
+
+priv fn area_origin(app: ftll.ui.App, serial: u64) -> ftll.client.Origin {
+    ftll.client.Origin { window: app.transcript.host, thread: app.thread.clone(), serial }
+}
+
+priv fn area_effects(mut app: ftll.ui.App, ops: std.sync.Channel<ftll.client.Op>, live: bool) -> bool {
+    if app.area_ops.is_empty() { return false }
+    let pending = std.mem.replace(mut app.area_ops, [])
+    let failed = false
+    for effect in move pending {
+        let id = match effect {
+            .Command(key, _) | .Get(key, _) | .Put(key, _) | .Follow(key, _) => key
+            _ => 0
+        }
+        let follow = effect is .Follow
+        let op: ftll.client.Op = match move effect {
+            .Command(serial, cmd) => .Command(area_origin(app, serial), move cmd)
+            .Get(serial, blob) => .Transfer(area_origin(app, serial), .Get(move blob))
+            .Put(serial, bytes) => .Transfer(area_origin(app, serial), .Put(move bytes))
+            .Follow(key, request) => .Follow(key, move request)
+            .Unfollow(key) => .Unfollow(key)
+            .Screen(lease, open) => if open { .Observe(.Screen(move lease)) } else { .Stop(.Screen(move lease)) }
+            .Input(lease, input) => .ScreenInput(move lease, move input)
+        }
+        if live && ops.try_send(move op).is_ok() { continue }
+        let reason = if live { "Client busy. Try again" } else { "Command unavailable in the scripted client" }
+        if follow {
+            if app.area_feeds.remove(id) is .Some(area) { ftll.ui.area_receive(mut app, .FeedStopped(id, reason), .Some(area)) }
+        } else if app.area_pending.remove(id) is .Some(area) {
+            ftll.ui.area_receive(mut app, .Failed(id, reason), .Some(area))
+        } else { app.problem = reason }
+        failed = true
+    }
+    failed
+}
+
+priv fn area_result(mut desk: Desktop, origin: ftll.client.Origin, move input: ftll.ui.AreaInput) -> bool {
+    for i in 0..desk.pages.len() {
+        if desk.pages[i].state.transcript.host != origin.window { continue }
+        let .Some(area) = desk.pages[i].state.area_pending.remove(origin.serial) else { return false }
+        ftll.ui.area_receive(mut desk.pages[i].state, input, .Some(area))
+        return true
+    }
+    false
+}
+
+priv fn area_feed(mut desk: Desktop, id: u64, move input: ftll.ui.AreaInput) {
+    for i in 0..desk.pages.len() {
+        let .Some(area) = desk.pages[i].state.area_feeds.lookup(id) else { continue }
+        if input is .FeedStopped { let _ = desk.pages[i].state.area_feeds.remove(id) }
+        ftll.ui.area_receive(mut desk.pages[i].state, input, .Some(area))
+        return
+    }
+}
+
+priv fn open_thread(mut page: Page, store: ftll.client.Store, ops: std.sync.Channel<ftll.client.Op>, live: bool) -> bool {
+    let .Some(id) = std.mem.replace(mut page.state.watch, .None) else { return false }
+    if page.state.thread == id { return true }
+    if !live { page.state.problem = "Thread unavailable in this scene"; return true }
+    if page.state.pending_submit.is_some() || page.state.creating.is_some() || page.state.clear_request.is_some() {
+        page.state.problem = "Wait for the pending request to finish"
+        return true
+    }
+    if ops.try_send(.Watch(id.clone())).is_err() { page.state.problem = "Cannot subscribe to thread"; return true }
+    if page.attached { let _ = ops.try_send(.ClosePane(page.state.thread.clone())) }
+    page.attached = false
+    ftll.ui.switch_thread(mut page.state, move id)
+    for row in store.threads {
+        if row.id == page.state.thread { sidebar(mut page.state, store, ops); break }
+    }
+    true
+}
+
+priv fn broadcast(mut desk: Desktop, move input: ftll.ui.AreaInput) {
+    for i in 0..desk.pages.len() {
+        if input is .Thread(snapshot) { ftll.ui.restore(mut desk.pages[i].state, snapshot) }
+        if input is .Event(event) { ftll.ui.apply(mut desk.pages[i].state, event) }
+        ftll.ui.area_receive(mut desk.pages[i].state, input)
+    }
+}

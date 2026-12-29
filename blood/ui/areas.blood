@@ -61,7 +61,7 @@ priv fn area_draw(app: App, mut v: ui.View<Msg>, route: Route) {
     }
 }
 
-priv fn area_prepare(mut app: App, area: Area, host: u64, width: f32, height: f32) -> bool {
+priv fn area_prepare(mut app: App, area: Area, host: u64, width: f32, height: f32) -> bool needs { ui.WindowHost } {
     match area {
         .Hub => hub_area_prepare(mut app, host, width, height)
         .Git => git_area_prepare(mut app, host, width, height)
@@ -72,7 +72,7 @@ priv fn area_prepare(mut app: App, area: Area, host: u64, width: f32, height: f3
     }
 }
 
-pub fn area_window(mut app: App, mut window: ui.Window) -> bool {
+pub fn area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
     let changed = false
     if hub_area_window(mut app, mut window) { changed = true }
     if git_area_window(mut app, mut window) { changed = true }
@@ -101,7 +101,7 @@ priv fn area_apply(mut app: App, event: ftll.protocol.Event) {
     machines_area_apply(mut app, event)
 }
 
-priv fn area_open(route: Route) -> Msg {
+pub fn area_open(route: Route) -> Msg {
     match route.area {
         .Hub => .Hub(.Open(route.clone()))
         .Git => .Git(.Open(route.clone()))

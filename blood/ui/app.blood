@@ -7,6 +7,7 @@ pub struct App {
     area_ops: Vec<AreaOp> = []
     area_pending: Map<u64, Area> = Map.new()
     area_feeds: Map<u64, Area> = Map.new()
+    drafts: Map<ftll.protocol.ThreadId, ThreadDraft> = Map.new()
     watch: Option<ftll.protocol.ThreadId> = .None
     hub: HubArea = HubArea {}
     git: GitArea = GitArea {}
