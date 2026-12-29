@@ -36,6 +36,7 @@ priv struct Broker {
 
 priv fn Broker.leave(mut state: Broker, slot: u64, db: ftll.store.Db) needs { std.sys.Fs, ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error } {
     let .Some(session) = state.sessions.remove(slot) else { return }
+    if !session.satellite && session.caller is .Device { .. } { state.revision += 1; state.fleet = .None }
     detach_streams(mut state.streams, session)
     state.pump = true
     for file in session.files { discard_file(file) }

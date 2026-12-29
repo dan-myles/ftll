@@ -130,8 +130,11 @@ pub fn serve_artifact(pages: view std.sync.Shared<std.sync.Mutex<ArtifactPages>>
     if version.kind != .Html { fail board_invalid("Choose an HTML version.") }
     if cmd is .Preview { dark,width,.. } {
         let png = RenderArtifact.preview(version.title,html,width,dark)?
+        db.batch("BEGIN IMMEDIATE") catch { _ => fail artifact_error() }
+        errdefer db.rollback()
         let blob = blobs(dir).store(png.bytes) catch { _ => fail artifact_error() }
         let _ = db.execute("INSERT OR REPLACE INTO visual_renders(blob,used_at) VALUES(?1,?2)",[.Text("${blob.as_str()}"),.Integer(now_ms())]) catch { _ => fail artifact_error() }
+        db.commit() catch { _ => fail artifact_error() }
         return std.json.encode(ftll.protocol.VisualReply.Rendered { blob,width: png.width,height: png.height,scale: 2.0,cut: .Some(png.cut) })
     }
     let .Open { dark,.. } = cmd else { fail bad_request() }
