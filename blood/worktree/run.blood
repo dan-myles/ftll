@@ -1,0 +1,73 @@
+namespace ftll.worktree
+
+pub enum Error {
+    Invalid,
+    Timeout,
+    TooLarge,
+    Failed(str),
+}
+
+priv fn git(dir: str, args: [str], seconds: u64, extra: [str]) -> str
+    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    cmd.cwd = dir.clone()
+    cmd.timeout_ns = seconds * 1000000000
+    cmd.args = ["-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "core.pager=cat"]
+    for a in args {
+        if a.contains("\0") { fail .Invalid }
+        cmd.args.push(a.clone())
+    }
+    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C"]
+    for (key, value) in std.sys.Env.vars() {
+        match key {
+            "GIT_CONFIG" | "GIT_DIR" | "GIT_WORK_TREE" | "GIT_INDEX_FILE" |
+            "GIT_OPTIONAL_LOCKS" | "GIT_TERMINAL_PROMPT" | "LC_ALL" | "GIT_LITERAL_PATHSPECS" => {},
+            _ => env.push("$key=$value"),
+        }
+    }
+    for e in extra { env.push(e.clone()) }
+    cmd.env = .Some(env)
+    let out = std.sys.run_bytes(cmd, 67108864)?
+    if out.timed_out { fail .Timeout }
+    if out.truncated { fail .TooLarge }
+    if out.status != (.Code { code: 0 }) {
+        let n = std.num.min(out.stderr.len(), 16384)
+        fail .Failed(std.text.from_utf8_lossy(out.stderr[0..n]).trim())
+    }
+    std.text.from_utf8_lossy(out.stdout)
+}
+
+priv fn read(dir: str, args: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    git(dir, args, 20, [])?
+}
+
+pub fn validate_workspace(project: str, workspace: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    if std.sys.Fs.resolve(workspace)? != workspace { fail .Invalid }
+    let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+    let owner = std.sys.Fs.resolve(read(project, args)?.trim())?
+    let actual = std.sys.Fs.resolve(read(workspace, args)?.trim())?
+    if actual != owner { fail .Invalid }
+}
+
+priv fn check_branch(dir: str, branch: str) needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    if branch.is_empty() || branch.starts_with("-") || branch.len() > 200 { fail .Invalid }
+    let _ = read(dir, ["check-ref-format", "--branch", branch.clone()])?
+}
+
+pub fn revision(dir: str, spec: str) -> str needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    read(dir, ["rev-parse", "--verify", "--quiet", "--end-of-options", spec.clone()])?.trim()
+}
+
+pub fn status_records(dir: str) -> str needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    read(dir, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"])?
+}
+
+pub fn branch_records(dir: str) -> str needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    read(dir, ["for-each-ref", "--format=%(refname)%00%(HEAD)%00%(worktreepath)%00%(upstream:short)%00%(committerdate:unix)",
+        "--sort=-committerdate", "refs/heads", "refs/remotes"])?
+}
+
+pub fn worktree_records(dir: str) -> str needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    read(dir, ["worktree", "list", "--porcelain", "-z"])?
+}

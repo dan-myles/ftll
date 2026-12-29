@@ -1,0 +1,92 @@
+namespace ftll.worktree
+
+priv fn copy_index(path: str, tmp: str) needs { std.os.Libc } fails { std.os.Errno } {
+    let src = std.os.open(path, std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK, 0) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return }
+            fail std.os.Errno { code }
+        }
+    }
+    defer std.os.close_quiet(move src)
+    let st = src.fstat()?
+    if std.sys.stat_meta(st).kind != .File { fail std.os.Errno { code: std.os.EINVAL } }
+    let dst = std.os.open(tmp, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 384)?
+    defer std.os.close_quiet(move dst)
+    errdefer std.os.unlink_bytes_quiet(tmp)
+    let buf = Vec.filled<u8>(65536, 0)
+    loop {
+        let n = src.read(mut buf.items.slice_mut(0, 65536))?
+        if n == 0 { break }
+        std.os.write_all(dst, buf[0..n])?
+    }
+    std.os.fchmod(dst.borrow().raw_fd(), (std.sys.stat_mode(st) & 511).to_u32())?
+    std.os.futimens(dst.borrow().raw_fd(), std.os.FileTimes {
+        access: std.sys.stat_atime(st), modified: std.sys.stat_mtime(st),
+    })?
+}
+
+pub fn capture(dir: str) -> str needs { std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Random }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    let path = read(dir, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim()
+    let tmp = "$path.ftll-${std.enc.hex_str(std.sys.Random.bytes(16)?)}"
+    copy_index(path, tmp)?
+    defer std.os.unlink_bytes_quiet(tmp)
+    let env = ["GIT_INDEX_FILE=$tmp"]
+    let _ = git(dir, ["add", "--all", "--", "."], 60, env)?
+    git(dir, ["write-tree"], 60, env)?.trim()
+}
+
+priv fn check_oid(id: str) fails { Error } {
+    if id.len() < 4 || id.len() > 64 { fail .Invalid }
+    for i in 0..id.len() {
+        if std.enc.hex_nibble(id.byte(i)).is_none() { fail .Invalid }
+    }
+}
+
+pub fn diff(dir: str, before: str, after: str) -> str needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    check_oid(before)?
+    check_oid(after)?
+    read(dir, ["-c", "diff.suppressBlankEmpty=false", "diff", "--find-renames", "--no-color",
+        "--no-ext-diff", "--no-textconv", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/",
+        before.clone(), after.clone(), "--"])?
+}
+
+pub fn commit_all(dir: str, subject: str, body: str) -> str needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    if subject.trim().is_empty() || subject.len() > 256 || body.len() > 65536 ||
+        subject.contains("\0") || body.contains("\0") || subject.contains("\n") { fail .Invalid }
+    let args: Vec<str> = ["commit", "--quiet", "-m", subject.trim()]
+    if !body.trim().is_empty() {
+        args.push("-m")
+        args.push(body.trim())
+    }
+    let _ = git(dir, ["add", "-A", "--", "."], 300, [])?
+    let _ = git(dir, args, 300, ["GIT_LITERAL_PATHSPECS=1"])?
+    read(dir, ["rev-parse", "--short", "HEAD"])?.trim()
+}
+
+priv fn validate_paths(paths: [str]) fails { Error } {
+    if paths.is_empty() || paths.len() > 1000 { fail .Invalid }
+    let total: u64 = 0
+    let seen = Set.new<str>()
+    for path in paths {
+        total += path.len()
+        if total > 98304 || path.contains("\0") || !seen.insert(path.clone()) { fail .Invalid }
+        for part in path.split("/") {
+            if part.is_empty() || part == "." || part == ".." || std.text.ascii_lower_str(part) == ".git" { fail .Invalid }
+        }
+    }
+}
+
+pub fn restore_tracked(dir: str, tree: str, paths: [str]) needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    check_oid(tree)?
+    validate_paths(paths)?
+    let args: Vec<str> = ["restore", "--source=$tree", "--worktree", "--"]
+    for path in paths { args.push(path.clone()) }
+    let _ = git(dir, args, 60, ["GIT_LITERAL_PATHSPECS=1"])?
+}
+
+pub fn create_branch(dir: str, name: str, stay: bool) needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    check_branch(dir, name)?
+    let args = if stay { ["branch", "--", name.clone()] } else { ["switch", "-c", name.clone()] }
+    let _ = git(dir, args, 60, [])?
+}

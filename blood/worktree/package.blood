@@ -1,0 +1,1 @@
+Package { name: "ftll.worktree", ffi: Ffi {}, deps: [Dep { name: "ftll.protocol" }] }

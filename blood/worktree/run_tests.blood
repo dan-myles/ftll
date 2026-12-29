@@ -1,0 +1,28 @@
+namespace ftll.worktree
+
+test "reject a worktree swapped for a symlink before running Git" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("swap")?
+        defer temp.close_quiet()
+        let root = temp.path()
+        let dir = "$root/work"
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.rename(dir, "$root/moved")?
+        std.sys.Fs.symlink("$root/moved", dir)?
+        validate_workspace(root, dir) catch {
+            Error.Invalid => return,
+            _ => ?
+        }
+        assert false
+    }
+}
+
+test "restore uses distinct project paths and an object id" {
+    for path in ["/outside", "../outside", "inside/../outside", "a//b", ".git/config", "a\0b"] {
+        assert (try validate_paths([path.clone()])).is_err()
+    }
+    assert (try validate_paths(["a", "a"])).is_err()
+    assert (try check_oid("--help")).is_err()
+    validate_paths(["-name", ":(glob)*"])?
+}
+
