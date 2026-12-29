@@ -249,6 +249,10 @@ priv fn Preferences.save(mut p: Preferences, key: str) needs { Client } {
 }
 
 priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds: ui.Cmds<Msg>) needs { Client, ui.WindowHost } {
+    if action is .Connection(.SendLater) {
+        let .Some(item) = app.preferences.connection.unsent else { return }
+        if item.sending || !original_draft(app, item) { return }
+    }
     if action is .CopyInvitation { copy_invitation(mut app); return }
     if action is .CopyLogin(code) {
         if app.preferences.login.listing && app.preferences.remote.live && app.preferences.login.wait is .Some(flow) {

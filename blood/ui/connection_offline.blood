@@ -1,0 +1,61 @@
+namespace ftll.ui
+
+// The host matches origin window, thread and serial before rejecting the
+// initial submit. Keep its prepared command and request id together.
+pub fn offer_offline(mut app: App, move request: ftll.protocol.RequestId, move command: ftll.protocol.CoreCommand, move sent: Submission) {
+    if request.value.is_empty() || sent.editing.is_some() || app.thread.value.is_empty() { return }
+    let .MessageSend { thread, .. } = command else { return }
+    if app.thread != thread || app.pending_submit.is_some() { return }
+    let machine = "This machine"
+    if app.side.list.index.lookup(thread) is .Some(i) && i < app.side.list.rows.len() {
+        if app.side.list.rows[i].data.machine is .Some(id) {
+            machine = id.value.clone()
+            if app.machines.fleet is .Some(fleet) {
+                for entry in fleet.machines { if entry.machine.id == id { machine = entry.machine.display_name(); break } }
+            }
+        }
+    }
+    app.preferences.connection.unsent = .Some(UnsentMessage { request, command, machine, sent: .Some(move sent) })
+    app.preferences.connection.receipt = ""
+    app.problem = ""
+}
+
+priv fn original_draft(app: App, item: UnsentMessage) -> bool {
+    if app.pending_submit.is_some() || app.editing.is_some() { return false }
+    let .MessageSend { thread, .. } = item.command else { return false }
+    if thread != app.thread { return false }
+    let .Some(sent) = item.sent else { return !app.preferences.host.active }
+    let conversation: Option<u64> = if app.conversations.get_view(thread) is .Some(local) { .Some(local.revision) } else { .None }
+    app.prompts.revision == sent.revision && app.draft == sent.draft && app.quote == sent.quote &&
+        app.attachments == sent.files && conversation == sent.conversation
+}
+
+priv fn finish_offline(mut app: App, request: ftll.protocol.RequestId, reply: PreferenceReply) {
+    let .Some(item) = app.preferences.connection.unsent else { return }
+    if request != item.request || !item.sending { return }
+    let queued = reply is .Queued(id) && id == request
+    if !queued && !(reply is .Completed) {
+        retry_offline(mut app, request)
+        return
+    }
+    let receipt = if queued { "1 message queued for ${item.machine}." } else { "Message sent." }
+    if original_draft(app, item) {
+        app.draft = ""
+        app.quote = ""
+        app.attachments.clear()
+        let _ = app.conversations.remove(app.thread)
+        app.transcript.follow = true
+    }
+    app.preferences.connection.unsent = .None
+    app.preferences.connection.receipt = move receipt
+}
+
+priv fn retry_offline(mut app: App, request: ftll.protocol.RequestId) {
+    if app.preferences.connection.unsent is .Some(current) && current.request == request {
+        if std.mem.replace(mut app.preferences.connection.unsent, .None) is .Some(item) {
+            item.sending = false
+            app.preferences.connection.unsent = .Some(move item)
+        }
+        app.preferences.connection.receipt = "Could not confirm delivery. Try again."
+    }
+}

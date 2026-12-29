@@ -104,6 +104,7 @@ priv fn awaited(mut p: Preferences, serial: u64) -> Option<PreferenceWait> {
 
 pub fn preference_failed(mut app: App, serial: u64, move reason: str) {
     let .Some(wait) = awaited(mut app.preferences, serial) else { return }
+    if wait is .Resend(request) { retry_offline(mut app, request); return }
     if wait is .Mac(task) {
         app.preferences.mac.busy = .None
         if task != .Reveal { app.preferences.mac = MacReview {} }
@@ -118,6 +119,7 @@ pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply)
         if move reply is .Phrase(words) { words.zeroize() }
         return
     }
+    if wait is .Resend(request) { finish_offline(mut app, request, reply); return }
     if wait is .SaveBackup(archive) {
         if reply is .Cancelled { return }
         if reply is .Completed && same_archive(app.preferences, archive) { app.preferences.services.copies.saved = true }
@@ -168,12 +170,6 @@ pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply)
             app.preferences.connection.generation += 1
             app.preferences.connection.phase = .Connected
             app.preferences.connection.reason = ""
-        }
-        .Queued(id) if wait is .Resend(expected) && id == expected => {
-            if app.preferences.connection.unsent is .Some(item) && item.request == id {
-                app.preferences.connection.receipt = "1 message queued for ${item.machine}."
-                app.preferences.connection.unsent = .None
-            }
         }
         .Completed if wait is .PauseConnecting && app.preferences.connection.phase is .Connecting => app.preferences.connection.phase = .Paused
         .Completed if wait is .ForgetConstruct(name, _) && !app.preferences.local && app.preferences.construct == name => {

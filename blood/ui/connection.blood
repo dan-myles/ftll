@@ -15,6 +15,8 @@ pub enum LinkPhase {
 }
 
 pub struct UnsentMessage {
+    sent: Option<Submission> = .None
+    sending: bool = false
     request: ftll.protocol.RequestId
     command: ftll.protocol.CoreCommand
     machine: str
@@ -77,6 +79,7 @@ pub fn connection_lost(mut p: Preferences, now: u64, move reason: str, mut cmds:
 
 pub fn connection_ready(mut p: Preferences, move name: str, route: ftll.protocol.machine.Route, rtt: Option<u32>, mut cmds: ui.Cmds<Msg>) {
     if p.connection.forgetting { return }
+    if !p.construct.is_empty() && p.construct != name { p.connection.unsent = .None; p.connection.receipt = "" }
     let back = p.construct == name && (p.connection.phase is .Offline || p.connection.phase is .Reconnecting)
     p.connection.generation += 1
     p.connection.confirming = false
@@ -167,7 +170,16 @@ priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut
         .SendLater => {
             let .Some(unsent) = p.connection.unsent else { return }
             let request: PreferenceRequest = .Resend(unsent.request.clone(), unsent.command.clone(), .WhenOnline { ttl: WAIT_FOR_MACHINE_MS })
-            if p.host.active { p.host.ask(move request, .Resend(unsent.request.clone())); return }
+            if p.host.active {
+                if unsent.sending { return }
+                p.host.ask(move request, .Resend(unsent.request.clone()))
+                if std.mem.replace(mut p.connection.unsent, .None) is .Some(item) {
+                    item.sending = true
+                    p.connection.unsent = .Some(move item)
+                }
+                p.connection.receipt = ""
+                return
+            }
             let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = move reason; return } }
             if reply is .Queued(id) && id == unsent.request {
                 p.connection.receipt = "1 message queued for ${unsent.machine}."
@@ -217,10 +229,11 @@ priv fn connection_banner(app: App, mut v: ui.View<Msg>) {
 priv fn offline_message(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let c = app.preferences.connection
-    if c.unsent is .Some(unsent) {
+    if c.unsent is .Some(unsent) && original_draft(app, unsent) {
         v.row("offline", ui.Box { align: .Center }) { mut v =>
             ftll.design.row(mut v, t, "why", "${unsent.machine} is offline", ftll.design.Row { status: .Some(.Offline) })
-            ftll.design.button(mut v, t, "wait", "Send when back", link_msg(.SendLater))
+            if unsent.sending { ftll.design.label(mut v, t, "sending", "Waiting for confirmation…", ftll.design.TEXT_UI, t.ink2) }
+            else { ftll.design.button(mut v, t, "wait", "Send when back", link_msg(.SendLater)) }
         }
     }
     if !c.receipt.is_empty() { ftll.design.paragraph(mut v, t, "receipt", c.receipt, t.ink2) }
