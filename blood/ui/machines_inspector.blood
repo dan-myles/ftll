@@ -43,12 +43,14 @@ priv fn machine_panel(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let builds = s.page == .Builds
     v.col("activity",ui.Box { h: .Fill, pad: ui.Insets.all(ftll.design.SPACE_X4), gap: ftll.design.SPACE_X3 }) { mut v =>
-        v.row("tools",ui.Box { align: .Center }) { mut v =>
-            ftll.design.label(mut v,t,"title",if builds { t.word("Thread builds") } else { t.word("Thread devices") },ftll.design.TEXT_TITLE,t.ink)
-            v.spacer("space",.Fill,.Hug)
-            icon_button(mut v,t,"close",ftll.design.GLYPH_X,t.word("Close panel"),.CloseArea(.Panel))
+        if builds || !has_panel_strip(app,.Panel) || !panel_tabs(app).contains("device") {
+            v.row("tools",ui.Box { align: .Center }) { mut v =>
+                ftll.design.label(mut v,t,"title",if builds { t.word("Thread builds") } else { t.word("Thread devices") },ftll.design.TEXT_TITLE,t.ink)
+                v.spacer("space",.Fill,.Hug)
+                icon_button(mut v,t,"close",ftll.design.GLYPH_X,t.word("Close panel"),.CloseArea(.Panel))
+            }
+            ftll.design.rule(mut v,t,"line")
         }
-        ftll.design.rule(mut v,t,"line")
         if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"error",s.error.text(t),t.failure) }
         let .Some(f) = s.fleet else { ftll.design.paragraph(mut v,t,"waiting",if app.connection == "Disconnected" { t.word("Disconnected. Waiting for the Construct.") } else { t.word("Waiting for fleet activity.") },t.ink2); return }
         let .Some(a) = f.activity else { ftll.design.paragraph(mut v,t,"empty",t.word("Waiting for fleet activity."),t.ink2); return }
