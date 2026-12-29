@@ -1,0 +1,139 @@
+namespace ftll.canvas
+
+priv fn length_text(l: ftll.protocol.canvas.Len) -> str {
+    match l { .Pt(n) => format_num(n), .Pct(n) => "${format_num(n)}%" }
+}
+
+pub fn value_text(v: ftll.protocol.canvas.Value) -> str {
+    match v {
+        .Num(n) | .Pt(n) => format_num(n),
+        .Pct(n) => "${format_num(n)}%",
+        .Ms(n) => "${format_num(n)}ms",
+        .Deg(n) => "${format_num(n)}deg",
+        .Bool(b) => if b { "true" } else { "false" },
+        .Text(t) => std.json.encode(t),
+        .Word(w) => w.clone(),
+        .Pair(items) | .List(items) => {
+            let list: Vec<str> = []
+            for item in items { list.push(value_text(item)) }
+            std.text.join(list,",")
+        },
+        .Ref(r) => {
+            let spot = match r.spot {
+                .Along(a) => "${format_num(a*100.0)}%",
+                .Pin(p) => std.json.encode(p).replace("\"",""),
+            }
+            let out = "${r.node.as_str()}:$spot"
+            let dx = r.dx ?? 0.0
+            let dy = r.dy ?? 0.0
+            if dx != 0.0 || dy != 0.0 { out.push("+${format_num(dx)},${format_num(dy)}") }
+            out
+        },
+        .Live(b) => "@${b.source.name()}:${b.id}.${b.field}",
+        .Expr(e) => "{$e}",
+        .Unknown => "none",
+    }
+}
+
+pub fn write(doc: ftll.protocol.canvas.Document) -> str {
+    let ground = std.json.encode(doc.ground).replace("\"","")
+    let out = "ground $ground\n"
+    match doc.chat {
+        .Dock { side,width } => {
+            let edge = if side == .Left { "left" } else { "right" }
+            out.push("chat $edge w=${format_num(width)}\n")
+        },
+        .Float { x,y,w,h } => out.push("chat float at=${length_text(x)},${length_text(y)} w=${length_text(w)} h=${length_text(h)}\n"),
+    }
+    for d in doc.defines {
+        let params = std.text.join(d.params,", ")
+        out.push("define ${d.name}($params)\n")
+        for line in d.source.lines() { out.push("  $line\n") }
+        out.push("end\n")
+    }
+    for n in doc.nodes {
+        out.push("${n.id.as_str()} = ${n.kind}")
+        let slots = match block(n.kind) { .Some(b) => b.slots.clone(), .None => [] }
+        for i in 0..n.text.len() {
+            if i < slots.len() {
+                if n.props.lookup(slots[i]) is .Some(v) {
+                    out.push(" ${value_text(v)}")
+                    continue
+                }
+            }
+            out.push(" ${std.json.encode(n.text[i])}")
+        }
+        match n.act {
+            .Some(.Decide { entry,option }) => {
+                let chip = n.kind == "decide"
+                if chip { out.push(" $entry") } else { out.push(" entry=$entry") }
+                if option is .Some(i) {
+                    if chip { out.push(" option=$i") } else { out.push(" pick=$i") }
+                }
+            },
+            .Some(.Open { source,id }) => out.push(" ${source.name()}:$id"),
+            _ => (),
+        }
+        let keys = n.props.keys_view().to_vec()
+        keys.sort()
+        for key in keys {
+            if !slots.contains(key) {
+                if n.props.lookup(key) is .Some(v) { out.push(" $key=${value_text(v)}") }
+            }
+        }
+        out.push("\n")
+    }
+    out
+}
+
+pub fn unit(source: ftll.protocol.canvas.Source, field: str) -> str {
+    match (source,field) {
+        (.Thread | .Swarm,"running" | "waiting") | (.Machine,"online") => "0 or 1",
+        (.Queue,"waiting") => "a count for all, else 0 or 1",
+        (.Machine,"load") => "running runs, a count",
+        (.Machine,"threads") => "running threads, a count",
+        (.Machine,"queue") => "builds waiting, a count",
+        (.Machine,"cpu" | "memory" | "disk") | (.Run | .Move | .Build,"progress") | (.Usage,"share") => SHARE,
+        (.Run,"elapsed") => "seconds",
+        (.Run | .Usage,"tokens") | (.Usage,"budget") => "tokens, a count",
+        (.Swarm,"spend") => "dollars, the latest run",
+        (.Swarm,"history") => "dollars a run, a series",
+        (.Fleet,_) => "machines or runs, a count",
+        _ => "words",
+    }
+}
+
+pub fn describe() -> str {
+    let out = "Blocks (every block also takes"
+    for prop in common() { out.push(" ${prop.name}") }
+    out.push(")\n")
+    for name in names() {
+        let .Some(b) = block(name) else { continue }
+        out.push("- $name")
+        for slot in b.slots { out.push(" <$slot>") }
+        out.push(": ${b.doc}")
+        for prop in b.props { out.push(" ${prop.name} (${prop.doc})") }
+        out.push("\n")
+    }
+    let palette = std.text.join(tones()," ")
+    let fonts = std.text.join(styles()," ")
+    out.push("Tones: $palette. Styles: $fonts.\nLive values (numbers, text and slots)\n")
+    for source in sources() {
+        let list: Vec<str> = []
+        for f in fields(source) { list.push("$f (${unit(source,f)})") }
+        let options = std.text.join(list,", ")
+        out.push("- @${source.name()}:<id>.$options\n")
+    }
+    out
+}
+
+pub const TODAY: str = """
+# The Construct's first composition: what runs, what waits on you, the fleet.
+ground drift
+title = text "Today" style=title at=48,44 w=420
+sub = text "Your construct keeps this current." style=caption at=48,80 w=420
+run = metric "Running" @fleet:all.running at=48,124
+wait = metric "Waiting on you" @queue:all.waiting at=220,124
+up = metric "Machines online" @fleet:all.online at=420,124
+fleet = strand from=0,78% to=100%,46% bend=55%,70% lanes=5 n=1800 spread=12 flow=@fleet:all.running
+"""

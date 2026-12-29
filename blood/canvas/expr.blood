@@ -8,6 +8,7 @@ priv enum Instruction {
 pub struct Program {
     priv code: Vec<Instruction> = [],
     priv reads: Vec<str> = [],
+    pub bindings: Vec<ftll.protocol.canvas.Binding> = [],
     pub moves: bool = false,
 }
 

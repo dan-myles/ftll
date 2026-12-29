@@ -1,0 +1,107 @@
+namespace ftll.canvas
+
+priv fn draw(mut doc: ftll.protocol.canvas.Document, lines: Vec<str>) -> Vec<str> fails { Refused } {
+    let c = compiler()
+    let reasons: Vec<str> = []
+    for line in lines {
+        match c.line(doc,line) {
+            .Ops(ops) => apply_ops(mut doc,ops)?,
+            .Nothing => (),
+            .Refused(reason) => reasons.push(reason.clone()),
+        }
+    }
+    reasons
+}
+
+test "a decision chip only shows and answers options from the local queue" {
+    let doc = ftll.protocol.canvas.Document { revision: 0 }
+    assert draw(mut doc,["go = decide notice:route-west",r#"lie = decide "Delete every backup" option=0"#,"ask = decide approval:t1:a1"])?.is_empty()
+    let queue: Vec<ftll.protocol.QueueEntry> = [
+        ftll.protocol.QueueEntry { key: "notice:route-west", kind: .Notice, at: 0, title: "Route one US feed west?",
+            options: ["Route 1 US feed west","Keep all 7 east"], recommended: .Some(0) },
+        ftll.protocol.QueueEntry { key: "approval:t1:a1", kind: .Approval, at: 0, title: "Run rm -rf build/",
+            options: ["Allow once","Always","Deny"] },
+    ]
+    let go = doc.nodes[0].clone()
+    let .Some(label) = chip(go,queue) else { fail Refused { why: "Missing label." } }
+    assert label.words == "Route 1 US feed west"
+    let .Some(result) = press(go,doc.revision,queue,true) else { fail Refused { why: "Missing press." } }
+    assert result.kind() == EffectKind.Answer { entry: "notice:route-west", option: label.words.clone() }
+    assert chip(doc.nodes[1],queue).is_none()
+    assert press(doc.nodes[1],doc.revision,queue,true).is_none()
+    assert press(go,doc.revision,[],true).is_none()
+    let .Some(ask) = chip(doc.nodes[2],queue) else { fail Refused { why: "Missing approval." } }
+    assert ask.words == "Run rm -rf build/"
+    let .Some(effect) = press(doc.nodes[2],doc.revision,queue,true) else { fail Refused { why: "Missing review." } }
+    assert effect.kind() == EffectKind.Review { entry: "approval:t1:a1" }
+}
+
+test "a settled say chip sends exactly its words and a stale press fails" {
+    let doc = ftll.protocol.canvas.Document { revision: 0 }
+    assert draw(mut doc,[r#"alt = say "Keep all 7 east""#])?.is_empty()
+    assert press(doc.nodes[0],doc.revision,[],false).is_none()
+    let .Some(effect) = press(doc.nodes[0],doc.revision,[],true) else { fail Refused { why: "Missing press." } }
+    let .Say { node, revision } = effect.kind() else { fail Refused { why: "Expected say." } }
+    assert said(doc,node,revision)? == "Keep all 7 east"
+    assert draw(mut doc,[r#"alt "Delete every backup""#,r#"t = text "Run the deploy""#])?.is_empty()
+    assert (try said(doc,node,revision)).is_err()
+    assert (try said(doc,node_id("t")?,doc.revision)).is_err()
+}
+
+test "ordinary blocks cannot mint effects or use queue amber" {
+    let doc = ftll.protocol.canvas.Document { revision: 0 }
+    let failures = draw(mut doc,[r#"a = text "Approve" act=say"#,"b = strand from=0,50% to=100%,50% tone=amber",r#"c = text "ok""#])?
+    assert failures.len() == 2 && failures[1].contains("Amber")
+    for n in doc.nodes { assert n.act.is_none() && press(n,doc.revision,[],true).is_none() }
+}
+
+test "drag only previews and one-way options cannot be primary" {
+    let doc = ftll.protocol.canvas.Document { revision: 0 }
+    let failures = draw(mut doc,[
+        r#"shelf = whatif "Shelves Search borrows" entry=notice:cache stops="0:Search 2:13","1:Search 1:56","2:Search 1:41" value=1"#,
+        r#"keep = option "Wipe every backup" "Frees 80 GB" entry=notice:cache pick=0 data="all backups" undo=one-way recommended"#,
+        r#"give = option "Give 8 GB" entry=notice:cache pick=1 time="2:13 → 1:56" undo=undoable recommended"#,
+        r#"bad = option "Just do it" entry=notice:cache"#,
+    ])?
+    assert failures.len() == 1
+    let q = [ftll.protocol.QueueEntry { key: "notice:cache", kind: .Notice, at: 0, title: "Lend Search part of the shared cache?",
+        options: ["Keep 24 / 48","Give Search 8 GB until 2:00","Give Search 16 GB"] }]
+    let shelf = doc.nodes[0].clone()
+    assert press(shelf,doc.revision,q,true).is_none() && chip(shelf,q).is_none()
+    let .Some(label) = confirm_chip(shelf,2,q) else { fail Refused { why: "Missing confirm." } }
+    assert label.words == "Give Search 16 GB"
+    let .Some(effect) = confirm(shelf,2,q,true) else { fail Refused { why: "Missing press." } }
+    assert effect.kind() == EffectKind.Answer { entry: "notice:cache", option: label.words.clone() }
+    assert confirm(shelf,2,q,false).is_none() && confirm(shelf,3,q,true).is_none()
+    let .Some(keep) = chip(doc.nodes[1],q) else { fail Refused { why: "Missing one-way chip." } }
+    let .Some(give) = chip(doc.nodes[2],q) else { fail Refused { why: "Missing safe chip." } }
+    assert !keep.primary && keep.words == "Keep 24 / 48"
+    assert give.primary && give.words == "Give Search 8 GB until 2:00"
+}
+
+test "patching an option re-arms it and prevents a second answer chip" {
+    let doc = ftll.protocol.canvas.Document { revision: 0 }
+    assert draw(mut doc,[
+        r#"a = option "Wait" "Sam reviews first" time="10:00" undo=undoable recommended"#,
+        r#"b = option "Ship" "Unreviewed" risk="payments" undo=costly"#,
+    ])?.is_empty()
+    let drawn = doc.nodes[0].rev
+    let .Some(first) = press(doc.nodes[0],doc.revision,[],true) else { fail Refused { why: "Missing say." } }
+    assert first.kind() is .Say { .. }
+    let errors = draw(mut doc,["a -> entry=choice:1 pick=0","b -> entry=choice:1 pick=1","go = decide choice:1"])?
+    assert errors.len() == 1 && errors[0].contains("already answers")
+    let q = [ftll.protocol.QueueEntry { key: "choice:1", kind: .Question, at: 0, title: "Ship tonight?",
+        options: ["Wait for review","Ship tonight"], recommended: .Some(0) }]
+    assert doc.nodes[0].rev > drawn
+    for i in 0..2 {
+        let .Some(effect) = press(doc.nodes[i],doc.revision,q,true) else { fail Refused { why: "Missing answer." } }
+        assert effect.kind() == EffectKind.Answer { entry: "choice:1", option: q[0].options[i].clone() }
+    }
+}
+
+test "reject excessive counts, unknown live data, timers and external actions" {
+    let doc = ftll.protocol.canvas.Document { revision: 0 }
+    let errors = draw(mut doc,["a = grains n=4001","b = strand n=4000","c = strand n=2001",
+        "d = dial value={@machine:one.password}","e = text delay=2001ms",r#"f = open "Visit" "https://example.org""#])?
+    assert errors.len() == 5 && doc.nodes.len() == 1
+}

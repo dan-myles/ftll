@@ -1,0 +1,107 @@
+namespace ftll.canvas
+
+pub const ARM_MS: u64 = 400
+
+@derive(Eq)
+pub struct Chip { pub words: str, pub primary: bool }
+
+@derive(Eq)
+pub enum EffectKind {
+    Say { node: ftll.protocol.canvas.NodeId, revision: u64 },
+    Answer { entry: str, option: str },
+    Review { entry: str },
+    Open { source: ftll.protocol.canvas.Source, id: str },
+}
+
+pub struct Effect { priv kind: EffectKind }
+pub fn Effect.kind(e: Effect) -> view EffectKind { e.kind }
+
+priv struct Choice { words: str, review: bool }
+
+priv fn choice(key: str, index: Option<u32>, queue: [ftll.protocol.QueueEntry]) -> Option<Choice> {
+    for e in queue {
+        if e.key != key { continue }
+        if e.kind == .Approval || e.options.is_empty() || (e.in_thread ?? false)
+            || e.secret_name.is_some() || e.push_hooks.is_some() || e.approval.is_some() {
+            return .Some(Choice { words: e.title.clone(), review: true })
+        }
+        let k = (index ?? (e.recommended ?? 0)).to_u64()
+        if k >= e.options.len() { return .None }
+        return .Some(Choice { words: e.options[k].clone(), review: false })
+    }
+    .None
+}
+
+priv fn flag(node: ftll.protocol.canvas.Node, key: str) -> bool {
+    node.props.lookup(key) is .Some(.Bool(true))
+}
+
+pub fn chip(node: ftll.protocol.canvas.Node, queue: [ftll.protocol.QueueEntry]) -> Option<Chip> {
+    if node.kind == "whatif" { return .None }
+    let card = node.kind == "option"
+    let .Some(act) = node.act else { return .None }
+    let primary = false
+    let words = match act {
+        .Decide { entry, option } => {
+            let .Some(c) = choice(entry,option,queue) else { return .None }
+            if card && c.review { return .None }
+            primary = true
+            c.words
+        },
+        .Say | .Open { .. } => {
+            if node.text.is_empty() { return .None }
+            primary = flag(node,"primary") && (act is .Say)
+            node.text[0].clone()
+        },
+        .Inert => return .None,
+    }
+    if card {
+        let one_way = node.props.lookup("undo") is .Some(.Word("one-way"))
+        primary = flag(node,"recommended") && !one_way
+    }
+    .Some(Chip { words, primary })
+}
+
+priv fn answer(entry: str, index: Option<u32>, queue: [ftll.protocol.QueueEntry]) -> Option<Effect> {
+    let .Some(c) = choice(entry,index,queue) else { return .None }
+    let kind: EffectKind = if c.review { .Review { entry: entry.clone() } }
+        else { .Answer { entry: entry.clone(), option: c.words } }
+    .Some(Effect { kind })
+}
+
+pub fn press(node: ftll.protocol.canvas.Node, revision: u64, queue: [ftll.protocol.QueueEntry], armed: bool) -> Option<Effect> {
+    if !armed || node.kind == "whatif" { return .None }
+    match node.act {
+        .Some(.Say) => {
+            if node.text.is_empty() || node.text[0].trim().is_empty() { return .None }
+            .Some(Effect { kind: .Say { node: node.id.clone(), revision } })
+        },
+        .Some(.Decide { entry,option }) => answer(entry,option,queue),
+        .Some(.Open { source,id }) => match source {
+            .Thread | .Swarm | .Machine | .Pr | .Build => .Some(Effect { kind: .Open { source,id: id.clone() } }),
+            _ => .None,
+        },
+        _ => .None,
+    }
+}
+
+pub fn confirm_chip(node: ftll.protocol.canvas.Node, step: u64, queue: [ftll.protocol.QueueEntry]) -> Option<Chip> {
+    if node.kind != "whatif" || step > 4294967295 { return .None }
+    let .Some(.Decide { entry, .. }) = node.act else { return .None }
+    let .Some(c) = choice(entry,.Some(step.to_u32()),queue) else { return .None }
+    .Some(Chip { words: c.words, primary: true })
+}
+
+pub fn confirm(node: ftll.protocol.canvas.Node, step: u64, queue: [ftll.protocol.QueueEntry], armed: bool) -> Option<Effect> {
+    if !armed || node.kind != "whatif" || step > 4294967295 { return .None }
+    let .Some(.Decide { entry, .. }) = node.act else { return .None }
+    answer(entry,.Some(step.to_u32()),queue)
+}
+
+pub fn said(doc: ftll.protocol.canvas.Document, id: ftll.protocol.canvas.NodeId, seen: u64) -> str fails { Refused } {
+    let .Some(n) = doc.node(id) else { fail Refused { why: "That chip is gone." } }
+    if !(n.act is .Some(.Say)) || n.rev > seen || n.text.is_empty() || n.text[0].trim().is_empty() {
+        fail Refused { why: "That chip changed or cannot speak." }
+    }
+    n.text[0].clone()
+}

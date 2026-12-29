@@ -1,0 +1,165 @@
+namespace ftll.canvas
+
+@derive(Copy)
+pub struct Box { pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32, pub h: f32 }
+
+pub struct Live {
+    pub numbers: Map<str,f32> = Map.new(),
+    pub words: Map<str,str> = Map.new(),
+    pub series: Map<str,Vec<f32>> = Map.new(),
+}
+
+priv fn live_key(b: ftll.protocol.canvas.Binding) -> str { "${b.source.name()}:${b.id}.${b.field}" }
+
+priv fn inputs(p: Program, live: Live) -> Vec<f32> {
+    let values: Vec<f32> = []
+    for b in p.bindings { values.push(live.numbers.get(live_key(b)) ?? 0.0) }
+    values
+}
+
+priv fn scalar(v: ftll.protocol.canvas.Value, length: f32, live: Live, fallback: f32) -> f32 {
+    let result = match v {
+        .Pt(x) | .Num(x) | .Deg(x) | .Ms(x) => x,
+        .Pct(x) => length*x/100.0,
+        .Live(b) => live.numbers.get(live_key(b)) ?? fallback,
+        .Expr(src) => {
+            let .Ok(p) = try compile_expr(src) else { return fallback }
+            p.eval(Vars { w: length,h: length },inputs(p,live))
+        },
+        _ => fallback,
+    }
+    if result.is_finite() { result.clamp(-1e6,1e6) } else { fallback }
+}
+
+priv fn num(n: ftll.protocol.canvas.Node, name: str, live: Live, fallback: f32, length: f32 = 1.0) -> f32 {
+    let .Some(v) = n.props.get_view(name) else { return fallback }
+    scalar(v,length,live,fallback)
+}
+
+priv fn token(n: ftll.protocol.canvas.Node, name: str) -> str {
+    match n.props.lookup(name) { .Some(.Word(s)) | .Some(.Text(s)) => s.clone(), _ => "" }
+}
+
+priv fn share(p: ftll.protocol.canvas.Pin) -> (f32,f32) {
+    let x: f32 = match p { .Tl | .L | .Bl => 0.0, .Tr | .R | .Br => 1.0, _ => 0.5 }
+    let y: f32 = match p { .Tl | .T | .Tr => 0.0, .Bl | .B | .Br => 1.0, _ => 0.5 }
+    (x,y)
+}
+
+priv fn point(x: f32,y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x,y) }
+
+@derive(Copy)
+pub struct Geometry {
+    pub rect: Box,
+    pub start: ui.canvas.Pt,
+    pub end: ui.canvas.Pt,
+    pub bend: ui.canvas.Pt,
+    pub curved: bool = false,
+    pub rim: bool = false,
+    pub from_deg: f32 = -225.0,
+    pub to_deg: f32 = 45.0,
+}
+
+pub fn Geometry.along(g: Geometry, t: f32) -> ui.canvas.Pt {
+    if g.rim {
+        let angle = mix(g.from_deg,g.to_deg,t)*std.f32.PI/180.0
+        let r = g.rect.w.min(g.rect.h)*0.5
+        return point(g.rect.x+g.rect.w*0.5+r*angle.cos(),g.rect.y+g.rect.h*0.5+r*angle.sin())
+    }
+    if !g.curved { return point(mix(g.start.x,g.end.x,t),mix(g.start.y,g.end.y,t)) }
+    let u = 1.0-t
+    point(u*u*g.start.x+2.0*u*t*g.bend.x+t*t*g.end.x,u*u*g.start.y+2.0*u*t*g.bend.y+t*t*g.end.y)
+}
+
+priv fn resolve(n: ftll.protocol.canvas.Node, key: str, parent: Box, known: Map<str,Geometry>, live: Live, fallback: ui.canvas.Pt) -> ui.canvas.Pt {
+    match n.props.lookup(key) {
+        .Some(.Pair(pair)) if pair.len() == 2 => point(parent.x+scalar(pair[0],parent.w,live,0.0),parent.y+scalar(pair[1],parent.h,live,0.0)),
+        .Some(.Ref(r)) => {
+            let .Some(g) = known.lookup(r.node.as_str()) else { return fallback }
+            let p = match r.spot {
+                .Along(t) => g.along(t),
+                .Pin(p) => {
+                    let (fx,fy) = share(p)
+                    point(g.rect.x+fx*g.rect.w,g.rect.y+fy*g.rect.h)
+                },
+            }
+            point(p.x+(r.dx ?? 0.0),p.y+(r.dy ?? 0.0))
+        },
+        _ => fallback,
+    }
+}
+
+priv fn placed(n: ftll.protocol.canvas.Node, rect: Box, parent: Box, known: Map<str,Geometry>, live: Live) -> Geometry {
+    let strand = n.kind == "strand"
+    let a = resolve(n,"from",parent,known,live,point(rect.x,rect.y+rect.h*(if strand { 0.6 } else { 0.5 })))
+    let b = resolve(n,"to",parent,known,live,point(rect.x+rect.w,rect.y+rect.h*(if strand { 0.3 } else { 0.5 })))
+    let mid = a.mid(b)
+    let bend = resolve(n,"bend",parent,known,live,mid)
+    Geometry { rect, start: a, end: b, bend: point(2.0*bend.x-mid.x,2.0*bend.y-mid.y), curved: strand,
+        rim: n.kind == "dial" || (n.kind == "timeline" && n.props.contains("from")),
+        from_deg: num(n,"from",live,-225.0), to_deg: num(n,"to",live,45.0) }
+}
+
+pub fn solve(doc: ftll.protocol.canvas.Document, work: Box, live: Live) -> Map<str,Geometry> {
+    let known: Map<str,Geometry> = Map.new()
+    let inset = ftll.design.SPACE_X12
+    let gap = ftll.design.SPACE_X6
+    let column = ftll.design.SPACE_X5
+    let flow = work.y+inset
+    let row = work.x+inset
+    for n in doc.nodes {
+        let .Some(b) = block(n.kind) else { continue }
+        let parent_id = n.id.parent()
+        let parent = work
+        if parent_id is .Some(id) {
+            if known.lookup(id.as_str()) is .Some(g) { parent = g.rect }
+        }
+        let w = num(n,"w",live,b.width.to_f32(),parent.w).clamp(0.0,16384.0)
+        let h = num(n,"h",live,b.height.to_f32(),parent.h).clamp(0.0,16384.0)
+        let ground = match n.kind { "field" | "grains" | "strand" | "group" | "path" | "line" => true, _ => false }
+        if w == 0.0 { w = if ground { parent.w } else { parent.w.min(260.0) } }
+        if h == 0.0 {
+            h = if ground { parent.h } else { match n.kind {
+                "compare" | "option" => 192.0, "whatif" => 126.0, "text" | "tag" => gap, _ => 56.0,
+            } }
+        }
+        let at = resolve(n,"at",parent,known,live,point(parent.x,parent.y))
+        let mut_pin = token(n,"pin")
+        let center = mut_pin.is_empty() && (match n.props.lookup("at") { .Some(.Ref(r)) => r.spot is .Along(_), _ => false })
+        let (fx,fy) = share(if center { .C } else if mut_pin.is_empty() { .Tl } else { pin(mut_pin) })
+        let rect = Box { x: at.x-w*fx, y: at.y-h*fy, w,h }
+        if !n.props.contains("at") {
+            if parent_id is .Some(id) {
+                if doc.node(id) is .Some(owner) {
+                    if owner.kind == "compare" {
+                        let count: f32 = 0.0
+                        let k: f32 = 0.0
+                        for sibling in doc.nodes {
+                            if sibling.id.parent() == parent_id {
+                                if sibling.id == n.id { k = count }
+                                count += 1.0
+                            }
+                        }
+                        rect.w = ((parent.w+column)/count.max(1.0)-column).max(1.0)
+                        rect.x = parent.x+k*(rect.w+column)
+                        if !owner.text.is_empty() { rect.y += 36.0 }
+                    }
+                }
+            } else if !ground {
+                rect.x = work.x+inset
+                rect.y = flow
+                if n.kind == "open" || n.kind == "say" || n.kind == "decide" {
+                    rect.x = row
+                    rect.y = work.y+work.h-inset-36.0
+                    row += w+ftll.design.SPACE_X3
+                }
+            }
+        }
+        if parent_id.is_none() && !ground && n.kind != "open" && n.kind != "say" && n.kind != "decide" {
+            flow = flow.max(rect.y+rect.h+gap)
+        }
+        let g = placed(n,rect,parent,known,live)
+        known.insert(n.id.as_str().to_owned(),g)
+    }
+    known
+}

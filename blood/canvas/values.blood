@@ -1,0 +1,125 @@
+namespace ftll.canvas
+
+pub fn sources() -> Vec<ftll.protocol.canvas.Source> {
+    [.Thread,.Run,.Swarm,.Machine,.Pr,.Build,.Queue,.Usage,.Fleet,.Move]
+}
+
+pub fn fields(source: ftll.protocol.canvas.Source) -> Vec<str> {
+    match source {
+        .Thread => ["title","status","running","waiting"],
+        .Run => ["progress","elapsed","tokens"],
+        .Swarm => ["name","state","running","waiting","spend","history"],
+        .Machine => ["name","online","load","cpu","memory","disk","threads","queue"],
+        .Pr => ["state","checks","reviews"],
+        .Build => ["state","progress"],
+        .Queue => ["waiting","title"],
+        .Usage => ["tokens","budget","share"],
+        .Fleet => ["online","offline","running"],
+        .Move => ["progress","state"],
+        .Unknown => [],
+    }
+}
+
+pub fn binding(text: str) -> ftll.protocol.canvas.Binding fails { Refused } {
+    if (try text.split_once(":")) is .Ok(first) {
+        if (try first.after.rsplit_once(".")) is .Ok(rest) {
+            for source in sources() {
+                if source.name() == first.before && fields(source).contains(rest.after)
+                    && !rest.before.is_empty() && rest.before.len() <= 128 {
+                    return ftll.protocol.canvas.Binding { source, id: rest.before.clone(), field: rest.after.clone() }
+                }
+            }
+        }
+    }
+    fail Refused { why: "Unknown live source, id or field in @$text." }
+}
+
+pub fn compile_expr(src: str) -> Program fails { Refused } {
+    let program = parse_expr(src)?
+    for text in program.reads { program.bindings.push(binding(text)?) }
+    program
+}
+
+pub fn format_num(v: f32) -> str {
+    if v.fract() == 0.0 && v.abs() < 1e9 { return "${v.to_i64()}" }
+    let s = std.text.fmt_f32_fixed_ties_even(v,3)
+    while s.ends_with("0") { s = s[0..s.len()-1].clone() }
+    s.strip_suffix(".") ?? s.clone()
+}
+
+priv fn node_id(name: str) -> ftll.protocol.canvas.NodeId fails { Refused } {
+    let .Some(id) = ftll.protocol.canvas.NodeId.parse(name) else { fail Refused { why: "Invalid node id $name." } }
+    id
+}
+
+priv fn pin(name: str) -> ftll.protocol.canvas.Pin {
+    match name {
+        "tl" => .Tl, "t" => .T, "tr" => .Tr, "l" => .L, "r" => .R,
+        "bl" => .Bl, "b" => .B, "br" => .Br, _ => .C,
+    }
+}
+
+priv fn list_item(t: Token) -> ftll.protocol.canvas.Value fails { Refused } {
+    match t {
+        .Quoted(w) | .Word(w) | .Key(w) => .Text(w.clone()),
+        .Number { value, .. } => .Num(value.to_f32()),
+        _ => fail Refused { why: "Lists take words, keys or numbers." },
+    }
+}
+
+priv fn property(kind: Kind, t: Token) -> ftll.protocol.canvas.Value fails { Refused } {
+    let numeric = kind == .Number || kind == .Length || kind == .Field
+    if t is .Live(text) {
+        if numeric || kind == .Text || kind == .List { return .Live(binding(text)?) }
+    }
+    if t is .Expr(src) {
+        if numeric {
+            let _ = compile_expr(src)?
+            return .Expr(src.clone())
+        }
+    }
+    if kind == .List {
+        let list: Vec<ftll.protocol.canvas.Value> = []
+        if t is .List(items) {
+            for item in items { list.push(list_item(item)?) }
+        } else { list.push(list_item(t)?) }
+        return .List(list)
+    }
+    if t is .Number { value, unit } {
+        let n = value.to_f32()
+        match kind {
+            .Number | .Field if unit == .Plain => return .Num(n),
+            .Number | .Field if unit == .Pct => return .Num(n/100.0),
+            .Length if unit == .Pt || unit == .Plain => return .Pt(n),
+            .Length if unit == .Pct => return .Pct(n),
+            .Time if unit == .Ms || unit == .Plain => return .Ms(n),
+            .Time if unit == .S => return .Ms(n*1000.0),
+            .Angle if unit == .Deg || unit == .Plain => return .Deg(n),
+            .Text => return .Text(format_num(n)),
+            _ => (),
+        }
+    }
+    match t {
+        .List(xy) if kind == .Point && xy.len() == 2 => return .Pair([property(.Length,xy[0])?,property(.Length,xy[1])?]),
+        .Ref { node,spot,dx,dy } if kind == .Point => {
+            let anchor: ftll.protocol.canvas.Spot = match spot {
+                .Pin(p) => .Pin(pin(p)), .Along(v) => .Along(v.clamp(0.0,1.0).to_f32()),
+            }
+            return .Ref(ftll.protocol.canvas.Ref { node: node_id(node)?, spot: anchor,
+                dx: if dx == 0.0 { .None } else { .Some(dx.to_f32()) },
+                dy: if dy == 0.0 { .None } else { .Some(dy.to_f32()) } })
+        },
+        .Word(w) => match kind {
+            .Text if styles().contains(w) => return .Word(w.clone()),
+            .Text => return .Text(w.clone()),
+            .Word(words) if words.contains(w) => return .Word(w.clone()),
+            .Bool if w == "true" || w == "false" => return .Bool(w == "true"),
+            .Tone if w == "amber" || w == "signal" => fail Refused { why: "Amber belongs to the queue." },
+            .Tone if tones().contains(w) => return .Word(w.clone()),
+            _ => (),
+        },
+        .Quoted(w) | .Key(w) if kind == .Text => return .Text(w.clone()),
+        _ => (),
+    }
+    fail Refused { why: "Value does not fit this property." }
+}

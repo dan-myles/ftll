@@ -1,0 +1,40 @@
+namespace ftll.canvas.gallery
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host, ui.WindowHost } {
+        let failed = false
+        let args = std.os.args()
+        for path in args {
+            if path == "--snap" { continue }
+            let input = std.sys.Fs.read_text(path)?
+            let doc = ftll.protocol.canvas.Document { revision: 0 }
+            let c = ftll.canvas.compiler()
+            let lines = input.lines()
+            if path.ends_with(".md") {
+                let stream = ftll.canvas.resume()
+                let kept = stream.push("${input}\n")
+                let end = stream.position()
+                lines = Vec.filled<str>(end.line,"")
+                for line in kept { lines[line.n-1] = line.text.clone() }
+            }
+            for i in 0..lines.len() {
+                let line = lines[i].clone()
+                let why = match c.line(doc,line) {
+                    .Nothing => continue,
+                    .Refused(reason) => reason.clone(),
+                    .Ops(ops) => match try ftll.canvas.apply_ops(mut doc,ops) {
+                        .Ok(_) => continue, .Err(e) => e.why.clone(),
+                    },
+                }
+                failed = true
+                std.sys.Stdio.write_out("$path:${i+1} $why\n")?
+            }
+            if args.contains("--snap") {
+                let name = (path.rsplit_once("/") ?? std.text.Pair { before: "",after: path.clone() }).after
+                if !snapshot(doc,".snaps/$name-dark.png",true) || !snapshot(doc,".snaps/$name-light.png",false) { return 2 }
+            }
+            std.sys.Stdio.write_out("$path ${doc.revision} patches, ${doc.nodes.len()} nodes\n")?
+        }
+        if failed { 1 } else { 0 }
+    }
+}

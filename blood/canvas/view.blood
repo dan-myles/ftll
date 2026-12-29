@@ -1,0 +1,219 @@
+namespace ftll.canvas
+
+pub struct State {
+    pub doc: ftll.protocol.canvas.Document,
+    pub live: Live = Live {},
+    pub queue: Vec<ftll.protocol.QueueEntry> = [],
+    pub images: Map<str,ui.ImageId> = Map.new(),
+    pub steps: Map<str,u64> = Map.new(),
+    pub seconds: f32 = 0.0,
+    priv since: Map<str,u64> = Map.new(),
+    priv revisions: Map<str,u64> = Map.new(),
+}
+
+pub fn state(doc: ftll.protocol.canvas.Document) -> State { State { doc: doc.clone() } }
+
+pub fn State.observe(mut s: State, now_ms: u64) {
+    let revisions: Map<str,u64> = Map.new()
+    let since: Map<str,u64> = Map.new()
+    for n in s.doc.nodes {
+        if n.act.is_none() { continue }
+        let key = n.id.as_str().to_owned()
+        let same = s.revisions.lookup(key) == .Some(n.rev)
+        since.insert(key.clone(),if same { s.since.get(key) ?? now_ms } else { now_ms })
+        revisions.insert(key,n.rev)
+    }
+    s.revisions = revisions
+    s.since = since
+}
+
+pub enum Event {
+    Press { node: ftll.protocol.canvas.NodeId, revision: u64, words: str, step: Option<u64> },
+    Preview { node: ftll.protocol.canvas.NodeId, step: u64 },
+}
+
+priv fn current(s: State, n: ftll.protocol.canvas.Node) -> u64 {
+    s.steps.get(n.id.as_str()) ?? num(n,"value",s.live,0.0).clamp(0.0,255.0).to_u64()
+}
+
+pub fn State.handle(mut s: State, event: Event, now_ms: u64) -> Option<Effect> {
+    match event {
+        .Preview { node,step } => {
+            let .Some(n) = s.doc.node(node) else { return .None }
+            if n.kind == "whatif" {
+                if n.props.lookup("stops") is .Some(.List(items)) {
+                    if step < items.len() { s.steps.insert(node.as_str().to_owned(),step) }
+                }
+            }
+            .None
+        },
+        .Press { node,revision,words,step } => {
+            let .Some(n) = s.doc.node(node) else { return .None }
+            let .Some(start) = s.since.lookup(node.as_str()) else { return .None }
+            if s.revisions.lookup(node.as_str()) != .Some(n.rev) || revision != n.rev || now_ms < start || now_ms-start < ARM_MS { return .None }
+            if step is .Some(i) {
+                if current(s,n) != i { return .None }
+                let .Some(label) = confirm_chip(n,i,s.queue) else { return .None }
+                if label.words != words { return .None }
+                return confirm(n,i,s.queue,true)
+            }
+            let .Some(label) = chip(n,s.queue) else { return .None }
+            if label.words != words { return .None }
+            press(n,s.doc.revision,s.queue,true)
+        },
+    }
+}
+
+priv fn show_value(value: ftll.protocol.canvas.Value, live: Live) -> str {
+    match value {
+        .Live(b) => {
+            let key = live_key(b)
+            if live.words.lookup(key) is .Some(text) { return text.clone() }
+            if live.numbers.lookup(key) is .Some(v) { return format_num(v) }
+            "…"
+        },
+        .Text(text) | .Word(text) => text.clone(),
+        _ => value_text(value),
+    }
+}
+
+priv fn words(n: ftll.protocol.canvas.Node, k: u64, live: Live) -> str {
+    if block(n.kind) is .Some(b) {
+        if k < b.slots.len() {
+            if n.props.lookup(b.slots[k]) is .Some(v) { return show_value(v,live) }
+        }
+    }
+    n.text.get(k) ?? ""
+}
+
+priv fn label<M>(mut v: ui.View<M>, t: ftll.design.Theme, key: str, text: str, font: ui.Font, colour: ui.Color) {
+    if !text.is_empty() { ftll.design.label(mut v,t,key,text,font,colour) }
+}
+
+priv fn font(style: str) -> ui.Font {
+    match style {
+        "display" => ftll.design.FONT_DISPLAY, "title" => ftll.design.FONT_HEADING_STRONG,
+        "heading" => ftll.design.FONT_LEAD, "label" => ftll.design.FONT_LABEL,
+        "caption" => ftll.design.FONT_CAPTION, "mono" => ftll.design.FONT_CODE,
+        "figure" => ftll.design.FONT_META, _ => ftll.design.FONT_BODY,
+    }
+}
+
+priv fn content<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, n: ftll.protocol.canvas.Node, r: Box, send: |move Event| -> M) {
+    let ink = colour(t,token(n,"tone"))
+    let first = words(n,0,s.live)
+    let second = words(n,1,s.live)
+    match n.kind {
+        "image" => {
+            if s.images.lookup(token(n,"blob")) is .Some(id) { v.image("image",ui.Size.new(r.w,r.h),id) }
+        },
+        "text" => label(mut v,t,"text",first,font(token(n,"style")),ink),
+        "metric" => {
+            label(mut v,t,"name",first,ftll.design.FONT_UI,t.ink3)
+            let suffix = token(n,"unit")
+            let number = second.clone()
+            if suffix == "%" {
+                if n.props.lookup("value") is .Some(.Live(b)) {
+                    if unit(b.source,b.field) == SHARE {
+                        if s.live.numbers.lookup(live_key(b)) is .Some(x) { number = format_num(x*100.0) }
+                    }
+                }
+            }
+            label(mut v,t,"value","$number$suffix",ftll.design.FONT_DISPLAY,ink)
+            label(mut v,t,"delta",token(n,"delta"),ftll.design.FONT_UI,t.ink2)
+        },
+        "tag" => ftll.design.chip(mut v,t,"tag",first),
+        "option" => {
+            label(mut v,t,"title",first,ftll.design.FONT_LABEL,ink)
+            label(mut v,t,"why",second,ftll.design.FONT_UI,t.ink2)
+            for key in deltas() {
+                if n.props.lookup(key) is .Some(value) {
+                    let text = show_value(value,s.live)
+                    label(mut v,t,key,"$key   $text",ftll.design.FONT_UI,t.ink2)
+                }
+            }
+            let undo = token(n,"undo")
+            let caption = match undo { "one-way" => "Cannot undo", "costly" => "Costly to undo", _ => "Can undo" }
+            label(mut v,t,"undo",caption,ftll.design.FONT_UI,if undo == "one-way" { t.failure } else { t.ok })
+        },
+        "whatif" => {
+            label(mut v,t,"title",first,ftll.design.FONT_LABEL,ink)
+            if n.props.lookup("stops") is .Some(.List(stops)) {
+                let step = current(s,n)
+                if step < stops.len() {
+                    let text = show_value(stops[step],s.live)
+                    if (try text.split_once(":")) is .Ok(pair) { label(mut v,t,"projection",pair.after,ftll.design.FONT_UI,t.ink2) }
+                }
+                v.row("steps",ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                    for i in 0..stops.len() {
+                        let text = show_value(stops[i],s.live)
+                        let .Ok(pair) = try text.split_once(":") else { continue }
+                        let msg = send(.Preview { node: n.id.clone(),step: i })
+                        ftll.design.button(mut v,t,"$i",pair.before,move msg,ftll.design.Button { tone: if i == step { .Primary } else { .Quiet } })
+                    }
+                }
+            }
+        },
+        "decided" | "slabs" => {
+            let key = if n.kind == "slabs" { "labels" } else { "items" }
+            if n.props.lookup(key) is .Some(.List(items)) {
+                for i in 0..std.num.min(items.len(),24) {
+                    let text = show_value(items[i],s.live)
+                    if n.kind == "slabs" { ftll.design.rule(mut v,t,"line$i") }
+                    label(mut v,t,"item$i",text,ftll.design.FONT_UI,ink)
+                }
+            }
+        },
+        "label" | "waiting" | "deadline" | "calm" | "compare" => {
+            label(mut v,t,"title",first,ftll.design.FONT_LEAD,ink)
+            label(mut v,t,"second",second,ftll.design.FONT_UI,t.ink3)
+            label(mut v,t,"by",token(n,"by"),ftll.design.FONT_UI,t.ink2)
+        },
+        _ => (),
+    }
+    let step: Option<u64> = if n.kind == "whatif" { .Some(current(s,n)) } else { Option<u64>.None }
+    let action = if step is .Some(i) { confirm_chip(n,i,s.queue) } else { chip(n,s.queue) }
+    if action is .Some(ch) {
+        let event = Event.Press { node: n.id.clone(),revision: n.rev,words: ch.words.clone(),step }
+        ftll.design.button(mut v,t,"press",ch.words,send(move event),ftll.design.Button { tone: if ch.primary { .Primary } else { .Secondary } })
+    }
+}
+
+pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size, send: |move Event| -> M) {
+    let work = Box { w: size.w,h: size.h }
+    let known = solve(s.doc,work,s.live)
+    let base = v.style(ui.Style { bg: .Some(t.base) })
+    v.stack("canvas",ui.Box { style: base, ..ui.Box.fixed(size.w,size.h) }) { mut v =>
+        v.canvas_static("marks",size) { mut c =>
+            let budget: u64 = 6000
+            for n in s.doc.nodes {
+                let .Some(g) = known.lookup(n.id.as_str()) else { continue }
+                paint(mut c,n,g,t,s.live,s.seconds,mut budget)
+            }
+        }
+        for n in s.doc.nodes {
+            let .Some(g) = known.lookup(n.id.as_str()) else { continue }
+            let r = g.rect
+            if r.x >= size.w || r.y >= size.h { continue }
+            let pad = ui.Insets { left: r.x.max(0.0),top: r.y.max(0.0),right: 0.0,bottom: 0.0 }
+            let card = n.kind == "option" || n.kind == "panel"
+            let st = ui.Style {}
+            if card {
+                st.bg = .Some(t.raised)
+                st.radius = ftll.design.BRAND_RADIUS_CARD
+                st.pad = ui.Insets.all(ftll.design.SPACE_X4)
+            }
+            if n.kind == "rect" {
+                if n.props.contains("fill") { st.bg = .Some(colour(t,token(n,"fill"))) }
+                if n.props.contains("line") { st.border = .Some(colour(t,token(n,"line")))
+                    st.border_w = 1.0 }
+                st.radius = if token(n,"r") == "pill" { r.h*0.5 } else { ftll.design.BRAND_RADIUS_CARD }
+            }
+            let box = ui.Box { style: v.style(st), w: .Fixed(r.w), gap: ftll.design.SPACE_X2 }
+            if n.kind == "rect" || n.kind == "panel" { box.h = .Fixed(r.h) }
+            v.col(n.id.as_str(),ui.Box { pad,w: .Hug }) { mut v =>
+                v.col("content",box) { mut v => content(mut v,t,s,n,r,send) }
+            }
+        }
+    }
+}

@@ -1,1 +1,11 @@
-Package { name: "ftll.canvas", caps: [], deps: [Dep { name: "ftll.chart" }, Dep { name: "ftll.protocol" }] }
+Package {
+    name: "ftll.canvas"
+    caps: [.Env, .Stdio, .Fs]
+    deps: [
+        Dep { name: "ftll.chart" }
+        Dep { name: "ftll.protocol" }
+        Dep { name: "ftll.design", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+}

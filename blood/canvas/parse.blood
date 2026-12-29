@@ -54,7 +54,7 @@ priv fn key(mut c: Cursor, move text: str) -> Token {
     while peek(c) is .Colon {
         match peek(c,1) {
             .Word(w) => text.push(":$w"),
-            .Number { value, unit: .Plain } => text.push(":$value"),
+            .Number { value, unit: .Plain } => text.push(":${format_num(value.to_f32())}"),
             _ => break,
         }
         c.at += 2
@@ -69,7 +69,7 @@ priv fn item(mut c: Cursor) -> Token fails { Refused } {
             c.at += 1
             match next(mut c) {
                 .Number { value, unit: .Pct } => reference(mut c,w,.Along(value/100.0))?,
-                .Number { value, unit: .Plain } => key(mut c,"$w:$value"),
+                .Number { value, unit: .Plain } => key(mut c,"$w:${format_num(value.to_f32())}"),
                 .Quoted(label) => .Key("$w:$label"),
                 .Word(rest) => {
                     if pins().contains(rest) { return reference(mut c,w,.Pin(rest.clone()))? }

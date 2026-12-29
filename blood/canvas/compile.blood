@@ -1,0 +1,235 @@
+namespace ftll.canvas
+
+pub enum Outcome { Ops(Vec<ftll.protocol.canvas.Op>), Nothing, Refused(str) }
+priv struct Pending { name: str, params: Vec<str> = [], body: Vec<str> = [] }
+pub struct Compiler { priv pending: Option<Pending> = .None }
+pub fn compiler() -> Compiler { Compiler {} }
+
+priv fn header(mut c: Cursor, line: str) -> Pending fails { Refused } {
+    let name = word(mut c)?
+    let _ = node_id(name)?
+    if block(name).is_some() || name.contains(".") { fail Refused { why: "Invalid component name." } }
+    let .Left = next(mut c) else { fail Refused { why: "Expected parameters." } }
+    let pending = Pending { name }
+    if peek(c) is .Right { c.at += 1
+        return pending }
+    loop {
+        let param = word(mut c)?
+        if peek(c) is .Eq {
+            c.at += 1
+            let start = c.at
+            let _ = item(mut c)?
+            param.push("=${line[c.tokens[start].start..c.tokens[c.at-1].end]}")
+        }
+        pending.params.push(param)
+        match next(mut c) {
+            .Right => break,
+            .Comma => (),
+            _ => fail Refused { why: "Expected comma or closing parenthesis." },
+        }
+    }
+    pending
+}
+
+priv fn chat_length(t: Token) -> ftll.protocol.canvas.Len fails { Refused } {
+    if t is .Number { value,unit } {
+        if value > 0.0 {
+            if unit == .Plain || unit == .Pt { return .Pt(value.to_f32()) }
+            if unit == .Pct && value <= 100.0 { return .Pct(value.to_f32()) }
+        }
+    }
+    fail Refused { why: "Chat sizes are positive points or percentages." }
+}
+
+priv fn chat(side: str, a: Args) -> ftll.protocol.canvas.ChatPlace fails { Refused } {
+    let w = ftll.protocol.canvas.Len.Pt(400.0)
+    let h = ftll.protocol.canvas.Len.Pct(80.0)
+    let x = ftll.protocol.canvas.Len.Pct(60.0)
+    let y = ftll.protocol.canvas.Len.Pct(10.0)
+    for arg in a.named {
+        match arg.name {
+            "w" => w = chat_length(arg.raw)?,
+            "h" => h = chat_length(arg.raw)?,
+            "at" => {
+                let .List(xy) = arg.raw else { fail Refused { why: "Use at=x,y." } }
+                if xy.len() != 2 { fail Refused { why: "Use at=x,y." } }
+                x = chat_length(xy[0])?
+                y = chat_length(xy[1])?
+            },
+            _ => fail Refused { why: "Chat takes w, h and at." },
+        }
+    }
+    if side == "float" { return .Float { x,y,w,h } }
+    let .Pt(width) = w else { fail Refused { why: "Dock width takes points." } }
+    match side {
+        "left" => .Dock { side: .Left,width },
+        "right" => .Dock { side: .Right,width },
+        _ => fail Refused { why: "Use left, right or float." },
+    }
+}
+
+priv fn identifiers(doc: ftll.protocol.canvas.Document, mut c: Cursor) -> Vec<ftll.protocol.canvas.NodeId> fails { Refused } {
+    let ids: Vec<ftll.protocol.canvas.NodeId> = []
+    loop {
+        let id = node_id(word(mut c)?)?
+        if !exists(doc,id) { fail Refused { why: "Missing node." } }
+        ids.push(id)
+        if !(peek(c) is .Comma) { break }
+        c.at += 1
+    }
+    ids
+}
+
+priv fn expand(body: str, values: Map<str,str>) -> str fails { Refused } {
+    let out = ""
+    let start: u64 = 0
+    while start < body.len() {
+        let at = body.find_from("$$",start) ?? body.len()
+        out.push(body[start..at])
+        if at == body.len() { break }
+        let end = at+1
+        while alpha(byte(body,end)) || digit(byte(body,end)) || byte(body,end) == '_' { end += 1 }
+        let key = body[at+1..end]
+        out.push(values.get(key) ?? body[at..end].clone())
+        if out.len() > LINE_BYTES { fail Refused { why: "Expanded line is too long." } }
+        start = end
+    }
+    out
+}
+
+priv fn instance(doc: ftll.protocol.canvas.Document, id: ftll.protocol.canvas.NodeId, d: ftll.protocol.canvas.Define, a: Args, depth: u64) -> Vec<ftll.protocol.canvas.Op> fails { Refused } {
+    if depth >= 2 || a.positional.len() > d.params.len() { fail Refused { why: "Too many arguments or nested components." } }
+    let values: Map<str,str> = Map.new()
+    let group = Args {}
+    for i in 0..d.params.len() {
+        let param = d.params[i].clone()
+        let end = param.find("=") ?? param.len()
+        let key = param[0..end].clone()
+        if i < a.positional.len() { values.insert(key.clone(),a.positional[i].source.clone()) }
+        else if end < param.len() { values.insert(key.clone(),param[end+1..].clone()) }
+        for arg in a.named { if arg.name == key { values.insert(key.clone(),arg.source.clone()) } }
+        if !values.contains(key) { fail Refused { why: "Missing component parameter $key." } }
+    }
+    for arg in a.named { if !values.contains(arg.name) { group.named.push(arg.clone()) } }
+    let .Some(b) = block("group") else { fail Refused { why: "Missing group block." } }
+    let root = edit(doc,id,b,group,true,false)?
+    let ops: Vec<ftll.protocol.canvas.Op> = [root]
+    let temp = doc.clone()
+    apply_ops(mut temp,ops)?
+    for body in d.source.lines() {
+        if !body.starts_with(".") { fail Refused { why: "Expected a component part." } }
+        let text = "${id.as_str()}${expand(body,values)?}"
+        let more = statement(temp,text,depth+1)?
+        if ops.len()+more.len() > 64 { fail Refused { why: "A component makes at most 64 parts." } }
+        apply_ops(mut temp,more)?
+        for op in more { ops.push(op.clone()) }
+    }
+    ops
+}
+
+priv fn statement(doc: ftll.protocol.canvas.Document, line: str, depth: u64) -> Vec<ftll.protocol.canvas.Op> fails { Refused } {
+    let c = lex(line)?
+    let head = word(mut c)?
+    let op: ftll.protocol.canvas.Op = match head {
+        "-" => .Remove { ids: identifiers(doc,mut c)? },
+        "pulse" => {
+            let id = node_id(word(mut c)?)?
+            if !exists(doc,id) { fail Refused { why: "Missing pulse target." } }
+            .Pulse { id }
+        },
+        "ground" => .Ground { ground: match word(mut c)? {
+            "graphite" => .Graphite, "drift" => .Drift, "field" => .Field, "none" => .None,
+            _ => fail Refused { why: "Unknown ground." },
+        } },
+        "clear" => {
+            let keep: Vec<ftll.protocol.canvas.NodeId> = []
+            if c.at < c.tokens.len() {
+                if word(mut c)? != "keep" { fail Refused { why: "Expected clear keep." } }
+                keep = identifiers(doc,mut c)?
+                if keep.len() > 256 { fail Refused { why: "Too many ids." } }
+            }
+            let trail = node_id(TRAIL_ID)?
+            if exists(doc,trail) && !keep.contains(trail) { keep.push(trail) }
+            .Clear { keep }
+        },
+        "chat" => {
+            let side = word(mut c)?
+            .Chat { place: chat(side,arguments(mut c,line)?)? }
+        },
+        _ => {
+            let id = node_id(head)?
+            let creating = peek(c) is .Eq
+            let glide = peek(c) is .Arrow
+            if creating || glide { c.at += 1 }
+            let kind = if creating { word(mut c)? } else {
+                let .Some(n) = doc.node(id) else { fail Refused { why: "No node named $head." } }
+                n.kind
+            }
+            let a = arguments(mut c,line)?
+            if !creating && !glide && a.positional.is_empty() && a.named.is_empty() {
+                fail Refused { why: "Give properties to change." }
+            }
+            let .Some(b) = block(kind) else {
+                if creating {
+                    for d in doc.defines { if d.name == kind { return instance(doc,id,d,a,depth)? } }
+                }
+                fail Refused { why: "Unknown block $kind." }
+            }
+            edit(doc,id,b,a,creating,glide)?
+        },
+    }
+    if c.at < c.tokens.len() { fail Refused { why: "Unexpected trailing arguments." } }
+    [op]
+}
+
+pub fn patch(doc: ftll.protocol.canvas.Document, ops: Vec<ftll.protocol.canvas.Op>) -> ftll.protocol.canvas.Patch {
+    ftll.protocol.canvas.Patch { conversation: ftll.protocol.captain.CaptainId { value: "chief" },
+        base: doc.revision, revision: doc.revision+1, origin: .Tool, ops: ops.clone() }
+}
+
+pub fn apply_ops(mut doc: ftll.protocol.canvas.Document, ops: Vec<ftll.protocol.canvas.Op>) fails { Refused } {
+    if doc.revision == std.u64.MAX { fail Refused { why: "Revision exhausted." } }
+    let change = patch(doc,ops)
+    if std.json.encode(change).len() > 49152 { fail Refused { why: "Patch exceeds 48 KiB." } }
+    let candidate = doc.clone()
+    if (try candidate.apply(change)).is_err() { fail Refused { why: "Invalid patch." } }
+    if std.json.encode(candidate).len() > 262144 { fail Refused { why: "Document exceeds 256 KiB." } }
+    doc = move candidate
+}
+
+priv fn Compiler.read(mut compiler: Compiler, doc: ftll.protocol.canvas.Document, line: str) -> Vec<ftll.protocol.canvas.Op> fails { Refused } {
+    if line.len() > LINE_BYTES { fail Refused { why: "Line exceeds 8192 bytes." } }
+    let text = line.trim()
+    if text.is_empty() || text.starts_with("#") { return [] }
+    if compiler.pending.is_some() {
+        if text == "end" {
+            let .Some(d) = std.mem.take(mut compiler.pending) else { return [] }
+            return [.Define { define: ftll.protocol.canvas.Define { name: d.name, params: d.params, source: std.text.join(d.body,"\n") } }]
+        }
+        if !text.starts_with(".") { fail Refused { why: "A component part starts with a dot." } }
+        if compiler.pending is .Some(d) {
+            if d.body.len() >= 24 { fail Refused { why: "A component takes at most 24 lines." } }
+        }
+        let .Some(pending) = std.mem.take(mut compiler.pending) else { return [] }
+        pending.body.push(text)
+        compiler.pending = .Some(pending)
+        return []
+    }
+    if text.starts_with("define ") || text.starts_with("define\t") {
+        let c = lex(line)?
+        c.at = 1
+        let d = header(mut c,line)?
+        if c.at < c.tokens.len() { fail Refused { why: "Extra component arguments." } }
+        compiler.pending = .Some(d)
+        return []
+    }
+    statement(doc,line,0)?
+}
+
+pub fn Compiler.line(mut c: Compiler, doc: ftll.protocol.canvas.Document, line: str) -> Outcome {
+    match try c.read(doc,line) {
+        .Err(e) => .Refused(e.why.clone()),
+        .Ok(ops) if ops.is_empty() => .Nothing,
+        .Ok(ops) => .Ops(ops.clone()),
+    }
+}

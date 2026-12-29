@@ -1,0 +1,42 @@
+namespace ftll.canvas.gallery
+
+priv struct Gallery {
+    state: ftll.canvas.State,
+    theme: ftll.design.Theme,
+    action: str = "",
+}
+
+priv fn shell(app: Gallery, mut sh: ui.app.Shell<u64,ftll.canvas.Event>) {
+    let spec = ui.app.WindowSpec.standard(1040.0,800.0)
+    sh.window_with(1,"Canvas",ui.app.WindowSpec { theme: app.theme.mode(), ..spec })
+}
+
+priv fn draw(_id: u64, app: Gallery, mut v: ui.View<ftll.canvas.Event>) {
+    ftll.canvas.view(mut v,app.theme,app.state,ui.Size.new(1040.0,800.0)) { move event => move event }
+}
+
+priv fn update(mut app: Gallery, move event: ftll.canvas.Event, mut _cmds: ui.Cmds<ftll.canvas.Event>) {
+    if app.state.handle(event,std.perf.now_ns()/1000000) is .Some(effect) {
+        app.action = match effect.kind() {
+            .Say { node,revision } => ftll.canvas.said(app.state.doc,node,revision) ?? "",
+            .Answer { option,.. } => option.clone(),
+            .Review { entry } => entry.clone(),
+            .Open { id,.. } => id.clone(),
+        }
+    }
+}
+
+priv fn snapshot(doc: ftll.protocol.canvas.Document, output: str, dark: bool) -> bool needs { ui.WindowHost } {
+    let runner = ui.app.Runner.open_headless<u64,ftll.canvas.Event>(.Scale1x)
+    defer runner.close()
+    runner.set_fonts(ftll.design.fonts("blood/design/assets"))
+    runner.set_idle_wait_ms(0)
+    let app = Gallery { state: ftll.canvas.state(doc),theme: ftll.design.theme(dark) }
+    app.state.observe(std.perf.now_ns()/1000000)
+    if runner.next(mut app,shell,draw,update) {
+        let saved = false
+        let _ = runner.with_window(1) { mut window => saved = window.screenshot(output) }
+        return saved
+    }
+    false
+}

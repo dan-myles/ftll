@@ -1,0 +1,146 @@
+namespace ftll.canvas
+
+priv fn colour(t: ftll.design.Theme, name: str) -> ui.Color {
+    match name {
+        "silver" => t.palette.silver, "copper" => t.palette.copper, "sage" => t.palette.sage,
+        "muted" => t.ink2, "faint" => t.ink3, "fail" => t.failure, "ok" => t.ok, "live" => t.live,
+        _ => t.ink,
+    }
+}
+
+priv fn quad(mut c: ui.canvas.Ctx, r: Box, ink: ui.Color) {
+    let a = point(r.x,r.y)
+    let b = point(r.x+r.w,r.y+r.h)
+    c.tri_solid(a,point(b.x,a.y),b,ink,0)
+    c.tri_solid(a,b,point(a.x,b.y),ink,0)
+}
+
+priv struct Field { program: Option<Program> = .None, values: Vec<f32> = [], constant: Option<f32> = .None }
+
+priv fn field(n: ftll.protocol.canvas.Node, key: str, live: Live) -> Field {
+    let .Some(v) = n.props.get_view(key) else { return Field {} }
+    if v is .Expr(src) {
+        let .Ok(p) = try compile_expr(src.clone()) else { return Field {} }
+        let values = inputs(p,live)
+        return Field { program: .Some(p),values }
+    }
+    Field { constant: .Some(scalar(v,1.0,live,0.0)) }
+}
+
+priv fn Field.sample(f: Field, vars: Vars, fallback: f32) -> f32 {
+    if f.program is .Some(p) { return p.eval(vars,f.values) }
+    f.constant ?? fallback
+}
+
+priv fn particles(mut c: ui.canvas.Ctx, n: ftll.protocol.canvas.Node, g: Geometry, ink: ui.Color, live: Live, time: f32, count: u64) {
+    let x = field(n,"x",live)
+    let y = field(n,"y",live)
+    let size = field(n,"size",live)
+    let fade = field(n,"fade",live)
+    let wobble = field(n,"wobble",live)
+    let lanes = num(n,"lanes",live,4.0).clamp(1.0,16.0).to_u64()
+    let spread = num(n,"spread",live,10.0)
+    let flow = num(n,"flow",live,0.02)
+    let per = (count+lanes-1)/lanes
+    let r = g.rect
+    for i in 0..count {
+        let j = i.to_f32()
+        let v = Vars { i: j,n: count.to_f32(),u: j/count.to_f32(),t: time,w: r.w,h: r.h }
+        let at = point(0.0,0.0)
+        let side: f32 = 0.0
+        let alpha: f32 = 0.0
+        if n.kind == "strand" {
+            let lane = (i/per).to_f32()
+            let k = i%per
+            let fraction: f32 = 0.5
+            let base: f32 = 0.0
+            while k > 0 {
+                if (k&1) == 1 { base += fraction }
+                fraction *= 0.5
+                k = k>>1
+            }
+            v.u = (base+flow*time).rem_euclid(1.0)
+            at = g.along(v.u)
+            let b = g.along(v.u+0.001)
+            let length = at.dist(b).max(0.0001)
+            let d = spread*(lane-(lanes.to_f32()-1.0)*0.5+(hash(j,lane,1.0)-0.5)*0.22)+wobble.sample(v,0.0)
+            at = at.translate((at.y-b.y)*d/length,(b.x-at.x)*d/length)
+            side = 1.0+hash(j,2.0,lane)*0.9
+            alpha = 0.35+hash(j,3.0,0.0)*0.6
+        } else {
+            at = point(r.x+r.w*x.sample(v,hash(j,0.0,0.0)),r.y+r.h*y.sample(v,hash(j,1.0,0.0)))
+            side = size.sample(v,1.4).clamp(0.2,12.0)
+            alpha = fade.sample(v,0.8).clamp(0.0,1.0)
+        }
+        if at.x.is_finite() && at.y.is_finite() {
+            quad(mut c,Box { x: at.x-side/2.0,y: at.y-side/2.0,w: side,h: side },ink.scale_alpha(alpha))
+        }
+    }
+}
+
+priv fn stroke(ink: ui.Color, weight: f32) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { ink,width: weight.clamp(0.2,64.0) }
+}
+
+priv fn paint(mut c: ui.canvas.Ctx, n: ftll.protocol.canvas.Node, g: Geometry, t: ftll.design.Theme, live: Live, time: f32, mut budget: u64) {
+    let r = g.rect
+    let ink = colour(t,token(n,"tone")).scale_alpha(num(n,"alpha",live,1.0).clamp(0.0,1.0))
+    let weight = num(n,"weight",live,2.0)
+    let center = point(r.x+r.w/2.0,r.y+r.h/2.0)
+    let radius = r.w.min(r.h)*0.5
+    match n.kind {
+        "strand" | "grains" | "field" => {
+            let count = std.num.min(budget,num(n,"n",live,if n.kind == "strand" { 1200.0 } else { 600.0 }).clamp(0.0,4000.0).to_u64())
+            budget -= count
+            let duration = num(n,"for",live,8000.0).clamp(1000.0,30000.0)/1000.0
+            particles(mut c,n,g,ink,live,time.min(duration),count)
+        },
+        "line" => {
+            let st = stroke(ink,weight)
+            st.dash_period = num(n,"dash",live,0.0)*2.0
+            if st.dash_period > 0.0 { st.dash_duty = 0.5 }
+            c.line(g.start,g.end,st)
+        },
+        "circle" => {
+            let fill = token(n,"fill")
+            if !fill.is_empty() { c.arc(center,radius/2.0,0.0,std.f32.TAU,stroke(colour(t,fill),radius)) }
+            let outline = token(n,"line")
+            if !outline.is_empty() || fill.is_empty() { c.arc(center,radius,0.0,std.f32.TAU,stroke(colour(t,outline),weight)) }
+        },
+        "dial" | "timeline" => {
+            let ticks = num(n,"ticks",live,60.0).clamp(1.0,180.0).to_u64()
+            let progress = num(n,if n.kind == "dial" { "value" } else { "now" },live,0.0).clamp(0.0,1.0)
+            if !g.rim { c.line(g.start,g.end,stroke(t.line_strong,weight)) }
+            for i in 0..=ticks {
+                let u = i.to_f32()/ticks.to_f32()
+                let p = g.along(u)
+                let len = if i%5 == 0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X2 }
+                let end = if g.rim { point(mix(p.x,center.x,len/radius.max(1.0)),mix(p.y,center.y,len/radius.max(1.0))) }
+                    else { p.translate(0.0,-len) }
+                c.line(p,end,stroke(if u <= progress { ink } else { t.line_strong },weight))
+            }
+            let p = g.along(progress)
+            c.arc(p,ftll.design.SPACE_X1,0.0,std.f32.TAU,stroke(ink,ftll.design.SPACE_X1))
+        },
+        "spark" => {
+            let values: Vec<f32> = []
+            match n.props.lookup("values") {
+                .Some(.List(items)) => for item in items { values.push(scalar(item,1.0,live,0.0)) },
+                .Some(.Live(b)) => values = live.series.get(live_key(b)) ?? [],
+                _ => (),
+            }
+            if values.len() < 2 { return }
+            let lo = values[0]
+            let hi = lo
+            for value in values { lo = lo.min(value)
+                hi = hi.max(value) }
+            let prev = g.start
+            for i in 0..values.len() {
+                let current = point(r.x+r.w*i.to_f32()/(values.len()-1).to_f32(),r.y+r.h*(hi-values[i])/(hi-lo).max(0.001))
+                if i > 0 { c.line(prev,current,stroke(ink,weight)) }
+                prev = current
+            }
+        },
+        _ => (),
+    }
+}

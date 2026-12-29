@@ -1,0 +1,214 @@
+namespace ftll.canvas
+
+priv fn named_slot(b: Block, name: str) -> Option<u64> {
+    if b.press != .None { return .None }
+    for i in 0..b.slots.len() { if b.slots[i] == name { return .Some(i) } }
+    if name == "text" && !b.slots.is_empty() && b.prop("text").is_none() { return .Some(0) }
+    .None
+}
+
+priv fn target(t: Token) -> str fails { Refused } {
+    let k = match t {
+        .Word(w) | .Key(w) | .Quoted(w) => w.clone(),
+        _ => fail Refused { why: "Expected a queue key or app target." },
+    }
+    if k.is_empty() || k.len() > 200 { fail Refused { why: "Invalid key length." } }
+    k
+}
+
+priv fn open_target(t: Token) -> ftll.protocol.canvas.Intent fails { Refused } {
+    let text = target(t)?
+    if (try text.split_once(":")) is .Ok(pair) {
+        let allowed: Vec<ftll.protocol.canvas.Source> = [.Thread,.Swarm,.Machine,.Pr,.Build]
+        for source in allowed {
+            if source.name() == pair.before && !pair.after.is_empty() {
+                return .Open { source, id: pair.after.clone() }
+            }
+        }
+    }
+    fail Refused { why: "Open a swarm, thread, machine, pull request or build." }
+}
+
+priv fn decision(mut n: ftll.protocol.canvas.Node, entry: Option<str>, doc: ftll.protocol.canvas.Document) fails { Refused } {
+    let mut_key = if n.kind == "option" { "pick" } else { "option" }
+    let index: Option<u32> = .None
+    if n.props.remove(mut_key) is .Some(v) {
+        let .Num(i) = v else { fail Refused { why: "Expected a numeric option." } }
+        if i < 0.0 { fail Refused { why: "Options start at zero." } }
+        index = .Some(i.to_u32())
+    }
+    if n.kind == "option" {
+        let changed = false
+        for key in deltas() { if n.props.contains(key) { changed = true } }
+        if !n.props.contains("undo") || !changed { fail Refused { why: "Give an option's changes and undo cost." } }
+        if entry.is_none() && !n.text.is_empty() && !n.text[0].trim().is_empty() {
+            n.act = .Some(.Say)
+            return
+        }
+    }
+    if n.kind == "whatif" {
+        let .Some(.List(stops)) = n.props.lookup("stops") else { fail Refused { why: "Missing stops." } }
+        if stops.len() < 2 || n.props.contains("on") != n.props.contains("prop") {
+            fail Refused { why: "Give two stops and both preview properties." }
+        }
+        for stop in stops {
+            let .Text(t) = stop else { fail Refused { why: "A stop is value:projection." } }
+            if !t.contains(":") { fail Refused { why: "A stop is value:projection." } }
+        }
+    }
+    let .Some(key) = entry else { fail Refused { why: "Missing queue entry." } }
+    for other in doc.nodes {
+        if other.id != n.id && (other.kind == "decide") != (n.kind == "decide") {
+            if other.act is .Some(.Decide { entry: prior, .. }) {
+                if key == prior { fail Refused { why: "${other.id.as_str()} already answers $key." } }
+            }
+        }
+    }
+    n.act = .Some(.Decide { entry: key.clone(), option: index })
+}
+
+priv fn exists(doc: ftll.protocol.canvas.Document, id: ftll.protocol.canvas.NodeId) -> bool {
+    for node in doc.nodes { if node.id == id { return true } }
+    false
+}
+
+priv fn anchor(doc: ftll.protocol.canvas.Document, id: ftll.protocol.canvas.NodeId) -> bool {
+    if exists(doc,id) { return true }
+    let .Some(parent) = id.parent() else { return false }
+    let .Some(graph) = doc.node(parent) else { return false }
+    if graph.kind != "graph" { return false }
+    let .Some(.List(items)) = graph.props.lookup("nodes") else { return false }
+    let name = id.as_str()[parent.as_str().len()+1..]
+    for item in items {
+        match item {
+            .Text(t) | .Word(t) => if t.split(":")[0] == name { return true },
+            _ => (),
+        }
+    }
+    false
+}
+
+priv fn bounds(doc: ftll.protocol.canvas.Document, n: ftll.protocol.canvas.Node) fails { Refused } {
+    if n.props.len() > 32 { fail Refused { why: "A block takes at most 32 properties." } }
+    let chars: u64 = 0
+    for t in n.text { chars += t.char_count() }
+    if chars > 2000 { fail Refused { why: "A block holds at most 2000 characters." } }
+    if n.props.lookup("n") is .Some(.Num(count)) {
+        if count < 0.0 || count > 4000.0 { fail Refused { why: "A block draws at most 4000 grains." } }
+        let total = count
+        for other in doc.nodes {
+            if other.id != n.id {
+                if other.props.lookup("n") is .Some(.Num(value)) { total += value }
+            }
+        }
+        if total > 6000.0 { fail Refused { why: "The canvas draws at most 6000 grains." } }
+    }
+    for name in n.props.keys_view() {
+        match n.props.lookup(name) {
+            .Some(.Ref(r)) if r.node == n.id || !anchor(doc,r.node) => fail Refused { why: "Unknown or circular anchor." },
+            .Some(.Ms(ms)) => {
+                let limit: f32 = match name { "delay" => 2000.0, "stagger" => 200.0, _ => 30000.0 }
+                if ms < 0.0 || ms > limit { fail Refused { why: "Invalid duration for $name." } }
+            },
+            _ => (),
+        }
+    }
+}
+
+priv fn edit(doc: ftll.protocol.canvas.Document, id: ftll.protocol.canvas.NodeId, b: Block, a: Args, creating: bool, glide: bool) -> ftll.protocol.canvas.Op fails { Refused } {
+    let n = if creating { ftll.protocol.canvas.Node { id: id.clone(), kind: b.name.clone() } }
+        else { doc.node(id) ?? ftll.protocol.canvas.Node { id: id.clone(), kind: "" } }
+    if id.parent() is .Some(parent) {
+        if !exists(doc,parent) { fail Refused { why: "Create the parent first." } }
+    }
+    let via_: Option<ftll.protocol.canvas.Via> = if glide { .Some(.Glide) } else { .None }
+    let changes: Map<str,Option<ftll.protocol.canvas.Value>> = Map.new()
+    let entry: Option<str> = .None
+    let rewire = false
+    let changed = false
+    let slot: u64 = 0
+    for arg in a.positional {
+        if arg.raw is .Word(w) {
+            if b.prop(w) is .Some(prop) {
+                if prop.kind == .Bool {
+                    n.props.insert(w.clone(),.Bool(true))
+                    changes.insert(w.clone(),.Some(.Bool(true)))
+                    continue
+                }
+            }
+            if !creating { fail Refused { why: "Quote new words." } }
+        }
+        if slot >= b.slots.len() { fail Refused { why: "Too many values for ${b.name}." } }
+        let name = b.slots[slot].clone()
+        slot += 1
+        if creating && b.press == .Decide && name == "entry" { entry = .Some(target(arg.raw)?) }
+        else if creating && b.press == .Open && name == "target" { n.act = .Some(open_target(arg.raw)?) }
+        else {
+            if !changed { n.text.clear() }
+            changed = true
+            if arg.raw is .Quoted(t) { n.text.push(t.clone()) }
+            else {
+                let v = property(.Text,arg.raw)?
+                n.text.push("")
+                changes.insert(name.clone(),.Some(v.clone()))
+                n.props.insert(name,v)
+            }
+        }
+    }
+    for arg in a.named {
+        let name = arg.name.clone()
+        let unset = arg.raw is .Word("none")
+        if name == "entry" && b.press == .Decide {
+            rewire = true
+            entry = if unset { .None } else { .Some(target(arg.raw)?) }
+            continue
+        }
+        if named_slot(b,name) is .Some(k) {
+            changed = true
+            n.text.reserve(k+1)
+            while n.text.len() <= k { n.text.push("") }
+            if arg.raw is .Quoted(t) { n.text[k] = t.clone() }
+            else {
+                let v = property(.Text,arg.raw)?
+                changes.insert(name.clone(),.Some(v.clone()))
+                n.props.insert(name,v)
+            }
+            continue
+        }
+        if !creating && name == "via" {
+            via_ = .Some(match arg.raw {
+                .Word("glide") => .Glide, .Word("snap") => .Snap, .Word("settle") => .Settle,
+                _ => fail Refused { why: "Use glide, snap or settle." },
+            })
+            continue
+        }
+        let .Some(prop) = b.prop(name) else { fail Refused { why: "Unknown property $name on ${b.name}." } }
+        if unset {
+            let _ = n.props.remove(name)
+            changes.insert(name,.None)
+        } else {
+            let v = property(prop.kind,arg.raw)?
+            changes.insert(name.clone(),.Some(v.clone()))
+            n.props.insert(name,v)
+        }
+    }
+    let remake = b.press == .Decide && (creating || rewire || changes.contains("pick"))
+    if remake {
+        if n.act is .Some(.Decide { entry: prior,option }) {
+            if !rewire { entry = .Some(prior.clone()) }
+            if option is .Some(index) {
+                if !n.props.contains("pick") { n.props.insert("pick",.Num(index.to_f32())) }
+            }
+        }
+        decision(mut n,entry,doc)?
+    } else if creating && b.press == .Say {
+        if n.text.is_empty() || n.text[0].trim().is_empty() { fail Refused { why: "A say chip needs words." } }
+        for node in doc.nodes {
+            if decisions().contains(node.kind) { fail Refused { why: "Use the decision's confirms." } }
+        }
+        n.act = .Some(.Say)
+    } else if creating && b.press == .Open && n.act.is_none() { fail Refused { why: "Missing open target." } }
+    bounds(doc,n)?
+    if creating || remake { return .Put { node: n } }
+    .Set { id: id.clone(), props: changes, text: if changed { .Some(n.text) } else { .None }, via_ }
+}
