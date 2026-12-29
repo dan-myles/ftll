@@ -1,0 +1,19 @@
+namespace ftll.setup
+
+pub fn subject() -> ftll.construct.Subject {
+    ftll.construct.Subject {
+        name: "setup"
+        steps: [
+            r#"
+    CREATE TABLE setup_progress (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        json TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );
+    "#
+        ]
+        commands: ["setup.state", "setup.save", "setup.doctor", "setup.fix", "setup.import_scan", "setup.import_apply"]
+        events: []
+        jobs: []
+    }
+}

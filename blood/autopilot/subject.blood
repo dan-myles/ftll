@@ -1,0 +1,41 @@
+namespace ftll.autopilot
+
+pub fn subject() -> ftll.construct.Subject {
+    ftll.construct.Subject {
+        name: "autopilot"
+        steps: [
+            r#"
+    CREATE TABLE autopilot (
+        repo TEXT NOT NULL, number INTEGER NOT NULL, thread TEXT NOT NULL,
+        active INTEGER NOT NULL, due INTEGER, job TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL,
+        PRIMARY KEY(repo, number)
+    );
+    CREATE UNIQUE INDEX autopilot_owner ON autopilot(thread) WHERE active = 1;
+    CREATE INDEX autopilot_due ON autopilot(due) WHERE active = 1;
+    CREATE INDEX autopilot_by_thread ON autopilot(thread);
+    CREATE TABLE autopilot_questions (key TEXT PRIMARY KEY, repo TEXT, number INTEGER, at INTEGER, entry TEXT NOT NULL);
+    CREATE INDEX autopilot_questions_by_pr ON autopilot_questions(repo,number);
+    CREATE TABLE autopilot_policy (repo TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
+    CREATE TABLE autopilot_receipts (request TEXT PRIMARY KEY, intent TEXT NOT NULL, result TEXT NOT NULL);
+    "#
+            r#"
+    CREATE TABLE autopilot_delivery (
+        epoch INTEGER PRIMARY KEY AUTOINCREMENT, machine TEXT NOT NULL, thread TEXT NOT NULL,
+        binding TEXT NOT NULL, generation TEXT NOT NULL, active INTEGER NOT NULL,
+        paused INTEGER NOT NULL, due INTEGER, UNIQUE(machine,thread)
+    );
+    CREATE INDEX autopilot_delivery_due ON autopilot_delivery(due);
+"#
+            r#"
+    CREATE TABLE autopilot_work(
+        repo TEXT NOT NULL, number INTEGER NOT NULL, request TEXT UNIQUE NOT NULL,
+        work TEXT NOT NULL, phase TEXT NOT NULL, candidate TEXT, at INTEGER NOT NULL,
+        superseded INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(repo,number));
+"#
+        ]
+        commands: ["autopilot.status", "autopilot.candidate", "autopilot.on", "autopilot.off", "autopilot.pause", "autopilot.configure", "autopilot.pause_all"]
+        events: []
+        jobs: ["autopilot"]
+    }
+}

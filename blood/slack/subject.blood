@@ -1,0 +1,16 @@
+namespace ftll.slack
+
+pub fn subject() -> ftll.construct.Subject {
+    ftll.construct.Subject {
+        name: "slack"
+        steps: [
+            r#"CREATE TABLE slack_threads (
+        binding TEXT NOT NULL, root TEXT NOT NULL, at INTEGER NOT NULL,
+        PRIMARY KEY(binding, root)
+    );"#
+        ]
+        commands: []
+        events: []
+        jobs: ["slack"]
+    }
+}

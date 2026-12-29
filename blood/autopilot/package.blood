@@ -1,0 +1,8 @@
+Package {
+    name: "ftll.autopilot"
+    deps: [
+        Dep { name: "ftll.construct", allow_ffi: true }
+        Dep { name: "ftll.store", allow_ffi: true }
+        Dep { name: "ftll.protocol" }
+    ]
+}

@@ -1,0 +1,91 @@
+namespace ftll.feedback
+
+pub fn subject() -> ftll.construct.Subject {
+    ftll.construct.Subject {
+        name: "issues"
+        steps: [
+            r#"
+    CREATE TABLE issues (
+        seq INTEGER PRIMARY KEY,
+        title TEXT NOT NULL,
+        intent TEXT NOT NULL,
+        details TEXT NOT NULL,
+        workaround TEXT,
+        status TEXT NOT NULL,
+        priority INTEGER NOT NULL,
+        tags TEXT NOT NULL DEFAULT '[]',
+        words TEXT NOT NULL,
+        task_project TEXT,
+        task_seq INTEGER,
+        merged_into INTEGER,
+        created INTEGER NOT NULL,
+        updated INTEGER NOT NULL
+    );
+    CREATE INDEX issues_by_status ON issues (status, updated);
+    CREATE TABLE issue_reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        issue INTEGER NOT NULL,
+        thread TEXT NOT NULL,
+        project TEXT NOT NULL,
+        machine TEXT NOT NULL,
+        backend TEXT NOT NULL,
+        model TEXT,
+        captain TEXT,
+        health TEXT NOT NULL,
+        checkout TEXT,
+        workaround INTEGER NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX issue_reports_by_issue ON issue_reports (issue, at);
+    CREATE INDEX issue_reports_by_thread ON issue_reports (thread, at);
+    CREATE TABLE issue_comments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        issue INTEGER NOT NULL,
+        author TEXT NOT NULL,
+        thread TEXT,
+        body TEXT NOT NULL,
+        workaround INTEGER NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX issue_comments_by_issue ON issue_comments (issue, id);
+    CREATE INDEX issue_comments_by_thread ON issue_comments (thread, at);
+    CREATE TABLE issue_receipts (request TEXT PRIMARY KEY, outcome TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX issue_receipts_by_age ON issue_receipts (at);
+    "#
+            r#"
+    ALTER TABLE issues ADD COLUMN owner TEXT NOT NULL DEFAULT '';
+    UPDATE issues SET owner = coalesce((SELECT project FROM issue_reports
+        WHERE issue = issues.seq ORDER BY id LIMIT 1), task_project, '');
+    ALTER TABLE issues ADD COLUMN repo TEXT;
+    ALTER TABLE issues ADD COLUMN cause TEXT;
+    ALTER TABLE issues ADD COLUMN risk TEXT;
+    ALTER TABLE issues ADD COLUMN risk_context TEXT;
+    ALTER TABLE issues ADD COLUMN risk_thread TEXT;
+    ALTER TABLE issues ADD COLUMN route TEXT;
+    ALTER TABLE issues ADD COLUMN decision TEXT;
+    ALTER TABLE issues ADD COLUMN budget_reason TEXT;
+    ALTER TABLE issues ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE issues ADD COLUMN due INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE issues ADD COLUMN batch TEXT;
+    ALTER TABLE issues ADD COLUMN started INTEGER;
+    ALTER TABLE issues ADD COLUMN worker TEXT;
+    ALTER TABLE issues ADD COLUMN fixed_pr TEXT;
+    CREATE INDEX issues_by_repo ON issues (repo, status, updated);
+    CREATE INDEX issues_route ON issues (route, due, priority, seq);
+    CREATE UNIQUE INDEX issues_batch ON issues (batch) WHERE batch IS NOT NULL;
+    CREATE INDEX issues_task ON issues (task_project, task_seq) WHERE task_seq IS NOT NULL;
+    CREATE INDEX issues_worker ON issues (worker) WHERE worker IS NOT NULL;
+    CREATE INDEX issues_started ON issues (repo, started) WHERE started IS NOT NULL;
+    CREATE TABLE cleanup_settings (repo TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
+    CREATE TABLE cleanup_activation (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, repo TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+        approved INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL
+    );
+    CREATE TABLE cleanup_hubs (project TEXT PRIMARY KEY);
+"#
+        ]
+        commands: ["feedback.list", "feedback.get", "feedback.triage", "feedback.comment", "feedback.merge", "feedback.cleanup", "feedback.task"]
+        events: []
+        jobs: ["cleanup"]
+    }
+}
