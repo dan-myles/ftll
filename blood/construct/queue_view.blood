@@ -1,0 +1,178 @@
+namespace ftll.construct
+
+priv fn explain(entry: ftll.protocol.QueueEntry) -> Option<ftll.protocol.Decision> {
+    let changes: Vec<ftll.protocol.OptionChange> = []
+    let context = entry.detail.clone()
+    let why = if entry.item is .Some(item) {
+        match item.body {
+            .ApprovalRequest { action, resources, always, .. } => {
+                let .Some(machine) = entry.machine else { return .None }
+                context = "${machine.value} requested $action for ${std.text.join(resources, ", ")}."
+                changes.push(ftll.protocol.OptionChange { label: "Allow once", consequence: "Run this request and ask again next time." })
+                if !always.is_empty() {
+                    changes.push(ftll.protocol.OptionChange { label: "Always allow", consequence: "Run this request and remember permission for ${std.text.join(always, ", ")}." })
+                }
+                changes.push(ftll.protocol.OptionChange { label: "Deny", consequence: "Refuse this request and send the refusal to the agent." })
+                "This action falls outside the permissions you gave the thread."
+            }
+            .UserInputRequest { questions, .. } => {
+                context = "The agent is waiting for your answers to ${questions.len()} question(s)."
+                for question in questions {
+                    for option in question.options {
+                        let detail = option.description.clone() ?? ""
+                        let text = if detail.is_empty() { "Send “${option.value}” as the answer to “${question.question}”." } else { move detail }
+                        changes.push(ftll.protocol.OptionChange { label: option.label.clone(), consequence: text })
+                    }
+                }
+                "The agent stopped to ask for your preference before continuing."
+            }
+            _ => return .None
+        }
+    } else if entry.kind == .Notice && !entry.options.is_empty() {
+        for label in entry.options {
+            changes.push(ftll.protocol.OptionChange { label: label.clone(), consequence: "Send “$label” back to the author." })
+        }
+        if entry.other ?? false { changes.push(ftll.protocol.OptionChange { label: "Reply", consequence: "Send your answer to the author." }) }
+        changes.push(ftll.protocol.OptionChange { label: "Dismiss", consequence: "Close the request without choosing an option." })
+        "The author asked for your input before proceeding."
+    } else { return .None }
+    if context.is_empty() { context = entry.title.clone() }
+    let label = if entry.thread.is_some() { "Source thread" } else { "Project" }
+    .Some(ftll.protocol.Decision { question: entry.title.clone(), context, links: [.Source { label }], options: changes, why_human: why })
+}
+
+priv fn item_entry(item: ftll.protocol.TurnItem, machine: str, project: str, swarm: bool) -> Option<ftll.protocol.QueueEntry> {
+    let entry = ftll.protocol.QueueEntry { key: "", kind: .Question, title: "", at: item.started_at ?? 0,
+        machine: .Some(ftll.protocol.MachineId { value: machine.clone() }), project: .Some(ftll.protocol.ProjectId { value: project.clone() }),
+        thread: .Some(item.thread.clone()), swarm: .Some(swarm) }
+    let carried = item.clone()
+    match item.body {
+        .ApprovalRequest { approval, action, resources, always, reason, kind, diff, decision, subagent } => {
+            entry.key = "approval:${item.thread.value}:${approval.value}"
+            entry.kind = .Approval
+            let what = if resources.len() > 1 { "${resources[0]} and ${resources.len()-1} more" } else { resources.get_cloned(0) ?? "" }
+            entry.title = match kind {
+                .Command => "Run $what"
+                .FileEdit => "Edit $what"
+                .Other => if what.is_empty() { "Use $action" } else { "Use $action: $what" }
+            }
+            entry.detail = reason.clone() ?? std.text.join(resources, "\n")
+            entry.options = ["Allow once"]
+            if !always.is_empty() { entry.options.push("Always allow") }
+            entry.options.push("Deny")
+            entry.approval = .Some(approval.clone())
+            if diff is .Some(text) && text.len() > 32768 {
+                carried.body = .ApprovalRequest { approval: approval.clone(), action: action.clone(), resources: resources.clone(), decision, kind, always: always.clone(), reason: reason.clone(), subagent: subagent.clone() }
+            }
+        }
+        .UserInputRequest { request, title, questions, .. } => {
+            entry.key = "input:${item.thread.value}:${request.value}"
+            entry.approval = .Some(request.clone())
+            entry.title = if questions.is_empty() { title.clone() } else { questions[0].question.clone() }
+            if questions.len() > 1 { entry.title.push(" (${questions.len()} questions)") }
+            if questions.len() == 1 && !questions[0].multiple {
+                for option in questions[0].options { entry.options.push(option.label.clone()) }
+                entry.other = .Some(questions[0].custom)
+                entry.detail = questions[0].header.clone()
+            }
+        }
+        _ => return .None
+    }
+    entry.item = .Some(move carried)
+    .Some(move entry)
+}
+
+priv fn queue_entries(db: ftll.store.Db, dir: str, now: i64) -> Vec<ftll.protocol.QueueEntry> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let entries: Vec<ftll.protocol.QueueEntry> = []
+    for text in db.strings("SELECT json FROM queue_notices WHERE answered=0 AND level IN ('attention','urgent') ORDER BY at LIMIT 1000", [])? {
+        let notice = std.json.decode<ftll.protocol.hub.outbox.Notice>(text) catch { _ => fail .Invalid }
+        entries.push(ftll.protocol.QueueEntry { key: "notice:${notice.id.value}", kind: .Notice, at: notice.at_, title: notice.title.clone(),
+            urgent: .Some(notice.level == .Urgent), detail: notice.body.clone(), options: notice.options.clone(),
+            decision_card: notice.decision_card.clone(), recommended: notice.recommended, other: .Some(notice.asks()), swarm: .Some(true),
+            thread: .Some(notice.thread.clone()), project: .Some(notice.project.clone()), machine: .Some(notice.machine.clone()) })
+    }
+    for row in db.query("SELECT log,machine FROM mirrors ORDER BY log", [])? {
+        let log = row[0].text()?
+        let mirror = ftll.store.open_mirror(mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        for thread in mirror.query("SELECT id,project FROM threads WHERE json->>'$.status' IN ('needs_approval','needs_input')", [])? {
+            let id = thread[0].text()?
+            if db.optional("SELECT holder FROM transfer_moves WHERE thread=?1", [.Text(id.clone())])? is .Some(pin) {
+                if pin != log { continue }
+            }
+            let swarm = db.integer("SELECT count(*) FROM hub_sessions WHERE thread=?1", [.Text(id.clone())])? != 0
+            for json in mirror.pending_requests(id)? {
+                let item = std.json.decode<ftll.protocol.TurnItem>(json) catch { _ => fail .Invalid }
+                if item_entry(item, row[1].text()?, thread[1].text()?, swarm) is .Some(entry) { entries.push(move entry) }
+            }
+        }
+    }
+    for machine in machines(db)? {
+        if machine.status == .Online { continue }
+        for row in db.query("SELECT count(*),min(queued_at) FROM outbox WHERE machine=?1 AND state='queued' GROUP BY machine", [.Text(machine.id.value.clone())])? {
+            let at = std.num.max(machine.last_seen, row[1].integer()?)
+            if at + 60000 > now { continue }
+            let count = row[0].integer()?
+            let things = if count == 1 { "message" } else { "messages" }
+            entries.push(ftll.protocol.QueueEntry { key: "alert:offline:${machine.id.value}:${machine.last_seen}", kind: .Alert,
+                at, title: "Offline, $count $things waiting", detail: "They go once it is back.", machine: .Some(machine.id.clone()) })
+        }
+    }
+    entries
+}
+
+pub fn queue_snapshot(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.Queue needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let policy = ftll.protocol.hub.outbox.Policy.resolve(settings(db)?)
+    let dnd: Option<i64> = .None
+    if db.optional("SELECT value FROM queue_state WHERE key='dnd_until'", [])? is .Some(text) {
+        if (try std.json.decode<i64>(text)) is .Ok(end) && end > now { dnd = .Some(end) }
+    }
+    let held: Option<ftll.protocol.hub.outbox.Held> = .None
+    if dnd is .Some(until) {
+        held = .Some(.Dnd { until })
+    } else if policy.quiet is .Some(hours) {
+        if !policy.timezone.is_empty() && policy.timezone != "UTC" { fail unsupported() }
+        let zone = if policy.timezone == "UTC" { "+0 seconds" } else { "localtime" }
+        let minute = db.integer("SELECT 60*strftime('%H',?1/1000,'unixepoch',?2)+strftime('%M',?1/1000,'unixepoch',?2)", [.Integer(now), .Text(zone)])?
+        if hours.contains(minute.to_u16()) {
+            let wait = (hours.to.to_i64()+1440-minute)%1440
+            held = .Some(.Quiet { until: now - now%60000 + (if wait == 0 { 1440 } else { wait }) * 60000 })
+        }
+    }
+    let entries: Vec<ftll.protocol.QueueEntry> = []
+    for item in queue_entries(db, dir, now)? {
+        let entry = item.clone()
+        let claims = db.query("SELECT state,error FROM queue_answers WHERE entry=?1", [.Text(entry.key.clone())])?
+        if !claims.is_empty() {
+            if claims[0][0].text()? != "failed" { continue }
+            entry.failed = .Some(if claims[0][1] is .Text(reason) { reason.clone() } else { "It didn't go through." })
+        }
+        if entry.decision_card.is_none() { entry.decision_card = explain(entry) }
+        entry.notify = .Some(policy.notifies(if entry.urgent ?? false { .Urgent } else { .Attention }, held))
+        entries.push(move entry)
+    }
+    entries.sort_by { a, b => ftll.protocol.QueueEntry.order(a,b) }
+    let total = entries.len().to_u32()
+    if entries.len() > ftll.protocol.MAX_QUEUE_ENTRIES { entries.truncate(ftll.protocol.MAX_QUEUE_ENTRIES) }
+    let digest: Option<ftll.protocol.QueueDigest> = .None
+    if held.is_none() && policy.mode != .Quiet {
+        let interval = if policy.mode == .Active { 60000 } else { policy.digest_ms() }
+        if interval <= 0 { fail .Invalid }
+        let to = now / interval * interval
+        let rows = db.strings("SELECT json FROM queue_notices WHERE level='digest' AND at>=?1 AND at<?2 ORDER BY at", [.Integer(to-interval), .Integer(to)])?
+        if !rows.is_empty() {
+            let titles: Vec<str> = []
+            for json in rows {
+                if titles.len() == 3 { break }
+                let notice = std.json.decode<ftll.protocol.hub.outbox.Notice>(json) catch { _ => fail .Invalid }
+                titles.push(notice.title.clone())
+            }
+            digest = .Some(ftll.protocol.QueueDigest { id: "digest-$to", count: rows.len().to_u32(), titles })
+        }
+    }
+    let brief: Option<ftll.protocol.QueueBrief> = .None
+    if db.optional("SELECT value FROM queue_state WHERE key='brief'", [])? is .Some(json) {
+        brief = try std.json.decode<ftll.protocol.QueueBrief>(json)
+    }
+    ftll.protocol.Queue { entries, total, held, mode: policy.mode, dnd_until: dnd, digest, brief }
+}

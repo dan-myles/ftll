@@ -53,8 +53,8 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `outbox.rs` | [outbox.blood](outbox.blood), [outbox_tests.blood](outbox_tests.blood), [satellite.blood](satellite.blood) | Transactions, ordering, expiry, replay and reconnect delivery. Periodic maintenance remains. |
 | `placement.rs` | [registry.blood](registry.blood), [settings.blood](settings.blood), [server.blood](server.blood) | Home selection and common checkout check. Thread placement and decoration remain. |
 | `push.rs` |  | Missing |
-| `queue.rs` | [queue.blood](queue.blood), [schema.blood](schema.blood) | Decision claims, resume and delivery receipts. Queue view and presence remain. |
-| `queue/decision.rs` | [queue.blood](queue.blood), [queue_tests.blood](queue_tests.blood) | Approvals and input routing. Other decision sources remain. |
+| `queue.rs` | [queue.blood](queue.blood), [schema.blood](schema.blood) | [queue_view.blood](queue_view.blood) covers approvals, input, notices and offline alerts. Other subjects, presence and named time zones remain. |
+| `queue/decision.rs` | [queue.blood](queue.blood), [queue_tests.blood](queue_tests.blood) | [queue_view.blood](queue_view.blood) covers approval, input and notice decisions. Other sources remain. |
 | `reach.rs` | [config.blood](config.blood) | Startup reads saved choice. Live rebind remains. |
 | `registry.rs` | [registry.blood](registry.blood), [mirror.blood](mirror.blood) | Persisted machine events and restart recovery. Live heartbeat overlay remains. |
 | `relay.rs` |  | Missing |
