@@ -7,6 +7,8 @@ pub struct App {
     keymap: Keymap = Keymap {}
     speech: Speech = Speech {}
     window_id: u64 = 1
+    version: str = ""
+    minimize: bool = false
     branching: Option<SideStart> = .None
     parent_title: str = ""
     side_parent: Option<ftll.protocol.ThreadId> = .None
@@ -198,6 +200,7 @@ pub enum Msg {
     CancelPrompt
     OpenPrompt
     Reset
+    Minimize
     Quit
     ClearQuit
 }
@@ -470,6 +473,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .SuggestionStep(step) => suggestion_step(mut app, step, mut cmds)
         .Stash => stash_prompt(mut app)
         .Recall(older) => recall_prompt(mut app, older)
+        .Minimize => app.minimize = true
         .Quit => {
             let now = std.perf.now_ns()
             if now <= app.quit_until { cmds.quit() }

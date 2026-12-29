@@ -314,6 +314,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<vi
 priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written: std.sync.Channel<ftll.client.Written>, prompt_jobs: std.sync.Channel<ftll.client.PromptJob>, prompt_results: std.sync.Channel<ftll.client.PromptResult>, checkpoints: std.sync.Channel<DraftJob>, restored: std.sync.Channel<DraftReceipt>, move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<view std.os.Fd>, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, second: std.sync.Channel<PhoneData>, preview: std.sync.Channel<PhoneFrame>) -> u8 needs { std.sys.Random, std.os.Libc, std.sys.Env, std.tasks.Tasks, ftll.ui.Client, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
     let snap = !path.is_empty()
     app.headless = snap
+    app.version = ftll.link.VERSION
     if live { app.nav.page = ftll.ui.hub_start() }
     let mark = brand_art(root, "construct-64")
     let home = brand_art(root, "construct-small")
@@ -444,7 +445,12 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
         if !snap {
             for i in 0..desk.pages.len() {
                 let id = desk.pages[i].id
-                let hidden = window_hidden(r.window_handle(id))
+                let handle = r.window_handle(id)
+                if std.mem.replace(mut desk.pages[i].state.minimize, false) && handle != 0 &&
+                    native_window(handle) is .Some(window) && Cocoa.minimized(window) == 0 {
+                    Cocoa.toggle(window, Cocoa.sel_register(c"performMiniaturize:"), window)
+                }
+                let hidden = window_hidden(handle)
                 if profiling && i == 0 && hidden != desk.pages[i].hidden {
                     std.sys.Stdio.eprintln("profile hidden=$hidden")
                 }

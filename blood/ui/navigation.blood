@@ -113,7 +113,7 @@ priv fn unavailable_area(app: App, mut v: ui.View<Msg>, name: str) {
 
 pub fn new_window(from: App) -> App {
     App {
-        theme: from.theme.clone(), keymap: from.keymap.clone(), status: "New thread", connection: from.connection.clone(),
+        version: from.version.clone(), theme: from.theme.clone(), keymap: from.keymap.clone(), status: "New thread", connection: from.connection.clone(),
         project: from.project.clone(), project_id: from.project_id.clone(), sidebar: from.sidebar,
         nav: Navigation { page: from.nav.page.clone(), panel: from.nav.panel.clone() }
     }
