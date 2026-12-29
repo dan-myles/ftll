@@ -32,7 +32,19 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
     app.side.list.working = name == "sidebar-working"
     if name == "sidebar-settled" { app.side.list.collapsed.insert("settled", false); app.side.list.scroll = ftll.design.SIZE_THREAD * 3.0 }
     if name == "sidebar-grouped" { app.side.list.order = .Time }
-    if name == "sidebar-search" { app.side.list.page = .Search; app.side.list.query = "event" }
+    if name == "sidebar-search" {
+        app.side.list.page = .Search
+        app.side.list.query = "event"
+        app.side.searched = true
+        app.side.cursor = 1
+        app.side.hits = [
+            ftll.protocol.SearchHit { thread: app.thread.clone(), project: project.clone(), title: app.status.clone() },
+            ftll.protocol.SearchHit { thread: ftll.protocol.ThreadId { value: "t1" }, project: project.clone(), title: titles[1].clone(),
+                item: .Some(ftll.protocol.TurnItemId { value: "i4" }), snippet: .Some("…each delta is an item.text_appended event, coalesced every 33 ms…") },
+            ftll.protocol.SearchHit { thread: ftll.protocol.ThreadId { value: "t-copy" }, project: ftll.protocol.ProjectId { value: "marketing-site" },
+                title: "Tighten the landing page copy", item: .Some(ftll.protocol.TurnItemId { value: "i9" }), snippet: .Some("…the launch event is on the 12th, so the hero says…") }
+        ]
+    }
     if name == "sidebar-archived" { app.side.list.page = .Archive }
     if name == "sidebar-filter" { app.side.filter = true; app.side.list.query = "protocol" }
     app.side.menu = match name { "sidebar-menu" | "sidebar-menu-before-forks" => .Thread, "sidebar-confirm" => .Confirm, "sidebar-rename" => .Rename, _ => .None }

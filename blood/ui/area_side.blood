@@ -27,6 +27,8 @@ pub struct SideArea {
     placing: Map<u64, ftll.protocol.ThreadId> = Map.new()
     opening: Option<u64> = .None
     filter_text: str = ""
+    search_generation: u64 = 0
+    cursor: u64 = 0
     searched: bool = false
     reveal: Option<(ftll.protocol.ThreadId, ftll.protocol.TurnItemId)> = .None
     search: Option<u64> = .None
@@ -73,7 +75,9 @@ pub enum SideMsg {
     Time
     Query(str)
     Search
-    Hit(u64)
+    SearchAfter(u64)
+    Cursor(u64, u64)
+    Hit(u64, u64)
     Fold(str)
     Hold(bool)
     Scroll(f32, f32)
@@ -194,10 +198,13 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
                     app.watch = .Some(thread.id.clone())
                 } else { app.problem = "Expected a new thread" }
             }
-            if app.side.search == .Some(serial) && reply is .Core(.SearchResults { hits, .. }) {
-                app.side.searched = true
-                app.side.hits = hits.clone()
+            if app.side.search == .Some(serial) {
                 app.side.search = .None
+                if reply is .Core(.SearchResults { query, hits }) && query == app.side.list.query {
+                    app.side.searched = true
+                    app.side.cursor = 0
+                    app.side.hits = hits.clone()
+                }
             }
             side_publish_reply(mut app, serial, reply)
             side_setup_reply(mut app, serial, reply)

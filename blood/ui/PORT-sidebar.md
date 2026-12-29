@@ -12,7 +12,7 @@ from the reply. A disconnected or unsupported request goes to app.problem.
 | sidebar/projects.rs, threads.rs | sidebar_rows.blood | Partial. Status, pinned, unread, PR state, check state, click, selection and shelf-local drag. Missing rich hover previews. |
 | sidebar/orchestrators.rs, rail.rs | sidebar_view.blood | Partial. Uses the Hub subscription for swarms and captains. Destination pages depend on their owners. |
 | sidebar/actions.rs, menus.rs, toasts.rs | sidebar_actions.blood, sidebar_menu.blood, area_side.blood | Partial. Multi-select, grouping, shelves, read, fork, title, delete confirmation, revision-checked undo. Open in new window. Missing full toast lifecycle. |
-| sidebar/search.rs, filter.rs, archived.rs | sidebar_view.blood, sidebar_actions.blood | Partial. Filters loaded rows and searches through ThreadSearch on Return. Jumps to a loaded matching item. Missing hit highlighting. |
+| sidebar/search.rs, filter.rs, archived.rs | sidebar_view.blood, sidebar_actions.blood | Partial. Filters loaded rows and searches through ThreadSearch after a pause or on Return. Arrow keys select a result and Return opens it. Jumps to a loaded matching item. Missing hit highlighting. |
 | sidebar/tabs.rs | sidebar_tabs.blood, chrome.blood | Partial. Closed-sidebar tabs, paging, open and close with neighbour selection, ⌘W. No trackpad horizontal scroll. |
 | sidebar/tests.rs, scenes/sidebar.rs, organize/scenes.rs, create/scenes.rs | sidebar_scenes.blood | Partial. Scripted snapshots only. |
 | organize/mod.rs, threads.rs, view.rs, when.rs | sidebar_actions.blood, sidebar_menu.blood | Partial. Group, pin, settle, snooze presets and typed durations and archive. Missing free-form civil times and saved view preferences. |
