@@ -1,0 +1,120 @@
+namespace ftll.devices
+
+pub const BAKU_INSTALLER: str = "https://github.com/anomalyco/baku/releases/download/v0.6.1/install.sh"
+pub const BAKU_VERSION: str = "0.6.1"
+priv const PIN: str = "7c192c89b04358efd33bfaaa131deefee0cec7ca9c8aee64cc4dd294784459f8"
+
+@derive(Copy)
+pub enum SetupError { Oversize, WrongDigest, Failed, WrongVersion }
+
+pub fn automatic(data: str, enabled: bool) -> bool needs { std.sys.Env } {
+    if !enabled { return false }
+    let arch = std.os.host_arch()
+    if !(std.os.target() == .MacOs && arch == .Some(.Aarch64)) &&
+        !(std.os.target() == .Linux && arch == .Some(.X86_64)) { return false }
+    if std.sys.Env.var("FTLL_INSTALL_TOOLS") is .Some(value) { return value == "1" }
+    let .Some(home) = std.sys.Env.var("HOME") else { return false }
+    std.sys.Env.var("FTLL_DATA_DIR").is_none() && data == "$home/.ftll"
+}
+
+pub fn baku_version(text: str) -> Option<str> {
+    let words = std.text.split_whitespace(text)
+    for i in 1..words.len() {
+        if words[i - 1] == "ba" && std.text.is_ascii_digit(words[i].byte(0)) { return .Some(words[i].clone()) }
+    }
+    .None
+}
+
+pub fn installed(data: str) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
+    let file = "$data/tools/bin/ba"
+    if !(std.sys.Fs.exists(file) ?? false) { return .None }
+    let cmd = std.sys.command(file)
+    cmd.args = ["--version"]
+    cmd.timeout_ns = 30000000000
+    let result: Option<std.sys.BytesOutput> = try std.sys.run_bytes(cmd, 1048576)
+    let .Some(out) = result else { return .None }
+    if out.truncated || out.timed_out || out.status != (.Code { code: 0 }) { return .None }
+    baku_version(std.text.from_utf8_lossy(out.stdout))
+}
+
+priv fn install(data: str, script: Vec<u8>, version: str, digest: str) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { SetupError, std.sys.IoError } {
+    let notes: Vec<str> = []
+    if installed(data) == .Some(version.clone()) {
+        notes.push("Baku $version is installed")
+    } else {
+        if script.len() > 1048576 { fail .Oversize }
+        if std.enc.hex_32(std.crypto.sha256(script)) != digest { fail .WrongDigest }
+        notes.push("Fetched Baku's installer and checked its SHA-256")
+        let temp = std.r#test.TempDir.with_prefix("ftll-install")?
+        defer temp.close_quiet()
+        let file = temp.join("install.sh")?
+        std.sys.Fs.write(file, script)?
+        let cmd = std.sys.command("sh")
+        cmd.args = [file.clone(), "--version", version.clone()]
+        let env: Vec<str> = ["BAKU_PREFIX=$data/tools/baku", "BAKU_INSTALL=$data/tools/bin"]
+        for (key, value) in std.sys.Env.vars() {
+            if key != "BAKU_PREFIX" && key != "BAKU_INSTALL" { env.push("$key=$value") }
+        }
+        cmd.env = .Some(env)
+        cmd.timeout_ns = 1800000000000
+        let out = std.sys.run_bytes(cmd, 1048576)?
+        if out.truncated || out.timed_out || out.status != (.Code { code: 0 }) { fail .Failed }
+        if installed(data) != .Some(version.clone()) { fail .WrongVersion }
+        notes.push("Installed Baku $version")
+    }
+    std.sys.write_text("$data/baku.setup", version)?
+    notes
+}
+
+pub fn install_baku(data: str, installer: Vec<u8>) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { SetupError, std.sys.IoError } {
+    install(data, installer, BAKU_VERSION, PIN)?
+}
+
+pub fn session_name(thread: ftll.protocol.ThreadId) -> str {
+    let result = std.bytes.Bytes.new()
+    result.push_str("ftll-")
+    for c in thread.value.chars() {
+        if c <= 127 && (std.text.is_ascii_alnum(c.to_u8()) || c == 45 || c == 95) {
+            result.push_byte(std.text.ascii_lower(c.to_u8()))
+        } else { result.push_byte(45) }
+    }
+    std.text.from_utf8_lossy(result.view_of())
+}
+
+pub fn should_settle(thread: Option<ftll.protocol.Thread>, idle_seconds: u64) -> bool {
+    let .Some(t) = thread else { return true }
+    if t.sidebar.shelf is .Archived || t.sidebar.shelf is .Settled { return true }
+    let working = t.status == .Running || t.status == .NeedsApproval || t.status == .NeedsInput
+    !working && idle_seconds > 1800
+}
+
+@derive(Copy)
+pub struct Viewport {
+    pub width: u32 = 720,
+    pub height: u32 = 720,
+    pub yaw: f32 = -0.9,
+    pub pitch: f32 = 0.42,
+    pub pending: Option<ftll.protocol.SceneQuality> = .None,
+}
+
+pub fn Viewport.apply(mut view: Viewport, message: ftll.protocol.SceneUp) {
+    match message {
+        .View { width, height } => {
+            let w = std.num.clamp(width, 64, ftll.protocol.MAX_VIEW_WIDTH)
+            let h = std.num.clamp(height, 64, ftll.protocol.MAX_VIEW_HEIGHT)
+            if view.width != w || view.height != h {
+                view.width = w
+                view.height = h
+                view.pending = .Some(.Final)
+            }
+        },
+        .Orbit { yaw, pitch, done } => {
+            if std.f32.is_finite(yaw) { view.yaw = yaw }
+            if std.f32.is_finite(pitch) { view.pitch = std.num.clamp(pitch, -1.4, 1.4) }
+            if done || view.pending == .Some(.Final) { view.pending = .Some(.Final) }
+            else { view.pending = .Some(.Draft) }
+        },
+    }
+}

@@ -1,0 +1,18 @@
+namespace ftll.devices
+
+test "only the pinned Baku installer runs and repeat setup does not run twice" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("baku")?
+        defer temp.close_quiet()
+        let data = temp.path()
+        let script = std.bytes.of_str("set -e\n[ \"$$1\" = --version ] && [ \"$$2\" = 9.9.9 ]\nmkdir -p \"$$BAKU_INSTALL\" \"$$BAKU_PREFIX\"\necho x >> \"$$BAKU_PREFIX/ran\"\nprintf '#!/bin/sh\\necho ba 9.9.9\\n' > \"$$BAKU_INSTALL/ba\"\nchmod +x \"$$BAKU_INSTALL/ba\"\n")
+        let digest = std.enc.hex_32(std.crypto.sha256(script))
+        assert install(data, script, "9.9.9", digest)?[1] == "Installed Baku 9.9.9"
+        assert std.sys.Fs.read_text("$data/baku.setup")? == "9.9.9"
+        assert install(data, script, "9.9.9", digest)?[0] == "Baku 9.9.9 is installed"
+        std.sys.Fs.remove("$data/tools/bin/ba")?
+        let refused = install(data, script, "9.9.9", PIN) catch { SetupError.WrongDigest => Vec.filled<str>(1, "refused"), _ => ? }
+        assert refused[0] == "refused"
+        assert std.sys.Fs.read_text("$data/tools/baku/ran")? == "x\n"
+    }
+}
