@@ -80,7 +80,7 @@ personal provider credentials. No private keys are needed to run it.
 | the_file_variable_replaces_one_the_user_set | config_tests.blood · the file variable replaces one the user set |
 | a_web_request_that_may_change_something_is_named_apart | approvals.blood · a web request that may change something is named apart |
 | a_restart_runs_only_the_audited_opencode_version | supervise_tests.blood · a restart runs only the audited OpenCode version, plus smoke.blood automatic |
-| watchdog_entry | smoke.blood main dispatches --watchdog to watchdog.blood |
+| watchdog_entry | smoke.blood run_smoke dispatches --watchdog to watchdog.blood |
 | stand_in_opencode_server | supervise_tests.blood stand_in |
 
 The replay_tests.blood table compares ordered event summaries recorded from
@@ -92,7 +92,7 @@ The live check separately breaks the real stream and kills the server.
 
 ## Live check
 
-Build with `blood build ftll.opencode.main --dev -o /tmp/ftll-o1-smoke`.
+Build with `blood build ftll.opencode_smoke.main --dev -o /tmp/ftll-o1-smoke`.
 Run with an empty temporary home whose name starts with `ftll-o1-`, set HOME and
 FTLL_SMOKE_HOME to it, FTLL_DATA_DIR under it, FTLL_KEYCHAIN=file and
 FTLL_SMOKE_PORT to a free high loopback port. The check uses the free

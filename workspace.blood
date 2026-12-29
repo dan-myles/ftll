@@ -1,5 +1,5 @@
 Workspace {
-    members: ["blood/*", "blood/design/gallery"]
+    members: ["blood/*", "blood/design/gallery", "blood/opencode/smoke"]
     toolchain: "0.0.26"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }

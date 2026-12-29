@@ -209,8 +209,8 @@ priv fn exercise(config: ServerConfig)
         fail Error.Gap
     }
 }
-pub fn main() -> u8 {
-    provide { std.sys.Host, http.DnsLookup, http.TlsNone } {
+pub fn run_smoke() -> u8 needs { std.tasks.Tasks, std.sys.Dns, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Process, std.sys.Random } {
+    provide { http.DnsLookup, http.TlsNone } {
         if std.sys.Env.arg(0) == .Some("--watchdog") { return watchdog() }
         let home = std.sys.Env.var("FTLL_SMOKE_HOME") ?? ""
         if !home.contains("/ftll-o1-") || std.sys.Env.var("HOME") != .Some(home.clone()) { return 2 }
@@ -228,7 +228,7 @@ pub fn main() -> u8 {
             std.sys.Net.close_quiet(move reserve)
             if other < 10000 { fail Error.Invalid }
             config.port = other
-            provide { std.tasks.PoolTasks } { automatic(config)? }
+            automatic(config)?
             0
         } catch {
             Error.Http(status) => { std.sys.Stdio.eprintln("HTTP $status"); 1 },
