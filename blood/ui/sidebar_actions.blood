@@ -73,7 +73,7 @@ priv fn side_visit(mut app: App, i: u64, remember: bool, mut cmds: ui.Cmds<Msg>)
         app.side.back.push(app.thread.clone())
         app.side.forward.clear()
     }
-    app.side.reveal = .None
+    app.files.lookup.reveal = .None
     app.side.opening = .None
     app.side.unread_intent = .None
     app.side.reading = .None
@@ -280,14 +280,8 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         .Hit(generation, n) => {
             if generation != app.side.search_generation { return }
             let .Some(hit) = app.side.hits.get_view(n) else { return }
-            let id = hit.thread.clone()
-            let item = hit.item.clone()
-            if app.side.list.index.lookup(id) is .Some(i) { side_visit(mut app, i, true, mut cmds) }
-            else { cmds.send(.WatchThread(id.clone())) }
-            if item is .Some(key) {
-                app.side.reveal = .Some((id.clone(), key.clone()))
-                if app.thread == id { side_reveal(mut app) }
-            }
+            let target = hit.to_owned()
+            visit_hit(mut app, move target, mut cmds)
         }
         .Cursor(generation, i) => if generation == app.side.search_generation && i < app.side.hits.len() { app.side.cursor = i }
         .SearchAfter(generation) => {
@@ -295,7 +289,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         }
         .Search => {
             if app.side.list.page != .Search || app.side.list.query.is_empty() || app.side.search.is_some() { return }
-            let cmd: ftll.protocol.Command = .Core(.ThreadSearch { query: app.side.list.query.clone(), limit: 100 })
+            let cmd: ftll.protocol.Command = .Core(.ThreadSearch { query: app.side.list.query.clone(), limit: 100, channel: .Some("sidebar-${app.transcript.host}") })
             let serial = area_request(mut app, .Side, move cmd)
             app.side.search = .Some(serial)
         }
@@ -625,15 +619,4 @@ priv fn side_organize(mut app: App, action: SideMsg) {
     app.side.menu = .None
     app.side.list.selected.clear()
     app.side.list.release_order()
-}
-
-priv fn side_reveal(mut app: App) {
-    let .Some((id, item)) = app.side.reveal else { return }
-    if id != app.thread { return }
-    let row = app.items.lookup(item)
-    app.side.reveal = .None
-    if row is .Some(i) && i < app.transcript.messages.len() {
-        app.transcript.follow = false
-        app.transcript.scroll = app.transcript.heights.top(i)
-    } else { app.notice = .Some("The matching message isn’t in the loaded history") }
 }

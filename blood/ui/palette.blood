@@ -36,6 +36,8 @@ pub struct CommandEntry {
 
 pub struct Palette {
     threads: PaletteThreads = PaletteThreads {}
+    pending: Option<u64> = .None
+    hits: Vec<ftll.protocol.SearchHit> = []
     keys: Vec<str> = []
     open: bool = false
     query: str = ""
@@ -203,6 +205,7 @@ priv fn palette_search(mut app: App, query: str) {
         if !only { titles.truncate(offset); threads.titles = move titles }
     }
     p.threads = move threads
+    palette_marks(mut p, needle)
     app.palette = move p
 }
 
@@ -236,6 +239,13 @@ priv fn palette_pick(mut app: App, index: u64, root: ui.Id, mut cmds: ui.Cmds<Ms
         let draft = app.palette.query.clone()
         app.palette = Palette {}
         cmds.send(.NewDraft(move draft))
+        return
+    }
+    let base = app.palette.commands.len() - app.palette.hits.len()
+    if index >= base {
+        let hit = app.palette.hits[index - base].clone()
+        app.palette = Palette {}
+        visit_hit(mut app, move hit, mut cmds)
         return
     }
     let command = app.palette.commands[index]

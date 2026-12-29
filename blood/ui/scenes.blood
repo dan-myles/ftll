@@ -116,6 +116,15 @@ priv fn scripted_scene(name: str, dark: bool) -> Option<App> {
 }
 
 priv fn other_scene(name: str, dark: bool) -> Option<App> {
+    if name == "search-palette" {
+        let app = scene("composer-idle", dark)?
+        palette_search(mut app, "SQLite")
+        app.palette.pending = .Some(1)
+        let hit = ftll.protocol.SearchHit { thread: app.thread.clone(), project: app.project_id.clone(), title: "Event log", field: .Message,
+            item: .Some(ftll.protocol.TurnItemId { value: "i1" }), snippet: .Some("Each event is stored in SQLite."), marks: [ftll.protocol.Pair<u32,u32> { first: 24, second: 30 }] }
+        palette_reply(mut app, 1, .Core(.SearchResults { query: "SQLite", hits: [move hit] }))
+        return .Some(move app)
+    }
     if name == "palette" || name == "palette-action" || name == "palette-no-command" {
         let .Some(app) = scene("home", dark) else { return .None }
         let query = if name == "palette" { "" } else if name == "palette-action" { ">hide" } else { ">hide all panes" }

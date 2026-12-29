@@ -1,0 +1,75 @@
+namespace ftll.ui
+
+// Local rows stay usable while the construct searches the mirrors. Append
+// results so an answer arriving during a keystroke cannot change a pick.
+priv fn palette_messages(mut app: App) {
+    let query = app.palette.query.trim().clone()
+    if query.starts_with(">") || query.is_empty() || query.floor_char_boundary(query.len() - 1) == 0 { return }
+    let channel = "palette-${app.transcript.host}"
+    let serial = area_request(mut app, .Side, .Core(.ThreadSearch { query, limit: 8, channel: .Some(move channel) }))
+    app.palette.pending = .Some(serial)
+    let _ = app.side.palette_requests.insert(serial)
+}
+
+priv fn palette_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply) {
+    if app.palette.pending != .Some(serial) { return }
+    app.palette.pending = .None
+    let .Core(.SearchResults { query, hits }) = reply else { return }
+    if query != app.palette.query.trim() { return }
+    palette_append(mut app, hits)
+}
+
+priv fn palette_append(mut app: App, hits: Vec<ftll.protocol.SearchHit>) {
+    for messages in [false,true] {
+        let first = true
+        for hit in hits {
+            if (hit.field == .Message) != messages { continue }
+            if hit.field == .Title && app.palette.keys.contains("thread:${hit.thread.value}") { continue }
+            let place = side_machine_name(app,hit.machine)
+            let snippet = hit.field != .Title && hit.snippet.is_some()
+            let label = if snippet { hit.snippet.clone() ?? "" } else { hit.title.clone() }
+            let detail = ftll.design.PaletteItem { meta: if snippet { "${hit.title} · $place" } else { place.clone() } }
+            if first { detail.group = if messages { "Messages" } else { "Threads" }; first = false }
+            let marks = if snippet { hit.marks.clone() } else { hit.title_marks.clone() }
+            for m in marks { detail.marks.push((m.first.to_u64(),m.second.to_u64())) }
+            app.palette.titles.push(move label)
+            app.palette.keys.push("message:${app.palette.hits.len()}")
+            app.palette.commands.push(.None)
+            app.palette.details.push(move detail)
+            app.palette.hits.push(hit.clone())
+        }
+    }
+}
+
+priv fn palette_marks(mut p: Palette, needle: str) {
+    if needle.is_empty() { return }
+    let matcher = fuzzy.Matcher.new(.Insensitive)
+    let terms = std.text.split_whitespace(needle)
+    for i in 0..p.titles.len() {
+        let title = p.titles[i]
+        for term in terms {
+            if matcher.match_indices(term,title) is .Some(found) {
+                for start in found.positions {
+                    if start >= title.len() || !title.is_char_boundary(start) { continue }
+                    let end = start + 1
+                    while end < title.len() && !title.is_char_boundary(end) { end += 1 }
+                    p.details[i].marks.push((start,end))
+                }
+            }
+        }
+        p.details[i].marks.sort()
+    }
+}
+
+pub fn palette_refresh(mut app: App) {
+    if !app.palette.open { return }
+    let old = std.mem.replace(mut app.palette, Palette {})
+    palette_search(mut app, old.query)
+    app.palette.pending = old.pending
+    palette_append(mut app, old.hits)
+    if old.selected < old.keys.len() {
+        for i in 0..app.palette.keys.len() {
+            if app.palette.keys[i] == old.keys[old.selected] { app.palette.selected = i; break }
+        }
+    }
+}

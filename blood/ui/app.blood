@@ -393,7 +393,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             if n > 0 { app.palette.selected = (app.palette.selected + (if back { n - 1 } else { 1 })) % n }
         }
         .Pick(i, root) => palette_pick(mut app, i, root, mut cmds)
-        .Query(text) => palette_search(mut app, text)
+        .Query(text) => { palette_search(mut app, text); palette_messages(mut app) }
         .Reset => create_thread(mut app, "")
         .NewDraft(text) => create_thread(mut app, text)
         .Picker(kind) => open_picker(mut app, kind, mut cmds)

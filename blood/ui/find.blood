@@ -42,6 +42,11 @@ priv fn search(mut f: Find, t: Transcript, back: bool) {
 priv fn find_step(mut app: App, back: bool) needs { ui.WindowHost } {
     search(mut app.find, app.transcript, back)
     let .Some(p) = current(app.find) else { return }
+    find_reveal(mut app, p)
+    refresh(mut app)
+}
+
+priv fn find_reveal(mut app: App, p: Point) {
     hub_reveal(mut app.transcript, p.row)
     if app.transcript.messages[p.row].folded_by is .Some(row) { fold_calls(mut app.transcript, row) }
     if p.block > 0 && app.transcript.messages[p.row].blocks[0].fold_end > 0 && !app.transcript.messages[p.row].blocks[0].expanded {
@@ -61,7 +66,6 @@ priv fn find_step(mut app: App, back: bool) needs { ui.WindowHost } {
     sync_height(mut app.transcript, p.row)
     app.transcript.follow = false
     app.transcript.scroll = app.transcript.heights.top(p.row) + app.transcript.messages[p.row].heights.top(p.block)
-    refresh(mut app)
 }
 
 priv fn find_bar(app: App, mut v: ui.View<Msg>, progress: f32) {

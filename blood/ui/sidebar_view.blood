@@ -195,6 +195,7 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
             for i in 0..app.side.hits.len() {
                 let hit = app.side.hits[i]
                 let detail = if s.project_index.lookup(hit.project) is .Some(p) { s.projects[p].name.clone() } else { hit.project.value.clone() }
+                detail.push(" · ${side_machine_name(app, hit.machine)}")
                 let fill = if app.side.cursor == i { t.line_strong } else { t.row_ground }
                 let style = v.style(ui.Style { radius: ftll.design.RADIUS_CHOICE, clip_children: true, ..t.interactive(fill, .Rest) })
                 v.col("hit-$i", ui.Box { min_h: 65.0, pad: ui.Insets.all(ftll.design.SPACE_X3), justify: .Center, gap: ftll.design.SPACE_X1, style }) { mut v =>

@@ -34,24 +34,53 @@ priv fn lookup_update(mut app: App, move action: LookupAction, mut cmds: ui.Cmds
         .Select(rev, n) if rev == app.files.lookup.revision && n < app.files.lookup.hits.len() => app.files.lookup.selected = n
         .Open(rev, n) if rev == app.files.lookup.revision && n < app.files.lookup.hits.len() => {
             let hit = app.files.lookup.hits[n].clone()
-            cmds.send(.WatchThread(hit.thread.clone()))
-            app.files.lookup.reveal = .Some(move hit)
-            reveal_hit(mut app)
+            visit_hit(mut app,move hit,mut cmds)
         }
         _ => ()
     }
 }
 
+priv fn visit_hit(mut app: App, move hit: ftll.protocol.SearchHit, mut cmds: ui.Cmds<Msg>) {
+    if app.side.list.index.lookup(hit.thread) is .Some(i) { side_visit(mut app, i, true, mut cmds) }
+    else { cmds.send(.WatchThread(hit.thread.clone())) }
+    app.files.lookup.reveal = .Some(move hit)
+    reveal_hit(mut app)
+}
+
+priv fn hit_word(hit: ftll.protocol.SearchHit) -> str {
+    let .Some(text) = hit.snippet else { return "" }
+    for mark in hit.marks {
+        let a = mark.first.to_u64()
+        let b = mark.second.to_u64()
+        if a < b && b <= text.len() && text.is_char_boundary(a) && text.is_char_boundary(b) { return text[a..b].clone() }
+    }
+    ""
+}
+
 priv fn reveal_hit(mut app: App) {
     let .Some(hit) = app.files.lookup.reveal else { return }
     if app.thread != hit.thread { return }
-    if hit.item is .Some(item) {
+    let .Some(target) = std.mem.replace(mut app.files.lookup.reveal, .None) else { return }
+    if target.item is .Some(item) {
         if app.items.lookup(item) is .Some(index) {
+            let word = hit_word(target)
+            if !word.is_empty() {
+                app.find = Find { open: true, query: move word }
+                search(mut app.find, app.transcript, false)
+                for i in 0..app.find.hits.len() {
+                    let point = app.find.hits[i]
+                    if point.row == index {
+                        app.find.current = i
+                        find_reveal(mut app, point)
+                        return
+                    }
+                }
+            }
+            hub_reveal(mut app.transcript,index)
             app.transcript.follow = false
             app.transcript.scroll = app.transcript.heights.top(index)
         } else { app.problem = "That message is no longer in this thread." }
     }
-    app.files.lookup.reveal = .None
 }
 
 priv fn lookup_reply(mut lookup: ThreadLookup, id: u64, reply: ftll.protocol.Reply) {

@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct SideArea {
+    palette_requests: Set<u64> = Set.new()
     // Explicit placement lasts for this session. Automatic clears the pin.
     places: Map<str, ftll.protocol.MachineId> = Map.new()
     place_request: Option<(u64, ftll.protocol.ProjectId, Option<ftll.protocol.MachineId>)> = .None
@@ -49,7 +50,6 @@ pub struct SideArea {
     search_generation: u64 = 0
     cursor: u64 = 0
     searched: bool = false
-    reveal: Option<(ftll.protocol.ThreadId, ftll.protocol.TurnItemId)> = .None
     search: Option<u64> = .None
     hits: Vec<ftll.protocol.SearchHit> = []
     reading: Option<(ftll.protocol.ThreadId, u64)> = .None
@@ -227,7 +227,6 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             let id = snapshot.thread.id
             if id != app.thread || app.nav.page.is_some() { return }
             side_remember_tab(mut app.side, id)
-            side_reveal(mut app)
             if app.side.unread_intent == .Some(id.clone()) { return }
             let through = snapshot.thread.sidebar.finished
             if app.side.reading is .Some((last, seen)) && last == id && seen >= through { return }
@@ -248,6 +247,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
         }
         .Import(serial, preview) => side_import_preview(mut app, serial, preview)
         .Reply(serial, reply) => {
+            if app.side.palette_requests.remove(serial) { palette_reply(mut app, serial, reply); return }
             if app.side.copying.worktrees == .Some(serial) {
                 app.side.copying.worktrees = .None
                 if reply is .Core(.Worktrees { worktrees }) {
@@ -306,6 +306,10 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             side_setup_reply(mut app, serial, reply)
         }
         .Failed(serial, reason) => {
+            if app.side.palette_requests.remove(serial) {
+                if app.palette.pending == .Some(serial) { app.palette.pending = .None; app.notice = .Some(reason.clone()) }
+                return
+            }
             if app.side.copying.worktrees == .Some(serial) { app.side.copying.worktrees = .None; return }
             side_move_finish(mut app, serial, .None)
             if app.side.projects.pending.contains(serial) { side_index_reply(mut app, serial, []); return }
