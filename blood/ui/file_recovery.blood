@@ -51,7 +51,17 @@ pub fn files_restore(mut app: App, move copies: Vec<FileCopy>) {
     if app.nav.sheet.is_none() { app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "recover" }) }
 }
 
+priv fn cancel_private_sends(mut app: App) {
+    let calls = std.mem.replace(mut app.files.private_sends, [])
+    for call in move calls {
+        wipe_submission(move call.command)
+        let _ = app.area_pending.remove(call.serial)
+        let _ = decision_result(mut app.files.inbox, call.serial, "Connection lost before submitting the private answer.")
+    }
+}
+
 pub fn files_before_peer_reset(mut app: App) {
+    cancel_private_sends(mut app)
     app.serial = std.num.max(app.serial, app.files.revision)
     clear_private(mut app.files.private_reply)
 }
@@ -156,6 +166,7 @@ priv fn suspend_requests(mut requests: Requests, mut revision: u64) {
 }
 
 pub fn files_disconnected(mut app: App) {
+    cancel_private_sends(mut app)
     clear_private(mut app.files.private_reply)
     suspend_requests(mut app.files.inline, mut app.files.revision)
     suspend_requests(mut app.files.inbox, mut app.files.revision)

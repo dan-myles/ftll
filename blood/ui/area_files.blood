@@ -3,6 +3,7 @@ namespace ftll.ui
 pub struct FilesArea {
     recovery: FileRecovery = FileRecovery {}
     trust: Option<TrustReview> = .None
+    private_sends: Vec<SensitiveEffect> = []
     private_reply: PrivateReply = PrivateReply {}
     overview: Overview = Overview {}
     one_password: bool = false

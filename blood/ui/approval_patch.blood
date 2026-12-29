@@ -9,6 +9,7 @@ priv struct ApprovalPatch {
     paths: Vec<str> = []
 }
 
+@derive(Copy)
 priv struct ApprovalPage {
     file: u64
     start: u64

@@ -14,6 +14,7 @@ priv fn erase_command(move command: ftll.protocol.Command) {
         .Account(.Import { credentials, .. }) => {
             for i in 0..credentials.len() { credentials[i].zeroize() }
         }
+        .Tool(.SecretAnswer { value, .. }) => value.value.zeroize()
         .Secret(.Create { value, .. }) | .Secret(.Set { value, .. }) => value.zeroize()
         .Provider(.SignInCode { code, attempt, .. }) => { code.zeroize(); attempt.zeroize() }
         .Provider(.SignInWait { attempt, .. }) | .Provider(.SignInCancel { attempt, .. }) => attempt.zeroize()
@@ -89,7 +90,10 @@ test "sensitive submissions never enter replay and never expose remote errors" {
         defer out.release()
         for n in 1..4 {
             let origin = Origin { window: 1, thread: ftll.protocol.ThreadId { value: "settings" }, serial: n }
-            let command = ftll.protocol.Command.Secret(.Set { name: "sample", value: ftll.protocol.credential.Secret.new("synthetic") })
+            let command: ftll.protocol.Command = if n == 3 {
+                .Tool(.SecretAnswer { question: ftll.protocol.QuestionId { value: "sample" },
+                    value: ftll.protocol.config.SecretValue { value: "op://example/synthetic/field" }, one_password: true })
+            } else { .Secret(.Set { name: "sample", value: ftll.protocol.credential.Secret.new("synthetic") }) }
             dispatch(mut state, mut live, client, .Sensitive(origin.clone(), move command), out)?
             let until = std.sys.Clock.now() + 60000000000
             let .Request(key, _, bytes) = server.read_frame(live.limit, until)? else { fail ftll.link.LinkError.Closed }

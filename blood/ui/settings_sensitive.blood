@@ -14,6 +14,7 @@ impl Show for SensitiveEffect {
 priv fn wipe_submission(move command: ftll.protocol.Command) {
     match move command {
         .Account(.AddKey { key, .. }) | .Account(.AddEndpoint { key, .. }) | .Provision(.Connect { key, .. }) => key.zeroize()
+        .Tool(.SecretAnswer { value, .. }) => value.value.zeroize()
         .Secret(.Create { value, .. }) | .Secret(.Set { value, .. }) => value.zeroize()
         .Account(.SignIn { answers, .. }) => {
             for key in answers.keys() { if answers.remove(key) is .Some(answer) { answer.zeroize() } }
@@ -40,7 +41,7 @@ priv fn submit_sensitive(mut p: Preferences, move command: ftll.protocol.Command
 }
 
 pub fn take_sensitive(mut app: App) -> Vec<SensitiveEffect> {
-    let effects: Vec<SensitiveEffect> = []
+    let effects = std.mem.replace(mut app.files.private_sends, [])
     let cancelled = std.mem.replace(mut app.preferences.host.cancel_login, [])
     for command in move cancelled {
         let serial = next_area(mut app, .Settings)

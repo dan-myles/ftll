@@ -140,7 +140,11 @@ priv fn request_review(mut app: App, rev: u64, move action: ReviewAction) {
                     value: ftll.protocol.config.SecretValue { value }, one_password: app.files.private_reply.reference })
             }
             clear_private(mut app.files.private_reply)
-            let serial = area_request(mut app, .Files, move command)
+            let serial = if decline { area_request(mut app, .Files, move command) } else {
+                let id = next_area(mut app, .Files)
+                app.files.private_sends.push(SensitiveEffect { serial: id, command })
+                id
+            }
             app.files.inbox.rows[i].sending = .Some(serial)
         }
         _ => ()
