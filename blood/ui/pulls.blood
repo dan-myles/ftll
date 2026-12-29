@@ -452,6 +452,10 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
 }
 
 fn review_confirm(mut app: App, move command: ftll.protocol.Command) {
+    if command is .Core(.GitPrWatch { watch: true, .. }) && linked_pilot_active(app) {
+        app.git.error = "Turn off Autopilot before watching checks."
+        return
+    }
     if command is .Autopilot(action) {
         let admin = action is .Configure || action is .PauseAll
         if !pilot_linked(app.git) || (admin && !app.git.admin) {
@@ -657,7 +661,10 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
             app.git.reviews.issue = .None
             review_read(mut app, number)
         }
-        .Autopilot(.Status { value }) if value.thread == app.thread && value.number == number && pilot_linked(app.git) => app.git.reviews.pilot = .Some(value.clone())
+        .Autopilot(.Status { value }) if value.thread == app.thread && value.number == number && pilot_linked(app.git) => {
+            app.git.reviews.pilot_draft = .None
+            app.git.reviews.pilot = .Some(value.clone())
+        }
         .Core(.Accepted) if sent is .Some(.Autopilot(_)) => pilot_update(mut app, .Refresh)
         _ => { app.git.sent = move sent; git_action_reply(mut app, reply) }
     }

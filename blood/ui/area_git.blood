@@ -12,6 +12,7 @@ pub struct GitArea {
     summary: str = ""
     blocked_branch: str = ""
     reviews: Reviews = Reviews {}
+    pilot_request: Option<u64> = .None
     fleet: u64 = 0
     admin: bool = false
     actions_open: bool = false
@@ -84,6 +85,7 @@ priv fn git_panel_tab(mut app: App, path: str) {
 }
 
 priv fn git_load(mut app: App, move scope: ftll.protocol.DiffKind) {
+    if app.git.fleet != 0 { pilot_leave(mut app) }
     git_panel_tab(mut app,"changes")
     app.git.screen = .Changes
     app.git.reader = PatchReader { split: app.git.reader.split }
@@ -173,6 +175,8 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
         }
         .TextModel => if git_recoverable(app) {
             let level = git_model_level(app)
+            // A thread can be available before the first fleet snapshot.
+            if !app.preferences.targets.contains(level) { app.preferences.targets.push(level.clone()) }
             let model = git_text_model(app, level)
             cmds.send(.Preferences(.Page(.Providers)))
             cmds.send(.Preferences(.Target(move level)))
@@ -181,6 +185,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
         .BackToDraft => if git_recoverable(app) {
             app.preferences.select(.Providers)
             app.preferences.open = false
+            settings_feeds(mut app)
         }
         .Actions(open) => app.git.actions_open = open
         .Summary(value) => {
@@ -235,13 +240,14 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
         }
         .Scope(scope) => { git_dismiss(mut app); git_load(mut app, move scope) }
         .Show(screen) => {
+            if screen != .Linked && app.git.fleet != 0 { pilot_leave(mut app) }
             if screen == .Plan { git_panel_tab(mut app,"plan") }
             if screen == .Linked { git_panel_tab(mut app,"linked") }
             app.git.screen = screen
             app.git.error = ""
             let thread = app.thread.clone()
             let project = app.project_id.clone()
-            if screen == .Linked { app.git.result = ""; app.git.created = .None }
+            if screen == .Linked { app.git.result = ""; app.git.created = .None; pilot_panel(mut app) }
             if (screen == .Menu || screen == .Linked) && app.git.workspace.forge is .Unknown { git_check_forge(mut app) }
             if screen == .Branches {
                 git_present(mut app, "branches")
@@ -388,6 +394,16 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
                 app.git.error = "Your permissions changed. Refresh Autopilot."
             }
         }
+        .Reply(id, reply) if app.git.pilot_request == .Some(id) => {
+            app.git.pilot_request = .None
+            if reply is .Autopilot(.Status { value }) && value.thread == app.thread && value.number == app.git.reviews.number && pilot_linked(app.git) {
+                app.git.reviews.pilot = .Some(value.clone())
+            }
+        }
+        .Failed(id, reason) if app.git.pilot_request == .Some(id) => {
+            app.git.pilot_request = .None
+            app.git.error = reason.clone()
+        }
         .FeedStopped(id, _) if id == app.git.fleet && id != 0 => pilot_leave(mut app)
         .Git(thread, status) if thread == app.thread => {
             if app.git.workspace.status is .Some(old) {
@@ -443,6 +459,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
             for item in snapshot.items { git_todos(mut app.git, item) }
             app.git.workspace.checkout = snapshot.thread.workspace.clone()
             linked_changed(mut app.git, snapshot.thread.pr.clone())
+            pilot_relink(mut app)
             app.git.turns = [run.id.clone() for run in snapshot.runs if run.ended_at.is_some()]
         }
         .Failed(id, reason) if app.git.workspace.forge_request == .Some(id) => {
@@ -548,14 +565,19 @@ priv fn git_area_apply(mut app: App, event: ftll.protocol.Event) {
     if event is .Core(.ThreadPrLinked { thread, pr }) && thread == app.thread { linked_changed(mut app.git, .Some(pr.clone())) }
     if event is .Core(.ThreadPrUpdated { thread, pr }) && thread == app.thread { linked_changed(mut app.git, .Some(pr.clone())) }
     if event is .Core(.ThreadPrUnlinked { thread }) && thread == app.thread { linked_changed(mut app.git, .None) }
-    if app.git.fleet != 0 && !pilot_linked(app.git) {
-        pilot_leave(mut app)
-        app.git.reviews.pilot = .None
-    }
     if event is .Core(.RunFinished { thread, run, .. }) && thread == app.thread {
         git_bind(mut app)
         if !app.git.turns.contains(run) { app.git.turns.push(run.clone()) }
     }
+    if event is .Core(.ThreadPrLinked | .ThreadPrUpdated | .ThreadPrUnlinked) && event.thread() is .Some(id) && id == app.thread { pilot_relink(mut app) }
+}
+
+priv fn pilot_relink(mut app: App) {
+    if app.git.fleet != 0 && !pilot_linked(app.git) {
+        pilot_leave(mut app)
+        app.git.reviews.pilot = .None
+    }
+    if app.git.fleet == 0 { pilot_panel(mut app) }
 }
 
 priv fn git_area_prepare(mut app: App, host: u64, width: f32, _height: f32) -> bool needs { ui.WindowHost } {

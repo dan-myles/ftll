@@ -138,6 +138,10 @@ priv fn stored(config: ftll.construct.Config, subject: str, work: ftll.construct
 }
 
 priv layer Queue(dir: str): ftll.swarm.ExtraQueue needs { ftll.store.Sqlite, std.sys.Random } {
+    fn autopilot(db: ftll.store.Db) -> Vec<ftll.protocol.autopilot.Status> fails { ftll.store.Error } {
+        ftll.autopilot.snapshot(db)?
+    }
+
     fn entries(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> fails { ftll.store.Error } {
         let list = ftll.tools.entries(db)?
         let feedback = ftll.feedback.entries(db)?

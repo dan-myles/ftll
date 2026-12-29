@@ -11,6 +11,7 @@ fn pilot_linked(g: GitArea) -> bool {
 fn pilot_leave(mut app: App) {
     let id = app.git.fleet
     if id != 0 { area_unfollow(mut app, id) }
+    app.git.pilot_request = .None
     app.git.fleet = 0
     app.git.admin = false
     app.git.reviews.pilot_draft = .None
@@ -38,6 +39,7 @@ fn pilot_update(mut app: App, msg: PilotMsg) {
             if app.git.admin { app.git.reviews.pilot_draft = app.git.reviews.pilot.clone() }
         }
         .Refresh => {
+            app.git.pilot_request = .None
             app.git.reviews.pilot_draft = .None
             if app.git.fleet == 0 { app.git.fleet = area_follow(mut app, .Git, .SubscribeFleet) }
             app.git.reviews.pilot = .None
@@ -71,7 +73,7 @@ fn pilot_update(mut app: App, msg: PilotMsg) {
                     let limits = status.limits
                     let personal = status.personal
                     let merge_when_ready = status.merge_when_ready
-                    detail.push("Attempts per pause · ${limits.attempts}\nTokens · ${limits.tokens}\nAllow private rebases · $personal\nMerge when ready · $merge_when_ready")
+                    detail.push("Attempts per cause · ${limits.attempts}\nTokens · ${limits.tokens}\nAllow private rebases · $personal\nMerge when ready · $merge_when_ready")
                     git_propose(mut app.git, "Save Autopilot settings", detail, .Autopilot(.Configure { thread, limits, personal, merge_when_ready }))
                     return
                 }
@@ -97,16 +99,23 @@ fn pilot_view(app: App, mut v: ui.View<Msg>) {
         ftll.design.label(mut v, t, "label", "Autopilot", ftll.design.TEXT_UI_STRONG, t.ink)
         v.spacer("space", .Fill, .Hug)
         if app.git.admin { git_button(mut v, t, "settings", "Settings", .Review(.Pilot(.Settings))) }
+        if s.state != .Off || (!s.globally_paused && !s.chief_paused) {
+            ftll.design.switch(mut v, t, "toggle", "Autopilot", s.state != .Off, .Git(.Review(.Pilot(if s.state == .Off { .On } else { .Off }))))
+        }
     }
-    git_copy(mut v, t, "state", "$label · ${s.summary}")
+    ftll.design.paragraph(mut v, t, "state", "$label · ${s.summary}", t.ink)
+    if s.ahead is .Some(a) && s.behind is .Some(b) {
+        let risk = if s.conflicts { "Conflicts" } else if s.risky { "Needs review" } else { "No conflicts" }
+        linked_row(mut v, t, "sync", risk, "$a ahead · $b behind")
+    }
     if s.globally_paused || s.chief_paused { git_copy(mut v, t, "global", "Paused by the Construct") }
-    git_copy(mut v, t, "spent", "Attempts used · ${s.turns}     Tokens used · ${s.spent}\nChecks passed · ${s.passed} of ${s.checks}")
+    if s.state == .Off { return }
+    git_copy(mut v, t, "spent", "${s.passed} of ${s.checks} checks passed · ${s.spent} tokens")
     v.row("control", git_bar()) { mut v =>
         if !s.globally_paused && !s.chief_paused {
-            if s.state == .Off || s.paused { git_button(mut v, t, "on", if s.paused { "Resume…" } else { "Enable…" }, .Review(.Pilot(.On))) }
+            if s.paused { git_button(mut v, t, "on", "Resume…", .Review(.Pilot(.On))) }
             else { git_button(mut v, t, "pause", "Pause…", .Review(.Pilot(.Pause))) }
         }
-        if s.state != .Off { git_button(mut v, t, "off", "Turn off…", .Review(.Pilot(.Off))) }
         git_button(mut v, t, "refresh", "Refresh", .Review(.Pilot(.Refresh)))
     }
     if s.conflicts { git_copy(mut v, t, "conflicts", "Resolve merge conflicts before continuing") }
@@ -139,10 +148,55 @@ priv fn pilot_options(mut v: ui.View<Msg>, t: ftll.design.Theme, s: ftll.protoco
     }
     git_switch(mut v, t, "personal", "Allow rebases on my private branch", s.personal, .Git(.Review(.Pilot(.Personal))))
     git_switch(mut v, t, "merge", "Merge when ready in this repository", s.merge_when_ready, .Git(.Review(.Pilot(.Merge))))
-    git_copy(mut v, t, "explain", "Allowing rebase lets the agent resolve conflicts on your private branch. Review shared branches before merging.")
+    ftll.design.paragraph(mut v, t, "explain", "Merging applies to this repository. GitHub still enforces reviews and checks. Only mark a branch private if nobody else pushes to it.", t.ink2)
     v.row("actions", git_bar()) { mut v =>
         git_button(mut v, t, "global-pause", if s.globally_paused { "Resume everywhere…" } else { "Pause everywhere…" }, .Review(.Pilot(.Global)))
         v.spacer("space", .Fill, .Hug)
         ftll.design.button(mut v, t, "save", "Review settings…", .Git(.Review(.Pilot(.Save))), ftll.design.Button { tone: .Primary })
     }
+}
+
+// The hub stream includes active jobs only. Ask for the saved configuration
+// when the job isn't listed, including after a remote operator turns it off.
+fn pilot_panel(mut app: App) {
+    if app.git.screen != .Linked || !(app.nav.panel is .Some(p) && p.area == .Git) { return }
+    let .Some(link) = app.git.workspace.linked else { return }
+    if !link.state.is_open() || link.watch || !link.url.starts_with("https://github.com/") { return }
+    app.git.reviews.number = link.number
+    app.git.reviews.pilot = .None
+    if app.git.fleet == 0 { app.git.fleet = area_follow(mut app, .Git, .SubscribeFleet) }
+    if !pilot_snapshot(mut app) { pilot_query(mut app) }
+}
+
+priv fn pilot_query(mut app: App) {
+    if app.git.pilot_request.is_some() { return }
+    let thread = app.thread.clone()
+    let request = area_request(mut app, .Git, .Autopilot(.Status { thread }))
+    app.git.pilot_request = .Some(request)
+}
+
+fn pilot_snapshot(mut app: App) -> bool {
+    if app.git.thread != app.thread.value || app.git.fleet == 0 || !pilot_linked(app.git) { return false }
+    let number = app.git.reviews.number
+    for status in app.hub.snapshot.autopilot {
+        if status.thread != app.thread || status.number != number { continue }
+        app.git.pilot_request = .None
+        if app.git.reviews.pilot is .Some(old) &&
+            (old.state == .Off || old.globally_paused != status.globally_paused || old.chief_paused != status.chief_paused ||
+            old.merge_when_ready != status.merge_when_ready || old.personal != status.personal ||
+            old.limits.attempts != status.limits.attempts || old.limits.tokens != status.limits.tokens) {
+            if app.git.reviews.pilot_draft.is_some() { app.git.error = "Autopilot settings changed. Review the new limits before editing." }
+            app.git.reviews.pilot_draft = .None
+            if app.git.proposal is .Some(p) && p.command is .Autopilot { app.git.proposal = .None }
+        }
+        app.git.reviews.pilot = .Some(status.clone())
+        return true
+    }
+    if app.git.reviews.pilot is .Some(old) && old.state != .Off {
+        app.git.reviews.pilot = .None
+        app.git.reviews.pilot_draft = .None
+        if app.git.proposal is .Some(p) && p.command is .Autopilot { app.git.proposal = .None }
+        pilot_query(mut app)
+    }
+    false
 }

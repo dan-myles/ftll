@@ -2,11 +2,13 @@ namespace ftll.swarm
 
 // The CLI combines the queue providers that depend on swarm.
 pub service ExtraQueue default ExtraQueue.Empty {
+    fn autopilot(db: ftll.store.Db) -> Vec<ftll.protocol.autopilot.Status> fails { ftll.store.Error }
     fn entries(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> fails { ftll.store.Error }
     fn answer(db: ftll.store.Db, key: str, choice: ftll.protocol.QueueAnswer, now: i64) fails { ftll.store.Error, ftll.construct.Rejected }
 }
 
 pub layer ExtraQueue.Empty: ExtraQueue {
+    fn autopilot(_db: ftll.store.Db) -> Vec<ftll.protocol.autopilot.Status> fails { ftll.store.Error } { [] }
     fn entries(_db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> fails { ftll.store.Error } { [] }
     fn answer(_db: ftll.store.Db, _key: str, _choice: ftll.protocol.QueueAnswer, _now: i64) fails { ftll.store.Error, ftll.construct.Rejected } {
         fail ftll.captain.reject("unsupported", "No handler for this queue entry")
@@ -68,7 +70,9 @@ pub layer WithQueue: ftll.construct.Contributions
     }
 
     fn fleet(db: ftll.store.Db, dir: str, hubs: ftll.protocol.hub.project.Hubs, now: i64) -> ftll.protocol.hub.project.Hubs fails { ftll.store.Error, ftll.construct.Rejected } {
-        ftll.swarm.fleet(db, dir, hubs, now)?
+        let snapshot = ftll.swarm.fleet(db, dir, hubs, now)?
+        snapshot.autopilot = ExtraQueue.autopilot(db)?
+        move snapshot
     }
 
     fn entries(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> fails { ftll.store.Error } {

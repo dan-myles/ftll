@@ -9,6 +9,13 @@ pub struct PrLookup {
 
 pub enum LinkedMsg { Work, Query(str), Find, Make, Refresh, Copy, Watch, Unlink }
 
+fn linked_pilot_active(app: App) -> bool {
+    let .Some(link) = app.git.workspace.linked else { return false }
+    if app.git.reviews.pilot is .Some(s) && s.thread == app.thread && s.number == link.number { return s.state != .Off }
+    for s in app.hub.snapshot.autopilot { if s.thread == app.thread && s.number == link.number { return true } }
+    false
+}
+
 fn linked_update(mut app: App, move msg: LinkedMsg) {
     let thread = app.thread.clone()
     let project = app.project_id.clone()
@@ -45,6 +52,7 @@ fn linked_update(mut app: App, move msg: LinkedMsg) {
             match action {
                 .Copy => app.clipboard = .Some(pr.head.clone())
                 .Watch => {
+                    if linked_pilot_active(app) { app.git.error = "Turn off Autopilot before watching checks."; return }
                     let watch = !pr.watch
                     let effect = if watch { "New failures, reviews and comments will send follow-up messages to the agent in this thread." }
                         else { "Stop sending new failures, reviews and comments to the agent in this thread." }
@@ -125,6 +133,12 @@ fn linked_changed(mut g: GitArea, move next: Option<ftll.protocol.ThreadPr>) {
         (p.command is .Core(.GitPrWatch | .GitPrUnlink | .GitPrLink)) {
         g.proposal = .None
         g.error = "The linked pull request changed. Review it again."
+    }
+    if g.workspace.linked is .Some(old) && !(next is .Some(new) && old.number == new.number && old.url == new.url && new.state.is_open() && !new.watch) {
+        g.pilot_request = .None
+        g.reviews.pilot = .None
+        g.reviews.pilot_draft = .None
+        if g.proposal is .Some(p) && p.command is .Autopilot { g.proposal = .None }
     }
     g.workspace.linked = move next
 }
@@ -225,13 +239,20 @@ fn linked_panel(app: App, mut v: ui.View<Msg>) {
             linked_row(mut v, t, "tree", "Working tree", if n == 0 { "No changes" } else { "$n changed" })
         }
         ftll.design.rule(mut v, t, "controls")
+        let together = linked_pilot_active(app) && v.width() >= 310.0
         v.row("actions", ui.Box { align: .Center }) { mut v =>
+            if together {
+                git_button(mut v, t, "all", "All pull requests", .Command(2))
+                git_button(mut v, t, "unlink", "Unlink", .Linked(.Unlink))
+            }
             ftll.design.button(mut v, t, "files", "View files", .Navigate(Route { area: .Git, path: "files-pr/${pr.number}" }), ftll.design.Button { tone: .Quiet })
-            if pr.watch || pr.state.is_open() { git_button(mut v, t, "watch", if pr.watch { "Stop watching" } else { "Watch checks" }, .Linked(.Watch)) }
+            if !linked_pilot_active(app) && (pr.watch || pr.state.is_open()) { git_button(mut v, t, "watch", if pr.watch { "Stop watching" } else { "Watch checks" }, .Linked(.Watch)) }
         }
-        v.row("links", ui.Box { align: .Center }) { mut v =>
-            git_button(mut v, t, "all", "All pull requests", .Command(2))
-            git_button(mut v, t, "unlink", "Unlink", .Linked(.Unlink))
+        if !together {
+            v.row("links", ui.Box { align: .Center }) { mut v =>
+                git_button(mut v, t, "all", "All pull requests", .Command(2))
+                git_button(mut v, t, "unlink", "Unlink", .Linked(.Unlink))
+            }
         }
         if !pr.watch && pr.state.is_open() && pr.url.starts_with("https://github.com/") {
             if pilot_linked(app.git) && app.git.reviews.pilot is .Some(status) && status.thread == app.thread && status.number == pr.number {

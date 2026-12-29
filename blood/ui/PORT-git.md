@@ -11,8 +11,8 @@ project and thread. The stable paths are changes, turn/<run id>, branches, workt
 | git/actions.rs (message recovery) | git_message tracks the last generated subject, body, title and description separately. Text model opens Providers at the thread’s machine scope. Back to draft returns to the editable sheet. |
 | scripts/review.rs | git_view and git_sheets. Local comments carry the file, line range and up to 4 KiB of selected code. Review queues them separately and keeps the composer draft intact. Unsent comments follow their thread in this window. The reader shows a one-line preview under the selected range. Click it or the composer chip to review or remove comments. The next ordinary message carries the comments once. A failed submission restores them, keeping newer comments. The summary editor accepts one line. |
 | scripts/mod.rs (restore) | git_actions and git_workspace. Review paths, protect later edits, send the expected tree, keep the undo reference from the restore reply. |
-| git/actions.rs, actions_view.rs (linked PR) | git_linked and git_lookup. The panel follows thread events for checks, reviews, watch, refresh and unlink. View files and Autopilot open the reviewed pull request. Work on a pull request resolves a number or URL, previews the result, then creates a linked worktree thread with a draft. Protocol 156 selects the checkout by PR number. |
-| git/autopilot.rs | git_pilot. Per-thread status, history, limits, rebase and merge settings, enable, pause and disable. Files owns candidate approvals. The fleet subscription gates configuration and global pause. Status refresh is manual. |
+| git/actions.rs, actions_view.rs (linked PR) | git_linked and git_lookup. The panel follows thread events for checks, reviews, watch, refresh and unlink. View files opens the reviewed pull request. Autopilot and its settings stay beside the chat. Work on a pull request resolves a number or URL, previews the result, then creates a linked worktree thread with a draft. Protocol 156 selects the checkout by PR number. |
+| git/autopilot.rs | git_pilot. Per-thread status, history, limits, rebase and merge settings, enable, pause and disable. Files owns candidate approvals. The fleet subscription gates configuration and global pause. Active jobs follow the hub subscription by thread and PR number. The panel requests saved settings for inactive jobs. |
 | pulls/browser.rs, list_state.rs, mod.rs, view.rs, keys.rs, saved.rs | pulls, pulls_view, pulls_saved and area_git. List filters, search, seven sort modes, refresh and keyboard command registry. PR views retain the project, name, filter, optional captain, query and sort across thread changes. The desktop owns window.json and calls restore_pull_views and take_pull_views. The Swarm picker filters the first 100 matches by linked threads. Issue views stay in memory. Missing pagination. |
 | pulls/detail.rs, review.rs, lines.rs, files.rs, preview.rs | pulls and pulls_view. Checks, remarks, tags, reviewers, replies, line ranges, reviews, close, reopen, ready and merge. Fresh view before review, inline comment or merge. Head and base changes invalidate consent. Select a line to see its comments or jump to it from Conversation. Descriptions use the transcript Markdown parser. PR, issue and check links open through the host over HTTPS. Comments remain plain text. The UI sends individual reviews. |
 | pulls/guide.rs, stack.rs, work.rs | pulls_guide and pulls. Guide requests, previous and next stops with excerpts from the head-pinned patch, reviewed markers, stack layers and checkout in a new thread. An existing worktree must match both branch and head to appear. The first message waits for a PR link. A failed link leaves a draft. Missing swarm handoff. |
@@ -38,7 +38,7 @@ writes, turn checkpoints, grouped diffs and issues remain unverified.
 The same UI handlers ran status, enable with confirmation and refresh against
 the normal case in scripts/blood-autopilot-smoke.py. The immediate reply was
 Waiting. Refresh returned Ready after one turn and 250 tokens, and the local
-file contained the expected fix. The fixture supplied GitHub and OpenCode
+file contained the expected fix. A loopback hub subscriber received five status updates from Waiting through Ready without a manual refresh. The fixture supplied GitHub and OpenCode
 stand-ins. The UI paths for recovery and candidate approvals were not exercised.
 
 A separate temporary build passed the UI commands to ftll.worktree directly.
@@ -49,5 +49,5 @@ edit on a second path. This bypassed the satellite and its recovery journal.
 Use git-diff-uncommitted, git-diff-split, git-diff-large (40 mixed files),
 git-diff-50k (one 50,000-line patch), git-diff-empty,
 git-diff-find or git-review-comments with the desktop snapshot host.
-Other scenes include git-pr-tab, git-pr-details, git-pr-tab-empty, git-pr-unavailable, git-connect-github, git-work-on-pr, git-plan, git-committed, git-push-hooks, git-restore, pulls-inline, pulls-guide,
+Other scenes include git-repositories, draft-text-model, git-draft-unavailable, git-pr-tab, git-pr-details, git-pr-tab-empty, git-pr-unavailable, git-connect-github, git-work-on-pr, git-plan, git-committed, git-push-hooks, git-restore, pulls-inline, pulls-guide,
 pulls-tour, pulls-checks, pulls-merge, pulls-saved, issues and autopilot-working.
