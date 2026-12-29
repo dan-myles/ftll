@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 priv struct FleetNode {
+    key: str = ""
     id: str = ""
     label: str
     role: str = "Construct"
@@ -33,7 +34,7 @@ priv fn map_nodes(f: ftll.protocol.machine.Fleet, s: MachinesArea) -> Vec<FleetN
             nodes[0] = FleetNode { label: m.display_name(), id: m.id.value.clone(), online: up, role: "Construct · ${m.os} ${m.arch}", icon: 0 }
             continue
         }
-        let node = FleetNode { id: m.id.value.clone(), label: m.display_name(), online: up, icon: machine_icon(e), rank: 1, role: if e.host is .Some(h) && h.roles.build { "Build machine" } else { "Satellite" }, route: m.route }
+        let node = FleetNode { key: "machine-${m.id.value}", id: m.id.value.clone(), label: m.display_name(), online: up, icon: machine_icon(e), rank: 1, role: if e.host is .Some(h) && h.roles.build { "Build machine" } else { "Satellite" }, route: m.route }
         if f.rent is .Some(r) { for vm in r.machines { if vm.machine == .Some(m.id.clone()) { node.icon = 3 } } }
         if node.icon == 3 { node.rank = 2; node.role = "Boat VM" }
         if up && s.flows is .Some(flows) { node.link = flows.link(.Machine(m.id.clone())) }
@@ -43,7 +44,7 @@ priv fn map_nodes(f: ftll.protocol.machine.Fleet, s: MachinesArea) -> Vec<FleetN
     for d in f.devices {
         if d.role != .Client || d.status != .Active { continue }
         let you = f.you == .Some(d.id.clone())
-        let node = FleetNode { label: d.name.clone(), role: if you { "You are here · Viewer" } else { "Viewer" }, rank: if you { 4 } else { 3 }, online: d.links > 0, icon: 4 }
+        let node = FleetNode { key: if you { "viewer" } else { "client-${d.id.value}" }, label: d.name.clone(), role: if you { "You are here · Viewer" } else { "Viewer" }, rank: if you { 4 } else { 3 }, online: d.links > 0, icon: 4 }
         if you { viewer = true }
         // A traffic sample can outlive the last authenticated connection.
         if node.online && s.flows is .Some(flows) {
@@ -53,7 +54,7 @@ priv fn map_nodes(f: ftll.protocol.machine.Fleet, s: MachinesArea) -> Vec<FleetN
     }
     // Non-admin viewers receive their own link without the device roster.
     if !viewer && !f.admin && f.you.is_some() && s.flows is .Some(flows) && flows.link(.Viewer) is .Some(link) {
-        nodes.push(FleetNode { label: "This device", role: "You are here · Viewer", rank: 4, online: true, icon: 4, link: .Some(link.clone()) })
+        nodes.push(FleetNode { key: "viewer", label: "This device", role: "You are here · Viewer", rank: 4, online: true, icon: 4, link: .Some(link.clone()) })
     }
     nodes.sort_by { a,b =>
         if a.rank == b.rank { std.text.cmp(a.label,b.label) }
@@ -74,9 +75,27 @@ priv fn map_nodes(f: ftll.protocol.machine.Fleet, s: MachinesArea) -> Vec<FleetN
 // Only recompute when the feed or filters change. Quiet turns do no link scans.
 priv fn refresh_motion(mut s: MachinesArea) {
     s.moving = false
+    if s.page != .Map { return }
     let .Some(fleet) = s.fleet else { return }
-    if s.flows.is_none() { return }
-    for node in map_nodes(fleet,s) {
+    let nodes = map_nodes(fleet,s)
+    // Keep survivors in the same slots across renames, role changes and joins.
+    let occupied: Set<u64> = Set.new()
+    let next: Map<str,u64> = Map.new()
+    for node in nodes {
+        if s.slots.lookup(node.key) is .Some(slot) {
+            next.insert(node.key.clone(),slot)
+            occupied.insert(slot)
+        }
+    }
+    let free = 1u64
+    for node in nodes {
+        if node.key.is_empty() || next.lookup(node.key).is_some() { continue }
+        while occupied.contains(free) { free += 1 }
+        next.insert(node.key.clone(),free)
+        free += 1
+    }
+    s.slots = move next
+    for node in nodes {
         let .Some(link) = node.link else { continue }
         for rate in link.rates { if rate.bytes() > 0 { s.moving = true; return } }
     }
@@ -100,32 +119,22 @@ priv fn fleet_dot(mut ctx: Vec<ui.engine.TriInst>, point: ui.canvas.Pt, radius: 
     ctx.push(ui.engine.tri_solid(a.x,a.y,c.x,c.y,d.x,d.y,color,1.0,ui.engine.NO_CLIP,0))
 }
 
-priv fn fleet_point(i: u64, count: u64, size: ui.Size, s: MachinesArea) -> ui.canvas.Pt {
+priv fn fleet_point(node: FleetNode, size: ui.Size, s: MachinesArea) -> ui.canvas.Pt {
     let x = size.w*0.5+s.pan_x
     let y = size.h*0.46+s.pan_y
-    if i == 0 { return ui.canvas.Pt.new(x, y) }
-    // Stagger small fleets to leave the Construct and its caption clear.
-    let n = count-1
-    let a = (i.to_f32()-0.5)*6.2831853/n.to_f32()-0.7853982
-    let dx = std.f32.cos(a)
-    let dy = std.f32.sin(a)
-    if n == 1 { dx = 0.93; dy = -0.7 }
-    if n == 2 { dx = if i == 1 { -0.93 } else { 0.93 }; dy = if i == 1 { -0.65 } else { 0.72 } }
-    if n == 3 { dx = if i == 2 { 0.82 } else { -0.82 }; dy = if i == 3 { 0.75 } else { -0.65 } }
-    if n == 4 {
-        let xs: [f32;4] = [-0.67,-0.74,0.63,0.71]
-        let ys: [f32;4] = [-0.76,0.88,-0.77,0.77]
-        dx = xs[i-1]; dy = ys[i-1]
-    }
-    if n == 5 {
-        let xs: [f32;5] = [0.78,-0.86,-0.82,0.82,0.93]
-        let ys: [f32;5] = [-0.84,-0.54,0.8,0.93,0.0]
-        dx = xs[i-1]; dy = ys[i-1]
-    }
-    if n == 6 {
-        let xs: [f32;6] = [-0.82,0.82,-0.93,-0.82,0.82,0.93]
-        let ys: [f32;6] = [-0.93,-0.93,0.0,0.93,0.93,0.0]
-        dx = xs[i-1]; dy = ys[i-1]
+    let .Some(slot) = s.slots.lookup(node.key) else { return ui.canvas.Pt.new(x,y) }
+    let dx = 0.0
+    let dy = 0.0
+    if slot <= 6 {
+        let xs: [f32;6] = [-0.82,0.82,-0.82,0.82,-0.93,0.93]
+        let ys: [f32;6] = [-0.87,0.87,0.87,-0.87,0.0,0.0]
+        dx = xs[slot-1]; dy = ys[slot-1]
+    } else {
+        let ring = (slot-7)/10
+        let angle = ((slot-7)%10).to_f32()*0.62831853+0.31415926
+        let radius = 1.55+ring.to_f32()*0.6
+        dx = std.f32.cos(angle)*radius
+        dy = std.f32.sin(angle)*radius
     }
     ui.canvas.Pt.new(x+(size.w*0.5-94.0)*s.zoom*dx, y+(size.h*0.46-74.0)*s.zoom*dy)
 }
@@ -139,7 +148,7 @@ priv fn machine_rate(n: u64) -> str {
 
 priv fn map_links(mut ctx: Vec<ui.engine.TriInst>, nodes: Vec<FleetNode>, t: ftll.design.Theme, size: ui.Size, s: MachinesArea) {
     let tick = s.tick
-    let center = fleet_point(0, nodes.len(), size, s)
+    let center = fleet_point(nodes[0], size, s)
     let phase = (tick%48).to_f32()/48.0
     let budget: u64 = 2000
     for j in 0..360 {
@@ -153,7 +162,7 @@ priv fn map_links(mut ctx: Vec<ui.engine.TriInst>, nodes: Vec<FleetNode>, t: ftl
         let node = nodes[i]
         let route = if node.link is .Some(link) && link.route.is_some() { link.route } else { node.route }
         let relay = route is .Some(.Relayed) || route is .Some(.RelayedN0) || route is .Some(.RelayedCommander)
-        let arm = ftll.design.fit_arm(center, fleet_point(i, nodes.len(), size, s), relay)
+        let arm = ftll.design.fit_arm(center, fleet_point(node, size, s), relay)
         let ink = if !node.online || route.is_none() { t.ink3 } else if relay { t.series(3) } else { t.live }
         for j in 10..56 {
             if relay && j%4 >= 2 { continue }
@@ -167,6 +176,16 @@ priv fn map_links(mut ctx: Vec<ui.engine.TriInst>, nodes: Vec<FleetNode>, t: ftl
             for direction in 0..2 {
                 let bytes = if direction == 0 { rate.out_bytes } else { rate.in_bytes }
                 if bytes == 0 { continue }
+                if !t.reduced_motion && budget >= 16 {
+                    let u = if direction == 0 { phase } else { 1.0-phase }
+                    let pulse = arm.point(0.17+0.68*u)
+                    let radius = 3.0+phase*8.0
+                    for j in 0..16 {
+                        let a = j.to_f32()*0.3926991
+                        fleet_dot(mut ctx,ui.canvas.Pt.new(pulse.x+radius*std.f32.cos(a),pulse.y+radius*std.f32.sin(a)),1.0,color.with_alpha(0.8*(1.0-phase)))
+                    }
+                    budget -= 16
+                }
                 let count = std.num.min(budget, 4+std.num.min(28, bytes/50000))
                 budget -= count
                 for j in 0..count {
@@ -219,7 +238,7 @@ priv fn machine_map(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
         }
         for i in 0..nodes.len() {
             let node = nodes[i]
-            let p = fleet_point(i, nodes.len(), size, s)
+            let p = fleet_point(node, size, s)
             if p.x < -88.0 || p.y < -68.0 || p.x > size.w+88.0 || p.y > size.h+68.0 { continue }
             let width = if i == 0 { 158.0 } else { 68.0 }
             let pad = ui.Insets { left: std.num.max(0.0, p.x-88.0), top: std.num.max(0.0, p.y-width*0.46) }
@@ -239,7 +258,7 @@ priv fn machine_map(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
             if node.link is .Some(link) && link.flowing() {
                 let total: u64 = 0
                 for r in link.rates { total += std.num.min(std.u64.MAX-total, r.bytes()) }
-                let mid = fleet_point(0, nodes.len(), size, s)
+                let mid = fleet_point(nodes[0], size, s)
                 v.col("rate-$i", ui.Box { pad: ui.Insets { left: (p.x+mid.x)*0.5-32.0, top: (p.y+mid.y)*0.5-12.0 } }) { mut v =>
                     ftll.design.chip(mut v, t, "value", machine_rate(total), .Rest, "", true)
                     v.on_click(.Machines(.Inspect(link.peer.clone())))

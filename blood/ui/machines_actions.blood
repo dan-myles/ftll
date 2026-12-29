@@ -28,7 +28,6 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
     let t = app.theme
     match s.page {
         .Pair => {
-            ftll.design.label(mut v, t, "title", "Pair a machine", ftll.design.BRAND_PAGE_TITLE, t.ink)
             ftll.design.paragraph(mut v, t, "instructions", "Open the link in FTLL on the other machine. Keep it private. Compare the six words on both machines before approving.", t.ink2)
             ftll.design.tabs(mut v, t, "role", ["Thread satellite", "Build machine", "Client", "Custom"], s.pair_mode) { index => .Machines(.PairMode(index)) }
             if s.pair_mode == 3 {
@@ -43,24 +42,26 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
             }
             if s.pairing is .Some(p) {
                 if p.warning is .Some(w) { ftll.design.paragraph(mut v, t, "warning", w, t.failure) }
-                if s.code is .Some(code) { ftll.design.qr(mut v, t, "qr", code) }
+                if s.code is .Some(code) {
+                    v.col("scan",ui.Box { align: .Center }) { mut v => ftll.design.qr(mut v, t, "qr", code) }
+                }
                 ftll.design.link_text(mut v, t, "link", p.link)
                 machine_button(mut v, t, "copy", "Copy pairing link", .Copy)
             }
-            machine_button(mut v, t, "generate", "Create pairing link", .Submit)
+            machine_button(mut v, t, "generate", if s.pairing.is_some() { "Create another link" } else { "Create pairing link" }, .Submit)
             pending_machines(f, t, mut v)
         }
         .Rename => {
-            ftll.design.label(mut v, t, "title", "Rename machine", ftll.design.BRAND_PAGE_TITLE, t.ink)
             ftll.design.field(mut v, t, "label", "Leave blank to use the host name", s.edit) { move value => .Machines(.Edit(move value)) }
             machine_button(mut v, t, "save", "Save name", .Submit)
         }
         .Ssh => {
-            ftll.design.label(mut v, t, "title", "Add over SSH", ftll.design.BRAND_PAGE_TITLE, t.ink)
             ftll.design.field(mut v, t, "host", "user@host", s.edit) { move value => .Machines(.Edit(move value)) }
             v.row("options", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.label(mut v, t, "install", "Install background agent", ftll.design.TEXT_UI, t.ink2)
                 ftll.design.switch(mut v, t, "service", "Install background agent", s.install, .Machines(.Install))
+            }
+            v.row("binary-option", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.label(mut v, t, "copy", "Copy FTLL if needed", ftll.design.TEXT_UI, t.ink2)
                 ftll.design.switch(mut v, t, "binary", "Copy FTLL if needed", s.copy_binary, .Machines(.CopyBinary))
             }
@@ -138,7 +139,8 @@ priv fn pending_machines(f: ftll.protocol.machine.Fleet, t: ftll.design.Theme, m
                 ask_machine(mut v, t, "deny", "Deny", "Deny ${d.name}?", "This cancels the pairing request.", .Machine(.DeviceRevoke { device: d.id.clone() }))
                 if d.phrase is .Some(words) && !words.is_empty() {
                     let scopes = [scope.name() for scope in d.scopes]
-                    ask_machine(mut v, t, "allow", "Compare phrase", "Approve ${d.name}?", "Only approve if both screens show “$words”. Requested access: ${std.text.join(scopes,", ")}.", .Machine(.DeviceApprove { device: d.id.clone(), scopes: .Some(d.scopes.clone()) }))
+                    let access = if scopes.is_empty() { if d.role == .Satellite { "This satellite will join your fleet." } else { "This client will connect to the Construct." } } else { "Requested access · ${std.text.join(scopes,", ")}." }
+                    ask_machine(mut v, t, "allow", "Compare phrase", "Approve ${d.name}?", "Only approve if both screens show “$words”. $access", .Machine(.DeviceApprove { device: d.id.clone(), scopes: .Some(d.scopes.clone()) }))
                 }
             }
         }
@@ -221,7 +223,7 @@ priv fn still_available(app: App, command: ftll.protocol.Command) -> bool {
             if (action is .Add || action is .Resume) && rental_limit(r).is_some() { return false }
             if action is .Add { size, ttl_secs, provider, .. } {
                 let g = r.provider.guard
-                return provider == r.provider.name && g.sizes.contains(size) && ttl_secs is .Some(ttl) && ttl > 0 && ttl <= g.ttl_max_secs
+                return provider == r.provider.name && g.sizes.contains(size) && ttl_secs is .Some(ttl) && rental_fits(r.provider, size, ttl)
             }
             for m in r.machines {
                 let same = match action {

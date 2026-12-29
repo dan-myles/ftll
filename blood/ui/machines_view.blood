@@ -37,10 +37,14 @@ pub fn machines_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     }
 }
 
+priv fn machine_form(page: MachinePage) -> bool { page == .Rename || page == .Ssh || page == .Pair }
+
 priv fn machine_review(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let s = app.machines
-    let title = if s.change is .Some(c) { c.title.clone() } else { "Add a Boat machine" }
+    let title = if s.change is .Some(c) { c.title.clone() } else {
+        match s.page { .Pair => "Pair a machine", .Ssh => "Add over SSH", .Rename => "Rename machine", _ => "Add a Boat machine" }
+    }
     v.col("review", ui.Box { gap: ftll.design.SPACE_X5, pad: ui.Insets.all(ftll.design.SPACE_X6) }) { mut v =>
         v.row("heading", ui.Box { align: .Center }) { mut v =>
             v.text_box("title",title,.Fill,.Hug,v.style(ui.Style { color: .Some(t.ink), font: t.font(ftll.design.TEXT_TITLE) }))
@@ -49,6 +53,10 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
         if s.change is .Some(c) {
             v.scroll("body",ui.Box { max_h: std.num.max(82.0,v.height()-214.0) }) { mut v =>
                 let detail = c.detail.clone()
+                if c.command is .Provision(.Add) && s.fleet is .Some(f) && f.rent is .Some(r) {
+                    let p = r.provider
+                    detail.push(" ${machine_cost(rental_remaining(p))} left of ${machine_cost(p.guard.monthly_cap_micro_dollars)} this month before pending reservations.")
+                }
                 if c.command is .Machine(.DeviceRevoke { device }) && s.fleet is .Some(f) {
                     for d in f.devices {
                         if d.id != device || d.status != .Active { continue }
@@ -65,6 +73,14 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
             }
         } else if s.page == .AddRent && s.fleet is .Some(f) {
             rental_form(app,f,mut v)
+        } else if machine_form(s.page) && s.fleet is .Some(f) {
+            v.scroll("form",ui.Box { max_h: std.num.max(96.0,v.height()-176.0) }) { mut v =>
+                v.col("content",ui.Box { gap: ftll.design.SPACE_X4 }) { mut v =>
+                    if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"error",s.error,t.failure) }
+                    if s.pending != 0 { ftll.design.label(mut v,t,"pending","Waiting for the Construct…",ftll.design.TEXT_UI,t.ink2) }
+                    machine_actions(app,f,mut v)
+                }
+            }
         }
     }
     v.describe_dialog()
@@ -81,7 +97,7 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
     if s.page == .Rent || s.page == .AddRent { rental_view(app, f, mut v); return }
     if s.page == .Builds || s.page == .Devices { activity_page(app, f, mut v); return }
     if s.page == .Map { machine_map(app, f, mut v); return }
-    if s.page != .Hosts { machine_actions(app, f, mut v); return }
+    if s.page == .Versions { machine_actions(app, f, mut v); return }
     if !s.selected.is_empty() {
         machine_button(mut v, t, "overview", "All machines", .Page(.Hosts))
         for entry in f.machines {
@@ -105,7 +121,7 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
     v.row("section", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.heading(mut v, t, "title", "Machines")
         machine_button(mut v, t, "versions", "Versions", .Page(.Versions))
-        if f.rent.is_some() && f.admin { machine_button(mut v, t, "rent", "Rented machines", .Page(.Rent)) }
+        if f.admin { machine_button(mut v, t, "rent", "Rented machines", .Page(.Rent)) }
     }
     if f.machines.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No machines have joined this Construct.", t.ink2) }
     let cols = if v.width() >= 1060.0 { 2u64 } else { 1u64 }
@@ -217,6 +233,7 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
             }
             ftll.design.paragraph(mut v,t,"effect",result,t.ink2)
         }
+        machine_config(app,config,f.admin,mut v)
         if config.deadbolt is .Some(reason) { ftll.design.paragraph(mut v,t,"deadbolt",reason,t.failure) }
     }
     let route = if !online { "Offline" } else if m.route is .Some(r) { r.name() } else { "Online" }

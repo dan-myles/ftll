@@ -178,6 +178,7 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>, screen: ui.Id) {
     v.col("thread", ui.Box { h: .Fill }) { mut v =>
         if tabbed(app, v.width()) { tab_bar(app, mut v) }
         bar(app, mut v)
+        machine_thread_strip(app, mut v)
         connection_banner(app, mut v)
         v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(thread_margin(thread_width(app, v.width())), ftll.design.SPACE_X3) }) { mut v =>
             let search = ftll.design.float_progress(mut v, t, "find-motion", app.find.open)

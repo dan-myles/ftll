@@ -1,5 +1,16 @@
 namespace ftll.protocol.provision
 
+// Shared with the provisioning ledger so the review quotes its exact rate.
+pub fn hourly_micro_dollars(size: str) -> Option<u64> {
+    match size {
+        "small" => .Some(18000)
+        "default" => .Some(36000)
+        "large" => .Some(72000)
+        "xlarge" => .Some(200000)
+        _ => .None
+    }
+}
+
 @derive(std.Json)
 pub struct Guard {
     pub ttl_default_secs: u64,

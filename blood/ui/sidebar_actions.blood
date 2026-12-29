@@ -390,6 +390,12 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         }
         .New(p, worktree) => {
             if app.side.opening.is_some() || p >= app.side.list.projects.len() { return }
+            if app.side.list.projects[p].checkouts.len() > 1 {
+                app.side.setup = SideSetup {}
+                app.side.edit = ""
+                app.side.menu = .Workspace(p)
+                return
+            }
             let project = app.side.list.projects[p].id.clone()
             let serial = area_request(mut app, .Side, .Core(.ThreadCreate { project: move project, workspace: if worktree { .NewWorktree {} } else { .Local } }))
             app.side.opening = .Some(serial)

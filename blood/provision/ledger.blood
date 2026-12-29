@@ -19,13 +19,8 @@ pub fn defaults() -> ftll.protocol.provision.Guard {
 }
 
 priv fn rate(size: str) -> u64 fails { ftll.construct.Rejected } {
-    match size {
-        "small" => 18000
-        "default" => 36000
-        "large" => 72000
-        "xlarge" => 200000
-        _ => fail refuse("Unknown Boat size.")
-    }
+    let .Some(price) = ftll.protocol.provision.hourly_micro_dollars(size) else { fail refuse("Unknown Boat size.") }
+    price
 }
 
 pub fn set_guard(db: ftll.store.Db, guard: ftll.protocol.provision.Guard) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {

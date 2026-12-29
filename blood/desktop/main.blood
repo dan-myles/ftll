@@ -415,7 +415,7 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
                     if wordmark is .Some(pixels) { desk.pages[i].state.wordmark = ftll.design.upload(mut w, pixels) }
                     redraw = true
                 }
-                if !live && (args.contains("fleet-devices-preview") || args.contains("fleet-device-focus")) && sample_screens(mut desk.pages[i].state,mut w,root) { redraw = true }
+                if !live && (args.contains("fleet-devices-preview") || args.contains("fleet-device-focus") || args.contains("fleet-thread-device")) && sample_screens(mut desk.pages[i].state,mut w,root) { redraw = true }
                 if machine_images(mut desk.pages[i].state,mut w,images) { redraw = true }
                 if setup_images(mut desk.pages[i], root, illustrations_in, mut w) { redraw = true }
                 if ftll.ui.area_window(mut desk.pages[i].state, mut w) { redraw = true }
@@ -489,8 +489,20 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
             return 0
         }
         for event in desktop_events(registered == 0, windows != r.open_count(), probe) {
-            let action: Action = if event == "new-window" { .Open(focused) }
-                else if event.starts_with("/") { .Page { id: focused, msg: .Drop(event.clone()) } }
+            if event is .Pinch(handle, amount) {
+                for i in 0..desk.pages.len() {
+                    let id = desk.pages[i].id
+                    if r.window_handle(id) != handle || !desk.pages[i].state.machines.active || desk.pages[i].state.machines.page != .Map { continue }
+                    let msg = Action.Page { id, msg: .Machines(.Pinch(amount)) }
+                    let _ = r.send(mut desk, id, move msg, |mut state, move action, mut cmds| route(mut state, move action, mut cmds))
+                    r.wake_now()
+                    break
+                }
+                continue
+            }
+            let .Text(value) = event else { continue }
+            let action: Action = if value == "new-window" { .Open(focused) }
+                else if value.starts_with("/") { .Page { id: focused, msg: .Drop(value.clone()) } }
                 else { continue }
             let _ = r.send(mut desk, focused, move action, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
             r.wake_now()

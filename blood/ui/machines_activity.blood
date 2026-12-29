@@ -22,7 +22,9 @@ priv fn activity_page(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<M
             }
             if f.admin && m.status == .Online {
                 for c in h.capabilities {
+                    if c.state == .Installing { ftll.design.label(mut v,t,"install-${c.key}","Installing ${c.key}…",ftll.design.TEXT_UI,t.ink2) }
                     if c.state != .Unavailable && c.state != .Failed { continue }
+                    if c.reason is .Some(reason) { ftll.design.paragraph(mut v,t,"issue-${c.key}",reason,t.failure) }
                     if c.key != "simlock" && c.key != "baku" { continue }
                     let tool: ftll.protocol.fleet.Tool = if c.key == "simlock" { .Simlock } else { .Baku }
                     ask_machine(mut v, t, c.key, "Install ${c.key}", "Install ${c.key} on ${m.display_name()}?", "FTLL will download and run the installer on this machine.", .Fleet(.Setup { machine: m.id.clone(), tool }))

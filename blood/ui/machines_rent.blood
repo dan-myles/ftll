@@ -39,6 +39,16 @@ priv fn rental_limit(r: ftll.protocol.provision.Rent) -> Option<str> {
     .None
 }
 
+priv fn rental_remaining(p: ftll.protocol.provision.Provider) -> u64 {
+    let cap = p.guard.monthly_cap_micro_dollars
+    if cap > p.spent_micro_dollars { cap - p.spent_micro_dollars } else { 0 }
+}
+
+priv fn rental_fits(p: ftll.protocol.provision.Provider, size: str, seconds: u64) -> bool {
+    let .Some(rate) = ftll.protocol.provision.hourly_micro_dollars(size) else { return false }
+    seconds > 0 && seconds <= p.guard.ttl_max_secs && seconds <= 2592000 && rate * seconds / 3600 <= rental_remaining(p)
+}
+
 priv fn review_rental(mut s: MachinesArea) {
     let .Some(f) = s.fleet else { return }
     let .Some(r) = f.rent else { return }
@@ -56,11 +66,12 @@ priv fn review_rental(mut s: MachinesArea) {
         return
     }
     let extension = if guard.auto_extend { "Busy machines can extend automatically." } else { "Automatic extension is off." }
-    let cost = machine_cost(guard.monthly_cap_micro_dollars)
+    let .Some(rate) = ftll.protocol.provision.hourly_micro_dollars(form.size) else { s.error = "No hourly rate for this size. Choose another size."; return }
+    if !rental_fits(p, form.size, form.duration) { s.error = "This rental exceeds the remaining budget. Choose a shorter duration or smaller size."; return }
     let account = p.account.clone() ?? p.name.clone()
     let jobs = std.text.join(form.duties,", ")
-    let billing = if p.name == "mock" { "The mock provider won’t charge you." } else { "The provider will charge $account. No price estimate is available." }
-    let desc = "This creates a ${form.size} machine on ${p.name} for ${rental_time(form.duration)} to run $jobs. $billing $extension The monthly cap is $cost."
+    let billing = if p.name == "mock" { "The mock provider won’t charge you." } else { "The provider will charge $account." }
+    let desc = "${form.size} on ${p.name} for $jobs · ${machine_cost(rate)}/hour. Auto-stop after ${rental_time(form.duration)} (estimated ${machine_cost(rate * form.duration / 3600)}). $extension $billing"
     let command: ftll.protocol.Command = .Provision(.Add { provider: p.name.clone(), name: .Some(name.clone()), size: form.size.clone(), ttl_secs: .Some(form.duration), duties: form.duties.clone() })
     s.error = ""
     s.change = .Some(MachineChange { action: "Rent machine", title: "Rent $name?", detail: desc, command })
@@ -69,7 +80,7 @@ priv fn review_rental(mut s: MachinesArea) {
 priv fn rental_view(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg>) {
     let t = app.theme
     ftll.design.label(mut v, t, "title", "Rented machines", ftll.design.BRAND_PAGE_TITLE, t.ink)
-    let .Some(r) = f.rent else { ftll.design.paragraph(mut v, t, "unknown", "No provider status received.", t.ink2); return }
+    let .Some(r) = f.rent else { ftll.design.paragraph(mut v, t, "unknown", "Renting is unavailable. The Construct has not reported a provider.", t.ink2); return }
     let p = r.provider
     let g = p.guard
     let cost = machine_cost(p.spent_micro_dollars)

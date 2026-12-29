@@ -73,6 +73,9 @@ pub extern service Cocoa {
     fn attached(obj: Object, key: Selector) -> Object = "objc_getAssociatedObject"
     fn class_of(obj: Object) -> Class = "object_getClass"
     fn method(cls: Class, sel: Selector, imp: u64, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    @objc("magnification") fn magnification(obj: Object) -> f64
+    @objc("window") fn event_window(obj: Object) -> Object
+    @c_symbol("ftll_magnify") fn magnify() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("ftll_enter") fn enter() -> std.ffi.CFn<fn(Object, Selector, Object) -> u64>
     @c_symbol("ftll_drop") fn drop() -> std.ffi.CFn<fn(Object, Selector, Object) -> u8>
     @c_symbol("ftll_dock") fn dock() -> std.ffi.CFn<fn(Object, Selector, Object) -> Object>
@@ -84,6 +87,15 @@ priv fn ns(s: std.ffi.CStr) -> Object needs { Cocoa } { Cocoa.text(Cocoa.string(
 priv fn queue() -> Object needs { Cocoa } {
     Cocoa.attached(app_object(), Cocoa.sel_register(c"ftllEvents"))
 }
+
+// Keep the NSEvent in the main-thread queue until the runner can match the
+// originating window. Focus may already have moved to a different view.
+@c_fn("ftll_magnify")
+pub fn magnify_map(_receiver: Object, _cmd: Selector, event: Object) {
+    provide { Cocoa } { Cocoa.push(queue(), event) }
+}
+
+priv enum DesktopEvent { Text(str), Pinch(u64, f32) }
 
 @c_fn("ftll_enter")
 pub fn enter_files(_receiver: Object, _cmd: Selector, info: Object) -> u64 {
@@ -140,13 +152,16 @@ priv fn install_menus() -> bool needs { Cocoa } {
     }
     Cocoa.attach(app, selector, menu, 1)
     let .Some(win) = Cocoa.get_class(c"UiWinDelegate") else { return false }
+    if Cocoa.get_class(c"UiMetalView") is .Some(metal) {
+        let _ = Cocoa.method(metal, Cocoa.sel_register(c"magnifyWithEvent:"), Cocoa.magnify().raw(), c"v@:@")
+    }
     let enter = Cocoa.enter().raw()
     let drop = Cocoa.drop().raw()
     Cocoa.method(win, Cocoa.sel_register(c"draggingEntered:"), enter, c"Q@:@") != 0 &&
         Cocoa.method(win, Cocoa.sel_register(c"performDragOperation:"), drop, c"B@:@") != 0
 }
 
-priv fn desktop_events(first: bool, changed: bool, probe: bool) -> Vec<str> needs { std.sys.Stdio, Cocoa } {
+priv fn desktop_events(first: bool, changed: bool, probe: bool) -> Vec<DesktopEvent> needs { std.sys.Stdio, Cocoa } {
     let pool = Cocoa.pool()
     defer Cocoa.drain(pool)
     if first && !install_menus() { std.sys.Stdio.eprintln("AppKit integration unavailable") }
@@ -165,10 +180,18 @@ priv fn desktop_events(first: bool, changed: bool, probe: bool) -> Vec<str> need
         let app = app_object()
         Cocoa.activate(Cocoa.dock_menu(Cocoa.delegate(app), app), 0)
     }
-    let events: Vec<str> = []
+    let events: Vec<DesktopEvent> = []
     if pending.raw != 0 {
         for i in 0..Cocoa.count(pending) {
-            events.push(Cocoa.bytes(Cocoa.get(pending, i)).to_str() ?? "")
+            let event = Cocoa.get(pending, i)
+            if Cocoa.instance(event, Cocoa.string()) != 0 {
+                events.push(.Text(Cocoa.bytes(event).to_str() ?? ""))
+            } else if Cocoa.get_class(c"UiWinDelegate") is .Some(cls) {
+                let target = Cocoa.delegate(Cocoa.event_window(event))
+                if Cocoa.instance(target, cls) != 0 {
+                    events.push(.Pinch(Cocoa.handle(target), Cocoa.magnification(event).to_f32()))
+                }
+            }
         }
         Cocoa.clear(pending)
     }

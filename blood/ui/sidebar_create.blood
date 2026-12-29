@@ -23,6 +23,20 @@ priv fn side_can_move(s: SideList, p: u64) -> bool {
     false
 }
 
+priv fn thread_host_issue(app: App, id: ftll.protocol.MachineId) -> str {
+    let .Some(f) = app.machines.fleet else { return "Waiting for fleet" }
+    for e in f.machines {
+        if e.machine.id != id { continue }
+        if e.machine.status != .Online { return "Offline" }
+        if e.host is .Some(h) {
+            if h.roles.cordon ?? false { return "Draining" }
+            if !h.roles.threads { return "Threads off" }
+        }
+        return ""
+    }
+    "Unavailable"
+}
+
 priv fn side_machines(app: App, mut v: ui.View<Msg>, owner: Option<u64>) {
     let seen: Set<str> = Set.new()
     let selected = app.side.setup.machine
@@ -42,7 +56,13 @@ priv fn side_machines(app: App, mut v: ui.View<Msg>, owner: Option<u64>) {
             if seen.len() == 1 {
                 side_link(mut v, app.theme, "auto", "Automatic", .Machine(.None), ftll.design.GLYPH_FOLDER, if selected.is_none() { "✓" } else { "" })
             }
-            side_link(mut v, app.theme, "machine-${machine.value}", machine.value, .Machine(.Some(machine.clone())), ftll.design.GLYPH_FOLDER, if selected == .Some(machine.clone()) { "✓" } else { "" })
+            let label = side_machine_name(app, .Some(machine.clone()))
+            let issue = thread_host_issue(app,machine)
+            if owner.is_some() && !issue.is_empty() {
+                ftll.design.row(mut v,app.theme,"machine-${machine.value}",label,ftll.design.Row { meta: issue })
+                continue
+            }
+            side_link(mut v, app.theme, "machine-${machine.value}", label, .Machine(.Some(machine.clone())), ftll.design.GLYPH_FOLDER, if selected == .Some(machine.clone()) { "✓" } else { "" })
         }
     }
 }
@@ -67,6 +87,14 @@ priv fn side_workspace_menu(app: App, mut v: ui.View<Msg>, owner: u64) {
 
 priv fn side_workspace(mut app: App, owner: u64, worktree: bool) {
     if app.side.opening.is_some() || app.side.menu != .Workspace(owner) { return }
+    if app.side.setup.machine is .Some(id) {
+        let issue = thread_host_issue(app,id)
+        if !issue.is_empty() { app.problem = "$issue. Choose another machine or Automatic."; return }
+        if !(for c in app.side.list.projects[owner].checkouts { if c.machine == id { break true } } else { false }) {
+            app.problem = "The checkout is gone. Choose another machine or Automatic."
+            return
+        }
+    }
     let project = app.side.list.projects[owner].id.clone()
     let workspace: ftll.protocol.WorkspaceChoice = .Local
     if !app.side.setup.members.is_empty() {

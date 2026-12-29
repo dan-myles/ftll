@@ -22,7 +22,9 @@ pub struct MachinesArea {
     credentials: Map<str, Vec<ftll.protocol.credential.Local>> = Map.new()
     art: Vec<ftll.design.Art> = []
     tick: u64 = 0
+    dismissed: str = ""
     moving: bool = false
+    slots: Map<str, u64> = Map.new()
     zoom: f32 = 1.0
     zoom_target: f32 = 1.0
     drag_x: f32 = 0.0
@@ -50,6 +52,7 @@ pub struct MachinesArea {
     error: str = ""
     receipt: str = ""
     change: Option<MachineChange> = .None
+    config: Option<MachineConfig> = .None
     report: Option<ftll.protocol.machine.Diagnosis> = .None
     versions: Option<ftll.protocol.UpdateStatus> = .None
     pairing: Option<ftll.protocol.machine.Pairing> = .None
@@ -70,6 +73,7 @@ pub struct MachinesArea {
 }
 
 pub enum MachinesMsg {
+    DismissMove(str)
     Open(Route)
     Close(Place)
     Command(u32)
@@ -90,11 +94,13 @@ pub enum MachinesMsg {
     Submit
     Copy
     Accounts(ftll.protocol.MachineId)
+    Resolve(ftll.protocol.MachineId,str)
     Diagnose(ftll.protocol.MachineId)
     Log(str)
     UpdateLog(str, ftll.protocol.UpdateTarget)
     BuildHost(str)
     ThreadBuilds
+    Pinch(f32)
     Zoom(f32)
     StartPan
     Pan(f32, f32)
@@ -124,7 +130,8 @@ priv fn stop_machines(mut app: App) {
     if traffic != 0 { area_unfollow(mut app, traffic) }
     let art = std.mem.replace(mut app.machines.art, [])
     let clear_slots = std.mem.replace(mut app.machines.clear_slots, [])
-    app.machines = MachinesArea { art, clear_slots }
+    let dismissed = std.mem.replace(mut app.machines.dismissed,"")
+    app.machines = MachinesArea { art, clear_slots, dismissed }
 }
 
 priv fn machine_page(mut app: App, page: MachinePage) {
@@ -137,6 +144,7 @@ priv fn machine_page(mut app: App, page: MachinePage) {
     close_phones(mut app)
     app.machines.unavailable.clear()
     app.machines.credentials.clear()
+    app.machines.config = .None
     app.machines.report = .None
     app.machines.inspect = .None
     app.machines.active = true
@@ -164,6 +172,7 @@ priv fn machine_page(mut app: App, page: MachinePage) {
         app.machines.subscription = id
     }
     if page == .Map && traffic == 0 {
+        refresh_motion(mut app.machines)
         let id = area_follow(mut app, .Machines, .SubscribeFlows)
         app.machines.traffic = id
     }
@@ -173,7 +182,7 @@ priv fn machine_page(mut app: App, page: MachinePage) {
 // The sheet shares the Machines page subscription. Dismissing it must leave
 // the page and the current machine intact.
 priv fn machine_sheet(mut app: App) {
-    let open = app.machines.change.is_some() || (app.machines.page == .AddRent && app.machines.fleet.is_some())
+    let open = app.machines.change.is_some() || ((app.machines.page == .AddRent || machine_form(app.machines.page)) && app.machines.fleet.is_some())
     if app.nav.sheet is .Some(sheet) {
         if !open && sheet.area == .Machines { app.nav.sheet = .None }
     } else if open && app.nav.page is .Some(page) && page.area == .Machines {
@@ -184,9 +193,17 @@ priv fn machine_sheet(mut app: App) {
 pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cmds<Msg>) {
     defer machine_sheet(mut app)
     match move msg {
+        .DismissMove(id) => app.machines.dismissed = move id
         .Open(route) => machine_page(mut app, machine_path(route.path))
         .Close(.Sheet) => {
             app.machines.change = .None
+            if machine_form(app.machines.page) {
+                app.machines.page = .Hosts
+                app.machines.pairing = .None
+                app.machines.code = .None
+                app.machines.edit = ""
+                app.machines.error = ""
+            }
             if app.machines.page == .AddRent { app.machines.page = .Rent; app.machines.error = "" }
         }
         .Close(_) => stop_machines(mut app)
@@ -279,6 +296,13 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
         }
         .Copy => { if app.machines.pairing is .Some(p) && p.expires > app.now_ms { app.clipboard = .Some(p.link.clone()) } }
         .Accounts(id) => machine_request(mut app, .Account(.Local { machine: move id }))
+        .Resolve(id,hash) => {
+            if app.machines.pending != 0 { return }
+            app.machines.config = .Some(MachineConfig { id: id.value.clone(), wanted: move hash })
+            if app.machines.fleet is .Some(f) && config_current(app.machines,f) {
+                machine_request(mut app,.Config(.Resolve { machine: .Some(move id), project: .None }))
+            }
+        }
         .Diagnose(id) => machine_request(mut app, .Machine(.Diagnose { machine: .Some(move id) }))
         .UpdateLog(version, target) => {
             if app.machines.pending != 0 { return }
@@ -301,6 +325,13 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             app.machines.error = ""
             app.machines.lease = move id
             let _ = sync_phones(mut app)
+        }
+        .Pinch(amount) => {
+            let s = app.machines
+            if !s.active || s.page != .Map || app.preferences.open || app.nav.sheet.is_some() || app.nav.page.is_none() { return }
+            let scale = std.num.clamp(s.zoom * (1.0+amount), 0.5, 2.5)
+            app.machines.zoom = scale
+            app.machines.zoom_target = scale
         }
         .Zoom(amount) => {
             if amount == 0.0 { app.machines.zoom_target = 1.0; app.machines.pan_x = 0.0; app.machines.pan_y = 0.0 }
@@ -387,7 +418,9 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
                 app.machines.report = .None
                 app.machines.credentials.clear()
             }
+            if !config_current(app.machines,value) { app.machines.config = .None }
             if !value.admin { app.machines.credentials.clear() }
+            for transfer in value.moves { app.side.list.transfer(transfer) }
             app.machines.fleet = .Some(value.clone())
             refresh_motion(mut app.machines)
         }
@@ -428,6 +461,8 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
         .Reply(id, reply) if id == s.pending => {
             app.machines.pending = 0
             match reply {
+                .Transfer(.Moving { transfer }) => app.side.list.transfer(transfer)
+                .Config(.Effective { effective }) => resolved_config(mut app.machines,effective)
                 .Account(.Local { machine, credentials }) => {
                     if app.machines.selected == machine.value && app.machines.fleet is .Some(f) && f.admin {
                         app.machines.credentials.insert(machine.value.clone(), credentials.clone())
@@ -500,12 +535,12 @@ priv fn machines_area_apply(mut app: App, event: ftll.protocol.Event) {
 }
 
 priv fn machines_area_prepare(mut app: App, _host: u64, _width: f32, _height: f32) -> bool {
-    if app.machines.active && app.connection == "Disconnected" && app.machines.fleet.is_some() {
+    if app.connection == "Disconnected" && (app.machines.fleet.is_some() || !app.machines.error.is_empty()) {
         close_phones(mut app)
         let clear_slots = std.mem.replace(mut app.machines.clear_slots, [])
         let art = std.mem.replace(mut app.machines.art, [])
         let s = app.machines
-        app.machines = MachinesArea { active: true, page: if s.page == .AddRent { .Rent } else { s.page }, subscription: s.subscription, traffic: s.traffic, art, clear_slots }
+        app.machines = MachinesArea { active: s.active, page: if s.page == .AddRent { .Rent } else { s.page }, subscription: s.subscription, traffic: s.traffic, art, clear_slots }
         return true
     }
     if app.machines.pairing is .Some(p) && p.expires <= app.now_ms {
@@ -522,6 +557,7 @@ priv fn machines_area_window(mut app: App, mut window: ui.Window) -> bool needs 
         for slot in app.machines.clear_slots { window.clear_external(slot) }
         app.machines.clear_slots.clear()
     }
+    watch_thread_machines(mut app)
     if !app.machines.active { return false }
     if app.connection == "Disconnected" && app.nav.sheet is .Some(sheet) && sheet.area == .Machines { app.nav.sheet = .None; return true }
     let shown = !app.preferences.open && app.nav.sheet.is_none() && app.nav.page is .Some(page) && page.area == .Machines

@@ -1,0 +1,66 @@
+namespace ftll.ui
+
+// The protocol reports the applied hash, not the contents of the old bundle.
+// Keep only names and origins from the current resolution. Values may be private.
+pub struct MachineConfig {
+    id: str
+    wanted: str
+    entries: Vec<(str,str)> = []
+    overrides: Vec<str> = []
+    missing: Vec<str> = []
+    ready: bool = false
+}
+
+priv fn config_current(s: MachinesArea, f: ftll.protocol.machine.Fleet) -> bool {
+    let .Some(diff) = s.config else { return false }
+    if !f.admin || diff.id != s.selected { return false }
+    for e in f.machines {
+        if e.machine.id.value == diff.id && e.config is .Some(c) { return !c.in_sync && c.wanted_hash == diff.wanted }
+    }
+    false
+}
+
+priv fn resolved_config(mut s: MachinesArea, value: ftll.protocol.config.Effective) {
+    let .Some(f) = s.fleet else { return }
+    if !config_current(s,f) { return }
+    let .Some(view) = std.mem.replace(mut s.config,.None) else { return }
+    for row in value.items {
+        let origin = match row.scope { .Global => "Global", .Project => "Project", .Machine => "Machine" }
+        let via = if row.defined_in == row.loadout { "" } else { " via ${row.loadout}" }
+        view.entries.push((row.item.reference(), "$origin · ${row.defined_in}$via"))
+    }
+    view.overrides = value.overridden.clone()
+    view.missing = value.missing_secrets.clone()
+    view.ready = true
+    s.config = .Some(move view)
+}
+
+priv fn machine_config(app: App, c: ftll.protocol.config.MachineState, admin: bool, mut v: ui.View<Msg>) {
+    let t = app.theme
+    if c.applied_at is .Some(at) && at > 0 && at <= app.now_ms {
+        ftll.design.label(mut v,t,"when","Last applied ${(app.now_ms-at)/60000} min ago",ftll.design.TEXT_UI,t.ink2)
+    }
+    if c.error_at is .Some(at) && at > 0 && at <= app.now_ms && c.error.is_some() {
+        ftll.design.label(mut v,t,"failed","Failed ${(app.now_ms-at)/60000} min ago",ftll.design.TEXT_UI,t.failure)
+    }
+    if c.in_sync { return }
+    let facts: Vec<str> = []
+    let kinds = c.items.keys()
+    kinds.sort()
+    for kind in kinds { facts.push("${c.items.lookup(kind) ?? 0} $kind") }
+    if !facts.is_empty() { ftll.design.paragraph(mut v,t,"counts","Wanted · ${std.text.join(facts,", ")}",t.ink2) }
+    if !admin { return }
+    if c.applied_hash is .Some(hash) { ftll.design.paragraph(mut v,t,"applied","Applied hash · $hash",t.ink2,ftll.design.TEXT_FIGURE) }
+    if !c.wanted_hash.is_empty() { ftll.design.paragraph(mut v,t,"wanted","Wanted hash · ${c.wanted_hash}",t.ink2,ftll.design.TEXT_FIGURE) }
+    if app.machines.config is .Some(diff) && diff.ready && diff.id == c.machine.value && diff.wanted == c.wanted_hash {
+        ftll.design.heading(mut v,t,"items","Wanted configuration")
+        ftll.design.paragraph(mut v,t,"note","Only the current configuration is available. FTLL has no item history for the applied revision.",t.ink2)
+        for i in 0..diff.entries.len() {
+            let (title,origin) = diff.entries[i]
+            ftll.design.row(mut v,t,"config-$i",title,ftll.design.Row { detail: origin.clone() })
+        }
+        if diff.entries.is_empty() { ftll.design.paragraph(mut v,t,"none","No items assigned.",t.ink2) }
+        if !diff.overrides.is_empty() { ftll.design.paragraph(mut v,t,"overrides","Overridden · ${std.text.join(diff.overrides,", ")}",t.ink2) }
+        if !diff.missing.is_empty() { ftll.design.paragraph(mut v,t,"missing","Add missing secrets in Settings · ${std.text.join(diff.missing,", ")}",t.failure) }
+    } else { machine_button(mut v,t,"resolve","Show wanted configuration",.Resolve(c.machine.clone(),c.wanted_hash.clone())) }
+}

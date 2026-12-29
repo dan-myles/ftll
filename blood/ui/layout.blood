@@ -212,6 +212,7 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
     if tabbed(app, width) { chrome += ftll.design.SIZE_THREAD_TWO + ftll.design.SIZE_PIXEL }
     if has_checkout(app) { chrome += ftll.design.SIZE_ROW }
     chrome += banner_height(app)
+    chrome += machine_strip_height(app)
     if app.speech.reading.is_some() { chrome += ftll.design.SIZE_BAR }
     if app.find.open { chrome += ftll.design.SIZE_BAR }
     let resized = prepare_terminal(mut app, width - sidebar - panel)

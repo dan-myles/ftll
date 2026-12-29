@@ -1,0 +1,58 @@
+namespace ftll.ui
+
+// Thread views need the same fleet feed for placement and transfer progress.
+// Flow samples and video are still scoped to their visible pages.
+priv fn watch_thread_machines(mut app: App) {
+    if app.machines.active || !app.preferences.remote.live || app.demo || app.machines.fixture { return }
+    if app.connection == "Disconnected" {
+        if app.machines.fleet.is_some() || !app.machines.error.is_empty() { stop_machines(mut app) }
+        return
+    }
+    let s = app.machines
+    let menu = app.side.menu
+    let needed = (app.nav.page.is_none() && !app.thread.value.is_empty()) || menu is .Workspace || menu is .Attach || menu == .Clone || menu == .Create || menu == .Add
+    if !needed {
+        if s.subscription != 0 { stop_machines(mut app) }
+    } else if s.subscription == 0 && s.error.is_empty() && app.connection == "Connected" {
+        let id = area_follow(mut app, .Machines, .SubscribeFleet)
+        app.machines.subscription = id
+    }
+}
+
+priv fn machine_strip_height(app: App) -> f32 {
+    let .Some(i) = app.side.list.index.lookup(app.thread) else { return 0.0 }
+    let row = app.side.list.rows[i]
+    if row.moving is .Some(x) && app.machines.dismissed != x.id { return ftll.design.SIZE_INBOX_ROW }
+    if row.data.machine is .Some(id) && app.machines.fleet is .Some(f) {
+        for e in f.machines { if e.machine.id == id && e.machine.status == .Offline { return ftll.design.SIZE_INBOX_ROW } }
+    }
+    0.0
+}
+
+priv fn machine_thread_strip(app: App, mut v: ui.View<Msg>) {
+    let height = machine_strip_height(app)
+    if height == 0.0 { return }
+    let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
+    let row = app.side.list.rows[i]
+    let t = app.theme
+    v.row("machine-strip", ui.Box { h: .Fixed(height), align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(ftll.design.SPACE_X4,0.0) }) { mut v =>
+        if row.moving is .Some(x) && app.machines.dismissed != x.id {
+            let source = side_machine_name(app, .Some(x.from_.clone()))
+            let target = side_machine_name(app, .Some(x.to.clone()))
+            let detail = match x.step {
+                _ if !x.step.is_over() && app.connection != "Connected" => "Disconnected. Waiting for transfer status…"
+                .Failed => x.error.clone() ?? "Check both machines and try again."
+                .Done if x.carried == .Some(.Brief) => x.note.clone() ?? "Continued from a brief."
+                .Done if x.carried == .Some(.Session) => "Session transferred"
+                _ => x.note.clone() ?? ""
+            }
+            ftll.design.row(mut v,t,"progress","${side_transfer_text(x)} · $source → $target",ftll.design.Row { detail, danger: x.step == .Failed })
+            if x.step == .Failed { ftll.design.button(mut v,t,"review","Review machines",.Machines(.Command(0))) }
+            if x.step.is_over() { icon_button(mut v,t,"dismiss",ftll.design.GLYPH_X,"Dismiss move",.Machines(.DismissMove(x.id.clone()))) }
+        } else {
+            let name = side_machine_name(app,row.data.machine)
+            ftll.design.row(mut v,t,"offline","$name is offline",ftll.design.Row { detail: "Reconnect the machine to continue this thread." })
+            ftll.design.button(mut v,t,"review","Machines",.Machines(.Command(0)))
+        }
+    }
+}
