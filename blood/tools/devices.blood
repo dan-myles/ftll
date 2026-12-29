@@ -1,0 +1,233 @@
+namespace ftll.tools
+
+@derive(std.Json)
+@std.Json(tag: "action", rename_all: "snake_case")
+priv enum DeviceAction {
+    Hosts
+    Status
+    Lease { platform: ftll.protocol.fleet.Platform, model: Option<str> = .None, os: Option<str> = .None, host: Option<str> = .None, physical: bool = false, labels: Vec<str> = [] }
+    Release
+    Run { tool: str, args: Vec<str> = [] }
+}
+
+@derive(std.Json)
+priv struct DeviceHost { host: str, labels: Vec<str>, problems: Vec<str> }
+
+@derive(std.Json)
+priv struct DeviceHosts {
+    hosts: Vec<DeviceHost> = []
+    @std.Json(omit_empty) note: Option<str> = .None
+}
+
+priv struct Candidate {
+    id: str
+    name: str
+    host: ftll.protocol.fleet.Host
+}
+
+priv fn device_hosts(db: ftll.store.Db) -> Vec<Candidate> needs { ftll.store.Sqlite,Router } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let values = ftll.construct.settings(db)?
+    let labels = Router.labels()?
+    let result: Vec<Candidate> = []
+    for machine in ftll.construct.machines(db)? {
+        let .Some(detected) = labels.lookup(machine.id.value) else { continue }
+        let info = ftll.construct.reported_host(values,machine.id,detected)
+        if info.roles.devices {
+            result.push(Candidate { id: machine.id.value.clone(),name: machine.name.clone(),host: move info })
+        }
+    }
+    result
+}
+
+priv fn choose_device(db: ftll.store.Db, hosts: Vec<Candidate>, caller: str, wanted: Option<str>, platform: ftll.protocol.fleet.Platform, labels: Vec<str>) -> str
+    needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let wants: Vec<ftll.protocol.fleet.Want> = []
+    for label in labels { wants.push(ftll.protocol.fleet.Want.parse(label) catch { e => fail invalid(e.message) }) }
+    if platform==.Ios { wants.push(.Has("xcode")); wants.push(.Is { key: "os",value: "macos" }) }
+    else { wants.push(.Has("android-sdk")) }
+    let best: Option<str> = .None
+    let score: i64 = 4
+    let count = std.i64.MAX
+    for h in hosts {
+        if wanted is .Some(name) && h.id!=name { continue }
+        if h.host.roles.cordon==.Some(true) || !ftll.protocol.fleet.matches(wants,h.host.labels) { continue }
+        let rank: i64 = if h.id==caller { 2 } else if h.host.roles.dedicated() { 0 } else { 1 }
+        let held = db.integer("SELECT count(*) FROM device_leases WHERE host=?1",[.Text(h.id.clone())])?
+        if rank<score || (rank==score && held<count) {
+            score = rank
+            count = held
+            best = .Some(h.id.clone())
+        }
+    }
+    if best is .Some(id) { return id.clone() }
+    if wanted is .Some(id) { fail invalid("$id isn't an online device host that can lease this") }
+    if !labels.is_empty() { fail invalid("No online device host has every label asked for; `hosts` lists each one's labels.") }
+    let what = if platform==.Ios { "a Mac with Xcode" } else { "a machine with the Android SDK" }
+    fail invalid("No device host can lease this now. Turn on Devices for $what on the Machines screen.")
+}
+
+priv struct DeviceRow {
+    id: str
+    thread: ftll.protocol.ThreadId
+    host: str
+    ask: ftll.protocol.fleet.DeviceAsk
+    phase: str
+    lease: Option<ftll.protocol.fleet.Lease> = .None
+}
+
+priv fn device_row(db: ftll.store.Db, thread: ftll.protocol.ThreadId) -> Option<DeviceRow> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    for row in db.query("SELECT id,host,ask,phase,lease FROM device_leases WHERE thread=?1",[.Text(thread.value.clone())])? {
+        let ask = std.json.decode<ftll.protocol.fleet.DeviceAsk>(row[2].text()?) catch { _ => fail .Invalid }
+        let found = DeviceRow { id: row[0].text()?,thread: thread.clone(),host: row[1].text()?,ask,phase: row[3].text()? }
+        if row[4] is .Text(json) {
+            let held = std.json.decode<ftll.protocol.fleet.Lease>(json) catch { _ => fail .Invalid }
+            if held.thread!=thread || held.host.value!=found.host || held.id!=found.id { fail .Invalid }
+            found.lease = .Some(move held)
+        }
+        return .Some(move found)
+    }
+    .None
+}
+
+priv fn device_claim(db: ftll.store.Db, thread: ftll.protocol.ThreadId, host: str, ask: ftll.protocol.fleet.DeviceAsk, now: i64) -> DeviceRow
+    needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if device_row(db,thread)? is .Some(row) {
+        if row.phase=="releasing" { fail invalid("This thread is still releasing its device.") }
+        db.commit()?
+        return row.clone()
+    }
+    let next = db.integer("SELECT coalesce((SELECT next FROM device_counters WHERE thread=?1),1)",[.Text(thread.value.clone())])?
+    if next<1 || next>4294967295 { fail .Invalid }
+    let id = ftll.protocol.fleet.lease_id(thread,next.to_u32())
+    let _ = db.execute("INSERT OR REPLACE INTO device_counters(thread,next) VALUES(?1,?2)",[.Text(thread.value.clone()),.Integer(next+1)])?
+    let _ = db.execute("INSERT INTO device_leases(id,thread,host,ask,phase,asked_at) VALUES(?1,?2,?3,?4,'asking',?5)",[.Text(id.clone()),.Text(thread.value.clone()),.Text(host.clone()),.Text(std.json.encode(ask)),.Integer(now)])?
+    db.commit()?
+    DeviceRow { id,thread: thread.clone(),host: host.clone(),ask: ask.clone(),phase: "asking" }
+}
+
+priv fn device_rpc(row: DeviceRow, step: str, command: ftll.protocol.fleet.Device) -> ftll.protocol.fleet.Reply needs { Router } fails { ftll.construct.Rejected } {
+    let reply = Router.satellite(row.host,"${row.id}:$step",.Command(.Device(command.clone())))?
+    std.json.decode<ftll.protocol.fleet.Reply>(reply) catch { _ => fail invalid("Invalid device host reply.") }
+}
+
+priv fn grant_device(db: ftll.store.Db, row: DeviceRow) -> ftll.protocol.fleet.Lease
+    needs { ftll.store.Sqlite,Router } fails { ftll.store.Error,ftll.construct.Rejected } {
+    if row.phase=="held" && row.lease is .Some(leased) { return leased.clone() }
+    if row.phase!="asking" { fail invalid("This device is being released.") }
+    let answer = device_rpc(row,"lease",.Lease { lease: row.id.clone(),thread: row.thread.clone(),ask: row.ask.clone() }) catch {
+        ftll.construct.Rejected { code,message } => {
+            if code!="unreachable" {
+                let _ = db.execute("DELETE FROM device_leases WHERE id=?1 AND phase='asking'",[.Text(row.id.clone())])?
+            }
+            fail ftll.construct.Rejected { code: code.clone(),message: message.clone() }
+        }
+    }
+    let .Leased { lease: held } = answer else { fail invalid("The device host did not confirm the lease.") }
+    if held.host.value!=row.host || held.thread!=row.thread || held.id!=row.id || held.platform!=row.ask.platform { fail refused("The device host returned a different lease.") }
+    let _ = db.execute("UPDATE device_leases SET phase='held',lease=?2 WHERE id=?1 AND phase='asking'",[.Text(row.id.clone()),.Text(std.json.encode(held))])?
+    let .Some(current) = device_row(db,row.thread)? else { fail invalid("The lease has ended.") }
+    if current.id!=row.id || current.phase!="held" { fail invalid("The lease has ended.") }
+    held.clone()
+}
+
+priv fn release_device(db: ftll.store.Db, row: DeviceRow) needs { ftll.store.Sqlite,Router } fails { ftll.store.Error,ftll.construct.Rejected } {
+    if db.execute("UPDATE device_leases SET phase='releasing' WHERE id=?1 AND thread=?2",[.Text(row.id.clone()),.Text(row.thread.value.clone())])?==0 { return }
+    let reply = Router.satellite(row.host,"${row.id}:release",.Command(.Device(.Release { lease: row.id.clone() })))?
+    if !((try std.json.decode<ftll.protocol.CoreReply>(reply)) is .Ok(.Accepted)) && !((try std.json.decode<ftll.protocol.fleet.Reply>(reply)) is .Ok(.Held { .. })) { fail invalid("The device host did not confirm the release.") }
+    let _ = db.execute("DELETE FROM device_leases WHERE id=?1 AND phase='releasing'",[.Text(row.id.clone())])?
+}
+
+priv fn device(db: ftll.store.Db,t: ftll.protocol.Thread,call: Call) -> ftll.protocol.ToolResult
+    needs { ftll.store.Sqlite,Router } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let action = std.json.decode<DeviceAction>(call.args.encode()) catch { _ => fail invalid("Use hosts, lease, status, release or run.") }
+    if receipt(db,call)? is .Some(saved) { return saved.clone() }
+    if action is .Hosts {
+        let result = DeviceHosts {}
+        for candidate in device_hosts(db)? {
+            result.hosts.push(DeviceHost { host: candidate.id.clone(),labels: label_names(candidate.host.labels),problems: candidate.host.problems.clone() })
+        }
+        if result.hosts.is_empty() { result.note = .Some("No device host is online. The user turns on Devices for a Mac with Xcode or a machine with the Android SDK on the Machines screen.") }
+        return ftll.protocol.ToolResult.json(result)
+    }
+    let current = device_row(db,t.id)?
+    if action is .Status {
+        if current is .Some(row) && row.phase=="held" { return rendered("{\"lease\":${std.json.encode(row.lease)}}")? }
+        return rendered(r#"{"lease":null}"#)?
+    }
+    if chief(db,call.agent)? { active(db)? }
+    if action is .Lease { platform,model,os,host,physical,labels } {
+        let caller = machine_of(t)?
+        let hosts = device_hosts(db)?
+        let target = choose_device(db,hosts,caller,host,platform,labels)?
+        let ask = ftll.protocol.fleet.DeviceAsk { platform,model: model.clone(),os: os.clone(),physical: if physical { .Some(true) } else { .None } }
+        let row = device_claim(db,t.id,target,ask,call.now)?
+        let held = grant_device(db,row)?
+        let why = row.host.clone()
+        for h in hosts {
+            if h.id==row.host { why = ftll.protocol.fleet.ran_on(h.name,h.host.roles,h.id==caller,.Device) }
+        }
+        let result = rendered("{\"lease\":${std.json.encode(held)},\"ran_on\":${std.json.encode(why)},\"note\":\"Held while this thread works; the user can watch it live in FTLL.\"}")?
+        return keep(db,call,result)?
+    }
+    if action is .Release {
+        if current is .Some(row) && row.phase=="held" {
+            release_device(db,row)?
+            return keep(db,call,rendered("{\"released\":${std.json.encode(row.id)}}")?)?
+        }
+        return rendered(r#"{"released":null}"#)?
+    }
+    let .Run { tool,args } = action else { fail .Invalid }
+    if tool!="simctl" && tool!="adb" && tool!="devicectl" { fail invalid("`tool` is simctl, adb or devicectl") }
+    let .Some(row) = current else { fail invalid("this thread holds no device; `lease` one first") }
+    if row.phase!="held" || row.lease.is_none() { fail invalid("The lease is not active.") }
+    let .Ran { ran } = device_rpc(row,"run",.Run { lease: row.id.clone(),tool: tool.clone(),args: args.clone() })? else { fail invalid("Unexpected device reply.") }
+    keep(db,call,ftll.protocol.ToolResult.json(ran))?
+}
+
+priv fn recover_device(db: ftll.store.Db,dir: str,row: DeviceRow,now: i64)
+    needs { ftll.store.Sqlite,Router,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    if row.phase=="asking" { let _ = grant_device(db,row)?; return }
+    if row.phase=="releasing" { release_device(db,row)?; return }
+    let .Some(held) = row.lease else { fail .Invalid }
+    let thread: Option<ftll.protocol.Thread> = try lookup(db,dir,row.thread.value)
+    if thread is .Some(t) {
+        let working = t.status is .Running | .NeedsApproval | .NeedsInput
+        if !t.sidebar.shelf.is_open() || (!working && now-std.num.max(t.updated_at,held.since)>1800000) {
+            release_device(db,row)?
+            return
+        }
+    } else {
+        // A failed mirror read is not evidence that the thread went away.
+        if held.expires<=now { release_device(db,row)? }
+        return
+    }
+    if held.expires-now>=360000 { return }
+    let .Renewed { expires } = device_rpc(row,"renew",.Renew { lease: row.id.clone() })? else { fail invalid("Cannot renew the lease.") }
+    let renewed = held.clone()
+    renewed.expires = expires
+    let _ = db.execute("UPDATE device_leases SET lease=?2 WHERE id=?1 AND phase='held'",[.Text(row.id.clone()),.Text(std.json.encode(renewed))])?
+}
+
+priv fn recover_devices(db: ftll.store.Db,dir: str,now: i64)
+    needs { ftll.store.Sqlite,Router,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let threads = db.strings("SELECT thread FROM device_leases ORDER BY asked_at",[])?
+    if threads.is_empty() { return }
+    let online = Router.labels()?
+    let held: Map<str,Vec<str>> = Map.new()
+    for thread in threads {
+        let .Some(row) = device_row(db,ftll.protocol.ThreadId { value: thread.clone() })? else { continue }
+        if !online.contains(row.host) { continue }
+        if row.phase=="held" {
+            if !held.contains(row.host) && (try device_rpc(row,"held",.Held)) is .Ok(.Held { leases }) {
+                held.insert(row.host.clone(),leases.clone())
+            }
+            if held.lookup(row.host) is .Some(ids) && !ids.contains(row.id) {
+                let _ = db.execute("DELETE FROM device_leases WHERE id=?1 AND phase='held'",[.Text(row.id.clone())])?
+                continue
+            }
+        }
+        recover_device(db,dir,row,now) catch { ftll.construct.Rejected { .. } => continue, _ => ? }
+    }
+}

@@ -2,6 +2,7 @@ namespace ftll.tools
 
 priv layer Routed(db: ftll.store.Db, dir: str, live: ftll.construct.Live, subjects: ftll.construct.Subjects, work: ftll.construct.Work): Router
     needs { ftll.feedback.Secrets, ftll.link.OpenSsl, ftll.construct.Handlers } {
+    fn labels() -> Map<str,Vec<ftll.protocol.fleet.Label>> fails { ftll.construct.Rejected } { live.labels()? }
     fn linked(machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } {
         if input.tool=="secret" { return ftll.vaults.tool(db,dir,machine,input,live) }
         if input.tool=="issue" {
@@ -66,4 +67,21 @@ priv fn remote(live: ftll.construct.Live,machine: str,request: str,action: ftll.
     defer bytes.zeroize()
     let reply = std.json.decode_bytes<ftll.protocol.Reply>(bytes) catch { _ => fail invalid("Invalid satellite reply.") }
     std.json.encode(reply)
+}
+
+pub fn serve_canvas(dir: str,subjects: ftll.construct.Subjects,work: ftll.construct.Work,live: ftll.construct.Live) -> str
+    needs { ftll.feedback.Secrets,ftll.link.OpenSsl,ftll.construct.Handlers } fails { ftll.construct.Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail invalid("Could not open the registry.") }
+    defer ftll.store.close(move db)
+    let now = std.time.wall_ns()/1000000
+    try {
+        if work is .Event { .. } {
+            canvas_event(db,dir,work,now)?
+            return std.json.encode(ftll.protocol.CoreReply.Accepted)
+        }
+        provide { Routed(db,dir,live,subjects,work) } { canvas_command(db,work,now)? }
+    } catch {
+        ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail invalid("Could not update the canvas.")
+        _ => ?
+    }
 }

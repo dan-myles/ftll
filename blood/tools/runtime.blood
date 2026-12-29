@@ -9,11 +9,12 @@ priv linear struct Slot {
 }
 
 pub linear struct Runtime {
+    priv checked: std.sync.Mutex<i64>
     priv slots: std.sync.Mutex<Vec<Slot>>
 }
 
 pub fn runtime() -> Runtime {
-    Runtime { slots: std.sync.Mutex.new<Vec<Slot>>([]) }
+    Runtime { checked: std.sync.Mutex.new<i64>(0),slots: std.sync.Mutex.new<Vec<Slot>>([]) }
 }
 
 priv fn notify_retries(move slot: Slot, result: Result<str,ftll.construct.Rejected>) {
@@ -25,13 +26,15 @@ priv fn notify_retries(move slot: Slot, result: Result<str,ftll.construct.Reject
 }
 
 pub fn close(move runtime: Runtime) {
-    let Runtime { slots } = move runtime
+    let Runtime { slots,checked } = move runtime
+    let _ = std.sync.Mutex.into_inner(move checked)
     let active = std.sync.Mutex.into_inner(move slots)
     Vec.drain_with(move active) { move slot =>
         notify_retries(move slot,.Err(invalid("The construct is stopping.")))
     }
 }
 
+@derive(Copy)
 priv enum Claim { Start, Join, Deny }
 
 priv fn claim(state: view Runtime, request: str, identity: str, channel: std.sync.Channel<Result<str,ftll.construct.Rejected>>) -> Claim {
@@ -81,6 +84,15 @@ priv fn key_for(db: ftll.store.Db, dir: str, work: ftll.construct.Work) -> Optio
 
 priv fn join_work(state: view Runtime, db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64) -> str
     needs { std.sys.Fs,std.sys.Env,Router,ftll.store.Sqlite,std.sys.Random,std.sys.Clock,ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    if work is .Job { name: "device_leases" } {
+        let due = std.sync.Mutex.with(state.checked) { mut last =>
+            if last==0 || now<last || now-last>=60000 { last = now; true } else { false }
+        }
+        if due {
+            recover_devices(db,dir,now) catch { _ => fail invalid("Could not refresh the device leases.") }
+        }
+        return std.json.encode(ftll.protocol.CoreReply.Accepted)
+    }
     let key = key_for(db,dir,work) catch {
         ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail invalid("Cannot identify caller.")
         _ => ?

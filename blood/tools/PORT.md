@@ -1,6 +1,6 @@
 # Construct agent tools
 
-Register subject(), private_subject(), visual_subject(), canvas_subject(), and the captain, chief, swarm and scheduler subjects. Pass canvas commands to canvas_command(db, work, now) with Router and item events to canvas_event(db, dir, work, now)
+Register subject(), private_subject(), visual_subject(), canvas_subject(), and the captain, chief, swarm and scheduler subjects. Pass canvas commands and item events to serve_canvas(dir, subjects, work, live)
 and tool work to serve_work(dir, subjects, work, live, state), or provide your own Router and pass command and hub.tool_call uplink work to handle(db, dir, work, now).
 Register ftll.loadouts.subject() and ftll.vaults.subject() for private answers. Route private_answers work directly to private_answer(db, dir, move work, now) on the vault owner. Never queue or log this input.
 Create state once with runtime() and release it after workers stop with close(move state). Provide std.sys.Env.Fixed with a snapshot on workers. Register ftll.feedback.subject() for issue.
@@ -17,11 +17,11 @@ session or scopes from arguments.
 | tools/ask.rs | ask | Durable questions, oldest-first reads, idempotent answers and events. Returns pending immediately. Crew Inbox projection is transactional. Wake and app Inbox projection remain. |
 | tools/ask/private.rs | private | Metadata-only request_secret and admin-only create, revision, receipt and acknowledgement. 1Password references fail closed. The vault and registry use separate databases. A crash after vault creation can leave an unregistered name that needs owner recovery. |
 | secrets/tool.rs, feedback/tool.rs | dispatch, live | Routed passes the authenticated machine and scoped request to vaults.tool, and uses feedback.Mirrors and LocalVault for issue. Build needs the build host adapter. |
-| tools/machines.rs | machines | Role and load listing, status. Capability labels and route overlay remain. |
+| tools/machines.rs | machines | Role and load listing, status. Reported labels, roles and unavailable capabilities come from current link generations. Route overlay remains. |
 | tools/fleet.rs | rows, dispatch | 181 direct command mappings from ftll-mcp/src/tools/commands.rs, queue snapshot, captain Drive. live.blood routes through destination and Live.request, with a separate registry connection per call. Local commands need their registered handlers. Stream actions and remaining typed reads missing. |
 | tools/thread.rs, talk.rs, output.rs | thread, send, talk, output | Launch, delegate, list, search, read, wait, send, steer, interrupt, organize, settle and mailbox. Chief launches reserve tokens. Transfer, offline reconciliation, reservation release and wake-driven waits remain. |
 | chief/idea | idea | Intake, ranking, delivery and audit. User choice and undo need chief integration. |
-| tools/terminal.rs, devices.rs | terminal | List and close via the satellite. Interactive lanes and devices missing. |
+| tools/terminal.rs, devices.rs | terminal | List and close via the satellite. Interactive lanes remain. devices implements hosts, lease, status, run, release and recovery through the device_leases job. Real Simlock hardware is unverified. |
 | canvas/mod.rs, canvas/tool.rs | canvas | Chief-only describe, apply and clear, checkpoint recovery, client describe and clear. feed.blood folds current chief assistant lines once. Act checks the displayed revision, records the trail and queues the visible chip text. canvas_since returns snapshots and replay patches. The host must fan out updates to subscribers. |
 | visual.rs | visual | Route visual work to visual_command(db, blobs, pool, work, now) with live ftll.visual workers. Sanitized HTML and checked charts render to the blob store. Browser links, prewarming and cleanup remain. |
 | hub/board/tool.rs | board | Project-scoped task and post reads, channel listing and atomic posts, mentions, limits and Inbox events. tasks and lease implement edits, claims, dependencies, completion, review limits and unblocking. Task moves call the scheduler. Automatic captain labels remain. |

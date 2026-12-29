@@ -13,6 +13,8 @@ priv struct Listed {
     runs_threads: bool
     @std.Json(omit_empty) draining: Option<bool>
     @std.Json(omit_empty) build_host: Option<bool>
+    @std.Json(omit_empty) labels: Vec<str> = []
+    @std.Json(omit_empty) unavailable: Vec<str> = []
     @std.Json(omit_empty) device_host: Option<bool>
 }
 
@@ -25,11 +27,12 @@ priv struct StatusThread { thread: str, title: str, project: str, status: ftll.p
 @derive(std.Json)
 priv struct Status { machine: ftll.protocol.machine.Machine, threads: Vec<StatusThread> }
 
-priv fn machines(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn machines(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, Router } fails { ftll.store.Error, ftll.construct.Rejected } {
     let action = field(call.args, "action")
     let wanted = field(call.args, "machine")
     let list: Vec<Listed> = []
     let settings = ftll.construct.settings(db)?
+    let labels = Router.labels()?
     for machine in ftll.construct.machines(db)? {
         if action == "status" {
             if machine.id.value != wanted { continue }
@@ -42,10 +45,17 @@ priv fn machines(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
             }
             return rendered(std.json.encode(Status { machine: machine.clone(), threads }))?
         }
-        let roles = ftll.protocol.fleet.roles(settings, machine.id)
+        let host = ftll.construct.reported_host(settings,machine.id,labels.lookup(machine.id.value) ?? [])
+        let roles = host.roles
+        let unavailable: Vec<str> = []
+        for cap in host.capabilities {
+            if cap.state==.Unavailable {
+                unavailable.push(if cap.reason is .Some(why) { "${cap.key}: $why" } else { cap.key.clone() })
+            }
+        }
         let load = machine.load ?? ftll.protocol.machine.Load { running_runs: 0 }
         let mine = if call.agent is .Thread(t) { t.machine == .Some(machine.id.clone()) } else { false }
-        list.push(Listed { id: machine.id.value.clone(), name: machine.name.clone(), online: machine.status == .Online,
+        list.push(Listed { labels: label_names(host.labels),unavailable,id: machine.id.value.clone(), name: machine.name.clone(), online: labels.contains(machine.id.value),
             running_runs: load.running_runs, running_threads: load.running_threads, thread_slots: roles.thread_slots,
             os: machine.os.clone(), yours: if mine { .Some(true) } else { .None }, runs_threads: roles.threads, draining: roles.cordon,
             build_host: if roles.build { .Some(true) } else { .None }, device_host: if roles.devices { .Some(true) } else { .None } })
@@ -53,4 +63,12 @@ priv fn machines(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
     if action == "status" { fail invalid("There is no machine $wanted. The machine tool's `list` has them.") }
     if !action.is_empty() && action != "list" { fail invalid("Call it with no arguments, or `action` set to `list`, or `status` with `machine`.") }
     ftll.protocol.ToolResult.json(MachineList { machines: list })
+}
+
+priv fn label_names(labels: Vec<ftll.protocol.fleet.Label>) -> Vec<str> {
+    let names: Vec<str> = []
+    for label in labels {
+        names.push(if label.value is .Some(value) { "${label.key}=$value" } else { label.key.clone() })
+    }
+    names
 }

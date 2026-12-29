@@ -1,11 +1,19 @@
 namespace ftll.tools
 
 priv layer Inspect: Router {
+    fn labels() -> Map<str,Vec<ftll.protocol.fleet.Label>> fails { ftll.construct.Rejected } { Map.new() }
     fn linked(machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } {
         ftll.protocol.ToolResult.ok("$machine/${input.caller.value}/${input.request.value}/$now")
     }
 
     fn satellite(machine: str, request: str, action: ftll.protocol.Request) -> str fails { ftll.construct.Rejected } {
+        if machine=="host" && action is .Command(.Device(.Lease { lease,thread,ask })) {
+            let held = ftll.protocol.fleet.Lease { id: lease.clone(),thread: thread.clone(),host: ftll.protocol.MachineId { value: "host" },platform: ask.platform,model: "phone",os: "ios",since: 1,expires: 900001 }
+            return std.json.encode(ftll.protocol.fleet.Reply.Leased { lease: held })
+        }
+        if machine=="host" && action is .Command(.Device(.Release { .. })) {
+            return std.json.encode(ftll.protocol.fleet.Reply.Held { leases: [] })
+        }
         if machine=="m" && action is .Command(.Core(.MessageSend { thread,text,.. })) && text.contains("hello") {
             return std.json.encode(ftll.protocol.CoreReply.MessageSent { item: ftll.protocol.TurnItemId { value: "item" },run: ftll.protocol.RunId { value: "$request/${thread.value}" } })
         }
@@ -53,6 +61,19 @@ test "link ownership precedes replay and command targets come from the typed act
         assert handle(db, dir, link, 10)?.contains("child")
         assert invoke(db, dir, "m", "mode", r#"{"action":"launch","brief":"go","runtime_mode":"full_access"}"#)?.text.contains("stricter")
         assert invoke(db, dir, "m", "steer", r#"{"action":"steer","thread":"sibling","text":"go"}"#)?.text.contains("only change")
+        let phone = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "status" },caller: ftll.protocol.ThreadId { value: "t" }, tool: "device",arguments: r#"{"action":"status","thread":"sibling"}"# }
+        let ask = ftll.protocol.fleet.DeviceAsk { platform: .Ios }
+        let claim = device_claim(db,phone.caller,"host",ask,1)?
+        assert device_claim(db,phone.caller,"other",ask,2)?.id == claim.id
+        let leased = grant_device(db,claim)?
+        assert uplink(db,dir,"m",phone,10)?.text.contains(leased.id)
+        phone.caller.value = "sibling"
+        phone.arguments = r#"{"action":"release","thread":"t"}"#
+        assert uplink(db,dir,"m",phone,11)?.text.contains("null")
+        assert device_row(db,leased.thread)?.is_some()
+        phone.caller.value = "t"
+        assert uplink(db,dir,"m",phone,12)?.text.contains(leased.id)
+        assert device_row(db,leased.thread)?.is_none()
         let special = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "same" }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "secret", arguments: r#"{"action":"list","caller":"sibling"}"# }
         assert uplink(db,dir,"other",special,10)?.error == .Some(true)
         let scoped = uplink(db,dir,"m",special,10)?
