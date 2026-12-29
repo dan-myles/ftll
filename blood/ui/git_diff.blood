@@ -1,0 +1,184 @@
+namespace ftll.ui
+
+@derive(Copy, Eq)
+pub enum PatchKind { Context, Remove, Add, Hunk, Note }
+
+@derive(Copy)
+pub struct PatchLine {
+    start: u64
+    end: u64
+    old: u32 = 0
+    new: u32 = 0
+    kind: PatchKind
+    pair: Option<u64> = .None
+    split: u64 = 0
+}
+
+@derive(Copy)
+pub struct PatchPair {
+    left: Option<u64> = .None
+    right: Option<u64> = .None
+}
+
+pub struct PatchIndex {
+    lines: Vec<PatchLine> = []
+    pairs: Vec<PatchPair> = []
+    changes: Vec<u64> = []
+}
+
+fn patch_number(s: str, mut at: u64) -> u32 {
+    let n: u64 = 0
+    while at < s.len() && std.text.is_ascii_digit(s.byte(at)) {
+        n = n * 10 + (s.byte(at) - 48).to_u64()
+        if n > 4294967295 { return 0 }
+        at += 1
+    }
+    n.to_u32()
+}
+
+priv fn patch_header(s: str) -> (u32, u32) {
+    let at: u64 = 4
+    let old = patch_number(s, mut at)
+    if at < s.len() && s.byte(at) == 44 { at += 1; let _ = patch_number(s, mut at) }
+    if at + 2 >= s.len() || s.byte(at) != 32 || s.byte(at + 1) != 43 { return (0, 0) }
+    at += 2
+    (old, patch_number(s, mut at))
+}
+
+pub fn patch_index(source: str) -> PatchIndex {
+    let p = PatchIndex {}
+    let old: u32 = 0
+    let new: u32 = 0
+    let at: u64 = 0
+    let next: u64 = 0
+    let active = false
+    let changing = false
+    while at < source.len() {
+        let start = at
+        let end = source.find_from("\n", at) ?? source.len()
+        at = end + 1
+        if end == start { continue }
+        let kind: PatchKind = if source[start..end].starts_with("@@ -") {
+            let (a, b) = patch_header(source[start..end])
+            old = a
+            new = b
+            active = true
+            .Hunk
+        } else if !active { continue }
+        else { match source.byte(start) { 43 => .Add, 45 => .Remove, 32 => .Context, _ => .Note } }
+        let i = p.lines.len()
+        let line = PatchLine { start, end, kind, split: p.pairs.len() }
+        if kind == .Remove || kind == .Add {
+            if !changing { p.changes.push(i); next = p.pairs.len() }
+            changing = true
+        } else { changing = false }
+        if kind == .Remove || kind == .Context {
+            line.old = old
+            if old < 4294967295 { old += 1 }
+        }
+        if kind == .Add || kind == .Context {
+            line.new = new
+            if new < 4294967295 { new += 1 }
+        }
+        if kind != .Hunk && kind != .Note { line.start += 1 }
+        if kind == .Add && next < p.pairs.len() && p.pairs[next].left is .Some(j) {
+            line.split = next
+            line.pair = .Some(j)
+            p.lines[j].pair = .Some(i)
+            p.pairs[next].right = .Some(i)
+            next += 1
+        } else if kind == .Remove { p.pairs.push(PatchPair { left: .Some(i) }) }
+        else if kind == .Add { p.pairs.push(PatchPair { right: .Some(i) }); next += 1 }
+        else { p.pairs.push(PatchPair { left: .Some(i), right: .Some(i) }) }
+        p.lines.push(line)
+    }
+    p
+}
+
+pub struct PatchReader {
+    files: Vec<ftll.protocol.DiffFile> = []
+    file: u64 = 0
+    index: PatchIndex = PatchIndex {}
+    split: bool = false
+    scroll: f32 = 0.0
+    horizontal: f32 = 0.0
+    anchor: Option<u64> = .None
+    cursor: u64 = 0
+    left: bool = false
+    dragging: bool = false
+    finding: bool = false
+    query: str = ""
+    note: str = ""
+    first_file: u64 = 0
+}
+
+fn PatchReader.select_file(mut r: PatchReader, i: u64) {
+    if i >= r.files.len() { return }
+    r.file = i
+    if i < r.first_file || i >= r.first_file + 4 { r.first_file = i }
+    r.index = if r.files[i].patch is .Some(s) { patch_index(s) } else { PatchIndex {} }
+    r.anchor = .None
+    r.cursor = 0
+    r.dragging = false
+    r.scroll = 0.0
+    r.horizontal = 0.0
+    r.note = ""
+}
+
+fn PatchReader.count(r: PatchReader) -> u64 {
+    if r.split { r.index.pairs.len() } else { r.index.lines.len() }
+}
+
+fn PatchReader.row(r: PatchReader, i: u64) -> u64 {
+    if r.split && i < r.index.lines.len() { r.index.lines[i].split } else { i }
+}
+
+fn PatchReader.jump(mut r: PatchReader, i: u64, pitch: f32) {
+    if i >= r.index.lines.len() { return }
+    r.cursor = i
+    r.anchor = .Some(i)
+    r.left = r.index.lines[i].kind == .Remove
+    r.scroll = std.num.max(0.0, (r.row(i).to_f32() - 3.0) * pitch)
+}
+
+@derive(Copy, Eq) pub enum PatchTarget { Change, Search }
+
+fn PatchReader.step(mut r: PatchReader, back: bool, target: PatchTarget, pitch: f32) {
+    let search = target == .Search
+    let n = r.files.len()
+    if n == 0 { return }
+    let q = std.text.lower(r.query.trim())
+    if search && q.is_empty() { return }
+    for distance in 0..=n {
+        let file = (r.file + (if back { n - distance } else { distance })) % n
+        let .Some(s) = r.files[file].patch else { continue }
+        let temp = if file == r.file { PatchIndex {} } else { patch_index(s) }
+        let idx = if file == r.file { r.index } else { temp }
+        let size = if search { idx.lines.len() } else { idx.changes.len() }
+        for k in 0..size {
+            let j = if back { size - k - 1 } else { k }
+            let i = if search { j } else { idx.changes[j] }
+            if distance == 0 && (if back { i >= r.cursor } else { i <= r.cursor }) { continue }
+            let line = idx.lines[i]
+            if search && !std.text.lower(s[line.start..line.end]).contains(q) { continue }
+            if file != r.file { r.select_file(file) }
+            r.jump(i, pitch)
+            return
+        }
+    }
+}
+
+fn patch_blob(mut r: PatchReader, source: str) -> bool {
+    let at: u64 = 0
+    let starts: Vec<u64> = []
+    while at < source.len() {
+        if !source[at..source.len()].starts_with("diff --git ") { return false }
+        starts.push(at)
+        at = (source.find_from("\ndiff --git ", at) ?? (source.len() - 1)) + 1
+    }
+    if starts.len() != r.files.len() { return false }
+    starts.push(source.len())
+    for i in 0..r.files.len() { r.files[i].patch = .Some(source[starts[i]..starts[i + 1]].clone()) }
+    r.select_file(0)
+    true
+}

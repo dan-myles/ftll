@@ -1,0 +1,214 @@
+namespace ftll.ui
+
+pub enum PatchMsg {
+    File(u64)
+    NextFile(bool)
+    Step(bool)
+    Search(bool)
+    Find
+    Query(str)
+    Split
+    Scroll(f32, f32, f32)
+    Start(u64, bool, bool)
+    Extend(u64)
+    Release
+    Note(str)
+    Copy
+    Draft
+}
+
+fn git_bar() -> ui.Box {
+    ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X1, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }
+}
+
+fn git_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: str, move msg: GitMsg) {
+    ftll.design.button(mut v, t, key, title, .Git(move msg), ftll.design.Button { tone: .Quiet })
+}
+
+priv fn selected_patch(r: PatchReader) -> str {
+    let .Some(a) = r.anchor else { return "" }
+    if r.file >= r.files.len() || r.cursor >= r.index.lines.len() { return "" }
+    let .Some(text) = r.files[r.file].patch else { return "" }
+    let result = ""
+    for i in std.num.min(a, r.cursor)..=std.num.max(a, r.cursor) {
+        let l = r.index.lines[i]
+        if r.split && (if r.left { l.old == 0 } else { l.new == 0 }) { continue }
+        if !result.is_empty() { result.push("\n") }
+        result.push(text[l.start..l.end])
+    }
+    result
+}
+
+fn patch_update(mut app: App, move msg: PatchMsg) {
+    let pitch = ftll.design.code_font(app.theme, .Plain).line_height
+    match move msg {
+        .Copy => app.clipboard = .Some(selected_patch(app.git.reader))
+        .Draft => {
+            let r = app.git.reader
+            if r.file >= r.files.len() || r.anchor.is_none() || r.note.trim().is_empty() { return }
+            let line = r.index.lines[r.cursor]
+            let n = if r.left { line.old } else { line.new }
+            if !app.draft.is_empty() { app.draft.push("\n\n") }
+            app.draft.push("${r.files[r.file].path}:$n\n```\n${selected_patch(r)}\n```\n${r.note}")
+            app.git.reader.note = ""
+            app.git.reader.anchor = .None
+        }
+        action => patch_move(mut app.git.reader, move action, pitch)
+    }
+}
+
+priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
+    match move msg {
+        .File(i) => r.select_file(i)
+        .NextFile(back) => {
+            let n = r.files.len()
+            if n != 0 { r.select_file((r.file + (if back { n - 1 } else { 1 })) % n) }
+        }
+        .Step(back) => r.step(back, .Change, pitch)
+        .Search(back) => r.step(back, .Search, pitch)
+        .Find => r.finding = !r.finding
+        .Query(text) => r.query = move text
+        .Note(text) => r.note = move text
+        .Split => {
+            let row = (r.scroll / pitch).to_u64()
+            let i = r.at_row(row, true) ?? (r.at_row(row, false) ?? 0)
+            r.split = !r.split
+            r.scroll = r.row(i).to_f32() * pitch
+        }
+        .Scroll(dx, dy, height) => {
+            r.scroll = std.num.clamp(r.scroll + dy, 0.0, std.num.max(0.0, r.count().to_f32() * pitch - height))
+            r.horizontal = std.num.max(0.0, r.horizontal + dx)
+        }
+        .Start(i, left, extend) => {
+            if i >= r.index.lines.len() { return }
+            if !extend || r.anchor.is_none() || left != r.left { r.anchor = .Some(i) }
+            r.cursor = i
+            r.left = left
+            r.dragging = true
+        }
+        .Extend(i) => { if r.dragging && i < r.index.lines.len() { r.cursor = i } }
+        .Release => r.dragging = false
+        _ => ()
+    }
+}
+
+priv fn patch_input(r: PatchReader, pitch: f32, e: ui.InputEvent) -> ui.Reply<Msg> {
+    let row = (std.num.max(0.0, r.scroll + e.y) / pitch).to_u64()
+    match e.kind {
+        .Wheel { dx, dy, .. } => .Send(.Git(.Read(.Scroll(dx, dy, e.rect.h))))
+        .Down { button: .Left, .. } => {
+            let left = r.split && e.x < e.rect.w / 2.0
+            let .Some(i) = r.at_row(row, left) else { return .Pass }
+            let line = r.index.lines[i]
+            if line.kind == .Note || line.kind == .Hunk { return .Pass }
+            .Send(.Git(.Read(.Start(i, left || line.kind == .Remove, e.mods.shift))))
+        }
+        .Move if r.dragging => {
+            let .Some(i) = r.at_row(row, r.left) else { return .Pass }
+            .Send(.Git(.Read(.Extend(i))))
+        }
+        .Up | .Cancel => .Send(.Git(.Read(.Release)))
+        _ => .Pass
+    }
+}
+
+fn git_scope(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let g = app.git
+    v.scroll("scope", ui.Box { h: .Fill }) { mut v =>
+        git_button(mut v, t, "local", "Uncommitted", .Scope(.Uncommitted))
+        git_button(mut v, t, "branch", "Branch", .Scope(.Branch))
+        git_button(mut v, t, "history", "Commits", .Show(.History))
+        if g.screen == .History {
+            for c in g.commits {
+                ftll.design.row(mut v, t, c.sha, c.subject, ftll.design.Row { detail: "${c.short} · ${c.author}" })
+                v.on_click(.Git(.Scope(.Commit { sha: c.sha.clone() })))
+            }
+        } else {
+            for i in 0..g.turns.len() {
+                let run = g.turns[g.turns.len() - i - 1]
+                git_button(mut v, t, "turn-$i", if i == 0 { "Last turn" } else { "Turn ${g.turns.len() - i}" }, .Scope(.Turn { run: run.clone() }))
+            }
+        }
+    }
+}
+
+fn git_changes(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let g = app.git
+    let r = g.reader
+    let label = match g.scope { .Turn { .. } => "Turn", .Commit { .. } => "Commit", .Uncommitted => "Uncommitted", .Branch => "Branch" }
+    v.row("summary", git_bar()) { mut v =>
+        git_button(mut v, t, "scope", "$label  ⌄", .Show(.Scope))
+        v.spacer("gap", .Fill, .Hug)
+        ftll.design.label(mut v, t, "count", "${r.files.len()} files", ftll.design.TEXT_UI, t.ink3)
+    }
+    patch_view(app, mut v)
+}
+
+fn patch_view(app: App, mut v: ui.View<Msg>) {
+    let r = app.git.reader
+    let t = app.theme
+    if r.files.is_empty() { ftll.design.label(mut v, t, "empty", "No changes", ftll.design.TEXT_UI, t.ink3); return }
+    v.key(.Down, ui.Mods { opt: true }, .Git(.Read(.Step(false))))
+    v.key(.Up, ui.Mods { opt: true }, .Git(.Read(.Step(true))))
+    v.key(.Right, ui.Mods { opt: true, cmd: true }, .Git(.Read(.NextFile(false))))
+    v.key(.Left, ui.Mods { opt: true, cmd: true }, .Git(.Read(.NextFile(true))))
+    v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .Git(.Read(.Find)))
+    if r.finding {
+        v.row("find", git_bar()) { mut v =>
+            ftll.design.field(mut v, t, "query", "Find in changes", r.query, |move q| .Git(.Read(.Query(move q))))
+            v.on_key(.Enter, ui.Mods {}, .Git(.Read(.Search(false))))
+            git_button(mut v, t, "previous", "↑", .Read(.Search(true)))
+            git_button(mut v, t, "next", "↓", .Read(.Search(false)))
+            git_button(mut v, t, "close", "×", .Read(.Find))
+        }
+    }
+    let count = r.files.len()
+    let start = std.num.min(r.first_file, count - std.num.min(count, 4))
+    for i in start..std.num.min(count, start + 4) {
+        let f = r.files[i]
+        let style = v.style(t.interactive(if r.file == i { t.select } else { ui.Color.clear() }, .Rest))
+        v.row("path-$i", ui.Box { style, h: .Fixed(ftll.design.SIZE_ROW), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
+            ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_TEXT, t.ink2)
+            v.text_box("path", f.path, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink) }))
+            ftll.design.label(mut v, t, "added", "+${f.additions}", ftll.design.TEXT_UI, t.ok)
+            ftll.design.label(mut v, t, "deleted", "−${f.deletions}", ftll.design.TEXT_UI, t.failure)
+        }
+        v.on_click(.Git(.Read(.File(i))))
+    }
+    ftll.design.rule(mut v, t, "list-end")
+    let file = r.files[r.file]
+    let name = ""
+    for part in file.path.split("/") { name = part.clone() }
+    let language = ""
+    for part in name.split(".") { language = part.clone() }
+    v.row("file-bar", git_bar()) { mut v =>
+        git_button(mut v, t, "back", "‹", .Read(.NextFile(true)))
+        v.text_box("name", name, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
+        git_button(mut v, t, "forward", "›", .Read(.NextFile(false)))
+        git_button(mut v, t, "mode", if r.split { "Split" } else { "Unified" }, .Read(.Split))
+        git_button(mut v, t, "prev", "↑", .Read(.Step(true)))
+        git_button(mut v, t, "next", "↓", .Read(.Step(false)))
+    }
+    let pitch = ftll.design.code_font(t, .Plain).line_height
+    if r.count() == 0 {
+        let why = if file.binary { "Binary file" } else if file.patch.is_none() { "Patch unavailable" } else { "No text changes" }
+        ftll.design.label(mut v, t, "empty", why, ftll.design.TEXT_UI, t.ink2)
+        return
+    }
+    if file.patch is .Some(s) {
+        v.row("patch", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            if r.split { patch_column(mut v, t, r, s, true, language) }
+            patch_column(mut v, t, r, s, false, language)
+        }
+        v.on_input { move e => patch_input(r, pitch, e) }
+    }
+    if r.anchor.is_some() {
+        v.row("selection", git_bar()) { mut v =>
+            git_button(mut v, t, "copy", "Copy", .Read(.Copy))
+            ftll.design.field(mut v, t, "note", "Comment on selection", r.note, |move q| .Git(.Read(.Note(move q))))
+            git_button(mut v, t, "draft", "Add to draft", .Read(.Draft))
+        }
+    }
+}
