@@ -87,7 +87,8 @@ def report(ref, output, binary, revision, workers):
     rows = []
     fingerprints = {}
     drawn = close = 0
-    for name in sorted(dark):
+    excluded = {name for name in dark if purpose(name) == "design study"}
+    for name in sorted(dark - excluded):
         files = [f"{name}-{t}.png" for t in THEMES]
         digest = tuple(hashlib.sha256((ref / f).read_bytes()).digest() for f in files)
         kind = purpose(name)
@@ -135,8 +136,8 @@ def report(ref, output, binary, revision, workers):
              "The largest mean block errors come first. A failed pair shows dark / light status.",
              "Missing means the app rejected the name. Exit 2 alone is ambiguous. A dash means no measurement.",
              "Equal signs mark byte-identical reference pairs. Keep these names for distinct actions.",
-             "Motion samples compare one instant only. Hill design studies exercise alternative layouts",
-             "and materials. They count in the inventory but do not each require a shipping screen.",
+             "Motion samples compare one instant only.",
+             f"Excluded {len(excluded)} Hill design studies from the scores and scene count. The benchmark remains.",
              "The area names identify the team responsible for each surface. D1 also covers U2 and U4 comparisons.", "",
              "| Scene | Area | Reference | Result | Dark pixels | Dark blocks | Light pixels | Light blocks |",
              "| --- | --- | --- | --- | ---: | ---: | ---: | ---: |"]

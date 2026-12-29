@@ -29,6 +29,16 @@ priv fn json_branch(mut tree: JsonTree, value: std.json.Value, depth: u64, move 
 }
 
 priv fn json_artifact(mut v: ui.View<Msg>, t: ftll.design.Theme, tree: JsonTree) {
+    v.col("tree", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X2), style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
+        json_rows(mut v, t, tree)
+    }
+    v.row("json-actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
+        ftll.design.button(mut v, t, "expand", t.word("Expand all"), .Hub(.Reader(.ExpandJson)))
+        ftll.design.button(mut v, t, "copy", t.word("Copy JSON"), .Hub(.Reader(.Copy)))
+    }
+}
+
+priv fn json_rows(mut v: ui.View<Msg>, t: ftll.design.Theme, tree: JsonTree) {
     let i = tree.start
     let count: u64 = 0
     while i < tree.lines.len() && count < 80 {
@@ -36,6 +46,7 @@ priv fn json_artifact(mut v: ui.View<Msg>, t: ftll.design.Theme, tree: JsonTree)
         let open = tree.open.contains(i)
         let branch = row.next > i + 1
         v.row("json-$i", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.label(mut v, t, "line", "${i+1}", ftll.design.TEXT_CODE, t.ink3)
             v.spacer("indent", .Fixed(std.num.min(row.depth, 10).to_f32() * 12.0), .Hug)
             if branch {
                 icon_button(mut v, t, "fold", if open { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT },
@@ -92,7 +103,9 @@ priv fn artifact_checkout(mut app: App, reference: ftll.protocol.hub.artifact.Re
 priv fn reader_document(mut reader: Reader) {
     if reader.kind == .Json && (try std.json.Value.parse(reader.text)) is .Ok(value) {
         json_branch(mut reader.tree, value, 0, "")
-        let _ = reader.tree.open.insert(0)
+        for i in 0..reader.tree.lines.len() {
+            if reader.tree.lines[i].depth < 2 && reader.tree.lines[i].next > i+1 { let _ = reader.tree.open.insert(i) }
+        }
     } else if reader.kind == .Markdown && !reader.text.is_empty() {
         reader.document = .Some(markdown(reader.text))
     }

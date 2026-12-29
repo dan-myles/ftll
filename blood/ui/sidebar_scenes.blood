@@ -57,6 +57,14 @@ priv fn side_project_scene(name: str, dark: bool) -> Option<App> {
     side_list_scene(name, dark)
 }
 
+priv fn side_setup_scene(mut app: App) {
+    for name in ["Iris", "desktop"] {
+        let machine = ftll.protocol.MachineId { value: name.clone() }
+        app.side.list.projects[0].checkouts.push(ftll.protocol.placement.Checkout { machine: machine.clone(), path: "~/Developer/ftll" })
+        if name == "Iris" { app.side.setup.machine = .Some(move machine) }
+    }
+}
+
 priv fn side_clone_scene(name: str, dark: bool) -> Option<App> {
     if name == "clone-destination" || name == "clone-limited" || name == "clone-progress" {
         let app = scene("streaming", dark)?
@@ -69,19 +77,19 @@ priv fn side_clone_scene(name: str, dark: bool) -> Option<App> {
                 stage: .Receiving, percent: .Some(68), detail: .Some("Receiving objects:  68% (17/25)"), started_at: 0
             })
         } else if name == "clone-limited" {
+            side_setup_scene(mut app)
             app.side.edit = "octocat/Hello-World"
-            app.problem = .Local("GitHub rate limit reached. Try again in 2 minutes.")
+            app.side.setup.note = "GitHub limited requests until 03:45. Paste an address or type owner/name to add a repo now."
         } else {
-            let machine = ftll.protocol.MachineId { value: "Iris" }
-            app.side.list.projects[0].checkouts.push(ftll.protocol.placement.Checkout { machine: machine.clone(), path: "~/Developer/ftll" })
-            app.side.setup.machine = .Some(move machine)
+            side_setup_scene(mut app)
             app.side.edit = "https://github.com/dan/ftll"
             app.side.setup.parent = "~/Developer"
         }
         return .Some(move app)
     }
     if name == "group-dialog" {
-        let app = side_list_scene("sidebar-groups", dark)?
+        let app = scene("streaming", dark)?
+        side_location_scene(mut app, "group-dialog")
         app.side.list.selected.insert(app.thread.clone(), true)
         app.side.menu = .Group
         app.side.edit = "Diff review"
@@ -128,11 +136,14 @@ priv fn side_dialog_scene(name: str, dark: bool) -> Option<App> {
         let app = scene("streaming", dark)?
         app.side.list.selected.insert(app.thread.clone(), true)
         match name {
-            "new-project" => { app.side.menu = .Create; app.side.edit = "Weather station" }
+            "new-project" => { app.side.menu = .Create; app.side.edit = "Weather station"; side_setup_scene(mut app) }
             "archive-thread" => app.side.menu = .Archive
             "rename-thread" => { app.side.menu = .Rename; app.side.title.set("Keep the diff cursor in view"); app.side.title.select_all() }
             "snooze-custom" | "snooze-custom-refused" => {
                 app.side.menu = .Snooze
+                app.now_ms = 1797012000000
+                app.tomorrow_nine_ms = .Some(1797066000000)
+                app.zone_seconds = 0
                 app.side.edit = if name == "snooze-custom" { "tomorrow 9am" } else { "yesterday-ish" }
             }
             _ => {
@@ -260,7 +271,7 @@ priv fn side_list_scene(name: str, dark: bool) -> Option<App> {
 
 priv fn side_location_scene(mut app: App, name: str) {
     let grouped = name == "sidebar-grouped"
-    let named = name == "sidebar-groups"
+    let named = name == "sidebar-groups" || name == "group-dialog"
     let shell = ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 40 }, threads: [], projects: [] }
     let projects: Vec<str> = if grouped { ["ftll", "rune", "boat"] } else { ["ftll", "website"] }
     for title in projects {
@@ -282,7 +293,7 @@ priv fn side_location_scene(mut app: App, name: str) {
             id: ftll.protocol.ThreadId { value: ids[i].clone() }, project: shell.projects[p].id.clone(), title: titles[i].clone(),
             backend: "opencode", status, created_at: 0, updated_at: app.now_ms - (if grouped { 10800000 } else { 14400000 }) - i.to_i64(),
             machine: if grouped { .Some(ftll.protocol.MachineId { value: machines[i].clone() }) } else { .None },
-            group: if group { .Some("Launch week") } else { .None }
+            group: if group { .Some("Launch week") } else if name == "group-dialog" && i == 3 { .Some("Docs") } else { .None }
         })
     }
     app.thread = shell.threads[0].id.clone()

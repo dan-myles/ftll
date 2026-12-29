@@ -69,7 +69,8 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
     if name == "scripts-menu" || name == "script-running" || name == "clone-dialog" || name == "restore-confirm" || name == "feedback" || name == "feedback-issue" {
         return .Some(operations_scene(name, dark))
     }
-    if name == "search-hits" || name == "search-message" || name == "search-pull" {
+    if name == "search-message" { return .Some(side_message_scene(dark)) }
+    if name == "search-hits" || name == "search-pull" {
         let app = App { theme: ftll.design.theme(dark), project: "ftll", status: "Search", connection: "Connected" }
         app.nav.page = .Some(Route { area: .Files, path: "search" })
         app.files.lookup = ThreadLookup { query: "stream", request: .Some(1) }

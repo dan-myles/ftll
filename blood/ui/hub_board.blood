@@ -332,7 +332,7 @@ priv fn hub_overlay(app: App, mut v: ui.View<Msg>) {
             v.scroll("form", ui.Box { w: .Fixed(std.num.min(if sharing { 550.0 } else { 576.0 }, v.width())), max_h: v.height() - ftll.design.SPACE_X6,
                 style: panel, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
                 if sharing && app.hub.reader.share is .Some(details) {
-                    ftll.design.label(mut v, t, "title", if t.language == .Spanish { "Compartir ${app.hub.reader.title}" } else { "Share ${app.hub.reader.title}" }, ftll.design.TEXT_TITLE, t.ink)
+                    ftll.design.label(mut v, t, "title", if details.link.is_some() { if t.language == .Spanish { "Se ha compartido ${app.hub.reader.title}" } else { "${app.hub.reader.title} shared" } } else if t.language == .Spanish { "Compartir ${app.hub.reader.title}" } else { "Share ${app.hub.reader.title}" }, ftll.design.FONT_HEADING, t.ink)
                     reader_share(app, mut v, details)
                 } else { board_form(app, mut v) }
             }

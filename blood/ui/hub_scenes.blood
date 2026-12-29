@@ -112,7 +112,7 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
                 sidebar: ftll.protocol.ThreadSidebar { shelf: if i == 0 { .Settled } else { .Archived } }, created_at: 0, updated_at: 0 })
         }
     }
-    if name == "hub-overview" {
+    if name == "hub-overview" || name.starts_with("hub-artifacts") {
         app.now_ms = SAMPLE_TIME
         app.zone_seconds = -21600
         hub.session_started_at = app.now_ms - 10800000
@@ -249,6 +249,8 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     }
     if name.starts_with("hub-artifacts") && name != "hub-artifacts-html" && name != "hub-artifacts-studio" {
         app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
+        app.side.list.working = false
+        app.side.list.layout()
         artifact_fixture(mut app, name)
     }
     if name == "hub-artifacts-studio" {
@@ -343,7 +345,7 @@ priv fn artifact_fixture(mut app: App, name: str) {
         return
     }
     if name == "hub-artifacts-json" {
-        app.hub.reader = Reader { title: "Frame time by scene", slug: "bench", version: 4, kind: .Json,
+        app.hub.reader = Reader { title: "Frame time by scene", slug: "bench", version: 4, kind: .Json, actor: .Some(.Worker), at: app.now_ms-2100000,
             text: r#"{
   "machine": "studio",
   "commit": "03ef1189",
@@ -375,7 +377,6 @@ priv fn artifact_fixture(mut app: App, name: str) {
     app.hub.reader.comments.push(ftll.protocol.hub.artifact.Comment { id: 5, version: 2, actor: .User, at_: 2400000, resolved: .Some(true),
         anchor: .Document, text: "Looks right overall." })
     if name == "hub-artifacts-expanded" {
-        app.hub.reader.expanded = true
         app.hub.reader.quote = "keeps the old `/signin` URL working"
         app.hub.reader.editor.file.lines = ["Add a redirect test for this."]
     }

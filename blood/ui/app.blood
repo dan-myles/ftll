@@ -502,6 +502,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .FindOpen(id) => {
             app.palette = Palette {}
             app.find.open = true
+            app.find.from_result = false
             if app.transcript.split { cmds.focus(thread_body(app, thread_root(ui.key("page").child("layers"))).child("find").child("query")) } else { cmds.focus(id) }
         }
         .FindQuery(q) => app.find.query = move q

@@ -110,26 +110,34 @@ priv fn side_publish_view(app: App, mut v: ui.View<Msg>, p: u64) {
         side_option(mut v, t, t.word("Done"), .Cancel)
         return
     }
-    ftll.design.paragraph(mut v, t, "source", app.side.list.projects[p].path, t.ink2, ftll.design.TEXT_UI)
-    if !d.branch.is_empty() { ftll.design.label(mut v, t, "branch", d.branch, ftll.design.TEXT_UI, t.ink) }
+    let source = app.side.list.projects[p].path
     if d.sending.is_some() { ftll.design.label(mut v, t, "busy", t.word("Publishing…"), ftll.design.TEXT_UI, t.ink); return }
     if d.hooks is .Some(hooks) {
         let dest = side_publish_name(d, app.side.edit) ?? ""
         let visibility = if d.private { t.word("Private") } else { t.word("Public") }
-        ftll.design.paragraph(mut v, t, "destination", "$visibility · $dest\n${hooks.destination}", t.ink)
-        for i in 0..hooks.names.len() {
-            side_link(mut v, t, "hook-$i", hooks.names[i], .Hook(i), ftll.design.GLYPH_CHEVRON_RIGHT, t.word("Review"))
+        ftll.design.paragraph(mut v, t, "destination", "$source · ${d.branch} → $visibility · $dest · ${hooks.destination}", t.ink, ftll.design.TEXT_UI)
+        v.col("script", ui.Box { pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
+            for i in 0..hooks.names.len() {
+                side_link(mut v, t, "hook-$i", hooks.names[i], .Hook(i), ftll.design.GLYPH_CHEVRON_RIGHT, t.word("Review"))
+            }
+            if !d.script.is_empty() { ftll.design.paragraph(mut v, t, "preview", d.script, t.ink, ftll.design.TEXT_CODE) }
         }
-        if !d.script.is_empty() { ftll.design.paragraph(mut v, t, "preview", d.script, t.ink, ftll.design.TEXT_CODE) }
-
         if !d.script.is_empty() {
             side_toggle(mut v, t, "always", t.word("Always allow these hooks in this project"), d.remember, .Side(.RememberHooks))
-            side_option(mut v, t, t.word("Push without hooks"), .Publish(.Some(.Skip)))
         }
-        side_option(mut v, t, if d.remember { t.word("Allow and publish") } else { t.word("Run hooks once and publish") }, .Publish(.Some(if d.remember { .Always } else { .Once })))
-        side_option(mut v, t, t.word("Cancel"), .Cancel)
+        ftll.design.rule(mut v, t, "rule")
+        v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, align: .Center, justify: .End }) { mut v =>
+            if !d.script.is_empty() {
+                ftll.design.button(mut v, t, "skip", t.word("Push without hooks"), .Side(.Publish(.Some(.Skip))), ftll.design.Button { tone: .Quiet })
+            }
+            ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Side(.Cancel), ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v, t, "run", if d.remember { t.word("Allow and publish") } else { t.word("Run hooks once and publish") },
+                .Side(.Publish(.Some(if d.remember { .Always } else { .Once }))), ftll.design.Button { tone: .Primary, large: true })
+        }
         return
     }
+    ftll.design.paragraph(mut v, t, "source", source, t.ink2, ftll.design.TEXT_UI)
+    if !d.branch.is_empty() { ftll.design.label(mut v, t, "branch", d.branch, ftll.design.TEXT_UI, t.ink) }
     ftll.design.label(mut v, t, "name-label", t.word("Repository name"), ftll.design.TEXT_UI_STRONG, t.ink)
     ftll.design.field(mut v, t, "name", t.word("Repository name"), app.side.edit, { move text => .Side(.Edit(move text)) })
     ftll.design.label(mut v, t, "owner-label", t.word("Owner"), ftll.design.TEXT_UI_STRONG, t.ink)

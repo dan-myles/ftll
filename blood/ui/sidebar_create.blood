@@ -1,6 +1,8 @@
 namespace ftll.ui
 
 pub struct SideSetup {
+    machines_open: bool = false
+    folder_open: bool = false
     pick_host: bool = false
     machine: Option<ftll.protocol.MachineId> = .None
     parent: str = ""
@@ -364,4 +366,45 @@ priv fn side_github(app: App, mut v: ui.View<Msg>) {
     if count == 0 && setup.note.is_empty() { ftll.design.label(mut v, t, "none", t.word("No matching repositories"), ftll.design.TEXT_UI, t.ink2) }
     side_option(mut v, t, t.word("Refresh"), .Show(.GitHub))
     side_option(mut v, t, t.word("Enter a repository URL"), .Show(.Clone))
+}
+
+priv fn side_setup_destination(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let setup = app.side.setup
+    let cloning = app.side.menu == .Clone
+    let label = if setup.machine.is_some() { side_machine_name(app, setup.machine) } else { t.word("Automatic") }
+    let style = v.style(ui.Style { radius: ftll.design.RADIUS_CONTROL, ..t.interactive(t.well, .Rest) })
+    ftll.design.label(mut v, t, "machine", t.word("Machine"), ftll.design.TEXT_UI_STRONG, t.ink)
+    v.row("machine-choice", ui.Box { align: .Center, h: .Fixed(44.0), pad: ui.Insets.xy(12.0,0.0), style }) { mut v =>
+        ftll.design.label(mut v, t, "value", label, ftll.design.TEXT_UI, t.ink)
+        v.spacer("space", .Fill, .Hug)
+        ftll.design.icon(mut v, "more", ftll.design.GLYPH_CHEVRON_DOWN, t.ink2)
+    }
+    v.on_click(.Side(.SetupMachines))
+    if setup.machines_open {
+        side_machines(app, mut v, .None)
+        if app.machines.fleet.is_none() && setup.machine.is_none() {
+            ftll.design.label(mut v, t, "automatic", t.word("Automatic selection"), ftll.design.TEXT_UI, t.ink2)
+        }
+    }
+    let path = setup.parent.trim()
+    let parent = if path.is_empty() { "~/Developer" } else { path.clone() }
+    let joiner = if parent.ends_with("/") { "" } else { "/" }
+    let leaf = if !cloning { ftll.protocol.project_slug(app.side.edit.trim()) ?? "" }
+        else if !setup.folder.trim().is_empty() { setup.folder.trim().clone() }
+        else if ftll.protocol.github_url(app.side.edit) is .Some(url) { ftll.protocol.repo_name(url) ?? "" }
+        else { "" }
+    ftll.design.label(mut v, t, "folder-label", if cloning { t.word("Clone into") } else { t.word("Folder") }, ftll.design.TEXT_UI_STRONG, t.ink)
+    v.row("destination", ui.Box { align: .Center, h: .Fixed(44.0), pad: ui.Insets.xy(12.0,0.0), style }) { mut v =>
+        v.text_box("path", "$parent$joiner$leaf", .Fill, .Fixed(24.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink) }))
+    }
+    v.on_click(.Side(.SetupFolder))
+    v.describe_click_label(t.word("Edit destination"))
+    if setup.folder_open {
+        ftll.design.field(mut v, t, "parent", t.word("Parent folder (optional)"), setup.parent, { move text => .Side(.Parent(move text)) })
+        if cloning { ftll.design.field(mut v, t, "folder", t.word("Folder name (optional)"), setup.folder, { move text => .Side(.CloneFolder(move text)) }) }
+    }
+    if !cloning {
+        ftll.design.heading(mut v, t, "git", t.word("Creates a Git repository"), t.word("Creates a Git repository on main with a README and a first commit. Git is required on the selected machine."))
+    }
 }

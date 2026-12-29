@@ -88,7 +88,7 @@ priv fn reveal_hit(mut app: App) {
         if app.items.lookup(item) is .Some(index) {
             let word = hit_word(target)
             if !word.is_empty() {
-                app.find = Find { open: true, query: move word }
+                app.find = Find { open: true, from_result: true, query: move word }
                 search(mut app.find, app.transcript, false)
                 for i in 0..app.find.hits.len() {
                     let point = app.find.hits[i]

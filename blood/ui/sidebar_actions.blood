@@ -469,7 +469,12 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         .Include => app.side.session.include = !app.side.session.include
         .Parent(text) => app.side.setup.parent = move text
         .WorkspaceOptions => app.side.setup.pick_host = false
-        .Machine(machine) => app.side.setup.machine = move machine
+        .SetupMachines => app.side.setup.machines_open = !app.side.setup.machines_open
+        .SetupFolder => app.side.setup.folder_open = !app.side.setup.folder_open
+        .Machine(machine) => {
+            app.side.setup.machine = move machine
+            app.side.setup.machines_open = false
+        }
         .Repository(serial, n) => {
             if app.side.menu != .GitHub || serial != app.side.setup.catalog { return }
             let .Some(repo) = app.side.setup.repos.get_view(n) else { return }

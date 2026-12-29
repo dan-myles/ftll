@@ -95,31 +95,31 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         .Attach => t.word("Attach checkout")
         .Add => t.word("Add project")
         .Create => t.word("New project")
-        .Clone => t.word("Clone a repository")
+        .Clone => if app.side.setup.note.is_empty() { t.word("Clone a repository") } else { t.word("Add a repo") }
         .GitHub => t.word("GitHub repositories")
         .Jobs => "Clones"
         .Import => t.word("Import conversation")
-        .Publish => t.word("Publish to GitHub")
+        .Publish => if app.side.publish.hooks.is_some() { t.word("Review the pre-push hook") } else { t.word("Publish to GitHub") }
         .Workspace => t.word("Where should it run?")
         .Archive => if s.selected.len() == 1 { t.word("Archive this thread?") } else { t.word("Archive threads?") }
         .Restore => if s.selected.len() == 1 { t.word("Restore archived thread?") } else { t.word("Restore threads?") }
         .Confirm => if s.selected.len() == 1 && s.index.lookup(s.selected.keys_view()[0]) is .Some(i) { if t.language == .Spanish { "¿Eliminar «${s.rows[i].data.title}»?" } else { "Delete “${s.rows[i].data.title}”?" } } else { t.word("Delete threads?") }
-        .Group => t.word("Group threads")
+        .Group => t.word("Add to group")
         .Rename => t.word("Rename thread")
-        .Snooze => t.word("Snooze until")
+        .Snooze => t.word("Snooze thread")
         _ => if s.selected.len() > 1 { t.count(s.selected.len(), "thread", "threads") } else { t.word("Thread") }
     }
     v.key(.Escape, ui.Mods {}, .Side(.Cancel))
     let sheet = side_sheet(menu)
     if sheet {
         v.row("header", ui.Box { align: .Center }) { mut v =>
-            ftll.design.label(mut v, t, "heading", title, ftll.design.TEXT_TITLE, t.ink)
+            ftll.design.label(mut v, t, "heading", title, ftll.design.FONT_HEADING_STRONG, t.ink)
             v.spacer("gap", .Fill, .Hug)
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .Side(.Cancel))
         }
         if !app.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.problem.text(t), t.failure) }
     } else if menu != .Thread { side_link(mut v, t, "back", title, .Cancel, ftll.design.GLYPH_CHEVRON_LEFT, "", true) }
-    v.scroll("options", ui.Box { gap: if sheet { ftll.design.SPACE_X3 } else { 0.0 }, max_h: std.num.max(1.0, v.height() - ftll.design.SIZE_THREAD_TWO * 2.0), pad: ui.Insets.xy(ftll.design.SPACE_X1, ftll.design.SPACE_X2) }) { mut v =>
+    v.scroll("options", ui.Box { gap: if sheet { ftll.design.SPACE_X4 } else { 0.0 }, max_h: std.num.max(1.0, v.height() - ftll.design.SIZE_THREAD_TWO * 2.0), pad: ui.Insets.xy(ftll.design.SPACE_X1, ftll.design.SPACE_X2) }) { mut v =>
         match menu {
             .None => ()
             .Copy => {
@@ -185,22 +185,19 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 if menu == .New { side_option(mut v, t, t.word("Add project"), .Show(.Add), ftll.design.GLYPH_PLUS) }
             }
             .Snooze => {
-                if app.now_ms > 0 {
-                    side_option(mut v, t, t.word("In an hour"), .Shelve(.Snoozed { until: .Some(app.now_ms + 3600000) }))
-                    side_option(mut v, t, t.word("In 3 hours"), .Shelve(.Snoozed { until: .Some(app.now_ms + 10800000) }))
-                    if app.tomorrow_nine_ms is .Some(at) && at > app.now_ms { side_option(mut v, t, t.word("Tomorrow at 9 AM"), .Shelve(.Snoozed { until: .Some(at) })) }
-                    side_option(mut v, t, t.word("In a day"), .Shelve(.Snoozed { until: .Some(app.now_ms + 86400000) }))
-                    side_option(mut v, t, t.word("In a week"), .Shelve(.Snoozed { until: .Some(app.now_ms + 604800000) }))
+                if app.side.edit.is_empty() {
+                    side_presets(app, mut v)
                 }
-                side_option(mut v, t, t.word("Until I wake it"), .Shelve(.Snoozed {}))
                 if app.now_ms > 0 {
-                    ftll.design.rule(mut v, t, "custom")
-                    ftll.design.field(mut v, t, "duration", t.word("2h, Fri 5pm or Dec 24"), app.side.edit, { move text => .Side(.Edit(move text)) })
+                    ftll.design.label(mut v, t, "when", t.word("Remind me"), ftll.design.TEXT_UI_STRONG, t.ink)
+                    ftll.design.field(mut v, t, "duration", t.word("2h, Fri 5pm or Dec 24"), app.side.edit, { move text => .Side(.Edit(move text)) }, .Rest, 44.0)
                     v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
                     if !app.side.edit.trim().is_empty() {
-                        ftll.design.paragraph(mut v, t, "wake", side_wake_preview(app), t.ink2)
+                        ftll.design.rule(mut v, t, "before")
+                        ftll.design.heading(mut v, t, "wake", side_wake_preview(app), t.word("Local time"))
                     }
-                    side_option(mut v, t, t.word("Snooze until then"), .Submit)
+                    ftll.design.rule(mut v, t, "end")
+                    side_submit(mut v, t, t.word("Snooze"))
                 }
             }
             .Archive | .Restore | .Confirm => {
@@ -234,6 +231,17 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 }
             }
             _ => {
+                if menu == .Group {
+                    for group in s.groups {
+                        if !group.key.starts_with("named-") || group.rows.is_empty() { continue }
+                        ftll.design.row(mut v, t, group.key, group.name, ftll.design.Row {
+                            glyph: ftll.design.GLYPH_FOLDER, detail: t.count(group.rows.len(), "thread", "threads"),
+                            selected: group.name == app.side.edit, height: 66.0 })
+                        v.on_click(.Side(.Edit(group.name.clone())))
+                    }
+                    ftll.design.label(mut v, t, "new", t.word("Or create a group"), ftll.design.TEXT_UI_STRONG, t.ink)
+                }
+                if menu == .Create { ftll.design.label(mut v, t, "name", t.word("Project name"), ftll.design.TEXT_UI_STRONG, t.ink) }
                 if menu is .EditProject { ftll.design.label(mut v, t, "name", t.word("Display name"), ftll.design.TEXT_UI_STRONG, t.ink) }
                 if menu == .Clone { ftll.design.label(mut v, t, "repo", t.word("Repository URL"), ftll.design.TEXT_UI_STRONG, t.ink) }
                 let hint = match menu { .Clone => t.word("URL or owner/name"), .Add | .Attach => t.word("Existing folder path"), .Group => t.word("Group name"), .Rename => t.word("Thread title"), _ => t.word("Project name") }
@@ -241,47 +249,20 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                     let style = v.style(ui.Style { bg: .Some(t.well), pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0),
                         radius: ftll.design.RADIUS_CONTROL, border: .Some(t.line), border_w: 1.0, ..ftll.design.editor_style(t, app.side.title.value) })
                     v.text_field("edit", hint, app.side.title, ui.FieldSpec { style, h: .Fixed(ftll.design.SIZE_FIELD) }, |move change| .Side(.Title(move change)))
-                } else { ftll.design.field(mut v, t, "edit", hint, app.side.edit, { move text => .Side(.Edit(move text)) }) }
+                } else { ftll.design.field(mut v, t, "edit", hint, app.side.edit, { move text => .Side(.Edit(move text)) }, .Rest, if sheet { 44.0 } else { ftll.design.SIZE_FIELD }) }
                 v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
-                if menu == .Clone {
-                    ftll.design.label(mut v, t, "machine", t.word("Machine"), ftll.design.TEXT_UI_STRONG, t.ink)
-                    side_machines(app, mut v, .None)
-                    if app.machines.fleet.is_none() && app.side.setup.machine.is_none() {
-                        ftll.design.label(mut v, t, "automatic", t.word("Automatic selection"), ftll.design.TEXT_UI, t.ink2)
-                    }
-                    ftll.design.label(mut v, t, "parent-label", t.word("Parent folder"), ftll.design.TEXT_UI_STRONG, t.ink)
+                if menu == .Clone && !app.side.setup.note.is_empty() {
+                    ftll.design.paragraph(mut v, t, "limit", app.side.setup.note, t.ink2, ftll.design.TEXT_UI)
+                    ftll.design.paragraph(mut v, t, "mirror", t.word("Other machines fetch this repository from the selected machine when a thread starts."), t.ink2, ftll.design.TEXT_UI)
                 }
-                if menu == .Create || menu == .Clone {
-                    ftll.design.field(mut v, t, "parent", t.word("Parent folder (optional)"), app.side.setup.parent, { move text => .Side(.Parent(move text)) })
-                }
-                if menu == .Create {
-                    if ftll.protocol.project_slug(app.side.edit.trim()) is .Some(leaf) {
-                        let path = app.side.setup.parent.trim()
-                        let parent = if path.is_empty() { "~/Developer" } else { path.clone() }
-                        let joiner = if parent.ends_with("/") { "" } else { "/" }
-                        ftll.design.paragraph(mut v, t, "destination", "$parent$joiner$leaf", t.ink)
-                    }
-                    ftll.design.paragraph(mut v, t, "git", t.word("Creates a Git repository on main with a README and a first commit. Git is required on the selected machine."), t.ink2)
-                }
-                if menu == .Clone {
-                    ftll.design.field(mut v, t, "folder", t.word("Folder name (optional)"), app.side.setup.folder, { move text => .Side(.CloneFolder(move text)) })
-                    if ftll.protocol.github_url(app.side.edit) is .Some(url) && ftll.protocol.repo_name(url) is .Some(repo) {
-                        let path = app.side.setup.parent.trim()
-                        let parent = if path.is_empty() { "~/Developer" } else { path.clone() }
-                        let joiner = if parent.ends_with("/") { "" } else { "/" }
-                        let folder = app.side.setup.folder.trim()
-                        let leaf = if folder.is_empty() { repo.clone() } else { folder.clone() }
-                        ftll.design.paragraph(mut v, t, "destination", if t.language == .Spanish { "Clonar en $parent$joiner$leaf" } else { "Clone into $parent$joiner$leaf" }, t.ink2)
-                    }
-                }
-                if menu == .Add || menu is .Attach || menu == .Create { side_machines(app, mut v, .None) }
+                if menu == .Clone || menu == .Create { side_setup_destination(app, mut v) }
+                if menu == .Add || menu is .Attach { side_machines(app, mut v, .None) }
                 if menu is .EditProject(p) { side_identity(app, mut v, p) }
-                if menu == .Group { ftll.design.label(mut v, t, "remove", t.word("Leave blank to ungroup"), ftll.design.TEXT_CAPTION, t.ink3) }
-                let submit = match menu { .EditProject => t.word("Save changes"), .Attach => t.word("Attach checkout"), .Clone => t.word("Clone"), .Add => t.word("Add project"), .Create => t.word("Create project"), _ => t.word("Save") }
-                v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
-                    if sheet { ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Side(.Cancel), ftll.design.Button { tone: .Quiet }) }
-                    ftll.design.button(mut v, t, "save", submit, .Side(.Submit), ftll.design.Button { tone: .Primary })
-                }
+                if sheet && !(menu is .EditProject) { ftll.design.rule(mut v, t, "divider") }
+                if menu == .Group && app.side.edit.is_empty() { ftll.design.label(mut v, t, "remove", t.word("Leave blank to ungroup"), ftll.design.TEXT_CAPTION, t.ink3) }
+                let submit = match menu { .Group => if app.side.edit.is_empty() { t.word("Ungroup") } else { t.word("Add thread") }, .EditProject => t.word("Save changes"), .Attach => t.word("Attach checkout"), .Clone => t.word("Clone"), .Add => t.word("Add project"), .Create => t.word("Create project"), _ => t.word("Save") }
+                if sheet { side_submit(mut v, t, submit) }
+                else { ftll.design.button(mut v, t, "save", submit, .Side(.Submit), ftll.design.Button { tone: .Primary }) }
                 if menu == .Add {
                     side_option(mut v, t, t.word("Create a new project"), .Show(.Create))
                     side_option(mut v, t, t.word("Browse GitHub"), .Show(.GitHub))
@@ -325,8 +306,11 @@ priv fn side_overlay(app: App, mut v: ui.View<Msg>) {
             v.rect("dismiss", ui.Box.fill())
             v.on_click(.Side(.Cancel))
             v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                v.scroll("sheet", ui.Box { w: .Fixed(std.num.min(528.0, v.width())), max_h: v.height() - ftll.design.SPACE_X6, style: panel, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
-                    if menu == .Import { side_import_view(app, mut v) } else { side_menu(app, mut v) }
+                let width: f32 = if menu == .Clone && !app.side.setup.note.is_empty() { 568.0 } else { 552.0 }
+                v.col("sheet", ui.Box { w: .Fixed(std.num.min(width, v.width())), style: panel }) { mut v =>
+                    v.scroll("body", ui.Box { max_h: v.height() - ftll.design.SPACE_X6, pad: ui.Insets.all(28.0), gap: ftll.design.SPACE_X4 }) { mut v =>
+                        if menu == .Import { side_import_view(app, mut v) } else { side_menu(app, mut v) }
+                    }
                 }
             }
         }
@@ -422,5 +406,24 @@ priv fn side_toast(app: App, mut v: ui.View<Msg>) {
             }
             ftll.design.button(mut v, t, "undo", t.word("Undo"), .Side(.Undo))
         }
+    }
+}
+
+priv fn side_presets(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    if app.now_ms > 0 {
+        side_option(mut v, t, t.word("In an hour"), .Shelve(.Snoozed { until: .Some(app.now_ms + 3600000) }))
+        side_option(mut v, t, t.word("In 3 hours"), .Shelve(.Snoozed { until: .Some(app.now_ms + 10800000) }))
+        if app.tomorrow_nine_ms is .Some(at) && at > app.now_ms { side_option(mut v, t, t.word("Tomorrow at 9 AM"), .Shelve(.Snoozed { until: .Some(at) })) }
+        side_option(mut v, t, t.word("In a day"), .Shelve(.Snoozed { until: .Some(app.now_ms + 86400000) }))
+        side_option(mut v, t, t.word("In a week"), .Shelve(.Snoozed { until: .Some(app.now_ms + 604800000) }))
+    }
+    side_option(mut v, t, t.word("Until I wake it"), .Shelve(.Snoozed {}))
+}
+
+priv fn side_submit(mut v: ui.View<Msg>, t: ftll.design.Theme, submit: str) {
+    v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Side(.Cancel), ftll.design.Button { tone: .Quiet, large: true })
+        ftll.design.button(mut v, t, "save", submit, .Side(.Submit), ftll.design.Button { tone: .Primary, large: true, hint: "↵" })
     }
 }

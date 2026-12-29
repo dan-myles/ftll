@@ -139,6 +139,8 @@ pub enum SideMsg {
     Published(bool)
     Hook(u64)
     Parent(str)
+    SetupMachines
+    SetupFolder
     CloneFolder(str)
     PollClones(u64)
     Machine(Option<ftll.protocol.MachineId>)

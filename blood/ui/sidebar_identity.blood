@@ -29,8 +29,9 @@ priv fn side_identity(app: App, mut v: ui.View<Msg>, project: u64) {
             for i in n * count..(n + 1) * count {
                 let active = app.side.icon == icons[i]
                 let style = v.style(t.interactive(if active { t.select } else { t.row_ground }, .Rest))
-                v.row_ix(i, ui.Box { w: .Fixed(ftll.design.SIZE_THREAD), h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, justify: .Center, style }) { mut v =>
-                    ftll.design.icon(mut v, "icon", side_glyph(icons[i]), if active { t.project(side_color(color)) } else { t.ink2 })
+                v.row_ix(i, ui.Box { w: .Fixed(if i == 0 { 50.0 } else { ftll.design.SIZE_THREAD }), h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, justify: .Center, style }) { mut v =>
+                    if i == 0 { ftll.design.label(mut v, t, "none", t.word("None"), ftll.design.TEXT_UI, t.ink) }
+                    else { ftll.design.icon(mut v, "icon", side_glyph(icons[i]), t.project(side_color(color))) }
                 }
                 v.on_click(.Side(.Icon(icons[i])))
                 v.describe_radio(active)
@@ -42,11 +43,13 @@ priv fn side_identity(app: App, mut v: ui.View<Msg>, project: u64) {
         for i in 0..colors.len() {
             let active = colors[i] == color
             let style = v.style(ui.Style { bg: .Some(t.project(i)), border: .Some(t.ink), border_w: if active { 2.0 } else { 0.0 }, radius: ftll.design.RADIUS_CHOICE })
-            v.rect("color-$i", ui.Box { w: .Fixed(ftll.design.SIZE_THREAD), h: .Fixed(ftll.design.SIZE_THREAD), style })
+            v.row("color-$i", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center, style }) { mut v =>
+                if active { ftll.design.icon(mut v, "check", ftll.design.GLYPH_CHECK, t.base) }
+            }
             v.on_click(.Side(.Color(colors[i])))
             v.describe_radio(active)
         }
     }
-    ftll.design.paragraph(mut v, t, "explanation", t.word("Changing the display name leaves the folder and remote unchanged."), t.ink2)
+    ftll.design.paragraph(mut v, t, "explanation", t.word("Changing the display name leaves the folder and remote unchanged."), t.ink2, ftll.design.TEXT_UI)
     ftll.design.rule(mut v, t, "divider")
 }

@@ -2,6 +2,7 @@ namespace ftll.ui
 
 pub struct Find {
     open: bool = false
+    from_result: bool = false
     query: str = ""
     searched: str = ""
     revision: u64 = 0
@@ -83,6 +84,17 @@ priv fn find_reveal(mut app: App, p: Point) {
 priv fn find_bar(app: App, mut v: ui.View<Msg>, progress: f32) {
     let f = app.find
     let t = app.theme
+    if f.from_result {
+        v.row("find", ui.Box { align: .Center, gap: ftll.design.SPACE_X1, h: .Fixed(ftll.design.SIZE_ROW) }) { mut v =>
+            let count = if f.hits.is_empty() { t.word("No results") } else if t.language == .Spanish { "Resultado ${f.current+1} de ${f.hits.len()}" } else { "Match ${f.current+1} of ${f.hits.len()}" }
+            ftll.design.label(mut v, t, "count", count, ftll.design.TEXT_UI, t.ink2)
+            icon_button(mut v, t, "previous", ftll.design.GLYPH_ARROW_UP, t.word("Previous"), .FindStep(true))
+            ftll.design.button(mut v, t, "next", "↓", .FindStep(false), ftll.design.Button { tone: .Quiet })
+            v.describe_label(t.word("Next"))
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close find"), .FindClose)
+        }
+        return
+    }
     let style = v.style(ui.Style { opacity: std.num.max(0.03, progress), clip_children: true, bg: .Some(t.well), border: .Some(t.line), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_CONTROL })
     v.row("find", ui.Box { style, h: .Fixed(std.num.max(ftll.design.SIZE_FIELD, ftll.design.SIZE_BAR * progress)), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
         ftll.design.icon(mut v, "icon", ftll.design.GLYPH_SEARCH, t.ink2)

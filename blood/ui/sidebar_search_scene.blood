@@ -1,0 +1,26 @@
+namespace ftll.ui
+
+priv fn side_message_scene(dark: bool) -> App {
+    let app = App { theme: ftll.design.theme(dark) }
+    let s = sample_snapshot("Stream replies into the transcript")
+    sample_run(mut s, .Completed)
+    sample_item(mut s, .UserMessage { text: "How does the mirror keep up with incoming changes?" })
+    sample_reply(mut s, "Every event the mirror ingests updates the index in the same transaction. The next read sees both changes together.")
+    s.items[1].id.value = "a1"
+    sample_reply(mut s, "```rust\napply_event(tx, delta)?;\nupdate_index(tx, thread)?;\n```")
+    sample_reply(mut s, "That also makes replay safe. A failed write rolls back both operations.")
+    sample_run(mut s, .Completed)
+    sample_item(mut s, .UserMessage { text: "What happens if the same event arrives twice?" })
+    sample_reply(mut s, "The mirror checks the event sequence and skips duplicates.")
+    sample_restore(mut app, s)
+    app.side.list.page = .Search
+    app.side.list.query = "event"
+    app.side.filter_text = "event"
+    app.side.searched = true
+    app.side.cursor = 3
+    app.side.hits = event_hits()
+    app.side.hits[3].thread = app.thread.clone()
+    app.files.lookup.reveal = .Some(app.side.hits[3].clone())
+    reveal_hit(mut app)
+    move app
+}

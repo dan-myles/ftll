@@ -201,14 +201,19 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
         v.scroll("search", ui.Box { h: .Fill }) { mut v =>
             for i in 0..app.side.hits.len() {
                 let hit = app.side.hits[i]
-                let detail = if s.project_index.lookup(hit.project) is .Some(p) { s.projects[p].name.clone() } else { hit.project.value.clone() }
+                let detail = match hit.field {
+                    .PullRequest => t.word("Pull request")
+                    .Branch => t.word("Branch")
+                    .Message => t.word("Message")
+                    _ => if s.project_index.lookup(hit.project) is .Some(p) { s.projects[p].name.clone() } else { hit.project.value.clone() }
+                }
                 detail.push(" · ${side_machine_name(app, hit.machine)}")
                 let fill = if app.side.cursor == i { t.line_strong } else { t.row_ground }
                 let style = v.style(ui.Style { radius: ftll.design.RADIUS_CHOICE, clip_children: true, ..t.interactive(fill, .Rest) })
                 v.col("hit-$i", ui.Box { min_h: 65.0, pad: ui.Insets.all(ftll.design.SPACE_X3), justify: .Center, gap: ftll.design.SPACE_X1, style }) { mut v =>
-                    if hit.title_marks.is_empty() { side_title(mut v, t, hit.title, true, 205.0) }
+                    if (hit.field == .PullRequest || hit.field == .Branch) && hit.snippet is .Some(text) { marked_line(mut v, t, "match", text, hit.marks, false) }
+                    else if hit.title_marks.is_empty() { side_title(mut v, t, hit.title, true, 205.0) }
                     else { marked_line(mut v, t, "title", hit.title, hit.title_marks, false) }
-                    if !hit.marks.is_empty() && hit.snippet is .Some(text) { marked_line(mut v, t, "message", text, hit.marks, true) }
                     ftll.design.label(mut v, t, "detail", detail, ftll.design.TEXT_CAPTION, t.ink2)
                 }
                 v.on_click(.Side(.Hit(app.side.search_generation, i)))

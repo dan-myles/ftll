@@ -2,6 +2,7 @@ namespace ftll.ui
 
 pub enum ReaderAction {
     Blocks(u64)
+    ExpandJson
     Fold(u64)
     JsonPage(u64)
     Quote(str)
@@ -45,6 +46,12 @@ priv fn reader_action(mut app: App, move action: ReaderAction) {
         .Comments(start) => { app.hub.reader.first = start; return }
         .Blocks(i) => {
             if r.document is .Some(message) && i < message.blocks.len() { app.hub.reader.block = i }
+            return
+        }
+        .ExpandJson => {
+            for i in 0..r.tree.lines.len() {
+                if app.hub.reader.tree.lines[i].next > i+1 { let _ = app.hub.reader.tree.open.insert(i) }
+            }
             return
         }
         .Fold(i) => {
@@ -172,11 +179,17 @@ priv fn reader_share(app: App, mut v: ui.View<Msg>, details: ShareDetails) {
     let t = app.theme
     let reader = app.hub.reader
     v.col("share", ui.Box { gap: ftll.design.SPACE_X4 }) { mut v =>
-        ftll.design.paragraph(mut v, t, "info", t.word("Anyone who can reach the Construct with this link can read this version for up to 24 hours. Check for private details before sharing."), t.ink2)
         if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "error", app.hub.problem.text(t), t.failure) }
-        if details.link is .Some(link) {
-            ftll.design.paragraph(mut v, t, "link", link, t.ink)
-            ftll.design.heading(mut v, t, "count", t.word("Shared comments"), "${details.comments}")
+        if details.link.is_some() {
+            ftll.design.label(mut v, t, "view", t.word("View link"), ftll.design.TEXT_UI_STRONG, t.ink)
+            v.row("link", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
+                ftll.design.label(mut v, t, "masked", "••••••••/shared/••••••••", ftll.design.TEXT_CODE, t.ink)
+            }
+            let revision = t.word("Revision")
+            let access = t.word("Read-only")
+            let comments = t.word("Shared comments")
+            ftll.design.label(mut v, t, "count", "$revision ${reader.version} · $access · $comments ${details.comments}", ftll.design.TEXT_UI, t.ink)
+            ftll.design.paragraph(mut v, t, "scope", t.word("Anyone who can reach the Construct with this link can read this version for up to 24 hours."), t.ink2, ftll.design.TEXT_UI)
             ftll.design.rule(mut v, t, "line")
             v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
                 ftll.design.button(mut v, t, "close", t.word("Close"), .Hub(.Reader(.CloseShare)))
@@ -185,6 +198,7 @@ priv fn reader_share(app: App, mut v: ui.View<Msg>, details: ShareDetails) {
             }
             return
         }
+        ftll.design.paragraph(mut v, t, "info", t.word("Anyone who can reach the Construct with this link can read this version for up to 24 hours. Check for private details before sharing."), t.ink2)
         ftll.design.label(mut v, t, "access-label", t.word("Access"), ftll.design.TEXT_UI_STRONG, t.ink)
         v.row("access", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
             ftll.design.label(mut v, t, "scope", t.word("Anyone with the link"), ftll.design.TEXT_UI, t.ink)
