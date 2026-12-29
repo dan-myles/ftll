@@ -10,6 +10,7 @@ pub enum Preparation {
     Add(str)
     Files(FileRoot,ftll.protocol.FilesCommand)
     Question(PendingAnswer,Vec<ftll.protocol.Question>,Map<str,Vec<ftll.protocol.Attachment>>)
+    Relocate(ftll.protocol.Thread,ftll.protocol.Project,Option<str>)
     Create(ftll.protocol.Project, Option<str>, Option<str>, Vec<ftll.protocol.TranscriptMessage>, ftll.protocol.RuntimeMode)
     Send(ftll.protocol.Project, ftll.protocol.Thread, str, str, Vec<ftll.protocol.Attachment>, ftll.protocol.Delivery, Option<ftll.protocol.QueuedMessage>)
     Respond(PendingAnswer)
@@ -67,6 +68,10 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
             .Files(file_root(db,command.scope())?,command.clone())
         }
         .Core(.ProjectAdd { path }) => .Add(path.clone())
+        .Core(.ThreadMoveProject { thread, project, model, .. }) => {
+            let (source,target) = relocation(db,thread,project)?
+            .Relocate(move source,move target,model.clone())
+        }
         .Core(.ThreadCreate { project, title, model, workspace }) => {
             if !(workspace is .Local) { fail unsupported_feature("Workspace preparation is unavailable") }
             .Create(project_record(db,project)?,title.clone(),model.clone(),[],mode_for_creation(db)?)
@@ -154,6 +159,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             inspect_project(mut project,false) catch { _ => fail ftll.protocol.RpcError.internal("Could not inspect the project") }
             .Project(move project)
         }
+        .Relocate(source,target,model) => .Created(prepare_relocation(source,target,model,limit,now)?)
         .Create(project,title,model,history,mode) => {
             let prepared = prepare_thread(project,title,model,history,mode,limit,now) catch {
                 std.sys.IoError { .. } | std.os.Errno { .. } => fail ftll.protocol.RpcError.internal("Could not prepare the session")

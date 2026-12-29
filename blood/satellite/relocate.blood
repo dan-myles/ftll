@@ -1,0 +1,68 @@
+namespace ftll.satellite
+
+priv struct Relocation {
+    before: ftll.protocol.Thread
+    notice: ftll.protocol.TurnItemId
+}
+
+priv fn relocation(db: ftll.store.Db, thread: ftll.protocol.ThreadId, project: ftll.protocol.ProjectId)
+    -> (ftll.protocol.Thread,ftll.protocol.Project) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    refuse_moving(db,thread)?
+    freeze_ready(db,thread)?
+    let source = thread_record(db,thread)?
+    if source.project == project { fail ftll.protocol.RpcError.bad_request("Choose another project.") }
+    if source.status.is_running() || source.resume_at.is_some() { fail move_conflict("Finish the turn and cancel scheduled resumes before moving this thread.") }
+    if source.login is .Some(login) && login.pin.is_some() { fail unsupported_feature("Pinned login verification is unavailable") }
+    let target = project_record(db,project)?
+    if target.sidebar.archived || target.sidebar.scratch { fail move_conflict("Choose an active project with a checkout on this machine.") }
+    (move source,move target)
+}
+
+priv fn prepare_relocation(source: ftll.protocol.Thread, target: ftll.protocol.Project, model: Option<str>,
+    limit: Option<ftll.protocol.RuntimeMode>, now: i64) -> PreparedThread
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, ftll.backend.Backend } fails { ftll.protocol.RpcError } {
+    let notice = new_item_id() catch { _ => fail ftll.protocol.RpcError.internal("Cannot allocate a notice") }
+    let created = prepare_thread(target,.Some(source.title.clone()),model,[],.ApprovalRequired,limit,now) catch {
+        std.sys.IoError { .. } | std.os.Errno { .. } => fail ftll.protocol.RpcError.internal("Could not prepare the session")
+        ftll.protocol.RpcError { code, message } => fail ftll.protocol.RpcError { code, message: message.clone() }
+        e => fail backend_error(e)
+    }
+    let abilities = created.thread.sidebar.can
+    created.thread.sidebar = source.sidebar.clone()
+    created.thread.sidebar.can = abilities
+    created.thread.sidebar.rank = .None
+    created.thread.created_at = source.created_at
+    created.thread.login = source.login.clone()
+    created.events.clear()
+    created.relocation = .Some(Relocation { before: source.clone(), notice })
+    move created
+}
+
+priv fn finish_relocation(db: ftll.store.Db, prepared: PreparedThread, change: Relocation)
+    -> ftll.protocol.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let old = change.before.id
+    let (source,target) = relocation(db,old,prepared.project.id)?
+    if std.json.encode(source) != std.json.encode(change.before) || std.json.encode(target) != std.json.encode(prepared.project) {
+        fail move_conflict("The thread or project changed. Check it and try again.")
+    }
+    let .Some(raw) = db.thread_snapshot(old.value)? else { fail ftll.store.Error.Invalid }
+    let snapshot = std.json.decode<ftll.protocol.ThreadSnapshot>(raw) catch { _ => fail ftll.store.Error.Invalid }
+    if !snapshot.undelivered.is_empty() { fail move_conflict("Resolve pending deliveries before moving this thread.") }
+    let moved = prepared.thread
+    let now = moved.updated_at
+    for i in 0..snapshot.runs.len() { snapshot.runs[i].thread = moved.id.clone() }
+    for i in 0..snapshot.items.len() { snapshot.items[i].thread = moved.id.clone() }
+    let ordinal = db.next_ordinal(old.value)?.to_u64()
+    snapshot.items.push(ftll.protocol.TurnItem { id: change.notice.clone(), thread: moved.id.clone(), ordinal, status: .Completed,
+        body: .SystemNotice { message: "Moved to this project. The agent starts fresh and can't see the messages above." } })
+    let imported = ftll.protocol.CoreEvent.ThreadImported { thread: moved.clone(), runs: move snapshot.runs, items: move snapshot.items }
+    if std.json.encode(imported).len() > ftll.protocol.MAX_FRAME_BYTES/2 { fail move_conflict("This conversation is too large to move in one update.") }
+    // Keep item bytes out of the delete trigger until their IDs belong to the replacement thread.
+    let _ = db.execute("UPDATE attachment_blobs SET owner='moving:'||owner WHERE owner IN (SELECT 'item:'||id FROM items WHERE thread=?1)",[.Text(old.value.clone())])?
+    let _ = append_event(db,.ThreadDeleted { thread: old.clone() },now)?
+    let _ = append_event(db,move imported,now)?
+    let _ = append_event(db,.ThreadSessionStarted { thread: moved.id.clone(), ordinal },now)?
+    let _ = append_event(db,.ThreadSessionBound { thread: moved.id.clone(), backend: moved.backend.clone(), session: prepared.session.value.clone(), fresh: true },now)?
+    let _ = db.execute("UPDATE attachment_blobs SET owner=substr(owner,8) WHERE owner IN (SELECT 'moving:item:'||id FROM items WHERE thread=?1)",[.Text(moved.id.value.clone())])?
+    .Core(.Thread(moved.clone()))
+}

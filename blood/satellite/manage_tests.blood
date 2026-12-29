@@ -21,3 +21,34 @@ test "managed mode applies to both defaults and individual threads and frozen th
         assert db.last_seq()? == 3
     }
 }
+
+test "project relocation preserves item bytes but retires the old address and backend message ids" {
+    provide { ftll.store.Sqlite, std.sys.Random.Live } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let target = ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "p2" }, name: "other", path: "/src/other", created_at: 1, trust: .WithoutProjectConfig }
+        let _ = append_event(db,.ProjectAdded(target.clone()),1)?
+        let source = thread_record(db,ftll.protocol.ThreadId { value: "t1" })?
+        let item = ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "i1" }, thread: source.id.clone(), ordinal: 0, status: .Completed,
+            body: .AssistantMessage { text: "Earlier work", streaming: false } }
+        let _ = append_event(db,.ItemUpserted(move item),1)?
+        db.batch("INSERT INTO message_refs VALUES('i1','m1'); INSERT INTO attachment_blobs(owner,position,name,mime,data) VALUES('item:i1',0,'a','text/plain',X'61')")?
+        let moved = new_thread(target.id,"opencode",.None,.Some(source.title.clone()),2)?
+        moved.project_config = false
+        let prepared = PreparedThread { thread: moved.clone(), session: ftll.backend.SessionId { value: "fresh" }, project: target.clone(),
+            events: [], relocation: .Some(Relocation { before: source.clone(), notice: ftll.protocol.TurnItemId { value: "notice" } }) }
+        prepared.project.trust = .Trusted
+        let refused = commit_thread(db,ftll.protocol.RequestId { value: "stale" },prepared)?
+        assert refused.contains("conflict") && db.thread("t1")?.is_some()
+        prepared.project.trust = .WithoutProjectConfig
+        let request = ftll.protocol.RequestId { value: "move" }
+        let reply = commit_thread(db,request,prepared)?
+        assert reply.starts_with("{\"Ok\":") && commit_thread(db,request,prepared)? == reply
+        assert db.thread("t1")?.is_none() && db.thread(moved.id.value)?.is_some()
+        assert db.integer("SELECT count(*) FROM message_refs",[])? == 0
+        assert db.optional("SELECT hex(data) FROM attachment_blobs WHERE owner='item:i1'",[])? == .Some("61")
+        assert db.optional("SELECT thread FROM items WHERE id='i1'",[])? == .Some(moved.id.value.clone())
+        assert db.integer("SELECT ordinal FROM session_starts",[])? == 1
+    }
+}

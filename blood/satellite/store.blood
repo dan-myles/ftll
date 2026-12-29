@@ -46,6 +46,7 @@ pub fn append_event(db: ftll.store.Db, move event: ftll.protocol.CoreEvent, at: 
             let _ = db.execute("DELETE FROM transfer_out WHERE thread=?1 AND transfer=?2",[.Text(thread.value.clone()),.Text(transfer.clone())])?
         }
         .ThreadDeleted { thread } => {
+            let _ = db.execute("DELETE FROM message_refs WHERE item IN (SELECT id FROM items WHERE thread=?1)",[.Text(thread.value.clone())])?
             for table in ["item_keys","sessions","queue","outbox","usage","session_starts"] {
                 let _ = db.execute("DELETE FROM $table WHERE thread=?1",[.Text(thread.value.clone())])?
             }

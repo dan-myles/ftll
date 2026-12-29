@@ -176,6 +176,9 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             let outcome = match result {
                 .Err(error) => refusal(db,pending.call,error)?
                 .Ok(prepared) => {
+                    let previous: Option<str> = if prepared is .Created(created) && created.relocation is .Some(change) {
+                        db.optional("SELECT session FROM sessions WHERE thread=?1 AND backend=?2",[.Text(change.before.id.value.clone()),.Text(created.thread.backend.clone())])?
+                    } else { .None }
                     let receipt = commit_call(db,pending.call,prepared,now,run.state.limit) catch {
                         ftll.protocol.RpcError { code, message } => refusal(db,pending.call,ftll.protocol.RpcError { code, message: message.clone() })?
                         e => fail e
@@ -183,6 +186,9 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                     if prepared is .Message(message,_) && receipt.starts_with("{\"Ok\":") { dispatch_send(mut run,db,message,queue)? }
                     if prepared is .Created(created) && receipt.starts_with("{\"Err\":") {
                         if queue.try_send(.Cleanup(created.session.clone())) is .Err(_) { fail ftll.link.LinkError.Closed }
+                    }
+                    if previous is .Some(session) && receipt.starts_with("{\"Ok\":") {
+                        let _ = queue.try_send(.Cleanup(ftll.backend.SessionId { value: session.clone() }))
                     }
                     move receipt
                 }

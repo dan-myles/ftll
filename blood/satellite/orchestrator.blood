@@ -30,6 +30,7 @@ pub fn Orchestrator.release(mut state: Orchestrator, thread: ftll.protocol.Threa
 pub struct PreparedThread {
     pub thread: ftll.protocol.Thread
     pub session: ftll.backend.SessionId
+    priv relocation: Option<Relocation> = .None
     priv events: Vec<ftll.protocol.CoreEvent>
     priv project: ftll.protocol.Project
 }
@@ -62,6 +63,13 @@ priv fn conflict(message: str) -> ApplyError {
 
 pub fn commit_thread(db: ftll.store.Db, request: ftll.protocol.RequestId, prepared: PreparedThread) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     transact(db,request,{ =>
+        if prepared.relocation is .Some(change) {
+            let reply = finish_relocation(db,prepared,change) catch {
+                ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))
+                e => return .Err(.Store(e))
+            }
+            return .Ok(move reply)
+        }
         let raw = db.project(prepared.project.id.value) catch { e => return .Err(.Store(e)) }
         let .Some(json) = raw else { return .Err(conflict("The project was removed")) }
         let project = std.json.decode<ftll.protocol.Project>(json) catch { _ => return .Err(.Store(.Invalid)) }
