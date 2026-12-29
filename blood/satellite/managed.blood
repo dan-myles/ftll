@@ -1,0 +1,99 @@
+namespace ftll.satellite
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Policy {
+    @std.Json(rename: "schemaVersion") version: u32
+    limits: Limits
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Limits {
+    @std.Json(rename: "maxRuntimeMode") mode: str
+}
+
+pub fn policy_path() -> str {
+    if std.os.macos() { return "/Library/Application Support/FTLL/policy.json" }
+    if std.os.windows() { return "C:\\Program Files\\FTLL\\policy.json" }
+    "/etc/ftll/policy.json"
+}
+
+priv fn mode_name(mode: ftll.protocol.RuntimeMode) -> str {
+    match mode {
+        .ApprovalRequired => "approval-required"
+        .AutoAcceptEdits => "auto-accept-edits"
+        .Auto => "auto"
+        .FullAccess => "full-access"
+    }
+}
+
+priv const MODES: [ftll.protocol.RuntimeMode; 4] = [.ApprovalRequired,.AutoAcceptEdits,.Auto,.FullAccess]
+
+pub fn managed_mode(path: str) -> Option<ftll.protocol.RuntimeMode> needs { std.sys.Fs } fails { std.sys.IoError, ftll.protocol.RpcError } {
+    let meta = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None
+        e => fail e
+    }
+    if meta.kind != .File { fail ftll.protocol.RpcError.bad_request("Expected a regular policy file") }
+    let fd = std.sys.Fs.open(path,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let data = std.sys.Fs.read_regular_bounded_fd(fd,16384)?
+    let text = data.to_str() catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid policy encoding") }
+    let policy = std.json.decode<Policy>(text) catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid policy") }
+    if policy.version != 1 { fail ftll.protocol.RpcError.bad_request("Unsupported policy schemaVersion") }
+    for mode in MODES {
+        if mode_name(mode) == policy.limits.mode { return .Some(mode) }
+    }
+    fail ftll.protocol.RpcError.bad_request("Unknown limits.maxRuntimeMode")
+}
+
+pub fn check_mode(limit: Option<ftll.protocol.RuntimeMode>, requested: ftll.protocol.RuntimeMode) fails { ftll.protocol.RpcError } {
+    let .Some(maximum) = limit else { return }
+    for mode in MODES {
+        if mode == requested { return }
+        if mode == maximum {
+            fail ftll.protocol.RpcError { code: .Forbidden, message: "This machine's policy limits permissions to ${mode_name(mode)}. Choose that mode or a stricter one." }
+        }
+    }
+}
+
+pub fn project_config(project: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = project.clone()
+    loop {
+        for name in ["opencode.json","opencode.jsonc",".opencode"] {
+            let path = std.path.join(dir,name)
+            if std.sys.Fs.exists(path)? { return .Some(move path) }
+        }
+        let .Ok(parent) = try std.path.parent(dir) else { break }
+        if dir == parent { break }
+        dir = move parent
+    }
+    .None
+}
+
+priv fn untrusted(source: str) -> ftll.protocol.RpcError {
+    ftll.protocol.RpcError { code: .Untrusted, message: "This folder has its own OpenCode config ($source), which can run plugins, MCP servers and formatter commands outside FTLL's permission modes." }
+}
+
+pub fn session_config(project: ftll.protocol.Project) -> bool needs { std.sys.Fs } fails { std.sys.IoError, ftll.protocol.RpcError } {
+    match project.trust {
+        .Trusted => true
+        .WithoutProjectConfig => false
+        .Undecided => {
+            if project_config(project.path)? is .Some(source) { fail untrusted(source) }
+            true
+        }
+    }
+}
+
+pub fn check_prompt(project: ftll.protocol.Project, thread: ftll.protocol.Thread, limit: Option<ftll.protocol.RuntimeMode>) needs { std.sys.Fs } fails { std.sys.IoError, ftll.protocol.RpcError } {
+    if thread.project != project.id { fail ftll.protocol.RpcError.bad_request("Project does not own this thread") }
+    check_mode(limit,thread.runtime_mode)?
+    if !thread.project_config || project.trust == .Trusted { return }
+    let .Some(source) = project_config(project.path)? else { return }
+    if project.trust == .WithoutProjectConfig {
+        fail ftll.protocol.RpcError { code: .Conflict, message: "This thread reads the folder's own OpenCode config, which you chose not to run. Start a new thread to keep going." }
+    }
+    fail untrusted(source)
+}

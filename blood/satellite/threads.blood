@@ -1,0 +1,95 @@
+namespace ftll.satellite
+
+pub const DEFAULT_TITLE: str = "New thread"
+
+priv fn fresh_id(prefix: str) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let uuid = std.Uuid.v4()?
+    "${prefix}_${uuid.text().replace("-","")}"
+}
+
+pub fn new_thread(project: ftll.protocol.ProjectId, backend: str, model: Option<str>, title: Option<str>, now: i64) -> ftll.protocol.Thread needs { std.sys.Random } fails { std.os.Errno } {
+    let given = (title ?? "").trim()
+    ftll.protocol.Thread {
+        id: ftll.protocol.ThreadId { value: fresh_id("thr")? }, project: project.clone(), backend: backend.clone(),
+        title: if given.is_empty() { DEFAULT_TITLE } else { given.clone() },
+        sidebar: ftll.protocol.ThreadSidebar { title_source: if given.is_empty() { .Auto } else { .User } },
+        model: model.clone(), status: .Idle, created_at: now, updated_at: now,
+    }
+}
+
+pub fn new_run(thread: ftll.protocol.ThreadId, now: i64) -> ftll.protocol.Run needs { std.sys.Random } fails { std.os.Errno } {
+    ftll.protocol.Run { id: ftll.protocol.RunId { value: fresh_id("run")? }, thread: thread.clone(), status: .Running, started_at: now }
+}
+
+pub fn new_item_id() -> ftll.protocol.TurnItemId needs { std.sys.Random, std.sys.Clock } fails { std.os.Errno } {
+    let uuid = std.Uuid.v7()?
+    ftll.protocol.TurnItemId { value: "itm_${uuid.text().replace("-","")}" }
+}
+
+pub fn new_queue_id() -> ftll.protocol.QueuedId needs { std.sys.Random } fails { std.os.Errno } {
+    ftll.protocol.QueuedId { value: fresh_id("que")? }
+}
+
+pub const STOOD_IN: str = "OpenCode was busy with work of its own; the message waits in the queue"
+
+pub fn drains_after(outcome: ftll.protocol.RunOutcome) -> bool { outcome is .Completed }
+
+pub fn close_item(mut item: ftll.protocol.TurnItem, outcome: ftll.protocol.RunOutcome, now: i64) {
+    if item.body.request().is_some() { return }
+    if item.ended_at.is_none() { item.ended_at = .Some(now) }
+    match item.body {
+        .AssistantMessage { text, .. } => item.body = .AssistantMessage { text: text.clone(), streaming: false }
+        .Reasoning { text, .. } => item.body = .Reasoning { text: text.clone(), streaming: false }
+        _ => if !(outcome is .Completed) { item.status = .Failed; return }
+    }
+    item.status = .Completed
+}
+
+priv fn newer<T: std.Clone>(old: Option<T>, next: Option<T>) -> Option<T> {
+    if next.is_some() { next.clone() } else { old.clone() }
+}
+
+priv fn nonempty(old: str, next: str) -> str {
+    if next.is_empty() { old.clone() } else { next.clone() }
+}
+
+pub fn merge_body(before: ftll.protocol.TurnItemBody, after: ftll.protocol.TurnItemBody) -> ftll.protocol.TurnItemBody {
+    match before {
+        .AssistantMessage { text, .. } => if after is .AssistantMessage { text: next, streaming } {
+            return .AssistantMessage { text: nonempty(text,next), streaming }
+        }
+        .Reasoning { text, .. } => if after is .Reasoning { text: next, streaming } {
+            return .Reasoning { text: nonempty(text,next), streaming }
+        }
+        .Compaction { reason, summary } => if reason == "idle" && after is .Compaction { summary: next, .. } {
+            return .Compaction { reason: "idle", summary: newer(summary,next) }
+        }
+        .CommandExecution { command, output, exit_code } => match after {
+            .CommandExecution { command: c, output: o, exit_code: e } =>
+                return .CommandExecution { command: nonempty(command,c), output: newer(output,o), exit_code: newer(exit_code,e) }
+            .Tool { name, output: o, .. } if name == "tool" =>
+                return .CommandExecution { command: command.clone(), output: newer(output,o), exit_code }
+            _ => ()
+        }
+        .FileChange { path, diffs } => match after {
+            .FileChange { path: p, diffs: d } => return .FileChange { path: nonempty(path,p), diffs: if d.is_empty() { diffs.clone() } else { d.clone() } }
+            .Tool { name, .. } if name == "tool" => return before.clone()
+            _ => ()
+        }
+        .Tool { name, input, output, images, metadata } => if after is .Tool { name: n, input: i, output: o, images: im, metadata: m } {
+            return .Tool { name: if n == "tool" { name.clone() } else { n.clone() }, input: if i.trim() == "null" { input.clone() } else { i.clone() },
+                output: newer(output,o), images: if im.is_empty() { images.clone() } else { im.clone() }, metadata: newer(metadata,m) }
+        }
+        .Subagent { session, agent, description, prompt, result } => if after is .Subagent { session: s, agent: a, description: d, prompt: p, result: r } {
+            return .Subagent { session: nonempty(session,s), agent: nonempty(agent,a), description: nonempty(description,d), prompt: nonempty(prompt,p), result: newer(result,r) }
+        }
+        .ApprovalRequest { approval, action, resources, decision, kind, always, diff, reason, subagent } =>
+            if after is .ApprovalRequest { action: a, resources: r, decision: d, kind: k, always: al, diff: df, reason: re, subagent: sa, .. } {
+                return .ApprovalRequest { approval: approval.clone(), action: nonempty(action,a), resources: if r.is_empty() { resources.clone() } else { r.clone() },
+                    decision: newer(decision,d), kind: if k == .Other { kind } else { k }, always: if al.is_empty() { always.clone() } else { al.clone() },
+                    diff: newer(diff,df), reason: newer(reason,re), subagent: newer(subagent,sa) }
+            }
+        _ => ()
+    }
+    after.clone()
+}

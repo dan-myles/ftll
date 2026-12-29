@@ -24,6 +24,12 @@ typed data for transfer landing when needed.
 | src/store/prs.rs | prs.blood |
 | src/store/composer.rs | composer.blood and outbox.blood handle projections, queue tickets, attachment storage and prompt reads. Missing delivery reconciliation. |
 | src/approvals/policy.rs | policy.blood, policy_tests.blood |
+| src/approvals/managed.rs | managed.blood and policy_tests.blood |
+| src/approvals/project_config.rs | managed.blood checks ancestors and trust before dispatch. |
+| src/projects.rs | projects.blood |
+| src/threads.rs | threads.blood |
+| src/queue.rs | threads.blood |
+| src/orchestrator/import.rs | import.blood |
 | src/server/mod.rs | handshake.blood accepts loopback clients. Missing dispatch and lifecycle. |
 | src/server/subscriptions.rs | subscriptions.blood reads snapshots, resumes cursors and pages the log. Missing live worker scheduling. |
 | tests/it/handshake.rs | handshake_tests.blood uses connected sockets for role and legacy refusals. |

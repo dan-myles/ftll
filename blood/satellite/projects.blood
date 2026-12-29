@@ -1,0 +1,68 @@
+namespace ftll.satellite
+
+pub fn check_project_id(id: ftll.protocol.ProjectId) fails { ftll.protocol.RpcError } {
+    let s = id.value
+    if !s.starts_with("prj_") || s.len() <= 4 || s.len() > 64 { fail ftll.protocol.RpcError.bad_request("Invalid project id") }
+    for i in 4..s.len() {
+        if !letter(s.byte(i)) && !digit(s.byte(i)) { fail ftll.protocol.RpcError.bad_request("Invalid project id") }
+    }
+}
+
+pub fn resolve_project(path: str) -> str needs { std.sys.Fs } fails { ftll.protocol.RpcError } {
+    let given = path.trim()
+    if !std.path.OsPath.from_str(given).is_absolute() { fail ftll.protocol.RpcError.bad_request("Expected an absolute path") }
+    let missing = ftll.protocol.RpcError { code: .NotFound, message: "Could not open $given" }
+    let canonical = std.sys.Fs.resolve(given) catch { _ => fail missing }
+    let info = std.sys.Fs.stat(canonical) catch { _ => fail missing }
+    if info.kind != .Dir { fail ftll.protocol.RpcError.bad_request("$given is not a folder") }
+    move canonical
+}
+
+pub fn project_with_id(id: ftll.protocol.ProjectId, path: str, now: i64) -> ftll.protocol.Project {
+    let parts = path.split("/")
+    let name = parts[parts.len()-1]
+    ftll.protocol.Project { id: id.clone(), name: nonempty(path,name), path: path.clone(), created_at: now }
+}
+
+pub fn new_project(path: str, now: i64) -> ftll.protocol.Project needs { std.sys.Random } fails { std.os.Errno } {
+    project_with_id(ftll.protocol.ProjectId { value: fresh_id("prj")? },path,now)
+}
+
+priv fn origin(path: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    let command = std.sys.command("git")
+    command.args = ["-C",path.clone(),"config","--get","remote.origin.url"]
+    command.timeout_ns = 10000000000
+    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0"]
+    for (key,value) in std.sys.Env.vars() {
+        if key == "HOME" || key == "PATH" || key == "USER" || key == "XDG_CONFIG_HOME" { env.push("$key=$value") }
+    }
+    command.env = .Some(move env)
+    let .Ok(output) = try std.sys.run_bytes(command,65536) else { return .None }
+    if output.timed_out || output.truncated || output.status != (.Code { code: 0 }) { return .None }
+    let .Ok(text) = try output.stdout.to_str() else { return .None }
+    let url = text.trim()
+    if ftll.protocol.RepoKey.remote(url).is_none() { return .None }
+    .Some(move url)
+}
+
+pub fn inspect_project(mut project: ftll.protocol.Project, mark_missing: bool) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(std.path.join(project.path,".git"))? {
+        if mark_missing { project.git = .Some(false) }
+        return
+    }
+    project.git = .Some(true)
+    project.remote = origin(project.path)
+    project.repo = if project.remote is .Some(url) { ftll.protocol.RepoKey.parse(url) } else { .None }
+}
+
+pub fn register_project(db: ftll.store.Db, request: ftll.protocol.RequestId, project: ftll.protocol.Project) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    transact(db,request,{ =>
+        let previous = db.project_by_path(project.path) catch { e => return .Err(.Store(e)) }
+        if previous is .Some(json) {
+            let found = std.json.decode<ftll.protocol.Project>(json) catch { _ => return .Err(.Store(.Invalid)) }
+            return .Ok(.Core(.Project(move found)))
+        }
+        let _ = append_event(db,.ProjectAdded(project.clone()),project.created_at) catch { e => return .Err(.Store(e)) }
+        .Ok(.Core(.Project(project.clone())))
+    })?
+}

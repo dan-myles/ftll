@@ -40,3 +40,30 @@ test "grants must cover every resource and name artifact publication explicitly"
     assert !ignores_case("read","wrk_1:/home/file")
     assert ignores_case("read","wrk_1:C:/home/file")
 }
+
+test "only a missing policy lifts the machine cap and project config in ancestors counts" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let path = dir.join("policy")?
+        assert managed_mode(path)?.is_none()
+        std.sys.write_text(path,r#"{"schemaVersion":1,"limits":{"maxRuntimeMode":"auto-accept-edits"}}"#)?
+        let cap = managed_mode(path)?
+        check_mode(cap,.ApprovalRequired)?
+        check_mode(cap,.AutoAcceptEdits)?
+        assert (try check_mode(cap,.Auto)).is_err()
+        assert (try check_mode(cap,.FullAccess)).is_err()
+        for invalid in [r#"{"schemaVersion":1,"limits":{"maxRuntimeMode":"auto","extra":1}}"#,r#"{"schemaVersion":2,"limits":{"maxRuntimeMode":"auto"}}"#," ".repeat(16385)] {
+            std.sys.write_text(path,invalid)?
+            let value: Option<Option<ftll.protocol.RuntimeMode>> = try managed_mode(path)
+            assert value.is_none()
+        }
+        let child = dir.join("child")?
+        std.sys.Fs.make_dir_all(child)?
+        let config = dir.join(".opencode")?
+        std.sys.Fs.symlink("missing",config)?
+        assert project_config(child)? == .Some(config.clone())
+        let linked: Option<Option<ftll.protocol.RuntimeMode>> = try managed_mode(config)
+        assert linked.is_none()
+    }
+}

@@ -1,0 +1,35 @@
+namespace ftll.satellite
+
+pub fn import_title(messages: Vec<ftll.protocol.TranscriptMessage>) -> str fails { ftll.protocol.RpcError } {
+    ftll.protocol.validate_transcript(messages) catch { e => fail ftll.protocol.RpcError.bad_request(e.message) }
+    let first = for i in 0..messages.len() {
+        if messages[i].role == .User { break i }
+    } else { 0 }
+    let words = std.text.join(std.text.split_whitespace(messages[first].text)," ")
+    let end: u64 = 0
+    for _ in 0..72 {
+        if end >= words.len() { break }
+        end += std.text.decode_char(words,end).len
+    }
+    words[0..end].clone()
+}
+
+pub fn creation(thread: ftll.protocol.Thread, history: Vec<ftll.protocol.TranscriptMessage>) -> Vec<ftll.protocol.CoreEvent> needs { std.sys.Random, std.sys.Clock } fails { std.os.Errno, ftll.protocol.RpcError } {
+    let events: Vec<ftll.protocol.CoreEvent> = [.ThreadCreated(thread.clone())]
+    if history.is_empty() { return move events }
+    ftll.protocol.validate_transcript(history) catch { e => fail ftll.protocol.RpcError.bad_request(e.message) }
+    for i in 0..=history.len() {
+        let body: ftll.protocol.TurnItemBody = if i == history.len() {
+            .SystemNotice { message: "Imported conversation. The new agent sees this history only if you share it." }
+        } else {
+            let entry = history[i]
+            match entry.role {
+                .User => .UserMessage { text: entry.text.clone() }
+                .Assistant => .AssistantMessage { text: entry.text.clone(), streaming: false }
+            }
+        }
+        events.push(.ItemUpserted(ftll.protocol.TurnItem { id: new_item_id()?, thread: thread.id.clone(), ordinal: i, status: .Completed, body: move body }))
+    }
+    events.push(.ThreadSessionStarted { thread: thread.id.clone(), ordinal: history.len() })
+    move events
+}
