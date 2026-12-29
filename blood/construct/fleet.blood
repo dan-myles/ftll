@@ -101,7 +101,15 @@ priv fn fleet_host(values: ftll.protocol.settings.Values, id: ftll.protocol.Mach
     host
 }
 
-priv fn fleet_snapshot(db: ftll.store.Db, listener: Listener, caller: Caller) -> ftll.protocol.machine.Fleet needs { std.sys.Clock, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error } {
+pub service FleetExtras default FleetExtras.Empty {
+    fn contribute(db: ftll.store.Db, mut snapshot: ftll.protocol.machine.Fleet, now: i64) fails { ftll.store.Error, Rejected }
+}
+
+pub layer FleetExtras.Empty: FleetExtras {
+    fn contribute(_db: ftll.store.Db, mut _snapshot: ftll.protocol.machine.Fleet, _now: i64) fails { ftll.store.Error, Rejected } {}
+}
+
+priv fn fleet_snapshot(db: ftll.store.Db, listener: Listener, caller: Caller) -> ftll.protocol.machine.Fleet needs { FleetExtras, std.sys.Clock, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, Rejected } {
     let admin = match caller { .Owner => true, .Device { scopes, .. } => scopes.contains("admin") }
     let you: Option<ftll.protocol.machine.DeviceId> = match caller {
         .Owner => .None
@@ -127,9 +135,11 @@ priv fn fleet_snapshot(db: ftll.store.Db, listener: Listener, caller: Caller) ->
         item.host = .Some(move host)
         list.push(move item)
     }
-    ftll.protocol.machine.Fleet { commander: listener.name.clone(), home: listener.home.clone(), machines: list, admin, you,
+    let snapshot = ftll.protocol.machine.Fleet { commander: listener.name.clone(), home: listener.home.clone(), machines: list, admin, you,
         software: .Some(listener.software.clone()), moves: recent_moves(db, now)?, activity: .Some(move activity),
         devices: if admin { devices(db, listener)? } else { [] } }
+    if admin { FleetExtras.contribute(db,mut snapshot,now)? }
+    move snapshot
 }
 
 pub fn reported_host(values: ftll.protocol.settings.Values, id: ftll.protocol.MachineId, labels: Vec<ftll.protocol.fleet.Label>) -> ftll.protocol.fleet.Host {

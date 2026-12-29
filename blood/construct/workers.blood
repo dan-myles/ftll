@@ -109,7 +109,7 @@ priv fn deliver(mut host: ftll.link.Host, mut transport: Transport, slot: u64, o
     }
 }
 
-priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, reads: std.sync.Channel<Task>, backups: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
+priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, reads: std.sync.Channel<Task>, backups: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
     reload_listener(mut host, mut socket, mut listener, bridge)
     let tails: Vec<LiveCall> = []
     defer Vec.drain_with(move tails) { move call => refuse_live(move call) }
@@ -314,7 +314,7 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
     }
 }
 
-pub fn Listener.listen_pages(listener: Listener, db: ftll.store.Db, mut socket: std.os.Fd) needs { Pages, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Dns, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
+pub fn Listener.listen_fleet(listener: Listener, db: ftll.store.Db, mut socket: std.os.Fd) needs { FleetExtras, Pages, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Dns, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
     let welcome = ftll.protocol.Welcome { software: .Some(listener.software.clone()), protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: listener.name.clone(), machine: .Some(ftll.protocol.MachineId { value: listener.name.clone() }), max_frame: ftll.protocol.MAX_FRAME_BYTES.to_u32(), log: .Some(ftll.protocol.LogId { value: db.log()? }) }
     let host = ftll.link.Host.open(socket, ftll.link.HostLimits {})?
     defer ftll.link.Host.close(move host)
@@ -376,4 +376,8 @@ pub fn Listener.listen_pages(listener: Listener, db: ftll.store.Db, mut socket: 
 
 pub fn Listener.listen(listener: Listener, db: ftll.store.Db, mut socket: std.os.Fd) needs { DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Dns, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
     provide { Pages.Closed } { listener.listen_pages(db,mut socket)? }
+}
+
+pub fn Listener.listen_pages(listener: Listener, db: ftll.store.Db, mut socket: std.os.Fd) needs { Pages, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Dns, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
+    provide { FleetExtras.Empty } { listener.listen_fleet(db,mut socket)? }
 }

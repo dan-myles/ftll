@@ -26,7 +26,7 @@ test "an offline home gets only explicitly queued commands from authorized calle
 }
 
 test "fleet subscriptions only reveal paired devices to administrators" {
-    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
+    provide { FleetExtras.Empty, std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let listener = Listener.open(tmp.path(), ftll.link.Endpoint { host: "127.0.0.1", port: 43765 }, "home")?

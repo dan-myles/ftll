@@ -50,7 +50,7 @@ priv fn check_move(db: ftll.store.Db, dir: str, thread: str, to: ftll.protocol.M
     move source
 }
 
-priv fn begin_transfer(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.TransferCommand, online: Vec<str>, now: i64) -> ftll.protocol.TransferMove needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+pub fn begin_transfer(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.TransferCommand, online: Vec<str>, now: i64) -> ftll.protocol.TransferMove needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let .Move { thread,to,interrupt } = command else { fail bad_request() }
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
