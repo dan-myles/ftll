@@ -1,7 +1,7 @@
 namespace ftll.cli
 
 priv bundle Workers = { ftll.store.Sqlite, ftll.link.OpenSsl, ftll.vaults.Aes, ftll.secrets.Sodium,
-    ftll.keychain.Security, ftll.gateway.Network, std.sys.Process, std.sys.Random, std.sys.Fs }
+    ftll.keychain.Security, ftll.gateway.Network, ftll.slack.Tls, std.sys.Process, std.sys.Random, std.sys.Fs }
 
 priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, registry: ftll.construct.Subjects,
     move a: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>>, move g: std.sync.Shared<std.sync.Mutex<ftll.gateway.Runtime>>, move t: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>>): ftll.construct.Handlers needs { Workers } {
@@ -36,10 +36,11 @@ priv layer Commands(config: ftll.construct.Config, environment: std.sys.EnvMap):
                 "secrets" => ftll.loadouts.serve_secrets(dir,work.clone(),live)?
                 "catalog" => ftll.gateway.serve_catalog(dir,work.clone())?
                 "setup" => ftll.imports.serve_setup(dir,config.name,work.clone(),live)?
-                "scheduler" => {
-                    if ftll.construct.default_data_dir()? != dir { fail unavailable(subject) }
-                    ftll.scheduler.handle(work)?
-                }
+                "scheduler" => ftll.scheduler.serve_work(dir,work,live)?
+                "autopilot" => ftll.autopilot.serve_work(dir,work,live)?
+                "slack" => ftll.slack.serve_work(dir,work,live)?
+                "issues" => ftll.feedback.serve_work(dir,work,live)?
+                "build" => ftll.builds.serve_work(dir,work,live)?
                 "captain" | "chief" | "swarm" | "private_answers" => stored(config,subject,work) catch {
                     ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog =>
                         fail ftll.construct.Rejected { code: "internal", message: "Cannot process $subject request" }
@@ -68,5 +69,24 @@ priv fn stored(config: ftll.construct.Config, subject: str, work: ftll.construct
         "swarm" => ftll.swarm.run(db,dir,work,now)?
         "private_answers" => ftll.tools.private_answer(db,dir,work.clone(),now)?
         _ => fail unavailable(subject)
+    }
+}
+
+priv layer Queue(dir: str): ftll.swarm.ExtraQueue needs { ftll.store.Sqlite, std.sys.Random } {
+    fn entries(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> fails { ftll.store.Error } {
+        let list = ftll.tools.entries(db)?
+        let feedback = ftll.feedback.entries(db)?
+        for entry in move feedback { list.push(move entry) }
+        let reviews = ftll.autopilot.entries(db)?
+        for entry in move reviews { list.push(move entry) }
+        move list
+    }
+
+    fn answer(db: ftll.store.Db, key: str, choice: ftll.protocol.QueueAnswer, now: i64)
+        fails { ftll.store.Error, ftll.construct.Rejected } {
+        if key.starts_with("ask:") { ftll.tools.queue_answer(db,key,choice,now)? }
+        else if key.starts_with("cleanup:") { ftll.feedback.answer(db,key,choice,now)? }
+        else if key.starts_with("autopilot:") { ftll.autopilot.answer_at(db,dir,key,choice,now)? }
+        else { fail unavailable("queue answer") }
     }
 }

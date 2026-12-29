@@ -1,7 +1,7 @@
 namespace ftll.cli
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.sys.Threads.Live, std.os.Libc, ftll.construct.Socket, ftll.satellite.Socket, ftll.satellite.InstallMode, ftll.release.Verify, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite, ftll.secrets.Sodium, ftll.vaults.Aes, ftll.gateway.Https } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.sys.Threads.Live, std.os.Libc, ftll.construct.Socket, ftll.satellite.Socket, ftll.satellite.InstallMode, ftll.release.Verify, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite, ftll.secrets.Sodium, ftll.vaults.Aes, ftll.gateway.Https, ftll.slack.Tls } {
         let args = std.os.args()
         if args.is_empty() { return 2 }
         let rest = args[1..]

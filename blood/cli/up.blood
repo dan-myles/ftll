@@ -7,7 +7,7 @@ priv layer Bound(move sender: std.sync.Sink<u16>, move role: str): ftll.construc
     let command: str = move role
     defer release_ports(move ports)
     fn bound(port: u16) {
-        let _ = try std.sys.Stdio.write_out(std.bytes.of_str("ftll $command listening on 127.0.0.1:$port\n"))
+        std.sys.Stdio.write_out(std.bytes.of_str("ftll $command listening on 127.0.0.1:$port\n")) catch { _ => std.sys.Stdio.eprintln("Cannot print listening address") }
         let _ = ports.send(port)
     }
 }
@@ -65,9 +65,9 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
     let registry = subjects() catch { e => { std.sys.Stdio.eprintln(e.message); return 1 } }
     let routes = subjects() catch { e => { std.sys.Stdio.eprintln(e.message); return 1 } }
     let environment = std.sys.Env.snapshot()
-    provide { Bound(ports.sink(),move role), ftll.swarm.Contributions,
+    provide { Bound(ports.sink(),move role), Queue(config.data_dir), ftll.swarm.WithQueue, ftll.chief.DreamChief, ftll.scheduler.DreamCalendar,
         Routes(config,environment,routes,ftll.accounts.session(),ftll.gateway.runtime(),ftll.tools.runtime()) } {
-        ftll.construct.run(config,move registry) catch {
+        ftll.construct.run_with_chief(config,move registry) catch {
             ftll.construct.Rejected { message,.. } => { std.sys.Stdio.eprintln("ftll: $message"); return 1 }
             _ => { std.sys.Stdio.eprintln("ftll: Cannot run construct"); return 1 }
         }

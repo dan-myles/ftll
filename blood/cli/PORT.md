@@ -3,17 +3,17 @@
 Build with `BLOOD_JOBS=3 blood build ftll.cli.main --dev -o /tmp/ftll`.
 Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
 
-- main.rs — main.blood starts construct (alias commander), satellite,
+- main.rs, main.blood starts construct (alias commander), satellite,
   up and update-watch. Use --no-opencode to run without agent supervision.
   subjects.blood registers the construct migrations and routes. handlers.blood
   connects tools, canvas, accounts, loadouts, secrets, setup, catalog,
-  executor commands, scheduler (default directory only), captain, chief,
+  executor commands, scheduler, builds, issues, Slack, local Autopilot commands, captain, chief,
   swarm and private answers. Remaining subjects, startup recovery for
   extensions, the visual worker and gateway listener still need wiring.
-- up.rs — up.blood starts both roles in one process. The bound port passes
+- up.rs, up.blood starts both roles in one process. The bound port passes
   from the construct to its satellite, including --port 0. Missing service
   ownership, log rotation, doctor, and update hooks.
-- trust.rs — rpc.blood, trust.blood and join.blood issue and redeem coded
+- trust.rs, rpc.blood, trust.blood and join.blood issue and redeem coded
   satellite and client links over TCP/TLS and iroh. Missing QR output,
   approval without a code, fleet roles, agents, devices and machines.
   Some output and error strings still differ.

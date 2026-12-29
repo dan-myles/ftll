@@ -90,8 +90,8 @@ priv fn join(options: Trust) needs { PairHost } fails { ftll.link.LinkError } {
     let commander = redeem(route,record,keys,token) catch {
         ftll.link.LinkError.Refused(reason) => {
             if old.is_none() {
-                let _: Option<()> = try keys.delete(account)
-                if record.endpoint.is_some() { let _: Option<()> = try keys.delete(record.key_account()) }
+                keys.delete(account) catch { _ => std.sys.Stdio.eprintln("Could not remove refused device token") }
+                if record.endpoint.is_some() { keys.delete(record.key_account()) catch { _ => std.sys.Stdio.eprintln("Could not remove refused device key") } }
             }
             fail .Refused(reason.clone())
         }
