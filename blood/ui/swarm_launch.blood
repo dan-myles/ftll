@@ -130,8 +130,9 @@ priv fn launch_done(mut app: App, serial: u64, reason: str) {
         app.construct.swarm.launch = .Some(move retry)
         return
     }
-    app.construct.swarm.batch = form.batch.clone()
-    app.construct.swarm.report = ""
+    let id = form.batch.clone()
+    open_batch(mut app, move id)
+    app.construct.swarm.group = 0
     app.construct.swarm.tab = 1
     app.construct.swarm.launch = .None
 }

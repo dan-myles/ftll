@@ -1,5 +1,28 @@
 namespace ftll.ui
 
+priv fn can_bootstrap(app: App) -> bool {
+    if app.nav.page.is_some() || app.machines.fleet.is_none() || app.thread.value.is_empty() { return false }
+    let .Some(thread) = app.construct.details else { return false }
+    if thread.id != app.thread || thread.project != app.project_id { return false }
+    for hub in app.hub.snapshot.hubs {
+        if hub.project == thread.project { return hub.settings.goal.is_none() }
+    }
+    true
+}
+
+priv fn draft_bootstrap(mut app: App, id: ftll.protocol.ThreadId, mut cmds: ui.Cmds<Msg>) {
+    if app.thread != id || !can_bootstrap(app) { return }
+    if !app.draft.is_empty() || !app.attachments.is_empty() || !app.quote.is_empty() || app.editing.is_some() ||
+        app.choose_attachments || app.review.is_some() || app.prompts.pending.is_some() || !app.prompt_editor.marked.is_empty() {
+        app.notice = .Some("Send or put aside your draft before setting up the swarm.")
+        return
+    }
+    app.prompts.revision += 1
+    app.prompts.recall = .None
+    app.draft = "Set up this project's swarm. Use our conversation to write a goal and a short list of unfinished Board tasks. If the goal is unclear, ask me first. Call ftll_project_hub with action bootstrap_project, goal, tasks and dedupe \"setup-${id.value}\". Leave out project so the tool uses this thread's project."
+    cmds.focus(draft_field())
+}
+
 priv fn thread_details(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let project_only = app.thread.value.is_empty()
@@ -29,17 +52,27 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
         ftll.design.row(mut v, t, "project", "Project", ftll.design.Row { meta: app.project.clone() })
         if app.construct.details is .Some(thread) && thread.id == app.thread {
             let name = "This machine"
+            let agent = thread.backend.clone()
             if thread.machine is .Some(machine) {
                 name = machine.value.clone()
                 if app.machines.fleet is .Some(fleet) {
-                    for entry in fleet.machines { if entry.machine.id == machine { name = entry.machine.name.clone(); break } }
+                    for entry in fleet.machines {
+                        if entry.machine.id != machine { continue }
+                        name = entry.machine.label.clone() ?? entry.machine.name.clone()
+                        if entry.backend is .Some(b) {
+                            agent = if b.id == "opencode" { "OpenCode" } else { b.id.clone() }
+                            if !b.healthy { agent.push(" not answering") }
+                            else if b.version is .Some(version) { agent.push(" $version") }
+                        }
+                        break
+                    }
                 }
             }
             ftll.design.row(mut v, t, "machine", "Machine", ftll.design.Row { meta: move name })
             if thread.created_at > 0 && app.now_ms >= thread.created_at {
                 ftll.design.row(mut v, t, "started", "Started", ftll.design.Row { meta: side_age(app.now_ms, thread.created_at) })
             }
-            ftll.design.row(mut v, t, "agent", "Agent", ftll.design.Row { meta: thread.backend.clone() })
+            ftll.design.row(mut v, t, "agent", "Agent", ftll.design.Row { meta: move agent })
             if thread.variant is .Some(variant) { ftll.design.row(mut v, t, "variant", "Effort", ftll.design.Row { meta: variant.clone() }) }
             if thread.issue is .Some(issue) {
                 ftll.design.row(mut v, t, "issue", "Issue", ftll.design.Row { meta: "#${issue.number}  ${issue.title}" })
@@ -48,6 +81,13 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
             if thread.forked_from is .Some(origin) {
                 ftll.design.row(mut v, t, "parent", "Forked from", ftll.design.Row { meta: origin.title.clone() })
                 v.on_click(.Construct(.Origin(origin.clone())))
+            }
+            for row in app.side.list.rows {
+                if row.deleted || row.data.id == app.thread { continue }
+                if row.data.forked_from is .Some(parent) && parent.thread == app.thread {
+                    ftll.design.row(mut v, t, "fork-${row.data.id.value}", row.data.title, ftll.design.Row { meta: "Fork" })
+                    v.on_click(.WatchThread(row.data.id.clone()))
+                }
             }
             if thread.workspace is .Some(work) {
                 ftll.design.row(mut v, t, "work", if work.worktree { "Worktree" } else { "Workspace" }, ftll.design.Row { meta: work.path.clone() })
@@ -66,6 +106,10 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
         }
         ftll.design.row(mut v, t, "model", "Model", ftll.design.Row { meta: app.model.clone() })
         if app.construct.details is .Some(current) && current.id == app.thread { detail_usage(app, mut v) }
+        if can_bootstrap(app) {
+            ftll.design.button(mut v, t, "bootstrap", "Set up project swarm…", .Construct(.Bootstrap(app.thread.clone())))
+            ftll.design.paragraph(mut v, t, "review", "Review the request in the composer. Sending it lets the agent start work on the project.", t.ink2)
+        }
         ftll.design.row(mut v, t, "queue", "Queued", ftll.design.Row { meta: "${app.composer.queue.len()}" })
     }
 }

@@ -637,6 +637,7 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
                 }
             }
             hub_alert(mut v, t, hub)
+            project_batch_cards(app, mut v, hub.project)
             for ticket in app.files.inbox.rows {
                 if !project_ticket(app, ticket) { continue }
                 ftll.design.rule(mut v, t, "line")

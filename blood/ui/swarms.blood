@@ -10,6 +10,7 @@ pub struct SwarmPage {
     selected: str = ""
     batch: str = ""
     report: str = ""
+    report_requested: bool = false
     filter: u64 = 0
     tab: u64 = 0
     creating: bool = false
@@ -94,6 +95,7 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
                 for cap in app.construct.hubs.captains {
                     if cap.id != id { continue }
                     let query = ftll.protocol.hub.board.BoardView.tasks(cap.project, 50)
+                    query.labels = ["swarm:${id.value}"]
                     app.construct.swarm.board_feed = area_follow(mut app, .Construct, .SubscribeBoard { view_: move query })
                     break
                 }
@@ -105,9 +107,7 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
                 app.construct.swarm.tab = 1
             }
             app.construct.swarm.group = 0
-            app.construct.swarm.report = ""
-            app.construct.swarm.batch = id.clone()
-            if !id.is_empty() { let _ = area_request(mut app, .Construct, .Swarm(.Report { batch: ftll.protocol.swarm.BatchId { value: move id } })) }
+            open_batch(mut app, move id)
         }
         .CancelBatch(id) => {
             if id == app.construct.swarm.batch { let _ = area_request(mut app, .Construct, .Swarm(.Cancel { batch: ftll.protocol.swarm.BatchId { value: move id } })) }
@@ -275,7 +275,7 @@ priv fn swarm_index(app: App) -> Vec<SwarmSummary> {
             rows[i].finished = batch.state == .Done
             rows[i].batch = batch.title.clone()
             let total = batch.rollup()
-            rows[i].progress = "${total.done} of ${total.total()} done"
+            rows[i].progress = batch_progress(total)
         }
         if batch.state != .Running { continue }
         for task in batch.items {
@@ -348,8 +348,50 @@ priv fn agent_row(mut v: ui.View<Msg>, t: ftll.design.Theme, worker: ftll.protoc
     v.on_click(.WatchThread(worker.thread.clone()))
 }
 
+priv fn open_batch(mut app: App, move id: str) {
+    app.construct.swarm.batch = move id
+    app.construct.swarm.report = ""
+    app.construct.swarm.report_requested = false
+    batch_report(mut app)
+}
+
+priv fn batch_report(mut app: App) {
+    if app.construct.swarm.batch.is_empty() || app.construct.swarm.report_requested { return }
+    for batch in app.construct.hubs.batches {
+        if batch.id.value != app.construct.swarm.batch { continue }
+        if !batch.settled() || batch.report != .Some(true) { return }
+        let key = batch.id.clone()
+        app.construct.swarm.report_requested = true
+        let _ = area_request(mut app, .Construct, .Swarm(.Report { batch: move key }))
+        return
+    }
+}
+
+priv fn project_batch_cards(app: App, mut v: ui.View<Msg>, project: ftll.protocol.ProjectId) {
+    let shown = false
+    for batch in app.hub.snapshot.batches {
+        if !batch.of(project, .Project) { continue }
+        if !shown { ftll.design.heading(mut v, app.theme, "batches", "Batches"); shown = true }
+        ftll.design.row(mut v, app.theme, "batch-${batch.id.value}", batch.title,
+            ftll.design.Row { detail: batch_progress(batch.rollup()), meta: batch.state.name() })
+        v.on_click(.Navigate(Route { area: .Construct, path: "swarms-view/${batch.id.value}" }))
+    }
+}
+
+priv fn batch_progress(r: ftll.protocol.swarm.Rollup) -> str {
+    let text = "${r.done} of ${r.total()} done"
+    if r.running > 0 { text.push(" · ${r.running} running") }
+    if r.queued > 0 { text.push(" · ${r.queued} queued") }
+    if r.waiting > 0 { text.push(" · ${r.waiting} waiting") }
+    if r.failed > 0 { text.push(" · ${r.failed} failed") }
+    if r.canceled > 0 { text.push(" · ${r.canceled} canceled") }
+    text
+}
+
 priv fn swarm_batches(app: App, mut v: ui.View<Msg>) {
-    let t = app.theme
+    let t = app.theme.clone()
+    // Moving rows must stay with their answer and decision controls.
+    t.reduced_motion = true
     let page = app.construct.swarm
     let shown = false
     for b in app.construct.hubs.batches {
@@ -357,14 +399,21 @@ priv fn swarm_batches(app: App, mut v: ui.View<Msg>) {
         if owner != page.selected { continue }
         shown = true
         let rollup = b.rollup()
-        ftll.design.row(mut v, t, b.id.value, b.title, ftll.design.Row { meta: rollup.words() })
+        ftll.design.row(mut v, t, b.id.value, b.title, ftll.design.Row { detail: batch_progress(rollup), meta: b.state.name() })
         v.on_click(.Construct(.Swarm(.Batch(if page.batch == b.id.value { "" } else { b.id.value.clone() }))))
         if page.batch != b.id.value { continue }
         v.col("items", ui.Box { pad: ui.Insets { left: 18.0 }, gap: 8.0 }) { mut v =>
             if rollup.total() > 0 {
                 ftll.design.progress(mut v, t, "progress", 240.0, rollup.landed().to_f32() / rollup.total().to_f32())
             }
-            ftll.design.segmented(mut v, t, "group", ["All", "Working", "Waiting", "Failed", "Done"], page.group, 324.0, |i| .Construct(.Swarm(.Group(i))))
+            let filters = ["All", "Working", "Waiting", "Failed", "Done", "Canceled"]
+            let width = app.construct.size.w - swarm_panel(app.construct.size.w) - 82.0
+            let per: u64 = if width < 300.0 { 2 } else if width < 470.0 { 3 } else { 6 }
+            for row in 0..(filters.len() / per) {
+                let first = row * per
+                let active = if page.group >= first { page.group - first } else { filters.len() }
+                ftll.design.segmented(mut v, t, "group-$row", filters[first..first + per], active, width, |i| .Construct(.Swarm(.Group(i + first))))
+            }
             let questions: Map<str,u64> = Map.new()
             for i in 0..app.construct.session.state.queue.len() {
                 if app.construct.session.state.queue[i].thread is .Some(id) && !questions.contains(id.value) {
@@ -373,10 +422,15 @@ priv fn swarm_batches(app: App, mut v: ui.View<Msg>) {
             }
             let count: u64 = 0
             for task in b.items {
-                let group: u64 = match task.state { .Waiting => 2, .Failed => 3, .Done | .Canceled => 4, _ => 1 }
+                let group: u64 = match task.state { .Waiting => 2, .Failed => 3, .Done => 4, .Canceled => 5, _ => 1 }
                 if page.group != 0 && group != page.group { continue }
                 count += 1
-                ftll.design.row(mut v, t, task.key, task.key, ftll.design.Row { meta: task.state.name() })
+                let detail = if task.attempt == 0 { "" } else { "Try ${task.attempt}" }
+                if task.machine.is_some() {
+                    if !detail.is_empty() { detail.push(" · ") }
+                    detail.push(side_machine_name(app, task.machine))
+                }
+                ftll.design.row(mut v, t, "item-${task.key}", task.key, ftll.design.Row { detail, meta: task.state.name() })
                 if task.thread is .Some(id) { v.on_click(.WatchThread(id.clone())) }
                 if task.state == .Waiting && task.thread is .Some(thread) && questions.lookup(thread.value) is .Some(index) {
                     v.col("decision-${task.key}", ui.Box { gap: 8.0 }) { mut v =>
@@ -384,7 +438,7 @@ priv fn swarm_batches(app: App, mut v: ui.View<Msg>) {
                     }
                 }
                 if task.answer is .Some(answer) { ftll.design.paragraph(mut v, t, "answer-${task.key}", answer, t.ink) }
-                if task.note is .Some(note) { ftll.design.paragraph(mut v, t, "note-${task.key}", note, t.ink2) }
+                if task.note is .Some(note) && note != task.state.name() { ftll.design.paragraph(mut v, t, "note-${task.key}", note, t.ink2) }
             }
             if count == 0 { ftll.design.paragraph(mut v, t, "empty", "No items match this filter.", t.ink2) }
             if !page.report.is_empty() { ftll.design.paragraph(mut v, t, "report", page.report, t.ink) }

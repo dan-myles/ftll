@@ -52,6 +52,7 @@ pub enum ConstructMsg {
     Command(u32)
     Retry
     CopyReply
+    Bootstrap(ftll.protocol.ThreadId)
     Origin(ftll.protocol.ForkOrigin)
     Reveal(ftll.protocol.TurnItemId)
     Tools
@@ -177,6 +178,10 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
                     app.construct.swarm.selected = "project/${project.value}"
                     launch_update(mut app, .Open(move project, .Project))
                 }
+                if route.path.starts_with("swarms-view/") {
+                    app.construct.swarm.batch = route.path[12..].clone()
+                    app.construct.swarm.tab = 1
+                }
                 if route.path == "swarms-promote" {
                     app.construct.swarm.creating = true
                     app.construct.swarm.placement = true
@@ -240,6 +245,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             app.construct.read_through = .Some(brief.to)
             app.construct.full_brief = false
         }
+        .Bootstrap(id) => draft_bootstrap(mut app, id, mut cmds)
         .Origin(origin) => {
             app.files.lookup.reveal = .Some(ftll.protocol.SearchHit { thread: origin.thread.clone(), project: app.project_id.clone(),
                 title: origin.title.clone(), item: origin.item.clone() })
@@ -373,6 +379,14 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             }
             if id != app.construct.hub_feed && id != app.construct.canvas_feed && id != app.construct.queue_feed && id != app.construct.fleet_feed { return }
             if id == app.construct.hub_feed && item is .Plain(.Hub { value }) {
+                if app.construct.swarm.selected.is_empty() && !app.construct.swarm.batch.is_empty() {
+                    for batch in value.batches {
+                        if batch.id.value == app.construct.swarm.batch && batch.owner is .Project {
+                            app.construct.swarm.selected = "project/${batch.project.value}"
+                            break
+                        }
+                    }
+                }
                 if !app.construct.active && !app.construct.swarm.selected.is_empty() {
                     for hub in value.hubs {
                         if app.construct.swarm.selected == "project/${hub.project.value}" && hub.pm.is_some() && hub.pm != .Some(app.thread.clone()) {
@@ -390,6 +404,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
                 if app.construct.active { canvas_captains(mut app.construct.session.state.live, app.construct.hubs, value) }
                 app.construct.history.dirty = true
                 app.construct.hubs = value.clone()
+                if !app.construct.active { batch_report(mut app) }
             }
             if id == app.construct.queue_feed && item is .Plain(.Queue { value }) && !app.construct.pending.is_empty() {
                 for key in app.construct.pending.keys() {

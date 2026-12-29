@@ -87,7 +87,9 @@ priv fn swarm_workspace(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pr
 priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.ProjectId, owner: ftll.protocol.swarm.Owner,
     lead: Option<ftll.protocol.ThreadId>, crew: Vec<ftll.protocol.hub.project.Worker>, goal: Option<str>, paused: bool,
     revision: u64, archived: bool, repos: u64) {
-    let t = app.theme
+    let t = app.theme.clone()
+    // The Outbox can disappear in the same frame that the agent rows move.
+    t.reduced_motion = true
     let waiting: u64 = 0
     let ids: Set<ftll.protocol.ThreadId> = Set.new()
     for worker in crew {
@@ -124,7 +126,7 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
             let rollup = batch.rollup()
             v.col("active-${batch.id.value}", ui.Box { gap: 8.0, style: v.style(t.interactive(ui.Color.clear(), .Rest)) }) { mut v =>
                 ftll.design.paragraph(mut v, t, "title", batch.title, t.ink, ftll.design.TEXT_UI_STRONG)
-                ftll.design.label(mut v, t, "progress", "${rollup.done} of ${rollup.total()} done", ftll.design.TEXT_UI, t.ink2)
+                ftll.design.paragraph(mut v, t, "progress", batch_progress(rollup), t.ink2, ftll.design.TEXT_UI)
                 if rollup.total() > 0 {
                     ftll.design.progress(mut v, t, "bar", (swarm_panel(app.construct.size.w) - 48.0).clamp(160.0, 280.0), rollup.landed().to_f32() / rollup.total().to_f32())
                 }
