@@ -1,0 +1,123 @@
+namespace ftll.scheduler
+
+@derive(std.Json)
+priv struct Asked {
+    action: str
+    timer: str = ""
+    note: str = ""
+    name: Option<str> = .None
+    in_minutes: Option<u32> = .None
+    @std.Json(rename: "at") time: Option<str> = .None
+    every_minutes: Option<u32> = .None
+    daily_at: Option<str> = .None
+    weekdays: Vec<ftll.protocol.automation.Weekday> = []
+    timezone: Option<str> = .None
+    cancel_on: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct Timer {
+    timer: str, name: str, @std.Json(rename: "when") label: str
+    next: Option<str>, cancel_on: Option<str>, paused: bool
+}
+
+priv fn schedule(a: Asked, now: i64) -> ftll.protocol.automation.Schedule needs { std.sys.Fs, std.sys.Env } fails { ftll.construct.Rejected } {
+    let count: u32 = 0
+    for supplied in [a.in_minutes.is_some(),a.time.is_some(),a.every_minutes.is_some(),a.daily_at.is_some()] { if supplied { count += 1 } }
+    if count != 1 { fail invalid("Choose exactly one of in_minutes, at, every_minutes or daily_at") }
+    if a.in_minutes is .Some(m) {
+        if m > 525600 || now < 0 || now > 9191836036854 { fail invalid("Invalid delay") }
+        let due = now + std.num.max(m,1).to_i64()*60000
+        let time = std.time.utc(std.time.Timestamp { ns: due*1000000 })
+        return .Once { date: std.time.format_civil(time,"%Y-%m-%d"), time: std.time.format_civil(time,"%H:%M:%S"), timezone: "UTC" }
+    }
+    if a.every_minutes is .Some(m) { return .Interval { every_ms: m.to_u64()*60000 } }
+    let zone = (a.timezone ?? "").trim()
+    if zone.is_empty() { zone = local_zone() }
+    if a.time is .Some(t) {
+        let .Ok(p) = try t.trim().replace("T"," ").split_once(" ") else { fail invalid("Expected YYYY-MM-DD HH:MM") }
+        return .Once { date: p.before.clone(), time: p.after.clone(), timezone: zone }
+    }
+    .FixedTime { time: a.daily_at.clone() ?? "", weekdays: a.weekdays.clone(), timezone: zone }
+}
+
+priv fn timers(db: ftll.store.Db, owner: str) -> Vec<Timer> needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Env } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let result: Vec<Timer> = []
+    for row in db.query("SELECT id,name,trigger,next_at,cancel_on,paused FROM automations WHERE owner=? ORDER BY created,id",[.Text(owner.clone())])? {
+        let trigger = std.json.decode<ftll.protocol.automation.Trigger>(row[2].text()?) catch { _ => fail .Invalid }
+        let .Schedule { schedule: s } = trigger else { continue }
+        let paused = row[5].integer()? != 0
+        let next: Option<str> = .None
+        if !paused && row[3] is .Integer(ms) { next = .Some(when(s,ms,local_zone())?) }
+        result.push(Timer { timer: row[0].text()?, name: row[1].text()?, label: words(s), next, cancel_on: optional(row[4]), paused })
+    }
+    result
+}
+
+pub struct Caller { pub dir: str, pub thread: str, pub project: str }
+
+priv fn set_timer(db: ftll.store.Db, caller: Caller, request: str, input: Asked, now: i64) -> str needs { Host } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let id = id_for(request)?
+    let owner = caller.thread.clone()
+    let project = caller.project.clone()
+    let cancel: ftll.store.Value = .Null
+    if input.cancel_on is .Some(raw) && !raw.trim().is_empty() {
+        let .Ok(p) = try raw.trim().split_once(":") else { fail invalid("Expected event:thread") }
+        let names: Vec<str> = ["thread_finished","thread_completed","thread_failed","pr_changed"]
+        if !names.contains(p.before) { fail invalid("Unknown cancellation event") }
+        let _ = check_thread(db,caller.dir,project,p.after)?
+        cancel = .Text(raw.trim())
+        initialize_feed(db,caller.dir)?
+    }
+    let args: Vec<ftll.store.Value> = [.Text(owner.clone()),.Text(project.clone())]
+    let named = db.optional("SELECT id FROM captains WHERE thread=? AND project=? AND archived=0",args)?
+    let action: ftll.protocol.automation.Action = if named.is_some() || db.integer("SELECT count(*) FROM hubs WHERE pm=? AND project=?",args)? != 0 {
+        let captain: Option<ftll.protocol.captain.CaptainId> = .None
+        if named is .Some(c) { captain = .Some(ftll.protocol.captain.CaptainId { value: c.clone() }) }
+        .WakeSwarm { hint: input.note.clone(), captain }
+    } else { .ContinueThread { thread: ftll.protocol.ThreadId { value: owner.clone() }, message: input.note.clone() } }
+    let name = (input.name ?? "").trim()
+    if input.note.trim().is_empty() { fail invalid("A timer needs a note") }
+    if name.is_empty() {
+        let first = input.note.trim().lines().get_cloned(0) ?? ""
+        name = db.strings("SELECT 'Follow-up: '||substr(?,1,60)",[.Text(first)])?[0].clone()
+    }
+    let draft = ftll.protocol.automation.Draft { name: db.strings("SELECT substr(?,1,120)",[.Text(name)])?[0].clone(), trigger: .Schedule { schedule: schedule(input,now)? }, action }
+    if db.integer("SELECT count(*) FROM automations WHERE id=? AND owner IS NOT ?",[.Text(id.clone()),.Text(owner.clone())])? != 0 { fail invalid("Reserved timer id") }
+    let _ = save(db,caller.dir,id,project,draft,true,now)?
+    let _ = db.execute("UPDATE automations SET owner=?,cancel_on=? WHERE id=? AND owner IS NULL",[.Text(owner.clone()),cancel,.Text(id.clone())])?
+    for timer in timers(db,owner)? {
+        if timer.timer == id { return "{\"scheduled\":${std.json.encode(timer)},\"next\":\"FTLL sends you the note when the timer fires.\"}" }
+    }
+    fail .Invalid
+}
+
+priv fn invoke(db: ftll.store.Db, caller: Caller, request: str, args: str, now: i64) -> str needs { Host } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let input = std.json.decode<Asked>(args) catch { _ => fail invalid("Invalid timer arguments") }
+    if input.action == "list_timers" { return "{\"timers\":${std.json.encode(timers(db,caller.thread)?)}}" }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let key = "timer/${caller.thread}/$request"
+    if db.optional("SELECT reply FROM receipts WHERE request=?",[.Text(key.clone())])? is .Some(prior) { db.commit()?; return prior.clone() }
+    let output = match input.action {
+        "schedule_timer" => set_timer(db,caller,request,input,now)?
+        "cancel_timer" => {
+            let made = db.execute("DELETE FROM automations WHERE id=? AND owner=?",[.Text(input.timer.clone()),.Text(caller.thread.clone())])?
+            if made != 0 { emit(db,now,.Deleted { automation: ftll.protocol.automation.AutomationId { value: input.timer.clone() }, reason: "cancelled by its owner" })? }
+            let note = if made == 0 { ",\"note\":\"no such timer of yours now\"" } else { "" }
+            "{\"cancelled\":${std.json.encode(input.timer)}$note}"
+        }
+        _ => fail invalid("Unknown timer action")
+    }
+    db.save_receipt(key,output)?
+    db.commit()?
+    output
+}
+
+pub fn tool_at(db: ftll.store.Db, caller: Caller, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { Host } fails { ftll.store.Error } {
+    let reply = invoke(db,caller,request,args,now) catch {
+        ftll.construct.Rejected { message, .. } => return ftll.protocol.ToolResult.error(message)
+        _ => ?
+    }
+    ftll.protocol.ToolResult.ok(reply)
+}

@@ -60,3 +60,26 @@ test "inbox and settlement roll back together and queued briefs survive replay" 
         assert db.integer("SELECT count(*) FROM automation_fires WHERE state='done'",[])? == 2
     }
 }
+
+test "a timer belongs to the link even when the arguments claim another owner" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl, ftll.vaults.Aes, ftll.keychain.Security } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        db.batch(r#"INSERT INTO automations(id,project,name,kind,trigger,action,owner,next_at,created,updated)
+            VALUES('timer','p','note','schedule','{"kind":"schedule","schedule":{"kind":"interval","every_ms":60000}}','{"kind":"wake_swarm"}','owner',60000,1,1)"#)?
+        let caller = Caller { dir: "", project: "p", thread: "other" }
+        let cancel = r#"{"action":"cancel_timer","timer":"timer","thread":"owner"}"#
+        let denied = tool_at(db,caller,"cancel",cancel,3)?
+        assert denied.text.contains("no such timer")
+        assert snapshot(db,"",.None)?.automations.len() == 1
+        caller.thread = "owner"
+        let result = tool_at(db,caller,"cancel",cancel,4)?
+        assert !result.text.contains("no such timer") && result.error.is_none()
+        assert tool_at(db,caller,"cancel",cancel,5)?.text == result.text
+        assert db.integer("SELECT count(*) FROM automations",[])? == 0
+        let a = std.json.decode<Asked>(r#"{"action":"schedule_timer","note":"hello","in_minutes":1}"#)?
+        assert next_after(schedule(a,123)?,123,123)? == .Some(60000)
+    }
+}
