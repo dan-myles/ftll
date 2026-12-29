@@ -86,7 +86,11 @@ fn review_scene(name: str, dark: bool) -> Option<App> {
         "pulls-saved" => {
             app.git.reviews.query = "label:perf"
             app.git.reviews.saved_open = true
-            app.git.reviews.saved = [ReviewSearch { title: "Performance", query: "label:perf" }, ReviewSearch { title: "My release fixes", query: "base:release", filter: 2, order: 1 }, ReviewSearch { title: "Small reviews", query: "draft:false", filter: 1, order: 4 }]
+            app.git.pull_views = [
+                PullView { project: app.project_id.clone(), name: "Performance", query: "label:perf", filter: .Open, sort: .Newest },
+                PullView { project: app.project_id.clone(), name: "My release fixes", query: "base:release", filter: .Mine, sort: .Updated },
+                PullView { project: app.project_id.clone(), name: "Small reviews", query: "draft:false", filter: .ReviewRequested, sort: .Smallest }
+            ]
         }
         "autopilot-working" => {
             app.git.workspace.linked = .Some(ftll.protocol.ThreadPr { number: 96, url: "", state: .Open, checks: .Passing, review: .Approved, title: "Hub overview counts" })

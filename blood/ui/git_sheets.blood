@@ -24,7 +24,9 @@ fn git_change_thread(mut app: App, split: bool) {
         } else { saved.insert(app.git.thread.clone(), move notes) }
     }
     let previous = saved.remove(app.thread.value)
-    app.git = GitArea { reader: PatchReader { split }, thread: app.thread.value.clone(), project: app.project_id.value.clone(),
+    let pull_views = std.mem.replace(mut app.git.pull_views, [])
+    let pull_views_dirty = app.git.pull_views_dirty
+    app.git = GitArea { pull_views: move pull_views, pull_views_dirty, reader: PatchReader { split }, thread: app.thread.value.clone(), project: app.project_id.value.clone(),
         saved_comments: move saved, sending_comments: move sending }
     if previous is .Some(notes) {
         app.git.comments = move notes.comments

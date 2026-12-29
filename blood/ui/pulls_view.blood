@@ -23,6 +23,12 @@ priv fn review_sidebar(app: App, mut v: ui.View<Msg>) {
             v.on_key(.Enter, ui.Mods {}, .Git(.Review(.Filter(r.filter))))
             if !r.query.is_empty() { icon_button(mut v, t, "clear", ftll.design.GLYPH_X, "Clear search", .Git(.Review(.Clear))) }
         }
+        if !r.issues && r.captain is .Some(c) {
+            v.row("captain", ui.Box { align: .Center }) { mut v =>
+                ftll.design.paragraph(mut v, t, "label", "Captain · ${c.value}", t.ink2, ftll.design.TEXT_UI)
+                icon_button(mut v, t, "clear", ftll.design.GLYPH_X, "Clear captain filter", .Git(.Review(.ClearCaptain)))
+            }
+        }
         v.row("search", ui.Box { align: .Center }) { mut v =>
             git_button(mut v, t, "views", if r.saved_open { "Done" } else { "Saved views" }, .Review(.Views))
             v.spacer("space", .Fill, .Hug)
@@ -35,8 +41,11 @@ priv fn review_sidebar(app: App, mut v: ui.View<Msg>) {
             v.row("save-view", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.field(mut v, t, "title", "Name this view", r.view_name, |move text| .Git(.Review(.ViewName(move text))))
                 v.on_key(.Enter, ui.Mods {}, .Git(.Review(.Save)))
-                ftll.design.button(mut v, t, "save", "Save", .Git(.Review(.Save)))
+                ftll.design.button(mut v, t, "save", if r.editing_view.is_some() { "Rename" } else { "Save" }, .Git(.Review(.Save)))
             }
+        }
+        if r.saved_open && !r.view_error.is_empty() {
+            ftll.design.paragraph(mut v, t, "view-error", r.view_error, t.failure, ftll.design.TEXT_UI)
         }
         ftll.design.rule(mut v, t, "list-edge")
         v.scroll("rows", ui.Box { h: .Fill }) { mut v =>
@@ -45,6 +54,33 @@ priv fn review_sidebar(app: App, mut v: ui.View<Msg>) {
                     ftll.design.row(mut v, t, "order-$i", orders[i], ftll.design.Row { selected: r.order == i })
                     v.on_click(.Git(.Review(.Sort(i))))
                 }
+                return
+            }
+            if r.saved_open && !r.issues {
+                let found = false
+                for i in 0..app.git.pull_views.len() {
+                    let item = app.git.pull_views[i]
+                    if item.project != app.project_id { continue }
+                    found = true
+                    let filter = filter_index(item.filter)
+                    let order = pull_order(item.sort)
+                    let active = filter == r.filter && order == r.order && item.query == r.query && item.captain == r.captain
+                    v.row("saved-$i", ui.Box { align: .Center }) { mut v =>
+                        let label = "${labels[filter]} · ${orders[order]}"
+                        let detail = if item.query.is_empty() { label.clone() } else { "$label · ${item.query}" }
+                        ftll.design.row(mut v, t, "open", item.name, ftll.design.Row { detail, selected: active })
+                        v.on_click(.Git(.Review(.Saved(i))))
+                        icon_button(mut v, t, "edit", ftll.design.GLYPH_PENCIL, "Edit saved view", .Git(.Review(.EditView(i))))
+                    }
+                    if r.editing_view == .Some(i) {
+                        v.row("edit-$i", ui.Box { align: .Center }) { mut v =>
+                            git_button(mut v, t, "update", "Use current filters", .Review(.UpdateView))
+                            git_button(mut v, t, "remove", "Delete", .Review(.Forget(i)))
+                            git_button(mut v, t, "cancel", "Cancel", .Review(.CancelView))
+                        }
+                    }
+                }
+                if !found { git_copy(mut v, t, "empty", "No saved views in this project") }
                 return
             }
             if r.saved_open {

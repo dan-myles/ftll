@@ -4,6 +4,8 @@ namespace ftll.ui
 pub enum GitScreen { Changes, Plan, Scope, History, Branches, Worktrees, Menu, Restore, Pulls }
 
 pub struct GitArea {
+    pub pull_views: Vec<PullView> = []
+    pub pull_views_dirty: bool = false
     saved_comments: Map<str, GitNotes> = Map.new()
     sending_comments: Map<u64, GitNotes> = Map.new()
     comments: Vec<GitComment> = []

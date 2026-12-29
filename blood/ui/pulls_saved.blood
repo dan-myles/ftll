@@ -1,0 +1,128 @@
+namespace ftll.ui
+
+// These names are part of window.json. The menu's numeric positions are not.
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum PullSort { Newest, Updated, Oldest, Largest, Smallest, Ready, Blocked }
+
+@derive(Eq, std.Json)
+pub struct PullView {
+    pub project: ftll.protocol.ProjectId
+    pub name: str
+    pub filter: ftll.protocol.PullsFilter
+    @std.Json(omit_empty) pub captain: Option<ftll.protocol.captain.CaptainId> = .None
+    pub query: str
+    pub sort: PullSort
+}
+
+priv fn pull_sort(order: u64) -> PullSort {
+    match order { 1 => .Updated, 2 => .Oldest, 3 => .Largest, 4 => .Smallest, 5 => .Ready, 6 => .Blocked, _ => .Newest }
+}
+
+priv fn pull_order(sort: PullSort) -> u64 {
+    match sort { .Newest => 0, .Updated => 1, .Oldest => 2, .Largest => 3, .Smallest => 4, .Ready => 5, .Blocked => 6 }
+}
+
+priv fn pull_filter(index: u64) -> ftll.protocol.PullsFilter {
+    match index { 1 => .ReviewRequested, 2 => .Mine, 3 => .Closed, _ => .Open }
+}
+
+priv fn filter_index(filter: ftll.protocol.PullsFilter) -> u64 {
+    match filter { .Open => 0, .ReviewRequested => 1, .Mine => 2, .Closed => 3 }
+}
+
+priv fn view_name_valid(name: str) -> bool {
+    if name.len() > 320 || name.trim().is_empty() { return false }
+    let n: u64 = 0
+    for c in name.chars() {
+        if control(c) { return false }
+        n += 1
+    }
+    n <= 80
+}
+
+priv fn view_query_valid(query: str) -> bool {
+    if query.len() > 256 { return false }
+    for c in query.chars() { if control(c) { return false } }
+    true
+}
+
+pub fn valid_pull_view(item: PullView) -> bool {
+    view_name_valid(item.name) && view_query_valid(item.query)
+}
+
+pub fn saved_pull_views(app: App) -> Vec<PullView> { app.git.pull_views.clone() }
+
+pub fn take_pull_views(mut app: App) -> Option<Vec<PullView>> {
+    if !app.git.pull_views_dirty { return .None }
+    app.git.pull_views_dirty = false
+    .Some(saved_pull_views(app))
+}
+
+pub fn restore_pull_views(mut app: App, move views: Vec<PullView>) {
+    app.git.pull_views.clear()
+    for item in move views {
+        if valid_pull_view(item) { app.git.pull_views.push(move item) }
+        if app.git.pull_views.len() == 64 { break }
+    }
+    app.git.pull_views_dirty = false
+    finish_view_edit(mut app.git.reviews)
+}
+
+priv fn finish_view_edit(mut r: Reviews) {
+    r.editing_view = .None
+    r.view_name = ""
+    r.view_error = ""
+}
+
+priv fn local_view(app: App, i: u64) -> bool {
+    !app.git.reviews.issues && i < app.git.pull_views.len() && app.git.pull_views[i].project == app.project_id
+}
+
+priv fn save_pull_view(mut app: App, update_filters: bool) {
+    let r = app.git.reviews
+    let name = r.view_name.trim().clone()
+    let query = r.query.trim().clone()
+    let editing = r.editing_view
+    if update_filters && editing.is_none() { return }
+    if !update_filters {
+        if !view_name_valid(name) { app.git.reviews.view_error = "Use a name of 1 to 80 characters."; return }
+        for i in 0..app.git.pull_views.len() {
+            if editing != .Some(i) && local_view(app, i) && std.text.lower(app.git.pull_views[i].name) == std.text.lower(name) {
+                app.git.reviews.view_error = "This project already has a view with that name."
+                return
+            }
+        }
+    }
+    if (editing.is_none() || update_filters) && !view_query_valid(query) {
+        app.git.reviews.view_error = "Shorten the search before saving."
+        return
+    }
+    if editing is .Some(i) {
+        if !local_view(app, i) { return }
+        if update_filters {
+            app.git.pull_views[i].filter = pull_filter(r.filter)
+            app.git.pull_views[i].query = move query
+            app.git.pull_views[i].sort = pull_sort(r.order)
+            app.git.pull_views[i].captain = r.captain.clone()
+        } else { app.git.pull_views[i].name = move name }
+    } else {
+        if app.git.pull_views.len() >= 64 { app.git.reviews.view_error = "Remove a saved view to make room."; return }
+        app.git.pull_views.push(PullView { project: app.project_id.clone(), name: move name, query: move query,
+            filter: pull_filter(r.filter), sort: pull_sort(r.order), captain: r.captain.clone() })
+    }
+    app.git.pull_views_dirty = true
+    finish_view_edit(mut app.git.reviews)
+}
+
+priv fn open_pull_view(mut app: App, i: u64) {
+    if !local_view(app, i) { return }
+    let item = app.git.pull_views[i]
+    let filter = filter_index(item.filter)
+    finish_view_edit(mut app.git.reviews)
+    app.git.reviews.saved_open = false
+    app.git.reviews.order = pull_order(item.sort)
+    app.git.reviews.query = item.query.clone()
+    app.git.reviews.captain = item.captain.clone()
+    review_list(mut app, false, filter)
+}

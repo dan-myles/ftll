@@ -39,6 +39,9 @@ pub struct Reviews {
     pilot: Option<ftll.protocol.autopilot.Status> = .None
     merge: bool = false
     delete_branch: bool = false
+    captain: Option<ftll.protocol.captain.CaptainId> = .None
+    editing_view: Option<u64> = .None
+    view_error: str = ""
     saved_open: bool = false
     sort_open: bool = false
     view_name: str = ""
@@ -60,6 +63,10 @@ pub enum ReviewMsg {
     Sort(u64)
     GuideStep(u64)
     Save
+    EditView(u64)
+    UpdateView
+    CancelView
+    ClearCaptain
     Saved(u64)
     Forget(u64)
     Visit(u64)
@@ -139,8 +146,9 @@ fn review_list(mut app: App, issues: bool, index: u64) {
         let filter: ftll.protocol.IssuesFilter = match index { 1 => .Assigned, 2 => .Created, 3 => .Closed, _ => .Open }
         git_send(mut app, .Issues(.Plain(.List { project, filter, query, limit: ftll.protocol.MAX_ISSUES })))
     } else {
-        let filter: ftll.protocol.PullsFilter = match index { 1 => .ReviewRequested, 2 => .Mine, 3 => .Closed, _ => .Open }
-        git_send(mut app, .Pulls(.Plain(.List { project, filter, query, limit: ftll.protocol.MAX_PULLS })))
+        let filter = pull_filter(index)
+        let captain = app.git.reviews.captain.clone()
+        git_send(mut app, .Pulls(.Plain(.List { project, filter, captain, query, limit: ftll.protocol.MAX_PULLS })))
     }
 }
 
@@ -269,7 +277,7 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
             else { app.git.error = "Only HTTPS links can open from reviews" }
         }
         .Query(text) => app.git.reviews.query = move text
-        .Views => { app.git.reviews.saved_open = !app.git.reviews.saved_open; app.git.reviews.sort_open = false }
+        .Views => { finish_view_edit(mut app.git.reviews); app.git.reviews.saved_open = !app.git.reviews.saved_open; app.git.reviews.sort_open = false }
         .ViewName(name) => app.git.reviews.view_name = move name
         .SortMenu => app.git.reviews.sort_open = !app.git.reviews.sort_open
         .Sort(i) => {
@@ -278,7 +286,21 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
             app.git.reviews.sort_open = false
             review_order(mut app.git.reviews)
         }
+        .ClearCaptain => {
+            app.git.reviews.captain = .None
+            let filter = app.git.reviews.filter
+            review_list(mut app, false, filter)
+        }
+        .EditView(i) => {
+            if !local_view(app, i) { return }
+            app.git.reviews.editing_view = .Some(i)
+            app.git.reviews.view_name = app.git.pull_views[i].name.clone()
+            app.git.reviews.view_error = ""
+        }
+        .CancelView => finish_view_edit(mut app.git.reviews)
+        .UpdateView => save_pull_view(mut app, true)
         .Save => {
+            if !issues { save_pull_view(mut app, false); return }
             let q = app.git.reviews.query.trim().clone()
             let filter = app.git.reviews.filter
             let order = app.git.reviews.order
@@ -291,6 +313,7 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
             app.git.reviews.view_name = ""
         }
         .Saved(i) => {
+            if !issues { open_pull_view(mut app, i); return }
             if i >= app.git.reviews.saved.len() { return }
             app.git.reviews.saved_open = false
             let saved = app.git.reviews.saved[i]
@@ -299,7 +322,13 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
             app.git.reviews.query = saved.query.clone()
             review_list(mut app, issues, filter)
         }
-        .Forget(i) => { let _ = app.git.reviews.saved.remove(i) catch { std.NotFound {} => return } }
+        .Forget(i) => {
+            if issues { let _ = app.git.reviews.saved.remove(i) catch { std.NotFound {} => return }; return }
+            if !local_view(app, i) || app.git.reviews.editing_view != .Some(i) { return }
+            let _ = app.git.pull_views.remove(i) catch { std.NotFound {} => return }
+            app.git.pull_views_dirty = true
+            finish_view_edit(mut app.git.reviews)
+        }
         .Visit(i) => {
             if !app.git.reviews.visited.remove(i) { let _ = app.git.reviews.visited.insert(i) }
         }
@@ -504,13 +533,13 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
             app.git.reviews.me = me.clone()
             app.git.reviews.rows = rows.clone()
             review_order(mut app.git.reviews)
-            for row in rows { if row.number == number { review_read(mut app, number); return } }
+            if app.git.reviews.page.is_some() { return }
             if !rows.is_empty() { let first = app.git.reviews.rows[0].number; review_read(mut app, first) }
             else { app.git.reviews.page = .None; app.git.reviews.number = 0; review_reset_diff(mut app.git) }
         }
         .Issues(.List { rows, .. }) => {
             app.git.reviews.tickets = rows.clone()
-            for row in rows { if row.number == number { review_read(mut app, number); return } }
+            if app.git.reviews.page.is_some() { return }
             if !rows.is_empty() { review_read(mut app, rows[0].number) }
             else { app.git.reviews.issue = .None; app.git.reviews.number = 0 }
         }
