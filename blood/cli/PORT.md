@@ -41,7 +41,13 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   provisioning and updates.
 - service.rs and service/, service.blood, manager.blood and service_files.blood
   implement install, uninstall, status and logs, including rollback on failed
-  startup. Verified launchd on a disposable label. R1 verified install,
+  startup. Without a GUI login, launchd rejected the default Aqua agent with
+  error 5. The fallback now records Background as the only session, including
+  on restart of older FTLL service files. A disposable install with no OpenCode
+  passed status, doctor, SIGKILL recovery, bootout and reload, duplicate
+  bootstrap rejection, local update and removal. No live login or reboot.
+  Local updates without a label select the sole installed service. Zero and
+  two service files both refused before replacing a binary. R1 verified install,
   signed upgrades, rollback and cleanup under systemd on Linux x86_64
   and arm64 in [run 52464437474](https://github.com/dan-myles/ftll/actions/runs/52464437474)
   with up --no-opencode. In [run 52473719059](https://github.com/dan-myles/ftll/actions/runs/52473719059)

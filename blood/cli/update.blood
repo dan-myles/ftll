@@ -158,11 +158,6 @@ priv fn installation(opts: UpdateOptions) -> Installation needs { ServiceHost } 
         let label = opts.label.clone()
         if label.is_none() {
             let labels = service_labels()?
-            if opts.source.is_some() {
-                let roles: Vec<str> = ["dev.ftll.up","dev.ftll.commander","dev.ftll.satellite"]
-                for custom in labels { if !roles.contains(custom) { roles.push(custom.clone()) } }
-                labels = move roles
-            }
             if labels.len() > 1 { fail ServiceError { message: "several FTLL services are installed (${std.text.join(labels,", ")}): pick one with --label" } }
             if labels.len() == 1 { label = .Some(labels[0].clone()) }
         }
