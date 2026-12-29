@@ -1,11 +1,11 @@
 namespace ftll.client
 
 pub fn read_local(path: str, left: u64) -> ftll.protocol.Attachment needs { std.sys.Fs } fails { std.sys.IoError, ftll.link.LinkError } {
-    let info = std.sys.Fs.stat(path)?
+    let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = std.sys.Fs.stat_fd(fd)?
     if info.kind == .Dir { return .Path { path: path.clone() } }
     if info.kind != .File { fail .Protocol("Choose a regular file") }
-    let fd = std.sys.Fs.open(path, .Read)?
-    defer std.sys.Fs.close_quiet(move fd)
     let limit = std.num.min(left, ftll.protocol.MAX_ATTACHMENT_BYTES)
     let data = std.bytes.Bytes.new()
     while data.len() <= limit {
@@ -38,6 +38,8 @@ priv fn prepare(move command: ftll.protocol.CoreCommand) -> ftll.protocol.CoreCo
 
 pub enum DeviceRequest {
     Read(Origin, str, u64)
+    ReleaseBytes(Origin, u64)
+    DropDraft(Origin)
     Session(Origin, str)
     SavePreferences(Origin, str)
     InstallCli(Origin)
@@ -66,14 +68,28 @@ pub fn device(config: Launch, work: std.sync.Channel<DeviceRequest>, events: std
         let prefs: Option<str> = .None
         if preferences_dir() is .Some(dir) { prefs = try std.sys.Fs.read_text("$dir/prefs.json") }
         if events.send(.Ready(move prefs, bundled_build(), local_zone())).is_err() { return }
+        // The worker serializes all reads for a draft. Its origin remains
+        // stable until the host discards or sends that draft.
+        let budgets: Map<Origin, u64> = Map.new()
         while !events.is_closed() {
             let action = work.recv() catch { std.sync.ChannelClosed {} => return }
             let event: DeviceEvent = match move action {
                 .Read(origin, path, left) => {
-                    let result: Option<ftll.protocol.Attachment> = try read_local(path, left)
-                    if result is .Some(file) { .File(move origin, move file) }
+                    let room = std.num.min(budgets.lookup(origin) ?? ftll.protocol.MAX_MESSAGE_BYTES, left)
+                    let result: Option<ftll.protocol.Attachment> = try read_local(path, room)
+                    if result is .Some(file) {
+                        if file is .Inline { data, .. } { budgets.insert(origin.clone(), room - data.bytes.len()) }
+                        .File(move origin, move file)
+                    }
                     else { .Failed(move origin, "Could not read the attachment within the message limit") }
                 }
+                .ReleaseBytes(origin, amount) => {
+                    if budgets.remove(origin) is .Some(room) {
+                        budgets.insert(move origin, room + std.num.min(amount, ftll.protocol.MAX_MESSAGE_BYTES - room))
+                    }
+                    continue
+                }
+                .DropDraft(origin) => { let _ = budgets.remove(origin); continue }
                 .Session(origin, path) => {
                     let result: Option<Conversation> = try session_file(path)
                     if result is .Some(value) { .Session(move origin, move value) }

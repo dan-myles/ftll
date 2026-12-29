@@ -23,9 +23,9 @@ rows block cutover.
 | store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Queue, snapshots, usage, delivery, rewind, withdrawal, model and slot state |
 | store/sidebar.rs | store.blood | Projects, lifecycle, concurrent runs, placement, unread, groups, permissions and git events |
 | terminal.rs | terminal.blood, connection.blood | Attach, output, input, resize and reconnect. List and close requests. Multiple terminals per thread via Pane |
-| device.rs | device.blood | Partial. Bounded attachments, preferences and command install. Scoped device worker and zone lookup. Host integration incomplete |
+| device.rs | device.blood | Per-draft attachment budgets, preferences and command install. Scoped device worker and zone lookup. Host integration incomplete |
 | session_file.rs | session_file.blood | Selected file import and format allowlists |
-| userdata.rs | userdata.blood | Bounded reads, atomic replacement and batched writes with receipts. Host shutdown flush missing |
+| userdata.rs | userdata.blood | Bounded reads, atomic replacement and batched writes with receipts. Two-second save_now available for host shutdown, wiring pending |
 | userdata/print.rs | dropped | Rune sidebar pixel cache has no consumer in Blood |
 | app_update.rs | app_update.blood | Partial. Version refusal, exact signed download, consent-time recheck and rollback. Paired fleet offers and consent. Same-protocol install_bundle checks the full CLI digest. Missing host wiring for this path. Signed fake server exercised separately |
 | this_mac.rs | this_mac.blood | Survey, stop, role change and removal. Removal not exercised |
@@ -115,3 +115,12 @@ Update.Link reports the welcome name, software, initial QUIC route and
 measured ping latency. A raw-frame API that preserves the first buffered
 frame is needed for the optional path upgrade.
 needs ftll.link: expose polling for raw control frames after Paths.upgrade.
+
+On the rebuilt desktop the first --run-here snapshot showed Connected
+with the saved project and thread. A saved TLS launch and a saved QUIC
+launch then produced byte-identical Home snapshots against the same data.
+
+Use one Origin for each draft on the device worker. Read charges the
+remaining byte allowance, ReleaseBytes returns a removed file’s allowance
+and DropDraft forgets it. For shutdown, save_now waits up to two seconds
+for the final ticket after earlier saves, on a single receipt consumer.

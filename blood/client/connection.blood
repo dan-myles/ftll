@@ -1,5 +1,6 @@
 namespace ftll.client
 
+@derive(Eq, Hash)
 pub struct Origin {
     pub window: u64
     pub thread: ftll.protocol.ThreadId

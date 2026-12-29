@@ -31,8 +31,7 @@ pub fn AppFile.save(file: AppFile, dir: str, contents: str) needs { std.sys.Fs }
     if contents.len() > MAX_FILE { fail .Protocol("App file exceeds 256 KB") }
     let target = file.path(dir)
     std.sys.Fs.make_dir_all(dir)?
-    std.sys.write_text("$target.partial", contents)?
-    std.sys.Fs.rename("$target.partial", target)?
+    ftll.link.write_private(target, std.bytes.of_str(contents))?
 }
 
 pub struct Save {
@@ -72,5 +71,18 @@ pub fn writer(dir: str, queue: std.sync.Channel<Save>, receipts: std.sync.Channe
                 if receipts.send(move done).is_err() { return }
             }
         }
+    }
+}
+
+// Called after the final frame. The caller owns the receipt channel until
+// shutdown, so earlier acknowledgements can be drained without racing it.
+pub fn save_now(queue: std.sync.Channel<Save>, receipts: std.sync.Channel<Written>, file: AppFile, move contents: str, ticket: u64) -> bool needs { std.sys.Clock } {
+    if queue.try_send(Save { file, contents, ticket: .Some(ticket) }).is_err() { return false }
+    let until = std.sys.Clock.now() + 2000000000
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until { return false }
+        let .Ok(receipt) = receipts.recv_timeout(until - now) else { return false }
+        if receipt.ticket == ticket { return receipt.saved }
     }
 }

@@ -11,8 +11,7 @@ pub fn preferences_dir() -> Option<str> needs { std.sys.Env } {
 pub fn save_preferences(contents: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, ftll.link.LinkError } {
     let .Some(dir) = preferences_dir() else { fail .Protocol("Missing preferences folder") }
     std.sys.Fs.make_dir_all(dir)?
-    std.sys.write_text("$dir/prefs.json.tmp", contents)?
-    std.sys.Fs.rename("$dir/prefs.json.tmp", "$dir/prefs.json")?
+    ftll.link.write_private("$dir/prefs.json", std.bytes.of_str(contents))?
 }
 
 priv fn execute(tool: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { ftll.link.LinkError } {

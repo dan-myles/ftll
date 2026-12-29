@@ -35,6 +35,5 @@ pub fn choice(dir: str) -> Option<Choice> needs { std.sys.Fs } fails { ftll.link
 pub fn choose(dir: str, value: Choice) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all("$dir/client")?
     let path = "$dir/client/role.json"
-    std.sys.write_text("$path.tmp", std.json.encode(value))?
-    std.sys.Fs.rename("$path.tmp", path)?
+    ftll.link.write_private(path, std.bytes.of_str(std.json.encode(value)))?
 }
