@@ -145,6 +145,7 @@ priv fn feed_event(mut app: App, step: u64) {
         "motion-retry-thread" | "motion-terminal-tabs" => conversation_beat(mut app,step)
         "motion-board" | "motion-board-review" | "motion-artifacts-retry" | "motion-studio" | "motion-home" |
         "motion-recent" | "motion-dream" | "motion-dream-progress" | "motion-memory-compare" => hub_beat(mut app, step)
+        "motion-machines" | "motion-boat" | "motion-boat-settings" | "motion-move" | "motion-builds" | "motion-ssh" | "motion-baku" => machine_beat(mut app,step)
         "motion-fleet-map" => fleet_event(mut app.machines,step)
         "motion-batch" | "motion-batch-view" | "motion-batch-catch-up" => feed_batch(mut app, step)
         "motion-named-swarm" => feed_named_swarm(mut app, step)

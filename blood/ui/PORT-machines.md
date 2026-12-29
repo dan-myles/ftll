@@ -19,7 +19,7 @@ authoritative for roles, device access, leases, builds and rentals.
 | fleet/map/mod.rs, motion.rs, view.rs | machines_map, machines_flow, area_machines, desktop/machines_art | Staggered layout with eased zoom, measured traffic, device and satellite routes, RTT, link details, particle directions, pan, zoom and filters. ID-based slots survive roster changes. Traffic beads travel in opposite lanes along a measured curve and keep their position as throughput changes. The grain and beads stop when quiet, hidden or set to reduced motion. AppKit magnification targets the originating window |
 | fleet/mirror.rs, watch.rs, keyboard.rs | machines_activity, area_machines, desktop/machines_video, ftll.video | Two independent H.264 previews, one focused lease with touch and key input. No MJPEG or clipboard paste. US keyboard only |
 | boat/mod.rs, list.rs, view.rs, sheets.rs | machines_rent, machines_actions, settings_boat | Separate rental, charge, setup progress and deletion sheets. Setup reports VM state, FTLL installation and joining the Construct. Finishing setup invalidates a pending cancellation. Checks running limits, monthly spending and setup state. Shows session cost when reported. Confirmation uses the same microdollar rates as the ledger and shows remaining monthly budget before pending reservations. Auto-stop choices include provider limits and 1, 2, 4 and 8 hours where permitted. No orphan recovery UI |
-| machines/scenes.rs, machines/transfer/scenes.rs, fleet/scenes.rs, fleet/map/scenes.rs, boat/scenes.rs | machines_scenes | Boat settings use the existing provider settings page. Live preview scene reads the bundled test stream from the checkout. Focus and still previews use the original design images |
+| machines/scenes.rs, machines/transfer/scenes.rs, fleet/scenes.rs, fleet/map/scenes.rs, boat/scenes.rs | machines_scenes, machines_motion | Boat settings use the existing provider settings page. Live preview scene reads the bundled test stream from the checkout. Focus and still previews use the original design images |
 
 ## Local verification
 
@@ -32,6 +32,12 @@ Boat confirm deletes a stopped mock machine. The rental scenes use a mock provid
 commands have no network access. No paid provider was used.
 
 Use `--scene motion-fleet-map --at-ms 1500` with `--snap` to inspect a burst of file traffic. The machine joins at 350 ms and leaves at 3650 ms. Traffic stops at 4600 ms.
+
+The desktop audit samples `motion-machines`, `motion-baku`, `motion-ssh`,
+`motion-builds`, `motion-move`, `motion-boat` and `motion-boat-settings`
+with `--at-ms 2500`. Use `--at-ms 0` to inspect the initial state. Playback
+and snapshots share the same timed updates. The Boat stop confirmation
+opens at 2000 ms and closes at 2700 ms without submitting a command.
 
 The live preview scene exercises different sequences from one bundled H.264
 clip on independent workers and external GPU slots. A separate Simlock worker refused to start because another project already owned the user session. Live simulator and physical device latency remain unverified. Do not remove the Rust reference on

@@ -200,6 +200,18 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
         else { ftll.design.button(mut v,t,"change",t.word("Change construct…"),.Machines(.ChangeConstruct),ftll.design.Button { tone: .Quiet }) }
         if f.admin && !s.overview { machine_button(mut v, t, "ssh", t.word("Add over SSH"), .Page(.Ssh)) }
     }
+    if f.admin && f.rent is .Some(r) && r.provider.connected {
+        let updates: Vec<str> = []
+        for vm in r.machines {
+            if rental_setup(vm) { updates.push(if t.language == .Spanish { "Configurando ${vm.name}" } else { "Setting up ${vm.name}" }) }
+            else if vm.op == .Some("stop") { updates.push(if t.language == .Spanish { "Deteniendo ${vm.name}" } else { "Stopping ${vm.name}" }) }
+        }
+        if r.provider.warn { updates.push(t.word("You’ve used at least 80% of the monthly cap.")) }
+        if !updates.is_empty() {
+            ftll.design.paragraph(mut v,t,"rental-updates",std.text.join(updates," · "),if r.provider.warn { t.palette.signal } else { t.ink2 },ftll.design.TEXT_UI)
+            v.on_click(.Machines(.Page(.Rent)))
+        }
+    }
     if s.overview {
         v.row("summary",ui.Box { min_h: 90.0,gap: 16.0 }) { mut v =>
             let clients = 0u64
@@ -318,6 +330,16 @@ priv fn machine_health(app: App, entry: ftll.protocol.machine.FleetMachine, mut 
         ftll.design.paragraph(mut v, t, "backend", b.error.clone() ?? if t.language == .Spanish { "Comprueba la instalación de ${b.id}." } else { "Check the ${b.id} installation." }, t.failure)
     }
     if entry.host is .Some(h) {
+        if app.machines.selected.is_empty() && m.status == .Online {
+            for cap in h.capabilities {
+                if cap.key != "devices" && cap.key != "baku" && cap.key != "3d" { continue }
+                if cap.state == .Installing || cap.state == .Unavailable || cap.state == .Failed {
+                    if cap.reason is .Some(reason) && !h.problems.contains(reason) {
+                        ftll.design.paragraph(mut v,t,"cap-${cap.key}",reason,if cap.state == .Failed { t.failure } else { t.ink2 },ftll.design.TEXT_UI)
+                    }
+                }
+            }
+        }
         for i in 0..h.problems.len() { ftll.design.paragraph(mut v, t, "issue-$i", h.problems[i], t.failure, ftll.design.TEXT_UI) }
     }
 }

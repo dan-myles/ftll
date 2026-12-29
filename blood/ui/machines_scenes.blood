@@ -1,28 +1,12 @@
 namespace ftll.ui
 
-pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
-    if name == "boat-settings" || name == "boat-settings-replace" || name == "motion-boat-settings" {
+priv fn machine_sample(name: str, dark: bool) -> Option<App> {
+    if name == "boat-settings" || name == "boat-settings-replace" {
         let .Some(app) = preferences_scene("settings-machines",dark) else { return .None }
         app.preferences.rent = .Some(sample_rent(true))
         if name == "boat-settings-replace" { provide { Scripted } { boat_update(mut app.preferences, .Key) } }
-        if name == "motion-boat-settings" { app.preferences.disconnecting = true }
         return .Some(move app)
     }
-    if name == "motion-baku" { return machines_area_scene("fleet-baku-installing",dark) }
-    if name == "motion-builds" {
-        let app = machines_area_scene("fleet-thread-builds",dark)?
-        if app.machines.fleet is .Some(f) && f.activity is .Some(a) {
-            let fleet = f.clone()
-            let activity = a.clone()
-            activity.builds[1].state = .Cancelled
-            activity.builds[1].progress = .Some(ftll.protocol.fleet.BuildProgress { completed: 124,total: 138 })
-            app.machines.log = "Compiling ftll-step-3 v0.0.1\nCompiling ftll-step-4 v0.0.1\nCompiling ftll-step-5 v0.0.1\n124 of 138 targets complete"
-            fleet.activity = .Some(move activity)
-            app.machines.fleet = .Some(move fleet)
-        }
-        return .Some(move app)
-    }
-    if name == "motion-ssh" { return machines_area_scene("machines-ssh-joined",dark) }
     let names: Vec<str> = [
         "machines-connect", "machines-connect-nearby", "machines-connect-link", "machines-connect-asking",
         "machines", "machines-map", "machines-map-quiet", "machines-satellite",
@@ -37,14 +21,14 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         "machines-list", "machines-map-four", "machines-map-link", "machines-map-local",
         "machines-map-node", "machines-map-one", "machines-map-viewer", "machines-offline-thread",
         "machines-pair-link", "machines-picker", "repo-preparing", "host-picker", "machines-remirror", "machines-ssh-joined",
-        "machines-ssh-progress", "machines-threads", "machines-update", "motion-boat",
+        "machines-ssh-progress", "machines-threads", "machines-update",
         "motion-fleet-map", "motion-machines", "motion-move", "move-dialog",
         "move-failed", "move-moved", "move-moving", "machines-config"
     ]
     if !names.contains(name) { return .None }
     let panel = name == "fleet-thread-device" || name == "fleet-thread-builds"
-    let overview = (name.starts_with("boat") && name != "boat-machines") || name == "motion-boat" || name.starts_with("machines-ssh") || name.starts_with("machines-pair") || name == "machines-rename" || name == "machines-remirror" || name == "machines-actions" || name == "machines-diverged" || name == "host-picker" || name == "repo-preparing" || name == "machines" || name == "machines-approve" || name.starts_with("machines-connect") || name == "machines-threads" || name == "machines-update"
-    let .Some(app) = (if overview || name == "machines-client" || name == "machines-picker" || name.starts_with("fleet-") || name.starts_with("machines-map") || name.starts_with("boat") || name.starts_with("motion-") && name != "motion-move" || name == "machines-list" || name == "machines-satellite" { scene("streaming",dark) } else { side_area_scene("sidebar", dark) }) else { return .None }
+    let overview = (name.starts_with("boat") && name != "boat-machines") || name.starts_with("machines-ssh") || name.starts_with("machines-pair") || name == "machines-rename" || name == "machines-remirror" || name == "machines-actions" || name == "machines-diverged" || name == "host-picker" || name == "repo-preparing" || name == "machines" || name == "machines-approve" || name.starts_with("machines-connect") || name == "machines-threads" || name == "machines-update"
+    let .Some(app) = (if overview || name == "machines-client" || name == "machines-picker" || name.starts_with("fleet-") || name.starts_with("machines-map") || name.starts_with("boat") || name.starts_with("motion-") && name != "motion-move" || name == "machines-list" || name == "machines-satellite" { scene("streaming",dark) } else { side_area_scene(if name == "motion-move" { "projects" } else { "sidebar" }, dark) }) else { return .None }
     app.machines = MachinesArea { page: machine_path(name), active: true, overview: name.starts_with("machines-ssh") || name == "machines-pair-link" }
     app.nav.page = .Some(Route { area: .Machines, path: name.clone() })
     if panel {
@@ -296,6 +280,11 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
             app.side.setup.pick_host = true
             app.side.setup.machine = .Some(host.clone())
         }
+        if name == "motion-move" {
+            app.thread.value = "t-sqlite"
+            app.status = "Event log in SQLite"
+            for i in 0..app.side.list.rows.len() { app.side.list.rows[i].data.machine = .Some(source.clone()) }
+        }
         let index = app.side.list.index.lookup(app.thread) ?? 0
         if name != "machines-picker" { app.side.list.rows[index].data.machine = .Some(source.clone()) }
         let owner = if name == "machines-picker" { 1u64 } else { 0u64 }
@@ -307,16 +296,21 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         if name != "machines-threads" && name != "machines-actions" && name != "machines-picker" {
             app.nav.page = .None
             app.machines.active = false
-            app.transcript.push(single(Line { text: "How does the event log recover after a disconnect?", kind: .User }))
-            app.transcript.push(markdown("The client keeps the last sequence it applied. When it reconnects, it asks for the events after that sequence."))
+            if name == "motion-move" {
+                item(mut app,.UserMessage { text: "Move the event log to WAL mode and keep the projections in the same transaction." })
+                item(mut app,.AssistantMessage { text: "Done in `ftll-store`: the log opens in WAL mode, and each append writes its projections before it commits. Two tests cover a crash between them.",streaming: false })
+            } else {
+                app.transcript.push(single(Line { text: "How does the event log recover after a disconnect?", kind: .User }))
+                app.transcript.push(markdown("The client keeps the last sequence it applied. When it reconnects, it asks for the events after that sequence."))
+            }
             if name == "move-dialog" {
                 app.machines.selected = "studio"
                 app.nav.sheet = .Some(Route { area: .Machines, place: .Sheet, path: "move" })
             }
             else if name == "machines-offline-thread" { app.side.list.rows[index].data.machine = .Some(f.machines[2].machine.id.clone()) }
-            else {
+            else if name != "motion-move" {
                 let x = ftll.protocol.TransferMove { id: "job", thread: app.thread.clone(), from_: source, to: host.clone(), started_at: 1, updated_at: 5,
-                    step: match name { "move-failed" => .Failed, "move-moved" => .Done, "motion-move" => .Importing, _ => .Carrying },
+                    step: match name { "move-failed" => .Failed, "move-moved" => .Done, _ => .Carrying },
                     carried: if name == "move-moved" { .Some(.Session) } else { .None },
                     error: if name == "move-failed" { .Some("The satellite link is unavailable or timed out") } else { .None } }
                 app.side.list.transfer(x)
@@ -324,7 +318,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
             }
         }
     }
-    if (name.starts_with("boat") && name != "boat-machines") || name == "motion-boat" {
+    if (name.starts_with("boat") && name != "boat-machines") {
         app.machines.page = .Hosts
         let guard = ftll.protocol.provision.Guard { ttl_default_secs: 3600, ttl_max_secs: 28800, auto_extend: false, sizes: ["small", "default"], max_running: 2, monthly_cap_micro_dollars: 20000000 }
         let provider = ftll.protocol.provision.Provider { name: "mock", connected: true, guard, spent_micro_dollars: 1240000, warn: false }
@@ -337,8 +331,8 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
             machine.health = "pairing"
             app.machines.setup_id = machine.id.clone()
         }
-        if name == "boat-setting-up" || name == "boat-cancel-setup" || name == "motion-boat" {
-            machine.op = .Some(if name == "motion-boat" { "create" } else { "bootstrap" })
+        if name == "boat-setting-up" || name == "boat-cancel-setup" {
+            machine.op = .Some("bootstrap")
             machine.provider_state = "starting"
             if name == "boat-cancel-setup" {
                 app.machines.change = .Some(MachineChange { action: "Cancel setup", title: "Cancel setup for boat-71be04?", detail: "This permanently deletes the new machine and its disk. Charges already incurred may still apply.", command: .Provision(.Cancel { id: machine.id.clone() }) })

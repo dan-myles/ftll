@@ -1,0 +1,225 @@
+namespace ftll.ui
+
+// Both --at-ms and the window timer drive these steps. The scene never sends
+// commands to the Construct, a provider, or an SSH host.
+pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
+    let times: Vec<i64> = []
+    let base = match name {
+        "motion-machines" => { times = [300,900,1400,2000,2500,3100,3700,4300,5000,5600,6300]; name.clone() }
+        "motion-baku" => { times = [400,1000,1600,2300,2900]; "motion-machines" }
+        "motion-ssh" => { times = [300,800,1300]; "machines-ssh-progress" }
+        "motion-builds" => { times = [200,700,1100,1500,1900,2400]; "fleet-thread-builds" }
+        "motion-move" => { times = [200,500,800,1100,1400,1700]; name.clone() }
+        "motion-boat" => { times = [300,900,1500,2000,2700,3200,3800,4800,5300]; "boat" }
+        "motion-boat-settings" => { times = [300,900,1500,1600,2200,2800,3500,4100,4800]; "boat-settings" }
+        _ => return machine_sample(name,dark)
+    }
+    let app = machine_sample(base,dark)?
+    app.feed = SceneFeed { name: name.clone(),times: move times,thread: app.thread.value.clone() }
+    if name == "motion-builds" {
+        app.machines.build = ""
+        app.machines.log = ""
+    }
+    if name == "motion-baku" && app.machines.fleet is .Some(f) {
+        let fleet = f.clone()
+        fleet.machines[1].machine.os = "macOS"
+        fleet.machines[1].machine.arch = "aarch64"
+        fleet.machines[2].machine.status = .Online
+        if fleet.machines[2].host is .Some(host) {
+            let pi = host.clone()
+            pi.capabilities.push(ftll.protocol.fleet.Capability { key: "3d",state: .Unavailable,reason: .Some("3D needs macOS (Apple silicon) or Linux x86_64") })
+            fleet.machines[2].host = .Some(move pi)
+        }
+        baku_beat(mut fleet,1)
+        app.machines.fleet = .Some(move fleet)
+    }
+    if name == "motion-boat-settings" { app.preferences.rent = .Some(motion_rent()) }
+    if name == "motion-boat" && app.machines.fleet is .Some(f) {
+        let fleet = f.clone()
+        let rent = motion_rent()
+        for vm in rent.machines { fleet.machines.push(fixture_machine(vm.name,false)) }
+        fleet.rent = .Some(move rent)
+        app.machines.fleet = .Some(move fleet)
+    }
+    .Some(move app)
+}
+
+priv fn machine_beat(mut app: App, step: u64) {
+    let name = app.feed.name.clone()
+    if name == "motion-boat-settings" { boat_card_beat(mut app.preferences,step); return }
+    let .Some(current) = app.machines.fleet else { return }
+    let f = current.clone()
+    match name {
+        "motion-machines" => role_beat(mut app.machines,mut f,step)
+        "motion-baku" => baku_beat(mut f,step)
+        "motion-boat" => boat_beat(mut app.machines,mut f,step)
+        "motion-ssh" => ssh_beat(mut f,step)
+        "motion-builds" => build_beat(mut app,mut f,step)
+        "motion-move" => {
+            let stages: Vec<ftll.protocol.TransferStep> = [.Freezing,.Exporting,.Carrying,.Importing,.Switching,.Done]
+            f.moves = [ftll.protocol.TransferMove { id: "mv_1",thread: app.thread.clone(),from_: ftll.protocol.MachineId { value: "iris" },
+                to: ftll.protocol.MachineId { value: "studio" },step: stages[step],started_at: 200,updated_at: app.feed.times[step],
+                carried: if step == 5 { .Some(.Session) } else { .None } }]
+        }
+        _ => return
+    }
+    machines_area_receive(mut app,.Feed(app.machines.subscription,.Plain(.Fleet { value: move f })))
+}
+
+priv fn role_beat(mut s: MachinesArea, mut f: ftll.protocol.machine.Fleet, step: u64) {
+    if step == 7 {
+        f.devices.push(ftll.protocol.machine.Device { id: ftll.protocol.machine.DeviceId { value: "dev_join" },name: "build-box",
+            role: .Satellite,status: .Pending,created: 0,phrase: .Some("cedar banjo atlas cliff amber cloud") })
+    } else if step == 8 { f.devices.retain { d => d.id.value != "dev_join" } }
+    else if step >= 9 { s.selected = if step == 9 { "studio" } else { "" } }
+    else {
+        let i = if step == 2 || step == 3 { 0u64 } else { 1u64 }
+        let .Some(h) = std.mem.replace(mut f.machines[i].host,.None) else { return }
+        if step < 2 { h.roles.cordon = .Some(step == 0) }
+        else if step < 4 { h.roles.build = step == 3 }
+        else {
+            h.roles.devices = step == 6
+            h.capabilities.retain { c => c.key != "devices" }
+            h.capabilities.push(ftll.protocol.fleet.Capability { key: "devices",state: if step == 4 { .Off } else if step == 5 { .Unavailable } else { .Available },
+                reason: if step == 5 { .Some("Devices need Simlock and an SDK") } else { .None } })
+        }
+        f.machines[i].host = .Some(move h)
+    }
+}
+
+priv fn baku_beat(mut f: ftll.protocol.machine.Fleet, step: u64) {
+    let .Some(h) = std.mem.replace(mut f.machines[1].host,.None) else { return }
+    h.roles.three_d = true
+    h.roles.three_d_slots = 2
+    let ready = step == 0 || step == 4
+    h.capabilities.retain { c => c.key != "baku" && c.key != "3d" }
+    h.capabilities.push(ftll.protocol.fleet.Capability { key: "baku",state: if ready { .Available } else if step == 2 { .Failed } else { .Installing },
+        version: if ready { .Some("0.6.1") } else { .None },reason: if ready { .None } else if step == 2 { .Some("The download failed (HTTP 503).") } else { .Some("Installing Baku") } })
+    h.capabilities.push(ftll.protocol.fleet.Capability { key: "3d",state: if ready { .Available } else { .Unavailable } })
+    f.machines[1].host = .Some(move h)
+}
+
+priv fn ssh_beat(mut f: ftll.protocol.machine.Fleet, step: u64) {
+    let lines: Vec<ftll.protocol.machine.SshLine> = [
+        ftll.protocol.machine.SshLine { step: .Reach,state: .Done,text: "Reached forge.lan, which runs Linux x86_64" },
+        ftll.protocol.machine.SshLine { step: .Copy,state: .Done,text: "Copied ftll 0.1.0 for Linux x86_64 to forge (41 MB)" },
+        ftll.protocol.machine.SshLine { step: .Link,state: if step == 0 { .Running } else { .Done },
+            text: if step == 0 { "Starting ftll satellite on forge over SSH" } else { "Started ftll satellite on forge over SSH" } }
+    ]
+    if step > 0 {
+        lines.push(ftll.protocol.machine.SshLine { step: .Online,state: if step == 1 { .Running } else { .Done },
+            text: if step == 1 { "Waiting for forge to join" } else { "forge joined the fleet" } })
+    }
+    f.ssh[0].steps = move lines
+    f.ssh[0].done = .Some(step == 2)
+    if step == 2 {
+        f.ssh[0].machine = .Some(ftll.protocol.MachineId { value: "forge" })
+        f.machines.push(fixture_machine("forge",false))
+    }
+}
+
+priv fn build_beat(mut app: App, mut f: ftll.protocol.machine.Fleet, step: u64) {
+    let .Some(a) = std.mem.replace(mut f.activity,.None) else { return }
+    let id = a.builds[1].id.clone()
+    if step == 0 { app.machines.build = id.clone() }
+    else if step < 4 {
+        let from = app.machines.offset
+        let text = ""
+        for i in 0..6 { text.push("   Compiling ftll-step-${from/64+i} v0.0.1\n") }
+        let next = from+text.len()
+        a.builds[1].log_len = next
+        app.machines.pending = step
+        machines_area_receive(mut app,.Reply(step,.Build(.Log { build: id,text,from_: from,next,len: next })))
+    } else {
+        a.builds[1].cancelling = .Some(step == 4)
+        if step == 5 { a.builds[1].state = .Cancelled }
+    }
+    a.builds[1].progress = .Some(ftll.protocol.fleet.BuildProgress { completed: 124,total: 138 })
+    f.activity = .Some(move a)
+}
+
+priv fn motion_rent() -> ftll.protocol.provision.Rent {
+    let rent = sample_rent(true)
+    rent.provider.name = "mock"
+    rent.provider.spent_micro_dollars = 1240000
+    rent.provider.guard.monthly_cap_micro_dollars = 20000000
+    let names = ["boat-3f9a2c","boat-71be04","boat-c02d55"]
+    let costs = [108000u64,54000,18000]
+    for i in 0..3 {
+        rent.machines[i].provider = "mock"
+        rent.machines[i].name = names[i].clone()
+        rent.machines[i].size = if i == 0 { "default" } else { "small" }
+        rent.machines[i].machine = .Some(ftll.protocol.MachineId { value: names[i].clone() })
+        rent.machines[i].health = if i == 0 { "healthy" } else { "offline" }
+        rent.machines[i].ready = i == 0
+        rent.machines[i].cost_micro_dollars = costs[i]
+    }
+    move rent
+}
+
+priv fn spend_beat(mut r: ftll.protocol.provision.Rent, warn: bool) {
+    r.provider.warn = warn
+    r.provider.spent_micro_dollars = r.provider.guard.monthly_cap_micro_dollars*(if warn { 17 } else { 12 })/20
+}
+
+priv fn boat_card_beat(mut p: Preferences, step: u64) {
+    match step {
+        0 => provide { Scripted } { boat_update(mut p,.Key) }
+        1 => p.host.sensitive_id = 1
+        2 => p.host.sensitive_id = 0
+        3 => clear_vault(mut p.vault)
+        4 => {
+            let .Some(r) = std.mem.replace(mut p.rent,.None) else { return }
+            spend_beat(mut r,true)
+            p.rent = .Some(move r)
+        }
+        5 | 6 => p.disconnecting = step == 5
+        7 => p.error = .Local("Boat said the key can’t create sandboxes (sandbox.create is missing).")
+        _ => p.error = .None
+    }
+}
+
+priv fn boat_beat(mut s: MachinesArea, mut f: ftll.protocol.machine.Fleet, step: u64) {
+    let .Some(r) = std.mem.replace(mut f.rent,.None) else { return }
+    let name = "boat-4c2b90"
+    match step {
+        0 => {
+            let arriving = r.machines[0].clone()
+            arriving.id = "mock-arrival"
+            arriving.name = name.clone()
+            arriving.machine = .None
+            arriving.op = .Some("bootstrap")
+            arriving.health = "pairing"
+            arriving.ready = false
+            r.machines.push(move arriving)
+        }
+        1 | 5 => {
+            let stopping = step == 1
+            r.machines[0].provider_state = if stopping { "stopping" } else { "running" }
+            r.machines[0].provider_status = r.machines[0].provider_state.clone()
+            r.machines[0].health = if stopping { "offline" } else { "healthy" }
+            r.machines[0].ready = !stopping
+            r.machines[0].op = if stopping { .Some("stop") } else { .None }
+        }
+        2 | 8 => spend_beat(mut r,step == 2)
+        3 => {
+            let vm = r.machines[1]
+            s.change = .Some(MachineChange { title: "Stop ${vm.name} now?",action: "Stop now",
+                detail: "Running work will be interrupted. The disk is kept and may still incur charges.",
+                command: .Provision(.Stop { id: vm.id.clone() }) })
+        }
+        4 => s.change = .None
+        6 => {
+            r.machines[3].machine = .Some(ftll.protocol.MachineId { value: name.clone() })
+            r.machines[3].health = "healthy"
+            r.machines[3].op = .None
+            r.machines[3].ready = true
+            f.machines.push(fixture_machine(name,false))
+        }
+        _ => {
+            r.machines.retain { vm => vm.name != name }
+            f.machines.retain { e => e.machine.id.value != name }
+        }
+    }
+    f.rent = .Some(move r)
+}

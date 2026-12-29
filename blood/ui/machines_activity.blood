@@ -142,7 +142,14 @@ priv fn build_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fl
             if s.thread_panel {
                 v.text_box("command","$ ${b.command}",.Fill,.Fixed(t.font(ftll.design.TEXT_CODE).line_height),v.style(ui.Style { color: .Some(t.ink),font: t.font(ftll.design.TEXT_CODE) }))
             } else { ftll.design.paragraph(mut v,t,"command","$ ${b.command}",t.ink,ftll.design.TEXT_CODE) }
-            if !s.log.is_empty() { ftll.design.paragraph(mut v, t, "output", s.log, t.ink2, ftll.design.TEXT_CODE) }
+            if !s.log.is_empty() {
+                if s.thread_panel { ftll.design.paragraph(mut v,t,"output",activity_tail(s.log,3),t.ink2,ftll.design.TEXT_CODE) }
+                else { ftll.design.paragraph(mut v,t,"output",s.log,t.ink2,ftll.design.TEXT_CODE) }
+            }
+            if s.thread_panel && b.progress is .Some(p) && p.total > 0 {
+                let status = if t.language == .Spanish { "${p.completed} de ${p.total} completos" } else { "${p.completed} of ${p.total} complete" }
+                ftll.design.label(mut v,t,"progress-count",status,ftll.design.TEXT_FIGURE,t.palette.live)
+            }
             if !s.thread_panel && b.log_len > s.offset { machine_button(mut v, t, "more", t.word("Load more output"), .Log(b.id.clone())) }
             for file in b.artifacts { ftll.design.row(mut v, t, file.path, file.path, ftll.design.Row { meta: "${file.size} bytes" }) }
         }
