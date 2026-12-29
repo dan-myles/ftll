@@ -374,6 +374,18 @@ priv fn side_preview(app: App, mut v: ui.View<Msg>, slot: u64, y: f32) {
     }
 }
 
+priv fn side_title_error(app: App, mut v: ui.View<Msg>) {
+    let .Some((_, why)) = app.side.title_failure else { return }
+    let t = app.theme
+    v.row("title-error", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(ftll.design.SPACE_X4, ftll.design.SPACE_X2) }) { mut v =>
+        ftll.design.icon(mut v, "error", ftll.design.GLYPH_X, t.failure)
+        ftll.design.paragraph(mut v, t, "failed", "Title unchanged. $why", t.ink)
+        ftll.design.button(mut v, t, "model", "Text model", .Side(.TitleRecovery(true)))
+        ftll.design.button(mut v, t, "dismiss", "Dismiss", .Side(.TitleRecovery(false)), ftll.design.Button { tone: .Quiet })
+    }
+    ftll.design.rule(mut v, t, "title-rule")
+}
+
 priv fn side_toast(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let inset = if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR } else { 0.0 }

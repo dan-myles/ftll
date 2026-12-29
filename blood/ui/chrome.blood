@@ -186,6 +186,7 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
         if app.nav.page is .Some(page) {
             v.col("area-page", ui.Box { h: .Fill }) { mut v =>
                 connection_banner(app, mut v)
+                side_title_error(app, mut v)
                 area_draw(app, mut v, page)
             }
         } else {
@@ -216,6 +217,7 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>) {
         if tabbed(app, v.width()) { tab_bar(app, mut v) }
         bar(app, mut v)
         if app.nav.panel is .Some(panel) && panel.area == .Hub { hub_chat_tabs(app, mut v) }
+        side_title_error(app, mut v)
         machine_thread_strip(app, mut v)
         connection_banner(app, mut v)
         let full = thread_width(app, v.width())

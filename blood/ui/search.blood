@@ -40,7 +40,23 @@ priv fn lookup_update(mut app: App, move action: LookupAction, mut cmds: ui.Cmds
     }
 }
 
+priv fn hit_pull(hit: ftll.protocol.SearchHit) -> Option<Route> {
+    if hit.field != .PullRequest { return .None }
+    let snippet = hit.snippet?
+    let text = std.text.strip_prefix(snippet, "#") catch { std.NotFound {} => return .None }
+    let words = std.text.split_whitespace(text)
+    if words.is_empty() { return .None }
+    let number = std.num.parse_u64(words[0]) ?? 0
+    if number == 0 { return .None }
+    .Some(Route { area: .Git, path: "pulls/$number" })
+}
+
 priv fn visit_hit(mut app: App, move hit: ftll.protocol.SearchHit, mut cmds: ui.Cmds<Msg>) {
+    if hit.project == app.project_id && hit_pull(hit) is .Some(route) {
+        app.files.lookup.reveal = .None
+        cmds.send(.Navigate(move route))
+        return
+    }
     if app.side.list.index.lookup(hit.thread) is .Some(i) { side_visit(mut app, i, true, mut cmds) }
     else { cmds.send(.WatchThread(hit.thread.clone())) }
     app.files.lookup.reveal = .Some(move hit)
@@ -61,6 +77,13 @@ priv fn reveal_hit(mut app: App) {
     let .Some(hit) = app.files.lookup.reveal else { return }
     if app.thread != hit.thread { return }
     let .Some(target) = std.mem.replace(mut app.files.lookup.reveal, .None) else { return }
+    // The subscription sets project_id before revealing a cross-project hit.
+    if target.project == app.project_id && hit_pull(target) is .Some(route) {
+        app.nav.page = .Some(route.clone())
+        let cmds = ui.Cmds.new<Msg>()
+        git_area_update(mut app, .Open(move route), mut cmds)
+        return
+    }
     if target.item is .Some(item) {
         if app.items.lookup(item) is .Some(index) {
             let word = hit_word(target)

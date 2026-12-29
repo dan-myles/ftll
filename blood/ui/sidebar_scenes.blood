@@ -1,6 +1,11 @@
 namespace ftll.ui
 
 priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
+    if name == "title-unavailable" {
+        let app = scene("streaming", dark)?
+        app.side.title_failure = .Some((app.thread.clone(), "opencode/big-pickle can’t write drafts. Pick a text model, or finish this one by hand."))
+        return .Some(move app)
+    }
     if name == "hill" || name.starts_with("hill-") { return hill_scene(name, dark) }
     if name == "restore-thread" { return restore_thread_scene(dark) }
     if name.starts_with("state-") || name == "projects" || name == "move-project" {

@@ -1,5 +1,10 @@
 namespace ftll.ui
 
+priv fn side_clear_title(mut side: SideArea, id: ftll.protocol.ThreadId) {
+    if side.title_request is .Some((_, target)) && target == id { side.title_request = .None }
+    if side.title_failure is .Some((target, _)) && target == id { side.title_failure = .None }
+}
+
 priv fn side_page(mut side: SideArea, page: SidePage) {
     side.list.page = page
     side.filter_text = ""
@@ -198,6 +203,13 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         }
         .Title(change) => if app.side.menu == .Rename || app.side.menu == .InlineRename {
             let _ = app.side.title.apply_change(change)
+        }
+        .TitleRecovery(open) => {
+            app.side.title_failure = .None
+            if open {
+                cmds.send(.Preferences(.Page(.Providers)))
+                cmds.send(.Preferences(.Catalog(.Discover("models.text"))))
+            }
         }
         .RenameCurrent => {
             let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
@@ -621,6 +633,12 @@ priv fn side_organize(mut app: App, action: SideMsg) {
                 _ => return
             }
             let serial = area_request(mut app, .Side, .Core(move cmd))
+            if menu == .Rename || menu == .InlineRename { side_clear_title(mut app.side, id) }
+            if action is .Regenerate {
+                app.side.title_failure = .None
+                app.side.title_request = .Some((serial, id.clone()))
+                let _ = app.side.regenerating.insert(serial)
+            }
             if action is .Shelve { app.side.placing.insert(serial, id.clone()) }
             if action is .Fork { app.side.opening = .Some(serial) }
         }

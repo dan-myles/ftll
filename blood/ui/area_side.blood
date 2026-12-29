@@ -39,6 +39,9 @@ pub struct SideArea {
     filter: bool = false
     anchor: Option<ftll.protocol.ThreadId> = .None
     drag: Option<SideDrag> = .None
+    regenerating: Set<u64> = Set.new()
+    title_request: Option<(u64, ftll.protocol.ThreadId)> = .None
+    title_failure: Option<(ftll.protocol.ThreadId, str)> = .None
     undo: Vec<SideUndo> = []
     toast: u64 = 0
     toast_message: str = ""
@@ -111,6 +114,7 @@ pub enum SideMsg {
     Title(ui.FieldChange)
     RenameCurrent
     Regenerate
+    TitleRecovery(bool)
     Copy(CopyPart)
     Code
     History(bool)
@@ -240,6 +244,9 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
         }
         .Sidebar(record) => {
             if record.event is .Core(.ThreadLaunched { thread }) { let _ = app.side.agents.insert(thread.clone()) }
+            if record.seq.value > app.side.list.seq && record.event is .Core(.ThreadTitled | .ThreadDeleted) && record.event.thread() is .Some(id) {
+                side_clear_title(mut app.side, id)
+            }
             alert_record(mut app.hub.notices, mut app.side.list, record)
             if side_index_open(app) && record.event is .Core(.ProjectUpdated | .ProjectAdded) { side_index_sync(mut app) }
             if record.event is .Core(.ThreadDeleted { thread }) && !app.side.list.index.contains(thread) {
@@ -250,6 +257,10 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
         }
         .Import(serial, preview) => side_import_preview(mut app, serial, preview)
         .Reply(serial, reply) => {
+            if app.side.regenerating.remove(serial) {
+                if app.side.title_request is .Some((request, _)) && serial == request { app.side.title_request = .None }
+                return
+            }
             if app.side.palette_requests.remove(serial) { palette_reply(mut app, serial, reply); return }
             if app.side.copying.worktrees == .Some(serial) {
                 app.side.copying.worktrees = .None
@@ -309,6 +320,15 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             side_setup_reply(mut app, serial, reply)
         }
         .Failed(serial, reason) => {
+            if app.side.regenerating.remove(serial) {
+                let .Some((request, target)) = app.side.title_request else { return }
+                if serial != request { return }
+                if std.text.lower(reason).contains("model") {
+                    app.side.title_failure = .Some((target.clone(), "The model couldn’t generate a title. Choose a text model or rename the thread."))
+                } else { app.problem = reason.clone() }
+                app.side.title_request = .None
+                return
+            }
             if app.side.palette_requests.remove(serial) {
                 if app.palette.pending == .Some(serial) { app.palette.pending = .None; app.notice = .Some(reason.clone()) }
                 return
