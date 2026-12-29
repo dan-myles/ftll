@@ -1,0 +1,52 @@
+namespace ftll.construct
+
+// The owner replans on a signal, a completion or the returned deadline.
+// Running claims and failed attempts belong to an action key across plans.
+pub struct WakeLoop {
+    priv running: Set<str> = Set.new()
+    priv later: Map<str,(u64,u64)> = Map.new()
+}
+
+pub struct WakePlan<A> {
+    pub actions: Vec<A>
+    pub next_ms: Option<i64> = .None
+    pub now_ms: i64
+    pub changed: bool = false
+}
+
+pub fn WakeLoop.finish(mut state: WakeLoop,key: str,success: bool,signal: () -> ()) needs { std.sys.Clock } {
+    if !state.running.remove(key) { return }
+    let last = state.later.remove(key)
+    if !success {
+        let delay = if last is .Some(previous) { std.num.min(300000000000,previous.1*2) } else { 5000000000 }
+        state.later.insert(key.clone(),(std.sys.Clock.now()+delay,delay))
+    }
+    signal()
+}
+
+pub fn WakeLoop.plan<A: std.Clone>(mut state: WakeLoop,plan: Option<WakePlan<A>>,key: A -> str from {},
+    dispatch: (str,A) -> bool,signal: () -> ()) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let .Some(batch) = plan else { return now+5000000000 }
+    state.later.retain { _,pair => pair.0+600000000000 > now }
+    if batch.changed { signal() }
+    let until = now+30000000000
+    if batch.next_ms is .Some(at) {
+        let delta = std.num.clamp(std.i64.saturating_sub(at,batch.now_ms),0,30000)
+        until = now+delta.to_u64()*1000000
+    }
+    for action in batch.actions {
+        let name = key(action)
+        if state.running.contains(name) { continue }
+        if state.later.lookup(name) is .Some(previous) && previous.0 > now {
+            until = std.num.min(until,previous.0)
+            continue
+        }
+        let _ = state.running.insert(name.clone())
+        if !dispatch(name,action) {
+            state.finish(name,false,signal)
+            if state.later.lookup(name) is .Some(retry) { until = std.num.min(until,retry.0) }
+        }
+    }
+    std.num.max(now+1000000,until)
+}

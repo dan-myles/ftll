@@ -95,7 +95,8 @@ priv fn queue_remote(mut peer: Remote, frame: Frame, now: u64) needs { OpenSsl,s
             peer.streams[index].deadline = std.u64.MAX
         }
         if index == 0 {
-            if frame is .LaneReset(_,_) { return }
+            // The final grant can cross a bidirectional close in the broker.
+            if frame is .LaneCredit(_,_) | .LaneReset(_,_) { return }
             fail .Protocol("missing lane stream")
         }
         if frame is .LaneEnd(_) | .LaneReset(_,_) { peer.streams[index].sent_end = true }
@@ -206,6 +207,7 @@ priv fn read_remote(mut peer: Remote,i: u64,bridge: HostBridge,limit: u32,now: u
     } else {
         if peer.streams[i].lane is .Some(id) {
             check_lane(frame,id)?
+            if peer.streams[i].received_end && !(frame is .LaneCredit(_,_) | .LaneReset(_,_)) { fail .Protocol("data after lane end") }
         } else {
             let .LaneAccept(id,_) = frame else { fail .Protocol("expected lane accept") }
             for j in 1..peer.streams.len() {
@@ -237,10 +239,13 @@ priv fn advance_remote(mut peer: Remote,bridge: HostBridge,welcome: ftll.protoco
         let _ = flush_wire(mut peer.streams[i])?
         pending += peer.streams[i].output.size
         for _ in 0..8 {
-            if peer.streams[i].received_end || bridge.ingress.len() >= 1000 { break }
+            // LaneEnd closes the data direction only. The peer can still
+            // grant credit until our own data direction is finished.
+            if (peer.streams[i].received_end && peer.streams[i].sent_end) || bridge.ingress.len() >= 1000 { break }
             if !read_remote(mut peer,i,bridge,welcome.max_frame,now)? { break }
         }
         if peer.streams[i].received_end && peer.streams[i].sent_end && peer.streams[i].output.size == 0 {
+            if peer.streams[i].io.ssl is .Some(stream) { let _ = OpenSsl.conclude(stream,0) }
             let wire = peer.streams.swap_remove(i) catch { _ => fail .Closed }
             dispose_wire(move wire)
         } else { i += 1 }

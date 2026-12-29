@@ -59,3 +59,88 @@ pub fn Reconnect.run<C: std.Clone>(mut state: Reconnect<C>, hello: ftll.protocol
         }
     }
 }
+
+/// Dial a paired construct, negotiate a relayed path upgrade, and resume
+/// from the caller's last committed cursor on each new connection. A turn
+/// returns an absolute monotonic deadline, or zero for more immediate work.
+pub fn Reconnect.machine<C: std.Clone>(mut state: Reconnect<C>,target: IrohTarget,key: MachineKey,
+    hello: ftll.protocol.Hello,token: std.tasks.CancelToken,
+    resume: (mut Link,Stream,Quic,ftll.protocol.Welcome,Option<C>) -> Result<(),LinkError> from {},
+    turn: (mut Link,Stream,Quic) -> Result<u64,LinkError> from {},
+    cursor: () -> Option<C> from {},status: Status -> (),route: PathInfo -> ())
+    needs { std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Dns,std.tasks.Tasks,std.os.Libc,OpenSsl }
+    fails { LinkError,std.os.Errno,std.tasks.Cancelled } {
+    defer status(.Stopped)
+    while !token.is_cancelled() {
+        if std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+        status(.Connecting(state.attempt))
+        let result = try dial_machine(mut state,target,key,hello,token,resume,turn,cursor,status,route)
+        if result is .Err(.Refused(r)) && r.code != .Pending { fail .Refused(r.clone()) }
+        if result is .Err(.PinMismatch) { fail .PinMismatch }
+        if result is .Err(.InvalidHandshake) { fail .InvalidHandshake }
+        if token.is_cancelled() { return }
+        let bits = std.bytes.load_u64_be(std.sys.Random.bytes(8)?,0) >> 11
+        let delay = state.backoff.delay_ns(state.attempt,bits.to_f64()/9007199254740992.0)
+        if state.attempt < std.u32.MAX { state.attempt += 1 }
+        status(.Retrying(state.attempt,delay))
+        let until = std.sys.Clock.now()+delay
+        loop {
+            if std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+            let now = std.sys.Clock.now()
+            if now >= until { break }
+            if token.wait_timeout(std.num.min(until-now,100000000)) { return }
+        }
+    }
+}
+
+priv fn dial_machine<C: std.Clone>(mut state: Reconnect<C>,target: IrohTarget,key: MachineKey,
+    hello: ftll.protocol.Hello,token: std.tasks.CancelToken,
+    resume: (mut Link,Stream,Quic,ftll.protocol.Welcome,Option<C>) -> Result<(),LinkError> from {},
+    turn: (mut Link,Stream,Quic) -> Result<u64,LinkError> from {},
+    cursor: () -> Option<C> from {},status: Status -> (),route: PathInfo -> ())
+    needs { std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Dns,std.tasks.Tasks,std.os.Libc,OpenSsl }
+    fails { LinkError } {
+    let saved = state.cursor.clone()
+    let connected: Option<u64> = .None
+    let result = try {
+        target.run_paths(key,.None) { conn,paths,addrs,initial =>
+            let stream = conn.stream(false) catch { e => return .Err(move e) }
+            defer stream.close()
+            let welcome = stream.dial(hello) catch { e => return .Err(move e) }
+            if welcome.role != .Commander { return .Err(.InvalidHandshake) }
+            let link = Link.new(true,hello.max_frame,welcome.max_frame) catch { e => return .Err(move e) }
+            if initial.direct.is_none() {
+                let _ = paths.upgrade(stream,mut link,addrs) catch {
+                    std.os.Errno { code } => return .Err(.Io(code)),
+                    e => return .Err(move e),
+                }
+            }
+            let .Ok(watch) = try NetworkWatch.start() else { return .Err(.Closed) }
+            connected = .Some(std.sys.Clock.now())
+            status(.Up(welcome.clone()))
+            route(initial)
+            let result = try {
+                resume(mut link,stream,conn,welcome,saved)?
+                while !token.is_cancelled() && !std.tasks.scope_cancelled() {
+                    if watch.changed() ?? true { fail LinkError.Closed }
+                    while paths.change() is .Some(change) { route(change) }
+                    let until = turn(mut link,stream,conn)?
+                    let now = std.sys.Clock.now()
+                    if until <= now { continue }
+                    let end = std.num.min(now+100000000,until)
+                    drive(conn.handle,conn.raw,end) catch { LinkError.Timeout => continue, _ => ? }
+                }
+            }
+            result
+        } catch {
+            std.os.Errno { code } => fail LinkError.Io(code),
+            std.sys.IoError { .. } => fail LinkError.Closed,
+            _ => ?,
+        }
+    }
+    if connected is .Some(up) {
+        state.cursor = cursor()
+        if std.sys.Clock.now()-up >= 10000000000 { state.attempt = 0 }
+    }
+    result?
+}

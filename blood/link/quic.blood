@@ -2,6 +2,12 @@ namespace ftll.link
 
 pub struct MachineKey { priv seed: Vec<u8> }
 
+/// Take ownership of a raw Ed25519 seed read from a private key store.
+pub fn MachineKey.from_seed(move seed: Vec<u8>) -> MachineKey fails { LinkError } {
+    if seed.len() != 32 { seed.zeroize(); fail .InvalidHandshake }
+    MachineKey { seed }
+}
+
 pub fn MachineKey.generate() -> MachineKey needs { std.sys.Random } fails { std.os.Errno } {
     MachineKey { seed: std.sys.Random.bytes(32)? }
 }
