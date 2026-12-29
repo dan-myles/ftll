@@ -76,9 +76,22 @@ priv fn unpack_app(data: Vec<u8>, stage: str) -> str needs { std.sys.Process,std
 
 pub struct Staged { priv path: str, priv bundle: bool, priv version: str }
 
+pub fn target() -> str fails { Error } {
+    match std.os.host_cpu() {
+        .Aarch64 => {
+            if std.os.macos() { return "aarch64-apple-darwin" }
+            if std.os.linux() { return "aarch64-unknown-linux-gnu" }
+        }
+        .X86_64 => if std.os.linux() { return "x86_64-unknown-linux-gnu" }
+    }
+    fail .NoAsset
+}
+
 pub fn stage(r: Release, installed: semver.Version, channel: Channel, bundle: bool, dir: str) -> Staged needs { Verify,std.sys.Fs,std.sys.Process } fails { Error,std.sys.IoError,tar.Error } {
     r.require_newer(installed,channel)?
-    let name = if bundle { APP_ASSET } else { "ftll-aarch64-apple-darwin.tar.gz" }
+    let triple = target()?
+    if bundle && !std.os.macos() { fail Error.NoAsset }
+    let name = if bundle { APP_ASSET } else { "ftll-$triple.tar.gz" }
     let sums = download(r.asset("SHA256SUMS")?,65536)?
     let sig = download(r.asset("SHA256SUMS.minisig")?,4096)?
     let signature = sig.to_str() catch { _ => fail Error.BadSignature }

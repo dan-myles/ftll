@@ -20,3 +20,6 @@ asset digest, extracts it and requires the new binary to report the expected
 version. Only stage produces a Staged for install. The macOS transport uses
 system curl with bounded capture and timeouts. The static libsodium archive
 and license match the build described in ../secrets/PORT.md.
+
+target selects the macOS arm64 or GNU/Linux arm64 or x86-64 CLI archive.
+See ../secrets/PORT.md for the Zig build and the Linux linker requirements.

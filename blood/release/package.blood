@@ -5,6 +5,7 @@ Package {
     deps: [Dep { name: "semver", source: .Blood }, Dep { name: "tar", source: .Blood }]
     ffi: Ffi {
         symbols: ["crypto_sign_verify_detached","crypto_generichash","crypto_hash_sha256","sodium_init","chmod"]
+        linux: Link { lib_dirs: ["vendor/x86_64","vendor/aarch64"], libs: ["ftllsodium"] }
         macos: Link { lib_dirs: ["vendor"], libs: ["ftllsodium"] }
     }
 }
