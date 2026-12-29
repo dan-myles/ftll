@@ -6,6 +6,9 @@ pub struct State {
     pub queue: Vec<ftll.protocol.QueueEntry> = [],
     pub images: Map<str,ui.ImageId> = Map.new(),
     pub steps: Map<str,u64> = Map.new(),
+    pub working: Option<str> = .None,
+    pub reduced_motion: bool = false,
+    priv focus: str = "",
     pub seconds: f32 = 0.0,
     pub beside_chat: bool = false,
     pub hold: Option<Hold> = .None,
@@ -35,6 +38,7 @@ pub fn State.observe(mut s: State, now_ms: u64) {
 }
 
 pub enum Event {
+    Focus { node: ftll.protocol.canvas.NodeId },
     Press { node: ftll.protocol.canvas.NodeId, revision: u64, words: str, step: Option<u64> },
     Preview { node: ftll.protocol.canvas.NodeId, step: u64 },
 }
@@ -51,6 +55,15 @@ priv fn armed_label(s: State,n: ftll.protocol.canvas.Node) -> str {
 
 pub fn State.handle(mut s: State, event: Event, now_ms: u64) -> Option<Effect> {
     match event {
+        .Focus { node } => {
+            let .Some(n) = s.doc.node(node) else { return .None }
+            if root(s.doc,n) == node.as_str() {
+                s.focus = node.as_str().to_owned()
+                s.since.clear()
+                s.observe(now_ms)
+            }
+            .None
+        },
         .Preview { node,step } => {
             let .Some(n) = s.doc.node(node) else { return .None }
             if n.kind == "whatif" {
@@ -65,6 +78,8 @@ pub fn State.handle(mut s: State, event: Event, now_ms: u64) -> Option<Effect> {
         },
         .Press { node,revision,words,step } => {
             let .Some(n) = s.doc.node(node) else { return .None }
+            let owner = root(s.doc,n)
+            if !owner.is_empty() && owner != focused(s) { return .None }
             let .Some(start) = s.since.lookup(node.as_str()) else { return .None }
             if s.revisions.lookup(node.as_str()) != .Some(n.rev) || revision != n.rev || now_ms < start || now_ms-start < ARM_MS { return .None }
             if s.labels.lookup(node.as_str()) != .Some(words.clone()) { return .None }
@@ -212,6 +227,8 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
     }
     let known = solve(s.doc,work,s.live)
     let overrides = projections(s)
+    let active = focused(s)
+    let time = if s.reduced_motion { 0.0 } else { s.seconds }
     let base = v.style(ui.Style { bg: .Some(t.base) })
     v.stack("canvas",ui.Box { style: base, ..ui.Box.fixed(size.w,size.h) }) { mut v =>
         let budget: u64 = 6000
@@ -219,8 +236,8 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
         if s.doc.ground == .Field || s.doc.ground == .Drift {
             for i in 0..1200 {
                 let j = i.to_f32()
-                let x = hash(j,0.0,3.0)*work.w
-                let y = hash(j,1.0,3.0)*work.h
+                let x = work.x+hash(j,0.0,3.0)*work.w
+                let y = work.y+hash(j,1.0,3.0)*work.h
                 quad(mut batch,Box { x,y,w: 1.0,h: 1.0 },t.ink3.scale_alpha(0.18))
             }
         }
@@ -229,21 +246,39 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
             if !is_mark(n.kind) { continue }
             v.canvas_static("marks-${n.id.as_str()}",size) { mut c =>
                 if overrides.lookup(n.id.as_str()) is .Some(preview) {
-                    paint(mut c,mut batch,preview,g,t,s.live,s.seconds,mut budget)
-                } else { paint(mut c,mut batch,n,g,t,s.live,s.seconds,mut budget) }
+                    paint(mut c,mut batch,preview,g,t,s.live,time,mut budget)
+                } else { paint(mut c,mut batch,n,g,t,s.live,time,mut budget) }
+            }
+        }
+        if s.working.is_some() {
+            for i in 0..700 {
+                let j = i.to_f32()
+                let speed = 0.015+0.03*hash(j,1.0,0.0)
+                let x = work.x+(hash(j,0.0,0.0)+time*speed).fract()*work.w
+                let y = work.y+work.h*(0.72+0.16*hash(j,2.0,0.0))+(time*0.6+j).sin()*6.0
+                let side = 0.8+hash(j,3.0,0.0)
+                quad(mut batch,Box { x,y,w: side,h: side },t.palette.silver.scale_alpha(0.25+0.5*hash(j,4.0,0.0)))
             }
         }
         v.tris(batch)
+        if s.working is .Some(activity) {
+            let pad = ui.Insets { left: work.x+ftll.design.SPACE_X12,top: (work.y+work.h-64.0).max(0.0),right: 0.0,bottom: 0.0 }
+            v.col("working",ui.Box { pad,w: .Hug }) { mut v =>
+                label(mut v,t,"activity","Construct · $activity",ftll.design.FONT_CAPTION,t.ink2)
+            }
+        }
         for n in s.doc.nodes {
             let .Some(g) = known.lookup(n.id.as_str()) else { continue }
             annotations(mut v,t,n,g,s.live)
         }
         for n in s.doc.nodes {
             let .Some(g) = known.lookup(n.id.as_str()) else { continue }
+            let owner = root(s.doc,n)
+            if !owner.is_empty() && owner != active { continue }
             let r = g.rect
             if r.x >= size.w || r.y >= size.h { continue }
             let pad = ui.Insets { left: r.x.max(0.0),top: r.y.max(0.0),right: 0.0,bottom: 0.0 }
-            let card = n.kind == "option" || n.kind == "panel"
+            let card = n.kind == "option" || n.kind == "panel" || n.kind == "whatif"
             let st = ui.Style {}
             if card {
                 st.bg = .Some(t.raised)
@@ -262,7 +297,45 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
                 v.col("content",box) { mut v => content(mut v,t,s,n,r,send) }
             }
         }
+        let pad = ui.Insets { top: ftll.design.SPACE_X4,left: work.x+work.w*0.55,right: 0.0,bottom: 0.0 }
+        v.col("other-decisions",ui.Box { pad,gap: ftll.design.SPACE_X2,w: .Hug }) { mut v =>
+            for n in s.doc.nodes {
+                if n.id.as_str() == active || root(s.doc,n) != n.id.as_str() { continue }
+                let text = words(n,0,s.live)
+                if text.is_empty() { text = "Review decision" }
+                ftll.design.button(mut v,t,n.id.as_str(),text,send(.Focus { node: n.id.clone() }),ftll.design.Button { tone: .Secondary })
+            }
+        }
     }
+}
+
+priv fn root(doc: ftll.protocol.canvas.Document,n: ftll.protocol.canvas.Node) -> str {
+    let id = if decisions().contains(n.kind) { n.id.as_str().to_owned() } else { "" }
+    let parent = n.id.parent()
+    while parent is .Some(p) {
+        if doc.node(p) is .Some(owner) {
+            if decisions().contains(owner.kind) { id = p.as_str().to_owned() }
+        }
+        parent = p.parent()
+    }
+    id
+}
+
+priv fn focused(s: State) -> str {
+    let rev: u64 = 0
+    let active = ""
+    let chosen = false
+    for n in s.doc.nodes {
+        if !decisions().contains(n.kind) || root(s.doc,n) != n.id.as_str() { continue }
+        if n.id.as_str() == s.focus { return s.focus.clone() }
+        let marked = flag(n,"focus")
+        if (marked && !chosen) || (marked == chosen && n.rev >= rev) {
+            active = n.id.as_str().to_owned()
+            rev = n.rev
+            chosen = marked
+        }
+    }
+    active
 }
 
 priv fn projections(s: State) -> Map<str,ftll.protocol.canvas.Node> {

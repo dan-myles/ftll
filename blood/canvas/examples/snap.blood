@@ -32,6 +32,7 @@ priv fn snapshot(doc: ftll.protocol.canvas.Document, output: str, dark: bool) ->
     runner.set_fonts(ftll.design.fonts("blood/design/assets"))
     runner.set_idle_wait_ms(0)
     let app = Gallery { state: ftll.canvas.state(doc),theme: ftll.design.theme(dark) }
+    if output.contains("scene-") { reference(mut app.state,output) }
     app.state.observe(std.perf.now_ns()/1000000)
     if runner.next(mut app,shell,draw,update) {
         let saved = false
@@ -39,4 +40,27 @@ priv fn snapshot(doc: ftll.protocol.canvas.Document, output: str, dark: bool) ->
         return saved
     }
     false
+}
+
+// Data from the reference desktop scenes, only for a named scene snapshot.
+priv fn reference(mut s: ftll.canvas.State,output: str) {
+    s.live.numbers.insert("fleet:all.running",13.0)
+    s.live.numbers.insert("queue:all.waiting",1.0)
+    s.live.numbers.insert("fleet:all.online",4.0)
+    s.live.numbers.insert("machine:forge.load",7.0)
+    s.live.numbers.insert("machine:atlas.load",1.0)
+    s.live.numbers.insert("machine:mini-2.load",2.0)
+    s.live.numbers.insert("machine:studio.load",3.0)
+    if output.contains("scene-working") { s.working = .Some("Reading forge's queue") }
+    if output.contains("scene-compare") {
+        s.queue.push(ftll.protocol.QueueEntry { key: "chief:pr-431",kind: .Question,title: "#431's relay check is flaky. What now?",
+            at: 0,options: ["Rerun the checks","Quarantine the test","Merge as is"],recommended: .Some(0) })
+    }
+    if output.contains("scene-composed") || output.contains("scene-decision") {
+        let composed = output.contains("scene-composed")
+        let options: Vec<str> = if composed { ["Move 2 threads to atlas","Keep them on forge"] }
+            else { ["Move 1 thread to atlas","Move 2 threads to atlas","Move 3 threads to atlas"] }
+        s.queue.push(ftll.protocol.QueueEntry { key: "chief:spread-ios",kind: .Question,at: 0,
+            title: "Move iOS threads from forge to atlas?",options,recommended: .Some(if composed { 0 } else { 2 }) })
+    }
 }

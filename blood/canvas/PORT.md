@@ -41,7 +41,10 @@ no I/O. The host draws chat at chat_place and sets beside_chat when mounted.
 Build ftll.canvas.gallery.main and pass --snap --budgets followed by canvas
 paths. The runner writes light and dark pictures and JSON ops under .snaps,
 then prints p95 compile, apply and streamed line times. It replays the final
-newline separately. The gallery uses empty live data and queue by default.
+newline separately. The gallery uses empty live data and queue by default. Paths beginning
+with scene- select reference fleet counts and queue entries in the example.
+The original live composition refuses two duplicate say actions on lines 11
+and 12. The gallery reports these refusals and exits 1 after drawing it.
 
 ## Differences seen in the standalone renders
 
@@ -52,8 +55,9 @@ offer no action. The references cover ten scenes, with no matching full app
 picture for each gallery file.
 
 - Today, fleet, calm and grains have different background grain spacing, curves
-  and density. The host supplies elapsed time. Spring transitions, path-following
-  anchors, the working layer and reduced-motion scheduling remain incomplete.
+  and density. The host supplies elapsed time. The working layer and reduced
+  motion use State.working and State.reduced_motion. Spring transitions,
+  path-following anchors and frame scheduling remain incomplete.
 - Compare, decision and composed use different card widths, spacing, label
   alignment and stop controls. Confirm buttons sit with their blocks. The host
   still needs to place its separate confirmation row and conversation controls.
