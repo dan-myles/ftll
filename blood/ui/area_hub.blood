@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct HubArea {
+    board: ProjectBoard = ProjectBoard {}
     reader: Reader = Reader {}
     studio: StudioPage = StudioPage {}
     generation: u64 = 0
@@ -12,6 +13,7 @@ pub struct HubArea {
 }
 
 pub enum HubMsg {
+    Board(BoardAction)
     Open(Route)
     Close(Place)
     Command(u32)
@@ -27,7 +29,12 @@ pub fn hub_start() -> Option<Route> { .Some(Route { area: .Hub, path: "home" }) 
 
 priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Board(action) => board_update(mut app, move action)
         .Open(route) => {
+            if route.path == "board" {
+                app.hub.board = ProjectBoard { query: ftll.protocol.hub.board.BoardView.tasks(app.project_id, 50) }
+                board_follow(mut app)
+            }
             app.hub.problem = ""
             if route.path == "artifacts" {
                 app.hub.reader = Reader {}
@@ -52,7 +59,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             }
             artifact_request(mut app, move cmd)
         }
-        .Close(_) => { app.hub.studio = StudioPage {}; app.hub.generation += 1 }
+        .Close(_) => { board_stop(mut app); app.hub.studio = StudioPage {}; app.hub.generation += 1 }
         .Command(code) => cmds.send(.Navigate(Route { area: .Hub, path: if code == 0 { "home" } else { "overview" } }))
         .Wake => {
             let request = ftll.protocol.hub.Command.Wake { project: app.project_id.clone() }
@@ -86,9 +93,20 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             app.hub.home = home_summary(app.hub.list)
         }
         .Feed(id, .Plain(.Hub { value })) => if id == app.hub.feed { app.hub.snapshot = value.clone(); app.hub.studio.dirty = true }
-        .FeedStopped(id, reason) => if id == app.hub.feed { app.hub.feed = 0; app.hub.problem = reason.clone() }
+        .Feed(id, .Plain(.Board { value })) => if id == app.hub.board.feed && value.view.project == app.project_id {
+            app.hub.board.page = .Some(value.clone())
+        }
+        .FeedStopped(id, reason) => {
+            if id == app.hub.feed { app.hub.feed = 0; app.hub.problem = reason.clone() }
+            if id == app.hub.board.feed { app.hub.board.feed = 0; app.hub.problem = reason.clone() }
+        }
+        .Reply(serial, .Core(.Accepted)) => if serial == app.hub.board.pending {
+            app.hub.board.pending = 0
+            board_cancel(mut app.hub.board)
+        }
         .Reply(serial, .Artifact(reply)) => artifact_reply(mut app, serial, reply)
         .Failed(serial, reason) => {
+            if app.hub.board.pending == serial { app.hub.board.pending = 0 }
             if app.hub.reader.request == serial { app.hub.reader.request = 0 }
             if app.hub.studio.calls.remove(serial) is .Some(id) { studio_error(mut app.hub.studio, id, reason) }
             else { app.hub.problem = reason.clone() }
@@ -116,8 +134,8 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
     }
     ftll.design.rule(mut v, t, "bar-rule")
     if !home {
-        let paths = ["overview", "artifacts"]
-        let labels = ["Overview", "Artifacts"]
+        let paths = ["overview", "board", "artifacts"]
+        let labels = ["Overview", "Board", "Artifacts"]
         let current: u64 = 0
         for i in 0..paths.len() { if route.path == paths[i] { current = i } }
         v.row("tabs", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X5, ftll.design.SPACE_X3) }) { mut v =>
@@ -136,7 +154,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
         v.col("content", ui.Box { gap: ftll.design.SPACE_X8, pad: ui.Insets.all(pad) }) { mut v =>
             if !app.problem.is_empty() { ftll.design.label(mut v, t, "error", app.problem, ftll.design.TEXT_UI, t.failure) }
             if !app.hub.problem.is_empty() { ftll.design.label(mut v, t, "problem", app.hub.problem, ftll.design.TEXT_UI, t.failure) }
-            if home { home_view(app, mut v) } else if route.path == "artifacts" { artifact_view(app, mut v) } else { hub_overview(app, mut v) }
+            if home { home_view(app, mut v) } else if route.path == "artifacts" { artifact_view(app, mut v) } else if route.path == "board" { board_view(app, mut v) } else { hub_overview(app, mut v) }
         }
     }
 }

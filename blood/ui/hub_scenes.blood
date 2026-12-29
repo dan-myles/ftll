@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
-    if name != "home" && name != "hub-overview" && name != "hub-artifacts" { return .None }
+    if name != "home" && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && name != "board" && name != "board-empty" { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
     let app = App { theme: ftll.design.theme(dark), project_id: project.clone(), project: "ftll", connection: "Connected", now_ms: 6000000 }
     app.nav.page = .Some(Route { area: .Hub, path: if name == "home" { "home" } else { "overview" } })
@@ -31,6 +31,36 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         app.hub.reader.list.push(ftll.protocol.hub.artifact.Artifact {
             slug: "board", title: "Project board", kind: .Html, version: 1, size: 64, actor: .Pm, created: 0, updated: 5700000
         })
+    }
+    if name == "hub-artifacts-studio" {
+        app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
+        app.hub.reader = Reader { title: "Project board", slug: "board", version: 1, kind: .Html,
+            text: r#"<meta name="ftll-data" content="threads swarm"><h1>Project board</h1><p id="summary"></p><script>ftll.on('threads', rows => document.querySelector('p').textContent = rows.map(t => t.title).join(' · '))</script>"# }
+        studio_open(mut app)
+    }
+    if name == "board" || name == "board-empty" {
+        app.nav.page = .Some(Route { area: .Hub, path: "board" })
+        app.hub.board.query = ftll.protocol.hub.board.BoardView.tasks(project, 50)
+        let page = ftll.protocol.hub.board.BoardPage { view: app.hub.board.query.clone(), total: 0 }
+        if name == "board" {
+            page.total = 10412
+            let titles = ["Wake the swarm when a lease runs out", "Snapshot the Board tab in both themes", "Retry a renewal the link dropped", "Load Board tasks a page at a time", "Label facets count under the other filters", "Resume a blocked worker", "Finish the review"]
+            let states: Vec<ftll.protocol.hub.board.TaskStatus> = [.Todo, .Todo, .InProgress, .InReview, .InReview, .Todo, .Done]
+            for i in 0..titles.len() {
+                let task = ftll.protocol.hub.board.Task { seq: 10405 - i, title: titles[i].clone(), status: states[i], priority: 1, created_at: 0, updated_at: 0 }
+                if i == 5 { task.blocked = .Some(true) }
+                if i == 3 { task.review = .Some(ftll.protocol.hub.board.Review { round: 0, cap: 2, waiting: .Some(true), ask: 2 }) }
+                page.tasks.push(move task)
+            }
+            let counts: Vec<u32> = [2874, 6, 3, 7411, 118]
+            for i in 0..counts.len() {
+                page.counts.push(ftll.protocol.Pair { first: ftll.protocol.hub.board.TaskStatus.all()[i], second: counts[i] })
+            }
+            for label in ["board", "ui", "leases", "perf", "review", "posts"] {
+                page.labels.push(ftll.protocol.hub.board.LabelCount { label: label.clone(), count: 4120 })
+            }
+        }
+        app.hub.board.page = .Some(move page)
     }
     .Some(move app)
 }
