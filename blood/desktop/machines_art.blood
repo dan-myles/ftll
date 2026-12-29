@@ -18,3 +18,20 @@ priv fn machine_images(mut app: ftll.ui.App, mut w: ui.Window, images: Vec<image
     }
     !app.machines.art.is_empty()
 }
+
+// Still images belong only to the two scripted layout scenes.
+priv fn sample_screens(mut app: ftll.ui.App, mut w: ui.Window, root: str) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    let changed = false
+    for i in 0..app.machines.phones.len() {
+        if app.machines.phones[i].id.is_empty() || app.machines.phones[i].slot.is_some() { continue }
+        let name = if i == 0 { "ios" } else { "android" }
+        let .Some(slot) = ui.ExternalSlot.new(7+i.to_u32()) else { continue }
+        let .Ok(bytes) = try std.sys.Fs.read("$root/fleet/$name.png") else { continue }
+        let .Ok(pixels) = try image.decode(bytes, image.Caps {}) else { continue }
+        if !w.upload_external(slot, pixels.pixels, pixels.w.to_u64(), pixels.h.to_u64(), .Rgba8) { continue }
+        app.machines.phones[i].slot = .Some(slot)
+        app.machines.phones[i].picture = ui.Size.new(pixels.w.to_f32(),pixels.h.to_f32())
+        changed = true
+    }
+    changed
+}

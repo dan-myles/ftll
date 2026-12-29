@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
-    let names: Vec<str> = ["machines", "machines-map", "machines-map-quiet", "machines-satellite", "machines-ssh", "machines-pair", "machines-versions", "fleet-builds", "fleet-devices", "fleet-device-focus", "fleet-devices-live", "machines-approve", "machines-diverged", "machines-ssh-failed", "machines-rename", "boat-add", "boat-confirm", "boat", "state-machines-loading", "state-no-machines"]
+    let names: Vec<str> = ["machines", "machines-map", "machines-map-quiet", "machines-satellite", "machines-ssh", "machines-pair", "machines-versions", "fleet-builds", "fleet-devices", "fleet-device-focus", "fleet-devices-live", "fleet-devices-preview", "machines-approve", "machines-diverged", "machines-ssh-failed", "machines-rename", "boat-add", "boat-confirm", "boat", "state-machines-loading", "state-no-machines"]
     if !names.contains(name) { return .None }
     let .Some(app) = side_area_scene("sidebar", dark) else { return .None }
     app.machines = MachinesArea { page: machine_path(name), active: true }
@@ -60,11 +60,14 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
     }
     for id in ["iPhone 16 Pro", "Pixel 9"] {
         let ios = id == "iPhone 16 Pro"
-        activity.leases.push(ftll.protocol.fleet.Lease { id: id.clone(), model: id.clone(), thread: thread.clone(), host: host.clone(), platform: if ios { .Ios } else { .Android }, os: if ios { "18.4" } else { "35" }, since: app.now_ms, expires: app.now_ms+900000 })
+        activity.leases.push(ftll.protocol.fleet.Lease { id: id.clone(), model: id.clone(), thread: ftll.protocol.ThreadId { value: if ios { "t1" } else { "t3" } }, host: host.clone(), platform: if ios { .Ios } else { .Android }, os: if ios { "18.4" } else { "35" }, since: app.now_ms, expires: app.now_ms+(if ios { 780000 } else { 540000 }) })
     }
-    if name == "fleet-device-focus" || name == "fleet-devices-live" {
+    app.machines.fixture = true
+    if name == "fleet-device-focus" || name == "fleet-devices-live" || name == "fleet-devices-preview" {
         app.machines.page = .Devices
-        app.machines.lease = "iPhone 16 Pro"
+        app.machines.phones[0].id = "iPhone 16 Pro"
+        if name == "fleet-device-focus" { app.machines.lease = "iPhone 16 Pro" }
+        else { app.machines.phones[1].id = "Pixel 9" }
     }
     f.activity = .Some(move activity)
     if name == "machines" || name == "machines-approve" {

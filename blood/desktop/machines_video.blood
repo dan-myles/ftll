@@ -61,27 +61,27 @@ priv fn phone_worker(queue: std.sync.Channel<PhoneData>, output: std.sync.Channe
     }
 }
 
-priv fn phone_turn(mut desk: Desktop, mut runner: ui.app.Runner<u64, Action>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, mut previous: str, snap: bool) -> bool needs { ui.WindowHost, ftll.video.VT, ui.MacUnsafeHost } {
+priv fn phone_turn(index: u64, mut desk: Desktop, mut runner: ui.app.Runner<u64, Action>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, mut previous: str, snap: bool) -> bool needs { ui.WindowHost, ftll.video.VT, ui.MacUnsafeHost } {
     let submitted = false
     let active = ""
     let changed = false
     for i in 0..desk.pages.len() {
         let id = desk.pages[i].id
-        let lease = desk.pages[i].state.machines.lease.clone()
+        let lease = desk.pages[i].state.machines.phones[index].id.clone()
         if lease.is_empty() { continue }
         if !active.is_empty() && active != lease {
-            ftll.ui.phone_error(mut desk.pages[i].state, "Close the other window’s mirror first.")
+            ftll.ui.phone_error(mut desk.pages[i].state, index, "Close the other window’s mirror first.")
             runner.invalidate(id)
             changed = true
             continue
         }
         let first = active.is_empty()
         active = lease.clone()
-        let bytes = std.mem.replace(mut desk.pages[i].state.machines.video, [])
+        let bytes = std.mem.replace(mut desk.pages[i].state.machines.phones[index].video, [])
         if first && !bytes.is_empty() { submitted = true }
         if first && !bytes.is_empty() && queue.try_send(PhoneData { lease: lease.clone(), submitted: std.perf.now_ns(), bytes }).is_err() {
             submitted = false
-            ftll.ui.phone_error(mut desk.pages[i].state, "Screen data arrived too quickly. Reopen the mirror.")
+            ftll.ui.phone_error(mut desk.pages[i].state, index, "Screen data arrived too quickly. Reopen the mirror.")
             runner.invalidate(id)
             changed = true
         }
@@ -101,20 +101,34 @@ priv fn phone_turn(mut desk: Desktop, mut runner: ui.app.Runner<u64, Action>, qu
         else { let .Ok(p) = output.try_recv() else { return changed }; move p }
     defer release_phone(frame)
     let reason = if frame.error.is_empty() { "Cannot display this screen." } else { frame.error.clone() }
-    let .Some(slot) = ui.ExternalSlot.new(7) else { return changed }
+    let .Some(slot) = ui.ExternalSlot.new(7+index.to_u32()) else { return changed }
     for i in 0..desk.pages.len() {
-        if desk.pages[i].state.machines.lease != frame.lease || desk.pages[i].state.machines.opening > frame.submitted { continue }
+        if desk.pages[i].state.machines.phones[index].id != frame.lease || desk.pages[i].state.machines.phones[index].opening > frame.submitted { continue }
         let id = desk.pages[i].id
         let bound = false
         if frame.pixel != 0 {
             let _ = runner.with_window(id) { mut w => bound = w.bind_external(slot, .PixelBuffer, frame.pixel, true) }
         }
         if bound {
-            desk.pages[i].state.machines.slot = .Some(slot)
-            desk.pages[i].state.machines.picture = ui.Size.new(frame.width.to_f32(), frame.height.to_f32())
-        } else { ftll.ui.phone_error(mut desk.pages[i].state, reason) }
+            desk.pages[i].state.machines.phones[index].slot = .Some(slot)
+            desk.pages[i].state.machines.phones[index].picture = ui.Size.new(frame.width.to_f32(), frame.height.to_f32())
+        } else { ftll.ui.phone_error(mut desk.pages[i].state, index, reason) }
         runner.invalidate(id)
         changed = true
     }
     changed
+}
+
+// Cut the fixture at a complete access unit. Each preview decodes its own sequence.
+priv fn sample_phone(stream: Vec<u8>, pictures: u64) -> Vec<u8> fails { ftll.video.Error } {
+    let splitter = ftll.video.splitter()
+    let frames = splitter.push(stream)?
+    let bytes: Vec<u8> = []
+    let seen: u64 = 0
+    for frame in frames {
+        bytes.append_copy(ftll.video.encode_frame(frame.tag, frame.payload)?)
+        if frame.tag == ftll.video.KEYFRAME || frame.tag == ftll.video.DELTA { seen += 1 }
+        if seen == pictures { return move bytes }
+    }
+    fail .Missing
 }

@@ -9,6 +9,14 @@ pub struct MachineChange {
     command: ftll.protocol.Command
 }
 
+pub struct Phone {
+    id: str = ""
+    opening: u64 = 0
+    video: Vec<u8> = []
+    slot: Option<ui.ExternalSlot> = .None
+    picture: ui.Size = ui.Size.new(0.0, 0.0)
+}
+
 pub struct MachinesArea {
     credentials: Map<str, Vec<ftll.protocol.credential.Local>> = Map.new()
     art: Vec<ftll.design.Art> = []
@@ -51,12 +59,12 @@ pub struct MachinesArea {
     build: str = ""
     log: str = ""
     offset: u64 = 0
-    opening: u64 = 0
     touching: bool = false
     lease: str = ""
-    video: Vec<u8> = []
-    slot: Option<ui.ExternalSlot> = .None
-    picture: ui.Size = ui.Size.new(0.0, 0.0)
+    phones: Vec<Phone> = [Phone {}, Phone {}]
+    clear_slots: Vec<ui.ExternalSlot> = []
+    unavailable: Vec<str> = []
+    fixture: bool = false
 }
 
 pub enum MachinesMsg {
@@ -108,13 +116,12 @@ priv fn stop_machines(mut app: App) {
     let state = app.machines
     let feed = state.subscription
     let traffic = state.traffic
-    let lease = state.lease.clone()
+    close_phones(mut app)
     if feed != 0 { area_unfollow(mut app, feed) }
     if traffic != 0 { area_unfollow(mut app, traffic) }
-    if !lease.is_empty() { area_screen(mut app, lease, false) }
     let art = std.mem.replace(mut app.machines.art, [])
-    let slot = app.machines.slot
-    app.machines = MachinesArea { art, slot }
+    let clear_slots = std.mem.replace(mut app.machines.clear_slots, [])
+    app.machines = MachinesArea { art, clear_slots }
 }
 
 priv fn machine_page(mut app: App, page: MachinePage) {
@@ -124,12 +131,8 @@ priv fn machine_page(mut app: App, page: MachinePage) {
         app.machines.traffic = 0
         app.machines.flows = .None
     }
-    if !app.machines.lease.is_empty() {
-        let id = app.machines.lease.clone()
-        area_screen(mut app, id, false)
-        app.machines.lease = ""
-        app.machines.video.clear()
-    }
+    close_phones(mut app)
+    app.machines.unavailable.clear()
     app.machines.inspect = .None
     app.machines.active = true
     app.machines.change = .None
@@ -259,13 +262,11 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             machine_request(mut app, .Build(.Logs { build: move id, after }))
         }
         .Watch(id) => {
-            let previous = app.machines.lease.clone()
-            if !previous.is_empty() { area_screen(mut app, previous, false) }
-            if !id.is_empty() { area_screen(mut app, id, true) }
-            app.machines.video.clear()
-            app.machines.opening = std.perf.now_ns()
             app.machines.touching = false
+            app.machines.unavailable.retain { item => item != id }
+            app.machines.error = ""
             app.machines.lease = move id
+            let _ = sync_phones(mut app)
         }
         .Zoom(amount) => {
             if amount == 0.0 { app.machines.zoom_target = 1.0; app.machines.pan_x = 0.0; app.machines.pan_y = 0.0 }
@@ -337,11 +338,6 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
             }
             app.machines.fleet = .Some(value.clone())
             refresh_motion(mut app.machines)
-            if !app.machines.lease.is_empty() {
-                let found = false
-                if value.activity is .Some(activity) { for lease in activity.leases { if lease.id == app.machines.lease && lease.expires > app.now_ms { found = true } } }
-                if !found { phone_error(mut app, "The lease ended.") }
-            }
         }
         .Feed(id, .Plain(.Flows { value })) if id == s.traffic && app.connection != "Disconnected" => {
             app.machines.flows = .Some(value.clone())
@@ -350,21 +346,32 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
         }
         .Failed(id, reason) | .FeedStopped(id, reason) => {
             if id == s.subscription {
-                if !app.machines.lease.is_empty() { phone_error(mut app, "Fleet disconnected.") }
-                app.machines.subscription = 0; app.machines.fleet = .None; app.machines.change = .None }
+                let traffic = s.traffic
+                close_phones(mut app)
+                if traffic != 0 { area_unfollow(mut app,traffic) }
+                app.machines.traffic = 0
+                app.machines.flows = .None
+                app.machines.subscription = 0
+                app.machines.fleet = .None
+                app.machines.change = .None
+            }
             else if id == s.traffic { app.machines.traffic = 0; app.machines.flows = .None }
             else if id == s.pending { app.machines.pending = 0 }
             else { return }
             app.machines.error = reason.clone()
         }
-        .Screen(id, bytes) if id == s.lease && !id.is_empty() => {
-            if bytes.len()+s.video.len() > 16777216 { phone_error(mut app, "Screen data exceeded the buffer. Reopen the mirror.") }
-            else { app.machines.video.append_copy(bytes) }
+        .Screen(id, bytes) if !id.is_empty() => {
+            for i in 0..s.phones.len() {
+                if s.phones[i].id != id { continue }
+                if bytes.len()+s.phones[i].video.len() > 16777216 { phone_error(mut app, i, "Screen data exceeded the buffer. Reopen the mirror.") }
+                else { app.machines.phones[i].video.append_copy(bytes) }
+                break
+            }
         }
-        .Ended(id) if id == s.lease => {
-            app.machines.lease = ""
-            app.machines.video.clear()
-            app.machines.error = "Screen sharing ended. Open the device again to reconnect."
+        .Ended(id) if !id.is_empty() => {
+            for i in 0..s.phones.len() {
+                if s.phones[i].id == id { phone_error(mut app, i, "Screen sharing ended. Open the device again to reconnect."); break }
+            }
         }
         .Reply(id, reply) if id == s.pending => {
             app.machines.pending = 0
@@ -425,20 +432,12 @@ priv fn machines_area_apply(mut app: App, event: ftll.protocol.Event) {
 
 priv fn machines_area_prepare(mut app: App, _host: u64, _width: f32, _height: f32) -> bool {
     if app.machines.active && app.connection == "Disconnected" && app.machines.fleet.is_some() {
-        let lease = app.machines.lease.clone()
-        if !lease.is_empty() { area_screen(mut app, lease, false) }
+        close_phones(mut app)
+        let clear_slots = std.mem.replace(mut app.machines.clear_slots, [])
         let art = std.mem.replace(mut app.machines.art, [])
         let s = app.machines
-        app.machines = MachinesArea { active: true, page: s.page, subscription: s.subscription, traffic: s.traffic, art, slot: s.slot }
+        app.machines = MachinesArea { active: true, page: s.page, subscription: s.subscription, traffic: s.traffic, art, clear_slots }
         return true
-    }
-    if !app.machines.lease.is_empty() && app.machines.fleet is .Some(f) && f.activity is .Some(a) {
-        for device in a.leases {
-            if device.id == app.machines.lease && device.expires <= app.now_ms {
-                phone_error(mut app, "The device lease expired. Request a new lease to reconnect.")
-                return true
-            }
-        }
     }
     if app.machines.pairing is .Some(p) && p.expires <= app.now_ms {
         app.machines.pairing = .None
@@ -450,23 +449,21 @@ priv fn machines_area_prepare(mut app: App, _host: u64, _width: f32, _height: f3
 }
 
 priv fn machines_area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
-    if app.machines.lease.is_empty() && app.machines.slot is .Some(slot) {
-        window.clear_external(slot)
-        app.machines.slot = .None
-        return true
+    if !app.machines.clear_slots.is_empty() {
+        for slot in app.machines.clear_slots { window.clear_external(slot) }
+        app.machines.clear_slots.clear()
     }
     if !app.machines.active { return false }
     let shown = !app.preferences.open && app.nav.sheet.is_none() && app.nav.page is .Some(page) && page.area == .Machines
     if !shown {
         let traffic = app.machines.traffic
         if traffic != 0 { area_unfollow(mut app, traffic); app.machines.traffic = 0; app.machines.flows = .None }
-        if !app.machines.lease.is_empty() { phone_error(mut app, "Mirror paused. Reopen to reconnect.") }
+        if app.machines.page == .Devices && !app.machines.fixture { close_phones(mut app) }
         return false
     }
-    if !app.machines.lease.is_empty() && app.machines.slot.is_none() && app.machines.opening != 0 &&
-        std.perf.now_ns()-app.machines.opening > 15000000000 {
-        phone_error(mut app, "No picture received. Check the device host and reopen the mirror.")
-        return true
+    if app.machines.page == .Devices && !app.machines.fixture {
+        if app.machines.change.is_some() { close_phones(mut app); return false }
+        return sync_phones(mut app)
     }
     if app.machines.page != .Map || app.machines.change.is_some() { return false }
     if app.machines.traffic == 0 && app.machines.subscription != 0 && app.machines.error.is_empty() {
@@ -475,10 +472,7 @@ priv fn machines_area_window(mut app: App, mut window: ui.Window) -> bool needs 
     }
     let zooming = app.machines.zoom != app.machines.zoom_target
     if app.machines.flows.is_none() && !zooming { return false }
-    if app.machines.flows.is_some() && app.machines.sampled != 0 && std.perf.now_ns() - app.machines.sampled > ftll.protocol.flows.SAMPLE_MS * 4000000 {
-        app.machines.flows = .None
-        return true
-    }
+    // Both servers suppress identical samples, including sustained nonzero traffic.
     if zooming || (!app.theme.reduced_motion && app.machines.sampled != 0 && app.machines.moving) {
         let tick = std.perf.now_ns()/33333333
         if tick != app.machines.tick {
@@ -494,10 +488,68 @@ priv fn machines_area_window(mut app: App, mut window: ui.Window) -> bool needs 
     false
 }
 
-pub fn phone_error(mut app: App, reason: str) {
-    let id = app.machines.lease.clone()
-    if !id.is_empty() { area_screen(mut app, id, false) }
+priv fn stop_phone(mut app: App, index: u64) {
+    let phone = std.mem.replace(mut app.machines.phones[index], Phone {})
+    if phone.id.is_empty() { return }
+    if phone.slot is .Some(slot) { app.machines.clear_slots.push(slot) }
+    if !app.machines.fixture { area_screen(mut app, phone.id, false) }
+}
+
+priv fn close_phones(mut app: App) {
+    for i in 0..app.machines.phones.len() {
+        if !app.machines.phones[i].id.is_empty() { stop_phone(mut app, i) }
+    }
     app.machines.lease = ""
-    app.machines.video.clear()
+    app.machines.touching = false
+}
+
+pub fn phone_error(mut app: App, index: u64, reason: str) {
+    let id = app.machines.phones[index].id.clone()
+    if id == app.machines.lease { app.machines.lease = ""; app.machines.touching = false }
+    app.machines.unavailable.push(move id)
+    stop_phone(mut app, index)
     app.machines.error = reason.clone()
+}
+
+// Preserve a running decoder when the device moves between the grid and focus.
+priv fn sync_phones(mut app: App) -> bool {
+    if app.machines.fixture { return false }
+    let s = app.machines
+    let ids: Vec<str> = []
+    let focused = s.lease.clone()
+    if s.fleet is .Some(f) && f.activity is .Some(a) {
+        for lease in a.leases {
+            if lease.expires <= app.now_ms || s.unavailable.contains(lease.id) { continue }
+            if !focused.is_empty() && focused != lease.id { continue }
+            ids.push(lease.id.clone())
+            if ids.len() == 2 { break }
+        }
+    }
+    let changed = false
+    if !focused.is_empty() && ids.is_empty() {
+        app.machines.lease = ""
+        app.machines.touching = false
+        app.machines.error = "The device lease ended. Request a new lease to reconnect."
+        changed = true
+    }
+    for i in 0..app.machines.phones.len() {
+        let phone = app.machines.phones[i]
+        if phone.id.is_empty() { continue }
+        if !ids.contains(phone.id) {
+            stop_phone(mut app,i)
+            changed = true
+        } else if phone.slot.is_none() && std.perf.now_ns()-phone.opening > 15000000000 {
+            phone_error(mut app,i,"No picture received. Check the device host and reopen the mirror.")
+            changed = true
+        }
+    }
+    for id in ids {
+        if app.machines.unavailable.contains(id) { continue }
+        if app.machines.phones[0].id == id || app.machines.phones[1].id == id { continue }
+        let i = if app.machines.phones[0].id.is_empty() { 0u64 } else { 1u64 }
+        app.machines.phones[i] = Phone { id: id.clone(), opening: std.perf.now_ns() }
+        area_screen(mut app,id,true)
+        changed = true
+    }
+    changed
 }

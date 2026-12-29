@@ -104,7 +104,7 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
     for d in f.devices {
         if d.status != .Active || d.role != .Client { continue }
         v.row("client-${d.id.value}", ui.Box { align: .Center }) { mut v =>
-            ftll.design.row(mut v, t, "name", d.name, ftll.design.Row { glyph: ftll.design.GLYPH_LAPTOP, detail: "Client · ${d.links} links" })
+            ftll.design.row(mut v, t, "name", d.name, ftll.design.Row { glyph: ftll.design.GLYPH_LAPTOP, detail: if d.links == 0 { "Client" } else if d.links == 1 { "Client · 1 link" } else { "Client · ${d.links} links" } })
             if f.admin && f.you != .Some(d.id.clone()) {
                 ask_machine(mut v, t, "disconnect", "Disconnect", "Disconnect ${d.name}?", "This revokes access. The client must pair again to reconnect.", .Machine(.DeviceRevoke { device: d.id.clone() }))
             }

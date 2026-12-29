@@ -38,10 +38,13 @@ pub fn main() -> u8 {
         if !name.is_empty() {
             let .Some(scene) = ftll.ui.scene(name, dark) else { return 2 }
             if name.starts_with("thread-3d") && !lighthouse(mut scene) { return 2 }
-            if name == "fleet-device-focus" || name == "fleet-devices-live" {
+            if name == "fleet-devices-live" {
                 let .Ok(clip) = try std.sys.Fs.read("blood/video/examples/screen.h264") else { return 2 }
                 let .Ok(stream) = try ftll.video.simlock_frames_from_annexb(clip,360,780,20) else { return 2 }
-                scene.machines.video = move stream
+                let .Ok(first) = try sample_phone(stream,4) else { return 2 }
+                scene.machines.phones[0].video = move first
+                let .Ok(second) = try sample_phone(stream,21) else { return 2 }
+                scene.machines.phones[1].video = move second
             }
             provide { ftll.ui.Scripted } { return window(move scene, args, path, false, ops, updates, installs, requests, events, choices, replies) }
         }
@@ -136,6 +139,10 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
     defer queue.release()
     let output = std.sync.Channel.new<PhoneFrame>(1)
     defer output.release()
+    let second = std.sync.Channel.new<PhoneData>(4)
+    defer second.release()
+    let preview = std.sync.Channel.new<PhoneFrame>(1)
+    defer preview.release()
     let demand = std.sync.Channel.new<bool>(1)
     defer demand.release()
     let machine_art = std.sync.Channel.new<Vec<image.Image>>(1)
@@ -144,18 +151,23 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
     let result: u8 = 2
     scope {
         let video = fork { phone_worker(queue,output) }
+        let other = fork { phone_worker(second,preview) }
         let loader = fork {
             if demand.recv() ?? false { let _ = machine_art.send(load_machines(root)) }
         }
         let artist = fork { illustrations(root, illustrations_in, illustrations_out) }
         let painter = fork { pictures(jobs, ready) }
-        result = run_window(move app, args, path, live, ops, updates, installs, requests, events, choices, replies, jobs, ready, illustrations_in, illustrations_out, demand, machine_art, queue, output)
+        result = run_window(move app, args, path, live, ops, updates, installs, requests, events, choices, replies, jobs, ready, illustrations_in, illustrations_out, demand, machine_art, queue, output, second, preview)
         illustrations_in.close()
         illustrations_out.close()
         std.tasks.Task.cancel(move artist)
         jobs.close()
         ready.close()
         std.tasks.Task.cancel(move painter)
+        second.close()
+        std.tasks.Task.join_ok(move other)
+        if preview.try_recv() is .Ok(last) { release_phone(last) }
+        preview.close()
         queue.close()
         std.tasks.Task.join_ok(move video)
         if output.try_recv() is .Ok(last) { release_phone(last) }
@@ -167,7 +179,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
     result
 }
 
-priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>) -> u8 needs { ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
+priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, second: std.sync.Channel<PhoneData>, preview: std.sync.Channel<PhoneFrame>) -> u8 needs { ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
     let snap = !path.is_empty()
     app.headless = snap
     if live { app.nav.page = ftll.ui.hub_start() }
@@ -194,6 +206,7 @@ priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool,
     if live { r.set_idle_wait_ms(25) } else if snap { r.set_idle_wait_ms(0) }
     r.set_fonts(ftll.design.fonts(root))
     let previous = ""
+    let previous_preview = ""
     let images: Vec<image.Image> = []
     let requested = false
     let loaded = false
@@ -340,6 +353,7 @@ priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool,
                     if wordmark is .Some(pixels) { desk.pages[i].state.wordmark = ftll.design.upload(mut w, pixels) }
                     redraw = true
                 }
+                if !live && (args.contains("fleet-devices-preview") || args.contains("fleet-device-focus")) && sample_screens(mut desk.pages[i].state,mut w,root) { redraw = true }
                 if machine_images(mut desk.pages[i].state,mut w,images) { redraw = true }
                 if setup_images(mut desk.pages[i], root, illustrations_in, mut w) { redraw = true }
                 if ftll.ui.area_window(mut desk.pages[i].state, mut w) { redraw = true }
@@ -397,7 +411,8 @@ priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool,
         if !snap {
             r.set_idle_wait_ms(if loading { 8 } else if live || !studios.is_empty() { 25 } else { ui.app.DEFAULT_IDLE_WAIT_MS })
         }
-        if phone_turn(mut desk,mut r,queue,output,mut previous,snap && !live) { changed = true }
+        if phone_turn(1,mut desk,mut r,second,preview,mut previous_preview,snap && !live) { changed = true }
+        if phone_turn(0,mut desk,mut r,queue,output,mut previous,snap && !live) { changed = true }
         if changed { r.wake_now(); continue }
         if snap {
             if !ready && std.sys.Clock.now() - began < 15000000000 { continue }

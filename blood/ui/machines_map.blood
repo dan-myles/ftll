@@ -39,12 +39,21 @@ priv fn map_nodes(f: ftll.protocol.machine.Fleet, s: MachinesArea) -> Vec<FleetN
         if up && s.flows is .Some(flows) { node.link = flows.link(.Machine(m.id.clone())) }
         nodes.push(move node)
     }
+    let viewer = false
     for d in f.devices {
         if d.role != .Client || d.status != .Active { continue }
         let you = f.you == .Some(d.id.clone())
         let node = FleetNode { label: d.name.clone(), role: if you { "You are here · Viewer" } else { "Viewer" }, rank: if you { 4 } else { 3 }, online: d.links > 0, icon: 4 }
-        if node.online && s.flows is .Some(flows) { node.link = flows.link(if you { .Viewer } else { .App(d.id.clone()) }) }
+        if you { viewer = true }
+        if s.flows is .Some(flows) {
+            node.link = flows.link(if you { .Viewer } else { .App(d.id.clone()) })
+            node.online = node.link.is_some()
+        }
         nodes.push(move node)
+    }
+    // Non-admin viewers receive their own link without the device roster.
+    if !viewer && !f.admin && f.you.is_some() && s.flows is .Some(flows) && flows.link(.Viewer) is .Some(link) {
+        nodes.push(FleetNode { label: "This device", role: "You are here · Viewer", rank: 4, online: true, icon: 4, link: .Some(link.clone()) })
     }
     nodes.sort_by { a,b =>
         if a.rank == b.rank { std.text.cmp(a.label,b.label) }
@@ -66,15 +75,10 @@ priv fn map_nodes(f: ftll.protocol.machine.Fleet, s: MachinesArea) -> Vec<FleetN
 priv fn refresh_motion(mut s: MachinesArea) {
     s.moving = false
     let .Some(fleet) = s.fleet else { return }
-    let .Some(flows) = s.flows else { return }
-    for link in flows.links {
-        if !(for rate in link.rates { if rate.bytes() > 0 && !s.muted.contains(rate.kind) { break true } } else { false }) { continue }
-        let shown = match link.peer {
-            .Machine(id) => for e in fleet.machines { if e.machine.id == id && e.machine.status == .Online && fleet.home != .Some(id.clone()) { break true } } else { false }
-            .App(id) => for d in fleet.devices { if d.id == id && d.links > 0 && d.status == .Active && d.role == .Client { break true } } else { false }
-            .Viewer => for d in fleet.devices { if fleet.you == .Some(d.id.clone()) && d.links > 0 && d.status == .Active && d.role == .Client { break true } } else { false }
-        }
-        if shown { s.moving = true; return }
+    if s.flows.is_none() { return }
+    for node in map_nodes(fleet,s) {
+        let .Some(link) = node.link else { continue }
+        for rate in link.rates { if rate.bytes() > 0 { s.moving = true; return } }
     }
 }
 
