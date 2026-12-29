@@ -1,0 +1,73 @@
+namespace ftll.tools
+
+pub fn subject() -> ftll.construct.Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE tool_calls (
+        request TEXT PRIMARY KEY,
+        caller TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        result TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX tool_calls_by_age ON tool_calls (at);
+    CREATE TABLE tool_launches (request TEXT PRIMARY KEY, machine TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX tool_launches_by_age ON tool_launches (at);
+    CREATE TABLE tool_children (
+        thread TEXT PRIMARY KEY,
+        parent TEXT NOT NULL,
+        project TEXT NOT NULL,
+        machine TEXT NOT NULL,
+        request TEXT NOT NULL,
+        run TEXT,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX tool_children_by_parent ON tool_children (parent, at);
+    CREATE TABLE questions (
+        id TEXT PRIMARY KEY,
+        thread TEXT NOT NULL,
+        answered INTEGER NOT NULL DEFAULT 0,
+        json TEXT NOT NULL
+    );
+    CREATE INDEX questions_waiting ON questions (answered, id);
+    "
+        "
+    ALTER TABLE tool_children ADD COLUMN pending TEXT;
+    CREATE INDEX tool_children_pending ON tool_children (pending) WHERE pending IS NOT NULL;
+    "
+        "
+    ALTER TABLE tool_children ADD COLUMN hop INTEGER NOT NULL DEFAULT 1;
+    CREATE TABLE agent_waits (
+        waiter TEXT NOT NULL,
+        thread TEXT NOT NULL,
+        run TEXT,
+        pending TEXT,
+        schema TEXT,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (waiter, thread)
+    );
+    CREATE INDEX agent_waits_pending ON agent_waits (pending) WHERE pending IS NOT NULL;
+    CREATE INDEX agent_waits_by_age ON agent_waits (at);
+    CREATE TABLE agent_messages (sender TEXT NOT NULL, target TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX agent_messages_by_pair ON agent_messages (sender, target, at);
+    CREATE INDEX agent_messages_by_age ON agent_messages (at);
+    CREATE TABLE agent_mail (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        agent TEXT NOT NULL,
+        request TEXT NOT NULL UNIQUE,
+        sender TEXT NOT NULL,
+        title TEXT,
+        text TEXT NOT NULL,
+        hop INTEGER NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX agent_mail_by_agent ON agent_mail (agent, seq);
+    CREATE TABLE agent_read (agent TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+    "
+        "
+    ALTER TABLE questions ADD COLUMN run TEXT;
+    CREATE INDEX questions_by_run ON questions (thread, run) WHERE answered = 0;
+    "
+    ]
+    ftll.construct.Subject { name: "tools", steps, commands: ["tool.call", "tool.questions", "tool.answer", "tool.secret_answer"], events: [], jobs: [] }
+}

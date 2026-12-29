@@ -1,0 +1,56 @@
+namespace ftll.tools
+
+@derive(std.Json)
+priv struct Listed {
+    id: str
+    name: str
+    online: bool
+    running_runs: u32
+    running_threads: u32
+    @std.Json(omit_empty) thread_slots: Option<u32>
+    os: str
+    @std.Json(omit_empty) yours: Option<bool>
+    runs_threads: bool
+    @std.Json(omit_empty) draining: Option<bool>
+    @std.Json(omit_empty) build_host: Option<bool>
+    @std.Json(omit_empty) device_host: Option<bool>
+}
+
+@derive(std.Json)
+priv struct MachineList { machines: Vec<Listed> }
+
+@derive(std.Json)
+priv struct StatusThread { thread: str, title: str, project: str, status: ftll.protocol.ThreadStatus }
+
+@derive(std.Json)
+priv struct Status { machine: ftll.protocol.machine.Machine, threads: Vec<StatusThread> }
+
+priv fn machines(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let action = field(call.args, "action")
+    let wanted = field(call.args, "machine")
+    let list: Vec<Listed> = []
+    let settings = ftll.construct.settings(db)?
+    for machine in ftll.construct.machines(db)? {
+        if action == "status" {
+            if machine.id.value != wanted { continue }
+            let threads: Vec<StatusThread> = []
+            for t in ftll.construct.shell_snapshot(db, dir)?.threads {
+                if t.machine != .Some(machine.id.clone()) { continue }
+                if call.agent is .Thread(c) && c.project != t.project { continue }
+                threads.push(StatusThread { thread: t.id.value.clone(), title: t.title.clone(), project: t.project.value.clone(), status: t.status })
+                if threads.len() == 50 { break }
+            }
+            return rendered(std.json.encode(Status { machine: machine.clone(), threads }))?
+        }
+        let roles = ftll.protocol.fleet.roles(settings, machine.id)
+        let load = machine.load ?? ftll.protocol.machine.Load { running_runs: 0 }
+        let mine = if call.agent is .Thread(t) { t.machine == .Some(machine.id.clone()) } else { false }
+        list.push(Listed { id: machine.id.value.clone(), name: machine.name.clone(), online: machine.status == .Online,
+            running_runs: load.running_runs, running_threads: load.running_threads, thread_slots: roles.thread_slots,
+            os: machine.os.clone(), yours: if mine { .Some(true) } else { .None }, runs_threads: roles.threads, draining: roles.cordon,
+            build_host: if roles.build { .Some(true) } else { .None }, device_host: if roles.devices { .Some(true) } else { .None } })
+    }
+    if action == "status" { fail invalid("There is no machine $wanted. The machine tool's `list` has them.") }
+    if !action.is_empty() && action != "list" { fail invalid("Call it with no arguments, or `action` set to `list`, or `status` with `machine`.") }
+    ftll.protocol.ToolResult.json(MachineList { machines: list })
+}

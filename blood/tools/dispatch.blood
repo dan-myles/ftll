@@ -1,0 +1,111 @@
+namespace ftll.tools
+
+priv struct Call {
+    agent: Agent
+    request: str
+    tool: str
+    args: std.json.Value
+    run: Option<str> = .None
+    now: i64
+}
+
+priv fn arguments(text: str) -> std.json.Value fails { ftll.construct.Rejected } {
+    if text.len() > ftll.protocol.MAX_ARGUMENTS { fail invalid("The arguments are too large.") }
+    let value = std.json.Value.parse(if text == "null" { "{}" } else { text }) catch { _ => fail invalid("Invalid JSON.") }
+    if !value.is_object() { fail invalid("a tool's arguments are a JSON object") }
+    value
+}
+
+priv fn receipt(db: ftll.store.Db, call: Call) -> Option<ftll.protocol.ToolResult> needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT caller,tool,result FROM tool_calls WHERE request=?1", [.Text(call.request.clone())])?
+    if rows.is_empty() { return .None }
+    if rows[0][0].text()? != agent_key(call.agent) || rows[0][1].text()? != call.tool { fail refused("Reserved request id.") }
+    .Some(std.json.decode<ftll.protocol.ToolResult>(rows[0][2].text()?) catch { _ => fail .Invalid })
+}
+
+priv fn keep(db: ftll.store.Db, call: Call, result: ftll.protocol.ToolResult) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let _ = db.execute("INSERT OR IGNORE INTO tool_calls(request,caller,tool,result,at) VALUES(?1,?2,?3,?4,?5)", [.Text(call.request.clone()), .Text(agent_key(call.agent)), .Text(call.tool.clone()), .Text(std.json.encode(result)), .Integer(call.now)])?
+    let .Some(saved) = receipt(db, call)? else { fail .Invalid }
+    let _ = db.execute("DELETE FROM tool_calls WHERE at < ?1", [.Integer(call.now - 604800000)])?
+    db.commit()?
+    saved
+}
+
+priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolResult
+    needs { Router, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let audience: ftll.mcp.Audience = if call.agent is .Thread(_) { .Thread { baku: false } } else { .Outside }
+    if !ftll.mcp.names(audience).contains(call.tool) { fail refused("FTLL has no tool ${call.tool} for this caller.") }
+    let action = field(call.args, "action")
+    if row(call.tool, action) is .Some(spec) {
+        let cmd = build(spec, call.args)?
+        let changes = allow(db, dir, call.agent, cmd)?
+        if receipt(db, call)? is .Some(saved) { return saved.clone() }
+        let json = match cmd {
+            .Tool(.Questions) => questions(db)?
+            .Tool(.Answer { question, answer: text }) => answer(db, question.value, text, call.now)?
+            _ => Router.command("${call.request}/$action", cmd)?
+        }
+        let result = rendered(json)?
+        if changes { return keep(db, call, result)? }
+        return result
+    }
+    if call.tool == "machine" { return machines(db, dir, call)? }
+    if call.tool == "queue" && action == "list" && call.agent is .Outside { .. } {
+        return rendered(std.json.encode(ftll.construct.queue_snapshot(db, dir, call.now)?))?
+    }
+    if call.agent is .Thread(t) {
+        if call.tool == "ask_user" { return ask(db, t, call.request, call.run, call.args.encode(), call.now)? }
+        if call.tool == "captain_drive" { return ftll.captain.tool(db, t.id.value, t.project.value, call.request, call.args.encode(), call.now)? }
+    }
+    fail invalid("FTLL's construct cannot run ${call.tool} $action yet.")
+}
+
+priv fn run(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolResult needs { Router, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
+    dispatch(db, dir, call) catch {
+        ftll.construct.Rejected { message, .. } => ftll.protocol.ToolResult.error(message)
+        _ => ?
+    }
+}
+
+pub fn uplink(db: ftll.store.Db, dir: str, machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult
+    needs { Router, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
+    try {
+        let t = lookup(db, dir, input.caller.value)?
+        if t.machine != .Some(ftll.protocol.MachineId { value: machine.clone() }) {
+            fail refused("FTLL refused this call: the calling thread runs on another machine.")
+        }
+        let id = input.request.value
+        if id.starts_with("dispatch:") || id.starts_with("outside:") || id.contains("/") { fail refused("Reserved request id.") }
+        let turn: Option<str> = match input.run { .Some(r) => .Some(r.value.clone()), .None => .None }
+        let call = Call { agent: .Thread(move t), request: id.clone(), tool: input.tool.clone(), args: arguments(input.arguments)?, run: turn, now }
+        run(db, dir, call)?
+    } catch {
+        ftll.construct.Rejected { message, .. } => ftll.protocol.ToolResult.error(message)
+        _ => ?
+    }
+}
+
+pub fn handle(db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64) -> str
+    needs { Router, ftll.store.Sqlite, std.sys.Random } fails { ftll.construct.Rejected } {
+    let .Command { request, device, json } = work else { fail invalid("Expected a tool command.") }
+    let cmd = std.json.decode<ftll.protocol.ToolCommand>(json) catch { _ => fail invalid("Invalid tool command.") }
+    try {
+        let agent = outside(db, device)?
+        if agent is .Outside { link, .. } { link.allow(std.json.Value.parse(json) catch { _ => fail invalid("Invalid command.") })? }
+        match cmd {
+            .Call { tool, arguments: text } => {
+                let owner = device.clone() ?? "owner"
+                let call = Call { agent, request: "outside:$owner:$request", tool: tool.clone(), args: arguments(text)?, now }
+                std.json.encode(ftll.protocol.CoreReply.ToolResult { result_: run(db, dir, call)? })
+            }
+            .Questions => questions(db)?
+            .Answer { question, answer: text } => answer(db, question.value, text, now)?
+            .SecretAnswer { .. } => fail refused("Private answers require the vault.")
+        }
+    } catch {
+        ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail ftll.construct.Rejected { code: "internal", message: "Database error" }
+        _ => ?
+    }
+}

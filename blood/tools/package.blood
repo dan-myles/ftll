@@ -1,0 +1,11 @@
+Package {
+    name: "ftll.tools"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "ftll.protocol" }
+        Dep { name: "ftll.construct", allow_ffi: true }
+        Dep { name: "ftll.captain", allow_ffi: true }
+        Dep { name: "ftll.store", allow_ffi: true }
+        Dep { name: "ftll.mcp", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+    ]
+}

@@ -1,0 +1,75 @@
+namespace ftll.tools
+
+priv fn event(db: ftll.store.Db, now: i64, change: ftll.protocol.ToolEvent) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,NULL,0,?2)", [.Integer(now), .Text(std.json.encode(change))])?
+}
+
+priv fn questions(db: ftll.store.Db) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let waiting: Vec<ftll.protocol.ToolQuestion> = []
+    for json in db.strings("SELECT json FROM questions WHERE answered=0 ORDER BY rowid", [])? {
+        waiting.push(std.json.decode<ftll.protocol.ToolQuestion>(json) catch { _ => fail .Invalid })
+    }
+    std.json.encode(ftll.protocol.CoreReply.Questions { questions: waiting })
+}
+
+priv fn answer(db: ftll.store.Db, id: str, text: str, now: i64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if text.trim().is_empty() || text.len() > ftll.protocol.MAX_QUESTION { fail invalid("an answer is 1 to 4096 bytes") }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let .Some(json) = db.optional("SELECT json FROM questions WHERE id=?1", [.Text(id.clone())])? else { fail invalid("no such question $id") }
+    let q = std.json.decode<ftll.protocol.ToolQuestion>(json) catch { _ => fail .Invalid }
+    if q.secret_name.is_some() { fail refused("Use the private answer form for this question.") }
+    if q.answer is .Some(given) {
+        if given != text { fail invalid("question $id was already answered") }
+    } else {
+        q.answer = .Some(text.clone())
+        q.answered_at = .Some(now)
+        let _ = db.execute("UPDATE questions SET json=?2,answered=1 WHERE id=?1", [.Text(id.clone()), .Text(std.json.encode(q))])?
+        event(db, now, .Answered { question: q.id.clone(), answer: text.clone() })?
+    }
+    db.commit()?
+    std.json.encode(ftll.protocol.CoreReply.Accepted)
+}
+
+@derive(std.Json)
+priv struct Ask {
+    question: Option<str> = .None
+    options: Vec<str> = []
+    decision_card: Option<ftll.protocol.Decision> = .None
+    wait_for: Option<str> = .None
+}
+
+priv fn ask(db: ftll.store.Db, thread: ftll.protocol.Thread, request: str, run: Option<str>, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let input = std.json.decode<Ask>(args) catch { _ => fail invalid("Invalid question.") }
+    let id = input.wait_for.clone() ?? "q:$request"
+    let turn: ftll.store.Value = match run { .Some(r) => .Text(r.clone()), .None => .Null }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if input.question is .Some(text) {
+        if input.wait_for.is_some() { fail invalid("Give `question` or `wait_for`, not both.") }
+        let title = text.trim()
+        if title.is_empty() || title.len() > ftll.protocol.MAX_QUESTION { fail invalid("The question must be 1 to 4096 bytes.") }
+        let labels: Vec<str> = []
+        for option in input.options {
+            let label = option.trim()
+            if label.is_empty() { continue }
+            if labels.len() >= ftll.protocol.MAX_OPTIONS || label.len() > ftll.protocol.MAX_QUESTION { fail invalid("Give at most 8 options of at most 4096 bytes each.") }
+            labels.push(label)
+        }
+        let .Some(card) = input.decision_card.clone() else { fail invalid("Include a decision_card.") }
+        card.check(.Some(title.clone()), labels) catch { e => fail invalid(e.message) }
+        let .Some(machine) = thread.machine else { fail .Invalid }
+        let q = ftll.protocol.ToolQuestion { id: ftll.protocol.QuestionId { value: id.clone() }, thread: thread.id.clone(), machine: machine.clone(), project: thread.project.clone(), text: title, options: labels, decision_card: .Some(move card), asked_at: now }
+        if db.execute("INSERT OR IGNORE INTO questions(id,thread,json,run) VALUES(?1,?2,?3,?4)", [.Text(id.clone()), .Text(thread.id.value.clone()), .Text(std.json.encode(q)), turn])? == 1 {
+            event(db, now, .Asked { question: q })?
+        }
+    } else if input.wait_for.is_none() { fail invalid("Nothing to ask.") }
+    else if run.is_some() {
+        let _ = db.execute("UPDATE questions SET run=?1 WHERE id=?2 AND thread=?3 AND answered=0", [turn, .Text(id.clone()), .Text(thread.id.value.clone())])?
+    }
+    let .Some(json) = db.optional("SELECT json FROM questions WHERE id=?1 AND thread=?2", [.Text(id.clone()), .Text(thread.id.value.clone())])? else { fail refused("There is no question $id from this thread.") }
+    let q = std.json.decode<ftll.protocol.ToolQuestion>(json) catch { _ => fail .Invalid }
+    db.commit()?
+    if q.answer is .Some(given) { return ftll.protocol.ToolResult.ok("The user answered: $given") }
+    ftll.protocol.ToolResult.ok("The user hasn't answered yet; the question waits for them in FTLL. To keep waiting, call this tool with `wait_for` set to \"$id\".")
+}

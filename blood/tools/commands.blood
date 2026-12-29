@@ -1,0 +1,67 @@
+namespace ftll.tools
+
+pub shareable service Router {
+    fn command(request: str, command: ftll.protocol.Command) -> str fails { ftll.construct.Rejected }
+}
+
+priv fn build(row: Row, args: std.json.Value) -> ftll.protocol.Command fails { ftll.construct.Rejected } {
+    let fields = std.json.object()
+    let defaults = std.json.Value.parse(row.defaults) catch { _ => fail invalid("Invalid command defaults.") }
+    if defaults is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if args.get_view(key) is .Some(value) && !value.is_null() { continue }
+            fields.push(key, values.get(i))
+        }
+    }
+    let seen: Set<str> = Set.new()
+    if args is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if !seen.insert(key.clone()) { fail invalid("Duplicate argument $key.") }
+            if key == "action" || key == "command" || key == "decision_card" || values.get(i).is_null() { continue }
+            fields.push(if key == row.rename && !key.is_empty() { "action" } else { key }, values.get(i))
+        }
+    }
+    fields.push("command", .Str { value: row.tag.clone() })
+    std.json.decode<ftll.protocol.Command>(fields.finish().encode()) catch {
+        _ => fail invalid("Those arguments don't make `${row.tag}`. See the tool's description for what `${field(args, "action")}` takes.")
+    }
+}
+
+priv fn redact(value: std.json.Value) -> std.json.Value {
+    match value {
+        .Object { keys, values } => {
+            let obj = std.json.object()
+            for i in 0..keys.len() {
+                let key = keys.get(i)
+                let hidden = match key {
+                    "secret" | "token" | "password" | "api_key" | "apiKey" | "access_token" | "refresh_token" => true
+                    _ => false
+                }
+                if hidden && !values.get(i).is_null() {
+                    obj.push(key, .Str { value: "(kept out of tool results)" })
+                } else { obj.push(key, redact(values.get(i))) }
+            }
+            obj.finish()
+        }
+        .List { items } => {
+            let clean = std.buf.new<std.json.Value>()
+            for i in 0..items.len() { clean.push(redact(items.get(i))) }
+            .List { items: move clean }
+        }
+        _ => value.clone()
+    }
+}
+
+priv fn rendered(json: str) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } {
+    let reply = std.json.Value.parse(json) catch { _ => fail invalid("FTLL could not encode the reply.") }
+    if field(reply, "reply") == "push_hooks" { fail refused("This push would run Git hooks. Review and push in FTLL.") }
+    if reply.len() == 1 && reply.get_view("reply").is_some() {
+        let obj = std.json.object()
+        obj.push("ok", .Bool { value: true })
+        obj.push("reply", .Str { value: field(reply, "reply") })
+        return ftll.protocol.ToolResult.json(obj.finish())
+    }
+    ftll.protocol.ToolResult.json(redact(reply))
+}

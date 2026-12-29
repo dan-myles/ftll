@@ -1,0 +1,63 @@
+namespace ftll.tools
+
+priv layer Inspect: Router {
+    fn command(request: str, command: ftll.protocol.Command) -> str fails { ftll.construct.Rejected } {
+        if command is .Core(.ThreadRename { thread, title }) {
+            return std.json.encode("$request ${thread.value} $title")
+        }
+        fail refused("unexpected command")
+    }
+}
+
+priv fn invoke(db: ftll.store.Db, dir: str, machine: str, id: str, args: str) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, Router } fails { ftll.store.Error } {
+    let call = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: id.clone() }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "thread", arguments: args.clone() }
+    uplink(db, dir, machine, call, 10)?
+}
+
+test "link ownership precedes replay and command targets come from the typed action" {
+    provide { ftll.store.Sqlite, std.sys.Host, Inspect } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.Fs.make_dir_all("$dir/mirrors")?
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:", subjects)?
+        defer ftll.store.close(move db)
+        assert db.integer("SELECT version FROM schema_versions WHERE subject='tools'", [])? == 4
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, "log_a")?, "log_a", true)?
+        defer ftll.store.close(move mirror)
+        db.batch("INSERT INTO mirrors(log,machine) VALUES('log_a','m')")?
+        mirror.batch("INSERT INTO projects VALUES('p','/work','{}')")?
+        for id in ["t","sibling","child"] {
+            let t = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: id.clone() }, project: ftll.protocol.ProjectId { value: "p" }, title: "work", backend: "test", status: .Running, created_at: 1, updated_at: 2 }
+            let _ = mirror.execute("INSERT INTO threads VALUES(?1,'p',0,?2)", [.Text(id.clone()), .Text(std.json.encode(t))])?
+        }
+        db.batch("INSERT INTO tool_children(thread,parent,project,machine,request,at) VALUES('child','t','p','m','launch',1)")?
+        let args = r#"{"action":"rename","thread":"child","title":"first","command":"thread.delete","caller":"sibling"}"#
+        let first = invoke(db, dir, "m", "r", args)?
+        assert first.error.is_none() && first.text.contains("r/rename")
+        assert invoke(db, dir, "other", "r", args)?.error == .Some(true)
+        assert invoke(db, dir, "m", "r", r#"{"action":"rename","thread":"child","title":"second"}"#)? == first
+        assert invoke(db, dir, "m", "s", r#"{"action":"rename","thread":"sibling","title":"bad"}"#)?.error == .Some(true)
+        assert invoke(db, dir, "m", "a", r#"{"action":"runtime_mode","thread":"t","mode":"full_access"}"#)?.text.contains("user")
+    }
+}
+
+test "device scopes are reloaded and sensitive fields are removed recursively" {
+    provide { ftll.store.Sqlite, std.sys.Host, Inspect } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:", subjects)?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO devices(id,name,role,scopes,status,token_hash,created) VALUES('d','ci','client','read','active',X'00',1)")?
+        let work = ftll.construct.Work.Command { request: "r", device: .Some("d"), json: r#"{"kind":"command","command":"tool.call","tool":"thread","arguments":{"action":"rename","thread":"t","title":"ok","scopes":["admin"]}}"# }
+        assert handle(db, "", work, 1)?.contains("operate")
+        db.batch("UPDATE devices SET scopes='read,operate'")?
+        assert handle(db, "", work, 2)?.contains("outside:d:r/rename")
+        db.batch("UPDATE devices SET status='revoked'")?
+        assert (try handle(db, "", work, 3)).is_err()
+        let result = rendered(r#"{"values":[{"password":"private","nested":{"apiKey":"private","token":null}}]}"#)?
+        assert !result.text.contains("private") && result.text.contains("null")
+    }
+}
