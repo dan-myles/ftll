@@ -33,3 +33,4 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 | flows.rs | flows.blood | Link rates, peers, labels and flow queries. |
 | canvas.rs | canvas.blood, canvas_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | placement.rs | placement.blood, placement_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
+| hub/outbox.rs | hub_outbox.blood | Policy, times, levels, held notifications. Ask and Notice await Decision. |
