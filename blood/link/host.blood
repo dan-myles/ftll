@@ -377,3 +377,45 @@ pub fn Host.wait(mut host: Host, listener: std.os.Fd, identity: ServerIdentity, 
     }
     events
 }
+
+// Verified transports reserve the upper half of the peer id space. A
+// transport allocates each id once and publishes Hello only after verifying
+// the peer's endpoint. The role still authenticates the FTLL credential.
+pub const BRIDGE_FIRST: u64 = 9223372036854775808
+
+pub enum BridgeEvent {
+    Hello(u64, ftll.protocol.Hello, Vec<u8>)
+    Message(u64, Frame)
+    Paused(u64)
+    Drained(u64)
+    Left(u64)
+}
+
+pub enum BridgeOutput {
+    Admit(u64, Option<ftll.protocol.Refusal>)
+    Send(u64, Frame)
+    Disconnect(u64)
+}
+
+pub linear struct HostBridge {
+    pub ingress: std.sync.Channel<BridgeEvent>
+    pub egress: std.sync.Channel<BridgeOutput>
+    pub waker: std.sys.Waker
+}
+
+pub fn HostBridge.new(waker: std.sys.Waker) -> HostBridge {
+    HostBridge { ingress: std.sync.Channel.new<BridgeEvent>(1024), egress: std.sync.Channel.new<BridgeOutput>(1024), waker: waker.share() }
+}
+
+// Close both channels before joining a driver that may be waiting on either.
+pub fn HostBridge.stop(bridge: HostBridge) {
+    bridge.ingress.close()
+    bridge.egress.close()
+}
+
+pub fn HostBridge.release(move bridge: HostBridge) {
+    let HostBridge { ingress, egress, waker } = move bridge
+    std.sync.Channel.release(move ingress)
+    std.sync.Channel.release(move egress)
+    std.sys.Waker.release(move waker)
+}
