@@ -1,0 +1,373 @@
+namespace ftll.ui
+
+@derive(Copy, Eq)
+pub enum ReviewTab { Conversation, Checks, Files, Guide, Stack, Autopilot }
+
+pub struct Reviews {
+    issues: bool = false
+    filter: u64 = 0
+    query: str = ""
+    number: u64 = 0
+    rows: Vec<ftll.protocol.PullsRow> = []
+    tickets: Vec<ftll.protocol.IssuesRow> = []
+    issue: Option<ftll.protocol.IssuesView> = .None
+    page: Option<ftll.protocol.PullsView> = .None
+    tab: ReviewTab = .Conversation
+    stops: Vec<ftll.protocol.PullsStop> = []
+    loaded: bool = false
+    cut: bool = false
+    path: str = ""
+    body: str = ""
+    name: str = ""
+    reply: Option<u64> = .None
+    verifying: Option<ftll.protocol.PullsAct> = .None
+    pilot: Option<ftll.protocol.autopilot.Status> = .None
+    merge: bool = false
+    delete_branch: bool = false
+    saved: Vec<str> = []
+}
+
+pub enum ReviewMsg {
+    Browse(bool)
+    Filter(u64)
+    Query(str)
+    Save
+    Saved(u64)
+    Select(u64)
+    Tab(ReviewTab)
+    Name(str)
+    Body(str)
+    Respond(Option<u64>)
+    Post
+    Line
+    Verdict(ftll.protocol.Verdict)
+    MergeMenu
+    Delete
+    Merge(ftll.protocol.PullsMethod)
+    State
+    Ready
+    Label(bool, str)
+    Reviewer(bool, str)
+    Work
+    Guide
+    Stop(u64)
+    Pilot(PilotMsg)
+    IssueClose(ftll.protocol.IssuesReason)
+    IssueLink
+}
+
+fn review_ready(p: ftll.protocol.PullsView) -> bool {
+    p.row.state == .Open && p.row.review == .Approved && p.row.checks == .Passing && p.mergeable == .Clean && !p.head_oid.is_empty()
+}
+
+fn review_list(mut app: App, issues: bool, index: u64) {
+    if index > 3 { return }
+    let project = app.project_id.clone()
+    let query = app.git.reviews.query.clone()
+    let saved = std.mem.replace(mut app.git.reviews.saved, [])
+    app.git.screen = .Pulls
+    app.git.reader = PatchReader { split: app.git.reader.split }
+    app.git.reviews = Reviews { issues, filter: index, query: query.clone(), saved: move saved }
+    if issues {
+        let filter: ftll.protocol.IssuesFilter = match index { 1 => .Assigned, 2 => .Created, 3 => .Closed, _ => .Open }
+        git_send(mut app, .Issues(.Plain(.List { project, filter, query, limit: ftll.protocol.MAX_ISSUES })))
+    } else {
+        let filter: ftll.protocol.PullsFilter = match index { 1 => .ReviewRequested, 2 => .Mine, 3 => .Closed, _ => .Open }
+        git_send(mut app, .Pulls(.Plain(.List { project, filter, query, limit: ftll.protocol.MAX_PULLS })))
+    }
+}
+
+priv fn review_read(mut app: App, number: u64) {
+    let project = app.project_id.clone()
+    if app.git.reviews.number != number {
+        app.git.reviews.page = .None
+        app.git.reviews.issue = .None
+        app.git.reviews.tab = .Conversation
+        app.git.reviews.body = ""
+        app.git.reviews.name = ""
+        app.git.reviews.merge = false
+        app.git.reviews.delete_branch = false
+        app.git.reviews.reply = .None
+        app.git.reviews.pilot = .None
+        app.git.reviews.number = number
+        review_reset_diff(mut app.git)
+    }
+    if app.git.reviews.issues { git_send(mut app, .Issues(.Plain(.View { project, number }))) }
+    else { git_send(mut app, .Pulls(.Plain(.View { project, number }))) }
+}
+
+priv fn review_reset_diff(mut g: GitArea) {
+    g.reader = PatchReader { split: g.reader.split }
+    g.reviews.stops.clear()
+    g.reviews.path = ""
+    g.reviews.loaded = false
+    g.reviews.cut = false
+}
+
+priv fn review_files(mut app: App) {
+    app.git.reviews.tab = .Files
+    if app.git.reviews.loaded { return }
+    let .Some(page) = app.git.reviews.page else { return }
+    let number = page.row.number
+    let head = page.head_oid.clone()
+    if head.is_empty() { app.git.error = "Refresh the pull request to load its head"; return }
+    let project = app.project_id.clone()
+    git_send(mut app, .Pulls(.Plain(.Diff { project, number, head: .Some(head) })))
+}
+
+priv fn line_comment(g: GitArea, head: str) -> Option<ftll.protocol.PullsAct> {
+    let r = g.reader
+    let .Some(a) = r.anchor else { return .None }
+    if r.cursor >= r.index.lines.len() || r.file >= r.files.len() { return .None }
+    let side: ftll.protocol.PullsSide = if r.left { .Left } else { .Right }
+    let first: u32 = 0
+    let last: u32 = 0
+    for i in std.num.min(a, r.cursor)..=std.num.max(a, r.cursor) {
+        let l = r.index.lines[i]
+        let n = if r.left { l.old } else { l.new }
+        if l.kind == .Hunk || l.kind == .Note { return .None }
+        if n == 0 && r.split { continue }
+        if n == 0 || (last != 0 && n != last + 1) { return .None }
+        if first == 0 { first = n }
+        last = n
+    }
+    if first == 0 { return .None }
+    .Some(.LineComment { head: head.clone(), path: r.files[r.file].path.clone(), side, line: last,
+        start: if first < last { .Some(first) } else { .None }, body: r.note.clone() })
+}
+
+priv fn review_act(mut app: App, label: str, detail: str, move act: ftll.protocol.PullsAct) {
+    if act.invalid() is .Some(reason) { app.git.error = reason.clone(); return }
+    let .Some(p) = app.git.reviews.page else { return }
+    let project = app.project_id.clone()
+    let number = p.row.number
+    let text = "#$number · ${p.row.title}\n${p.row.head} → ${p.row.base}\n${p.head_oid}\n\n$detail"
+    git_propose(mut app.git, label, text, .Pulls(.Act { project, number, act: move act }))
+}
+
+priv fn review_issue(mut app: App, move msg: ReviewMsg) {
+    let .Some(p) = app.git.reviews.issue else { return }
+    let number = p.row.number
+    let project = app.project_id.clone()
+    let body = app.git.reviews.body.clone()
+    let name = app.git.reviews.name.clone()
+    let act: ftll.protocol.IssuesAct = match move msg {
+        .Post => .Comment { body }
+        .State => .Reopen
+        .IssueClose(reason) => .Close { reason }
+        .Label(add, value) => if add { .Labels { add: [name.clone()] } } else { .Labels { remove: [value.clone()] } }
+        .Reviewer(add, value) => if add { .Assignees { add: [name.clone()] } } else { .Assignees { remove: [value.clone()] } }
+        .IssueLink => {
+            let thread = app.thread.clone()
+            git_propose(mut app.git, "Link issue", "Link #$number to this thread.", .Issues(.Plain(.Link { thread, number: .Some(number) })))
+            return
+        }
+        _ => return
+    }
+    if act.invalid() is .Some(why) { app.git.error = why.clone(); return }
+    let detail = match act {
+        .Comment { body } => "Post comment\n$body"
+        .Close { reason } => if reason == .Completed { "Close as completed" } else { "Close as not planned" }
+        .Reopen => "Reopen issue"
+        .Labels { add, remove } => if add.is_empty() { "Remove label ${remove[0]}" } else { "Add label ${add[0]}" }
+        .Assignees { add, remove } => if add.is_empty() { "Unassign ${remove[0]}" } else { "Assign ${add[0]}" }
+    }
+    let title = p.row.title.clone()
+    git_propose(mut app.git, "Update issue", "#$number · $title\n$detail", .Issues(.Act { project, number, act: move act }))
+}
+
+fn review_update(mut app: App, move msg: ReviewMsg) {
+    let issues = app.git.reviews.issues
+    let number = app.git.reviews.number
+    let project = app.project_id.clone()
+    let thread = app.thread.clone()
+    match move msg {
+        .Browse(kind) => review_list(mut app, kind, 0)
+        .Filter(i) => review_list(mut app, issues, i)
+        .Query(text) => app.git.reviews.query = move text
+        .Save => {
+            let q = app.git.reviews.query.trim().clone()
+            if !q.is_empty() && !app.git.reviews.saved.contains(q) { app.git.reviews.saved.push(move q) }
+        }
+        .Saved(i) => {
+            if i >= app.git.reviews.saved.len() { return }
+            app.git.reviews.query = app.git.reviews.saved[i].clone()
+            let filter = app.git.reviews.filter
+            review_list(mut app, issues, filter)
+        }
+        .Select(n) => review_read(mut app, n)
+        .Body(text) => app.git.reviews.body = move text
+        .Name(text) => app.git.reviews.name = move text
+        .Respond(parent) => { app.git.reviews.reply = parent; app.git.reviews.tab = .Conversation }
+        .Tab(tab) => {
+            app.git.reviews.tab = tab
+            if tab == .Files { review_files(mut app) }
+            if tab == .Autopilot { pilot_update(mut app, .Refresh) }
+        }
+        .Pilot(action) => pilot_update(mut app, action)
+        .MergeMenu => app.git.reviews.merge = !app.git.reviews.merge
+        .Delete => app.git.reviews.delete_branch = !app.git.reviews.delete_branch
+        .Work => git_propose(mut app.git, "Work on pull request", "Create a new thread and check out #$number in a worktree.", .Core(.ThreadCreate { project, workspace: .PullRequest { number } }))
+        .Stop(i) => {
+            if i >= app.git.reviews.stops.len() { return }
+            app.git.reviews.path = app.git.reviews.stops[i].path.clone()
+            if app.git.reviews.loaded { review_jump(mut app.git) }
+            review_files(mut app)
+        }
+        action => {
+            if issues { review_issue(mut app, move action); return }
+            let .Some(page) = app.git.reviews.page else { return }
+            let head = page.head_oid.clone()
+            let body = app.git.reviews.body.clone()
+            let name = app.git.reviews.name.trim().clone()
+            match move action {
+                .Guide => git_send(mut app, .Pulls(.Plain(.Guide { project, thread, number, head })))
+                .Post => {
+                    if app.git.reviews.reply is .Some(parent) {
+                        review_act(mut app, "Post reply", "Reply to comment $parent\n$body", .LineReply { parent, body })
+                    } else { review_act(mut app, "Post comment", body, .Comment { body: body.clone() }) }
+                }
+                .Line => {
+                    let .Some(act) = line_comment(app.git, head) else { app.git.error = "Select consecutive lines on one side of a hunk"; return }
+                    let .LineComment { path, line, side, body, start, .. } = act else { return }
+                    let location = if side == .Left { "Before" } else { "After" }
+                    let detail = "$path · $location ${start ?? line}–$line\n$body"
+                    review_act(mut app, "Post line comment", detail, move act)
+                }
+                .Verdict(verdict) => {
+                    let label = match verdict { .Approve => "Approve", .RequestChanges => "Request changes", .Comment => "Post review" }
+                    review_act(mut app, label, body, .Review { verdict, body: body.clone() })
+                }
+                .Merge(method) => {
+                    if !review_ready(page) { app.git.error = "Refresh and check merge readiness"; return }
+                    let delete_branch = app.git.reviews.delete_branch
+                    let effect = if delete_branch { "Delete the source branch after merging." } else { "Keep the source branch." }
+                    review_act(mut app, method.name(), effect, .Merge { method, head, delete_branch })
+                }
+                .State => {
+                    if page.row.state.is_open() { review_act(mut app, "Close pull request", "Close without merging.", .Close) }
+                    else if page.row.state == .Closed { review_act(mut app, "Reopen pull request", "Reopen for review.", .Reopen) }
+                }
+                .Ready => review_act(mut app, "Ready for review", "Take this pull request out of draft.", .Ready)
+                .Label(add, value) => {
+                    if add { review_act(mut app, "Add label", name, .Labels { add: [name.clone()] }) }
+                    else { review_act(mut app, "Remove label", value, .Labels { remove: [value.clone()] }) }
+                }
+                .Reviewer(add, value) => {
+                    if add { review_act(mut app, "Request review", name, .Reviewers { add: [name.clone()] }) }
+                    else { review_act(mut app, "Remove reviewer", value, .Reviewers { remove: [value.clone()] }) }
+                }
+                _ => ()
+            }
+        }
+    }
+}
+
+fn review_confirm(mut app: App, move command: ftll.protocol.Command) {
+    if command is .Pulls(.Act { number, act, .. }) && (act is .Review || act is .Merge || act is .LineComment) {
+        app.git.reviews.verifying = .Some(act.clone())
+        review_read(mut app, number)
+        return
+    }
+    app.git.sent = .Some(command.clone())
+    git_send(mut app, move command)
+}
+
+priv fn review_jump(mut g: GitArea) {
+    let path = std.mem.replace(mut g.reviews.path, "")
+    if path.is_empty() { return }
+    for i in 0..g.reader.files.len() {
+        if g.reader.files[i].path == path { g.reader.select_file(i); return }
+    }
+    g.error = "This file is missing from the returned patch"
+}
+
+priv fn review_page(mut app: App, page: ftll.protocol.PullsView) {
+    let number = page.row.number
+    let checking = std.mem.replace(mut app.git.reviews.verifying, .None)
+    if number != app.git.reviews.number { app.git.error = "Unexpected pull request number"; return }
+    let same = app.git.reviews.page is .Some(old) && old.head_oid == page.head_oid && old.row.head == page.row.head && old.row.base == page.row.base
+    if !same {
+        review_reset_diff(mut app.git)
+        app.git.reviews.tab = .Conversation
+        app.git.reviews.reply = .None
+    }
+    app.git.reviews.merge = false
+    app.git.reviews.delete_branch = false
+    for i in 0..app.git.reviews.rows.len() {
+        if app.git.reviews.rows[i].number == number { app.git.reviews.rows[i] = page.row.clone(); break }
+    }
+    app.git.reviews.page = .Some(page.clone())
+    if checking is .Some(act) {
+        if !same || !page.row.state.is_open() || (act is .Merge && !review_ready(page)) {
+            app.git.error = "The pull request changed. Review the new version before submitting."
+            return
+        }
+        let command: ftll.protocol.Command = .Pulls(.Act { project: app.project_id.clone(), number, act: act.clone() })
+        app.git.sent = .Some(command.clone())
+        git_send(mut app, move command)
+    }
+}
+
+fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
+    let sent = std.mem.replace(mut app.git.sent, .None)
+    let number = app.git.reviews.number
+    if app.git.reviews.verifying.is_some() && !(reply is .Pulls(.View { .. })) {
+        app.git.reviews.verifying = .None
+        app.git.error = "The machine did not confirm the reviewed head"
+        return
+    }
+    match reply {
+        .Pulls(.List { rows, .. }) => {
+            app.git.reviews.rows = rows.clone()
+            if !rows.is_empty() { review_read(mut app, rows[0].number) }
+        }
+        .Issues(.List { rows, .. }) => {
+            app.git.reviews.tickets = rows.clone()
+            if !rows.is_empty() { review_read(mut app, rows[0].number) }
+        }
+        .Issues(.View { view_ }) if view_.row.number == number => {
+            app.git.reviews.issue = .Some(view_.clone())
+            for i in 0..app.git.reviews.tickets.len() {
+                if app.git.reviews.tickets[i].number == number { app.git.reviews.tickets[i] = view_.row.clone(); break }
+            }
+        }
+        .Pulls(.View { view_ }) => review_page(mut app, view_)
+        .Pulls(.Guide { head, stops }) if app.git.reviews.page is .Some(p) && p.head_oid == head => {
+            app.git.reviews.stops = stops.clone()
+        }
+        .Pulls(.Diff { files, cut }) => {
+            let .Some(page) = app.git.reviews.page else { return }
+            let index: Map<str, u64> = Map.new()
+            for i in 0..page.files.len() { index.insert(page.files[i].path.clone(), i) }
+            let rows: Vec<ftll.protocol.DiffFile> = []
+            for f in files {
+                let row = ftll.protocol.DiffFile { path: f.path.clone(), binary: false, additions: 0, deletions: 0, change: .Modified, patch: f.patch.clone() }
+                if index.lookup(f.path) is .Some(i) {
+                    row.additions = page.files[i].additions
+                    row.deletions = page.files[i].deletions
+                    row.change = page.files[i].change
+                }
+                rows.push(move row)
+            }
+            app.git.reader = PatchReader { files: move rows, split: app.git.reader.split }
+            app.git.reader.select_file(0)
+            app.git.reviews.cut = cut == .Some(true)
+            app.git.reviews.loaded = true
+            review_jump(mut app.git)
+        }
+        .Core(.Accepted) if sent is .Some(.Pulls(.Act { .. })) || sent is .Some(.Issues(.Act { .. })) => {
+            app.git.reviews.body = ""
+            app.git.reviews.name = ""
+            app.git.reviews.reply = .None
+            app.git.reader.note = ""
+            app.git.reader.anchor = .None
+            app.git.reviews.page = .None
+            app.git.reviews.issue = .None
+            review_read(mut app, number)
+        }
+        .Autopilot(.Status { value }) if value.thread == app.thread && value.number == number => app.git.reviews.pilot = .Some(value.clone())
+        .Core(.Accepted) if sent is .Some(.Autopilot(_)) => pilot_update(mut app, .Refresh)
+        _ => { app.git.sent = move sent; git_action_reply(mut app, reply) }
+    }
+}

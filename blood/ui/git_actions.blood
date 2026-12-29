@@ -21,6 +21,7 @@ pub struct GitProposal {
 }
 
 pub struct GitWorkspace {
+    status: Option<ftll.protocol.GitStatus> = .None
     refs: Vec<ftll.protocol.GitRef> = []
     trees: Vec<ftll.protocol.WorktreeInfo> = []
     branch: str = ""
@@ -74,6 +75,12 @@ priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
     let reviewed: Option<str> = .None
     let approved: Option<ftll.protocol.HookApproval> = .None
     let detail = ""
+    if app.git.workspace.status is .Some(s) {
+        let branch = s.branch.clone() ?? "Detached HEAD"
+        let upstream = s.upstream.clone() ?? "No upstream"
+        detail.push("$branch · $upstream · ↑${s.ahead} ↓${s.behind}\n")
+        if s.conflicted != 0 && action.commits() { app.git.error = "Resolve conflicts before committing"; return }
+    }
     if action.commits() {
         if !(app.git.scope is .Uncommitted) || form.subject.trim().is_empty() {
             app.git.error = "Choose uncommitted changes and enter a subject"

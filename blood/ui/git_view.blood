@@ -8,7 +8,8 @@ pub enum PatchMsg {
     Find
     Query(str)
     Split
-    Scroll(f32, f32, f32)
+    Scroll(f32, f32)
+    List
     Start(u64, bool, bool)
     Extend(u64)
     Release
@@ -70,14 +71,15 @@ priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
         .Query(text) => r.query = move text
         .Note(text) => r.note = move text
         .Split => {
-            let row = (r.scroll / pitch).to_u64()
+            let row = r.locate((r.scroll / pitch).to_u64())
             let i = r.at_row(row, true) ?? (r.at_row(row, false) ?? 0)
+            r.tops.clear()
             r.split = !r.split
             r.scroll = r.row(i).to_f32() * pitch
         }
-        .Scroll(dx, dy, height) => {
-            r.scroll = std.num.clamp(r.scroll + dy, 0.0, std.num.max(0.0, r.count().to_f32() * pitch - height))
-            r.horizontal = std.num.max(0.0, r.horizontal + dx)
+        .List => r.listing = !r.listing
+        .Scroll(dy, height) => {
+            r.scroll = std.num.clamp(r.scroll + dy, 0.0, std.num.max(0.0, r.top(r.count()).to_f32() * pitch - height))
         }
         .Start(i, left, extend) => {
             if i >= r.index.lines.len() { return }
@@ -93,9 +95,9 @@ priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
 }
 
 priv fn patch_input(r: PatchReader, pitch: f32, e: ui.InputEvent) -> ui.Reply<Msg> {
-    let row = (std.num.max(0.0, r.scroll + e.y) / pitch).to_u64()
+    let row = r.locate((std.num.max(0.0, r.scroll + e.y) / pitch).to_u64())
     match e.kind {
-        .Wheel { dx, dy, .. } => .Send(.Git(.Read(.Scroll(dx, dy, e.rect.h))))
+        .Wheel { dy, .. } => .Send(.Git(.Read(.Scroll(dy, e.rect.h))))
         .Down { button: .Left, .. } => {
             let left = r.split && e.x < e.rect.w / 2.0
             let .Some(i) = r.at_row(row, left) else { return .Pass }
@@ -174,6 +176,19 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
         }
     }
     let count = r.files.len()
+    if count > 4 {
+        git_button(mut v, t, "all", if r.listing { "Back to patch" } else { "Browse all $count files" }, .Read(.List))
+        if r.listing {
+            v.scroll("file-list", ui.Box { h: .Fill }) { mut v =>
+                for i in 0..count {
+                    let f = r.files[i]
+                    ftll.design.row(mut v, t, "file-$i", f.path, ftll.design.Row { selected: i == r.file, meta: "+${f.additions} −${f.deletions}" })
+                    v.on_click(.Git(.Read(.File(i))))
+                }
+            }
+            return
+        }
+    }
     let start = std.num.min(r.first_file, count - std.num.min(count, 4))
     for i in start..std.num.min(count, start + 4) {
         let f = r.files[i]
@@ -200,6 +215,13 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
         git_button(mut v, t, "prev", "↑", .Read(.Step(true)))
         git_button(mut v, t, "next", "↓", .Read(.Step(false)))
     }
+    if r.split {
+        v.row("sides", ui.Box { h: .Fixed(ftll.design.TEXT_UI.line_height) }) { mut v =>
+            let st = v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink3) })
+            v.text_box("before", "Before", .Fill, .Fill, st)
+            v.text_box("after", "After", .Fill, .Fill, st)
+        }
+    }
     let pitch = ftll.design.code_font(t, .Plain).line_height
     if r.count() == 0 {
         let why = if file.binary { "Binary file" } else if file.patch.is_none() { "Patch unavailable" } else { "No text changes" }
@@ -217,7 +239,8 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
         v.row("selection", git_bar()) { mut v =>
             git_button(mut v, t, "copy", "Copy", .Read(.Copy))
             ftll.design.field(mut v, t, "note", "Comment on selection", r.note, |move q| .Git(.Read(.Note(move q))))
-            git_button(mut v, t, "draft", "Add to draft", .Read(.Draft))
+            if app.git.screen == .Pulls { git_button(mut v, t, "post", "Review…", .Review(.Line)) }
+            else { git_button(mut v, t, "draft", "Add to draft", .Read(.Draft)) }
         }
     }
 }

@@ -101,7 +101,7 @@ pub struct PatchReader {
     index: PatchIndex = PatchIndex {}
     split: bool = false
     scroll: f32 = 0.0
-    horizontal: f32 = 0.0
+    listing: bool = false
     anchor: Option<u64> = .None
     cursor: u64 = 0
     left: bool = false
@@ -110,10 +110,13 @@ pub struct PatchReader {
     query: str = ""
     note: str = ""
     first_file: u64 = 0
+    columns: u64 = 0
+    tops: Vec<u64> = []
 }
 
 fn PatchReader.select_file(mut r: PatchReader, i: u64) {
     if i >= r.files.len() { return }
+    r.tops.clear()
     r.file = i
     if i < r.first_file || i >= r.first_file + 4 { r.first_file = i }
     r.index = if r.files[i].patch is .Some(s) { patch_index(s) } else { PatchIndex {} }
@@ -121,7 +124,7 @@ fn PatchReader.select_file(mut r: PatchReader, i: u64) {
     r.cursor = 0
     r.dragging = false
     r.scroll = 0.0
-    r.horizontal = 0.0
+    r.listing = false
     r.note = ""
 }
 
@@ -138,7 +141,7 @@ fn PatchReader.jump(mut r: PatchReader, i: u64, pitch: f32) {
     r.cursor = i
     r.anchor = .Some(i)
     r.left = r.index.lines[i].kind == .Remove
-    r.scroll = std.num.max(0.0, (r.row(i).to_f32() - 3.0) * pitch)
+    r.scroll = std.num.max(0.0, (r.top(r.row(i)).to_f32() - 3.0) * pitch)
 }
 
 @derive(Copy, Eq) pub enum PatchTarget { Change, Search }
@@ -180,5 +183,71 @@ fn patch_blob(mut r: PatchReader, source: str) -> bool {
     starts.push(source.len())
     for i in 0..r.files.len() { r.files[i].patch = .Some(source[starts[i]..starts[i + 1]].clone()) }
     r.select_file(0)
+    true
+}
+
+fn PatchReader.top(r: PatchReader, row: u64) -> u64 {
+    if row < r.tops.len() { r.tops[row] } else { row }
+}
+
+fn PatchReader.locate(r: PatchReader, y: u64) -> u64 {
+    if r.tops.is_empty() { return y }
+    let lo: u64 = 0
+    let hi = r.tops.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if r.tops[mid] <= y { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+fn patch_break(text: str, start: u64, cols: u64) -> u64 {
+    if start + cols >= text.len() { return text.len() }
+    let limit = start + cols
+    while limit > start && !text.is_char_boundary(limit) { limit -= 1 }
+    let i = limit
+    while i > start + cols / 2 {
+        let c = text.byte(i - 1)
+        if c == 32 || c == 44 || c == 46 || c == 40 || c == 58 { return i }
+        i -= 1
+    }
+    limit
+}
+
+priv fn patch_rows(source: str, l: PatchLine, cols: u64) -> u64 {
+    if l.kind == .Hunk || l.kind == .Note || l.end - l.start <= cols { return 1 }
+    let text = source[l.start..l.end]
+    let start: u64 = 0
+    let rows: u64 = 0
+    while start < text.len() {
+        start = patch_break(text, start, cols)
+        rows += 1
+    }
+    rows
+}
+
+fn patch_reflow(mut r: PatchReader, width: f32, font: ui.Font) -> bool {
+    if r.count() == 0 { return false }
+    let gutter = if r.count() >= 10000 { 50.0 } else { 40.0 }
+    let space = if r.split { width / 2.0 - gutter } else { width - gutter * 2.0 }
+    let cols = std.num.max(8.0, (space - ftll.design.SPACE_X3) / (font.size_pt * 0.61)).to_u64()
+    if cols == r.columns && r.tops.len() == r.count() + 1 { return false }
+    let .Some(source) = r.files[r.file].patch else { return false }
+    let first = r.locate((r.scroll / font.line_height).to_u64())
+    r.columns = cols
+    r.tops.clear()
+    let y: u64 = 0
+    for i in 0..r.count() {
+        r.tops.push(y)
+        let height: u64 = 1
+        if r.split {
+            let pair = r.index.pairs[i]
+            if pair.left is .Some(j) { height = patch_rows(source, r.index.lines[j], cols) }
+            if pair.right is .Some(j) { height = std.num.max(height, patch_rows(source, r.index.lines[j], cols)) }
+        } else { height = patch_rows(source, r.index.lines[i], cols) }
+        y += height
+    }
+    r.tops.push(y)
+    r.scroll = r.top(first).to_f32() * font.line_height
     true
 }

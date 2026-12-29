@@ -1,0 +1,82 @@
+namespace ftll.ui
+
+@derive(Copy)
+pub enum PilotMsg { Refresh, On, Off, Pause, Attempts(bool), Tokens(bool), Personal, Merge, Save }
+
+fn pilot_update(mut app: App, msg: PilotMsg) {
+    let thread = app.thread.clone()
+    let number = app.git.reviews.number
+    let .Some(link) = app.git.workspace.linked else { app.git.error = "Link this pull request to the thread first"; return }
+    if link.number != number || !link.state.is_open() || link.watch {
+        app.git.error = "Autopilot requires the thread’s open pull request with watching off"
+        return
+    }
+    let detail = "Thread · ${app.status}\nPull request #$number · ${link.title}\n"
+    match msg {
+        .Refresh => {
+            app.git.reviews.pilot = .None
+            git_send(mut app, .Autopilot(.Status { thread }))
+        }
+        .On => git_propose(mut app.git, "Enable Autopilot", "$detail\nThe agent can address feedback and push changes within the configured limits.", .Autopilot(.On { thread }))
+        .Off => git_propose(mut app.git, "Turn off Autopilot", detail, .Autopilot(.Off { thread }))
+        .Pause => git_propose(mut app.git, "Pause Autopilot", detail, .Autopilot(.Pause { thread }))
+        action => {
+            let .Some(status) = app.git.reviews.pilot.clone() else { return }
+            if status.thread != thread || status.number != number { return }
+            match action {
+                .Attempts(up) => {
+                    if up && status.limits.attempts < 5 { status.limits.attempts += 1 }
+                    if !up && status.limits.attempts > 1 { status.limits.attempts -= 1 }
+                }
+                .Tokens(up) => {
+                    if up && status.limits.tokens <= 1950000 { status.limits.tokens += 50000 }
+                    if !up && status.limits.tokens >= 100000 { status.limits.tokens -= 50000 }
+                }
+                .Personal => status.personal = !status.personal
+                .Merge => status.merge_when_ready = !status.merge_when_ready
+                .Save => {
+                    let limits = status.limits
+                    let personal = status.personal
+                    let merge_when_ready = status.merge_when_ready
+                    detail.push("Attempts · ${limits.attempts}\nTokens · ${limits.tokens}\nAllow private rebases · $personal\nMerge when ready · $merge_when_ready")
+                    git_propose(mut app.git, "Save Autopilot settings", detail, .Autopilot(.Configure { thread, limits, personal, merge_when_ready }))
+                    return
+                }
+                _ => return
+            }
+            app.git.reviews.pilot = .Some(move status)
+        }
+    }
+}
+
+fn pilot_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let .Some(s) = app.git.reviews.pilot else {
+        git_button(mut v, t, "refresh", "Refresh Autopilot", .Review(.Pilot(.Refresh)))
+        return
+    }
+    let label = match s.state { .Off => "Off", .Waiting => "Waiting", .Working => "Working", .NeedsYou => "Needs you", .Ready => "Ready", .Paused => "Paused" }
+    git_copy(mut v, t, "state", "Autopilot · $label\n${s.summary}")
+    if s.globally_paused || s.chief_paused { git_copy(mut v, t, "global", "Paused by the Construct") }
+    git_copy(mut v, t, "spent", "Attempts used · ${s.turns}     Tokens used · ${s.spent}\nChecks passed · ${s.passed} of ${s.checks}")
+    v.row("control", git_bar()) { mut v =>
+        if s.state == .Off || s.state == .Paused { git_button(mut v, t, "on", "Enable…", .Review(.Pilot(.On))) }
+        else { git_button(mut v, t, "pause", "Pause…", .Review(.Pilot(.Pause))) }
+        if s.state != .Off { git_button(mut v, t, "off", "Turn off…", .Review(.Pilot(.Off))) }
+        git_button(mut v, t, "refresh", "Refresh", .Review(.Pilot(.Refresh)))
+    }
+    v.row("attempts", git_bar()) { mut v =>
+        git_copy(mut v, t, "label", "Attempts · ${s.limits.attempts}")
+        git_button(mut v, t, "less", "−", .Review(.Pilot(.Attempts(false))))
+        git_button(mut v, t, "more", "+", .Review(.Pilot(.Attempts(true))))
+    }
+    v.row("tokens", git_bar()) { mut v =>
+        git_copy(mut v, t, "label", "Token limit · ${s.limits.tokens}")
+        git_button(mut v, t, "less", "−", .Review(.Pilot(.Tokens(false))))
+        git_button(mut v, t, "more", "+", .Review(.Pilot(.Tokens(true))))
+    }
+    git_switch(mut v, t, "personal", "Allow rebases on my private branch", s.personal, .Git(.Review(.Pilot(.Personal))))
+    git_switch(mut v, t, "merge", "Merge when ready in this repository", s.merge_when_ready, .Git(.Review(.Pilot(.Merge))))
+    git_button(mut v, t, "save", "Review settings…", .Review(.Pilot(.Save)))
+    for i in 0..s.history.len() { git_copy(mut v, t, "step-$i", s.history[i].summary) }
+}

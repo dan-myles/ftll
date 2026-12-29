@@ -1,15 +1,22 @@
 # Git and pull requests
 
 The shell owns the client and the window. GitArea holds the state for one
-project and thread. The stable paths are changes and pulls.
+project and thread. The stable paths are changes, pulls and issues.
 
 | Rust under ftll-ui/src | Blood and gaps |
 | --- | --- |
-| git/mod.rs, panel.rs, inspector.rs, scenes.rs | area_git, git_diff, git_code, git_view and git_scenes. Turn, working tree, branch and commit scopes, inline and blob responses, paired and unified rows, syntax and word spans, search, copy and draft comments. Option-Up/Down moves between changes, Command-Option-Left/Right between files, Command-Option-F opens search. Missing wrapping, per-file folding, persistent preferences and plan tab. |
-| git/actions.rs, actions_view.rs, actions_scenes.rs, branches.rs, workspace.rs, repositories.rs, preview.rs, review_push.rs | git_actions, git_workspace and git_scenes. Branch creation and switching, worktree threads and removal, selected commits, pull, push previews, hook script and digest approval, PR creation and linking. Missing grouped workspace creation, live status displays and inbox push review. |
+| git/mod.rs, panel.rs, inspector.rs, scenes.rs | area_git, git_diff, git_code, git_view and git_scenes. Turn, working tree, branch and commit scopes, inline and blob responses, paired and unified rows, syntax and word spans, search, copy and draft comments. Option-Up/Down moves between changes, Command-Option-Left/Right between files, Command-Option-F opens search. Wrapped rows align both sides. The device layout setting seeds each thread. Missing per-file folding, multi-line lexer state, persisted per-file layout and plan tab. |
+| git/actions.rs, actions_view.rs, actions_scenes.rs, branches.rs, workspace.rs, repositories.rs, preview.rs, review_push.rs | git_actions, git_workspace and git_scenes. Branch creation and switching, worktree threads and removal, selected commits, pull, push previews, hook script and digest approval, PR creation and linking. Status comes from AreaInput.Git. The sidebar owns grouped workspace creation and Files owns inbox approval review. Missing branch paging beyond the first 500 refs and the full GitHub sign-in flow. |
 | scripts/mod.rs (restore) | git_actions and git_workspace. Review paths, protect later edits, send the expected tree, keep the undo reference from the restore reply. |
-| git/autopilot.rs | Pending. |
-| pulls/* | Pending. |
+| git/autopilot.rs | git_pilot. Per-thread status, history, limits, rebase and merge settings, enable, pause and disable. Files owns candidate approvals. Missing global administration and automatic refresh. |
+| pulls/browser.rs, list_state.rs, mod.rs, view.rs, keys.rs, saved.rs | pulls, pulls_view and area_git. List filters, search, in-window saved queries, refresh and keyboard command registry. Missing persisted saved views, sorting and pagination. |
+| pulls/detail.rs, review.rs, lines.rs, files.rs, preview.rs | pulls and pulls_view. Checks, remarks, tags, reviewers, replies, line ranges, reviews, close, reopen, ready and merge. Fresh view before review, inline comment or merge. Head and base changes invalidate consent. Missing rich Markdown, embedded comment threads, external links and review batches. |
+| pulls/guide.rs, stack.rs, work.rs | Guide requests and file navigation, stack layers and checkout in a new thread. Missing multi-stop tour and swarm handoff. |
+| pulls/issues.rs, issues_view.rs, scenes.rs | Issue list and detail, labels, assignees, comment, link, close and reopen. pulls_scenes supplies snapshots. |
+
+The UI dispatches protocol 156 through the host. Live service coverage depends
+on the satellite and Construct dispatchers. Snapshot fixtures never run Git.
+Scripted verification is not evidence that a live repository changed.
 
 Use git-diff-uncommitted, git-diff-split, git-diff-large, git-diff-empty,
 git-diff-find or git-review-comments with the desktop snapshot host.

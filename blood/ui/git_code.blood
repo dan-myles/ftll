@@ -42,9 +42,9 @@ priv fn patch_text(mut v: ui.View<Msg>, text: str, x: f32, y: f32, font: ui.Font
 priv fn patch_code(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, source: str, language: str, line: PatchLine, y: f32) {
     let font = ftll.design.code_font(t, .Plain)
     let text = source[line.start..line.end]
-    let x = ftll.design.SPACE_X2 - r.horizontal
+    let origin = ftll.design.SPACE_X2
     if line.kind == .Hunk || line.kind == .Note {
-        patch_text(mut v, text, x, y, font, t.ink3)
+        patch_text(mut v, text, origin, y, font, t.ink3)
         return
     }
     let spans = patch_tokens(text, language)
@@ -54,23 +54,32 @@ priv fn patch_code(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, so
         marks = word_marks(text, source[other.start..other.end], spans, language)
     }
     let cell = v.measure_text("0", font)
+    let cols = if r.columns == 0 { 4096 } else { r.columns }
+    let column: u64 = 0
+    let row: u64 = 0
+    let edge = patch_break(text, 0, cols)
     for i in 0..spans.len() {
         let span = spans[i]
-        let token = text[span.start..span.end]
-        let w = if token.contains("\t") { v.measure_text(token, font) } else {
-            let cols: u64 = 0
-            for pos in 0..token.len() { let c = token.byte(pos); if c < 128 || c >= 192 { cols += 1 } }
-            cols.to_f32() * cell
-        }
-        if x + w > 0.0 && span.tone != .Space {
-            if i < marks.len() && marks[i] {
-                let color = if line.kind == .Remove { t.failure } else { t.ok }
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h: font.line_height }, fill: color.with_alpha(0.24) })
+        let start = span.start
+        while start < span.end {
+            if start >= edge { row += 1; column = 0; edge = patch_break(text, start, cols) }
+            let py = y + row.to_f32() * font.line_height
+            if py > v.height() { return }
+            let stop = std.num.min(span.end, edge)
+            let token = text[start..stop]
+            let size: u64 = 0
+            for k in 0..token.len() { if token.is_char_boundary(k) { size += 1 } }
+            let x = origin + column.to_f32() * cell
+            if span.tone != .Space && py + font.line_height > 0.0 {
+                if i < marks.len() && marks[i] {
+                    let color = if line.kind == .Remove { t.failure } else { t.ok }
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: py, w: size.to_f32() * cell, h: font.line_height }, fill: color.with_alpha(0.24) })
+                }
+                patch_text(mut v, token, x, py, ftll.design.code_font(t, span.tone), ftll.design.code_ink(t, span.tone))
             }
-            patch_text(mut v, token, x, y, ftll.design.code_font(t, span.tone), ftll.design.code_ink(t, span.tone))
+            column += size
+            start = stop
         }
-        x += w
-        if x > v.width() { break }
     }
 }
 
@@ -83,17 +92,17 @@ fn PatchReader.at_row(r: PatchReader, row: u64, left: bool) -> Option<u64> {
 fn patch_column(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, s: str, left: bool, language: str) {
     let font = ftll.design.code_font(t, .Plain)
     let pitch = font.line_height
-    let first = (r.scroll / pitch).to_u64()
-    let end = std.num.min(r.count(), first + (v.height() / pitch).to_u64() + 2)
+    let first = r.locate((r.scroll / pitch).to_u64())
+    let end = std.num.min(r.count(), r.locate(((r.scroll + v.height()) / pitch).to_u64()) + 2)
     let width = v.width()
     let number = if r.count() >= 10000 { 50.0 } else { 40.0 }
     let gutter = if r.split { number } else { number * 2.0 }
     let clip = v.style(ui.Style { clip_children: true })
     v.row(if left { "before" } else { "after" }, ui.Box { h: .Fill, style: clip }) { mut v =>
         for row in first..end {
-            let y = row.to_f32() * pitch - r.scroll
+            let y = r.top(row).to_f32() * pitch - r.scroll
             let .Some(i) = r.at_row(row, left) else {
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y, w: width, h: pitch }, fill: t.well })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y, w: width, h: (r.top(row + 1) - r.top(row)).to_f32() * pitch }, fill: t.well })
                 continue
             }
             let line = r.index.lines[i]
@@ -101,7 +110,7 @@ fn patch_column(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, s: st
             let fill = if selected { t.text_select } else { match line.kind {
                 .Add => t.add_bg, .Remove => t.del_bg, .Hunk => t.well, _ => ui.Color.clear()
             } }
-            if fill.a > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y, w: width, h: pitch }, fill }) }
+            if fill.a > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y, w: width, h: (r.top(row + 1) - r.top(row)).to_f32() * pitch }, fill }) }
             if line.old > 0 && (!r.split || left) { patch_text(mut v, "${line.old}", 6.0, y, font, t.ink3) }
             if line.new > 0 && (!r.split || !left) { patch_text(mut v, "${line.new}", gutter - number + 6.0, y, font, t.ink3) }
         }
@@ -109,7 +118,7 @@ fn patch_column(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, s: st
         v.col("code", ui.Box { h: .Fill, style: clip }) { mut v =>
             for row in first..end {
                 let .Some(i) = r.at_row(row, left) else { continue }
-                patch_code(mut v, t, r, s, language, r.index.lines[i], row.to_f32() * pitch - r.scroll)
+                patch_code(mut v, t, r, s, language, r.index.lines[i], r.top(row).to_f32() * pitch - r.scroll)
             }
         }
     }

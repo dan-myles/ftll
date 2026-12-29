@@ -4,6 +4,7 @@ namespace ftll.ui
 pub enum GitScreen { Changes, Scope, History, Branches, Worktrees, Actions, Menu, Restore, Pulls }
 
 pub struct GitArea {
+    reviews: Reviews = Reviews {}
     workspace: GitWorkspace = GitWorkspace {}
     form: GitForm = GitForm {}
     proposal: Option<GitProposal> = .None
@@ -29,6 +30,7 @@ pub enum GitMsg {
     Scope(ftll.protocol.DiffKind)
     Read(PatchMsg)
     Edit(GitEdit)
+    Review(ReviewMsg)
     Confirm
     Cancel
 }
@@ -51,24 +53,31 @@ priv fn git_load(mut app: App, move scope: ftll.protocol.DiffKind) {
 
 priv fn git_bind(mut app: App) {
     if app.git.thread != app.thread.value || app.git.project != app.project_id.value {
-        app.git = GitArea { thread: app.thread.value.clone(), project: app.project_id.value.clone() }
+        let split = device_selection(app.preferences, "diffs.layout") == "split"
+        app.git = GitArea { reader: PatchReader { split }, thread: app.thread.value.clone(), project: app.project_id.value.clone() }
     }
 }
 
 priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) {
     git_bind(mut app)
     match move msg {
-        .Command(n) => cmds.send(.Navigate(Route { area: .Git, place: if n == 2 { .Page } else { .Panel }, path: if n == 2 { "pulls" } else { "changes" } }))
-        .Close(_) => { app.git.reader.dragging = false; app.git.proposal = .None }
+        .Command(n) => cmds.send(.Navigate(Route { area: .Git, place: if n >= 2 { .Page } else { .Panel }, path: if n == 2 { "pulls" } else if n == 3 { "issues" } else { "changes" } }))
+        .Close(_) => {
+            app.git.reader.dragging = false
+            app.git.proposal = .None
+            app.git.reviews.verifying = .None
+            if app.git.sent.is_none() { app.git.pending = .None }
+        }
         _ if app.git.pending.is_some() => ()
         .Cancel => app.git.proposal = .None
         .Confirm => {
             let .Some(proposal) = std.mem.replace(mut app.git.proposal, .None) else { return }
-            app.git.sent = .Some(proposal.command.clone())
-            git_send(mut app, move proposal.command)
+            review_confirm(mut app, move proposal.command)
         }
         _ if app.git.proposal.is_some() => ()
         .Edit(edit) => git_edit(mut app, move edit)
+        .Review(action) => review_update(mut app, move action)
+        .Open(route) if route.path == "pulls" || route.path == "issues" => review_list(mut app, route.path == "issues", 0)
         .Open(_) => git_load(mut app, .Uncommitted)
         .Scope(scope) => git_load(mut app, move scope)
         .Show(screen) => {
@@ -88,6 +97,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
 }
 
 priv fn git_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
+    if app.git.screen == .Pulls { reviews_view(app, mut v, place); return }
     let t = app.theme
     let g = app.git
     v.col("git", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, bg: .Some(t.base) }) }) { mut v =>
@@ -95,6 +105,7 @@ priv fn git_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
             ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_DIFF, t.ink2)
             git_button(mut v, t, "changes", "Changes", .Scope(g.scope.clone()))
             git_button(mut v, t, "menu", "Git", .Show(.Menu))
+            icon_button(mut v, t, "pulls", ftll.design.GLYPH_GIT_PULL_REQUEST, "Pull requests", .Git(.Command(2)))
             v.spacer("gap", .Fill, .Hug)
             icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Find in diff", .Git(.Read(.Find)))
             git_button(mut v, t, "reload", "↻", .Scope(g.scope.clone()))
@@ -114,14 +125,33 @@ priv fn git_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
 }
 
 priv fn git_area_commands(_app: App, mut entries: Vec<CommandEntry>) {
+    entries.push(CommandEntry { id: "pulls.show", title: "Pull requests", command: .Area(.Git, 2) })
+    entries.push(CommandEntry { id: "issues.show", title: "Repository issues", command: .Area(.Git, 3) })
     entries.push(CommandEntry { id: "git.changes", title: "Show changes", command: .Area(.Git, 1), chord: 'g', shift: true, shortcut: "⇧⌘G" })
 }
 
-priv fn git_area_scene(name: str, dark: bool) -> Option<App> { git_scene(name, dark) }
+priv fn git_area_scene(name: str, dark: bool) -> Option<App> {
+    if review_scene(name, dark) is .Some(screen) { return .Some(move screen) }
+    git_scene(name, dark)
+}
 
 priv fn git_area_receive(mut app: App, input: AreaInput) {
     git_bind(mut app)
     match input {
+        .Git(thread, status) if thread == app.thread => {
+            if app.git.workspace.status is .Some(old) {
+                if status.at < old.at { return }
+                if old.head != status.head || old.branch != status.branch || old.workspace != status.workspace || old.upstream != status.upstream {
+                    app.git.proposal = .None
+                    app.git.form.preview = .None
+                    app.git.form.hooks = .None
+                    app.git.workspace.plan = .None
+                    if app.git.pending.is_none() && app.git.screen != .Pulls { app.git.error = "Checkout changed. Refresh before continuing." }
+                }
+            }
+            app.git.workspace.current = status.branch.clone() ?? "Detached HEAD"
+            app.git.workspace.status = .Some(status.clone())
+        }
         .Thread(snapshot) if snapshot.thread.id == app.thread => {
             app.git.workspace.checkout = snapshot.thread.workspace.clone()
             app.git.workspace.linked = snapshot.thread.pr.clone()
@@ -129,6 +159,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
         }
         .Failed(id, reason) if app.git.pending == .Some(id) => {
             app.git.pending = .None
+            app.git.reviews.verifying = .None
             app.git.sent = .None
             app.git.form.hooks = .None
             app.git.error = reason.clone()
@@ -141,6 +172,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
         .Reply(id, reply) if app.git.pending == .Some(id) => {
             app.git.pending = .None
             match reply {
+                _ if app.git.screen == .Pulls => pulls_reply(mut app, reply)
                 .Core(.Diff { diff }) if diff.kind == app.git.scope => {
                     app.git.reader.files = diff.files.clone()
                     if diff.blob is .Some(blob) {
@@ -157,6 +189,13 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
 }
 
 priv fn git_area_apply(mut app: App, event: ftll.protocol.Event) {
+    if event is .Core(.ThreadWorktreeParked { thread, branch }) && thread == app.thread {
+        if app.git.workspace.checkout is .Some(w) {
+            let next = w.clone()
+            next.parked = branch.clone()
+            app.git.workspace.checkout = .Some(move next)
+        }
+    }
     if event is .Core(.ThreadPrLinked { thread, pr }) && thread == app.thread { app.git.workspace.linked = .Some(pr.clone()) }
     if event is .Core(.ThreadPrUpdated { thread, pr }) && thread == app.thread { app.git.workspace.linked = .Some(pr.clone()) }
     if event is .Core(.ThreadPrUnlinked { thread }) && thread == app.thread { app.git.workspace.linked = .None }
@@ -166,5 +205,10 @@ priv fn git_area_apply(mut app: App, event: ftll.protocol.Event) {
     }
 }
 
-priv fn git_area_prepare(mut _app: App, _host: u64, _width: f32, _height: f32) -> bool { false }
+priv fn git_area_prepare(mut app: App, _host: u64, width: f32, _height: f32) -> bool {
+    let review = app.git.screen == .Pulls
+    let space = if review { width - review_list_width(width + (if app.sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 })) - ftll.design.SPACE_X8 - 1.0 } else { std.num.min(width, ftll.design.SIZE_PANEL) }
+    let font = ftll.design.code_font(app.theme, .Plain)
+    patch_reflow(mut app.git.reader, space, font)
+}
 priv fn git_area_window(mut _app: App, mut _window: ui.Window) -> bool { false }
