@@ -1,0 +1,15 @@
+namespace ftll.construct
+
+test "a replayed pause cannot undo a later resume or advance its revision" {
+    provide { ftll.store.Sqlite, std.sys.Host } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO hubs(project,updated) VALUES('p',0)")?
+        let project = ftll.protocol.ProjectId { value: "p" }
+        pause_hub(db, "a", project, true, 0, 1)?
+        pause_hub(db, "b", project, false, 1, 2)?
+        pause_hub(db, "a", project, true, 0, 3)?
+        assert db.integer("SELECT pause_revision FROM hubs WHERE paused=0", [])? == 2
+        assert db.last_seq()? == 2
+    }
+}

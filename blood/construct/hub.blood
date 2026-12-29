@@ -1,0 +1,177 @@
+namespace ftll.construct
+
+pub struct PastWake {
+    pub at: i64
+    pub sources: Vec<ftll.protocol.ThreadId>
+}
+
+pub struct WakeSource {
+    pub thread: ftll.protocol.ThreadId
+    pub name: str
+}
+
+priv const HOUR_MS: i64 = 3600000
+
+pub fn check_churn(past: Vec<PastWake>, sources: Vec<WakeSource>, now: i64, per_hour: u32) -> Option<ftll.protocol.hub.project.Alert> {
+    let oldest = now
+    let count: u64 = 0
+    for wake in past {
+        if wake.at > now - HOUR_MS {
+            if count == 0 || wake.at < oldest { oldest = wake.at }
+            count += 1
+        }
+    }
+    if count >= per_hour.to_u64() {
+        return .Some(ftll.protocol.hub.project.Alert {
+            kind: .Hourly, at_: now, until: .Some(oldest + HOUR_MS),
+            message: "It woke $count times in the last hour, its limit, so it rests until the hour turns."
+        })
+    }
+    for source in sources {
+        let recent: u64 = 0
+        for wake in past {
+            if wake.at > now - 180000 && wake.sources.contains(source.thread) { recent += 1 }
+        }
+        if recent >= 5 {
+            return .Some(ftll.protocol.hub.project.Alert {
+                kind: .Churn, at_: now, until: .Some(now + 300000),
+                message: "${source.name} woke it $recent times in 3 minutes, so it's paused for 5 minutes."
+            })
+        }
+    }
+    .None
+}
+
+pub fn failure_alert(failures: u32, now: i64) -> Option<ftll.protocol.hub.project.Alert> {
+    if failures < 5 { return .None }
+    .Some(ftll.protocol.hub.project.Alert {
+        kind: .Failures, at_: now, message: "Its last $failures turns failed, so it stopped until you resume it."
+    })
+}
+
+pub enum Rotate { Age, Fallback(str) }
+
+pub fn rotation_due(settings: ftll.protocol.hub.project.Settings, turns: u32, started: i64, model: Option<str>, failures: u32, now: i64) -> Option<Rotate> {
+    let fallback = settings.fallback_model.clone() ?? "opencode/big-pickle"
+    if failures >= 3 && model != .Some(fallback.clone()) { return .Some(.Fallback(move fallback)) }
+    let hours = (settings.rotate_hours ?? 24).to_i64() * HOUR_MS
+    if turns >= (settings.rotate_turns ?? 40) || now - started >= hours { return .Some(.Age) }
+    .None
+}
+
+pub fn status_word(status: ftll.protocol.ThreadStatus) -> str {
+    match status {
+        .Idle => "idle"
+        .Running => "running"
+        .NeedsApproval => "waiting for the user's approval"
+        .NeedsInput => "waiting for the user's answer"
+        .Failed => "failed"
+        .Interrupted => "interrupted"
+    }
+}
+
+pub struct Previous { pub thread: str, pub turns: u32 }
+
+pub fn rotation_brief(project: str, settings: ftll.protocol.hub.project.Settings, previous: Option<Previous>, workers: Vec<ftll.protocol.hub.project.Worker>) -> str {
+    let text = "<ftll-rotation>\nYou are the orchestrator of project \"$project\", continuing in a fresh session."
+    if previous is .Some(last) {
+        text.push(" The last one, thread ${last.thread}, reached ${last.turns} turns; read it with ftll_thread (read) if you need its details.")
+    }
+    let goal = (settings.goal.clone() ?? "").trim()
+    if goal.is_empty() {
+        text.push("\nGoal: none set yet. Ask the user what this project is working toward.\n")
+    } else { text.push("\nGoal: $goal\n") }
+    if workers.is_empty() {
+        text.push("Workers: none launched yet.\n")
+    } else {
+        text.push("Workers you launched:\n")
+        for i in 0..std.num.min(workers.len(), 20) {
+            let worker = workers[i]
+            let location = match worker.machine { .Some(m) => " on ${m.value}", .None => "" }
+            text.push("- ${worker.thread.value} \"${worker.title}\"$location: ${status_word(worker.status)}\n")
+        }
+        if workers.len() > 20 { text.push("- and ${workers.len() - 20} more: call ftll_thread (list).\n") }
+    }
+    text.push("Open tasks: none on the Board yet. Unread for the user: nothing.\n</ftll-rotation>\n")
+    text
+}
+
+pub fn pause_hub(db: ftll.store.Db, request: str, project: ftll.protocol.ProjectId, paused: bool, expected: u64, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.integer("SELECT count(*) FROM hub_pause_receipts WHERE request=?1", [.Text(request.clone())])? > 0 {
+        db.commit()?
+        return
+    }
+    let rows = db.query("SELECT paused,pause_revision FROM hubs WHERE project=?1 AND enabled=1", [.Text(project.value.clone())])?
+    if rows.is_empty() { fail Rejected { code: "bad_request", message: "Start this project's swarm first." } }
+    if (rows[0][0].integer()? != 0) != paused {
+        let revision = rows[0][1].integer()?
+        if revision < 0 || revision.to_u64() != expected {
+            fail Rejected { code: "conflict", message: "This swarm changed. Check its status and try again." }
+        }
+        let event = ftll.protocol.hub.Event.PauseChanged { project: project.clone(), paused, revision: expected + 1 }
+        append_event(db, now, std.json.encode(event))?
+        let _ = db.execute("UPDATE hubs SET paused=?2,pause_revision=pause_revision+1,updated=?3 WHERE project=?1",
+            [.Text(project.value.clone()), .Integer(if paused { 1 } else { 0 }), .Integer(now)])?
+    }
+    let _ = db.execute("INSERT INTO hub_pause_receipts VALUES(?1,?2)", [.Text(request.clone()), .Integer(now)])?
+    let _ = db.execute("DELETE FROM hub_pause_receipts WHERE at<?1", [.Integer(now - 7 * DAY_MS)])?
+    db.commit()?
+}
+
+pub fn reorder_hubs(db: ftll.store.Db, projects: Vec<ftll.protocol.ProjectId>, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    if projects.len() > 500 { fail Rejected { code: "bad_request", message: "At most 500 swarms at once" } }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let rest = db.strings("SELECT project FROM hubs ORDER BY rank IS NULL,rank,project", [])?
+    let order: Vec<ftll.protocol.ProjectId> = []
+    for project in projects {
+        if rest.contains(project.value) && !order.contains(project) { order.push(project.clone()) }
+    }
+    for name in rest {
+        let project = ftll.protocol.ProjectId { value: name.clone() }
+        if !order.contains(project) { order.push(move project) }
+    }
+    let changed = false
+    for i in 0..order.len() {
+        if db.integer("SELECT rank IS NOT ?2 FROM hubs WHERE project=?1", [.Text(order[i].value.clone()), .Integer(i.to_i64())])? != 0 {
+            changed = true
+            break
+        }
+    }
+    if changed {
+        for i in 0..order.len() {
+            let _ = db.execute("UPDATE hubs SET rank=?2,updated=?3 WHERE project=?1", [.Text(order[i].value.clone()), .Integer(i.to_i64()), .Integer(now)])?
+        }
+        append_event(db, now, std.json.encode(ftll.protocol.hub.Event.Reordered { projects: order }))?
+    }
+    db.commit()?
+}
+
+pub fn hub_metrics(db: ftll.store.Db, project: str, now: i64) -> ftll.protocol.hub.project.Metrics needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let usage: Vec<ftll.protocol.hub.project.RoleUsage> = []
+    for row in db.query("SELECT role,runs,input,output,cost FROM hub_usage_totals WHERE project=?1
+        ORDER BY CASE role WHEN 'orchestrator' THEN 0 WHEN 'worker' THEN 1 WHEN 'delegate' THEN 2 WHEN 'dream' THEN 3 ELSE 4 END", [.Text(project.clone())])? {
+        let role: Option<ftll.protocol.hub.project.UsageRole> = match row[0].text()? {
+            "orchestrator" => .Some(.Orchestrator)
+            "worker" => .Some(.Worker)
+            "delegate" => .Some(.Delegate)
+            "dream" => .Some(.Dream)
+            _ => .None
+        }
+        let .Real(cost) = row[4] else { fail .Invalid }
+        usage.push(ftll.protocol.hub.project.RoleUsage {
+            role, runs: row[1].integer()?.to_u32(), input: row[2].integer()?.to_u64(), output: row[3].integer()?.to_u64(), cost
+        })
+    }
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(now - DAY_MS)]
+    ftll.protocol.hub.project.Metrics {
+        wakes_day: db.integer("SELECT count(*) FROM hub_wakes WHERE project=?1 AND at>?2", args)?.to_u32(),
+        finished_day: db.integer("SELECT count(*) FROM hub_inbox WHERE project=?1 AND at>?2 AND kind IN ('thread_completed','thread_failed')", args)?.to_u32(),
+        failed_day: db.integer("SELECT count(*) FROM hub_inbox WHERE project=?1 AND at>?2 AND kind='thread_failed'", args)?.to_u32(),
+        tasks_open: db.integer("SELECT count(*) FROM board_tasks WHERE project=?1 AND status IN ('todo','in_progress','in_review')", [.Text(project.clone())])?.to_u32(),
+        tasks_done: db.integer("SELECT count(*) FROM board_tasks WHERE project=?1 AND status='done'", [.Text(project.clone())])?.to_u32(),
+        usage
+    }
+}
