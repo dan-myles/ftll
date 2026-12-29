@@ -121,15 +121,15 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
             "ob-import" | "ob-import-done" | "ob-import-copying" | "ob-import-empty" => {
                 ob.step = .Import
                 if name != "ob-import-empty" { ob.found = example_scan().found }
-                ob.chosen = [item.item.clone() for item in ob.found]
-                if name == "ob-import-copying" { ob.busy = "Copying your setup" }
-                if name == "ob-import-done" { ob.imported = .Some(ftll.protocol.setup.Imported { loadout: "imported", items: ob.chosen.clone() }) }
+                ob.chosen = [item.item.clone() for item in ob.found if item.source != .Codex]
+                if name == "ob-import-copying" { ob.copying = true; ob.busy = "Copying your setup" }
+                if name == "ob-import-done" { ob.imported = .Some(ftll.protocol.setup.Imported { loadout: "imported", items: ob.chosen.clone(), stored: ["GITHUB_TOKEN"] }) }
             }
             "ob-tools" | "ob-tools-installing" => {
                 ob.step = .Tools
                 if name == "ob-tools-installing" { ob.busy = "Installing Executor…" }
             }
-            "ob-project" | "ob-project-chosen" => { ob.step = .Project; if name == "ob-project-chosen" { ob.repo = "dan-myles/ftll" } }
+            "ob-project" | "ob-project-chosen" => { ob.step = .Project; if name == "ob-project-chosen" { ob.repo = "dan-myles/ftll"; ob.project = "ftll"; app.preferences.device.put("worktrees.new_threads", .Global, .Some(.Str { value: "worktree" })) } }
             "ob-machines-lan" | "ob-machines" | "ob-machines-pairing" | "ob-machines-joined" => {
                 ob.step = .Machines
                 ob.lan = name != "ob-machines"
@@ -158,9 +158,25 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
             _ => return .None
         }
     }
+    app.machines.fixture = true
     app.preferences.accounts_loaded = true
     app.preferences.construct = "Iris"
     app.preferences.local = ob.here && ob.step != .Welcome
     app.preferences.setup = move ob
     .Some(move app)
+}
+
+// The scripted service has no streaming fleet subscription. Carry the
+// two hosts in the join receipt into the existing Machines scene.
+priv fn scripted_join_map(mut app: App, name: str) -> bool {
+    if !app.machines.fixture || name.is_empty() { return false }
+    let .Some(map) = machines_area_scene("machines-map-quiet", app.theme.dark) else { return false }
+    let .Some(fleet) = map.machines.fleet else { return false }
+    fleet.machines.retain { entry => entry.machine.id.value == "iris" || entry.machine.id.value == "studio" }
+    if fleet.machines.len() != 2 { return false }
+    fleet.machines[1].machine.name = name.clone()
+    fleet.machines[1].machine.id.value = name.clone()
+    app.machines = MachinesArea { fixture: true, page: .Map, active: true, fleet: .Some(move fleet) }
+    app.nav.page = .Some(Route { area: .Machines, path: "map" })
+    true
 }

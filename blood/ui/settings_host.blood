@@ -181,7 +181,7 @@ pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply)
             app.preferences.construct = ""
             app.preferences.setup = Onboarding { open: true }
         }
-        .Completed if wait is .Login => app.preferences.setup.login = false
+        .Completed if wait is .Login => { after_setup_login(mut app.preferences); send_settings(mut app) }
         .Completed if wait is .Install => {
             app.preferences.host.installed = true
             app.preferences.mac = MacReview {}

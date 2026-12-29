@@ -1,0 +1,53 @@
+namespace ftll.ui
+
+priv fn setup_worktree(p: Preferences) -> bool {
+    p.device.resolve("worktrees.new_threads", .None, .None).value.as_str() == .Some("worktree")
+}
+
+// A saved progress fact predates the window. Match the oldest project
+// with that name, as the reference does after a restart.
+priv fn resume_project(mut ob: Onboarding, projects: Vec<ftll.protocol.Project>) {
+    if !ob.open || !ob.here || ob.project_id.is_some() || (ob.step != .Machines && ob.step != .Done) { return }
+    let fact = for item in ob.facts { if item.step == .Project { break item.text.clone() } } else { return }
+    let oldest = std.i64.MAX
+    for project in projects {
+        if fact != "${project.name} is the first project" || project.created_at >= oldest { continue }
+        oldest = project.created_at
+        ob.project_id = .Some(project.id.clone())
+        ob.project = project.name.clone()
+        ob.repo = if project.repo is .Some(key) { key.short() } else { project.name.clone() }
+    }
+}
+
+priv fn first_project_thread(mut app: App) {
+    if !app.preferences.local || !app.preferences.setup.here || app.side.opening.is_some() { return }
+    let .Some(project) = std.mem.replace(mut app.preferences.setup.project_id, .None) else { return }
+    let workspace: ftll.protocol.WorkspaceChoice = if setup_worktree(app.preferences) { .NewWorktree {} } else { .Local }
+    let serial = area_request(mut app, .Side, .Core(.ThreadCreate { project, workspace }))
+    app.side.opening = .Some(serial)
+}
+
+priv fn setup_repository(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, form_width: f32) -> str {
+    let ob = p.setup
+    if ob.project.is_empty() {
+        setup_copy(t, mut v, form_width, "Choose a project.", "Add a GitHub repository to open your first thread when setup finishes. You can also add one later.")
+        ftll.design.label(mut v, t, "label", "GitHub repository", ftll.design.TEXT_UI, t.ink2)
+        ftll.design.field(mut v, t, "repo", "owner/name or https://github.com/owner/name", ob.repo, |move s| setup_msg(.Repo(move s)))
+        v.describe_label("GitHub repository")
+        v.on_key(.Enter, ui.Mods {}, setup_msg(.Next))
+        return "Add repo"
+    }
+    let worktree = setup_worktree(p)
+    let detail = if worktree { "Each new thread gets its own worktree. Choose “In the checkout” to work directly in the repository instead." }
+        else { "Threads work in the checkout itself, on whatever is checked out." }
+    setup_copy(t, mut v, form_width, "Set up ${ob.project}.", detail)
+    ftll.design.rule(mut v, t, "before")
+    ftll.design.label(mut v, t, "label", "GitHub repository", ftll.design.TEXT_UI, t.ink2)
+    ftll.design.paragraph(mut v, t, "repo", ob.repo, t.ink, ftll.design.TEXT_CODE)
+    ftll.design.rule(mut v, t, "after")
+    ftll.design.label(mut v, t, "new", "New threads", ftll.design.TEXT_UI, t.ink2)
+    ftll.design.segmented(mut v, t, "workspace", ["In a worktree", "In the checkout"], if worktree { 0 } else { 1 },
+        ftll.design.SIZE_MACHINE, |i| setup_msg(.Workspace(i == 0)))
+    if p.host.saving { ftll.design.label(mut v, t, "saving", "Saving changes…", ftll.design.TEXT_UI, t.ink2) }
+    "Use ${ob.project}"
+}

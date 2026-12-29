@@ -20,6 +20,7 @@ pub enum SetupWait {
 }
 
 priv fn ask_setup(mut p: Preferences, move command: ftll.protocol.Command, wait: SetupWait, move label: str) {
+    p.setup.copying = wait is .Apply
     p.setup.busy = move label
     p.remote.queue(move command, .Setup(wait))
 }
@@ -130,10 +131,14 @@ priv fn advance_setup(mut p: Preferences, skip: bool) {
             else { ask_setup(mut p, .Executor(.Configure { mode: .Managed }), .Configure, "Configuring Executor") }
         }
         .Project => {
-            if skip { save_setup(mut p, "No project yet"); return }
-            let url = p.setup.repo.trim()
-            if url.is_empty() { p.error = "Enter a repository URL or owner/name."; return }
-            if url.contains("@") && url.contains("://") { p.error = "Remove credentials from the repository URL."; return }
+            if p.host.saving { return }
+            if skip { p.setup.project = ""; p.setup.project_id = .None; save_setup(mut p, "No project yet"); return }
+            if !p.setup.project.is_empty() {
+                let text = "${p.setup.project} is the first project"
+                save_setup(mut p, move text)
+                return
+            }
+            let .Some(url) = ftll.protocol.github_url(p.setup.repo) else { p.error = "Enter a repository URL or owner/name."; return }
             ask_setup(mut p, .Placement(.RepoAdd { url }), .Project, "Adding project")
         }
         .Machines => {
@@ -156,6 +161,7 @@ priv fn setup_result(mut p: Preferences, wait: SetupWait, reply: ftll.protocol.R
         enter_setup(mut p, progress)
         return
     }
+    p.setup.copying = false
     p.setup.busy = ""
     if !p.setup.open || !p.setup.here || !p.local { return }
     match reply {
@@ -176,12 +182,15 @@ priv fn setup_result(mut p: Preferences, wait: SetupWait, reply: ftll.protocol.R
         .Setup(.Imported { imported }) if wait is .Apply => p.setup.imported = .Some(imported.clone())
         .Executor(.Status { status }) if wait is .Configure && status.mode is .Managed =>
             ask_setup(mut p, .Executor(.Install), .Install, "Installing Executor")
-        .Executor(.Status { status }) if wait is .Install && status.mode is .Managed && status.version.is_some() =>
+        .Executor(.Status { status }) if wait is .Install && status.state == .Unreachable =>
+            p.error = status.detail.clone() ?? "Executor is installed but is not responding."
+        .Executor(.Status { status }) if wait is .Install && status.mode is .Managed && status.version.is_some() && status.state != .Off && status.state != .NotInstalled =>
             ask_setup(mut p, .Config(.Assign { assignment: ftll.protocol.config.Assignment { loadout: "executor", scope: .Global } }), .Assign, "Assigning Executor")
         .Config(.Changed { .. }) if wait is .Assign => save_setup(mut p, "Executor holds your tools")
         .Core(.Project { project }) if wait is .Project => {
+            p.setup.repo = if project.repo is .Some(key) { key.short() } else { project.name.clone() }
             p.setup.project = project.name.clone()
-            save_setup(mut p, "${project.name} is the first project")
+            p.setup.project_id = .Some(project.id.clone())
         }
         .Core(.Network { network }) if wait is .Network || wait is .Lan => {
             p.setup.fixed = network.reach_fixed.clone() ?? ""

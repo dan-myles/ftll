@@ -315,7 +315,14 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
                 }
             }
         }
-        .Onboard(event) => onboarding_update(mut p, move event)
+        .Onboard(event) => {
+            let was_open = p.setup.open
+            onboarding_update(mut p, move event)
+            if was_open && !p.setup.open && !p.remote.live && p.setup.map_after_setup {
+                p.setup.map_after_setup = false
+                if !scripted_join_map(mut app, p.setup.joined) { cmds.send(.Navigate(Route { area: .Machines, path: "map" })) }
+            }
+        }
         .Open => { p.open = true
             let page = p.page
             p.select(page)

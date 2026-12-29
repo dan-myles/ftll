@@ -3,6 +3,8 @@ namespace ftll.ui
 pub struct Onboarding {
     open: bool = false
     folder: Option<str> = .None
+    copying: bool = false
+    project_id: Option<ftll.protocol.ProjectId> = .None
     scanned: bool = false
     launch: bool = false
     wind: Option<ftll.design.Art> = .None
@@ -30,6 +32,8 @@ pub struct Onboarding {
     managed: bool = true
     repo: str = ""
     project: str = ""
+    map_after_setup: bool = false
+    tour_after_login: bool = false
     login: bool = false
     start: bool = true
     facts: Vec<ftll.protocol.setup.Fact> = []
@@ -40,6 +44,11 @@ pub struct Onboarding {
 }
 
 pub enum SetupAction {
+    Leave
+    Rescan
+    StopWaiting
+    Another
+    Workspace(bool)
     Begin
     DismissLaunch
     Back
@@ -99,6 +108,16 @@ priv fn settle_step(mut p: Preferences, move text: str) needs { Client } fails {
     setup_step(mut p, saved.step)?
 }
 
+priv fn after_setup_login(mut p: Preferences) {
+    p.setup.login = false
+    if p.setup.tour_after_login {
+        p.setup.tour_after_login = false
+        p.setup.tour = .Some(0)
+        p.setup.artwork.clear()
+        p.setup.strand = .None
+    } else if p.setup.map_after_setup && p.remote.live { save_setup(mut p, "", true) }
+}
+
 priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unavailable } {
     if p.setup.tour is .Some(i) {
         if i + 1 < tour_pages().len() && !skip { p.setup.tour = .Some(i + 1); return }
@@ -134,6 +153,9 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
     if p.setup.step == .Machines && !skip && !p.setup.waiting && p.setup.joined.is_empty() && (p.setup.lan || p.setup.fixed.is_empty()) {
         onboarding_update(mut p, .AddMachine)
         return
+    }
+    if p.setup.step == .Machines {
+        p.setup.map_after_setup = !p.setup.tour_after_login && !p.setup.joined.is_empty()
     }
     if p.remote.live && p.setup.here && p.local && !p.setup.login {
         advance_setup(mut p, skip)
@@ -215,12 +237,16 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
             } else { settle_step(mut p, "Tools stay per machine")? }
         }
         .Project => {
-            if skip { settle_step(mut p, "No project yet")?; return }
-            let url = p.setup.repo.trim()
-            if url.is_empty() { fail Unavailable { reason: "Enter a repository URL or owner/name." } }
+            if p.host.saving { return }
+            if skip { p.setup.project = ""; p.setup.project_id = .None; settle_step(mut p, "No project yet")?; return }
+            if !p.setup.project.is_empty() {
+                let text = "${p.setup.project} is the first project"
+                settle_step(mut p, move text)?
+                return
+            }
+            let .Some(url) = ftll.protocol.github_url(p.setup.repo) else { fail Unavailable { reason: "Enter a repository URL or owner/name." } }
             let .Project(name) = setup_request(p, .Project(.RepoAdd { url }))? else { fail Unavailable { reason: "Project was not added." } }
             p.setup.project = name.clone()
-            settle_step(mut p, "$name is the first project")?
         }
         .Machines => {
             if p.setup.waiting && !skip {
@@ -239,8 +265,8 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
                     if p.host.active { p.setup.busy = "Setting up login"; p.host.ask(.Login, .Login); return }
                     let .Completed = setup_request(p, .Login)? else { fail Unavailable { reason: "FTLL could not start at login." } }
                 }
-                p.setup.login = false
-                return
+                after_setup_login(mut p)
+                if !p.setup.map_after_setup || p.remote.live { return }
             }
             if p.setup.here {
                 let progress = ftll.protocol.setup.Progress { step: .Done, finished: true, facts: p.setup.facts.clone() }
@@ -261,8 +287,37 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
         }
     }
     p.error = ""
-    if !p.setup.busy.is_empty() && !(action is .Back) { return }
+    if p.setup.copying && action is .Back { stop_import(mut p); return }
+    if !p.setup.busy.is_empty() && !(action is .Back || action is .StopWaiting) { return }
     match move action {
+        .StopWaiting => stop_import(mut p)
+        .Rescan => {
+            if p.setup.step != .Import || !p.setup.here || !p.local { return }
+            if p.remote.live { ask_setup(mut p, .Setup(.ImportScan { sources: ftll.protocol.setup.Source.all() }), .Scan, "Looking for agent setups") }
+            else { setup_step(mut p, .Import) catch { Unavailable { reason } => p.error = move reason } }
+        }
+        .Leave => {
+            if !p.setup.open || !p.local || !p.setup.here || p.setup.step == .Welcome || p.setup.step == .Done || p.host.saving { return }
+            if p.login.listing { login_update(mut p, .Cancel) }
+            clear_vault(mut p.vault)
+            clear_invitation(mut p.setup)
+            let _ = p.remote.latest.remove("invite")
+            if p.remote.live { save_setup(mut p, "", true); return }
+            let progress = ftll.protocol.setup.Progress { step: p.setup.step, finished: true, facts: p.setup.facts.clone() }
+            let result = try setup_request(p, .Setup(.Save { progress }))
+            if result is .Ok(.Setup(.Progress { progress: saved })) && saved.finished { p.setup.open = false }
+            else { p.error = "Setup was not saved." }
+        }
+        .Another => {
+            if p.setup.step != .Project || p.host.saving { return }
+            p.setup.repo = ""
+            p.setup.project = ""
+            p.setup.project_id = .None
+        }
+        .Workspace(worktree) => {
+            if p.setup.step != .Project || p.setup.project.is_empty() { return }
+            p.submit("worktrees.new_threads", .Some(.Str { value: if worktree { "worktree" } else { "local" } }))
+        }
         .DismissLaunch => { p.setup.launch = false; p.setup.wind = .None; p.setup.word = .None }
         .Begin => { clear_invitation(mut p.setup); p.host.generation += 1; clear_vault(mut p.vault); p.setup = Onboarding { open: true } }
         .Role(here) => p.setup.here = here
@@ -309,8 +364,15 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             else { p.setup.chosen.push(move item) }
         }
         .Start => p.setup.start = !p.setup.start
-        .Tour => p.setup.tour = .Some(0)
+        .Tour => {
+            if p.setup.step == .Machines && (p.setup.waiting || !p.setup.joined.is_empty()) {
+                p.setup.tour_after_login = true
+                setup_next(mut p, true) catch { Unavailable { reason } => p.error = move reason }
+            } else if p.setup.step == .Done && !p.setup.login { p.setup.tour = .Some(0) }
+        }
         .Back => {
+            p.setup.map_after_setup = false
+            p.setup.tour_after_login = false
             clear_invitation(mut p.setup)
             let _ = p.remote.latest.remove("invite")
             p.host.generation += 1
@@ -336,7 +398,10 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             else if !p.setup.here && p.setup.step == .Done { p.setup.step = .Welcome }
             else { p.setup.login = false; p.setup.step = p.setup.step.previous() }
         }
-        .Next => setup_next(mut p, false) catch { Unavailable { reason } => p.error = move reason }
+        .Next => {
+            if p.setup.step == .Machines { p.setup.tour_after_login = false }
+            setup_next(mut p, false) catch { Unavailable { reason } => p.error = move reason }
+        }
         .Skip => setup_next(mut p, true) catch { Unavailable { reason } => p.error = move reason }
     }
 }

@@ -61,3 +61,44 @@ priv fn import_rows(ob: Onboarding, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         for i in 0..ob.notes.len() { ftll.design.paragraph(mut v, t, "note-$i", ob.notes[i], t.ink2) }
     }
 }
+
+priv fn stop_import(mut p: Preferences) {
+    if !p.setup.copying { return }
+    let _ = p.remote.latest.remove("setup")
+    p.setup.copying = false
+    p.setup.busy = ""
+    p.error = "Stopped waiting. Whatever the construct already copied stays in the loadout."
+}
+
+priv fn copying_import(ob: Onboarding, t: ftll.design.Theme, mut v: ui.View<Msg>, form_width: f32) {
+    setup_copy(t, mut v, form_width, "Copying your setup…", "FTLL is importing the items you selected.")
+    ftll.design.label(mut v, t, "count", "Copying ${ob.chosen.len()} items", ftll.design.TEXT_UI, t.live)
+    v.col("copying", ui.Box {}) { mut v =>
+        for item in ob.found {
+            if !ob.chosen.contains(item.item) { continue }
+            ftll.design.rule(mut v, t, "before-${item.item}")
+            ftll.design.row(mut v, t, item.item, import_title(item), ftll.design.Row { meta: "Copying…", status: .Some(.Running), height: ftll.design.SIZE_ROW_TWO })
+        }
+    }
+}
+
+priv fn import_receipt(ob: Onboarding, receipt: ftll.protocol.setup.Imported, t: ftll.design.Theme, mut v: ui.View<Msg>, form_width: f32) {
+    setup_copy(t, mut v, form_width, "Your setup is ready.", "Review imported rules and tools in Settings at any time.")
+    let kinds = ["rule:", "mcp:", "agent:", "skill:"]
+    let labels = ["Project rules", "MCP servers", "Agents", "Skills"]
+    v.col("summary", ui.Box {}) { mut v =>
+        for i in 0..kinds.len() {
+            let count: u64 = 0
+            for item in receipt.items { if item.starts_with(kinds[i]) { count += 1 } }
+            if count == 0 { continue }
+            ftll.design.rule(mut v, t, "rule-$i")
+            ftll.design.row(mut v, t, "row-$i", labels[i], ftll.design.Row { status: .Some(.Done), meta: "$count", height: ftll.design.SIZE_ROW_TWO })
+        }
+        ftll.design.rule(mut v, t, "end")
+    }
+    ftll.design.paragraph(mut v, t, "loadout", "Every machine gets the ${receipt.loadout} loadout.", t.ink2, ftll.design.TEXT_UI)
+    if receipt.items.len() < ob.chosen.len() { ftll.design.paragraph(mut v, t, "changed", "Some selected items were no longer available. Scan again to check what changed.", t.ink2) }
+    let count = receipt.stored.len()
+    if count > 0 { ftll.design.paragraph(mut v, t, "encrypted", if count == 1 { "Your construct encrypted 1 secret." } else { "Your construct encrypted $count secrets." }, t.ink2, ftll.design.TEXT_UI) }
+    for name in receipt.unset { ftll.design.paragraph(mut v, t, name, "Add $name in Secrets.", t.ink2) }
+}

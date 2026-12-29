@@ -121,6 +121,7 @@ priv fn send_settings(mut app: App) {
 priv fn settings_receive(mut app: App, input: AreaInput) {
     if input is .Shell(snapshot) {
         app.preferences.remote.live = true
+        resume_project(mut app.preferences.setup, snapshot.projects)
         app.preferences.targets.retain { level => !(level is .Project) }
         for project in snapshot.projects { app.preferences.targets.push(.Project { project: project.id.clone() }) }
         settings_feeds(mut app)
@@ -183,11 +184,25 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
         if asked is .CheckInvitation { return }
         if asked is .Setup(.Resume) || asked is .FirstCatalog || asked is .FirstRead { return }
         if asked is .FirstWrite { app.preferences.remote.queue(.Settings(.Get), .Read) }
-        if asked is .Setup { app.preferences.setup.busy = "" }
+        if asked is .Setup { app.preferences.setup.busy = ""; app.preferences.setup.copying = false }
         app.preferences.error = if sensitive { "Could not confirm the change. Check the connection and try again." } else { reason.clone() }
         if asked is .Write { app.preferences.remote.queue(.Settings(.Get), .Read) }
     } else if input is .Reply(_, reply) {
+        let finishing = app.preferences.setup.open && app.preferences.setup.step == .Done && asked is .Setup(.Save(.Done, true))
         settings_result(mut app.preferences, asked, reply)
+        if asked is .Setup(.Resume) || asked is .Setup(.Started) { resume_project(mut app.preferences.setup, app.side.list.projects) }
+        if finishing && !app.preferences.setup.open {
+            first_project_thread(mut app)
+            if app.preferences.setup.map_after_setup {
+                app.preferences.setup.map_after_setup = false
+                leave_areas(mut app)
+                app.preferences.open = false
+                let route = Route { area: .Machines, path: "map" }
+                app.nav.page = .Some(route.clone())
+                let cmds = ui.Cmds.new<Msg>()
+                machines_area_update(mut app, .Open(move route), mut cmds)
+            }
+        }
     }
     send_settings(mut app)
 }

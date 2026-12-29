@@ -39,9 +39,9 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | onboarding/view.rs | onboarding_view, onboarding_tour | Keyboard, two columns and tour copy. Desktop mounts the art and animates launch. Tour transitions and strand motion differ. |
 | onboarding/view/accounts.rs | onboarding_view, settings_vault | Free, key, default, machine import and subscription paths. Remote sign-in and browser launch need end-to-end checks. |
 | onboarding/view/agent.rs | onboarding, onboarding_view | Checks, install, restart and retry. Progress presentation differs. |
-| onboarding/view/imports.rs | onboarding, onboarding_view | Scan, grouped selection, secret hints, apply and receipt. Conflict resolution and detailed review missing. |
-| onboarding/view/machine_step.rs | onboarding, onboarding_invite, onboarding_remote | Reads network policy, changes reach, requests a one-use link after a baseline roster, masks the command, checks expiry and follows new arrivals. QR, SSH and map handoff missing. Scripted scenes use a manual join check without an invitation. |
-| onboarding/view/project_step.rs | onboarding, onboarding_view | Repository entry and skip. Local folder selection and preview missing. |
+| onboarding/view/imports.rs | onboarding, onboarding_import, onboarding_view | Scan again, grouped selection, secret hints, copying, stop waiting and grouped receipt. Conflict resolution and detailed review missing. |
+| onboarding/view/machine_step.rs | onboarding, onboarding_invite, onboarding_remote | Reads network policy, changes reach, requests a one-use link after a baseline roster, masks the command, checks expiry and follows new arrivals. Map and tour choices follow the login decision. QR and SSH missing. Scripted scenes use a manual join check without an invitation. |
+| onboarding/view/project_step.rs | onboarding, onboarding_project, onboarding_remote | GitHub repository validation, review, add another, skip, confirmed workspace choice and first thread after setup confirmation. Live thread creation remains unverified. |
 | connection.rs | connection, connection_scenes | Route, status and card. The connection card stays over the shell. It shows route, latency, software when available and actions for Machines, Updates, pairing and reviewing disconnect. Live fingerprint and connection time missing. Pairing opens the role picker. |
 | connection/recovery.rs | connection | Retry, pause confirmation and generation-checked recovery timers. PauseConnecting and ForgetConstruct need desktop confirmation. Route repair incomplete. |
 | offline.rs | connection | Original request ID and 24-hour queue choice. Composer integration missing. |
@@ -57,7 +57,7 @@ The tour uses design.tour_picture and design.topology. The desktop reads setup_i
 
 ## Verification
 
-In a scripted native window, keyboard navigation covered role selection, local checks, free account, import, tools, skipping a project, login and remote approval. Settings search, a machine override, reset, a device switch and machine account import with Return and Command-Return were exercised. VoiceOver speech and every branch remain unverified. A temporary scripted client exercise checked rejection, late reads, successful writes and a mismatched reset. It also checked the local role guard, ignoring late doctor and discovery replies after Back, importing only a selected account and preserving the current theme until device confirmation. A scripted desktop window also covered fleet retry and log inspection with Tab and Space. Return enabled local access, requested a scripted invitation, checked the incoming machine and continued to login. The isolated client exercise checked stale attempts, invalid prices, independent price reset, preserved preference fields and failed language saves. The Rust workspace checks passed. In a native window the accessibility action All settings focused the directory field. Typing merge carried all five letters into settings search. Escape closed the connection card and masked sign-in sheet. A disposable reference Construct with OpenCode disabled opened role selection. With setup marked finished in that temporary database, the empty Home, command palette, General and search for merge worked in the live window. No models, accounts or real credentials were used. Security checks cover conditional answers, late cancellation, response replay and the local removal confirmation guard.
+In a scripted native window, keyboard navigation covered role selection, local checks, free account, import, tools, skipping a project, login and remote approval. Settings search, a machine override, reset, a device switch and machine account import with Return and Command-Return were exercised. VoiceOver speech and every branch remain unverified. A temporary scripted client exercise checked rejection, late reads, successful writes and a mismatched reset. It also checked the local role guard, ignoring late doctor and discovery replies after Back, importing only a selected account and preserving the current theme until device confirmation. A scripted desktop window also covered fleet retry and log inspection with Tab and Space. Return enabled local access, requested a scripted invitation, checked the incoming machine and continued to login. The isolated client exercise checked stale attempts, invalid prices, independent price reset, preserved preference fields and failed language saves. The Rust workspace checks passed. In a native window the accessibility action All settings focused the directory field. Typing merge carried all five letters into settings search. Escape closed the connection card and masked sign-in sheet. A disposable reference Construct with OpenCode disabled opened role selection. With setup marked finished in that temporary database, the empty Home, command palette, General and search for merge worked in the live window. No models, accounts or real credentials were used. Security checks cover conditional answers, late cancellation, response replay and the local removal confirmation guard. The 15 package checks include administrator validation for backup export and delayed sign-in. A temporary project exercise checked the first thread request after final confirmation and rejection of a late import receipt after Stop waiting. In a scripted window, the keyboard entered team/test, selected a new worktree and advanced to Machines. Escape stopped waiting for a scripted import and Return retried the six items and showed a grouped receipt. From the joined scene, Return then Command-period opened the map with Iris and forge. A separate delayed-reply exercise checked that the map waits for a confirmed finish and that choosing the tour opens its first page after the login decision.
 
 A temporary release runner at 1180 × 760 and 2× measured process CPU on Notifications, the longest schema page at 13 definitions. For 100 retained scroll events the 95th percentile was 0.390 ms and maximum 0.817 ms. For 100 typing events in attention.quiet_from the 95th percentile was 0.492 ms and maximum 0.598 ms. The next 100 idle turns produced zero draws. This sample does not bound arbitrary data-dependent lists or live workloads.
 
@@ -82,23 +82,23 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | conn-reconnecting | 10.34 | 11.78 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-relay | 8.7 | 9.92 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-relay-card | 10.03 | 11.38 | Sidebar, route card, thread fixtures and recovery banner |
-| ob-account-usage | 9.09 | 8.61 | Provider choices, subscription sheets, meter detail |
-| ob-accounts | 9.21 | 8.71 | Provider choices, subscription sheets, meter detail |
-| ob-accounts-browser | 6.44 | 5.97 | Provider choices, subscription sheets, meter detail |
-| ob-accounts-chatgpt | 6.19 | 6.0 | Provider choices, subscription sheets, meter detail |
-| ob-accounts-choose | 8.78 | 8.32 | Provider choices, subscription sheets, meter detail |
+| ob-account-usage | 9.11 | 8.63 | Provider choices, subscription sheets, meter detail |
+| ob-accounts | 9.23 | 8.73 | Provider choices, subscription sheets, meter detail |
+| ob-accounts-browser | 6.41 | 5.97 | Provider choices, subscription sheets, meter detail |
+| ob-accounts-chatgpt | 6.28 | 6.14 | Provider choices, subscription sheets, meter detail |
+| ob-accounts-choose | 8.8 | 8.34 | Provider choices, subscription sheets, meter detail |
 | ob-accounts-key | 7.32 | 7.01 | Provider choices, subscription sheets, meter detail |
 | ob-accounts-more | 8.64 | 8.45 | Provider choices, subscription sheets, meter detail |
-| ob-agent | 6.23 | 5.65 | Report rows, detail disclosure and progress |
-| ob-agent-checking | 7.42 | 6.84 | Report rows, detail disclosure and progress |
-| ob-agent-failed | 6.07 | 5.47 | Report rows, detail disclosure and progress |
-| ob-agent-fixing | 5.5 | 4.89 | Report rows, detail disclosure and progress |
-| ob-agent-missing | 6.31 | 5.72 | Report rows, detail disclosure and progress |
-| ob-agent-restart | 7.55 | 7.0 | Report rows, detail disclosure and progress |
-| ob-commander | 11.43 | 10.69 | Topology scale, background, title bar and copy |
+| ob-agent | 6.25 | 5.67 | Report rows, detail disclosure and progress |
+| ob-agent-checking | 7.44 | 6.86 | Report rows, detail disclosure and progress |
+| ob-agent-failed | 5.94 | 5.34 | Report rows, detail disclosure and progress |
+| ob-agent-fixing | 5.76 | 5.16 | Report rows, detail disclosure and progress |
+| ob-agent-missing | 6.63 | 6.05 | Report rows, detail disclosure and progress |
+| ob-agent-restart | 7.86 | 7.32 | Report rows, detail disclosure and progress |
+| ob-commander | 11.45 | 10.71 | Topology scale, background, title bar and copy |
 | ob-commander-join | 11.55 | 11.31 | Topology scale, background, title bar and copy |
 | ob-connect | 8.08 | 8.08 | Discovery, link entry and approval presentation |
-| ob-connect-asking | 8.05 | 7.95 | Discovery, link entry and approval presentation |
+| ob-connect-asking | 8.07 | 7.97 | Discovery, link entry and approval presentation |
 | ob-connect-busy | 6.25 | 6.02 | Discovery, link entry and approval presentation |
 | ob-connect-link | 6.82 | 6.91 | Discovery, link entry and approval presentation |
 | ob-connect-refused | 7.03 | 6.83 | Discovery, link entry and approval presentation |
@@ -109,19 +109,19 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-done-installing | 5.54 | 4.93 | Summary facts, login and tour actions |
 | ob-done-login | 7.16 | 6.55 | Summary facts, login and tour actions |
 | ob-done-one | 6.74 | 6.11 | Summary facts, login and tour actions |
-| ob-import | 9.23 | 9.11 | Switches, sample selection and note layout |
-| ob-import-copying | 8.36 | 8.21 | Switches, sample selection and note layout |
-| ob-import-done | 6.4 | 6.19 | Switches, sample selection and note layout |
-| ob-import-empty | 5.64 | 5.41 | Switches, sample selection and note layout |
+| ob-import | 9.22 | 9.1 | Switches, source notes and receipt spacing |
+| ob-import-copying | 5.97 | 5.8 | Switches, source notes and receipt spacing |
+| ob-import-done | 4.73 | 4.51 | Switches, source notes and receipt spacing |
+| ob-import-empty | 5.77 | 5.54 | Switches, source notes and receipt spacing |
 | ob-launch | 7.77 | 7.29 | Settled frame only, no reveal captured |
-| ob-machines | 7.22 | 6.66 | Link delivery, machine count and timing |
-| ob-machines-joined | 8.33 | 8.69 | Link delivery, machine count and timing |
-| ob-machines-lan | 5.86 | 5.27 | Link delivery, machine count and timing |
-| ob-machines-pairing | 7.19 | 6.8 | Link delivery, machine count and timing |
+| ob-machines | 7.13 | 6.57 | Link delivery, machine count and timing |
+| ob-machines-joined | 8.97 | 9.33 | Link delivery, machine count and timing |
+| ob-machines-lan | 6.21 | 5.62 | Link delivery, machine count and timing |
+| ob-machines-pairing | 7.35 | 6.94 | Link delivery, machine count and timing |
 | ob-paired | 5.93 | 5.72 | Topology scale, background, title bar and copy |
-| ob-project | 5.86 | 6.03 | Folder picker, repository state and copy |
-| ob-project-chosen | 6.24 | 6.32 | Folder picker, repository state and copy |
-| ob-tools | 9.15 | 9.26 | Executor explanations and progress |
+| ob-project | 4.69 | 4.43 | Repository field, workspace selector and copy |
+| ob-project-chosen | 4.07 | 3.85 | Repository field, workspace selector and copy |
+| ob-tools | 9.17 | 9.28 | Executor explanations and progress |
 | ob-tools-installing | 6.21 | 5.8 | Executor explanations and progress |
 | ob-tour-autopilot | 8.35 | 8.38 | Illustration position, notes, type and navigation |
 | ob-tour-brief | 14.11 | 13.82 | Illustration position, notes, type and navigation |
