@@ -133,12 +133,16 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
                 if app.files.feedback.request.is_none() { feedback_list(mut app, 0) }
                 return
             }
-            if route.path == "scripts" || route.path == "clone" {
+            let review = route.place == .Sheet && route.path.starts_with("restore/") && route.path.len() > 8
+            if review || route.path == "scripts" || route.path == "clone" {
                 let rev = app.files.scripts.revision + 1
                 let run: Option<ftll.protocol.RunId> = if app.files.thread == app.thread.value { app.files.scripts.run.clone() } else { .None }
                 let kept = if app.files.scripts.thread == app.thread.value { app.files.scripts.kept.clone() } else { "" }
                 app.files.scripts = ScriptPanel { thread: app.thread.value.clone(), revision: rev, cloning: route.path == "clone", run, kept }
-                script_action(mut app, rev, .Refresh, mut cmds)
+                if review {
+                    app.files.scripts.review = .Some(ftll.protocol.RunId { value: route.path[8..].clone() })
+                    script_action(mut app, rev, .Review, mut cmds)
+                } else { script_action(mut app, rev, .Refresh, mut cmds) }
                 return
             }
             if route.path == "search" || route.path == "config" || route.path == "result" { return }

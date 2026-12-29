@@ -141,6 +141,9 @@ priv fn conversation_column(app: App, mut v: ui.View<Msg>, chat: ftll.canvas.Box
                         ftll.design.icon(mut v, "copy", ftll.design.GLYPH_COPY, t.ink2, 14.0)
                         v.on_click(.Construct(.CopyReply))
                         v.describe_click_label("Copy reply")
+                        if !footer && app.run.is_none() && app.transcript.messages[last - 1].reply is .Some(run) {
+                            restore_choice(mut v, t, run)
+                        }
                         if app.transcript.anchor != app.transcript.head {
                             ftll.design.button(mut v, t, "quote", "Quote", .Quote)
                         }
@@ -361,4 +364,10 @@ priv fn conversation_grip(mut v: ui.View<Msg>, c: ConstructArea, chat: ftll.canv
             }
         }
     }
+}
+
+priv fn restore_choice(mut v: ui.View<Msg>, t: ftll.design.Theme, run: ftll.protocol.RunId) {
+    ftll.design.icon(mut v, "restore", ftll.design.GLYPH_UNDO_2, t.ink2, 14.0)
+    v.on_click(.Navigate(Route { area: .Files, place: .Sheet, path: "restore/${run.value}" }))
+    v.describe_click_label("Review files to restore before this turn")
 }

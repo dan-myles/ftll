@@ -123,6 +123,12 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             v.row("actions", ui.Box { h: .Fill, align: .Center }) { mut v =>
                 icon_button(mut v, theme, "copy", ftll.design.GLYPH_COPY, "Copy reply", .Voice(.Copy(i)))
                 icon_button(mut v, theme, "speak", ftll.design.GLYPH_VOLUME_2, "Read aloud", .Voice(.Read(i)))
+                if app.transcript.messages[i].reply is .Some(run) {
+                    restore_choice(mut v, theme, run)
+                    if app.construct.details is .Some(thread) && thread.id == app.thread {
+                        reply_facts(mut v, app.theme, app.construct.totals, run)
+                    }
+                }
             }
             return
         }

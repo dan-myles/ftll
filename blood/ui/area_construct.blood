@@ -311,7 +311,12 @@ priv fn construct_area_apply(mut app: App, event: ftll.protocol.Event) {
         add_detail(mut app.construct.totals, item)
     }
     if event is .Core(.RunStarted { run }) && run.thread == app.thread {
-        let _ = app.construct.totals.turns.insert(run.id.value.clone())
+        remember_turn(mut app.construct.totals, run)
+    }
+    if event is .Core(.RunFinished { thread, run, outcome_ }) && thread == app.thread {
+        if app.construct.totals.turns.lookup(run.value) is .Some(facts) {
+            app.construct.totals.turns.insert(run.value.clone(), TurnFacts { status: outcome_.status(), end: .Some(app.now_ms), ..facts })
+        }
     }
     if !app.construct.active && app.construct.queue_feed == 0 { return }
     match event {
@@ -395,7 +400,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
                 app.construct.details = .Some(snapshot.thread.clone())
                 visual_reset(mut app)
                 app.construct.totals = ThreadTotals {}
-                for run in snapshot.runs { let _ = app.construct.totals.turns.insert(run.id.value.clone()) }
+                for run in snapshot.runs { remember_turn(mut app.construct.totals, run) }
                 for item in snapshot.items {
                     visual_record(mut app, item)
                     add_detail(mut app.construct.totals, item)

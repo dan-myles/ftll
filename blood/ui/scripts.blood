@@ -6,6 +6,8 @@ priv struct ScriptPanel {
     pending: Option<u64> = .None
     scripts: Option<ftll.protocol.Scripts> = .None
     run: Option<ftll.protocol.RunId> = .None
+    review: Option<ftll.protocol.RunId> = .None
+    restored: bool = false
     plan: Option<ftll.protocol.RestorePlan> = .None
     excluded: Vec<str> = []
     kept: str = ""
@@ -43,6 +45,10 @@ pub enum ScriptAction {
     Init(ftll.protocol.ProjectId)
     Initialize(ftll.protocol.ProjectId)
     Poll
+}
+
+priv fn script_turn(s: ScriptPanel) -> Option<ftll.protocol.RunId> {
+    if s.review.is_some() { s.review.clone() } else { s.run.clone() }
 }
 
 priv fn script_request(mut app: App, move command: ftll.protocol.RepoCommand) {
@@ -119,7 +125,7 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
         .Stop(id) => .ScriptsStop { thread, script: id.clone() }
         .Pull => .GitPull { thread }
         .Review => {
-            let .Some(run) = app.files.scripts.run else { return }
+            let .Some(run) = script_turn(app.files.scripts) else { return }
             .GitRestorePlan { thread, run: run.clone() }
         }
         .Toggle(path) => {
@@ -172,12 +178,13 @@ priv fn script_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
         .Repo(.Clones { jobs }) => app.files.scripts.clones = jobs.clone()
         .Repo(.Clone { job }) => app.files.scripts.clones = [job.clone()]
         .Repo(.Pulled { pulled }) => app.files.scripts.note = if pulled.changed() { "Updated ${pulled.branch}" } else { "Already up to date" }
-        .Repo(.RestorePlan { plan }) if app.files.scripts.run == .Some(plan.run.clone()) => {
+        .Repo(.RestorePlan { plan }) if script_turn(app.files.scripts) == .Some(plan.run.clone()) => {
             app.files.scripts.plan = .Some(plan.clone())
             app.files.scripts.excluded.clear()
         }
         .Repo(.Restored { restored }) => {
             app.files.scripts.plan = .None
+            app.files.scripts.restored = true
             app.files.scripts.kept = restored.kept.clone()
             app.files.scripts.note = "Restored ${restored.files} files"
         }
@@ -195,7 +202,7 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
     let rev = state.revision
     v.col("scripts", ui.Box { gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X5) }) { mut v =>
         v.row("header", ui.Box { align: .Center }) { mut v =>
-            ftll.design.heading(mut v, t, "title", if state.cloning { "Clone repository" } else { "Scripts" })
+            ftll.design.heading(mut v, t, "title", if state.cloning { "Clone repository" } else if state.review.is_some() { "Restore files" } else { "Scripts" })
             v.spacer("fill", .Fill, .Hug)
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", .CloseArea(.Sheet))
         }
@@ -271,7 +278,10 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
                 if !state.kept.is_empty() { ftll.design.button(mut v, t, "undo", "Undo restore", .Files(.Script(rev, .Undo))) }
             }
         }
-        if !state.init && state.plan.is_none() {
+        if state.review.is_some() && state.plan.is_none() && state.pending.is_none() {
+            if state.restored && !state.kept.is_empty() { ftll.design.button(mut v, t, "undo-review", "Undo restore", .Files(.Script(rev, .Undo))) }
+            ftll.design.button(mut v, t, "retry-review", "Review again", .Files(.Script(rev, .Review)))
+        } else if !state.init && state.plan.is_none() && state.review.is_none() {
             ftll.design.button(mut v, t, "reload", "Refresh", .Files(.Script(rev, if state.choosing { .Repos } else { .Refresh })))
         }
     }
