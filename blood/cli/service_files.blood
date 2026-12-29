@@ -51,7 +51,7 @@ priv fn plist(spec: ServiceSpec) -> str {
 
 priv fn unit_quote(s: str, exec: bool) -> str {
     let value = s.replace("\\","\\\\").replace("\"","\\\"").replace("%","%%").replace("\n","\\n").replace("\t","\\t").replace("\r","\\x0d")
-    if exec { value = value.replace("$","$$") }
+    if exec { value = value.replace("$",r#"$$"#) }
     "\"$value\""
 }
 
@@ -73,14 +73,17 @@ priv fn unit(spec: ServiceSpec) -> str {
 }
 
 test "service ownership survives quoting on launchd and systemd" {
-    let argv: Vec<str> = [r#"/a %s/ftll"#,"up","--name",r#"a<&"'$HOME\a"#]
-    let data = "/data 100% & stuff"
+    let argv: Vec<str> = [r#"/a %s/$bin/ftll"#,"up","--name",r#"a<&"'$HOME\a"#]
+    let data = r#"/data 100% & $HOME"#
     let log = "$data/logs/dev.ftll.up.log"
     let env: Map<str,str> = Map.new()
     env.insert("FTLL_DATA_DIR",data.clone())
     env.insert("FTLL_SERVICE_LOG",log.clone())
     let spec = ServiceSpec { label: "dev.ftll.up", argv: argv.clone(), env: move env, data: data.clone(), log: log.clone() }
-    for parsed in [ftll.release.parse_plist(plist(spec)),ftll.release.parse_unit(unit(spec))] {
+    let text = unit(spec)
+    assert text.contains(r#"ExecStart="/a %%s/$$bin/ftll" "up" "--name" "a<&\"'$$HOME\\a""#)
+    assert text.contains(r#"Environment="FTLL_DATA_DIR=/data 100%% & $HOME""#)
+    for parsed in [ftll.release.parse_plist(plist(spec)),ftll.release.parse_unit(text)] {
         assert parsed.is_some()
         if parsed is .Some(installed) {
             assert installed.argv == argv
