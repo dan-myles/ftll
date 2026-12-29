@@ -1,0 +1,204 @@
+namespace ftll.ui
+
+priv struct FleetNode {
+    id: str = ""
+    label: str
+    online: bool
+    icon: u64
+    link: Option<ftll.protocol.flows.LinkFlow> = .None
+    route: Option<ftll.protocol.machine.Route> = .None
+}
+
+priv fn map_nodes(f: ftll.protocol.machine.Fleet, s: MachinesArea) -> Vec<FleetNode> {
+    let nodes: Vec<FleetNode> = [FleetNode { label: f.commander.clone(), online: true, icon: 0 }]
+    for e in f.machines {
+        let m = e.machine
+        let up = m.status == .Online
+        if f.home == .Some(m.id.clone()) {
+            nodes[0] = FleetNode { label: m.display_name(), id: m.id.value.clone(), online: up, icon: 0 }
+            continue
+        }
+        let node = FleetNode { id: m.id.value.clone(), label: m.display_name(), online: up, icon: if m.os == "macOS" { 2 } else { 1 }, route: m.route }
+        if f.rent is .Some(r) { for vm in r.machines { if vm.machine == .Some(m.id.clone()) { node.icon = 3 } } }
+        if up && s.flows is .Some(flows) { node.link = flows.link(.Machine(m.id.clone())) }
+        nodes.push(move node)
+    }
+    for d in f.devices {
+        if d.role != .Client || d.status != .Active { continue }
+        let you = f.you == .Some(d.id.clone())
+        let node = FleetNode { label: if you { "${d.name} · You" } else { d.name.clone() }, online: d.links > 0, icon: 4 }
+        if node.online && s.flows is .Some(flows) { node.link = flows.link(if you { .Viewer } else { .App(d.id.clone()) }) }
+        nodes.push(move node)
+    }
+    if !s.muted.is_empty() {
+        for i in 0..nodes.len() {
+            let link = std.mem.replace(mut nodes[i].link, .None)
+            if link is .Some(l) {
+                l.rates.retain { r => !s.muted.contains(r.kind) }
+                nodes[i].link = .Some(move l)
+            }
+        }
+    }
+    move nodes
+}
+
+priv fn moving_links(flows: ftll.protocol.flows.Flows, muted: Vec<ftll.protocol.flows.FlowKind>) -> bool {
+    for link in flows.links {
+        for rate in link.rates { if rate.bytes() > 0 && !muted.contains(rate.kind) { return true } }
+    }
+    false
+}
+
+priv fn machine_art(s: MachinesArea, t: ftll.design.Theme, i: u64, width: f32, online: bool, mut v: ui.View<Msg>) {
+    if i < s.art.len() {
+        ftll.design.artwork(mut v, "art", s.art[i], width, if online { 1.0 } else { 0.48 })
+    } else {
+        let glyph = match i { 0 => ftll.design.GLYPH_NETWORK, 4 => ftll.design.GLYPH_LAPTOP, _ => ftll.design.GLYPH_SERVER }
+        ftll.design.icon(mut v, "icon", glyph, if online { t.ink2 } else { t.ink3 }, width*0.75)
+    }
+}
+
+priv fn fleet_dot(mut ctx: Vec<ui.engine.TriInst>, point: ui.canvas.Pt, radius: f32, color: ui.Color) {
+    let a = ui.canvas.Pt.new(point.x-radius, point.y-radius)
+    let b = ui.canvas.Pt.new(point.x+radius, point.y-radius)
+    let c = ui.canvas.Pt.new(point.x+radius, point.y+radius)
+    let d = ui.canvas.Pt.new(point.x-radius, point.y+radius)
+    ctx.push(ui.engine.tri_solid(a.x,a.y,b.x,b.y,c.x,c.y,color,1.0,ui.engine.NO_CLIP,0))
+    ctx.push(ui.engine.tri_solid(a.x,a.y,c.x,c.y,d.x,d.y,color,1.0,ui.engine.NO_CLIP,0))
+}
+
+priv fn fleet_point(i: u64, count: u64, size: ui.Size, s: MachinesArea) -> ui.canvas.Pt {
+    let x = size.w*0.5+s.pan_x
+    let y = size.h*0.46+s.pan_y
+    if i == 0 { return ui.canvas.Pt.new(x, y) }
+    let a = (i-1).to_f32()*6.2831853/(count-1).to_f32()
+    ui.canvas.Pt.new(x+(size.w*0.5-94.0)*s.zoom*std.f32.cos(a), y+(size.h*0.46-74.0)*s.zoom*std.f32.sin(a))
+}
+
+priv fn machine_rate(n: u64) -> str {
+    if n >= 1000000000 { return "${n/1000000000}.${n/100000000%10} GB/s" }
+    if n >= 1000000 { return "${n/1000000}.${n/100000%10} MB/s" }
+    if n >= 1000 { return "${n/1000} kB/s" }
+    "$n B/s"
+}
+
+priv fn map_links(mut ctx: Vec<ui.engine.TriInst>, nodes: Vec<FleetNode>, t: ftll.design.Theme, size: ui.Size, s: MachinesArea) {
+    let tick = s.tick
+    let center = fleet_point(0, nodes.len(), size, s)
+    let phase = (tick%48).to_f32()/48.0
+    let budget: u64 = 2000
+    for j in 0..360 {
+        let u = ((j*107+23)%361).to_f32()/361.0
+        let a = j.to_f32()*2.39996+phase*6.2831853
+        let r = 29.0+66.0*u
+        let q = ui.canvas.Pt.new(center.x+r*std.f32.cos(a), center.y+r*std.f32.sin(a))
+        fleet_dot(mut ctx, q, 0.72, t.ink2.with_alpha(0.24*(1.0-u)))
+    }
+    for i in 1..nodes.len() {
+        let node = nodes[i]
+        let route = if node.link is .Some(link) && link.route.is_some() { link.route } else { node.route }
+        let relay = route is .Some(.Relayed) || route is .Some(.RelayedN0) || route is .Some(.RelayedCommander)
+        let arm = ftll.design.fit_arm(center, fleet_point(i, nodes.len(), size, s), relay)
+        let ink = if !node.online || route.is_none() { t.ink3 } else if relay { t.series(3) } else { t.live }
+        for j in 10..56 {
+            if relay && j%4 >= 2 { continue }
+            let p = arm.point(j.to_f32()/64.0)
+            fleet_dot(mut ctx, p, if node.online { 1.1 } else { 1.0 }, ink.with_alpha(if node.online { 0.64 } else { 0.35 }))
+        }
+        let .Some(link) = node.link else { continue }
+        for k in 0..link.rates.len() {
+            let rate = link.rates[k]
+            let color = t.series(match rate.kind { .Turns => 0, .Files => 1, .Logs => 2, .Terminals => 3, .Devices => 4, .Scenes => 5 })
+            for direction in 0..2 {
+                let bytes = if direction == 0 { rate.out_bytes } else { rate.in_bytes }
+                if bytes == 0 { continue }
+                let count = std.num.min(budget, 4+std.num.min(28, bytes/50000))
+                budget -= count
+                for j in 0..count {
+                    let offset = j.to_f32()/count.to_f32()+phase
+                    let u = if offset >= 1.0 { offset-1.0 } else { offset }
+                    let p = arm.point(0.17+0.68*(if direction == 0 { u } else { 1.0-u }))
+                    let lane = if direction == 0 { -4.0 } else { 4.0 }
+                    let q = ui.canvas.Pt.new(p.x, p.y+lane+((j*17+k*7+tick/3)%5).to_f32()-2.0)
+                    fleet_dot(mut ctx, q, 2.7, color.with_alpha(0.2))
+                    fleet_dot(mut ctx, q, 1.35, color)
+                }
+            }
+        }
+    }
+}
+
+priv fn machine_map(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg>) {
+    let s = app.machines
+    let t = app.theme
+    let side = if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL+ftll.design.SIZE_SIDEBAR } else { 0.0 }
+    let size = ui.Size.new(std.num.max(320.0, v.width()-side-2.0*ftll.design.SPACE_X6), std.num.max(360.0, v.height()-200.0))
+    let nodes = map_nodes(f, s)
+    if s.inspect is .Some(peer) && s.flows is .Some(flows) && flows.link(peer) is .Some(link) {
+        ftll.design.card(mut v, t, "inspector") { mut v =>
+            let title = match peer { .Machine(id) => id.value.clone(), .App(_) => "Client", .Viewer => "This viewer" }
+            ftll.design.heading(mut v, t, "name", title)
+            for rate in link.rates {
+                ftll.design.row(mut v, t, rate.kind.label(), rate.kind.label(), ftll.design.Row { meta: "↓ ${machine_rate(rate.in_bytes)}   ↑ ${machine_rate(rate.out_bytes)}" })
+            }
+            machine_button(mut v, t, "done", "Close", .Inspect(peer.clone()))
+        }
+    }
+    v.stack("map", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+        // A canvas drops triangles after 128. Submit the whole particle mesh together.
+        v.col("links", ui.Box.fixed(size.w,size.h)) { mut v =>
+            let batch: Vec<ui.engine.TriInst> = []
+            map_links(mut batch, nodes, t, size, s)
+            v.tris(batch)
+        }
+        v.on_drag { ev =>
+            if ev.kind != .Move { return .None }
+            .Some(.Machines(.Pan(std.num.clamp(s.pan_x+ev.dx, -size.w, size.w), std.num.clamp(s.pan_y+ev.dy, -size.h, size.h))))
+        }
+        for i in 0..nodes.len() {
+            let node = nodes[i]
+            let p = fleet_point(i, nodes.len(), size, s)
+            let width = if i == 0 { 158.0 } else { 68.0 }
+            let pad = ui.Insets { left: std.num.max(0.0, p.x-88.0), top: std.num.max(0.0, p.y-width*0.46) }
+            v.col_ix(i, ui.Box { pad }) { mut v =>
+                v.col("node", ui.Box { w: .Fixed(176.0), align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
+                    machine_art(s, t, node.icon, width, node.online, mut v)
+                    ftll.design.label(mut v, t, "name", node.label, ftll.design.TEXT_UI_STRONG, if node.online { t.ink } else { t.ink3 })
+                    let detail = if !node.online { "Offline" } else if i == 0 { "Construct" } else if node.icon == 4 { "Viewer" } else { "Satellite" }
+                    if node.link is .Some(link) {
+                        if link.route is .Some(route) { detail = if route == .RelayedCommander { "Via Construct" } else { route.name() } }
+                        if link.rtt_ms is .Some(ms) { detail.push(" · $ms ms") }
+                    } else if node.online && node.route is .Some(route) { detail = route.name() }
+                    ftll.design.label(mut v, t, "detail", detail, ftll.design.TEXT_CAPTION, if i == 0 && node.online { t.live } else { t.ink3 })
+                }
+                if !node.id.is_empty() { v.on_click(.Machines(.Host(node.id.clone()))) }
+            }
+            if node.link is .Some(link) && link.flowing() {
+                let total: u64 = 0
+                for r in link.rates { total += std.num.min(std.u64.MAX-total, r.bytes()) }
+                let mid = fleet_point(0, nodes.len(), size, s)
+                v.col("rate-$i", ui.Box { pad: ui.Insets { left: (p.x+mid.x)*0.5-32.0, top: (p.y+mid.y)*0.5-12.0 } }) { mut v =>
+                    ftll.design.chip(mut v, t, "value", machine_rate(total), .Rest, "", true)
+                    v.on_click(.Machines(.Inspect(link.peer.clone())))
+                }
+            }
+        }
+    }
+    v.row("key", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.label(mut v, t, "direct", "● Direct", ftll.design.TEXT_CAPTION, t.live)
+        ftll.design.label(mut v, t, "relay", "▪ ▪ Relay", ftll.design.TEXT_CAPTION, t.series(3))
+        v.spacer("fill", .Fill, .Hug)
+        if size.w > 560.0 {
+            let kinds = ftll.protocol.flows.FlowKind.all()
+            for i in 0..kinds.len() {
+                let kind = kinds[i]
+                ftll.design.label(mut v, t, kind.label(), "●", ftll.design.TEXT_UI, if s.muted.contains(kind) { t.ink3 } else { t.series(i) })
+                v.on_click(.Machines(.Filter(kind)))
+                v.describe_click_label(kind.label())
+            }
+        }
+        machine_button(mut v, t, "out", "−", .Zoom(-0.25))
+        machine_button(mut v, t, "fit", "${(s.zoom*100.0).to_u64()}%", .Zoom(0.0))
+        machine_button(mut v, t, "in", "+", .Zoom(0.25))
+    }
+}

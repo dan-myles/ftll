@@ -1,0 +1,197 @@
+namespace ftll.ui
+
+priv fn ask_machine(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, label: str, title: str, detail: str, move command: ftll.protocol.Command) {
+    machine_button(mut v, t, key, label, .Ask(MachineChange { title: title.clone(), detail: detail.clone(), command: move command }))
+}
+
+priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg>) {
+    let s = app.machines
+    let t = app.theme
+    match s.page {
+        .Pair => {
+            ftll.design.label(mut v, t, "title", "Pair a machine", ftll.design.BRAND_PAGE_TITLE, t.ink)
+            ftll.design.paragraph(mut v, t, "instructions", "Open the link in FTLL on the other machine. Keep it private. Compare the six words on both machines before approving.", t.ink2)
+            ftll.design.tabs(mut v, t, "role", ["Thread satellite", "Build machine", "Client"], s.pair_mode) { index => .Machines(.PairMode(index)) }
+            if s.pairing is .Some(p) {
+                if p.warning is .Some(w) { ftll.design.paragraph(mut v, t, "warning", w, t.failure) }
+                if s.code is .Some(code) { ftll.design.qr(mut v, t, "qr", code) }
+                ftll.design.link_text(mut v, t, "link", p.link)
+                machine_button(mut v, t, "copy", "Copy pairing link", .Copy)
+            }
+            machine_button(mut v, t, "generate", "Create pairing link", .Submit)
+            pending_machines(f, t, mut v)
+        }
+        .Rename => {
+            ftll.design.label(mut v, t, "title", "Rename machine", ftll.design.BRAND_PAGE_TITLE, t.ink)
+            ftll.design.field(mut v, t, "label", "Leave blank to use the host name", s.edit) { move value => .Machines(.Edit(move value)) }
+            machine_button(mut v, t, "save", "Save name", .Submit)
+        }
+        .Ssh => {
+            ftll.design.label(mut v, t, "title", "Add over SSH", ftll.design.BRAND_PAGE_TITLE, t.ink)
+            ftll.design.field(mut v, t, "host", "user@host", s.edit) { move value => .Machines(.Edit(move value)) }
+            v.row("options", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.label(mut v, t, "install", "Install background agent", ftll.design.TEXT_UI, t.ink2)
+                ftll.design.switch(mut v, t, "service", "Install background agent", s.install, .Machines(.Install))
+                ftll.design.label(mut v, t, "copy", "Copy FTLL if needed", ftll.design.TEXT_UI, t.ink2)
+                ftll.design.switch(mut v, t, "binary", "Copy FTLL if needed", s.copy_binary, .Machines(.CopyBinary))
+            }
+            machine_button(mut v, t, "add", "Review setup", .Submit)
+            for i in 0..f.ssh.len() {
+                let job = f.ssh[i]
+                ftll.design.card(mut v, t, "job-$i") { mut v =>
+                    ftll.design.heading(mut v, t, "target", job.target)
+                    for j in 0..job.steps.len() {
+                        let step = job.steps[j]
+                        ftll.design.paragraph(mut v, t, "step-$j", step.text, t.ink2)
+                        if step.transfer is .Some(x) && x.total > 0 { ftll.design.meter(mut v, t, "progress-$j", x.sent.to_f32()/x.total.to_f32(), t.live, t.line) }
+                    }
+                    if job.failure is .Some(e) {
+                        ftll.design.paragraph(mut v, t, "fail", e.message, t.failure)
+                        ftll.design.paragraph(mut v, t, "fix", e.fix, t.ink)
+                    } else if job.machine is .Some(id) { machine_button(mut v, t, "open", "Open machine", .Host(id.value.clone())) }
+                }
+            }
+        }
+        .Versions => {
+            ftll.design.label(mut v, t, "title", "Fleet updates", ftll.design.BRAND_PAGE_TITLE, t.ink)
+            machine_button(mut v, t, "check", "Check for updates", .Submit)
+            if s.versions is .Some(status) {
+                ftll.design.row(mut v, t, "construct", "Construct", ftll.design.Row { meta: status.current.clone() })
+                if status.unsupported is .Some(why) { ftll.design.paragraph(mut v, t, "unsupported", why, t.failure) }
+                if status.phase is .Failed { error } { ftll.design.paragraph(mut v, t, "issue", error, t.failure) }
+                if status.checked is .Some(check) && check.error is .Some(e) { ftll.design.paragraph(mut v, t, "check-error", e, t.failure) }
+                if status.fleet is .Some(plan) {
+                    for i in 0..plan.participants.len() {
+                        let m = plan.participants[i]
+                        let detail = match m.progress {
+                            .Queued => "Queued"
+                            .Offline => "Offline"
+                            .Waiting { threads, builds } => "Waiting for $threads threads and $builds builds"
+                            .Downloading { percent } => if percent is .Some(n) { "Downloading $n%" } else { "Downloading" }
+                            .AwaitingConsent => "Waiting for approval"
+                            .Restarting => "Restarting"
+                            .Current => "Up to date"
+                            .Failed { reason } => reason.clone()
+                        }
+                        ftll.design.row(mut v, t, "participant-$i", m.name, ftll.design.Row { detail, meta: plan.version.clone(), danger: m.progress is .Failed })
+                        if m.progress is .Failed && f.admin {
+                            ask_machine(mut v, t, "retry-$i", "Retry", "Retry on ${m.name}?", "This retries the update to ${plan.version}. The target may restart.", .Update(.Retry { version: plan.version.clone(), target: m.target.clone(), attempt: m.attempt }))
+                        }
+                    }
+                }
+                for m in status.machines {
+                    let state = if !m.online { "Offline" } else if m.updating { "Updating" } else { "Online" }
+                    ftll.design.row(mut v, t, m.machine.value, m.name, ftll.design.Row { detail: m.error.clone() ?? state, meta: m.version.clone() ?? "", danger: m.error.is_some() })
+                }
+                if status.available is .Some(update) && f.admin && status.fleet.is_none() && status.unsupported.is_none() {
+                    ftll.design.paragraph(mut v, t, "notes", update.notes, t.ink2)
+                    ask_machine(mut v, t, "install", "Review update", "Update fleet to ${update.version}?", "This updates the Construct and participating machines. Connections may drop as they restart.", .Update(.Fleet { version: update.version.clone() }))
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn pending_machines(f: ftll.protocol.machine.Fleet, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    if !f.admin { return }
+    for d in f.devices {
+        if d.status != .Pending { continue }
+        ftll.design.card(mut v, t, "pending-${d.id.value}") { mut v =>
+            ftll.design.row(mut v, t, "name", d.name, ftll.design.Row { status: .Some(.Waiting), detail: if d.role == .Satellite { "Wants to join as a machine" } else { "Wants to connect as a client" } })
+            if d.phrase is .Some(words) { ftll.design.phrase(mut v, t, "words", words) }
+            v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ask_machine(mut v, t, "deny", "Deny", "Deny ${d.name}?", "This cancels the pairing request.", .Machine(.DeviceRevoke { device: d.id.clone() }))
+                if d.phrase is .Some(words) && !words.is_empty() {
+                    let scopes = [scope.name() for scope in d.scopes]
+                    ask_machine(mut v, t, "allow", "Compare phrase", "Approve ${d.name}?", "Only approve if both screens show “$words”. Requested access: ${std.text.join(scopes,", ")}.", .Machine(.DeviceApprove { device: d.id.clone(), scopes: .Some(d.scopes.clone()) }))
+                }
+            }
+        }
+    }
+}
+
+priv fn machine_roles(t: ftll.design.Theme, m: ftll.protocol.machine.Machine, host: ftll.protocol.fleet.Host, admin: bool, mut v: ui.View<Msg>) {
+    let r = host.roles
+    let names = ["Threads", "Builds", "Devices", "3D", "Drain"]
+    let keys = [ftll.protocol.fleet.THREADS, ftll.protocol.fleet.BUILD, ftll.protocol.fleet.DEVICES, ftll.protocol.fleet.THREE_D, ftll.protocol.fleet.CORDON]
+    let enabled = [r.threads, r.build, r.devices, r.three_d, r.cordon ?? false]
+    v.row("roles", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+        for i in 0..5 {
+            let value = if !enabled[i] { "Off" } else if m.status != .Online { "On" } else {
+                match i {
+                    1 => "${host.builds_running}/${r.build_slots}"
+                    2 => "${host.devices_leased}/${host.device_capacity}"
+                    3 => "${host.scenes_open}/${r.three_d_slots}"
+                    _ => "On"
+                }
+            }
+            v.col_ix(i, ui.Box { gap: ftll.design.SPACE_X1, pad: ui.Insets.all(ftll.design.SPACE_X1) }) { mut v =>
+                ftll.design.label(mut v, t, "name", names[i], ftll.design.TEXT_CAPTION, t.ink2)
+                ftll.design.label(mut v, t, "value", value, ftll.design.TEXT_FIGURE, if enabled[i] && m.status == .Online { t.live } else { t.ink3 })
+            }
+            if admin {
+                let action = if enabled[i] { "Turn off" } else { "Turn on" }
+                let title = "$action ${names[i]} on ${m.display_name()}?"
+                let detail = if i == 4 && !enabled[i] { "New work will stop going to this machine. Existing work can finish." } else { "This overrides the fleet default for this machine." }
+                v.on_click(.Machines(.Ask(MachineChange { title, detail, command: .Settings(.Set { key: keys[i].clone(), level: .Machine { machine: m.id.clone() }, value: .Some(.Bool(!enabled[i])), expect: .None }) })))
+            }
+        }
+    }
+}
+
+priv fn still_available(app: App, command: ftll.protocol.Command) -> bool {
+    let s = app.machines
+    let .Some(f) = s.fleet else { return false }
+    match command {
+        .Build(.Cancel { build }) => {
+            if f.activity is .Some(a) {
+                for b in a.builds { if b.id == build { return !b.state.is_done() && !(b.cancelling ?? false) } }
+            }
+        }
+        .Fleet(.Release { lease }) => {
+            if f.activity is .Some(a) { for l in a.leases { if l.id == lease { return true } } }
+        }
+        .Machine(.DeviceRevoke { device }) | .Machine(.DeviceApprove { device, .. }) => {
+            if !f.admin || f.you == .Some(device.clone()) { return false }
+            for d in f.devices {
+                if d.id != device { continue }
+                if command is .Machine(.DeviceApprove { scopes, .. }) { return d.status == .Pending && scopes == .Some(d.scopes.clone()) }
+                if d.role == .Satellite && d.status == .Active {
+                    for e in f.machines {
+                        if e.machine.name != d.name { continue }
+                        if f.home == .Some(e.machine.id.clone()) { return false }
+                        if f.rent is .Some(r) { for vm in r.machines { if vm.machine == .Some(e.machine.id.clone()) { return false } } }
+                        return true
+                    }
+                    return false
+                }
+                return true
+            }
+        }
+        .Provision(action) => {
+            let .Some(r) = f.rent else { return false }
+            if !r.provider.connected || !f.admin { return false }
+            if action is .Add { size, ttl_secs, provider, .. } {
+                let g = r.provider.guard
+                return provider == r.provider.name && g.sizes.contains(size) && ttl_secs is .Some(ttl) && ttl > 0 && ttl <= g.ttl_max_secs
+            }
+            for m in r.machines {
+                let same = match action {
+                    .Stop { id } | .Drain { id, .. } => id == m.id && m.provider_state == "running" && m.op.is_none()
+                    .Resume { id } | .Delete { id } => id == m.id && m.provider_state == "stopped" && m.op.is_none()
+                    .Cancel { id } => id == m.id && (m.health == "pending" || m.health == "pairing")
+                    .Retry { id } => id == m.id && m.error.is_some()
+                    _ => false
+                }
+                if same { return true }
+            }
+        }
+        .Update(.Fleet { version }) => return f.admin && s.versions is .Some(status) && status.available is .Some(update) && update.version == version
+        .Transfer(.Move { thread, to, .. }) => {
+            return can_transfer(app, f, thread, to)
+        }
+        _ => return f.admin
+    }
+    false
+}

@@ -1,0 +1,20 @@
+namespace ftll.desktop
+
+priv fn load_machines(root: str) -> Vec<image.Image> needs { std.sys.Fs } {
+    let images: Vec<image.Image> = []
+    for name in ["brand/construct-small", "onboarding/particle-server", "onboarding/particle-studio", "onboarding/particle-vm", "onboarding/particle-mac"] {
+        let .Ok(bytes) = try std.sys.Fs.read("$root/$name.png") else { break }
+        let .Ok(pixels) = try image.decode(bytes, image.Caps {}) else { break }
+        images.push(move pixels)
+    }
+    move images
+}
+
+priv fn machine_images(mut app: ftll.ui.App, mut w: ui.Window, images: Vec<image.Image>) -> bool needs { ui.WindowHost } {
+    if !app.machines.active || !app.machines.art.is_empty() || images.is_empty() { return false }
+    for pixels in images {
+        let .Some(icon) = ftll.design.upload(mut w, pixels) else { break }
+        app.machines.art.push(icon)
+    }
+    !app.machines.art.is_empty()
+}

@@ -1,22 +1,421 @@
 namespace ftll.ui
 
-@derive(Copy) pub struct MachinesArea {}
+@derive(Copy, Eq)
+pub enum MachinePage { Map, Hosts, Builds, Devices, Pair, Ssh, Versions, Rent, AddRent, Rename }
+
+pub struct MachineChange {
+    title: str
+    detail: str
+    command: ftll.protocol.Command
+}
+
+pub struct MachinesArea {
+    credentials: Map<str, Vec<ftll.protocol.credential.Local>> = Map.new()
+    art: Vec<ftll.design.Art> = []
+    tick: u64 = 0
+    zoom: f32 = 1.0
+    pan_x: f32 = 0.0
+    pan_y: f32 = 0.0
+    muted: Vec<ftll.protocol.flows.FlowKind> = []
+    inspect: Option<ftll.protocol.flows.Peer> = .None
+    active: bool = false
+    pair_mode: u64 = 0
+    install: bool = true
+    copy_binary: bool = true
+    page: MachinePage = .Hosts
+    fleet: Option<ftll.protocol.machine.Fleet> = .None
+    flows: Option<ftll.protocol.flows.Flows> = .None
+    subscription: u64 = 0
+    traffic: u64 = 0
+    sampled: u64 = 0
+    pending: u64 = 0
+    renaming: bool = false
+    selected: str = ""
+    rental: RentForm = RentForm {}
+    edit: str = ""
+    error: str = ""
+    change: Option<MachineChange> = .None
+    report: Option<ftll.protocol.machine.Diagnosis> = .None
+    versions: Option<ftll.protocol.UpdateStatus> = .None
+    pairing: Option<ftll.protocol.machine.Pairing> = .None
+    code: Option<ftll.design.Qr> = .None
+    build: str = ""
+    log: str = ""
+    offset: u64 = 0
+    touching: bool = false
+    lease: str = ""
+    video: Vec<u8> = []
+    slot: Option<ui.ExternalSlot> = .None
+    picture: ui.Size = ui.Size.new(0.0, 0.0)
+}
 
 pub enum MachinesMsg {
     Open(Route)
     Close(Place)
     Command(u32)
+    Page(MachinePage)
+    Host(str)
+    Size(str)
+    Duty(str)
+    Duration(u64)
+    PairMode(u64)
+    Install
+    CopyBinary
+    Edit(str)
+    Ask(MachineChange)
+    Cancel
+    Confirm
+    Submit
+    Copy
+    Accounts(ftll.protocol.MachineId)
+    Diagnose(ftll.protocol.MachineId)
+    Log(str)
+    Zoom(f32)
+    Pan(f32, f32)
+    Inspect(ftll.protocol.flows.Peer)
+    Filter(ftll.protocol.flows.FlowKind)
+    Tap(u32)
+    Type(str)
+    Watch(str)
+    Input(ftll.protocol.fleet.Input)
 }
 
-priv fn machines_area_update(mut _app: App, move _msg: MachinesMsg, mut _cmds: ui.Cmds<Msg>) {}
-
-priv fn machines_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
-    unavailable_area(app, mut v, "Machines")
+priv fn machine_request(mut app: App, move command: ftll.protocol.Command) {
+    if app.machines.pending != 0 { app.machines.error = "Wait for the previous request to finish."; return }
+    app.machines.error = ""
+    app.machines.renaming = command is .Machine(.Rename { .. })
+    let serial = area_request(mut app, .Machines, move command)
+    app.machines.pending = serial
 }
 
-priv fn machines_area_commands(_app: App, mut _entries: Vec<CommandEntry>) {}
-priv fn machines_area_scene(_name: str, _dark: bool) -> Option<App> { .None }
-priv fn machines_area_receive(mut _app: App, _input: AreaInput) {}
-priv fn machines_area_apply(mut _app: App, _event: ftll.protocol.Event) {}
-priv fn machines_area_prepare(mut _app: App, _host: u64, _width: f32, _height: f32) -> bool { false }
-priv fn machines_area_window(mut _app: App, mut _window: ui.Window) -> bool { false }
+priv fn stop_machines(mut app: App) {
+    let state = app.machines
+    let feed = state.subscription
+    let traffic = state.traffic
+    let lease = state.lease.clone()
+    if feed != 0 { area_unfollow(mut app, feed) }
+    if traffic != 0 { area_unfollow(mut app, traffic) }
+    if !lease.is_empty() { area_screen(mut app, lease, false) }
+    let art = std.mem.replace(mut app.machines.art, [])
+    let slot = app.machines.slot
+    app.machines = MachinesArea { art, slot }
+}
+
+priv fn machine_page(mut app: App, page: MachinePage) {
+    let traffic = app.machines.traffic
+    if page != .Map && traffic != 0 {
+        area_unfollow(mut app, traffic)
+        app.machines.traffic = 0
+        app.machines.flows = .None
+    }
+    if !app.machines.lease.is_empty() {
+        let id = app.machines.lease.clone()
+        area_screen(mut app, id, false)
+        app.machines.lease = ""
+        app.machines.video.clear()
+    }
+    app.machines.inspect = .None
+    app.machines.active = true
+    app.machines.change = .None
+    app.machines.edit = ""
+    app.machines.error = ""
+    app.machines.pairing = .None
+    app.machines.code = .None
+    if page != .Rename { app.machines.selected = "" }
+    app.machines.page = page
+    if page == .AddRent && app.machines.fleet is .Some(f) && f.rent is .Some(r) {
+        let g = r.provider.guard
+        app.machines.rental = RentForm { size: if g.sizes.is_empty() { "" } else { g.sizes[0].clone() }, duration: g.ttl_default_secs }
+    }
+    if app.machines.subscription == 0 {
+        let id = area_follow(mut app, .Machines, .SubscribeFleet)
+        app.machines.subscription = id
+    }
+    if page == .Map && traffic == 0 {
+        let id = area_follow(mut app, .Machines, .SubscribeFlows)
+        app.machines.traffic = id
+    }
+    if page == .Versions { machine_request(mut app, .Update(.Status)) }
+}
+
+pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Open(route) => machine_page(mut app, machine_path(route.path))
+        .Close(_) => stop_machines(mut app)
+        .Command(code) => {
+            let path = match code { 1 => "map", 2 => "builds", 3 => "devices", _ => "machines" }
+            cmds.send(.Navigate(Route { area: .Machines, path }))
+        }
+        .Page(page) => machine_page(mut app, page)
+        .Host(id) => {
+            machine_page(mut app, .Hosts)
+            app.machines.selected = move id
+        }
+        .Size(size) => app.machines.rental.size = move size
+        .Duration(secs) => app.machines.rental.duration = secs
+        .Duty(role) => {
+            if app.machines.rental.duties.contains(role) { app.machines.rental.duties.retain { item => item != role } }
+            else { app.machines.rental.duties.push(move role) }
+        }
+        .PairMode(index) => { app.machines.pair_mode = index; app.machines.pairing = .None; app.machines.code = .None }
+        .Install => app.machines.install = !app.machines.install
+        .CopyBinary => app.machines.copy_binary = !app.machines.copy_binary
+        .Edit(value) => app.machines.edit = move value
+        .Ask(change) => app.machines.change = .Some(move change)
+        .Cancel => app.machines.change = .None
+        .Confirm => {
+            if app.machines.change is .Some(change) && app.machines.pending == 0 {
+                let command = change.command.clone()
+                app.machines.change = .None
+                if !still_available(app, command) {
+                    app.machines.error = "The fleet changed. Review the action again."
+                    return
+                }
+                machine_request(mut app, move command)
+            }
+        }
+        .Submit => {
+            match app.machines.page {
+                .AddRent => review_rental(mut app.machines)
+                .Pair => {
+                    let index = app.machines.pair_mode
+                    let presets = ftll.protocol.fleet.presets()
+                    let command: ftll.protocol.Command = if index < presets.len() {
+                        .Machine(.DevicePair { role: .Satellite, fleet: .Some(presets[index].duties.clone()) })
+                    } else { .Machine(.DevicePair { role: .Client }) }
+                    machine_request(mut app, move command)
+                }
+                .Ssh => {
+                    let target = app.machines.edit.trim()
+                    let _ = ftll.protocol.machine.ssh_target(target) catch {
+                        ftll.protocol.machine.InvalidTarget { message } => { app.machines.error = move message; return }
+                    }
+                    let install = app.machines.install
+                    let no_copy = !app.machines.copy_binary
+                    let how = if install { "install the background agent" } else { "start the agent for this connection" }
+                    let source = if no_copy { "use the remote FTLL binary" } else { "copy FTLL if needed" }
+                    app.machines.change = .Some(MachineChange { title: "Add $target over SSH?", detail: "FTLL will connect using your SSH configuration, $source and $how.", command: .Machine(.SshAdd { value: ftll.protocol.machine.SshAdd { target, install: .Some(install), no_copy: .Some(no_copy) } }) })
+                }
+                .Rename => {
+                    let name = app.machines.edit.trim()
+                    let _ = ftll.protocol.machine.label_of(name) catch {
+                        ftll.protocol.machine.InvalidName { message } => { app.machines.error = move message; return }
+                    }
+                    let id = ftll.protocol.MachineId { value: app.machines.selected.clone() }
+                    machine_request(mut app, .Machine(.Rename { machine: move id, name }))
+                }
+                .Versions => machine_request(mut app, .Update(.Check))
+                _ => {}
+            }
+        }
+        .Copy => { if app.machines.pairing is .Some(p) && p.expires > app.now_ms { app.clipboard = .Some(p.link.clone()) } }
+        .Accounts(id) => machine_request(mut app, .Account(.Local { machine: move id }))
+        .Diagnose(id) => machine_request(mut app, .Machine(.Diagnose { machine: .Some(move id) }))
+        .Log(id) => {
+            if app.machines.pending != 0 { return }
+            if app.machines.build != id { app.machines.log = ""; app.machines.offset = 0 }
+            app.machines.build = id.clone()
+            let after = app.machines.offset
+            machine_request(mut app, .Build(.Logs { build: move id, after }))
+        }
+        .Watch(id) => {
+            let previous = app.machines.lease.clone()
+            if !previous.is_empty() { area_screen(mut app, previous, false) }
+            if !id.is_empty() { area_screen(mut app, id, true) }
+            app.machines.video.clear()
+            app.machines.touching = false
+            app.machines.lease = move id
+        }
+        .Zoom(amount) => {
+            if amount == 0.0 { app.machines.zoom = 1.0; app.machines.pan_x = 0.0; app.machines.pan_y = 0.0 }
+            else { app.machines.zoom = std.num.clamp(app.machines.zoom+amount, 0.5, 2.5) }
+        }
+        .Pan(x, y) => { app.machines.pan_x = x; app.machines.pan_y = y }
+        .Inspect(peer) => {
+            if app.machines.inspect == .Some(peer.clone()) { app.machines.inspect = .None }
+            else { app.machines.inspect = .Some(move peer) }
+        }
+        .Filter(kind) => {
+            if app.machines.muted.contains(kind) { app.machines.muted.retain { item => item != kind } }
+            else { app.machines.muted.push(kind) }
+        }
+        .Tap(usage) => phone_tap(mut app, usage, false)
+        .Type(text) => phone_type(mut app, text)
+        .Input(input) => {
+            if input is .Touch { phase, .. } { app.machines.touching = phase != .End }
+            let id = app.machines.lease.clone()
+            if !id.is_empty() { area_input(mut app, id, move input) }
+        }
+    }
+}
+
+// Last-seen timestamps and running costs change while a review is open.
+priv fn review_changed(command: ftll.protocol.Command, old: ftll.protocol.machine.Fleet, fresh: ftll.protocol.machine.Fleet) -> bool {
+    match command {
+        .Provision(_) => {
+            let .Some(before) = old.rent else { return true }
+            let .Some(after) = fresh.rent else { return true }
+            let a = before.provider
+            let b = after.provider
+            return a.name != b.name || a.connected != b.connected || a.reference != b.reference ||
+                a.account != b.account || a.scope != b.scope || a.vault != b.vault ||
+                a.warn != b.warn || std.json.encode(a.guard) != std.json.encode(b.guard)
+        }
+        .Machine(.DeviceApprove { device, .. }) | .Machine(.DeviceRevoke { device }) => {
+            for a in old.devices {
+                if a.id != device { continue }
+                for b in fresh.devices {
+                    if b.id == device {
+                        return a.created != b.created || a.name != b.name || a.phrase != b.phrase ||
+                            a.status != b.status || a.role != b.role || a.scopes != b.scopes
+                    }
+                }
+            }
+            return true
+        }
+        _ => return false
+    }
+}
+
+pub fn machines_area_receive(mut app: App, input: AreaInput) {
+    let s = app.machines
+    match input {
+        .Feed(id, .Plain(.Fleet { value })) if id == s.subscription => {
+            let cancel = if s.change is .Some(c) && s.fleet is .Some(old) {
+                old.admin != value.admin || review_changed(c.command, old, value)
+            } else { false }
+            if cancel {
+                app.machines.change = .None
+                app.machines.error = "The fleet changed. Review the action again."
+            }
+            app.machines.fleet = .Some(value.clone())
+            if !app.machines.lease.is_empty() {
+                let found = false
+                if value.activity is .Some(activity) { for lease in activity.leases { if lease.id == app.machines.lease { found = true } } }
+                if !found { phone_error(mut app, "The lease ended.") }
+            }
+        }
+        .Feed(id, .Plain(.Flows { value })) if id == s.traffic && app.connection != "Disconnected" => {
+            app.machines.flows = .Some(value.clone())
+            app.machines.sampled = std.perf.now_ns()
+        }
+        .Failed(id, reason) | .FeedStopped(id, reason) => {
+            if id == s.subscription {
+                if !app.machines.lease.is_empty() { phone_error(mut app, "Fleet disconnected.") }
+                app.machines.subscription = 0; app.machines.fleet = .None; app.machines.change = .None }
+            else if id == s.traffic { app.machines.traffic = 0; app.machines.flows = .None }
+            else if id == s.pending { app.machines.pending = 0 }
+            else { return }
+            app.machines.error = reason.clone()
+        }
+        .Screen(id, bytes) if id == s.lease && !id.is_empty() => {
+            if bytes.len()+s.video.len() > 16777216 { phone_error(mut app, "Screen data exceeded the buffer. Reopen the mirror.") }
+            else { app.machines.video.append_copy(bytes) }
+        }
+        .Ended(id) if id == s.lease => { app.machines.lease = ""; app.machines.error = "Screen sharing ended. Open the device again to reconnect." }
+        .Reply(id, reply) if id == s.pending => {
+            app.machines.pending = 0
+            match reply {
+                .Account(.Local { machine, credentials }) => app.machines.credentials.insert(machine.value.clone(), credentials.clone())
+                .Core(.Diagnosis { diagnosis }) => app.machines.report = .Some(diagnosis.clone())
+                .Core(.Pairing { pairing }) => {
+                    if app.machines.page == .Pair {
+                        app.machines.code = ftll.design.pairing_code(pairing.link)
+                        app.machines.pairing = .Some(pairing.clone())
+                    }
+                }
+                .Provision(.Machine { .. }) => { if app.machines.page == .AddRent { app.machines.page = .Rent } }
+                .Release(.Status { status }) => app.machines.versions = .Some(status.clone())
+                .Build(.Log { build, text, from_, next, .. }) => {
+                    if build == app.machines.build && from_ == app.machines.offset {
+                        app.machines.log.push(text)
+                        app.machines.offset = next
+                    } else { app.machines.error = "Build output changed. Reopen the build." }
+                }
+                _ => { if app.machines.renaming && app.machines.page == .Rename { app.machines.page = .Hosts } }
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn machine_path(path: str) -> MachinePage {
+    match path {
+        "map" | "machines-map" | "machines-map-quiet" => .Map
+        "builds" | "fleet-builds" => .Builds
+        "devices" | "fleet-devices" => .Devices
+        "machines-pair" | "pair" => .Pair
+        "machines-ssh" | "ssh" => .Ssh
+        "machines-versions" | "versions" => .Versions
+        "boat" | "rent" => .Rent
+        _ => .Hosts
+    }
+}
+
+priv fn machines_area_commands(_app: App, mut entries: Vec<CommandEntry>) {
+    entries.push(CommandEntry { id: "machines.open", title: "Show machines", command: .Area(.Machines, 0) })
+    entries.push(CommandEntry { id: "machines.map", title: "Show fleet map", command: .Area(.Machines, 1) })
+    entries.push(CommandEntry { id: "machines.builds", title: "Show builds", command: .Area(.Machines, 2) })
+    entries.push(CommandEntry { id: "machines.devices", title: "Show devices", command: .Area(.Machines, 3) })
+}
+
+priv fn machines_area_apply(mut app: App, event: ftll.protocol.Event) {
+    if event is .Transfer(.Progress { transfer }) && transfer.thread == app.thread { app.machines.change = .None }
+}
+
+priv fn machines_area_prepare(mut app: App, _host: u64, _width: f32, _height: f32) -> bool {
+    if app.machines.active && app.connection == "Disconnected" && app.machines.fleet.is_some() {
+        let lease = app.machines.lease.clone()
+        if !lease.is_empty() { area_screen(mut app, lease, false) }
+        let art = std.mem.replace(mut app.machines.art, [])
+        let s = app.machines
+        app.machines = MachinesArea { active: true, page: s.page, subscription: s.subscription, traffic: s.traffic, art, slot: s.slot }
+        return true
+    }
+    if app.machines.pairing is .Some(p) && p.expires <= app.now_ms {
+        app.machines.pairing = .None
+        app.machines.code = .None
+        app.machines.error = "Pairing link expired. Create a new link."
+        return true
+    }
+    false
+}
+
+priv fn machines_area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    if app.machines.lease.is_empty() && app.machines.slot is .Some(slot) {
+        window.clear_external(slot)
+        app.machines.slot = .None
+        return true
+    }
+    if !app.machines.active { return false }
+    let shown = !app.preferences.open && app.nav.sheet.is_none() && app.nav.page is .Some(page) && page.area == .Machines
+    if !shown {
+        let traffic = app.machines.traffic
+        if traffic != 0 { area_unfollow(mut app, traffic); app.machines.traffic = 0; app.machines.flows = .None }
+        if !app.machines.lease.is_empty() { phone_error(mut app, "Mirror paused. Reopen to reconnect.") }
+        return false
+    }
+    if app.machines.page != .Map || app.machines.change.is_some() { return false }
+    if app.machines.traffic == 0 && app.machines.subscription != 0 && app.machines.error.is_empty() {
+        let id = area_follow(mut app, .Machines, .SubscribeFlows)
+        app.machines.traffic = id
+    }
+    if app.machines.flows.is_none() { return false }
+    if app.machines.sampled != 0 && std.perf.now_ns() - app.machines.sampled > ftll.protocol.flows.SAMPLE_MS * 4000000 {
+        app.machines.flows = .None
+        return true
+    }
+    if !app.theme.reduced_motion && app.machines.sampled != 0 && app.machines.flows is .Some(flows) && moving_links(flows, app.machines.muted) {
+        let tick = std.perf.now_ns()/33333333
+        if tick != app.machines.tick { app.machines.tick = tick; return true }
+    }
+    false
+}
+
+pub fn phone_error(mut app: App, reason: str) {
+    let id = app.machines.lease.clone()
+    if !id.is_empty() { area_screen(mut app, id, false) }
+    app.machines.lease = ""
+    app.machines.video.clear()
+    app.machines.error = reason.clone()
+}

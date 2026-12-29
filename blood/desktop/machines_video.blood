@@ -1,0 +1,107 @@
+namespace ftll.desktop
+
+priv struct PhoneData {
+    lease: str
+    bytes: Vec<u8> = []
+}
+
+priv struct PhoneFrame {
+    lease: str
+    pixel: u64 = 0
+    width: u64 = 0
+    height: u64 = 0
+    error: str = ""
+}
+
+priv fn release_phone(frame: PhoneFrame) needs { ftll.video.VT } {
+    if frame.pixel != 0 { ftll.video.VT.release(frame.pixel) }
+}
+
+priv fn decode_phone(mut decoder: ftll.video.Decoder, mut splitter: ftll.video.FrameSplitter, data: PhoneData) -> Option<PhoneFrame> needs { ftll.video.VT } fails { ftll.video.Error } {
+    let latest: Option<ftll.video.Picture> = .None
+    let frames = splitter.push(data.bytes)?
+    for frame in frames {
+        if decoder.push(frame)? is .Some(picture) { latest = .Some(picture) }
+    }
+    let .Some(p) = latest else { return .None }
+    .Some(PhoneFrame { lease: data.lease.clone(), pixel: decoder.retain_pixel(), width: p.width, height: p.height })
+}
+
+priv fn phone_worker(queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>) needs { ftll.video.VT } {
+    let next: Option<PhoneData> = .None
+    loop {
+        let first = std.mem.replace(mut next, .None) ?? (queue.recv() catch { std.sync.ChannelClosed {} => return })
+        if first.lease.is_empty() { continue }
+        let lease = first.lease.clone()
+        let decoder = ftll.video.decoder()
+        defer decoder.close()
+        let splitter = ftll.video.splitter()
+        let data = move first
+        loop {
+            let frame = decode_phone(mut decoder, mut splitter, data) catch {
+                ftll.video.Error.Ended(reason) => .Some(PhoneFrame { lease: lease.clone(), error: "Screen sharing ended. $reason" })
+                ftll.video.Error.Unsupported => .Some(PhoneFrame { lease: lease.clone(), error: "Unsupported video format. This mirror needs H.264." })
+                ftll.video.Error.Platform(code) => .Some(PhoneFrame { lease: lease.clone(), error: "VideoToolbox error $code. Reopen the mirror." })
+                ftll.video.Error.Oversize | ftll.video.Error.Empty | ftll.video.Error.NoMeta | ftll.video.Error.BadMeta | ftll.video.Error.BadSize | ftll.video.Error.Description | ftll.video.Error.AccessUnit | ftll.video.Error.Missing => .Some(PhoneFrame { lease: lease.clone(), error: "Invalid video data. Close the mirror and reconnect." })
+            }
+            if frame is .Some(result) {
+                if output.try_send(result.clone()).is_err() {
+                    if output.try_recv() is .Ok(old) { release_phone(old) }
+                    if output.try_send(result.clone()).is_err() { release_phone(result) }
+                }
+                if !result.error.is_empty() { break }
+            }
+            let incoming = queue.recv() catch { std.sync.ChannelClosed {} => return }
+            if incoming.lease != lease { next = .Some(move incoming); break }
+            data = move incoming
+        }
+    }
+}
+
+priv fn phone_turn(mut desk: Desktop, mut runner: ui.app.Runner<u64, Action>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, mut previous: str, snap: bool) -> bool needs { ui.WindowHost, ftll.video.VT, ui.MacUnsafeHost } {
+    let submitted = false
+    let active = ""
+    let changed = false
+    for i in 0..desk.pages.len() {
+        let id = desk.pages[i].id
+        let lease = desk.pages[i].state.machines.lease.clone()
+        if lease.is_empty() { continue }
+        if !active.is_empty() && active != lease {
+            ftll.ui.phone_error(mut desk.pages[i].state, "Close the other window’s mirror first.")
+            runner.invalidate(id)
+            changed = true
+            continue
+        }
+        let first = active.is_empty()
+        active = lease.clone()
+        let bytes = std.mem.replace(mut desk.pages[i].state.machines.video, [])
+        if first && !bytes.is_empty() { submitted = true }
+        if first && !bytes.is_empty() && queue.try_send(PhoneData { lease: lease.clone(), bytes }).is_err() {
+            ftll.ui.phone_error(mut desk.pages[i].state, "Screen data arrived too quickly. Reopen the mirror.")
+            runner.invalidate(id)
+            changed = true
+        }
+    }
+    if !previous.is_empty() && active.is_empty() { let _ = queue.try_send(PhoneData { lease: "" }) }
+    previous = active.clone()
+    let frame = if snap && submitted && !active.is_empty() { output.recv() catch { std.sync.ChannelClosed {} => return changed } }
+        else { let .Ok(p) = output.try_recv() else { return changed }; move p }
+    defer release_phone(frame)
+    let reason = if frame.error.is_empty() { "Cannot display this screen." } else { frame.error.clone() }
+    let .Some(slot) = ui.ExternalSlot.new(7) else { return changed }
+    for i in 0..desk.pages.len() {
+        if desk.pages[i].state.machines.lease != frame.lease { continue }
+        let id = desk.pages[i].id
+        let bound = false
+        if frame.pixel != 0 {
+            let _ = runner.with_window(id) { mut w => bound = w.bind_external(slot, .PixelBuffer, frame.pixel, true) }
+        }
+        if bound {
+            desk.pages[i].state.machines.slot = .Some(slot)
+            desk.pages[i].state.machines.picture = ui.Size.new(frame.width.to_f32(), frame.height.to_f32())
+        } else { ftll.ui.phone_error(mut desk.pages[i].state, reason) }
+        runner.invalidate(id)
+        changed = true
+    }
+    changed
+}

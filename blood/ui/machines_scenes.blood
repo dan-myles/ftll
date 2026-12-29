@@ -1,0 +1,88 @@
+namespace ftll.ui
+
+pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
+    let names: Vec<str> = ["machines", "machines-map", "machines-map-quiet", "machines-satellite", "machines-ssh", "machines-pair", "machines-versions", "fleet-builds", "fleet-devices", "fleet-device-focus", "fleet-devices-live", "machines-approve", "machines-diverged", "machines-ssh-failed", "machines-rename", "boat-add", "boat-confirm", "boat", "state-machines-loading", "state-no-machines"]
+    if !names.contains(name) { return .None }
+    let .Some(app) = side_area_scene("sidebar", dark) else { return .None }
+    app.machines = MachinesArea { page: machine_path(name), active: true }
+    app.nav.page = .Some(Route { area: .Machines, path: name.clone() })
+    if name == "state-machines-loading" { return .Some(move app) }
+    let home = ftll.protocol.MachineId { value: "iris" }
+    let f = ftll.protocol.machine.Fleet { commander: "Iris", home: .Some(home), admin: true, machines: [] }
+    let labels: Vec<str> = ["Iris", "studio", "pi"]
+    if app.machines.page == .Map {
+        labels = ["Iris", "studio", "build-box", "pi", "render", "laptop", "studio-west"]
+    }
+    for label in labels {
+        if name == "state-no-machines" { break }
+        let local = label == "Iris"
+        let online = label != "pi" && label != "render" && label != "laptop"
+        let id = std.text.lower(label)
+        let m = ftll.protocol.machine.Machine {
+            id: ftll.protocol.MachineId { value: id.clone() }, name: label.clone(), os: if local { "macOS" } else { "Linux" },
+            arch: if label == "studio" { "x86_64" } else { "aarch64" }, software: "ftll 0.1.0", log: ftll.protocol.LogId { value: id.clone() },
+            last_seen: 0, status: if online { .Online } else { .Offline }, route: if local { .Some(.Local) } else if label == "studio" { .Some(.RelayedCommander) } else if online { .Some(.Direct) } else { .None }
+        }
+        let roles = ftll.protocol.fleet.Roles { build: !local, build_slots: 4, devices: !local }
+        f.machines.push(ftll.protocol.machine.FleetMachine { machine: move m, host: .Some(ftll.protocol.fleet.Host { roles, device_capacity: 6 }) })
+    }
+    if name == "machines-satellite" {
+        app.machines.selected = "studio"
+        f.machines[1].history = [0,0,1,2,1,2,4,3,2,1,0,0,1,2,2,3,4,4,3,2,2,1,1,0]
+        f.devices.push(ftll.protocol.machine.Device { id: ftll.protocol.machine.DeviceId { value: "sat" }, role: .Satellite, status: .Active, name: "studio", created: 0 })
+    }
+    if name == "machines-versions" {
+        app.machines.versions = .Some(ftll.protocol.UpdateStatus { current: "0.1.0", channel: "nightly", auto: false, window: "", available: .Some(ftll.protocol.UpdateAvailable { version: "0.2.0", tag: "v0.2.0", notes: "A new release is available." }), machines: [ftll.protocol.MachineVersion { machine: e.machine.id.clone(), name: e.machine.name.clone(), version: .Some(e.machine.software.clone()), online: e.machine.status == .Online } for e in f.machines] })
+    }
+    if name == "machines-map" {
+        let rate = ftll.protocol.flows.Rate { kind: .Files, out_bytes: 2600000, in_bytes: 0, out_messages: 1, in_messages: 0 }
+        app.machines.flows = .Some(ftll.protocol.flows.Flows { at_: 0, links: [
+            ftll.protocol.flows.LinkFlow { peer: .Machine(ftll.protocol.MachineId { value: "studio" }), route: .Some(.RelayedCommander), rtt_ms: .Some(38), rates: [rate] },
+            ftll.protocol.flows.LinkFlow { peer: .Machine(ftll.protocol.MachineId { value: "build-box" }), route: .Some(.Direct), rtt_ms: .Some(4), rates: [ftll.protocol.flows.Rate { kind: .Devices, out_bytes: 0, in_bytes: 4200000, out_messages: 0, in_messages: 40 }] }
+        ] })
+    }
+    let thread = ftll.protocol.ThreadId { value: "thread" }
+    let host = ftll.protocol.MachineId { value: "studio" }
+    let activity = ftll.protocol.fleet.Activity {}
+    for id in ["Android debug", "iOS simulator", "cargo test --workspace", "Android release", "iOS tests"] {
+        let state: ftll.protocol.fleet.BuildState = match id { "iOS tests" => .Failed, "Android release" => .Succeeded, "cargo test --workspace" => .Queued, _ => .Running }
+        activity.builds.push(ftll.protocol.fleet.Build { id: id.clone(), thread: thread.clone(), host: .Some(host.clone()), command: id.clone(), commit: "4f2a9c1", dirty: true, state, queued_at: 0, project: ftll.protocol.ProjectId { value: "ftll" } })
+    }
+    activity.builds[1].progress = .Some(ftll.protocol.fleet.BuildProgress { completed: 36, total: 40 })
+    if name == "fleet-builds" {
+        app.machines.build = "iOS simulator"
+        app.machines.log = "xcodebuild -scheme FTLL -destination 'platform=iOS Simulator'\nCompileSwiftSources arm64\nLink FTLL.app"
+    }
+    for id in ["iPhone 16 Pro", "Pixel 9"] {
+        let ios = id == "iPhone 16 Pro"
+        activity.leases.push(ftll.protocol.fleet.Lease { id: id.clone(), model: id.clone(), thread: thread.clone(), host: host.clone(), platform: if ios { .Ios } else { .Android }, os: if ios { "18.4" } else { "35" }, since: app.now_ms, expires: app.now_ms+900000 })
+    }
+    if name == "fleet-device-focus" || name == "fleet-devices-live" {
+        app.machines.page = .Devices
+        app.machines.lease = "iPhone 16 Pro"
+    }
+    f.activity = .Some(move activity)
+    if name == "machines" || name == "machines-approve" {
+        f.devices.push(ftll.protocol.machine.Device { id: ftll.protocol.machine.DeviceId { value: "build" }, name: "build-box", role: .Satellite, status: .Pending, created: 0, phrase: .Some("cedar banjo atlas cliff amber cloud") })
+    }
+    if name == "machines-rename" { app.machines.page = .Rename; app.machines.selected = "studio" }
+    if name == "machines-diverged" { f.machines[1].machine.diverged = .Some(ftll.protocol.machine.Diverged { mirrored: ftll.protocol.Seq { value: 120 }, reason: "The machine log changed. Review its history before rebuilding the mirror." }) }
+    if name == "machines-ssh-failed" {
+        app.machines.page = .Ssh
+        f.ssh.push(ftll.protocol.machine.SshJob { target: "studio", install: true, started: 0, steps: [], failure: .Some(ftll.protocol.machine.SshFailure { problem: .HostKey, message: "SSH host key changed.", fix: "Verify the new fingerprint with the machine owner before reconnecting." }) })
+    }
+    if name.starts_with("boat") {
+        let guard = ftll.protocol.provision.Guard { ttl_default_secs: 3600, ttl_max_secs: 28800, auto_extend: false, sizes: ["small", "default"], max_running: 2, monthly_cap_micro_dollars: 20000000 }
+        let provider = ftll.protocol.provision.Provider { name: "mock", connected: true, guard, spent_micro_dollars: 1240000, warn: false }
+        let machine = ftll.protocol.provision.Rented { id: "mock-1", name: "boat-71be04", provider: "mock", size: "small", duties: ["builds"], provider_state: "running", health: "offline", cost_micro_dollars: 54000, created_at: 0, ready: false }
+        f.rent = .Some(ftll.protocol.provision.Rent { provider, machines: [machine] })
+        if name != "boat" {
+            app.machines.page = .AddRent
+            app.machines.edit = "build-box"
+            app.machines.rental = RentForm { size: "small", duration: 3600 }
+        }
+    }
+    app.machines.fleet = .Some(move f)
+    if name == "boat-confirm" { review_rental(mut app.machines) }
+    .Some(move app)
+}
