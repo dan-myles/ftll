@@ -3,7 +3,10 @@
 The palette opens Construct, Swarms, Thread details and the 3D scene. The
 shell routes these to Construct pages `construct`, `swarms` and
 `swarms/<captain id>`, and panels `details` and `scene`. A project overview can start a batch at
-`swarms-batch/<project id>`.
+`swarms-batch/<project id>` or open its results at `swarms-view/<batch id>`.
+
+The mixed batch and sidebar checks are complete. The table lists what is
+still missing or has only been checked with scripted data.
 
 | Rust under ftll-ui/src | Blood under blood/ui | Remaining work |
 | --- | --- | --- |
@@ -12,9 +15,9 @@ shell routes these to Construct pages `construct`, `swarms` and
 | chief/brief, scenes | construct_scenes, construct_brief, construct_decision, captain_drive and construct_pending | Detailed reviews and connected verification of dismissal and promotion. |
 | captains/mod, directory, view, form, create, repositories | swarms, swarm_create, captain_settings | Choose additional repos after creation in settings. Verify promotion, scheduling and multi-machine placement against a disposable connected project. |
 | captains/drive | captain_drive | Editing is line by line. New files use validated paths. Drafts survive captain switches within the window. |
-| captains/swarm and children | swarms, swarm_workspace, swarm_launch | Check follow-up stages, collection and inline answers against a live batch. |
+| captains/swarm and children | swarms, swarm_workspace, swarm_launch | Check follow-up stages and submitting inline answers against a live batch. |
 | swarms/mod, view, scenes | swarms, construct_scenes | Deeper agent hierarchies and motion verification. |
-| details/mod, keys, scenes | construct_details | Verify jumps to fork origins, subagent messages and linked issues. Child forks, change history and linked task navigation remain. |
+| details/mod, keys, scenes | construct_details | Verify jumps to fork origins, subagent messages and linked issues. Change history and linked task navigation remain. |
 | visual/mod, chart, scenes | construct_visual and viewport | Verify the native save panel and connected HTML rendering. Expanded HTML scales the cached render. The desktop writer checks the PNG and uses an atomic replacement. |
 | three_d/mod, view, scenes | construct_stage | Verify reopening and orbit with a live renderer. The six scripted lighthouse takes use the original Baku PNGs in blood/desktop/examples/lighthouse. |
 
@@ -67,3 +70,20 @@ hub. Instructions are in Files under `AGENTS.md`. File history is available
 on its own tab and below the active document. The morning summary uses the
 window’s current time zone offset, which can differ from the historical
 offset across a daylight saving change.
+
+A four-worker batch ran against a disposable Blood commander and a local
+OpenCode HTTP fixture. One worker finished, one failed, one asked for a color
+and one kept running. The batch showed one waiting and the Inbox had one
+question. Cancel sent two interrupts. The fixture closed the form and both
+workers stopped. The batch and its report showed one done, one failed and
+two canceled. The Inbox and Construct queue were empty. After restarting
+the service and reopening the batch, the counts and report still agreed
+and the fixture saw no repeated work. A fixture that leaves the form open
+after an interrupt can still leave the worker marked as needing input.
+
+The named Board subscription requested only the captain’s `swarm:<id>`
+label. A separate check opened project batch results and confirmed the
+project Board requested all labels. Details can open child forks listed
+in the sidebar and show the connected backend version. A disposable check
+confirmed that Set up project swarm preserved an existing draft and put an
+editable request in an empty composer without sending a command.
