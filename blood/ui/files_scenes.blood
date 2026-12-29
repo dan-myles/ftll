@@ -1,6 +1,12 @@
 namespace ftll.ui
 
 priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
+    if name == "files-recovery" {
+        let .Some(previous) = workspace_scene("files-conflict", dark) else { return .None }
+        let app = App { theme: ftll.design.theme(dark), connection: "Connected" }
+        files_after_peer_reset(mut app, files_before_peer_reset(mut previous))
+        return .Some(move app)
+    }
     if name == "trust" {
         let app = operations_scene("scripts-menu", dark)
         app.nav.sheet = .None

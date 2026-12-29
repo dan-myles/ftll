@@ -17,7 +17,7 @@ priv fn file_budget(t: Ticket) -> Option<u64> {
 priv fn begin_file(mut r: Requests, id: u64, field: u64, serial: u64) -> Option<u64> {
     let .Some(i) = decision_current(r) else { return .None }
     let row = r.rows[i]
-    if row.revision != id || row.reading.is_some() || row.sending.is_some() || row.item.is_none() { return .None }
+    if row.stale || row.revision != id || row.reading.is_some() || row.sending.is_some() || row.item.is_none() { return .None }
     let .Questions(q) = row.ask else { return .None }
     if field >= q.len() || !q[field].custom { return .None }
     let .Some(left) = file_budget(row) else { r.rows[i].error = "The attachment limit has been reached."; return .None }

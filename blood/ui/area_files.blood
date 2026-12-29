@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct FilesArea {
+    recovery: FileRecovery = FileRecovery {}
     trust: Option<TrustReview> = .None
     private_reply: PrivateReply = PrivateReply {}
     overview: Overview = Overview {}
@@ -25,6 +26,7 @@ pub enum FilesMsg {
     Open(Route)
     Close(Place)
     Command(u32)
+    Recovery(u64, u64, RecoveryAction)
     Overview(OverviewAction)
     Review(u64, ReviewAction)
     Trust(u64, ftll.protocol.ProjectTrust)
@@ -36,7 +38,10 @@ pub enum FilesMsg {
     Answer(bool, u64, DecisionAction)
 }
 
-priv fn files_area_commands(_app: App, mut entries: Vec<CommandEntry>) {
+priv fn files_area_commands(app: App, mut entries: Vec<CommandEntry>) {
+    if !app.files.recovery.copies.is_empty() {
+        entries.push(CommandEntry { id: "files.recover", title: "Recovered file drafts", command: .Area(.Files, 10) })
+    }
     entries.push(CommandEntry { id: "thread.permissions", title: "Thread permissions", command: .Area(.Files, 9), chord: 'a', shift: true, shortcut: "⇧⌘A" })
     entries.push(CommandEntry { id: "search.threads", title: "Search threads and messages", command: .Area(.Files, 5) })
     entries.push(CommandEntry { id: "feedback.open", title: "Feedback", command: .Area(.Files, 8) })
@@ -93,6 +98,8 @@ priv fn answer_request(mut app: App, inbox: bool, id: u64, move action: Decision
 
 priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Recovery(rev, i, action) => recovery_action(mut app, rev, i, action)
+        .Command(10) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "recover" }))
         .Overview(action) => queue_overview(mut app, action)
         .Review(rev, action) => request_review(mut app, rev, move action)
         .Command(9) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "permissions" }))
@@ -109,6 +116,7 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
         .Browse(action) => browse(mut app, move action, mut cmds)
         .Command(_) => cmds.send(.Navigate(Route { area: .Files, path: "inbox" }))
         .Open(route) => {
+            if route.path == "recover" { return }
             if route.path == "trust" {
                 app.serial += 1
                 app.files.trust = .Some(TrustReview { serial: app.serial, thread: app.thread.clone(), project: app.project_id.clone(),
@@ -138,7 +146,7 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
         }
         .Close(.Page) => clear_private(mut app.files.private_reply)
         .Close(.Panel) => stop_grep(mut app)
-        .Close(.Sheet) => close_trust(mut app)
+        .Close(.Sheet) => { app.files.recovery.confirm = .None; close_trust(mut app) }
         .Close(_) => ()
         .Answer(inbox, revision, action) => {
             if inbox && (action is .Select || action is .Next) { clear_private(mut app.files.private_reply) }
@@ -149,6 +157,7 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
 
 priv fn files_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     if place == .Page && app.nav.page is .Some(page) && page.path == "feedback" { feedback_view(app, mut v); return }
+    if place == .Sheet && app.nav.sheet is .Some(sheet) && sheet.path == "recover" { recovery_view(app, mut v); return }
     if place == .Sheet && app.nav.sheet is .Some(sheet) && sheet.path == "trust" { trust_view(app, mut v); return }
     if place == .Sheet && app.nav.sheet is .Some(sheet) && sheet.path == "permissions" { permissions_view(app, mut v); return }
     if place == .Sheet { script_view(app, mut v); return }
@@ -203,6 +212,7 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
         }
         .Feed(id, .Plain(.Queue { value })) if app.files.feed == .Some(id) => {
             refresh_inbox(mut app.files.inbox, mut app.files.revision, value.entries)
+            reconcile_inline(mut app.files)
             share_pending(mut app.files)
             app.files.overview.brief = value.brief.clone()
             app.files.overview.digest = value.digest.clone()

@@ -1,0 +1,109 @@
+namespace ftll.ui
+
+// Recovery never contains remote scope, save state, an attachment or a command.
+priv struct LocalCopy {
+    path: str
+    text: str
+}
+
+pub struct FileRecovery {
+    priv copies: Vec<LocalCopy> = []
+    priv revision: u64 = 0
+    priv confirm: Option<u64> = .None
+}
+
+@derive(Copy)
+pub enum RecoveryAction { Copy, Discard, Keep }
+
+pub fn files_before_peer_reset(mut app: App) -> Option<FileRecovery> {
+    clear_private(mut app.files.private_reply)
+    let saved = std.mem.replace(mut app.files.recovery, FileRecovery {})
+    saved.confirm = .None
+    saved.revision += 1
+    if app.files.browser.doc is .Some(doc) && doc.draft is .Some(draft) {
+        saved.copies.push(LocalCopy { path: doc.file.path.clone(), text: std.text.join(draft.lines, "\n") })
+    }
+    if saved.copies.is_empty() { .None } else { .Some(move saved) }
+}
+
+pub fn files_after_peer_reset(mut app: App, move recovery: Option<FileRecovery>) {
+    let .Some(saved) = move recovery else { return }
+    app.files.recovery = move saved
+    app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "recover" })
+}
+
+priv fn recovery_action(mut app: App, rev: u64, i: u64, action: RecoveryAction) {
+    if !(app.nav.sheet is .Some(route) && route.area == .Files && route.path == "recover") { return }
+    if app.files.recovery.revision != rev || i >= app.files.recovery.copies.len() { return }
+    match action {
+        .Copy => app.clipboard = .Some(app.files.recovery.copies[i].text.clone())
+        .Keep => app.files.recovery.confirm = .None
+        .Discard if app.files.recovery.confirm != .Some(i) => app.files.recovery.confirm = .Some(i)
+        .Discard => {
+            let _ = app.files.recovery.copies.remove(i) catch { std.NotFound {} => return }
+            app.files.recovery.confirm = .None
+            app.files.recovery.revision += 1
+            if app.files.recovery.copies.is_empty() { app.nav.sheet = .None }
+        }
+    }
+}
+
+priv fn recovery_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let state = app.files.recovery
+    let rev = state.revision
+    v.col("recovery", ui.Box { gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X5) }) { mut v =>
+        ftll.design.heading(mut v, t, "title", "Recovered file drafts")
+        ftll.design.paragraph(mut v, t, "notice", "The connection changed. These drafts stay in this window. Copy your edits before closing it.", t.ink2)
+        v.scroll("drafts", ui.Box { max_h: v.height() * 0.55, gap: ftll.design.SPACE_X2 }) { mut v =>
+            for i in 0..state.copies.len() {
+                let copy = state.copies[i]
+                ftll.design.paragraph(mut v, t, "path-$i", copy.path, t.ink, ftll.design.TEXT_UI_STRONG)
+                let end = copy.text.floor_char_boundary(std.num.min(512, copy.text.len()))
+                ftll.design.paragraph(mut v, t, "preview-$i", copy.text[0..end], t.ink2, ftll.design.TEXT_CODE)
+                v.row_ix(i, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.button(mut v, t, "copy", "Copy full draft", .Files(.Recovery(rev, i, .Copy)), ftll.design.Button { tone: .Primary })
+                    if state.confirm == .Some(i) {
+                        ftll.design.button(mut v, t, "keep", "Keep", .Files(.Recovery(rev, i, .Keep)))
+                        ftll.design.button(mut v, t, "discard", "Discard draft", .Files(.Recovery(rev, i, .Discard)), ftll.design.Button { tone: .Destructive })
+                    } else { ftll.design.button(mut v, t, "discard", "Discard…", .Files(.Recovery(rev, i, .Discard))) }
+                }
+            }
+        }
+        ftll.design.button(mut v, t, "close", "Keep for later", .CloseArea(.Sheet))
+    }
+}
+
+priv fn suspend_requests(mut requests: Requests, mut revision: u64) {
+    for i in 0..requests.rows.len() {
+        let selected = requests.selected == .Some(requests.rows[i].revision)
+        revision += 1
+        requests.rows[i].revision = revision
+        requests.rows[i].stale = true
+        requests.rows[i].choice = .None
+        requests.rows[i].highlight = .None
+        requests.rows[i].reading = .None
+        if selected { requests.selected = .Some(revision) }
+    }
+}
+
+pub fn files_disconnected(mut app: App) {
+    clear_private(mut app.files.private_reply)
+    suspend_requests(mut app.files.inline, mut app.files.revision)
+    suspend_requests(mut app.files.inbox, mut app.files.revision)
+    app.files.loaded = false
+}
+
+priv fn reconcile_inline(mut files: FilesArea) {
+    for i in 0..files.inline.rows.len() {
+        if !files.inline.rows[i].stale { continue }
+        let .Some(old) = files.inline.rows[i].item else { continue }
+        for entry in files.inbox.rows {
+            if entry.item is .Some(item) && item.thread == old.thread && item.id == old.id
+                && std.json.encode(item) == files.inline.rows[i].identity {
+                files.inline.rows[i].stale = false
+                break
+            }
+        }
+    }
+}

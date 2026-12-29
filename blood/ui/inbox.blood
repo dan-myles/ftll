@@ -53,6 +53,7 @@ priv fn refresh_inbox(mut r: Requests, mut revision: u64, entries: Vec<ftll.prot
         let identity = std.json.encode(entry)
         if old.remove(entry.key) is .Some(ticket) {
             if ticket.identity == identity {
+                ticket.stale = false
                 rows.push(move ticket)
                 continue
             }
@@ -78,7 +79,7 @@ priv fn decide(mut r: Requests, revision: u64, move action: DecisionAction) -> O
     }
     let .Some(i) = decision_index(r, revision) else { return .None }
     if action is .Select { r.selected = .Some(revision); r.notice = ""; return .None }
-    if r.selected != .Some(revision) || r.rows[i].sending.is_some() { return .None }
+    if r.rows[i].stale || r.selected != .Some(revision) || r.rows[i].sending.is_some() { return .None }
     if action is .RemoveFile(field, n) {
         if field < r.rows[i].fields.len() {
             let _ = r.rows[i].fields[field].files.remove(n) catch { std.NotFound {} => return .None }

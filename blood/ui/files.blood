@@ -373,5 +373,5 @@ priv fn grep_batch(mut b: Browser, batch: ftll.protocol.GrepBatch) {
 }
 
 pub fn files_dirty(app: App) -> bool {
-    app.files.browser.doc is .Some(doc) && doc.draft.is_some()
+    !app.files.recovery.copies.is_empty() || (app.files.browser.doc is .Some(doc) && doc.draft.is_some())
 }

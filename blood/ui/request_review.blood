@@ -75,7 +75,7 @@ priv fn complete_change(oid: str, diff: str) -> bool {
 priv fn request_review(mut app: App, rev: u64, move action: ReviewAction) {
     let .Some(i) = decision_current(app.files.inbox) else { return }
     let row = app.files.inbox.rows[i]
-    if row.revision != rev || row.sending.is_some() || row.review.pending.is_some() { return }
+    if row.stale || row.revision != rev || row.sending.is_some() || row.review.pending.is_some() { return }
     if action is .Link(n) {
         if row.card is .Some(card) && n < card.links.len() && card.links[n] is .Web { url, .. } && url.starts_with("https://") {
             app.url = .Some(url.clone())

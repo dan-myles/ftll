@@ -104,7 +104,7 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
             let .Some(data) = app.files.scripts.scripts else { return }
             let .Some(config) = data.config else { return }
             if !ftll.protocol.config_files().contains(config.file) { return }
-            if files_dirty(app) { app.files.scripts.note = "Save or discard your open draft first."; return }
+            if app.files.browser.doc is .Some(doc) && doc.draft.is_some() { app.files.scripts.note = "Save or discard your open draft first."; return }
             let path = config.file.clone()
             cmds.send(.Navigate(Route { area: .Files, place: .Panel, path: "config" }))
             cmds.send(.Files(.Browse(.Config(thread, path))))

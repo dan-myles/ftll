@@ -26,6 +26,7 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
     if inbox && row.thread is .Some(thread) { ftll.design.button(mut v, t, "thread", "Open thread", .WatchThread(thread.clone())) }
     if row.sending.is_some() { ftll.design.label(mut v, t, "sending", "Sending…", ftll.design.TEXT_UI, t.ink2); return }
     if app.connection != "Connected" { ftll.design.paragraph(mut v, t, "offline", "Reconnect to answer this request.", t.ink2); return }
+    if row.stale { ftll.design.paragraph(mut v, t, "stale", "Waiting for the agent to confirm this request is still open.", t.ink2); return }
     if !row.error.is_empty() { ftll.design.paragraph(mut v, t, "error", row.error, t.failure) }
     if inbox && special_review(app, mut v, row) { return }
     match row.ask {
@@ -185,7 +186,7 @@ priv fn files_inline(app: App, mut v: ui.View<Msg>) {
     let r = app.files.inline
     if decision_current(r) is .Some(i) {
         let row = r.rows[i]
-        let footer = row.ask is .Questions && row.sending.is_none() && app.connection == "Connected"
+        let footer = !row.stale && row.ask is .Questions && row.sending.is_none() && app.connection == "Connected"
         v.col("inline-${row.revision}", ui.Box { h: .Fixed(h) }) { mut v =>
             v.scroll("content", ui.Box { h: .Fill }) { mut v => ticket_view(app, mut v, row, false) }
             if footer {
@@ -234,6 +235,7 @@ pub fn files_composer_enter(app: App) -> Msg {
         || app.models.picker != .Closed || app.find.open || app.nav.sheet.is_some() || app.nav.page.is_some() || app.nav.panel.is_some() { return .Submit }
     let .Some(i) = decision_current(app.files.inline) else { return .Submit }
     let row = app.files.inline.rows[i]
+    if row.stale || row.sending.is_some() { return .Submit }
     if row.ask is .Permit { always, .. } {
         let decision: ftll.protocol.ApprovalDecision = if !always.is_empty() && row.choice == .Some(1) { .Always } else { .Once }
         return respond(false, row.revision, .Permit(decision))

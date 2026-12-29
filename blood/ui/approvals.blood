@@ -31,6 +31,7 @@ priv struct Ticket {
     fields: Vec<FormAnswer> = []
     highlight: Option<(u64, u64)> = .None
     choice: Option<u64> = .None
+    stale: bool = false
     reading: Option<(u64, u64)> = .None
     sending: Option<u64> = .None
     error: str = ""
@@ -108,7 +109,7 @@ priv fn decision_describe(mut ticket: Ticket, item: ftll.protocol.TurnItem) {
 priv fn thread_request(mut r: Requests, mut revision: u64, item: ftll.protocol.TurnItem, meta: str) {
     for i in 0..r.rows.len() {
         if r.rows[i].item is .Some(old) && old.id == item.id && old.thread == item.thread {
-            if waiting(item) && r.rows[i].identity == std.json.encode(item) { return }
+            if waiting(item) && r.rows[i].identity == std.json.encode(item) { r.rows[i].stale = false; return }
             decision_retire(mut r, i, if waiting(item) { "Request changed. Review it again." } else { "Answered or expired on another device." })
             break
         }
