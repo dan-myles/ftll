@@ -15,6 +15,7 @@ pub struct SideEntry {
     rank: u64
     at: i64
     tall: bool
+    location: bool = false
 }
 
 pub struct SideSection {
@@ -24,12 +25,14 @@ pub struct SideSection {
     rows: Vec<SideEntry> = []
     tall: Vec<SideEntry> = []
     waiting: u64 = 0
+    away: u64 = 0
     fold: bool = false
 }
 
 pub struct SideThread {
     data: ftll.protocol.Thread
     runs: Vec<ftll.protocol.RunId> = []
+    away: Option<u64> = .None
     section: Option<u64> = .None
     entry: Option<SideEntry> = .None
     revision: u64 = 0
@@ -203,9 +206,16 @@ priv fn SideList.place_one(mut s: SideList, i: u64) {
     }
     let t = s.rows[i].data
     let parent = s.rows[root].data
-    let ranked = s.page == .Threads && s.order == .Project && t.sidebar.shelf.is_open()
+    let location = section is .Some(g) && s.groups[g].location_rows()
+    let away: Option<u64> = if location && s.project_index.lookup(t.project) is .Some(p) { s.sections.lookup("project-$p") } else { .None }
+    if s.rows[i].away != away {
+        if s.rows[i].away is .Some(old) { s.groups[old].away -= 1 }
+        if away is .Some(next) { s.groups[next].away += 1 }
+        s.rows[i].away = away
+    }
+    let ranked = section != s.sections.lookup("working") && s.page == .Threads && s.order == .Project && t.sidebar.shelf.is_open()
     let entry = SideEntry {
-        slot: i, root, child_at: t.updated_at, pinned: ranked && parent.sidebar.shelf is .Pinned,
+        slot: i, root, location, child_at: t.updated_at, pinned: ranked && parent.sidebar.shelf is .Pinned,
         rank: if ranked && parent.sidebar.rank is .Some(rank) { rank.to_u64() + 1 } else { 0 },
         at: parent.updated_at, tall: t.status is .Failed || t.pr.is_some() || s.page != .Threads
     }
@@ -288,6 +298,7 @@ pub fn SideList.layout(mut s: SideList) {
         }
     }
     for i in 0..s.rows.len() {
+        s.rows[i].away = .None
         s.rows[i].section = .None
         s.rows[i].entry = .None
         s.rows[i].waiting = false
@@ -359,7 +370,17 @@ pub fn SideList.load(mut s: SideList, shell: ftll.protocol.ShellSnapshot) {
     s.layout()
 }
 
+pub fn SideSection.location_rows(g: SideSection) -> bool {
+    g.key == "working" || g.key.starts_with("named-")
+}
+
+pub fn SideEntry.height(e: SideEntry) -> f32 {
+    if e.location { ftll.design.SIZE_THREAD_LOCATION + ftll.design.SPACE_X1 }
+    else if e.tall { ftll.design.SIZE_THREAD_TWO } else { ftll.design.SIZE_THREAD }
+}
+
 pub fn SideSection.top(g: SideSection, n: u64) -> f32 {
+    if g.location_rows() { return n.to_f32() * (ftll.design.SIZE_THREAD_LOCATION + ftll.design.SPACE_X1) }
     let extra = if n >= g.rows.len() { g.tall.len() } else { side_position(g.tall, g.rows[n]) }
     n.to_f32() * ftll.design.SIZE_THREAD + extra.to_f32() * (ftll.design.SIZE_THREAD_TWO - ftll.design.SIZE_THREAD)
 }

@@ -30,18 +30,22 @@ priv fn side_thread_menu(app: App, mut v: ui.View<Msg>) {
     if !only || !(shelf is .Snoozed) { side_choice(mut v, t, "Snooze", .Show(.Snooze), "›") }
     if only {
         side_choice(mut v, t, "Copy", .Show(.Copy), "›")
+        ftll.design.rule(mut v, t, "before-open")
         side_choice(mut v, t, "Open in new window", .NewWindow)
         if row.sidebar.can.fork {
             side_choice(mut v, t, "Fork from here", .Fork(false))
             side_choice(mut v, t, "Side chat", .Fork(true))
         }
     }
+    ftll.design.rule(mut v, t, "before-archive")
     if !only || !(shelf is .Archived) { side_choice(mut v, t, "Archive thread", .Shelve(.Archived), "⌘E") }
+    ftll.design.rule(mut v, t, "before-organize")
     if only && row.sidebar.can.generate_title { side_choice(mut v, t, "Regenerate title", .Regenerate) }
     if !only || row.sidebar.unread { side_choice(mut v, t, "Mark as read", .Read(true)) }
     if !only || !row.sidebar.unread { side_choice(mut v, t, "Mark as unread", .Read(false)) }
     if !only || !(shelf is .Settled) { side_choice(mut v, t, "Settle", .Shelve(.Settled), "⇧⌘S") }
     if only { side_choice(mut v, t, "Move to project…", .Show(.Move)) }
+    ftll.design.rule(mut v, t, "before-delete")
     side_choice(mut v, t, "Delete…", .Show(.Confirm))
 }
 

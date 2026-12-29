@@ -7,6 +7,10 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
     let app = App { theme: ftll.design.theme(dark), now_ms: 20000000, connection: "Connected", project: "ftll",
         project_id: project.clone(), thread: ftll.protocol.ThreadId { value: "t5" }, status: "Explain the event log", model: "Big pickle" }
+    if name == "sidebar-working" || name == "sidebar-grouped" || name == "sidebar-groups" {
+        side_location_scene(mut app, name)
+        return .Some(move app)
+    }
     let titles = ["Release checklist", "Stream replies into the transcript", "Run the migration on staging",
         "Which icon set should we use?", "Bump wgpu and fix the build", "Explain the event log", "Profile the scroll path",
         "Split the protocol into modules", "Try the new font stack", "Add the folder picker", "Write the architecture doc", "Old pricing table"]
@@ -19,7 +23,6 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
         shell.threads.push(ftll.protocol.Thread {
             id: ftll.protocol.ThreadId { value: "t$i" }, project: project.clone(), title: titles[i].clone(),
             backend: "opencode", status: statuses[i], created_at: 0, updated_at: app.now_ms - minutes * 60000,
-            group: if name == "sidebar-groups" && i == 2 { .Some("Release") } else { .None },
             sidebar: ftll.protocol.ThreadSidebar { shelf: shelves[i], unread: i == 5, can: ftll.protocol.Abilities { fork: true, generate_title: true } }
         })
     }
@@ -29,9 +32,7 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
     if name == "sidebar-menu-before-forks" { shell.threads[5].sidebar.can = ftll.protocol.Abilities { predates_forks: true } }
     side_area_receive(mut app, .Shell(move shell))
     app.headless = true
-    app.side.list.working = name == "sidebar-working"
     if name == "sidebar-settled" { app.side.list.collapsed.insert("settled", false); app.side.list.scroll = ftll.design.SIZE_THREAD * 3.0 }
-    if name == "sidebar-grouped" { app.side.list.order = .Time }
     if name == "sidebar-search" {
         app.side.list.page = .Search
         app.side.list.query = "event"
@@ -80,4 +81,38 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
     app.side.filter_text = app.side.list.query.clone()
     app.side.list.layout()
     .Some(move app)
+}
+
+priv fn side_location_scene(mut app: App, name: str) {
+    let grouped = name == "sidebar-grouped"
+    let named = name == "sidebar-groups"
+    let shell = ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 40 }, threads: [], projects: [] }
+    let projects: Vec<str> = if grouped { ["ftll", "rune", "boat"] } else { ["ftll", "website"] }
+    for title in projects {
+        shell.projects.push(ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "p-$title" }, name: title.clone(), path: "/src/$title", created_at: 0 })
+    }
+    let titles: Vec<str> = if grouped {
+        ["Port the diff view", "Measure text on Metal", "Build the base image", "Pair a new machine",
+            "Cache the file tree", "Reconnect over relay", "Fix the caret on resize", "Clip rounded corners"]
+    } else { ["Stream replies into the transcript", "Tighten the landing page copy", "Event log in SQLite", "Split the protocol into modules"] }
+    let machines = ["Iris", "forge", "forge", "Iris", "Iris", "studio", "forge", "Iris"]
+    let ids = ["t-stream", "t-copy", "t-sqlite", "t-proto", "t-cache", "t-relay", "t-caret", "t-clip"]
+    let indexes = [0u64, 1, 2, 0, 0, 0, 1, 1]
+    for i in 0..titles.len() {
+        let p = if grouped { indexes[i] } else if i == 1 { 1 } else { 0 }
+        let status: ftll.protocol.ThreadStatus = if grouped && i == 3 { .NeedsApproval }
+            else if i == 0 || (!named && i == 1) || (grouped && i == 2) { .Running } else { .Idle }
+        let group = (grouped && (i == 2 || i == 3)) || (named && (i == 1 || i == 2))
+        shell.threads.push(ftll.protocol.Thread {
+            id: ftll.protocol.ThreadId { value: ids[i].clone() }, project: shell.projects[p].id.clone(), title: titles[i].clone(),
+            backend: "opencode", status, created_at: 0, updated_at: app.now_ms - (if grouped { 10800000 } else { 14400000 }) - i.to_i64(),
+            machine: if grouped { .Some(ftll.protocol.MachineId { value: machines[i].clone() }) } else { .None },
+            group: if group { .Some("Launch week") } else { .None }
+        })
+    }
+    app.thread = shell.threads[0].id.clone()
+    app.status = titles[0].clone()
+    app.headless = true
+    app.side.list.working = !named
+    side_area_receive(mut app, .Shell(move shell))
 }

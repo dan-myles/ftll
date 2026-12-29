@@ -1,5 +1,13 @@
 namespace ftll.ui
 
+// Age changes invalidate the cached text without changing the row identity.
+@overflow(wrap)
+priv fn side_age_stamp(age: str) -> u64 {
+    let value: u64 = 0
+    for i in 0..age.len() { value = value * 131 + age.byte(i).to_u64() }
+    value << 32
+}
+
 priv fn side_age(now: i64, at: i64) -> str {
     let minutes = (now - at) / 60000
     if minutes < 1 { "now" } else if minutes < 60 { "${minutes}m" }
@@ -59,29 +67,46 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
     let thread = row.data
     let selected = thread.id == app.thread || s.selected.contains(thread.id)
     let dragging = app.side.drag is .Some(d) && d.slot == e.slot && d.delta != 0.0
-    let h = if e.tall { ftll.design.SIZE_THREAD_TWO } else { ftll.design.SIZE_THREAD }
+    let h = e.height()
     if row.deleted { v.spacer("removed-${e.slot}", .Fill, .Fixed(h)); return }
     let age = side_age(std.num.max(app.now_ms, s.now), thread.updated_at)
     let stamp = row.revision * 64 + (if selected { 1 } else { 0 }) + (if dragging { 2 } else { 0 }) +
-        (if e.tall { 4 } else { 0 }) + (if t.dark { 8 } else { 0 }) + (if t.reduced_motion { 16 } else { 0 })
+        (if e.tall { 4 } else { 0 }) + (if e.location { 32 } else { 0 }) + (if t.dark { 8 } else { 0 }) + (if t.reduced_motion { 16 } else { 0 })
+    let machine = side_machine_name(app, thread.machine)
     let key = "thread-${thread.id.value}"
-    if v.begin_memo("$key-$age-${t.text_scale}", stamp) is .Some(memo) {
-        let fill = if dragging { t.press } else if selected { t.select } else { t.row_ground }
+    if v.begin_memo("$key-$machine-${t.text_scale}", stamp ^ side_age_stamp(age)) is .Some(memo) {
+        let fill = if dragging { t.press } else if selected && e.location { t.line_strong } else if selected { t.select } else { t.row_ground }
         let style = v.style(ui.Style { radius: ftll.design.RADIUS_CHOICE, fade_enter: !t.reduced_motion,
-            fade_exit: !t.reduced_motion, enter_dy: if t.reduced_motion { 0.0 } else { -4.0 }, transition: t.transition(ftll.design.GLIDE), clip_children: true,
+            fade_exit: false, enter_dy: if t.reduced_motion { 0.0 } else { -4.0 }, transition: t.transition(ftll.design.SETTLE), clip_children: true,
             ..t.interactive(fill, .Rest) })
-        v.row(key, ui.Box { h: .Fixed(h), align: .Center, style, pad: ui.Insets { right: ftll.design.SPACE_X3 } }) { mut v =>
-            v.rect("selection", ui.Box { w: .Fixed(2.0), h: .Fixed(14.0), style: v.style(ui.Style { bg: .Some(if selected { t.palette.copper } else { ui.Color.clear() }) }) })
-            v.spacer("indent", .Fixed(ftll.design.SIZE_LIST_INSET), .Hug)
-            if e.root != e.slot { ftll.design.icon(mut v, "side-chat", ftll.design.GLYPH_GIT_BRANCH, t.ink3, 14.0) }
-            v.col("body", ui.Box { justify: .Center }) { mut v =>
-                v.row("line", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-                    side_title(mut v, t, thread.title, selected || thread.sidebar.unread, if e.root != e.slot { 146.0 } else if e.pinned { 132.0 } else { 166.0 })
-                    side_status(mut v, t, thread, age)
+        if e.location {
+            let project = if s.project_index.lookup(thread.project) is .Some(p) { s.projects[p].name.clone() } else { thread.project.value.clone() }
+            v.row(key, ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_LOCATION), align: .Center, style,
+                pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), gap: ftll.design.SPACE_X2 }) { mut v =>
+                if row.waiting { ftll.design.mark(mut v, t, "waiting", .Waiting) }
+                else if thread.status is .Failed { ftll.design.mark(mut v, t, "failed", .Failed) }
+                else { ftll.design.lamp(mut v, t, "status", if thread.status is .Running { .Live } else { .Offline }, 7.0) }
+                v.col("body", ui.Box { gap: ftll.design.SPACE_X1, justify: .Center }) { mut v =>
+                    side_title(mut v, t, thread.title, true, 157.0)
+                    v.text_box("location", "$project · $machine", .Fill, .Fixed(17.0),
+                        v.style(ui.Style { font: t.font(ftll.design.TEXT_CAPTION), color: .Some(t.ink2) }))
                 }
-                if e.tall {
-                    let name = if s.page != .Threads && s.project_index.lookup(thread.project) is .Some(p) { s.projects[p].name.clone() } else { "" }
-                    side_detail(mut v, t, thread, age, name)
+                if e.pinned { ftll.design.icon(mut v, "pin", ftll.design.GLYPH_PIN, t.ink3) }
+            }
+        } else {
+            v.row(key, ui.Box { h: .Fixed(h), align: .Center, style, pad: ui.Insets { right: ftll.design.SPACE_X3 } }) { mut v =>
+                v.rect("selection", ui.Box { w: .Fixed(2.0), h: .Fixed(14.0), style: v.style(ui.Style { bg: .Some(if selected { t.palette.copper } else { ui.Color.clear() }) }) })
+                v.spacer("indent", .Fixed(ftll.design.SIZE_LIST_INSET), .Hug)
+                if e.root != e.slot { ftll.design.icon(mut v, "side-chat", ftll.design.GLYPH_GIT_BRANCH, t.ink3, 14.0) }
+                v.col("body", ui.Box { justify: .Center }) { mut v =>
+                    v.row("line", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+                        side_title(mut v, t, thread.title, selected || thread.sidebar.unread, if e.root != e.slot { 146.0 } else if e.pinned { 132.0 } else { 166.0 })
+                        side_status(mut v, t, thread, age)
+                    }
+                    if e.tall {
+                        let name = if s.page != .Threads && s.project_index.lookup(thread.project) is .Some(p) { s.projects[p].name.clone() } else { "" }
+                        side_detail(mut v, t, thread, age, name)
+                    }
                 }
             }
         }
@@ -99,19 +124,35 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
             _ => .Pass
         }
     }
+    if e.location { v.spacer("gap-${e.slot}", .Hug, .Fixed(ftll.design.SPACE_X1)) }
+}
+
+priv fn side_machine_name(app: App, machine: Option<ftll.protocol.MachineId>) -> str {
+    let .Some(id) = machine else { return "This machine" }
+    if app.machines.fleet is .Some(fleet) {
+        for entry in fleet.machines {
+            if entry.machine.id == id { return entry.machine.label.clone() ?? entry.machine.name.clone() }
+        }
+    }
+    id.value.clone()
 }
 
 priv fn side_visible(g: SideSection, s: SideList) -> bool {
     if g.fold { !g.rows.is_empty() && s.query.is_empty() }
-    else { !g.rows.is_empty() || (g.project.is_some() && s.query.is_empty()) }
+    else { !g.rows.is_empty() || (g.project.is_some() && g.away == 0 && s.query.is_empty()) }
 }
 
 priv fn side_closed(g: SideSection, s: SideList) -> bool { s.collapsed.lookup(g.key) ?? g.fold }
 
 priv fn side_header_height(g: SideSection, s: SideList) -> f32 {
+    if g.location_rows() { return ftll.design.SIZE_ROW }
     if !g.fold { return ftll.design.SIZE_THREAD }
     if g.key == "settled" && s.sections.lookup("snoozed") is .Some(i) && !s.groups[i].rows.is_empty() { return ftll.design.SIZE_THREAD }
     ftll.design.SIZE_THREAD + ftll.design.SPACE_X5
+}
+
+pub fn SideSection.body_height(g: SideSection) -> f32 {
+    g.top(g.rows.len()) + (if g.location_rows() { ftll.design.SPACE_X5 } else { 0.0 })
 }
 
 priv fn side_extent(s: SideList) -> f32 {
@@ -120,17 +161,28 @@ priv fn side_extent(s: SideList) -> f32 {
         let g = s.groups[group_id]
         if !side_visible(g, s) { continue }
         h += side_header_height(g, s)
-        if !side_closed(g, s) { h += g.top(g.rows.len()) }
+        if !side_closed(g, s) { h += g.body_height() }
     }
     h
 }
 
 priv fn side_header(mut v: ui.View<Msg>, t: ftll.design.Theme, s: SideList, g: SideSection, closed: bool) {
+    if g.location_rows() {
+        v.row("head-${g.key}", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center,
+            gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), style: v.style(ui.Style { animate: !t.reduced_motion, transition: t.transition(ftll.design.SETTLE) }) }) { mut v =>
+            if g.key != "working" { ftll.design.icon(mut v, "group", ftll.design.GLYPH_LIST_TREE, t.ink3, 14.0) }
+            ftll.design.label(mut v, t, "title", g.name, ftll.design.TEXT_SECTION, t.ink2)
+            v.spacer("fill", .Fill, .Hug)
+            ftll.design.label(mut v, t, "count", "${g.rows.len()}", ftll.design.TEXT_LIST_META, if closed && g.waiting > 0 { t.signal } else { t.ink2 })
+        }
+        v.on_click(.Side(.Fold(g.key.clone())))
+        return
+    }
     if g.fold {
         side_link(mut v, t, g.key, g.name, .Fold(g.key.clone()), if closed { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_CHEVRON_DOWN }, "${g.rows.len()}")
         return
     }
-    v.row("head-${g.key}", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+    v.row("head-${g.key}", ui.Box { style: v.style(ui.Style { animate: !t.reduced_motion, transition: t.transition(ftll.design.SETTLE) }), h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.icon(mut v, "toggle", if closed { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_CHEVRON_DOWN }, t.ink3, 14.0)
         if g.project is .Some(p) {
             let side = s.projects[p].sidebar
@@ -156,7 +208,7 @@ priv fn side_rows(app: App, mut v: ui.View<Msg>) {
             let start = offset
             let closed = side_closed(g, s)
             let rows_top = start + side_header_height(g, s)
-            offset = rows_top + (if closed { 0.0 } else { g.top(g.rows.len()) })
+            offset = rows_top + (if closed { 0.0 } else { g.body_height() })
             if offset <= scroll { continue }
             if start > scroll + v.height() { break }
             let begin = g.first(scroll - rows_top)
@@ -185,7 +237,8 @@ priv fn side_rows(app: App, mut v: ui.View<Msg>) {
                         if y + g.top(n) >= scroll + v.height() { break }
                         side_row(app, mut v, g.rows[n])
                     }
-                    y += g.top(g.rows.len())
+                    if g.location_rows() { v.spacer("space-${g.key}", .Hug, .Fixed(ftll.design.SPACE_X5)) }
+                    y += g.body_height()
                     if y >= scroll + v.height() { break }
                 }
             }

@@ -77,13 +77,14 @@ priv fn side_drop(mut app: App, y: f32, mut cmds: ui.Cmds<Msg>) {
     }
     if s.page != .Threads || s.order != .Project || !s.query.is_empty() || !row.data.sidebar.shelf.is_open() { return }
     let .Some(g) = row.section else { return }
+    if s.groups[g].location_rows() { return }
     if row.entry is .Some(entry) && entry.slot != entry.root { return }
     let threads: Vec<ftll.protocol.ThreadId> = []
     let sizes: Vec<f32> = []
     let last_root: Option<u64> = .None
     let from: u64 = 0
     for e in s.groups[g].rows {
-        let height = if e.tall { ftll.design.SIZE_THREAD_TWO } else { ftll.design.SIZE_THREAD }
+        let height = e.height()
         if e.slot != e.root {
             if last_root == .Some(e.root) && !sizes.is_empty() { sizes[sizes.len() - 1] += height }
             continue
@@ -169,10 +170,19 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             side_page(mut app.side, .Threads)
             app.side.filter = true
         }
-        .Working => { app.side.list.working = !app.side.list.working; app.side.list.layout() }
+        .Working => {
+            let working = !app.side.list.working
+            if app.preferences.host.active { cmds.send(.Preferences(.Set("threads.working", .Some(.Bool { value: working })))) }
+            else { app.side.list.working = working; app.side.list.layout() }
+        }
         .Time => {
-            app.side.list.order = if app.side.list.order == .Time { .Project } else { .Time }
-            app.side.list.layout()
+            let by_project = app.side.list.order == .Time
+            if app.preferences.host.active {
+                cmds.send(.Preferences(.Set("threads.group", .Some(.Str { value: if by_project { "project" } else { "time" } }))))
+            } else {
+                app.side.list.order = if by_project { .Project } else { .Time }
+                app.side.list.layout()
+            }
         }
         .Query(text) => {
             app.side.list.query = std.text.lower(text.trim())
@@ -220,7 +230,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
                     let group = app.side.list.groups[other]
                     if !side_visible(group, app.side.list) { continue }
                     y += side_header_height(group, app.side.list)
-                    if !side_closed(group, app.side.list) { y += group.top(group.rows.len()) }
+                    if !side_closed(group, app.side.list) { y += group.body_height() }
                 }
                 app.side.list.scroll = std.num.max(0.0, y - ftll.design.SIZE_THREAD * 2.0)
             } else { app.side.list.scroll = 0.0 }

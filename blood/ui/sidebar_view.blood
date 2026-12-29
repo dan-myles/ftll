@@ -8,29 +8,34 @@ priv fn side_rail(app: App, mut v: ui.View<Msg>) {
     let active: u64 = if app.nav.page is .Some(page) {
         match page.area { .Construct => if page.path.starts_with("swarms") { 2 } else { 0 }, .Hub => if page.path == "issues" { 4 } else { 1 }, .Machines => 3, _ => 1 }
     } else { 1 }
-    let ground = v.style(ui.Style { bg: .Some(t.rail) })
-    v.col("rail", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL), h: .Fill, align: .Center, justify: .Center, style: ground, pad: ui.Insets { bottom: ftll.design.SIZE_THREAD_TWO } }) { mut v =>
-        let style = v.style(ftll.design.code_frost(t, false))
-        v.col("island", ui.Box { w: .Fixed(ftll.design.CODE_RAIL_WIDTH), align: .Center, pad: ui.Insets.xy(0.0, ftll.design.CODE_GAP), gap: ftll.design.CODE_GAP, style }) { mut v =>
-            for i in 0..6 {
-                if i == 5 { v.rect("rule", ui.Box { w: .Fixed(ftll.design.SPACE_X6), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.line_strong) }) }) }
-                let selected = i == active
-                let fill = if selected { t.palette.copper.with_alpha(0.22) } else { ui.Color.clear() }
-                let key = v.style(ui.Style { radius: ftll.design.CODE_KEY_RADIUS, border_w: if selected { 1.0 } else { 0.0 },
-                    border: .Some(t.palette.copper.with_alpha(0.4)), ..t.interactive(fill, .Rest) })
-                v.row_ix(i, ui.Box { w: .Fixed(ftll.design.CODE_KEY), h: .Fixed(if i == 5 { ftll.design.SIZE_THREAD } else { ftll.design.CODE_KEY }), align: .Center, justify: .Center, style: key }) { mut v =>
-                    if i == 0 && app.construct_mark is .Some(art) { ftll.design.artwork(mut v, "construct", art, ftll.design.SIZE_ROW) }
-                    else { ftll.design.icon(mut v, "glyph", glyphs[i], if selected { t.palette.copper } else { t.ink2 }, ftll.design.ICON_RAIL) }
+    let ground = v.style(ui.Style { bg: .Some(t.rail), clip_children: true })
+    v.stack("rail", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL), h: .Fill, style: ground }) { mut v =>
+        if t.texture != .Off && app.side.texture is .Some(art) {
+            ftll.design.artwork(mut v, "dither", art, ftll.design.SIZE_RAIL, if t.texture == .Quiet { 0.07 } else if t.dark { 0.18 } else { 0.13 })
+        }
+        v.col("keys", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL), h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { bottom: ftll.design.SIZE_THREAD_TWO } }) { mut v =>
+            let style = v.style(ftll.design.code_frost(t, false))
+            v.col("island", ui.Box { w: .Fixed(ftll.design.CODE_RAIL_WIDTH), align: .Center, pad: ui.Insets.xy(0.0, ftll.design.CODE_GAP), gap: ftll.design.CODE_GAP, style }) { mut v =>
+                for i in 0..6 {
+                    if i == 5 { v.rect("rule", ui.Box { w: .Fixed(ftll.design.SPACE_X6), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.line_strong) }) }) }
+                    let selected = i == active
+                    let fill = if selected { ftll.design.surface_tint(t.palette.copper.with_alpha(0.20), t.panel) } else { ui.Color.clear() }
+                    let key = v.style(ui.Style { radius: ftll.design.CODE_KEY_RADIUS, border_w: if selected { 1.0 } else { 0.0 },
+                        border: .Some(t.palette.copper.with_alpha(0.4)), ..t.interactive(fill, .Rest) })
+                    v.row_ix(i, ui.Box { w: .Fixed(ftll.design.CODE_KEY), h: .Fixed(if i == 5 { ftll.design.SIZE_THREAD } else { ftll.design.CODE_KEY }), align: .Center, justify: .Center, style: key }) { mut v =>
+                        if i == 0 && app.construct_mark is .Some(art) { ftll.design.artwork(mut v, "construct", art, ftll.design.SIZE_ROW) }
+                        else { ftll.design.icon(mut v, "glyph", glyphs[i], if selected { t.palette.copper } else { t.ink2 }, ftll.design.ICON_RAIL) }
+                    }
+                    v.on_click(match i {
+                        0 => .Navigate(Route { area: .Construct, path: "construct" })
+                        1 => .Side(.Code)
+                        2 => .Navigate(Route { area: .Construct, path: "swarms" })
+                        3 => .Navigate(Route { area: .Machines })
+                        4 => .Navigate(Route { area: .Hub, path: "issues" })
+                        _ => .Preferences(.Open)
+                    })
+                    v.describe_click_label(labels[i])
                 }
-                v.on_click(match i {
-                    0 => .Navigate(Route { area: .Construct, path: "construct" })
-                    1 => .Side(.Code)
-                    2 => .Navigate(Route { area: .Construct, path: "swarms" })
-                    3 => .Navigate(Route { area: .Machines })
-                    4 => .Navigate(Route { area: .Hub, path: "issues" })
-                    _ => .Preferences(.Open)
-                })
-                v.describe_click_label(labels[i])
             }
         }
     }
@@ -148,7 +153,7 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
             }
         }
     }
-    if s.page == .Threads && !app.side.filter {
+    if s.page == .Threads && !app.side.filter && s.archived > 0 {
         side_link(mut v, t, "archive", "Archived", .Page(.Archive), ftll.design.GLYPH_ARCHIVE, "${s.archived}")
         v.spacer("bottom-gap", .Hug, .Fixed(ftll.design.SPACE_X2))
     }
@@ -186,4 +191,25 @@ priv fn side_search_box(app: App, mut v: ui.View<Msg>) {
     v.row("scope", ui.Box { h: .Fixed(45.0), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
         ftll.design.label(mut v, t, "all", "Across all machines", ftll.design.TEXT_SECTION, t.ink2)
     }
+}
+
+// One transparent print per window. The pattern thins towards the outer edge.
+priv fn side_texture() -> image.Image {
+    let width: u64 = 84
+    let height: u64 = 1536
+    let pixels = Vec.filled<u8>(width * height * 4, 0)
+    let matrix = [0u64, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+    for y in 0..height / 3 {
+        for x in 0..width / 3 {
+            let wave = (y + x * 3) % 64
+            let level = x * x * (12 + std.num.min(wave, 64 - wave)) / 2800
+            if matrix[(y % 4) * 4 + x % 4] >= level { continue }
+            let at = (y * width * 3 + x * 3) * 4
+            pixels[at] = if y < 137 { 132 } else { 221 }
+            pixels[at + 1] = if y < 137 { 175 } else { 129 }
+            pixels[at + 2] = if y < 137 { 156 } else { 77 }
+            pixels[at + 3] = 255
+        }
+    }
+    image.Image { w: width.to_u32(), h: height.to_u32(), pixels: move pixels }
 }
