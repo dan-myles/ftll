@@ -385,15 +385,20 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
     let draws: u64 = 0
     let reported: u64 = 0
     let wakes: u64 = 0
-    while r.next(mut desk, shell, |id, state, mut v| {
-        for page in state.pages {
-            if page.id == id && !page.hidden {
-                draws += 1
-                draw_page(id, state, mut v)
-                break
+    loop {
+        // Cocoa returns autoreleased arrays for windows, views and screens.
+        // The runner drains its native event pool before our host work.
+        let pool = Cocoa.pool()
+        defer Cocoa.drain(pool)
+        if !r.next(mut desk, shell, |id, state, mut v| {
+            for page in state.pages {
+                if page.id == id && !page.hidden {
+                    draws += 1
+                    draw_page(id, state, mut v)
+                    break
+                }
             }
-        }
-    }, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds)) {
+        }, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds)) { break }
         let rendered = profiling && draws != reported
         if rendered && desk.store.seq is .Some(seq) {
             reported = draws
