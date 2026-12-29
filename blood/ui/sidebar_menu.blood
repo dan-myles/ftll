@@ -19,7 +19,7 @@ priv fn side_thread_menu(app: App, mut v: ui.View<Msg>) {
         side_choice(mut v, t, if only { label } else { "Back to active" }, .Shelve(.Active))
     }
     if only {
-        side_choice(mut v, t, "Rename…", .Show(.Rename), "F2")
+        side_choice(mut v, t, "Rename…", .Show(.InlineRename), "F2")
         if row.sidebar.can.predates_forks {
             side_choice(mut v, t, "Copy link", .Copy(true))
             ftll.design.rule(mut v, t, "rule")
@@ -56,7 +56,7 @@ priv fn side_choice(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, move 
 
 priv fn side_sheet(menu: SideMenu) -> bool {
     match menu {
-        .EditProject | .Create | .Clone | .GitHub | .Publish | .Archive | .Restore | .Confirm | .Group | .Rename | .Snooze => true
+        .EditProject | .MoveReview | .Jobs | .Create | .Clone | .GitHub | .Publish | .Archive | .Restore | .Confirm | .Group | .Rename | .Snooze => true
         _ => false
     }
 }
@@ -180,6 +180,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 }
             }
             _ => {
+                if menu is .EditProject { ftll.design.label(mut v, t, "name", "Display name", ftll.design.TEXT_UI_STRONG, t.ink) }
                 let hint = match menu { .Clone => "Repository URL", .Add | .Attach => "Existing folder path", .Group => "Group name", .Rename => "Thread title", _ => "Project name" }
                 ftll.design.field(mut v, t, "edit", hint, app.side.edit, { move text => .Side(.Edit(move text)) })
                 v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
@@ -189,7 +190,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 if menu == .Add || menu is .Attach || menu == .Clone || menu == .Create { side_machines(app, mut v, .None) }
                 if menu is .EditProject(p) { side_identity(app, mut v, p) }
                 if menu == .Group { ftll.design.label(mut v, t, "remove", "Leave blank to ungroup", ftll.design.TEXT_CAPTION, t.ink3) }
-                let submit = match menu { .Attach => "Attach checkout", .Clone => "Clone", .Add => "Add project", .Create => "Create project", _ => "Save" }
+                let submit = match menu { .EditProject => "Save changes", .Attach => "Attach checkout", .Clone => "Clone", .Add => "Add project", .Create => "Create project", _ => "Save" }
                 v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
                     if sheet { ftll.design.button(mut v, t, "cancel", "Cancel", .Side(.Cancel), ftll.design.Button { tone: .Quiet }) }
                     ftll.design.button(mut v, t, "save", submit, .Side(.Submit), ftll.design.Button { tone: .Primary })
@@ -207,6 +208,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
 
 priv fn side_overlay(app: App, mut v: ui.View<Msg>) {
     let menu = app.side.menu
+    if menu == .InlineRename { v.key(.Escape, ui.Mods {}, .Side(.Cancel)); return }
     if menu == .None {
         if !app.side.undo.is_empty() || !app.side.placing.is_empty() { side_toast(app, mut v) }
         if app.side.preview is .Some((slot, y)) && app.side.drag.is_none() && app.sidebar && !app.palette.open {

@@ -10,6 +10,8 @@ priv struct ProjectBoard {
     title: str = ""
     editor: HubDraft = HubDraft {}
     body: str = ""
+    // A refreshed feed may advance the review while the user is still typing.
+    feedback_for: Option<(u64, u32, u64, i64)> = .None
     labels: str = ""
     depends: str = ""
     artifacts: str = ""
@@ -35,7 +37,7 @@ pub enum BoardAction {
     Destination(str)
     Priority(u64)
     Title(str)
-    Body(str)
+    Body((u64, u32, u64, i64), str)
     Send
     Cancel
     Drag(u64, Option<ftll.protocol.hub.board.TaskStatus>, bool)
@@ -69,6 +71,7 @@ priv fn board_cancel(mut board: ProjectBoard) {
     board.compose = false
     board.title = ""
     board.body = ""
+    board.feedback_for = .None
     board.editor = HubDraft {}
     board.labels = std.text.join(board.query.labels, ", ")
     board.channel = board.query.channel.clone() ?? ""
@@ -98,7 +101,11 @@ priv fn board_update(mut app: App, move action: BoardAction) {
         .Destination(text) => { app.hub.board.channel = move text; return }
         .Priority(i) => { if i < 4 { app.hub.board.priority = i }; return }
         .Title(text) => { app.hub.board.title = move text; return }
-        .Body(text) => { app.hub.board.body = move text; return }
+        .Body(ask, text) => {
+            if app.hub.board.body.is_empty() { app.hub.board.feedback_for = .Some(ask) }
+            app.hub.board.body = move text
+            return
+        }
         .Compose(answer) => {
             board_cancel(mut app.hub.board)
             if answer is .Some(id) {
@@ -150,6 +157,10 @@ priv fn board_update(mut app: App, move action: BoardAction) {
             let .Some(page) = app.hub.board.page else { return }
             let .Some(detail) = page.detail else { return }
             let .Some(review) = detail.task.review else { return }
+            if app.hub.board.feedback_for != .Some((detail.task.seq, review.round, review.ask, detail.task.updated_at)) || app.hub.board.query.open != .Some(detail.task.seq) || review.waiting != .Some(true) {
+                app.hub.problem = "The review changed. Check the current round."
+                return
+            }
             let cmd = ftll.protocol.hub.board.Command.ReviewChanges { project: move project, seq: detail.task.seq,
                 expected_round: review.round, expected_ask: review.ask, expected_updated: detail.task.updated_at, body: app.hub.board.body.clone() }
             board_change(mut app, move cmd)
@@ -270,6 +281,10 @@ priv fn board_cards(app: App, mut v: ui.View<Msg>, page: ftll.protocol.hub.board
 priv fn hub_overlay(app: App, mut v: ui.View<Msg>) {
     let .Some(route) = app.nav.page else { return }
     if route.area != .Hub { return }
+    if route.path == "memory" && app.hub.memory.latest is .Some((revision, text)) {
+        memory_conflict(app, mut v, revision, text)
+        return
+    }
     let sharing = route.path == "artifacts" && app.hub.reader.share.is_some()
     if !sharing && !(route.path == "board" && app.hub.board.compose) { return }
     let t = app.theme
@@ -326,7 +341,7 @@ priv fn board_form(app: App, mut v: ui.View<Msg>) {
     v.row("buttons", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
         if b.pending == 0 {
             ftll.design.button(mut v, t, "cancel", "Cancel", .Hub(.Board(.Cancel)))
-            ftll.design.button(mut v, t, "send", if task { "Create task" } else { "Post" }, .Hub(.Board(.Send)), ftll.design.Button { tone: .Primary })
+            ftll.design.button(mut v, t, "send", if task { "Create task" } else if b.answer.is_some() { "Reply" } else { "Post" }, .Hub(.Board(.Send)), ftll.design.Button { tone: .Primary })
         }
     }
 }
@@ -368,8 +383,13 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
             }
             if task.review is .Some(review) && review.waiting == .Some(true) {
                 ftll.design.button(mut v, t, "grant", "Grant review", .Hub(.Board(.Grant(task.seq, review.ask))))
-                ftll.design.field(mut v, t, "feedback", "Changes needed", b.body, |move text| .Hub(.Board(.Body(move text))))
-                if !b.body.is_empty() { ftll.design.button(mut v, t, "changes", "Request changes", .Hub(.Board(.Changes))) }
+                let ask = (task.seq, review.round, review.ask, task.updated_at)
+                ftll.design.field(mut v, t, "feedback", "Changes needed", b.body, |move text| .Hub(.Board(.Body(ask, move text))))
+                if !b.body.is_empty() {
+                    if b.feedback_for != .Some(ask) {
+                        ftll.design.paragraph(mut v, t, "stale", "The review changed while you were writing. Clear your draft before responding to the new request.", t.failure)
+                    } else { ftll.design.button(mut v, t, "changes", "Request changes", .Hub(.Board(.Changes))) }
+                }
             }
             ftll.design.button(mut v, t, "post", "Add post", .Hub(.Board(.Compose(.None))))
         } else if b.page.is_some() {

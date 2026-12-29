@@ -69,7 +69,7 @@ pub struct SideDrag {
 
 @derive(Copy, Eq)
 pub enum SideMenu {
-    None, Thread, Copy, Project(u64), EditProject(u64), Rename, Group, Confirm, Archive, Restore, Snooze, New, Add, Create, Clone, GitHub, Jobs, Workspace(u64), Attach(u64), Publish(u64), Import, Move, MoveReview
+    None, Thread, Copy, Project(u64), EditProject(u64), Rename, InlineRename, Group, Confirm, Archive, Restore, Snooze, New, Add, Create, Clone, GitHub, Jobs, Workspace(u64), Attach(u64), Publish(u64), Import, Move, MoveReview
 }
 
 pub enum SideMsg {

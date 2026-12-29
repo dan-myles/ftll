@@ -17,6 +17,8 @@ priv struct ProjectMemory {
     editor: HubDraft = HubDraft {}
     draft: str = ""
     edit: bool = false
+    checking: bool = false
+    latest: Option<(u64, str)> = .None
 }
 
 pub enum MemoryAction {
@@ -32,6 +34,9 @@ pub enum MemoryAction {
     Back
     Edit
     Save
+    CheckLatest
+    KeepEditing
+    Replace(u64)
     Draft(str)
     Add(bool)
     Request(u32, bool)
@@ -103,6 +108,17 @@ priv fn memory_update(mut app: App, move action: MemoryAction) {
             return
         }
         .Edit => { app.hub.memory.edit = true; return }
+        .CheckLatest => {
+            if !memory.edit || memory.path.is_empty() { return }
+            let path = memory.path.clone()
+            app.hub.memory.checking = true
+            .Read { project: move project, path: move path }
+        }
+        .KeepEditing => { app.hub.memory.latest = .None; return }
+        .Replace(revision) => {
+            if !memory.edit || !(memory.latest is .Some((at, _)) && at == revision) { return }
+            .Write { project: move project, path: memory.path.clone(), expected_revision: revision, text: std.text.join(memory.editor.file.lines, "\n") }
+        }
         .Save => .Write { project: move project, path: memory.path.clone(), expected_revision: memory.revision, text: std.text.join(memory.editor.file.lines, "\n") }
         .Draft(text) => { app.hub.memory.draft = move text; return }
         .Add(habit) => if habit { .HabitAdd { project: move project, text: memory.draft.clone() } } else { .RequestOpen { project: move project, text: memory.draft.clone() } }
@@ -121,6 +137,13 @@ priv fn memory_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.memory.
             app.hub.memory = ProjectMemory { section: app.hub.memory.section, files: files.clone(), requests: requests.clone(), habits: habits.clone() }
         }
         .File { project, path, text, revision } => if project == app.hub.project {
+            if app.hub.memory.checking {
+                app.hub.memory.checking = false
+                if path != app.hub.memory.path || !app.hub.memory.edit { return }
+                if revision == app.hub.memory.revision { app.hub.problem = "Your copy is current." }
+                else { app.hub.memory.latest = .Some((revision, text.clone())) }
+                return
+            }
             app.hub.memory.path = path.clone()
             app.hub.memory.revision = revision
             app.hub.memory.edit = false
@@ -167,6 +190,7 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
         v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.heading(mut v, t, "path", m.path, "Revision ${m.revision}")
             if !m.edit { ftll.design.button(mut v, t, "history", "History", .Hub(.Memory(.History))) }
+            if m.edit { ftll.design.button(mut v, t, "compare", "Compare latest", .Hub(.Memory(.CheckLatest))) }
             if m.edit { ftll.design.button(mut v, t, "save", "Save", .Hub(.Memory(.Save))) }
             else { ftll.design.button(mut v, t, "edit", "Edit", .Hub(.Memory(.Edit))) }
             ftll.design.button(mut v, t, "back", if m.edit { "Cancel" } else { "Back" }, .Hub(.Memory(.List)))
@@ -243,6 +267,35 @@ priv fn memory_tabs(app: App, mut v: ui.View<Msg>, section: u64) {
             if i == 4 { .Navigate(Route { area: .Hub, path: "dreams" }) }
             else if section == 4 { .Navigate(Route { area: .Hub, path: "memory/$i" }) }
             else { .Hub(.Memory(.Section(i))) }
+        }
+    }
+}
+
+priv fn memory_conflict(app: App, mut v: ui.View<Msg>, revision: u64, text: str) {
+    let t = app.theme
+    let layer = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
+    let panel = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) })
+    v.stack("memory-conflict", ui.Box { h: .Fill, style: layer }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Hub(.Memory(.KeepEditing)))
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.scroll("form", ui.Box { w: .Fixed(std.num.min(576.0, v.width())), max_h: v.height() - ftll.design.SPACE_X6,
+                style: panel, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
+                let title = if app.hub.memory.path == "INSTRUCTIONS.md" { "Rules" } else { app.hub.memory.path.clone() }
+                ftll.design.label(mut v, t, "title", "$title changed while you edited", ftll.design.TEXT_TITLE, t.ink)
+                ftll.design.heading(mut v, t, "revision", "Latest revision $revision", "Review both versions before saving.")
+                if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "error", app.hub.problem, t.failure) }
+                ftll.design.label(mut v, t, "your-label", "Your changes", ftll.design.TEXT_UI_STRONG, t.ink)
+                ftll.design.paragraph(mut v, t, "your-copy", std.text.join(app.hub.memory.editor.file.lines, "\n"), t.ink)
+                ftll.design.label(mut v, t, "latest-label", "Latest version", ftll.design.TEXT_UI_STRONG, t.ink)
+                ftll.design.paragraph(mut v, t, "latest-copy", text, t.ink)
+                ftll.design.rule(mut v, t, "divider")
+                if app.hub.memory.request == 0 {
+                    v.row("buttons", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
+                        ftll.design.button(mut v, t, "cancel", "Cancel", .Hub(.Memory(.KeepEditing)))
+                        ftll.design.button(mut v, t, "save", "Save my version", .Hub(.Memory(.Replace(revision))), ftll.design.Button { tone: .Primary })
+                    }
+                }
+            }
         }
     }
 }

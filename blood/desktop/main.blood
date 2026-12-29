@@ -44,6 +44,12 @@ pub fn main() -> u8 {
                     let .Ok(bytes) = try std.sys.Fs.read("${design_assets()}/backdrop/sounion-sunset.png") else { return 2 }
                     ftll.ui.files_scene_image(mut scene, bytes)
                 }
+                if name == "hub-artifacts-image" || name == "hub-artifacts-html" {
+                    let asset = if name == "hub-artifacts-image" { "flow-dark" } else if dark { "table-dark" } else { "table-light" }
+                    let .Ok(bytes) = try std.sys.Fs.read("blood/desktop/examples/visual/$asset.png") else { return 2 }
+                    let .Ok(pixels) = try image.png_decode(bytes, image.Caps { max_pixels: 1600 * 4000 * 4 }, .Libpng) else { return 2 }
+                    ftll.ui.sample_artifact(mut scene, move pixels)
+                }
                 if name.starts_with("thread-3d") && !lighthouse(mut scene) { return 2 }
                 if name == "fleet-devices-live" {
                     let .Ok(clip) = try std.sys.Fs.read("blood/video/examples/screen.h264") else { return 2 }

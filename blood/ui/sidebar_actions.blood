@@ -345,8 +345,12 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
                 app.side.icon = app.side.list.projects[p].sidebar.icon
                 app.side.color = .None
             }
-            if menu is .Rename && app.side.list.selected.len() == 1 && app.side.list.index.lookup(app.side.list.selected.keys_view()[0]) is .Some(i) {
+            if (menu == .Rename || menu == .InlineRename) && app.side.list.selected.len() == 1 && app.side.list.index.lookup(app.side.list.selected.keys_view()[0]) is .Some(i) {
                 app.side.edit = app.side.list.rows[i].data.title.clone()
+                if menu == .InlineRename {
+                    let id = app.side.list.rows[i].data.id.value
+                    cmds.focus(ui.key("page").child("layers").child("shell").child("navigation").child("navigation-body").child("projects").child("threads").child("viewport").child("content").child("rename-$id"))
+                }
             }
         }
         .Icon(icon) => app.side.icon = icon
@@ -525,7 +529,7 @@ priv fn side_organize(mut app: App, action: SideMsg) {
                 .Fork(true) => .ThreadSideChat { thread: move thread }
                 .Fork(false) => .ThreadFork { thread: move thread }
                 .Submit if menu == .Confirm => .ThreadDelete { thread: move thread }
-                .Submit if menu == .Rename => .ThreadRename { thread: move thread, title: title.clone() }
+                .Submit if (menu == .Rename || menu == .InlineRename) && targets.len() == 1 => .ThreadRename { thread: move thread, title: title.clone() }
                 .Submit if menu == .Group => .ThreadGroupSet { thread: move thread, group: group.clone() }
                 _ => return
             }

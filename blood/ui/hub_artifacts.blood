@@ -10,6 +10,7 @@ priv struct Reader {
     tasks: Vec<ftll.protocol.hub.board.TaskRef> = []
     reference: Option<ftll.protocol.hub.artifact.Reference> = .None
     preview: u64 = 0
+    sample: Option<image.Image> = .None
     picture: Option<ftll.design.Art> = .None
     source: bool = false
     archived: bool = false

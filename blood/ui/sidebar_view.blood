@@ -139,7 +139,10 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
         }
     }
     if !s.selected.is_empty() && !s.held && app.side.menu == .None { side_link(mut v, t, "selection", "${s.selected.len()} selected", .Show(.Thread), "", "Actions") }
-    if app.side.searched && app.side.hits.is_empty() {
+    if s.page == .Search && app.side.search.is_some() && app.side.hits.is_empty() {
+        ftll.design.label(mut v, t, "searching", "Searching…", ftll.design.TEXT_UI, t.ink2)
+        v.spacer("search-room", .Fill, .Fill)
+    } else if app.side.searched && app.side.hits.is_empty() {
         ftll.design.label(mut v, t, "empty", "No matching threads", ftll.design.TEXT_UI, t.ink2)
         v.spacer("empty-room", .Fill, .Fill)
     } else if app.side.hits.is_empty() { side_rows(app, mut v) }

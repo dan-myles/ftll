@@ -48,8 +48,8 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     }
     let welcome = name == "empty" || name == "home-first-thread" || name == "empty-texture-off"
     let home = welcome || name == "home" || name == "home-review" || name == "home-offline"
-    let board_scene = name == "board" || name == "board-empty" || name == "board-new-task" || name == "board-new-post" || name == "board-reply" || name == "board-task" || name == "board-posts"
-    let extra: Vec<str> = ["hub-threads", "hub-activity-tools", "hub-memory-habits", "hub-memory-history", "hub-automations", "hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "dream-settings", "hub-settings", "hub-artifacts-html", "hub-artifacts-share", "hub-artifacts-shared", "hub-artifacts-empty", "hub-artifacts-json", "hub-artifacts-code"]
+    let board_scene = name == "board-stale" || name == "board" || name == "board-empty" || name == "board-new-task" || name == "board-new-post" || name == "board-reply" || name == "board-task" || name == "board-posts"
+    let extra: Vec<str> = ["hub-threads", "hub-activity-tools", "hub-memory-habits", "hub-memory-history", "hub-automations", "hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "dream-settings", "hub-settings", "hub-artifacts-image", "hub-artifacts-html", "hub-artifacts-share", "hub-artifacts-shared", "hub-artifacts-empty", "hub-artifacts-json", "hub-artifacts-code"]
     if !extra.contains(name) && !home && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && !board_scene { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
     let app = App { theme: ftll.design.theme(dark), project_id: project.clone(), project: "ftll", connection: "Connected", now_ms: 6000000 }
@@ -93,6 +93,21 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
             backend: "opencode", status: statuses[i], created_at: 0, updated_at: app.now_ms - ages[i] * 60000 })
         if i < 3 { hub.workers.push(ftll.protocol.hub.project.Worker { thread: id.clone(), title: names[i].clone(), status: statuses[i] }) }
         app.recent.push(names[i].clone())
+    }
+    if name == "hub-overview" {
+        hub.settings.goal = .Some("Ship the protocol split and event log")
+        let intervals: Vec<Vec<i64>> = [[14, 11, 9, 6, 5, 0], [12, 9, 8, 6, 4, 1], [10, 9, 8, 5, 3, 0]]
+        for i in 0..intervals.len() {
+            let recent = RecentTurns {}
+            for j in 0..3 {
+                let end = intervals[i][j * 2 + 1]
+                recent.runs.push(ftll.protocol.Run { id: ftll.protocol.RunId { value: "overview-$i-$j" },
+                    thread: hub.workers[i].thread.clone(), status: if end == 0 { .Running } else { .Completed },
+                    started_at: app.now_ms - intervals[i][j * 2] * 60000,
+                    ended_at: if end == 0 { .None } else { .Some(app.now_ms - end * 60000) } })
+            }
+            app.hub.activity.threads.insert(hub.workers[i].thread.clone(), move recent)
+        }
     }
     if home {
         let parity = ftll.protocol.ProjectId { value: "p-parity" }
@@ -145,9 +160,10 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
             app.hub.memory.history.push(ftll.protocol.hub.memory.Revision { revision: 3, actor: .Pm, at_: 5200000, note: "Record board paging", size: 93 })
         }
         if name == "hub-memory-edit" {
-            app.hub.memory.path = "MEMORY.md"
-            app.hub.memory.revision = 4
-            app.hub.memory.editor.file.lines = ["# Project memory", "", "Keep board reads paginated."]
+            app.hub.memory.path = "INSTRUCTIONS.md"
+            app.hub.memory.revision = 2
+            app.hub.memory.editor.file.lines = ["Work the way this project works.", "", "## Habits", "- Run cargo fmt before every commit.", "- Ask before deleting a worktree."]
+            app.hub.memory.latest = .Some((3, "Work the way this project works.\n\n## Habits\n- Run cargo fmt before every commit.\n- Ship on Fridays."))
             app.hub.memory.edit = true
         }
         hub.wakes.push(ftll.protocol.hub.inbox.Wake { id: 1, at_: 5580000, thread: shell.threads[0].id.clone(), events: 1,
@@ -184,7 +200,7 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     }
     if name == "hub-artifacts-html" {
         app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
-        app.hub.reader = Reader { title: "Project board", slug: "board", version: 1, kind: .Html, text: "<h1>Project board</h1>" }
+        app.hub.reader = Reader { title: "Release checks", slug: "release-report", version: 2, kind: .Html, text: "<h1>Release checks</h1>" }
 
     }
     if name.starts_with("hub-artifacts") && name != "hub-artifacts-html" && name != "hub-artifacts-studio" {
@@ -193,9 +209,11 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     }
     if name == "hub-artifacts-studio" {
         app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
-        app.hub.reader = Reader { title: "Project board", slug: "board", version: 1, kind: .Html,
-            text: r#"<meta name="ftll-data" content="threads swarm"><h1>Project board</h1><p id="summary"></p><script>ftll.on('threads', rows => document.querySelector('p').textContent = rows.map(t => t.title).join(' · '))</script>"# }
+        app.hub.reader = Reader { title: "Build monitor", slug: "release-report", version: 2, kind: .Html,
+            text: r#"<meta name="ftll-data" content="swarm threads"><script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script><h1>Build monitor</h1>"# }
         studio_open(mut app)
+        app.hub.studio.monitor = true
+        app.hub.studio.height = 286.0
     }
     if board_scene {
         app.nav.page = .Some(Route { area: .Hub, path: "board" })
@@ -225,9 +243,13 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
             page.view.tab = .Posts
             page.total = 1
             page.channels = ["board", "review"]
-            page.posts.push(ftll.protocol.hub.board.Post { id: 44, channel: "board", kind: .Question, author: "Orchestrator", body: "Should I start the next review round?", at_: 5570000, task: .Some(10402) })
+            page.posts.push(ftll.protocol.hub.board.Post { id: 44, channel: "board", kind: .Question, author: "Board pages", body: "Should a cancelled task still count toward its label’s facet?", at_: 5570000, task: .Some(10402) })
         }
-        if name == "board-task" {
+        if name == "board-task" || name == "board-stale" {
+            if name == "board-stale" {
+                app.hub.board.body = "Check both desktop widths before landing."
+                app.hub.board.feedback_for = .Some((10402, 0, 1, 0))
+            }
             page.view.open = .Some(10402)
             page.detail = .Some(ftll.protocol.hub.board.TaskDetail { task: page.tasks[3].clone(), body: "Read a page at a time and preserve filters.", creator: "You" })
         }
@@ -265,6 +287,10 @@ priv fn automation_fixture(mut app: App, name: str) {
 
 priv fn artifact_fixture(mut app: App, name: str) {
     if name == "hub-artifacts-empty" { return }
+    if name == "hub-artifacts-image" {
+        app.hub.reader = Reader { title: "Visual render flow", slug: "login-shot", version: 1, kind: .Image }
+        return
+    }
     if name == "hub-artifacts-code" {
         app.hub.reader = Reader { title: "Scroll anchor", slug: "scroll-anchor", version: 1, kind: .CodeRef,
             reference: .Some(ftll.protocol.hub.artifact.Reference { path: "crates/ftll-ui/src/thread/scroll.rs", line: .Some(42),
@@ -294,5 +320,39 @@ priv fn artifact_fixture(mut app: App, name: str) {
     if name == "hub-artifacts-share" || name == "hub-artifacts-shared" {
         let link: Option<str> = if name == "hub-artifacts-shared" { .Some("http://studio.local/shared/example") } else { .None }
         app.hub.reader.share = .Some(ShareDetails { generation: "scene", link: move link, comments: 1 })
+    }
+}
+
+pub fn sample_artifact(mut app: App, move pixels: image.Image) {
+    app.hub.reader.sample = .Some(move pixels)
+}
+
+// The Rune scene substitutes this chart for the live web view.
+priv fn sample_monitor(mut v: ui.View<Msg>, t: ftll.design.Theme) {
+    let heights: Vec<f32> = [22.0,45.0,31.0,50.0,38.0,56.0,44.0,63.0,58.0,72.0,55.0,82.0,68.0,90.0,78.0]
+    v.col("monitor", ui.Box { pad: ui.Insets.all(12.0), gap: 14.0, h: .Fixed(286.0) }) { mut v =>
+        v.row("bars", ui.Box { h: .Fixed(164.0), gap: 10.0 }) { mut v =>
+            for i in 0..heights.len() {
+                v.col("bar-$i", ui.Box { w: .Fill, h: .Fill, justify: .End, gap: 3.0 }) { mut v =>
+                    let h = heights[i] * 1.61
+                    v.rect("failed", ui.Box { h: .Fixed(h * 0.26), style: v.style(ui.Style { bg: .Some(t.palette.chart_3) }) })
+                    v.rect("passed", ui.Box { h: .Fixed(h * 0.74), style: v.style(ui.Style { bg: .Some(t.palette.live) }) })
+                }
+            }
+        }
+        v.row("dates", ui.Box {}) { mut v =>
+            for date in ["Dec 1", "Dec 8", "Dec 15"] {
+                if date != "Dec 1" { v.rect("gap-$date", ui.Box { w: .Fill }) }
+                ftll.design.label(mut v, t, date, date, ftll.design.TEXT_UI, t.ink2)
+            }
+        }
+        v.row("stats", ui.Box {}) { mut v =>
+            for (label, value) in [("Runs","128"), ("Passed","124"), ("Failed","4")] {
+                v.col(label, ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    ftll.design.label(mut v, t, "label", label, ftll.design.TEXT_UI, t.ink2)
+                    ftll.design.label(mut v, t, "value", value, ftll.design.TEXT_TITLE, t.ink)
+                }
+            }
+        }
     }
 }

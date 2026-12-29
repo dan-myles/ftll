@@ -368,7 +368,12 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
         .Failed(serial, reason) => {
             if serial == app.hub.dream.request { app.hub.dream.request = 0 }
             if serial == app.hub.rules.pending { app.hub.rules.pending = 0 }
-            if app.hub.memory.request == serial { app.hub.memory.request = 0 }
+            if app.hub.memory.request == serial {
+                let refresh = app.hub.memory.edit && !app.hub.memory.checking && reason.contains("revision")
+                app.hub.memory.request = 0
+                app.hub.memory.checking = false
+                if refresh { memory_update(mut app, .CheckLatest) }
+            }
             if app.hub.board.pending == serial { app.hub.board.pending = 0 }
             if app.hub.reader.preview == serial { app.hub.reader.preview = 0 }
             if app.hub.reader.request == serial { app.hub.reader.request = 0 }
@@ -386,7 +391,7 @@ priv fn hub_area_apply(mut app: App, event: ftll.protocol.Event) {
 }
 priv fn hub_area_prepare(mut app: App, _host: u64, width: f32, _height: f32) -> bool {
     app.hub.width = std.num.max(width, 128.0)
-    if app.hub.activity.dirty && app.nav.page is .Some(page) && page.area == .Hub && page.path == "history" {
+    if app.hub.activity.dirty && app.nav.page is .Some(page) && page.area == .Hub && (page.path == "history" || page.path == "overview") {
         if app.hub.activity.lanes_dirty {
             let lanes: Vec<Vec<i64>> = for hub in app.hub.snapshot.hubs {
                 if hub.project == app.hub.project { break activity_sources(hub, app.now_ms) }
@@ -487,6 +492,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
             }
         }
         v.key(.Escape, ui.Mods {}, .Hub(.Studio(false)))
+        if app.hub.studio.monitor { sample_monitor(mut v, t); return }
         v.rect("studio", ui.Box { h: .Fill, max_h: app.hub.studio.height })
         return
     }
@@ -520,8 +526,8 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
             return
         }
         if path == "history" || path == "usage" || path == "dreams" { hub_activity(app, mut v, hub, path); return }
-        ftll.design.label(mut v, t, "title", "Overview", ftll.design.BRAND_PAGE_TITLE, t.ink)
-        if hub.settings.goal is .Some(goal) { ftll.design.label(mut v, t, "goal", goal, ftll.design.FONT_BODY, t.ink2) }
+        let goal = hub.settings.goal.clone() ?? "Overview"
+        ftll.design.paragraph(mut v, t, "title", goal, t.ink, ftll.design.BRAND_PAGE_TITLE)
         if hub.alert is .Some(alert) { ftll.design.label(mut v, t, "alert", alert.message, ftll.design.TEXT_UI, t.failure) }
         ftll.design.button(mut v, t, "settings", if hub.enabled { "Swarm settings" } else { "Start swarm" }, .Hub(.Manage))
         if hub.enabled {
@@ -537,6 +543,7 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
             ftll.design.button(mut v, t, "usage", "Usage", .Navigate(Route { area: .Hub, path: "usage" }))
             ftll.design.button(mut v, t, "inbox", "Inbox", .Navigate(Route { area: .Hub, path: "inbox" }))
         }
+        if !hub.workers.is_empty() { activity_chart(app, mut v, hub) }
         hub_workers(app, mut v, hub, false)
         return
     }

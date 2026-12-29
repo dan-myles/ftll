@@ -1,6 +1,58 @@
 namespace ftll.ui
 
 priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
+    if name == "state-no-threads" {
+        let app = hub_area_scene("home-first-thread", dark)?
+        app.nav.page = .None
+        return .Some(move app)
+    }
+    if name == "projects" {
+        let app = App { theme: ftll.design.theme(dark), project: "ftll", connection: "Connected",
+            project_id: ftll.protocol.ProjectId { value: "p-ftll" }, now_ms: 64800000 }
+        side_location_scene(mut app, "projects")
+        app.side.list.working = false
+        app.side.list.layout()
+        app.thread.value = ""
+        app.status = ""
+        return .Some(move app)
+    }
+    if name == "move-project" {
+        let app = scene("composer-idle", dark)?
+        app.side.list.selected.insert(app.thread.clone(), true)
+        side_move_pick(mut app, 1)
+        if app.side.menu != .MoveReview { return .None }
+        return .Some(move app)
+    }
+    if name == "state-searching" || name == "state-no-matches" {
+        let app = side_area_scene("sidebar-search", dark)?
+        app.side.hits.clear()
+        app.side.cursor = 0
+        app.side.list.query = if name == "state-searching" { "worktree" } else { "evnt" }
+        app.side.filter_text = app.side.list.query.clone()
+        app.side.searched = name == "state-no-matches"
+        if !app.side.searched { app.side.search = .Some(1) }
+        app.side.list.layout()
+        return .Some(move app)
+    }
+    if name == "clone-destination" || name == "clone-limited" || name == "clone-progress" {
+        let app = scene("streaming", dark)?
+        app.side.menu = .Clone
+        if name == "clone-progress" {
+            app.side.menu = .Jobs
+            app.side.setup.jobs.push(ftll.protocol.CloneJob {
+                id: "clone-1", machine: .Some(ftll.protocol.MachineId { value: "studio" }),
+                url: "https://github.com/dan/ftll", path: "~/Developer/ftll", state: .Running,
+                stage: .Receiving, percent: .Some(68), detail: .Some("Receiving objects:  68% (17/25)"), started_at: 0
+            })
+        } else if name == "clone-limited" {
+            app.side.edit = "octocat/Hello-World"
+            app.problem = "GitHub rate limit reached. Try again in 2 minutes."
+        } else {
+            app.side.edit = "https://github.com/dan/ftll"
+            app.side.setup.parent = "~/Developer"
+        }
+        return .Some(move app)
+    }
     if name == "group-dialog" {
         let app = side_area_scene("sidebar-groups", dark)?
         app.side.list.selected.insert(app.thread.clone(), true)
@@ -103,7 +155,7 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
     }
     if name == "sidebar-archived" { app.side.list.page = .Archive }
     if name == "sidebar-filter" { app.side.filter = true; app.side.list.query = "protocol" }
-    app.side.menu = match name { "sidebar-menu" | "sidebar-menu-before-forks" => .Thread, "sidebar-confirm" => .Confirm, "sidebar-rename" => .Rename, _ => .None }
+    app.side.menu = match name { "sidebar-menu" | "sidebar-menu-before-forks" => .Thread, "sidebar-confirm" => .Confirm, "sidebar-rename" => .InlineRename, _ => .None }
     if app.side.menu != .None {
         let slot: u64 = if name == "sidebar-confirm" { 4 } else if name == "sidebar-rename" { 7 } else { 5 }
         app.side.list.selected.insert(app.side.list.rows[slot].data.id.clone(), true)

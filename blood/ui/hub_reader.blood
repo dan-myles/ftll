@@ -82,6 +82,14 @@ priv fn reader_image(mut app: App, mut window: ui.Window) -> bool needs { ui.Win
         let ids = std.mem.replace(mut app.hub.release, [])
         for id in ids { window.release_image(id) }
     }
+    if app.hub.reader.sample.is_some() {
+        let pixels = std.mem.replace(mut app.hub.reader.sample, .None)
+        if pixels is .Some(print) {
+            app.hub.reader.picture = ftll.design.upload(mut window, print)
+            if app.hub.reader.picture.is_none() { app.hub.problem = "Couldn’t display the artifact preview." }
+            return true
+        }
+    }
     false
 }
 
