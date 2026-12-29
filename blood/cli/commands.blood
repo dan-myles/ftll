@@ -1,0 +1,85 @@
+namespace ftll.cli
+
+priv fn print_line(text: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(std.bytes.of_str("$text\n")) catch { _ => { std.sys.Stdio.eprintln("ftll: Cannot write output"); return 1 } }
+    0
+}
+
+priv fn tools(args: [str]) -> u8 needs { std.sys.Stdio } {
+    for arg in args {
+        if arg != "--json" { std.sys.Stdio.eprintln("ftll: unknown argument $arg\nusage: ftll tools [--json]"); return 2 }
+    }
+    if !args.is_empty() {
+        let json = ftll.mcp.catalog(.Outside)
+        return print_line(std.json.format_pretty(json) ?? json.clone())
+    }
+    let output = ""
+    for tool in ftll.mcp.names(.Outside) {
+        let .Some(text) = ftll.mcp.listing(tool) else { continue }
+        let spec = std.json.Value.parse(text) catch { _ => { std.sys.Stdio.eprintln("ftll: Invalid tool schema"); return 1 } }
+        let schema = spec.get("inputSchema") ?? .Null
+        let properties = schema.get("properties") ?? .Null
+        let action = properties.get("action") ?? .Null
+        let words: Vec<str> = []
+        if action.get_view("enum") is .Some(.List { items }) {
+            for i in 0..items.len() { if items.get(i).as_str() is .Some(word) { words.push(word) } }
+        }
+        let actions = std.text.join(words," ")
+        output.push("$tool  $actions\n")
+    }
+    print_line("$output\n`ftll tools --json` has each tool's description and arguments; `ftll call TOOL '{...}'` runs one.")
+}
+
+priv struct Args {
+    local: Local
+    words: Vec<str> = []
+    scopes: Option<Vec<ftll.protocol.machine.Scope>> = .None
+    json: bool = false
+}
+
+priv fn parse(command: str, args: [str]) -> Args needs { std.sys.Env } fails { Usage } {
+    let dir = ftll.construct.default_data_dir() catch { e => fail Usage { message: e.message.clone() } }
+    let port = std.num.parse_u16(std.sys.Env.var("FTLL_PORT") ?? "7420") catch { _ => fail Usage { message: "FTLL_PORT needs a number" } }
+    let options = Args { local: Local { dir,port } }
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i]
+        i += 1
+        if !flag.starts_with("--") { options.words.push(flag.clone()); continue }
+        if flag == "--json" && command == "backup" { options.json = true; continue }
+        if i == args.len() { fail Usage { message: "$flag needs a value" } }
+        let value = args[i]
+        i += 1
+        match flag {
+            "--port" => options.local.port = std.num.parse_u16(value) catch { _ => fail Usage { message: "--port needs a number" } }
+            "--data-dir" => options.local.dir = value.clone()
+            "--scopes" if command == "devices" => options.scopes = .Some(parse_scopes(value)?)
+            _ => fail Usage { message: "unknown argument $flag" }
+        }
+    }
+    move options
+}
+
+priv bundle Client = { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl, std.sys.Stdio }
+
+priv fn rpc(local: Local, name: str, move command: ftll.protocol.Command) -> ftll.protocol.CoreReply needs { Client } fails { ftll.link.LinkError } {
+    let bytes = request(local,name,move command)?
+    defer bytes.zeroize()
+    std.json.decode_bytes<ftll.protocol.CoreReply>(bytes) catch { _ => fail .Protocol("Unexpected construct response") }
+}
+
+priv fn call(args: Args) -> u8 needs { Client } fails { Usage, ftll.link.LinkError } {
+    if args.words.is_empty() || args.words.len() > 2 { fail Usage { message: "give a tool and, optionally, its arguments as JSON" } }
+    let tool = args.words[0]
+    let arguments = if args.words.len() == 2 { args.words[1].clone() } else { "{}" }
+    let value = std.json.Value.parse(arguments) catch { _ => fail Usage { message: "the arguments are not JSON" } }
+    if !value.is_object() { fail Usage { message: "the arguments are a JSON object" } }
+    if !ftll.mcp.names(.Outside).contains(tool) { fail Usage { message: "FTLL has no tool $tool; `ftll tools` lists them" } }
+    let reply = rpc(args.local,"ftll-call",.Tool(.Call { tool: tool.clone(), arguments: move arguments }))?
+    let .ToolResult { result_ } = reply else { fail ftll.link.LinkError.Protocol("Expected a tool result") }
+    let body = if (try std.json.Value.parse(result_.text)).is_ok() { result_.text.clone() } else { "{\"text\":${std.json.encode(result_.text)}}" }
+    let error = result_.error ?? false
+    let result = if error { "{\"error\":$body}" } else { move body }
+    let status = print_line(std.json.format_pretty(result) ?? result.clone())
+    if error { 1 } else { status }
+}

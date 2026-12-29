@@ -3,9 +3,18 @@ namespace ftll.cli
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, std.sys.Threads.Live, std.os.Libc, ftll.construct.Socket, ftll.satellite.Socket, ftll.satellite.InstallMode, ftll.release.Verify, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite, ftll.secrets.Sodium, ftll.vaults.Aes, ftll.gateway.Https, ftll.slack.Tls } {
         let args = std.os.args()
-        if args.is_empty() { return 2 }
+        if args.is_empty() { std.sys.Stdio.eprintln(USAGE); return 2 }
         let rest = args[1..]
         match args[0] {
+            "--help" | "-h" | "help" => print_line(USAGE)
+            "--version" | "-V" | "version" => print_line("ftll ${ftll.link.VERSION}")
+            "tools" => tools(rest)
+            "call" => {
+                call(parse("call",rest)?) catch {
+                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: ftll call TOOL ['{json arguments}'] [--agent NAME] [--port N] [--data-dir D]"); 2 }
+                    e => problem(e)
+                }
+            }
             "pair" | "join" => {
                 let joining = args[0] == "join"
                 let options = trust_args(rest,joining) catch {
@@ -29,7 +38,7 @@ pub fn main() -> u8 {
                 let up = up_args(rest) catch { e => { std.sys.Stdio.eprintln("ftll: ${e.message}"); return 2 } }
                 serve(up.construct,.Some(up.satellite.clone()))
             }
-            _ => { std.sys.Stdio.eprintln("Unsupported command"); 2 }
+            _ => { std.sys.Stdio.eprintln("ftll: unknown command ${args[0]}\n$USAGE"); 2 }
         }
     }
 }

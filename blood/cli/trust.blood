@@ -51,17 +51,7 @@ priv fn trust_args(args: [str], join: bool) -> Trust needs { std.sys.Env } fails
             "--ttl" if !join => options.ttl = .Some(duration(value)?)
             "--host" if !join => options.host = .Some(value.clone())
             "--transport" if !join => options.transport = .Some(value.clone())
-            "--scopes" if !join => {
-                options.scopes.clear()
-                for raw in value.split(",") {
-                    let part = raw.trim()
-                    if part.is_empty() { continue }
-                    let .Some(scope) = ftll.protocol.machine.Scope.parse(if part == "act" { "operate" } else { part }) else {
-                        fail Usage { message: "use read, operate (act) or admin" }
-                    }
-                    options.scopes.push(scope)
-                }
-            }
+            "--scopes" if !join => options.scopes = parse_scopes(value)?
             _ => fail Usage { message: "unknown argument $flag" }
         }
     }
@@ -110,3 +100,16 @@ priv const PAIR_USAGE: str = r#"ftll pair [--role satellite|client] [--as thread
        ftll pair --agent NAME [--scopes read,act] [--remote | --http] [--ttl 15m] [--host HOST]"#
 
 priv const JOIN_USAGE: str = r#"ftll join <ftll://link | host:port> [--role satellite|client] [--as thread-satellite|build-machine | --roles threads,builds,devices,3d] [--name NAME] [--data-dir PATH] | ftll join --agent NAME <ftll://link>"#
+
+priv fn parse_scopes(value: str) -> Vec<ftll.protocol.machine.Scope> fails { Usage } {
+    let scopes: Vec<ftll.protocol.machine.Scope> = []
+    for raw in value.split(",") {
+        let part = raw.trim()
+        if part.is_empty() { continue }
+        let .Some(scope) = ftll.protocol.machine.Scope.parse(if part == "act" { "operate" } else { part }) else {
+            fail Usage { message: "use read, operate (act) or admin" }
+        }
+        scopes.push(scope)
+    }
+    move scopes
+}

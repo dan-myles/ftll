@@ -65,7 +65,7 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
     let registry = subjects() catch { e => { std.sys.Stdio.eprintln(e.message); return 1 } }
     let routes = subjects() catch { e => { std.sys.Stdio.eprintln(e.message); return 1 } }
     let environment = std.sys.Env.snapshot()
-    provide { Bound(ports.sink(),move role), Queue(config.data_dir), ftll.swarm.WithQueue, ftll.chief.DreamChief, ftll.scheduler.DreamCalendar,
+    provide { Startup, Bound(ports.sink(),move role), Queue(config.data_dir), ftll.swarm.WithQueue, ftll.chief.DreamChief, ftll.scheduler.DreamCalendar,
         Routes(config,environment,routes,ftll.accounts.session(),ftll.gateway.runtime(),ftll.tools.runtime()) } {
         ftll.construct.run_with_chief(config,move registry) catch {
             ftll.construct.Rejected { message,.. } => { std.sys.Stdio.eprintln("ftll: $message"); return 1 }
@@ -96,4 +96,14 @@ priv fn serve(config: ftll.construct.Config, satellite: Option<ftll.satellite.Co
         std.sys.Process.exit(ftll.satellite.run_config(move local))
     }
     1
+}
+
+priv layer Startup: ftll.construct.Startup needs { ftll.feedback.Secrets, std.sys.Stdio } {
+    fn recover(db: ftll.store.Db, dir: str) fails { ftll.construct.Rejected } {
+        ftll.repos.open_github(dir)?
+        let skipped = ftll.vaults.migrate(db,dir) catch {
+            _ => fail ftll.construct.Rejected { code: "internal", message: "Could not migrate the construct vault" }
+        }
+        if !skipped.is_empty() { std.sys.Stdio.eprintln("ftll: Could not migrate ${skipped.len()} secret references") }
+    }
 }

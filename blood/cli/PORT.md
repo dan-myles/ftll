@@ -8,8 +8,8 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   subjects.blood registers the construct migrations and routes. handlers.blood
   connects tools, canvas, accounts, loadouts, secrets, setup, catalog,
   executor commands, scheduler, builds, issues, Slack, local Autopilot commands, captain, chief,
-  swarm and private answers. Remaining subjects, startup recovery for
-  extensions, the visual worker and gateway listener still need wiring.
+  swarm and private answers. Startup migrates the vault and GitHub database. Remaining
+  subjects, the visual worker and gateway listener still need wiring.
 - up.rs, up.blood starts both roles in one process. The bound port passes
   from the construct to its satellite, including --port 0. Missing service
   ownership, log rotation, doctor, and update hooks.
@@ -17,5 +17,8 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   satellite and client links over TCP/TLS and iroh. Missing QR output,
   approval without a code, fleet roles, agents, devices and machines.
   Some output and error strings still differ.
+- agent.rs, commands.blood implements tools, tools --json and owner call.
+  Named agents, MCP stdio and reconnect with request replay are missing.
+  help.blood lists the full reference interface, including pending commands.
 - service/, update.rs, doctor/ and other commands are missing.
   Do not install this build over an existing service.

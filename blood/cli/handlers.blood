@@ -13,6 +13,7 @@ priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, re
     defer ftll.accounts.close(move accounts)
     fn handle(subject: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str fails { ftll.construct.Rejected } {
         provide { std.sys.Env.Fixed(environment.clone()), ftll.chief.DreamChief } {
+            if subject == "slack" { return ftll.slack.serve_work(config.data_dir,work,live)? }
             provide { Commands(config,environment) } {
                 if subject == "credentials" { return ftll.accounts.serve(accounts,config.data_dir,work.clone(),live)? }
                 if subject == "executor" { return ftll.gateway.serve_executor(gateway,config.data_dir,work.clone(),live)? }
@@ -38,7 +39,6 @@ priv layer Commands(config: ftll.construct.Config, environment: std.sys.EnvMap):
                 "setup" => ftll.imports.serve_setup(dir,config.name,work.clone(),live)?
                 "scheduler" => ftll.scheduler.serve_work(dir,work,live)?
                 "autopilot" => ftll.autopilot.serve_work(dir,work,live)?
-                "slack" => ftll.slack.serve_work(dir,work,live)?
                 "issues" => ftll.feedback.serve_work(dir,work,live)?
                 "build" => ftll.builds.serve_work(dir,work,live)?
                 "captain" | "chief" | "swarm" | "private_answers" => {
