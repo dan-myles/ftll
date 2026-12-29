@@ -29,6 +29,7 @@ pub enum SettingsAwait {
     Allowance
     Secrets
     Limits(ftll.protocol.ProjectId)
+    GitHubBudget
     Usage(u8)
     Slack(ftll.protocol.settings.SlackList)
     Backup(str)
@@ -79,6 +80,10 @@ priv fn load_remote_page(mut p: Preferences) {
         .Machines => p.remote.queue(.Machine(.Network), .Network(.None))
         .Updates => { if !p.services.pending_update { p.remote.queue(.Update(.Status), .Update) } }
         .Backups => { if !p.services.copies.taking { p.remote.queue(.Backup(.List), .Backup("")) } }
+        .SourceControl => {
+            p.services.github = .None
+            p.remote.queue(.Placement(.GitHubBudget), .GitHubBudget)
+        }
         .Usage => { let days = p.services.days; p.remote.queue(.Settings(.Usage { days }), .Usage(days)) }
         .Tools => {
             p.remote.queue(.Config(.McpList), .Servers)
@@ -103,6 +108,7 @@ priv fn stream_key(asked: SettingsAwait) -> str {
         .Allowance => "allowance"
         .Secrets => "secrets"
         .Limits(_) => "limits"
+        .GitHubBudget => "github-budget"
         .Usage(_) => "usage"
         .Slack(_) => "slack"
         .Servers => "servers"
@@ -131,6 +137,10 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
         resume_project(mut app.preferences.setup, snapshot.projects)
         app.preferences.targets.retain { level => !(level is .Project) }
         for project in snapshot.projects { app.preferences.targets.push(.Project { project: project.id.clone() }) }
+        if app.preferences.level is .Project && !app.preferences.targets.contains(app.preferences.level) {
+            app.preferences.level = .Global
+            app.preferences.refresh_rows()
+        }
         settings_feeds(mut app)
         if app.preferences.open && app.preferences.page == .Usage {
             let preferred = app.preferences.services.limits.project.clone() ?? app.project_id.clone()
@@ -187,6 +197,7 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     }
     let key = stream_key(asked)
     if !key.is_empty() && app.preferences.remote.latest.lookup(key) != .Some(id) { return }
+    if asked is .GitHubBudget && (!app.preferences.open || app.preferences.page != .SourceControl) { return }
     if asked is .BrowseProviders(level, machine) {
         if !app.preferences.open || app.preferences.page != .Providers || app.preferences.searching || app.preferences.level != level { return }
         app.preferences.browser.loading = false
@@ -338,6 +349,9 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
             if asked is .Slack(list) && p.open && (p.page == .Notifications || p.searching) {
                 p.slack = .Some(DirectoryPage { list, choices: choices.clone(), next: next.clone() })
             }
+        }
+        .Repos(.Budget { budget }) if asked is .GitHubBudget => {
+            if p.page == .SourceControl && p.open { p.services.github = .Some(budget.clone()) }
         }
         .Settings(.Usage { days, models, daily }) => {
             if asked is .Usage(period) && days == period {

@@ -146,6 +146,9 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.
             .Secrets => if !p.previous_host.is_empty() { "The vault still trusts the machine that ran your construct." }
                 else if p.vault.open || p.store.is_empty() { "Managed by your construct." }
                 else { "Your construct keeps references to secrets. Values stay in the vault." }
+            .SourceControl => if t.language == .Spanish { "Ramas que FTLL crea para tu trabajo." } else { "Branches FTLL creates for your work." }
+            .Worktrees => if t.language == .Spanish { "Elige dónde trabajan los hilos nuevos." } else { "Choose where new threads work." }
+            .Diffs => if t.language == .Spanish { "Elige cómo comparar los archivos modificados." } else { "Choose how to compare changed files." }
             .Appearance => "Display preferences on this Mac."
             .Notifications => "The Inbox keeps every decision."
             .WorkerTools => "Set fleet defaults, then adjust what each machine can run."
@@ -154,6 +157,8 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.
         }
         ftll.design.paragraph(mut v, t, "about", about, t.ink2)
     }
+    if p.page == .Diffs { diff_settings(p, t, mut v); return }
+    if p.page == .SourceControl || p.page == .Worktrees { project_settings(app, t, mut v); return }
     if p.page == .Appearance { appearance_page(app, mut v); return }
     if p.page == .Accounts { vault_list(p, t, mut v); return }
     if p.page == .Secrets { vault_view(p, t, mut v); return }

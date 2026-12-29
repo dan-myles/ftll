@@ -1,0 +1,252 @@
+namespace ftll.ui
+
+priv fn scope_title(app: App, level: ftll.protocol.settings.Level) -> str {
+    match level {
+        .Project { project } => {
+            let list = app.side.list
+            if list.project_index.lookup(project) is .Some(i) && i < list.projects.len() && list.projects[i].id == project {
+                return list.projects[i].name.clone()
+            }
+            project.value.clone()
+        }
+        .Machine { machine } => {
+            for m in app.preferences.fleet.machines { if m.id == machine { return m.display_name() } }
+            machine.value.clone()
+        }
+        .Global => if app.theme.language == .Spanish { "En todas partes" } else { "Everywhere" }
+    }
+}
+
+priv fn scope_detail(app: App, level: ftll.protocol.settings.Level) -> (str, str) {
+    let p = app.preferences
+    let es = app.theme.language == .Spanish
+    let glyph = if level is .Machine { ftll.design.GLYPH_LAPTOP } else { ftll.design.GLYPH_GIT_BRANCH }
+    if p.remote.live && !p.remote.loaded { return (glyph, if es { "Esperando al constructo" } else { "Waiting for the construct" }) }
+    if p.page == .SourceControl {
+        let key = "git.branch_prefix"
+        if p.synced.get(key, level) is .Some(value) && value.as_str() is .Some(prefix) {
+            return (glyph, if es { "Usa $prefix" } else { "Uses $prefix" })
+        }
+        if level is .Project {
+            for entry in p.synced.entries {
+                if entry.key == key && entry.level is .Machine {
+                    return (glyph, if es { "Hereda el prefijo del equipo" } else { "Inherits the machine’s prefix" })
+                }
+            }
+        }
+        let prefix = p.synced.resolve(key, .None, .None).value.as_str() ?? ""
+        return (glyph, if es { "Hereda $prefix" } else { "Inherits $prefix" })
+    }
+    if level is .Project { project } {
+        let count = (p.synced.get(ftll.protocol.settings.REPOSITORIES, level) ?? .Null).len()
+        if count > 0 { return (glyph, if es { "$count repositorios · Árboles de trabajo separados" } else { "$count repositories · Separate worktrees" }) }
+        if side_default_workspace(app, project) is .Local {
+            return (ftll.design.GLYPH_FOLDER, if es { "Usar la carpeta del proyecto" } else { "Use the project folder" })
+        }
+        return (glyph, if es { "Nuevo árbol de trabajo" } else { "New worktree" })
+    }
+    let days = (p.synced.get("worktrees.cleanup_archived_days", level) ?? p.synced.resolve("worktrees.cleanup_archived_days", .None, .None).value).as_i64() ?? 0
+    if days == 0 { return (glyph, if es { "Conservar árboles archivados" } else { "Keep archived worktrees" }) }
+    if days == 1 { return (glyph, if es { "Eliminar tras 1 día" } else { "Remove after 1 day" }) }
+    (glyph, if es { "Eliminar tras $days días" } else { "Remove after $days days" })
+}
+
+priv fn origin_row(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let changed = p.synced.get(d.key, p.level).is_some()
+    if p.level is .Global && !changed { return }
+    let es = t.language == .Spanish
+    let origin = if changed { target_name(p.level) } else if p.synced.get(d.key, .Global).is_some() { if es { "En todas partes" } else { "Everywhere" } }
+        else { if es { "Predeterminado" } else { "Default" } }
+    v.row("origin-${d.key}", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.label(mut v, t, "origin", origin, ftll.design.TEXT_UI, t.ink3)
+        if changed {
+            ftll.design.button(mut v, t, "reset", if es { "Restablecer" } else { "Reset" }, .Preferences(.Set(d.key.clone(), .None)), ftll.design.Button { tone: .Quiet })
+            v.describe_click_label(if es { "Restablecer ${d.title}" } else { "Reset ${d.title}" })
+        }
+    }
+}
+
+priv fn cleanup_row(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let .Number { min, max, .. } = d.control else { return }
+    let es = t.language == .Spanish
+    let count = (p.synced.get(d.key, p.level) ?? p.synced.resolve(d.key, .None, .None).value).as_i64() ?? min
+    let unit = if es { if count == 1 { "día" } else { "días" } } else if count == 1 { "day" } else { "days" }
+    let label = if count == 0 { if es { "Nunca" } else { "Never" } } else { "$count $unit" }
+    let title = if es { "Eliminar árboles de trabajo archivados" } else { "Remove archived worktrees" }
+    v.row(d.key, ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.row(mut v, t, "label", title, ftll.design.Row { indent: 0.0, detail: if es { "Conserva las ramas y los árboles con cambios locales." } else { "Keep branches and any worktree with local changes." } })
+        v.col("picker", ui.Box { w: .Fixed(ftll.design.SIZE_MENU) }) { mut v =>
+            let style = v.style(ui.Style { border: .Some(t.line_strong), border_w: 1.0, radius: ftll.design.RADIUS_CONTROL, hover_bg: .Some(t.hover) })
+            v.row("days", ui.Box { h: .Fixed(ftll.design.SIZE_FIELD), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), style }) { mut v =>
+                ftll.design.label(mut v, t, "text", label, ftll.design.TEXT_UI, t.ink)
+                v.spacer("space", .Fill, .Hug)
+                ftll.design.icon(mut v, "arrow", ftll.design.GLYPH_CHEVRON_DOWN, t.ink2)
+            }
+            v.on_click(.Preferences(.Menu(d.key.clone())))
+            v.describe_click_label("$title · $label")
+        }
+    }
+    if p.menu == d.key {
+        v.row("adjust", ui.Box { align: .Center, gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
+            for delta in [-1i64, 1i64] {
+                let less = delta < 0
+                let next = std.num.clamp(count + delta, min, max)
+                let name = if less { if es { "Menos días" } else { "Fewer days" } } else { if es { "Más días" } else { "More days" } }
+                if !less { ftll.design.label(mut v, t, "count", "$count $unit", ftll.design.TEXT_FIGURE, t.ink) }
+                ftll.design.button(mut v, t, name, if less { "−" } else { "+" }, .Preferences(.Set(d.key.clone(), .Some(std.json.Value.from_i64(next)))),
+                    ftll.design.Button { look: if count == next || p.remote.saving { .Disabled } else { .Rest } })
+                v.describe_click_label(name)
+            }
+        }
+    }
+    origin_row(p, d, t, mut v)
+}
+
+priv fn repository_summary(app: App, d: ftll.protocol.settings.Def, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let p = app.preferences
+    let es = t.language == .Spanish
+    let value = p.synced.get(d.key, p.level)
+    v.row(d.key, ui.Box { align: .Center, min_h: ftll.design.SIZE_THREAD_TWO, gap: ftll.design.SPACE_X2 }) { mut v =>
+        v.col("description", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            ftll.design.label(mut v, t, "label", if es { "Diseño del proyecto" } else { d.title.clone() }, ftll.design.FONT_BODY_STRONG, t.ink)
+            ftll.design.paragraph(mut v, t, "help", if es { "Los hilos nuevos reciben un árbol de trabajo por repositorio. Los existentes conservan sus carpetas." } else { d.about.clone() }, t.ink2, ftll.design.TEXT_UI)
+        }
+        if value.is_some() {
+            ftll.design.button(mut v, t, "reset", if es { "Restablecer" } else { "Reset" }, .Preferences(.Set(d.key.clone(), .None)), ftll.design.Button { tone: .Quiet })
+            v.describe_click_label(if es { "Restablecer diseño del proyecto" } else { "Reset project layout" })
+        }
+        ftll.design.button(mut v, t, "edit", if es { "Editar diseño" } else { "Edit layout" }, .Preferences(.Catalog(.Open(d.key.clone()))))
+    }
+    if value is .Some(rows) {
+        for i in 0..rows.len() {
+            let .Some(item) = rows.at_view(i) else { continue }
+            let fields = catalog_fields(d.key, item)
+            let name = scope_title(app, .Project { project: ftll.protocol.ProjectId { value: fields[0].clone() } })
+            v.row("repository-$i", ui.Box { gap: ftll.design.SPACE_X4, align: .Center }) { mut v =>
+                v.col("project", ui.Box { max_w: ftll.design.SIZE_EMPTY_SYMBOL }) { mut v =>
+                    ftll.design.label(mut v, t, "name", name, ftll.design.TEXT_UI_STRONG, t.ink)
+                }
+                ftll.design.paragraph(mut v, t, "path", fields[1], t.ink2, ftll.design.FONT_CODE)
+            }
+        }
+    }
+}
+
+priv fn branch_prefix(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
+    let value = p.synced.get(d.key, p.level) ?? p.synced.resolve(d.key, .None, .None).value
+    let editing = p.editing == d.key
+    let prefix = if editing { p.draft.clone() } else { value.as_str() ?? "" }
+    let title = if es { "Prefijo de rama" } else { d.title.clone() }
+    ftll.design.label(mut v, t, "label", title, ftll.design.FONT_BODY_STRONG, t.ink)
+    v.row(d.key, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.field(mut v, t, "value", "ftll/", prefix, |move s| .Preferences(.Edit(d.key.clone(), move s)))
+        v.describe_label(title)
+        v.on_key(.Enter, ui.Mods {}, .Preferences(.Save(d.key.clone())))
+        if editing { ftll.design.button(mut v, t, "save", if es { "Guardar" } else { "Save" }, .Preferences(.Save(d.key.clone()))) }
+    }
+    let example = "${prefix.trim()}diff-view"
+    ftll.design.paragraph(mut v, t, "example", if es { "Rama de ejemplo $example" } else { "Example branch $example" }, t.ink2, ftll.design.TEXT_UI)
+    origin_row(p, d, t, mut v)
+}
+
+priv fn project_editor(app: App, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let p = app.preferences
+    let es = t.language == .Spanish
+    for d in p.rows {
+        if d.scope == .Device || !d.levels.allows(p.level) || (d.control is .Repositories && !(p.level is .Project)) { continue }
+        ftll.design.rule(mut v, t, "before-${d.key}")
+        if d.key == "git.branch_prefix" { branch_prefix(p, d, t, mut v) }
+        else if d.key == "git.auto_pull" {
+            let toggle = d.clone()
+            if es { toggle.title = "Mantener al día la rama predeterminada" }
+            toggle.about = if es { "Avanza las ramas sin cambios antes de crear un árbol de trabajo." } else { "Fast-forward clean branches before creating a worktree." }
+            setting_row(p, toggle, t, mut v)
+        } else if d.key == "worktrees.cleanup_archived_days" { cleanup_row(p, d, t, mut v) }
+        else if d.control is .Repositories && p.catalog.key != d.key { repository_summary(app, d, t, mut v) }
+        else { setting_row(p, d, t, mut v) }
+    }
+}
+
+priv fn project_settings(app: App, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let p = app.preferences
+    let es = t.language == .Spanish
+    v.spacer("intro", .Fill, .Fixed(ftll.design.SPACE_X1))
+    if p.page == .Worktrees && p.catalog.key != ftll.protocol.settings.REPOSITORIES && (p.synced.get(ftll.protocol.settings.REPOSITORIES, p.level) ?? .Null).len() == 0 {
+        for d in p.rows {
+            if d.scope != .Device { continue }
+            let choice = d.clone()
+            choice.about = if es { "Los hilos existentes conservan sus carpetas." } else { "Existing threads keep their folders." }
+            ftll.design.rule(mut v, t, "before-${d.key}")
+            setting_row(p, choice, t, mut v)
+        }
+    }
+    if p.level is .Global { project_editor(app, t, mut v) }
+    else {
+        let name = scope_title(app, p.level)
+        v.row("everywhere", ui.Box { align: .Center, min_h: ftll.design.SIZE_INBOX_ROW }) { mut v =>
+            ftll.design.row(mut v, t, "title", scope_title(app, .Global), ftll.design.Row { indent: 0.0, detail: if es { "Editando ajustes para $name." } else { "Editing overrides for $name." } })
+            ftll.design.button(mut v, t, "edit", t.word("Edit"), .Preferences(.Target(.Global)))
+        }
+    }
+    for projects in [true, false] {
+        let heading = if !projects { if es { "Ajustes por equipo" } else { "Machine overrides" } }
+            else if p.page == .Worktrees { if es { "Diseño del proyecto" } else { "Project layout" } }
+            else { if es { "Ajustes por proyecto" } else { "Project overrides" } }
+        let shown = false
+        for level in p.targets {
+            if level is .Global || (level is .Project) != projects { continue }
+            if !shown {
+                v.spacer("gap-$heading", .Fill, .Fixed(ftll.design.SPACE_X4))
+                ftll.design.label(mut v, t, heading, heading, ftll.design.FONT_BODY_STRONG, t.ink)
+                v.describe_heading()
+                shown = true
+            }
+            let name = scope_title(app, level)
+            let (glyph, detail) = scope_detail(app, level)
+            let open = level == p.level
+            let action = if open { if es { "Listo" } else { "Done" } } else { t.word("Edit") }
+            v.col(target_name(level), ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.rule(mut v, t, "divider")
+                v.row("scope", ui.Box { align: .Center, min_h: ftll.design.SIZE_SWARM_AGENT, gap: ftll.design.SPACE_X3 }) { mut v =>
+                    ftll.design.row(mut v, t, "title", name, ftll.design.Row { glyph, detail: detail.clone(), indent: 0.0 })
+                    ftll.design.button(mut v, t, "edit", action, .Preferences(.Target(if open { .Global } else { level.clone() })))
+                    v.describe_click_label("$action $name")
+                }
+                if open { project_editor(app, t, mut v) }
+            }
+        }
+    }
+    if p.page == .SourceControl && p.services.github is .Some(budget) { github_budget(app, budget, t, mut v) }
+}
+
+priv fn github_budget(app: App, budget: ftll.protocol.GitHubBudget, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
+    let reset = (budget.reset ?? 0) > app.now_ms
+    let waiting = (budget.waiting_until ?? 0) > app.now_ms
+    let remaining = ""
+    if (reset || budget.reset.is_none()) && budget.remaining is .Some(n) {
+        remaining = if budget.limit is .Some(limit) { if es { "Quedan $n de $limit" } else { "$n of $limit left" } }
+            else if es { "Quedan $n" } else { "$n left" }
+    }
+    let notes: Vec<str> = []
+    if waiting {
+        let until = turn_time(budget.waiting_until ?? 0, app.zone_seconds)
+        if budget.remaining == .Some(0) && budget.reset == budget.waiting_until {
+            notes.push(if es { "No quedan solicitudes hasta las $until" } else { "No requests left until $until" })
+        } else { notes.push(if es { "GitHub pidió a FTLL que reduzca el ritmo. En pausa hasta las $until" } else { "GitHub asked FTLL to slow down. Waiting until $until" }) }
+    }
+    if !budget.authenticated && budget.remaining.is_some() { notes.push(if es { "Sin autenticar" } else { "Unauthenticated" }) }
+    if notes.is_empty() {
+        if remaining.is_empty() { notes.push(if es { "La próxima solicitud a GitHub actualizará el límite." } else { "The next GitHub request will update the limit." }) }
+        else { notes.push(if es { "Último informe de GitHub" } else { "Last reported by GitHub" }) }
+    }
+    if reset && budget.reset != budget.waiting_until {
+        let at = turn_time(budget.reset ?? 0, app.zone_seconds)
+        notes.push(if es { "Se restablece a las $at" } else { "Resets at $at" })
+    }
+    ftll.design.rule(mut v, t, "before-github")
+    ftll.design.row(mut v, t, "github", if es { "Solicitudes a la API de GitHub" } else { "GitHub API requests" }, ftll.design.Row {
+        detail: if es { "Todas las máquinas comparten el límite del constructo." } else { "All machines share the construct’s limit." }, meta: remaining })
+    ftll.design.paragraph(mut v, t, "budget", std.text.join(notes, " · "), t.ink3, ftll.design.TEXT_UI)
+}

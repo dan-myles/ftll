@@ -450,11 +450,23 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             p.refresh_rows()
             translated_search(mut p, app.theme)
         }
-        .Target(level) => { p.level = move level; p.refresh_rows(); refresh_providers(mut p) }
+        .Target(level) => {
+            if p.targets.contains(level) {
+                p.level = move level
+                p.refresh_rows()
+                refresh_providers(mut p)
+            }
+        }
         .Menu(key) => p.menu = if p.menu == key { "" } else { move key }
         .Edit(key, text) => { p.slack = .None; p.editing = move key; p.draft = move text; p.error = "" }
         .Save(key) => p.save(key)
-        .Set(key, value) => { p.slack = .None; p.submit(key, value); if !p.remote.live && key == "usage.prices" && p.error.is_empty() { load_service(mut p) } }
+        .Set(key, value) => {
+            let adjusting = p.menu == key && key == "worktrees.cleanup_archived_days" && value.is_some()
+            p.slack = .None
+            p.submit(key, value)
+            if adjusting { p.menu = key.clone() }
+            if !p.remote.live && key == "usage.prices" && p.error.is_empty() { load_service(mut p) }
+        }
     }
     if read_limits || refresh_limits {
         let target = if refresh_limits && p.services.limits.project is .Some(id) { id.clone() } else { app.project_id.clone() }

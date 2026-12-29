@@ -1,0 +1,75 @@
+namespace ftll.ui
+
+// A fixed sample lets the user compare layouts without reading their checkout.
+priv const DIFF_SAMPLE: str = "@@ -121,8 +121,9 @@\n // Restore both panes together\n fn restore_anchor(view: &mut Diff) {\n     let line = view.cursor.line()\n     let top = view.first_visible()\n \n-    view.left.scroll_to(top)\n+    let anchor = top.min(line)\n+    view.scroll_to(anchor)\n     view.refresh()\n }\n"
+
+priv fn preview_line(t: ftll.design.Theme, mut v: ui.View<Msg>, line: PatchLine, number: u64) {
+    let text = DIFF_SAMPLE[line.start..line.end]
+    let ink = match line.kind {
+        .Remove => t.failure
+        .Add => t.live
+        _ if text.starts_with("//") => t.ink2
+        _ if text.starts_with("fn ") => t.palette.chart_3
+        _ => t.ink
+    }
+    let fill = match line.kind { .Remove => t.del_bg, .Add => t.add_bg, _ => ui.Color.clear() }
+    let mark = match line.kind { .Remove => "−", .Add => "+", _ => "" }
+    v.row("line-$number", ui.Box { min_h: (ftll.design.SPACE_X6 + 1.0) * t.text_scale, align: .Center,
+        gap: ftll.design.SPACE_X4, pad: ui.Insets.xy(ftll.design.SIZE_LIST_MARGIN, 0.0), style: v.style(ui.Style { bg: .Some(fill) }) }) { mut v =>
+        v.col("gutter", ui.Box { w: .Fixed(ftll.design.SIZE_CONTROL), align: .End }) { mut v =>
+            ftll.design.label(mut v, t, "number", "$number", ftll.design.FONT_META, t.ink2)
+        }
+        let font = t.font(ftll.design.FONT_CODE)
+        v.text_box("text", "$mark$text", .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(ink) }))
+    }
+}
+
+priv fn diff_settings(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
+    let split = device_selection(p, "diffs.layout") == "split"
+    let labels = if es { ["Unificada", "Dividida"] } else { ["Unified", "Split"] }
+    v.spacer("intro", .Fill, .Fixed(ftll.design.SPACE_X1))
+    ftll.design.rule(mut v, t, "before")
+    v.row("diffs.layout", ui.Box { align: .Center, gap: ftll.design.SPACE_X3, min_h: ftll.design.SIZE_SWARM_AGENT }) { mut v =>
+        ftll.design.row(mut v, t, "name", if es { "Vista de diferencias" } else { "Diff layout" },
+            ftll.design.Row { indent: 0.0, detail: if es { "Cambia la vista en cualquier momento en el panel de diferencias." } else { "Switch layouts at any time in the Diff panel." } })
+        ftll.design.segmented(mut v, t, "mode", labels, if split { 1 } else { 0 }, ftll.design.SIZE_MENU,
+            |i| .Preferences(.Set("diffs.layout", .Some(.Str { value: if i == 0 { "unified" } else { "split" } }))))
+    }
+    v.spacer("gap", .Fill, .Fixed(ftll.design.SPACE_X3))
+    ftll.design.label(mut v, t, "label", if es { "Vista previa" } else { "Preview" }, ftll.design.FONT_BODY_STRONG, t.ink)
+    v.describe_heading()
+    let patch = patch_index(DIFF_SAMPLE)
+    let border = v.style(ui.Style { border: .Some(t.line), border_w: 1.0, radius: ftll.design.RADIUS_CONTROL })
+    v.col("preview", ui.Box { style: border }) { mut v =>
+        v.row("file", ui.Box { align: .Center, min_h: ftll.design.SIZE_ROW_TWO, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
+            ftll.design.icon(mut v, "icon", ftll.design.GLYPH_FILE_DIFF, t.ink2)
+            ftll.design.label(mut v, t, "name", "git/panel.rs", ftll.design.FONT_CODE, t.ink)
+            v.spacer("gap", .Fill, .Hug)
+            ftll.design.label(mut v, t, "added", "+2", ftll.design.TEXT_FIGURE, t.live)
+            ftll.design.label(mut v, t, "removed", "−1", ftll.design.TEXT_FIGURE, t.failure)
+        }
+        ftll.design.rule(mut v, t, "before")
+        if split {
+            v.row("split", ui.Box {}) { mut v =>
+                for old in [true, false] {
+                    if !old { v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.line) }) }) }
+                    v.col(if old { "old" } else { "new" }, ui.Box {}) { mut v =>
+                        for i in 1..patch.pairs.len() {
+                            let pair = patch.pairs[i]
+                            let index = if old { pair.left } else { pair.right }
+                            if index is .Some(n) {
+                                let line = patch.lines[n]
+                                preview_line(t, mut v, line, if old { line.old.to_u64() } else { line.new.to_u64() })
+                            } else { v.spacer("blank-$i", .Fill, .Fixed((ftll.design.SPACE_X6 + 1.0) * t.text_scale)) }
+                        }
+                    }
+                }
+            }
+        } else {
+            v.col("unified", ui.Box {}) { mut v =>
+                for i in 1..patch.lines.len() { preview_line(t, mut v, patch.lines[i], 120 + i) }
+            }
+        }
+    }
+}

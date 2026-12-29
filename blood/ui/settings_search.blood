@@ -62,6 +62,18 @@ priv fn open_match(mut p: Preferences, key: str, mut cmds: ui.Cmds<Msg>) needs {
             return
         }
     }
+    if key == ftll.protocol.settings.REPOSITORIES {
+        for level in p.targets {
+            if level is .Project {
+                cmds.focus(content.child(target_name(level)).child("scope").child("edit"))
+                break
+            }
+        }
+        return
+    }
+    if key == "git.branch_prefix" { cmds.focus(content.child(key).child("value")); return }
+    if key == "worktrees.cleanup_archived_days" { cmds.focus(content.child(key).child("picker").child("days")); return }
+    if key == "diffs.layout" { cmds.focus(content.child(key).child("mode").index(if device_selection(p, key) == "split" { 1 } else { 0 })); return }
     let row = if page == .Appearance { content.child("display").child(key) }
         else if page == .Machines && p.level is .Machine { machine } { content.child("roles-${machine.value}").child(key) }
         else { content.child(key) }

@@ -158,6 +158,19 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
         } else { false }
         if !found { return .None }
     }
+    if p.page == .SourceControl || p.page == .Worktrees {
+        let studio = ftll.protocol.settings.Level.Machine { machine: ftll.protocol.MachineId { value: "studio" } }
+        p.targets[2] = studio.clone()
+        let primary_project = ftll.protocol.settings.Level.Project { project: ftll.protocol.ProjectId { value: "ftll" } }
+        if p.page == .SourceControl {
+            p.synced.put("git.branch_prefix", studio, .Some(.Str { value: "studio/" }))
+            p.synced.put("git.branch_prefix", primary_project, .Some(.Str { value: "client/" }))
+            p.services.github = .Some(ftll.protocol.GitHubBudget { remaining: .Some(3840), limit: .Some(5000), reset: .Some(app.now_ms + 1800000), waiting_until: .Some(app.now_ms + 120000), authenticated: true })
+        } else if name == "settings-worktrees" {
+            let layout = std.json.Value.parse(r#"[{"project":"ftll","folder":"crates/ftll"},{"project":"website","folder":"apps/website"}]"#) ?? .Null
+            p.synced.put(ftll.protocol.settings.REPOSITORIES, primary_project, .Some(move layout))
+        }
+    }
     if p.page == .WorkerTools { workers_scene(mut p) }
     if p.page == .Diagnostics { health_scene(mut p, app.now_ms) }
     if p.page == .ThisMac {

@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct SettingsServices {
+    github: Option<ftll.protocol.GitHubBudget> = .None
     limits: ProjectLimits = ProjectLimits {}
     copies: BackupPanel = BackupPanel {}
     archive: Option<ftll.protocol.backup.Archive> = .None

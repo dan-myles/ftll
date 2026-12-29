@@ -12,7 +12,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/view/boat.rs | settings_boat | Account status, charges, running and stopped counts, limits, masked replacement sheet, disconnect confirmation and rental management through Machines. First connection layout and account site differ. Live replacement and disconnect unverified. |
 | settings/view/catalog.rs | settings_catalog, settings_providers, settings_view | Catalog refresh on entry, scope change and confirmed writes. Switches by scope, expandable model lists, custom model editing and provider ID prefill for API keys. Inactive provider filtering and account method selection differ. |
 | settings/view/machines.rs | settings_fleet, settings_feeds | Live fleet subscription, per-machine Manage, network reach, fixed policy and diagnoses. Pair, SSH and rental shortcuts open Machines. Machine tile details differ. |
-| settings/view/projects.rs | settings_fleet | Per-project swarms and inbound messages. Remaining project-specific controls missing. |
+| settings/view/projects.rs | settings_projects, settings_diff, settings_catalog | Project and machine override rows, branch example, GitHub request budget, workspace default, archive cleanup stepper, repository layout and unified or split patch preview. Narrow previews clip, expanded rows do not auto-scroll and project inheritance depends on the machine. |
 | settings/accounts.rs | settings_vault, settings_signin | Key entry, default, removal, rename, scope, subscription sign-in, usage and selected machine imports in settings_import. One-use credentials via settings_sensitive. Live subscription completion unverified. |
 | settings/accounts_view.rs | settings_vault, settings_subscriptions | Subscription filter, account actions, allowance reset times, sign-in status and version-checked renewal. The full account view still lacks expiry details. |
 | settings/accounts_view/sheets.rs | settings_view, settings_vault, settings_signin | Key, subscription, custom endpoint, machine and import sheets. Keyboard focus containment and geometry differ. |
@@ -53,7 +53,7 @@ The shell routes PreferenceAction through Msg.Preferences. The scripted service 
 
 The desktop calls start_preferences once per live window. Drain take_preferences each turn by move. Map each PreferenceEffect to its worker using the window, serial and device revision. Deliver preference_result or preference_failed to the same window. Call close_preferences before discarding a window. Never clone or replay a pairing link. The first request loads only device settings. StartLocal is sent only after a local role choice. Its Connected reply invokes setup_local_ready. That enables asynchronous progress, checks, account listing, imports, managed Executor configuration and project creation. The desktop binds device storage, CLI installation, discovery, pairing, start at login, reconnect and offline send. It drains take_sensitive through Op.Sensitive, discards unsent operations and routes each response back through the Settings area. The device writer merges language and connection activity into the shared document and broadcasts confirmed saves. Fleet, queue and hub subscriptions provide the authoritative state for machine roles, notification pauses and swarm changes. The synchronous live adapter supports upgrade consent only. Credential-bearing requests stay off the ordinary replay queue. Never log these requests or state. The masked control holds a private bounded buffer and wipes it on edit cancellation, navigation and submission. Window teardown clears outstanding secrets. Command-V reads at most the remaining field capacity, wipes its local buffer and skips field history. The system clipboard remains under user control. Native paste has not been exercised on the shared clipboard.
 
-The tour uses design.tour_picture and design.topology. The desktop reads setup_illustration and calls mount_setup with window-local image handles per slide. The live launch uses design.sand frames through setup_launch_frame. No filesystem calls belong in this package. The checked import row, masked field, access group controls and account meter rows, settings sheet and usage chart should move to design. No C shims or vendor changes.
+The tour uses design.tour_picture and design.topology. The desktop reads setup_illustration and calls mount_setup with window-local image handles per slide. The live launch uses design.sand frames through setup_launch_frame. No filesystem calls belong in this package. The diff sample, cleanup picker, checked import row, masked field, access group controls and account meter rows, settings sheet and usage chart should move to design. No C shims or vendor changes.
 
 ## Verification
 
@@ -66,6 +66,8 @@ A scripted offline exercise checked a double click, queued acknowledgement after
 A temporary scripted exercise checked helper selection, an invalid command, Verify on a moved vault, recovery, switching back to the built-in vault, duplicate references and read-only history. Another exercised the Construct review, opening and cancelling the masked link and continuing locally. After native automation disconnected, a temporary Blood runner opened native windows and posted keyboard events directly to each window. Return and Escape opened and cancelled the masked link, the remote approval path reached the shell, and the local path advanced through the import receipt to the shell. The permanent security checks exercise a policy change during rotation and removal, private replacement and explicit All before widening access. No real helper was invoked.
 
 A native runner using the desktop page scope opened search with Command-F, typed worktree, found five results and opened Worktrees with Return. Typing idioma in the directory reached General. Return on an unmatched query stayed in search. The Boat key field took keyboard input and Escape wiped it without closing the account. The combined temporary runner needed a larger stack to construct the nested Boat fixture. The standard desktop rendered that fixture on the default stack.
+
+A temporary Settings exercise changed and reset a project branch prefix, set a machine cleanup interval, rejected 366 days, changed the diff layout and ignored a superseded GitHub budget reply.
 
 In a separate native import window, Tab and Space selected all seven items, cleared the list, selected the four Claude Code entries and excluded one. Return showed a receipt for the remaining selection.
 
@@ -176,8 +178,8 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-backups-first | 6.62 | 7.83 | Dates, retention rows and export controls |
 | settings-chat | 7.23 | 8.35 | Sidebar, tabs, type, controls and section spacing |
 | settings-diagnostics | 6.86 | 8.91 | Sidebar, tabs, type, controls and section spacing |
-| settings-diffs | 7.06 | 8.16 | Sidebar, tabs, type, controls and section spacing |
-| settings-diffs-split | 7.25 | 8.24 | Sidebar, tabs, type, controls and section spacing |
+| settings-diffs | 5.41 | 6.57 | Sidebar, tabs, type, controls and section spacing |
+| settings-diffs-split | 5.75 | 6.83 | Sidebar, tabs, type, controls and section spacing |
 | settings-directory | 7.55 | 7.66 | Sidebar, tabs, type, controls and section spacing |
 | settings-general | 6.71 | 7.78 | Sidebar, tabs, type, controls and section spacing |
 | settings-keybindings | 6.97 | 8.69 | Sidebar, tabs, type, controls and section spacing |
@@ -188,7 +190,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-prices | 10.19 | 10.67 | Price sheet and underlying usage report |
 | settings-providers | 7.82 | 8.9 | Sidebar, tabs, type, controls and section spacing |
 | settings-providers-text | 8.02 | 9.33 | Sidebar, tabs, type, controls and section spacing |
-| settings-repositories | 8.69 | 9.76 | Sidebar, tabs, type, controls and section spacing |
+| settings-repositories | 7.18 | 8.29 | Sidebar, tabs, type, controls and section spacing |
 | settings-search | 6.52 | 7.84 | Sidebar, tabs, type, controls and section spacing |
 | settings-secrets | 8.4 | 10.14 | Store overview, policy rows, audit details |
 | settings-secrets-access | 8.14 | 9.21 | Store overview, policy rows, audit details |
@@ -202,7 +204,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-sign-in-paste | 10.86 | 13.62 | Sheet, provider metadata and challenge instructions |
 | settings-slack | 9.57 | 11.47 | Settings depth, picker and fields |
 | settings-slack-picker | 9.8 | 11.41 | Settings depth, picker and fields |
-| settings-source-control | 7.65 | 9.35 | Sidebar, tabs, type, controls and section spacing |
+| settings-source-control | 6.59 | 7.83 | Sidebar, tabs, type, controls and section spacing |
 | settings-subscriptions | 10.19 | 11.03 | Claude and Antigravity icons, active labels, list spacing and sidebar |
 | settings-swarms | 6.13 | 7.21 | Sidebar, tabs, type, controls and section spacing |
 | settings-this-mac | 8.36 | 9.61 | Laptop icon, paths, refresh button and spacing |
@@ -219,4 +221,4 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-usage | 8.77 | 9.8 | Totals, plot geometry and model breakdown |
 | settings-usage-empty | 5.61 | 6.7 | Totals, plot geometry and model breakdown |
 | settings-worker-tools | 9.71 | 11.49 | Sidebar, tabs, type, controls and section spacing |
-| settings-worktrees | 9.22 | 10.34 | Sidebar, tabs, type, controls and section spacing |
+| settings-worktrees | 6.63 | 7.75 | Sidebar, tabs, type, controls and section spacing |
