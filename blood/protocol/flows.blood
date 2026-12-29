@@ -1,0 +1,113 @@
+namespace ftll.protocol.flows
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum FlowKind {
+    Turns,
+    Files,
+    Logs,
+    Terminals,
+    Devices,
+    Scenes,
+}
+
+@derive(Eq)
+pub enum Peer {
+    Machine(ftll.protocol.MachineId),
+    App(ftll.protocol.machine.DeviceId),
+    Viewer,
+}
+
+impl std.Json for Peer {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Machine(value) => {
+                std.json.put(mut out, mut at, r#"{"machine":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .App(value) => {
+                std.json.put(mut out, mut at, r#"{"app":"#)
+                std.Json.to_json(value, mut out, mut at)
+                std.json.put(mut out, mut at, "}")
+            },
+            .Viewer => std.json.put_str(mut out, mut at, "viewer"),
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        Peer.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (std.json.decode<str>(raw) ?? "") == "viewer" { return .Viewer }
+        let fields = std.json.decode<Map<str, ftll.protocol.JsonValue>>(raw)?
+        if fields.len() == 1 {
+            if fields.lookup("machine") is .Some(v) { return .Machine(std.json.decode<ftll.protocol.MachineId>(v.text)?) }
+            if fields.lookup("app") is .Some(v) { return .App(std.json.decode<ftll.protocol.machine.DeviceId>(v.text)?) }
+        }
+        fail std.json.Bad { at: at, expected: "Peer", found: .Other }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Peer", found: .Missing }
+    }
+}
+
+@derive(std.Json, Copy)
+pub struct Rate {
+    pub kind: FlowKind,
+    pub out_bytes: u64,
+    pub in_bytes: u64,
+    pub out_messages: u32,
+    pub in_messages: u32,
+}
+
+@derive(std.Json)
+pub struct LinkFlow {
+    pub peer: Peer,
+    @std.Json(omit_empty) pub route: Option<ftll.protocol.machine.Route> = .None,
+    @std.Json(omit_empty) pub rtt_ms: Option<u32> = .None,
+    @std.Json(omit_empty) pub rates: Vec<Rate> = [],
+}
+
+@derive(std.Json)
+pub struct Flows {
+    @std.Json(rename: "at") pub at_: i64,
+    pub links: Vec<LinkFlow>,
+}
+
+pub const SAMPLE_MS: u64 = 250
+
+pub fn FlowKind.label(kind: FlowKind) -> str {
+    match kind {
+        .Turns => "Turns", .Files => "Files", .Logs => "Logs",
+        .Terminals => "Terminals", .Devices => "Devices", .Scenes => "3D",
+    }
+}
+
+pub fn Rate.bytes(rate: Rate) -> u64 {
+    if std.u64.MAX - rate.in_bytes < rate.out_bytes { return std.u64.MAX }
+    rate.in_bytes + rate.out_bytes
+}
+
+pub fn LinkFlow.rate(link: LinkFlow, kind: FlowKind) -> Option<Rate> {
+    for rate in link.rates { if rate.kind == kind { return .Some(rate) } }
+    .None
+}
+
+pub fn LinkFlow.flowing(link: LinkFlow) -> bool {
+    for rate in link.rates { if rate.bytes() > 0 { return true } }
+    false
+}
+
+pub fn Flows.link(flows: Flows, peer: Peer) -> Option<LinkFlow> {
+    for link in flows.links { if link.peer == peer { return .Some(link.clone()) } }
+    .None
+}
+
+pub fn Flows.flowing(flows: Flows) -> bool {
+    for link in flows.links { if link.flowing() { return true } }
+    false
+}

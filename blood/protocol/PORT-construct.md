@@ -5,7 +5,7 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 
 | Rust | Blood | Coverage |
 | --- | --- | --- |
-| machine.rs | machine.blood, machine_tests.blood | Machine events, credentials, devices, pairing, SSH progress and health. Commands, network, registration, fleet and uplinks pending. |
+| machine.rs | machine.blood, machine_tests.blood | Machine events, credentials, devices, pairing, SSH progress and health. Commands, network, registration and uplink notices included. Fleet and uplinks pending. |
 | settings.rs | settings.blood, settings_schema.blood, settings_tests.blood | All 54 definitions and 21 pages, search, commands, override chain and machine projection. Validation, device loading and usage replies pending. |
 | provider.rs | provider.blood, provider_serde_tests.blood | Catalog, sign-in, validation and routing. Optional flags use None for false. Question conditions use the two-element Pair codec. |
 | config.rs | config.blood, config_validation.blood, config_tests.blood, config_serde_tests.blood | Wire records, loadout validation, redaction and assignment ranks. Reference interpolation, route specs and pattern matching pending. |
@@ -29,4 +29,5 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 | credential.rs | credential.blood, credential_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | provision.rs | provision.blood, provision_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | secret.rs | secret.blood, secret_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
-| autopilot.rs | autopilot.blood, autopilot_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
+| autopilot.rs | autopilot.blood, autopilot_serde_tests.blood | Commands, replies and responses. Lease and Step await RepoKey. |
+| flows.rs | flows.blood | Link rates, peers, labels and flow queries. |

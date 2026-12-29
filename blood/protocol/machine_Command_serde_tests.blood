@@ -1,0 +1,22 @@
+namespace ftll.protocol.machine
+
+test "serde machine Command" {
+    for line in [
+        r#"{"command":"machine.list"}"#,
+        r#"{"command":"machine.network"}"#,
+        r#"{"command":"device.list"}"#,
+        r#"{"command":"device.pair","role":"commander"}"#,
+        r#"{"command":"device.approve","device":"sample"}"#,
+        r#"{"command":"device.revoke","device":"sample"}"#,
+        r#"{"command":"machine.rename","machine":"sample","name":"example"}"#,
+        r#"{"command":"machine.remirror","machine":"sample"}"#,
+        r#"{"command":"machine.reach","reach":"this_machine"}"#,
+        r#"{"command":"machine.ssh_add","target":"example"}"#,
+        r#"{"command":"machine.ssh_remove","machine":"sample"}"#,
+        r#"{"command":"machine.diagnose"}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

@@ -10,11 +10,11 @@ pub struct Machine {
     pub log: ftll.protocol.LogId,
     pub status: MachineStatus,
     pub last_seen: i64,
-    @std.Json(omit_empty) pub last_mirrored: Option<i64>,
-    @std.Json(omit_empty) pub load: Option<Load>,
-    @std.Json(omit_empty) pub route: Option<Route>,
-    @std.Json(omit_empty) pub label: Option<str>,
-    @std.Json(omit_empty) pub diverged: Option<Diverged>,
+    @std.Json(omit_empty) pub last_mirrored: Option<i64> = .None,
+    @std.Json(omit_empty) pub load: Option<Load> = .None,
+    @std.Json(omit_empty) pub route: Option<Route> = .None,
+    @std.Json(omit_empty) pub label: Option<str> = .None,
+    @std.Json(omit_empty) pub diverged: Option<Diverged> = .None,
 }
 
 @derive(std.Json)
@@ -35,6 +35,58 @@ pub enum Route {
     Ssh,
 }
 
+@derive(std.Json)
+pub struct Network {
+    pub transport: str,
+    @std.Json(omit_empty) pub endpoint: Option<str> = .None,
+    @std.Json(omit_empty) pub relay: Option<str> = .None,
+    @std.Json(omit_empty) pub relay_url: Option<str> = .None,
+    @std.Json(omit_empty) pub relay_connected: Option<bool> = .None,
+    @std.Json(omit_empty) pub relay_error: Option<str> = .None,
+    @std.Json(omit_empty) pub addrs: Vec<str> = [],
+    @std.Json(omit_empty) pub links: Vec<LinkRoute> = [],
+    @std.Json(omit_empty) pub warning: Option<str> = .None,
+    @std.Json(omit_empty) pub reach: Option<Reach> = .None,
+    @std.Json(omit_empty) pub reach_fixed: Option<str> = .None,
+}
+
+@derive(Copy, Eq, Hash)
+pub enum Reach { ThisMachine, Lan }
+
+pub fn Reach.outside(reach: Reach) -> bool { reach != .ThisMachine }
+
+impl std.Json for Reach {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        std.json.put_str(mut out, mut at, if x == .Lan { "lan" } else { "this_machine" })
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        Reach.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Self fails { std.json.Bad } {
+        match std.json.get_str(bytes, mut at)? {
+            "this_machine" => .ThisMachine,
+            "lan" | "tailnet" => .Lan,
+            _ => fail std.json.Bad { at: at, expected: "reach", found: .Str },
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Reach", found: .Missing }
+    }
+}
+
+@derive(std.Json)
+pub struct LinkRoute {
+    pub name: str,
+    pub role: ftll.protocol.Role,
+    pub transport: str,
+    @std.Json(omit_empty) pub route: Option<Route> = .None,
+    @std.Json(omit_empty) pub relay: Option<str> = .None,
+    @std.Json(omit_empty) pub relayed_secs: Option<u64> = .None,
+}
+
 @derive(std.Json, Copy, Eq, Hash, Ord)
 @std.Json(rename_all: "snake_case")
 pub enum MachineStatus {
@@ -46,6 +98,151 @@ pub enum MachineStatus {
 pub struct Load {
     pub running_runs: u32,
     pub running_threads: u32 = 0,
+}
+
+@derive(std.Json)
+pub struct Registration {
+    pub machine: ftll.protocol.MachineId,
+    pub log: ftll.protocol.LogId,
+    pub os: str,
+    pub arch: str,
+    pub software: str,
+    pub load: Load,
+    @std.Json(omit_empty) pub backend: Option<BackendHealth> = .None,
+    @std.Json(omit_empty) pub labels: Vec<ftll.protocol.fleet.Label> = [],
+    @std.Json(omit_empty) pub fleet: Option<Vec<ftll.protocol.fleet.Duty>> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "notice")
+pub enum UplinkNotice {
+    @std.Json(rename: "machine.load")
+    Load {
+        @std.Json(flatten) value: Load,
+    },
+    @std.Json(rename: "config.applied")
+    ConfigApplied {
+        rev: ftll.protocol.config.Rev,
+        hash: str,
+        took: ftll.protocol.config.Took,
+    },
+    @std.Json(rename: "machine.backend")
+    Backend {
+        @std.Json(flatten) value: BackendHealth,
+    },
+    @std.Json(rename: "machine.labels")
+    Labels {
+        labels: Vec<ftll.protocol.fleet.Label>,
+    },
+    @std.Json(rename: "machine.tools")
+    Tools {
+        tools: Vec<ftll.protocol.fleet.ToolState>,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "machine.list")
+    List,
+    @std.Json(rename: "machine.network")
+    Network,
+    @std.Json(rename: "device.list")
+    DeviceList,
+    @std.Json(rename: "device.pair")
+    DevicePair {
+        role: ftll.protocol.Role,
+        @std.Json(omit_empty) scopes: Vec<Scope> = [],
+        @std.Json(omit_empty) ttl_secs: Option<u32> = .None,
+        @std.Json(omit_empty) host: Option<str> = .None,
+        @std.Json(omit_empty) transport: Option<str> = .None,
+        @std.Json(omit_empty) fleet: Option<Vec<ftll.protocol.fleet.Duty>> = .None,
+    },
+    @std.Json(rename: "device.approve")
+    DeviceApprove {
+        device: DeviceId,
+        @std.Json(omit_empty) scopes: Option<Vec<Scope>> = .None,
+    },
+    @std.Json(rename: "device.revoke")
+    DeviceRevoke {
+        device: DeviceId,
+    },
+    @std.Json(rename: "machine.rename")
+    Rename {
+        machine: ftll.protocol.MachineId,
+        name: str,
+    },
+    @std.Json(rename: "machine.remirror")
+    Remirror {
+        machine: ftll.protocol.MachineId,
+    },
+    @std.Json(rename: "machine.reach")
+    Reach {
+        reach: Reach,
+    },
+    @std.Json(rename: "machine.ssh_add")
+    SshAdd {
+        @std.Json(flatten) value: SshAdd,
+    },
+    @std.Json(rename: "machine.ssh_remove")
+    SshRemove {
+        machine: ftll.protocol.MachineId,
+    },
+    @std.Json(rename: "machine.diagnose")
+    Diagnose {
+        @std.Json(omit_empty) machine: Option<ftll.protocol.MachineId> = .None,
+    },
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum FindingArea {
+    Store,
+    DeviceMirror,
+}
+
+@derive(std.Json)
+pub struct Finding {
+    @std.Json(omit_empty) pub area: Option<FindingArea> = .None,
+    pub verdict: ftll.protocol.setup.Verdict,
+    pub sentence: str,
+    @std.Json(omit_empty) pub fix: Option<Remedy> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum Remedy {
+    InstallOpencode {
+        version: str,
+    },
+}
+
+@derive(std.Json)
+pub struct Diagnosis {
+    pub machine: ftll.protocol.MachineId,
+    @std.Json(rename: "at") pub at_: i64,
+    pub findings: Vec<Finding>,
+}
+
+@derive(std.Json)
+pub struct SshAdd {
+    pub target: str,
+    @std.Json(omit_empty) pub install: Option<bool> = .None,
+    @std.Json(omit_empty) pub no_copy: Option<bool> = .None,
+    @std.Json(omit_empty) pub name: Option<str> = .None,
+    @std.Json(omit_empty) pub dir: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct SshJob {
+    pub target: str,
+    pub install: bool,
+    @std.Json(omit_empty) pub no_copy: Option<bool> = .None,
+    pub steps: Vec<SshLine>,
+    @std.Json(omit_empty) pub machine: Option<ftll.protocol.MachineId> = .None,
+    @std.Json(omit_empty) pub done: Option<bool> = .None,
+    @std.Json(omit_empty) pub failure: Option<SshFailure> = .None,
+    pub started: i64,
 }
 
 @derive(std.Json, Copy, Eq, Hash, Ord)
@@ -72,7 +269,7 @@ pub struct SshLine {
     pub step: SshStep,
     pub state: StepState,
     pub text: str,
-    @std.Json(omit_empty) pub transfer: Option<Transfer>,
+    @std.Json(omit_empty) pub transfer: Option<Transfer> = .None,
 }
 
 @derive(std.Json, Copy)
@@ -101,7 +298,7 @@ pub struct SshFailure {
     pub message: str,
     pub fix: str,
     @std.Json(omit_empty) pub run: Vec<str> = [],
-    @std.Json(omit_empty) pub said: Option<str>,
+    @std.Json(omit_empty) pub said: Option<str> = .None,
 }
 
 @derive(std.Json)
@@ -124,7 +321,7 @@ pub enum Event {
     @std.Json(rename: "machine.renamed")
     Renamed {
         machine: ftll.protocol.MachineId,
-        @std.Json(omit_empty) label: Option<str>,
+        @std.Json(omit_empty) label: Option<str> = .None,
     },
     @std.Json(rename: "machine.diverged")
     Diverged {
@@ -166,10 +363,10 @@ pub struct Device {
     @std.Json(omit_empty) pub scopes: Vec<Scope> = [],
     pub status: DeviceStatus,
     pub created: i64,
-    @std.Json(omit_empty) pub last_seen: Option<i64>,
-    @std.Json(omit_empty) pub phrase: Option<str>,
+    @std.Json(omit_empty) pub last_seen: Option<i64> = .None,
+    @std.Json(omit_empty) pub phrase: Option<str> = .None,
     pub links: u32 = 0,
-    @std.Json(omit_empty) pub endpoint: Option<str>,
+    @std.Json(omit_empty) pub endpoint: Option<str> = .None,
 }
 
 @derive(std.Json)
@@ -179,16 +376,25 @@ pub struct Pairing {
     @std.Json(omit_empty) pub scopes: Vec<Scope> = [],
     pub expires: i64,
     pub fingerprint: str,
-    @std.Json(omit_empty) pub warning: Option<str>,
+    @std.Json(omit_empty) pub warning: Option<str> = .None,
 }
 
 @derive(std.Json)
 pub struct BackendHealth {
     pub id: str,
-    @std.Json(omit_empty) pub version: Option<str>,
+    @std.Json(omit_empty) pub version: Option<str> = .None,
     pub healthy: bool,
-    @std.Json(omit_empty) pub error: Option<str>,
+    @std.Json(omit_empty) pub error: Option<str> = .None,
     @std.Json(omit_empty) pub supported: Vec<str> = [],
+}
+
+@derive(std.Json)
+pub struct FleetMachine {
+    pub machine: Machine,
+    @std.Json(omit_empty) pub history: Vec<u32> = [],
+    @std.Json(omit_empty) pub backend: Option<BackendHealth> = .None,
+    @std.Json(omit_empty) pub config: Option<ftll.protocol.config.MachineState> = .None,
+    @std.Json(omit_empty) pub host: Option<ftll.protocol.fleet.Host> = .None,
 }
 
 pub const MAX_SECRET: u64 = 128
@@ -269,4 +475,27 @@ pub fn Credential.to_auth(x: Credential) -> str {
         .Code(code, token) => "code:$code:$token",
         .Ask(token) => "ask:$token",
     }
+}
+
+pub const MAX_LABEL: u64 = 64
+
+pub fn Route.name(route: Route) -> str {
+    match route {
+        .Local => "local", .Lan => "lan", .Direct => "direct",
+        .Relayed => "relayed", .RelayedCommander => "relayed via the construct",
+        .RelayedN0 => "relayed via n0", .Ssh => "over ssh",
+    }
+}
+
+pub struct InvalidName { pub message: str }
+
+pub fn label_of(name: str) -> Option<str> fails { InvalidName } {
+    let label = name.trim()
+    if label.is_empty() { return .None }
+    let count: u64 = 0
+    for c in label.chars() {
+        count += 1
+        if count > MAX_LABEL || c < 32 || (c >= 127 && c <= 159) { fail InvalidName { message: "Expected up to 64 printable characters" } }
+    }
+    .Some(move label)
 }
