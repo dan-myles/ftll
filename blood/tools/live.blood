@@ -40,31 +40,60 @@ priv layer Routed(db: ftll.store.Db, dir: str, live: ftll.construct.Live, subjec
             _ => ?
         }
         if target is .Some(machine) { return remote(live,machine,request,.Command(move routed))? }
-        local(db,dir,request,command,subjects,work) catch {
+        local(db,dir,request,command,subjects,work,live) catch {
             ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail invalid("Could not run the command.")
             _ => ?
         }
     }
 }
 
-priv fn local(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.Command, subjects: ftll.construct.Subjects, original: ftll.construct.Work) -> str
+priv fn local(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.Command, subjects: ftll.construct.Subjects, original: ftll.construct.Work, live: ftll.construct.Live) -> str
     needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random, std.sys.Fs, ftll.link.OpenSsl, ftll.construct.Handlers }
     fails { ftll.store.Error, ftll.construct.Rejected } {
     let now = std.time.wall_ns()/1000000
     if command is .Core(.ProjectList) {
         return std.json.encode(ftll.protocol.CoreReply.Projects { projects: ftll.construct.shell_snapshot(db,dir)?.projects })
     }
-    if command is .Settings(settings) { return ftll.construct.settings_request(db,dir,request,settings,now)? }
+    if command is .Settings(.Usage { days }) { return std.json.encode(ftll.construct.usage(db,dir,days,now)?) }
+    if command is .Settings(settings) && (settings is .Get || settings is .Set { .. }) {
+        return ftll.construct.settings_request(db,dir,request,settings,now)?
+    }
+    if command is .Backup(backup) {
+        return ftll.construct.backup_request(db,dir,request,backup) catch {
+            std.sys.IoError { .. } => fail invalid("Cannot read or write the backup folder.")
+            _ => ?
+        }
+    }
     let envelope = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: request.clone() },.Command(command.clone()))
     if command is .Visual(.Render { .. }) && original is .Uplink { .. } {
         return ftll.construct.Handlers.handle("visual",original,.None)?
     }
-    let .Command { device, .. } = original else { fail refused("That command requires an app link.") }
-    let .Outside { link, .. } = outside(db,device)? else { fail .Invalid }
     let value = std.json.Value.parse(std.json.encode(envelope.request)) catch { _ => fail .Invalid }
-    link.allow(value)?
-    if command is .Machine(_) { return ftll.construct.route(db,link,std.json.encode(envelope),now,.None)? }
-    subjects.dispatch(link,request,value)?
+    let tag = field(value,"command")
+    let owner = subjects.owner(tag)
+    let device: Option<str> = .None
+    if original is .Command { device: client,.. } {
+        let .Outside { link,.. } = outside(db,client)? else { fail .Invalid }
+        link.allow(value)?
+        if command is .Machine(_) { return ftll.construct.route(db,link,std.json.encode(envelope),now,.None)? }
+        if command is .Dream(_) || command is .Board(_) || command is .Memory(_) || command is .Hub(_) || command is .Queue(_) || (command is .Artifact(_) && owner!=.Some("visual")) {
+            provide { ftll.chief.DreamChief,ftll.construct.DreamCalendar.Local,ftll.swarm.Contributions } {
+                return ftll.construct.local_command(db,dir,request,value,now)?
+            }
+        }
+        device = client.clone()
+    } else {
+        // Only these handlers accept checked typed commands from a thread.
+        // Keep the authenticated source on the work item, never an owner link.
+        let .Uplink { machine,caller,tag: "hub.tool_call",.. } = original else { fail refused("That command requires an app link.") }
+        if owner!=.Some("repos") && owner!=.Some("config") && owner!=.Some("credentials") && owner!=.Some("secrets") && owner!=.Some("catalog") && owner!=.Some("scheduler") {
+            fail refused("That command requires an app link.")
+        }
+        if owner!=.Some("repos") && ftll.construct.required(value)?!="read" { fail refused("That command requires an app link.") }
+        device = match caller { .Device { id,.. } => .Some(id.clone()), .Owner => .Some(machine.clone()) }
+    }
+    let .Some(subject) = owner else { fail invalid("No handler for $tag.") }
+    ftll.construct.Handlers.handle(subject,.Command { request: request.clone(),device,json: value.encode() },.Some(live))?
 }
 
 pub fn serve_work(dir: str, subjects: ftll.construct.Subjects, work: ftll.construct.Work, live: ftll.construct.Live, state: view std.sync.Shared<std.sync.Mutex<Runtime>>) -> str

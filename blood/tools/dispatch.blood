@@ -57,6 +57,10 @@ priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
                     ftll.autopilot.control(db,"${call.request}/$action",action_cmd,true,call.now)?
                 }
             }
+            .Queue(.Answer { entry,answer: choice }) if entry.starts_with("ask:q:") => {
+                queue_answer(db,entry,choice,call.now)?
+                std.json.encode(ftll.protocol.CoreReply.Accepted)
+            }
             .Tool(.Questions) => questions(db)?
             .Tool(.Answer { question, answer: text }) => answer(db, question.value, text, call.now)?
             _ => Router.command("${call.request}/$action", cmd)?
