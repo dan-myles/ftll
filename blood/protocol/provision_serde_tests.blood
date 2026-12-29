@@ -1,0 +1,33 @@
+namespace ftll.protocol.provision
+
+test "serde provision Command" {
+    for line in [
+        r#"{"command":"provision.status"}"#,
+        r#"{"command":"provision.connect","provider":"example","key":"example"}"#,
+        r#"{"command":"provision.disconnect","provider":"example"}"#,
+        r#"{"command":"provision.guard","provider":"example","guard":{"ttl_default_secs":1,"ttl_max_secs":1,"auto_extend":true,"sizes":[],"max_running":1,"monthly_cap_micro_dollars":1}}"#,
+        r#"{"command":"provision.add","provider":"example","size":"example","duties":[]}"#,
+        r#"{"command":"provision.cancel","id":"example"}"#,
+        r#"{"command":"provision.stop","id":"example"}"#,
+        r#"{"command":"provision.resume","id":"example"}"#,
+        r#"{"command":"provision.drain","id":"example","then":"stop"}"#,
+        r#"{"command":"provision.delete","id":"example"}"#,
+        r#"{"command":"provision.retry","id":"example"}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde provision Reply" {
+    for line in [
+        r#"{"reply":"provision.status","providers":[],"machines":[]}"#,
+        r#"{"reply":"provision.machine","machine":{"id":"example","provider":"example","name":"example","size":"example","duties":[],"provider_state":"example","health":"example","cost_micro_dollars":1,"created_at":1,"ready":true}}"#,
+        r#"{"reply":"provision.disconnected","remaining":1,"message":"example"}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
