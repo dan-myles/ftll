@@ -609,7 +609,7 @@ priv fn route_of(path: ftll.link.PathInfo) -> ftll.protocol.machine.Route {
     .Direct
 }
 
-priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched: bool, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs {
+priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched: bool, starting: bool, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs {
     std.sys.Net, std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
 } fails { ftll.link.LinkError } {
     let greeting = ftll.protocol.Hello { name: "FTLL desktop", protocol: ftll.protocol.PROTOCOL_VERSION, role: .Client, software: .Some("ftll-client ${ftll.link.VERSION}") }
@@ -649,8 +649,14 @@ priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched
                 fail .Closed
             }
         }
-        if (ftll.link.read_local_token("$dir/commander/local.token") ?? .None) is .Some(secret) { greeting.auth = .Some("local:$secret") }
-        ftll.link.Stream.take(move fd)?
+        let stream = ftll.link.Stream.take(move fd)?
+        if (ftll.link.read_local_token("$dir/commander/local.token") ?? .None) is .Some(secret) {
+            greeting.auth = .Some("local:$secret")
+        } else if starting {
+            stream.close()
+            fail .Closed
+        }
+        move stream
     }
     defer stream.close()
     let welcome = stream.dial(greeting)?
@@ -759,7 +765,8 @@ priv fn reconnect(config: Launch, ops: std.sync.Channel<Op>, out: std.sync.Chann
     let retry = ftll.retry.Backoff { first_ms: 200, max_ms: 5000 }
     while !out.is_closed() {
         let start = std.sys.Clock.now()
-        let result = try connect(mut state, config.dir, config.remote, mut launched, ops, out)
+        let starting = launched && attempt < 4
+        let result = try connect(mut state, config.dir, config.remote, mut launched, starting, ops, out)
         if out.is_closed() { return }
         if std.mem.replace(mut state.online, false) && out.send(.Disconnected).is_err() { return }
         match result {
