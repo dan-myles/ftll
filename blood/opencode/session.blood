@@ -160,7 +160,17 @@ pub fn generate(c: Client, id: str, prompt: str, model: Option<str>) -> ftll.bac
         path = "experimental/generate/text"
         body.push("model", raw(std.json.encode(model_ref(name, .None)?))?)
     }
-    let data = field(call(c, .Post, path, body.finish().encode())?, "data")
+    let payload = body.finish().encode()
+    // OpenCode can return 404 before dispatching the first draft after a
+    // live model change. Never replay a session request or an ambiguous failure.
+    let reply = call(c, .Post, path, payload) catch {
+        Error.Http(404) if model.is_some() => {
+            std.sys.Clock.sleep(std.time.millis(250))
+            call(c, .Post, path, payload)?
+        }
+        e => fail e
+    }
+    let data = field(reply, "data")
     let .Some(text) = field(data, "text").as_str() else { fail .Invalid }
     ftll.backend.Generated { text, usage: if model is .None { usage(data) } else { .None } }
 }

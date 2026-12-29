@@ -168,3 +168,28 @@ already read the worker’s answer. In the reference, `captain/inbox.rs`
 records each ordinary crew finish. After the current wake settles,
 `captain/wake.rs` claims those pending events. The second report depends
 on what the model says on that turn.
+
+### Mixed load on a small machine
+
+At `e778e7b49`, including `7d4691014`, a disposable loopback `ftll up`
+ran with `ulimit -Su 1024` and `BLOOD_THREADS=4`. OpenCode called a
+scripted local model. Three terminal links resized their PTYs every
+three seconds. A build on the same machine held its slot until a local
+marker released it.
+
+A PM created a board task and launched implementation and review in
+separate worktrees while a webhook started a named captain’s batch in
+another repo. The webhook returned 422 for missing input, 202 for three
+keys and 200 for a duplicate. One automation fired. All three keys
+finished both stages and review on their first attempt, two at a time.
+At 37 seconds all 14 turns had completed, the build was still running
+and each terminal link answered another request. The build then returned
+a five-byte artifact at 38 seconds. No HTTP 503 was observed in this run,
+so it gives no evidence about retry after the 64-connection limit.
+
+A separate loopback MCP fixture returned the same empty 503 response
+with `Retry-After: 1` on its first read. Managed OpenCode passed HTTP 503
+back to the model as a tool error. The scripted model retried that read
+1.25 seconds later and got the expected result in the same turn. OpenCode
+did not retry automatically. This checks recovery from the response,
+without filling the machine’s connection slots.

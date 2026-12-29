@@ -222,7 +222,7 @@ priv fn tool_item(mut t: Tracker, id: str, key: str, tool: Tool, data: std.json.
             } else { .None },
         },
         "edit" | "write" | "patch" | "apply_patch" | "multiedit" => patches(meta, input, output),
-        "todowrite" | "todo" => {
+        "todowrite" | "todo" if status == .Completed => {
             let source = if field(meta, "todos").is_array() { meta.clone() } else { input.clone() }
             let todos: Vec<ftll.protocol.Todo> = []
             for entry in rows(source, "todos") {
