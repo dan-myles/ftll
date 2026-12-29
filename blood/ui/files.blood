@@ -338,3 +338,7 @@ priv fn grep_batch(mut b: Browser, batch: ftll.protocol.GrepBatch) {
         if done.partial == .Some(true) || done.stopped.is_some() { b.status.push(" · Partial results") }
     } else { b.status.push(" · Searching…") }
 }
+
+pub fn files_dirty(app: App) -> bool {
+    app.files.browser.doc is .Some(doc) && doc.draft.is_some()
+}
