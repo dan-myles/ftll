@@ -1,0 +1,142 @@
+namespace ftll.construct
+
+pub struct ArtifactPng { pub bytes: Vec<u8>, pub width: u32, pub height: u32, pub cut: bool }
+pub service RenderArtifact {
+    fn page(title: str, html: str, dark: bool) -> str fails { Rejected }
+    fn preview(title: str, html: str, width: u32, dark: bool) -> ArtifactPng fails { Rejected }
+}
+
+pub struct ArtifactPages {
+    priv key: Vec<u8> = []
+    priv slots: Vec<ShareSlot> = []
+}
+
+pub fn artifact_pages() -> std.sync.Shared<std.sync.Mutex<ArtifactPages>> {
+    std.sync.Shared.new_mutex(ArtifactPages {})
+}
+
+pub fn close_artifact_pages(move pages: std.sync.Shared<std.sync.Mutex<ArtifactPages>>) {
+    std.sync.Shared.release_mutex_with(move pages) { move state => state.key.zeroize() }
+}
+
+priv struct Revision { project: str, slug: str, version: u64 }
+
+priv fn artifact_error() -> Rejected {
+    Rejected { code: "internal", message: "Could not open this artifact." }
+}
+
+priv fn document(db: ftll.store.Db, dir: str, rev: Revision) -> (ftll.protocol.hub.artifact.Version,str)
+    needs { ftll.store.Sqlite,std.sys.Fs } fails { Rejected } {
+    let items = artifact_versions(db,rev.project,rev.slug,.Some(rev.version)) catch { Rejected { code,message } => fail Rejected { code,message }, _ => fail artifact_error() }
+    let version = items[0]
+    if version.kind != .Html && version.kind != .Markdown && version.kind != .Json {
+        fail board_invalid("Choose a Markdown, HTML or JSON version.")
+    }
+    let path = blobs(dir).path(version.blob)
+    let info = std.sys.Fs.lstat(path) catch { _ => fail artifact_error() }
+    if info.kind != .File || info.len != version.size || version.size > version.kind.max_size() { fail artifact_error() }
+    let text = std.sys.Fs.read_text(path) catch { _ => fail artifact_error() }
+    (version.clone(),move text)
+}
+
+priv fn page_hash(bytes: [u8]) -> Vec<u8> needs { ftll.link.OpenSsl } fails { Rejected } {
+    ftll.link.sha256(bytes) catch { _ => fail artifact_error() }
+}
+
+// The Rust link format uses HMAC-SHA256 over the five literal path components.
+// Both SHA-256 operations and the comparison use the linked OpenSSL provider.
+priv fn page_mac(key: [u8], part: str) -> str needs { ftll.link.OpenSsl } fails { Rejected } {
+    if key.len() != 32 { fail artifact_error() }
+    let inner = Vec.filled<u8>(64,54)
+    let outer = Vec.filled<u8>(64,92)
+    defer inner.zeroize()
+    defer outer.zeroize()
+    for i in 0..32 { inner[i] = inner[i] ^ key[i]; outer[i] = outer[i] ^ key[i] }
+    inner.push_str(part)
+    outer.push_bytes(page_hash(inner)?)
+    ftll.blobs.hex(page_hash(outer)?)
+}
+
+priv fn signed_page(pages: view std.sync.Shared<std.sync.Mutex<ArtifactPages>>, rev: Revision, dark: bool, expires: i64) -> str
+    needs { ftll.link.OpenSsl,std.sys.Random } fails { Rejected } {
+    ftll.protocol.hub.artifact.check_slug(rev.slug) catch { _ => fail bad_request() }
+    let fresh_key = std.sys.Random.bytes(32) catch { _ => fail artifact_error() }
+    defer fresh_key.zeroize()
+    let key = std.sync.Shared.with_mutex(pages) { mut s =>
+        if s.key.is_empty() { s.key = fresh_key.clone() }
+        s.key.clone()
+    }
+    defer key.zeroize()
+    let theme = if dark { "d" } else { "l" }
+    let part = "${ftll.blobs.hex(std.bytes.of_str(rev.project))}/${rev.slug}/${rev.version}/$theme/$expires"
+    "/artifact/$part/${page_mac(key,part)?}"
+}
+
+priv fn digit16(b: u8) -> u8 fails { Rejected } {
+    if b >= 48 && b <= 57 { return b-48 }
+    if b >= 97 && b <= 102 { return b-87 }
+    fail bad_request()
+}
+
+priv fn verify_page(pages: view std.sync.Shared<std.sync.Mutex<ArtifactPages>>, path: str, now: i64) -> (Revision,bool) needs { ftll.link.OpenSsl } fails { Rejected } {
+    let tail = std.text.strip_prefix(path,"/artifact/") catch { _ => fail bad_request() }
+    let parts = tail.split("/")
+    if parts.len() != 6 || parts[5].len() != 64 || parts[0].len()%2 != 0 { fail bad_request() }
+    let key = std.sync.Shared.with_mutex(pages) { mut s => s.key.clone() }
+    defer key.zeroize()
+    let expected = page_mac(key,tail[0..tail.len()-65])?
+    if !ftll.link.constant_time_equal(std.bytes.of_str(expected),std.bytes.of_str(parts[5])) { fail auth_error("Invalid link") }
+    let expires = std.num.parse_i64(parts[4]) catch { _ => fail bad_request() }
+    if now >= expires { fail auth_error("Expired link") }
+    let raw: Vec<u8> = []
+    for i in 0..parts[0].len()/2 { raw.push(digit16(parts[0].byte(i*2))? * 16 + digit16(parts[0].byte(i*2+1))?) }
+    let project = std.bytes.to_str(raw) catch { _ => fail bad_request() }
+    let version = std.num.parse_u64(parts[2]) catch { _ => fail bad_request() }
+    (Revision { project,slug: parts[1].clone(),version },parts[3] == "d")
+}
+
+pub fn artifact_http(pages: view std.sync.Shared<std.sync.Mutex<ArtifactPages>>,dir: str,request: HttpRequest) -> HttpReply
+    needs { ftll.store.Sqlite,std.sys.Fs,ftll.link.OpenSsl,RenderArtifact } fails { Rejected } {
+    if request.method != "GET" { return HttpReply { status: 405, body: "GET an artifact" } }
+    if (try std.text.strip_prefix(request.path,"/shared/")) is .Ok(token) { return shared_page(pages,token,request.now) }
+    let (rev,dark) = verify_page(pages,request.path,request.now) catch {
+        Rejected { code: "bad_request", .. } => return HttpReply { status: 404, body: "No such page" }
+        Rejected { .. } => return HttpReply { status: 403, body: "Invalid or expired link" }
+    }
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail artifact_error() }
+    defer ftll.store.close(move db)
+    let .Ok((version,html)) = try document(db,dir,rev) else { return HttpReply { status: 404, body: "No such artifact version" } }
+    if version.kind != .Html { fail bad_request() }
+    let .Ok(body) = try RenderArtifact.page(version.title,html,dark) else { return HttpReply { status: 422, body: "This artifact cannot be shown" } }
+    HttpReply { status: 200, body: body.clone(), kind: .Html }
+}
+
+pub fn serve_artifact(pages: view std.sync.Shared<std.sync.Mutex<ArtifactPages>>,dir: str,base: str,work: Work) -> str
+    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random,std.sys.Clock,ftll.link.OpenSsl,RenderArtifact } fails { Rejected } {
+    let .Command { request,json,.. } = work else { fail bad_request() }
+    let cmd = std.json.decode<ftll.protocol.hub.artifact.Command>(json) catch { _ => fail bad_request() }
+    let rev = match cmd {
+        .Preview { project,slug,version,.. } | .Open { project,slug,version,.. } | .Share { project,slug,version,.. } =>
+            Revision { project: project.value.clone(),slug: slug.clone(),version }
+        _ => fail bad_request()
+    }
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail artifact_error() }
+    defer ftll.store.close(move db)
+    if cmd is .Share { share,.. } {
+        if base.is_empty() { fail unsupported() }
+        return share_artifact(pages,db,dir,rev,base,request,share)?
+    }
+    let (version,html) = document(db,dir,rev)?
+    if version.kind != .Html { fail board_invalid("Choose an HTML version.") }
+    if cmd is .Preview { dark,width,.. } {
+        let png = RenderArtifact.preview(version.title,html,width,dark)?
+        let blob = blobs(dir).store(png.bytes) catch { _ => fail artifact_error() }
+        let _ = db.execute("INSERT OR REPLACE INTO visual_renders(blob,used_at) VALUES(?1,?2)",[.Text("${blob.as_str()}"),.Integer(now_ms())]) catch { _ => fail artifact_error() }
+        return std.json.encode(ftll.protocol.VisualReply.Rendered { blob,width: png.width,height: png.height,scale: 2.0,cut: .Some(png.cut) })
+    }
+    let .Open { dark,.. } = cmd else { fail bad_request() }
+    if base.is_empty() { fail unsupported() }
+    let expires = now_ms()+ftll.protocol.hub.artifact.LINK_TTL
+    let path = signed_page(pages,rev,dark,expires)?
+    std.json.encode(ftll.protocol.VisualReply.Link { url: "$base$path",expires })
+}

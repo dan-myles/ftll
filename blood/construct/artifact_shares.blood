@@ -1,0 +1,150 @@
+namespace ftll.construct
+
+priv struct Snapshot { token: str, body: str, kind: Content, comments: u32 }
+priv struct ShareSlot {
+    rev: Revision
+    generation: str
+    changed: Option<str> = .None
+    expires: i64
+    page: Option<Snapshot> = .None
+}
+
+priv fn shared_page(pages: view std.sync.Shared<std.sync.Mutex<ArtifactPages>>,token: str,now: i64) -> HttpReply {
+    std.sync.Shared.with_mutex(pages) { mut s =>
+        s.slots.retain { slot => slot.expires > now }
+        for slot in s.slots {
+            if slot.page is .Some(p) && p.token == token { break HttpReply { status: 200,body: p.body.clone(),kind: p.kind } }
+        } else { HttpReply { status: 404,body: "" } }
+    }
+}
+
+priv fn sensitive_artifact(body: str) -> bool {
+    let text = std.text.lower(body)
+    defer std.text.zeroize(mut text)
+    for prefix in ["private key-----","authorization:","bearer ","ghp_","github_pat_","xapp-","xoxb-","xoxp-","op://","postgres://","postgresql://","mongodb://","://user:"] {
+        if text.contains(prefix) { return true }
+    }
+    let start: u64 = 0
+    for i in 0..text.len()+1 {
+        if i < text.len() {
+            let b = text.byte(i)
+            if b == 45 || b == 95 || (b >= 48 && b <= 57) || (b >= 97 && b <= 122) { continue }
+        }
+        if i-start >= 16 && (text[start..i].starts_with("sk-") || (i-start == 20 && text[start..i].starts_with("akia"))) { return true }
+        start = i+1
+    }
+    let urls = text.split("://")
+    for i in 1..urls.len() {
+        let colon = false
+        for c in urls[i].chars() {
+            if c == 47 || c == 63 || c == 35 || c <= 32 { break }
+            if c == 58 { colon = true }
+            if c == 64 && colon { return true }
+        }
+    }
+    for line in text.lines() {
+        if !line.contains(":") && !line.contains("=") { continue }
+        for word in ["password","passwd","token","api_key","api-key","apikey","api key","secret","access_key","cookie","credential"] {
+            if line.contains(word) { return true }
+        }
+    }
+    false
+}
+
+priv fn share_random() -> str needs { std.sys.Random } fails { Rejected } {
+    ftll.blobs.hex(std.sys.Random.bytes(32) catch { _ => fail artifact_error() })
+}
+
+priv fn artifact_snapshot(db: ftll.store.Db,dir: str,rev: Revision,share: ftll.protocol.hub.artifact.Share) -> Snapshot
+    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random,RenderArtifact } fails { Rejected } {
+    let (version,body) = document(db,dir,rev)?
+    if sensitive_artifact(body) || sensitive_artifact(version.title) { fail board_invalid("This version may contain a secret. Remove it and publish a new version.") }
+    let review = ""
+    let count: u32 = 0
+    if share is .CreateWithComments { through,.. } {
+        let args: Vec<ftll.store.Value> = [.Text(rev.project.clone()),.Text(rev.slug.clone()),.Integer(rev.version.to_i64()),.Integer(through.to_i64())]
+        let rows = db.query("SELECT id,text FROM artifact_comments WHERE project=?1 AND slug=?2 AND version=?3 AND id<=?4 ORDER BY id",args) catch { _ => fail artifact_error() }
+        let last: u64 = 0
+        for row in rows {
+            let text = row[1].text() catch { _ => fail artifact_error() }
+            if sensitive_artifact(text) { fail board_invalid("A review comment may contain a secret. Share without comments.") }
+            if count == 0 { review.push("\n\nReview comments") }
+            review.push("\n\n$text")
+            count += 1
+            last = (row[0].integer() catch { _ => fail artifact_error() }).to_u64()
+        }
+        if count == 0 || last != through { fail board_invalid("Review the comments on this revision before sharing.") }
+    }
+    let token = share_random()?
+    if version.kind != .Html { return Snapshot { token,body: "$body$review",kind: .Text,comments: count } }
+    let html = RenderArtifact.page(version.title,body,false)?
+    if !review.is_empty() {
+        let end = std.text.rfind(html,"</body>") catch { _ => fail artifact_error() }
+        let safe = review.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
+        html = "${html[0..end]}<pre>$safe</pre>${html[end..html.len()]}"
+    }
+    Snapshot { token,body: html,kind: .Html,comments: count }
+}
+
+priv struct ShareChange {
+    rev: Revision
+    request: str
+    base: str
+    now: i64
+    next: str
+    generation: Option<str>
+    page: Option<Snapshot>
+}
+
+priv fn change_share(mut slots: Vec<ShareSlot>,change: ShareChange) -> ftll.protocol.hub.artifact.Reply fails { Rejected } {
+    slots.retain { s => s.expires > change.now }
+    let full = board_conflict("Too many shares. Revoke an existing link first.")
+    let found = slots.len()
+    let used: u64 = 0
+    let retired = slots.len()
+    for i in 0..slots.len() {
+        let s = slots[i]
+        if s.rev.project == change.rev.project && s.rev.slug == change.rev.slug && s.rev.version == change.rev.version { found = i }
+        if s.page is .Some(page) { used += page.body.len() }
+        else if retired == slots.len() || s.expires < slots[retired].expires { retired = i }
+    }
+    if found == slots.len() {
+        if change.generation.is_some() { fail board_conflict("The link changed. Check its status again.") }
+        if slots.len() >= 512 {
+            if retired == slots.len() { fail full }
+            let _ = slots.try_remove(retired)
+        }
+        found = slots.len()
+        slots.push(ShareSlot { rev: change.rev.clone(),generation: change.next.clone(),expires: change.now+DAY_MS })
+    }
+    if change.generation is .Some(generation) && slots[found].changed != .Some(change.request.clone()) {
+        if slots[found].generation != generation { fail board_conflict("The link changed. Check its status again.") }
+        if slots[found].page.is_some() != change.page.is_some() {
+            if change.page is .Some(page) && used+page.body.len() > 33554432 { fail full }
+            slots[found].changed = .Some(change.request.clone())
+            slots[found].generation = change.next.clone()
+            slots[found].expires = change.now+DAY_MS
+            slots[found].page = change.page.clone()
+        }
+    }
+    let s = slots[found]
+    if s.page is .Some(p) { return .Share { generation: s.generation.clone(),link: .Some("${change.base}/shared/${p.token}"),expires: .Some(s.expires),comments: p.comments } }
+    .Share { generation: s.generation.clone() }
+}
+
+priv fn share_artifact(pages: view std.sync.Shared<std.sync.Mutex<ArtifactPages>>,db: ftll.store.Db,dir: str,rev: Revision,base: str,request: str,share: ftll.protocol.hub.artifact.Share) -> str
+    needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random,std.sys.Clock,RenderArtifact } fails { Rejected } {
+    let generation: Option<str> = match share {
+        .Check => .None
+        .Create { generation } | .CreateWithComments { generation,.. } | .Revoke { generation } => .Some(generation.clone())
+    }
+    let page: Option<Snapshot> = if share is .Create { .. } || share is .CreateWithComments { .. } {
+        .Some(artifact_snapshot(db,dir,rev,share)?)
+    } else {
+        let _ = artifact_versions(db,rev.project,rev.slug,.Some(rev.version)) catch { Rejected { code,message } => fail Rejected { code,message }, _ => fail artifact_error() }
+        .None
+    }
+    let change = ShareChange { rev: rev.clone(),request: request.clone(),base: base.clone(),now: now_ms(),next: share_random()?,generation,page }
+    let result = std.sync.Shared.with_mutex(pages) { mut s => try change_share(mut s.slots,change) }
+    match result { .Ok(reply) => std.json.encode(reply), .Err(e) => fail e.clone() }
+}

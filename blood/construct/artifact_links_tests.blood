@@ -1,0 +1,42 @@
+namespace ftll.construct
+
+test "a browser link binds one immutable version and expires with the process key" {
+    provide { std.sys.Host,ftll.link.OpenSsl } {
+        let pages = artifact_pages()
+        defer close_artifact_pages(move pages)
+        let other = artifact_pages()
+        defer close_artifact_pages(move other)
+        let rev = Revision { project: "p:α",slug: "chart",version: 7 }
+        let path = signed_page(pages,rev,true,43)?
+        let (read,dark) = verify_page(pages,path,42)?
+        assert read.project == rev.project && read.version == 7 && dark
+        assert (try verify_page(pages,path,43)).is_err()
+        assert (try verify_page(pages,path.replace("/7/d/","/8/d/"),42)).is_err()
+        assert (try verify_page(other,path,42)).is_err()
+        assert page_mac(Vec.filled<u8>(32,11),"Hi There")? == "198a607eb44bfbc69903a0f1cf2bbdc5ba0aa3f3d9ae3c1c7a3b1696a0b68cf7"
+    }
+}
+
+test "snapshot links resist replay after revocation and refuse common secrets" {
+    let slots: Vec<ShareSlot> = []
+    let change = ShareChange { rev: Revision { project: "p",slug: "doc",version: 1 },request: "check",base: "http://localhost",now: 10,next: "first",generation: .None,page: .None }
+    let _ = change_share(mut slots,change)?
+    change.generation = .Some("first")
+    change.next = "second"
+    change.request = "create"
+    change.page = .Some(Snapshot { token: "opaque",body: "ready",kind: .Text,comments: 0 })
+    let issued = change_share(mut slots,change)?
+    assert std.json.encode(issued) == std.json.encode(change_share(mut slots,change)?)
+    let revoke = change.clone()
+    revoke.generation = .Some("second")
+    revoke.next = "third"
+    revoke.request = "revoke"
+    revoke.page = .None
+    let _ = change_share(mut slots,revoke)?
+    assert slots[0].page.is_none()
+    assert (try change_share(mut slots,change)).is_err()
+    assert sensitive_artifact("α password = hidden")
+    assert sensitive_artifact("https://alice:example@test.invalid/path")
+    assert sensitive_artifact("sk-abcdefghijklm")
+    assert !sensitive_artifact("α task-list")
+}
