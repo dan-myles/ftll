@@ -264,3 +264,28 @@ test "subscription renewal targets the reviewed account and refuses a changed ve
         assert !app.preferences.error.is_empty() && take_sensitive(mut app).is_empty()
     }
 }
+
+test "Boat key review ends when the account or administrator changes" {
+    provide { Scripted } {
+        let p = Preferences { open: true, page: .Machines, rent: .Some(sample_rent(true)) }
+        p.fleet.admin = true
+        p.remote.live = true
+        let fleet = ftll.protocol.machine.Fleet { commander: "Iris", machines: [], admin: true, rent: p.rent.clone() }
+        boat_update(mut p, .Key)
+        vault_update(mut p, .Input("unused"))
+        fleet_snapshot(mut p, fleet)
+        assert p.vault.open && !p.vault.bytes.is_empty()
+        let next = sample_rent(true)
+        next.provider.account = .Some("another account")
+        fleet.rent = .Some(move next)
+        fleet_snapshot(mut p, fleet)
+        assert !p.vault.open && p.vault.bytes.is_empty()
+        boat_update(mut p, .Key)
+        vault_update(mut p, .Input("unused"))
+        fleet.admin = false
+        fleet_snapshot(mut p, fleet)
+        vault_update(mut p, .Save)
+        assert !p.vault.open && p.vault.bytes.is_empty() && p.rent.is_none()
+        assert p.host.submission.is_none() && p.remote.outbox.is_empty()
+    }
+}

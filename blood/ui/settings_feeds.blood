@@ -35,7 +35,18 @@ priv fn fleet_snapshot(mut p: Preferences, fleet: ftll.protocol.machine.Fleet) {
     p.fleet.machines.clear()
     p.fleet.hosts.clear()
     p.fleet.boat = fleet.rent.clone()
-    if p.rent.is_some() { p.rent = fleet.rent.clone() }
+    if p.rent is .Some(reviewed) {
+        let same = fleet.admin && fleet.rent is .Some(current) && current.provider.name == reviewed.provider.name &&
+            current.provider.connected == reviewed.provider.connected && current.provider.account == reviewed.provider.account &&
+            current.provider.reference == reviewed.provider.reference
+        if !same {
+            clear_vault(mut p.vault)
+            p.disconnecting = false
+            p.menu = ""
+            let _ = p.remote.latest.remove("boat")
+        }
+        p.rent = if fleet.admin { fleet.rent.clone() } else { .None }
+    }
     p.targets.retain { level => !(level is .Machine) }
     for row in fleet.machines {
         let machine = row.machine

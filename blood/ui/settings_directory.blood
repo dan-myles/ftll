@@ -18,7 +18,7 @@ priv fn settings_directory(p: Preferences, t: ftll.design.Theme, amount: f32, mu
                 v.key(.Escape, ui.Mods {}, .Preferences(.Close))
                 v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
                 ftll.design.field(mut v, t, "search", if t.language == .Spanish { "Buscar un ajuste" } else { "Find a setting" }, p.query, |move q| .Preferences(.Query(move q)))
-                v.describe_label(t.word("Search settings"))
+                v.describe_label(settings_word(t, "Search settings"))
                 v.scroll("sections", ui.Box { max_h: std.num.max(ftll.design.SIZE_RAIL, height - top - ftll.design.SIZE_INBOX_ROW * 2.0) }) { mut v =>
                     v.col("groups", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
                         for line in 0..(groups.len() / columns) {
@@ -30,7 +30,7 @@ priv fn settings_directory(p: Preferences, t: ftll.design.Theme, amount: f32, mu
                                             v.describe_heading()
                                         }
                                         for page in groups[i] {
-                                            let title = t.word(page.title())
+                                            let title = settings_word(t, page.title())
                                             ftll.design.row(mut v, t, page.slug(), title, ftll.design.Row { selected: page == p.page, height: ftll.design.SIZE_ROW + ftll.design.SPACE_X2 })
                                             v.on_click(.Preferences(.Page(page)))
                                             v.describe_click_label(title)

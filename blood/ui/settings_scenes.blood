@@ -81,9 +81,10 @@ priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> 
 priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
     if name.starts_with("conn-") || name == "offline" || name.starts_with("client-upgrade") { return connection_scene(name, dark) }
     if name.starts_with("ob-") { return onboarding_scene(name, dark) }
-    if !name.starts_with("settings-") { return .None }
+    if !name.starts_with("settings-") && name != "es-settings" && name != "state-settings-empty" { return .None }
     let .Some(app) = scene("streaming", dark) else { return .None }
     let p = Preferences { accounts_loaded: true, open: true, construct: "Iris", local: true }
+    p.remote.loaded = true
     p.connection.phase = .Connected
     p.connection.round_trip = .Some(4)
     p.targets.push(.Machine { machine: ftll.protocol.MachineId { value: "Iris" } })
@@ -143,6 +144,8 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
         provide { Scripted } { load_service(mut p) }
     } else if name == "settings-providers-text" { p.page = .Providers }
     else if name == "settings-search" { p.searching = true; p.query = "worktree" }
+    else if name == "es-settings" { app.theme.language = .Spanish }
+    else if name == "state-settings-empty" { p.searching = true; p.query = "shell theme" }
     else if name == "settings-directory" { p.directory = true }
     else {
         let found = for page in ftll.protocol.settings.pages() {
@@ -415,8 +418,16 @@ priv fn login_scene(mut p: Preferences, name: str) {
 }
 
 priv fn sample_rent(connected: bool) -> ftll.protocol.provision.Rent {
-    ftll.protocol.provision.Rent { machines: [], provider: ftll.protocol.provision.Provider {
-        name: "boat", connected, spent_micro_dollars: 0, warn: false,
+    let machines: Vec<ftll.protocol.provision.Rented> = []
+    if connected {
+        for i in 0..3 {
+            machines.push(ftll.protocol.provision.Rented { id: "boat-$i", provider: "boat", name: "build-$i", size: "small",
+                duties: ["build"], provider_state: if i == 2 { "stopped" } else { "running" }, health: "ok",
+                cost_micro_dollars: 4760000, created_at: 0, ready: i != 2 })
+        }
+    }
+    ftll.protocol.provision.Rent { machines: move machines, provider: ftll.protocol.provision.Provider {
+        name: "boat", connected, spent_micro_dollars: if connected { 14280000 } else { 0 }, warn: false,
         guard: ftll.protocol.provision.Guard { sizes: ["small", "medium"], max_running: 2,
             monthly_cap_micro_dollars: 50000000, ttl_default_secs: 3600, ttl_max_secs: 14400, auto_extend: false }
     } }

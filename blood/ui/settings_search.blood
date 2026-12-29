@@ -1,0 +1,129 @@
+namespace ftll.ui
+
+priv fn search_words(query: str) -> Vec<str> {
+    let text = ""
+    let n: u64 = 0
+    for c in std.text.lower(query.trim()).chars() {
+        if n >= ftll.protocol.settings.MAX_QUERY { break }
+        std.text.push_char(mut text, c)
+        n += 1
+    }
+    std.text.split_whitespace(text)
+}
+
+priv fn search_matches(words: Vec<str>, text: str) -> bool {
+    for word in words { if !text.contains(word) { return false } }
+    !words.is_empty()
+}
+
+priv fn translated_search(mut p: Preferences, t: ftll.design.Theme) {
+    if t.language != .Spanish || !p.searching || p.query.trim().is_empty() { return }
+    let words = search_words(p.query)
+    let found: Map<str, bool> = Map.new()
+    for d in p.rows { found.insert(d.key.clone(), true) }
+    for d in ftll.protocol.settings.defs() {
+        if found.contains(d.key) { continue }
+        let text = std.text.lower("${settings_word(t, d.title)} ${settings_word(t, d.about)} ${settings_word(t, d.section)} ${settings_word(t, d.page.title())}")
+        if search_matches(words, text) { p.rows.push(d.clone()) }
+    }
+}
+
+priv fn settings_content(page: ftll.protocol.settings.Page) -> ui.Id {
+    ui.key("page").child("preferences").child("settings").child("body").child("page-${page.slug()}-false").child("content")
+}
+
+priv fn focus_settings_search(mut cmds: ui.Cmds<Msg>) {
+    cmds.focus(ui.key("page").child("preferences").child("settings").child("body").child("results").child("content").child("filter").child("search"))
+}
+
+priv fn open_match(mut p: Preferences, key: str, mut cmds: ui.Cmds<Msg>) needs { Client } {
+    if !p.open || !p.searching || p.query.trim().is_empty() { return }
+    let language = key == "interface-language"
+    let page = if language { ftll.protocol.settings.Page.General }
+        else { for d in p.rows { if d.key == key { break d.page } } else { return } }
+    p.select(page)
+    load_service(mut p)
+    let content = settings_content(page)
+    if language {
+        cmds.focus(content.child("language").child("input").child("choice").child("trigger").child("action"))
+        return
+    }
+    if page == .Diagnostics { p.fleet.health.expanded = true; check_online(mut p, true) }
+    if page == .Machines && key == ftll.protocol.fleet.THREAD_SLOTS {
+        if p.fleet.home is .Some(home) { p.level = .Machine { machine: home.clone() } }
+        else if !p.fleet.machines.is_empty() { p.level = .Machine { machine: p.fleet.machines[0].id.clone() } }
+    }
+    if page == .Notifications {
+        if key.starts_with("slack.") { p.configure_slack = true }
+        else if key != "attention.mode" && key != "attention.quiet_hours" {
+            p.menu = key.clone()
+            cmds.focus(content.child("edit-$key").child("text"))
+            return
+        }
+    }
+    let row = if page == .Appearance { content.child("display").child(key) } else { content.child(key) }
+    for d in p.rows {
+        if d.key != key { continue }
+        let control = match d.control {
+            .Toggle => row.child("toggle")
+            .Backdrop => row.child("picture")
+            .Choice(_) => row.child("control").child("list").child("trigger").child("action")
+            .Repositories | .Models | .Providers => row.child("buttons").child("edit")
+            .Prices => content.child("header").child("price")
+            _ => row.child("control").child("value")
+        }
+        cmds.focus(control)
+        return
+    }
+}
+
+priv fn settings_hit(t: ftll.design.Theme, mut v: ui.View<Msg>, key: str, title: str, page: str) {
+    ftll.design.rule(mut v, t, "before-$key")
+    v.row("hit-$key", ui.Box { align: .Center, min_h: ftll.design.SIZE_INBOX_ROW, gap: ftll.design.SPACE_X3 }) { mut v =>
+        v.col("details", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            ftll.design.paragraph(mut v, t, "title", title, t.ink, ftll.design.TEXT_READ_STRONG)
+            ftll.design.label(mut v, t, "page", page, ftll.design.TEXT_UI, t.ink2)
+        }
+        ftll.design.button(mut v, t, "open", settings_word(t, "Open"), .Preferences(.Match(key.clone())))
+        let open = settings_word(t, "Open")
+        v.describe_click_label("$open $title")
+    }
+}
+
+priv fn settings_results(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let words = search_words(p.query)
+    let language = search_matches(words, "language idioma español english")
+    let count = if words.is_empty() { 0 } else { p.rows.len() + if language { 1 } else { 0 } }
+    let spanish = t.language == .Spanish
+    ftll.design.label(mut v, t, "title", if t.language == .Spanish { "Buscar ajustes" } else { "Search settings" }, ftll.design.BRAND_PAGE_TITLE, t.ink)
+    v.describe_heading()
+    let summary = if words.is_empty() { if spanish { "Busca un ajuste en cualquier página." } else { "Find a setting on any page." } }
+        else if count == 0 { if spanish { "Busca en todas las categorías." } else { "Look in all categories." } }
+        else if count == 1 { if spanish { "1 ajuste" } else { "1 setting" } }
+        else if spanish { "$count coincidencias en todos los ajustes." } else { "$count matches across all settings." }
+    ftll.design.paragraph(mut v, t, "summary", summary, t.ink2)
+    v.row("filter", ui.Box { align: .Center, gap: ftll.design.SPACE_X2, min_h: ftll.design.SIZE_RAIL }) { mut v =>
+        ftll.design.icon(mut v, "icon", ftll.design.GLYPH_SEARCH, t.ink2)
+        ftll.design.field(mut v, t, "search", if spanish { "Buscar un ajuste" } else { "Find a setting" }, p.query, |move q| .Preferences(.Query(move q)))
+        v.describe_label(if t.language == .Spanish { "Buscar ajustes" } else { "Search settings" })
+        if !p.query.is_empty() {
+            let key = if language { "interface-language" } else if count > 0 { p.rows[0].key.clone() } else { "" }
+            if !key.is_empty() { v.on_key(.Enter, ui.Mods {}, .Preferences(.Match(key))) }
+            icon_button(mut v, t, "clear", ftll.design.GLYPH_X, if t.language == .Spanish { "Borrar búsqueda" } else { "Clear search" }, .Preferences(.ClearSearch))
+        }
+        ftll.design.label(mut v, t, "esc", "Esc", ftll.design.TEXT_CODE, t.ink2)
+    }
+    if words.is_empty() { return }
+    if count == 0 {
+        v.row("empty", ui.Box { align: .Center }) { mut v =>
+            ftll.design.row(mut v, t, "message", if spanish { "Ningún ajuste coincide" } else { "No matching settings" },
+                ftll.design.Row { detail: if spanish { "Prueba con «tema» o «editor»." } else { "Try “theme” or “editor”." } })
+            ftll.design.button(mut v, t, "clear", if t.language == .Spanish { "Borrar búsqueda" } else { "Clear search" }, .Preferences(.ClearSearch))
+        }
+        return
+    }
+    v.col("matches", ui.Box {}) { mut v =>
+        if language { settings_hit(t, mut v, "interface-language", if spanish { "Idioma" } else { "Language" }, settings_word(t, "General")) }
+        for d in p.rows { settings_hit(t, mut v, d.key, settings_word(t, d.title), settings_word(t, d.page.title())) }
+    }
+}

@@ -5,11 +5,11 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | Reference | Blood implementation | Remaining differences |
 | --- | --- | --- |
 | settings/mod.rs | settings, settings_remote | Schema filtering, draft validation, revision-checked writes, refresh after conflict and window-specific replies. Cross-window change notifications missing. |
-| settings/navigation.rs | settings_view, settings_directory | Two or four columns, search focus and keyboard handoff. History, tab layout and focus restoration differ. |
+| settings/navigation.rs | settings_view, settings_directory, settings_search | Responsive tabs, two or four columns, translated search, Return to open a match and directory handoff. History and focus restoration differ. |
 | settings/view.rs | settings_view | Heading, scope selection, overrides and reset. Shell spacing, selection and narrow widths differ. |
-| settings/view/preferences.rs | settings_view | Schema rows, command list and settings_appearance for confirmed theme, texture, text size and motion. Confirmed language and activity preferences, picture picker and Preview. Shortcut editing and some translations missing. Sidebar rendering belongs to the shell. |
+| settings/view/preferences.rs | settings_general, settings_view | Schema rows, command list and settings_appearance for confirmed theme, texture, text size and motion. Confirmed language and activity preferences, picture picker and Preview. Shortcut editing, app version and some translations missing. Change connection uses the role and disconnect reviews. Sidebar rendering belongs to the shell. |
 | settings/view/notifications.rs | settings_notifications, settings_feeds | Queue pause, delivery presets, quiet times, time zone and Slack detail. Permissions, time format and delivery preview differ. |
-| settings/view/boat.rs | settings_boat | Status, limits, scoped key entry and disconnect confirmation. Account site, spend breakdown and rental management missing. |
+| settings/view/boat.rs | settings_boat | Account status, charges, running and stopped counts, limits, masked replacement sheet, disconnect confirmation and rental management through Machines. First connection layout and account site differ. Live replacement and disconnect unverified. |
 | settings/view/catalog.rs | settings_catalog, settings_view | Schema editors, model discovery and suggestions. Provider metadata and filtering incomplete. |
 | settings/view/machines.rs | settings_fleet, settings_feeds | Live fleet subscription, per-machine Manage, network reach, fixed policy and diagnoses. Pair, SSH and rental shortcuts open Machines. Machine tile details differ. |
 | settings/view/projects.rs | settings_fleet | Per-project swarms and inbound messages. Remaining project-specific controls missing. |
@@ -65,14 +65,23 @@ A scripted offline exercise checked a double click, queued acknowledgement after
 
 A temporary scripted exercise checked helper selection, an invalid command, Verify on a moved vault, recovery, switching back to the built-in vault, duplicate references and read-only history. Another exercised the Construct review, opening and cancelling the masked link and continuing locally. After native automation disconnected, a temporary Blood runner opened native windows and posted keyboard events directly to each window. Return and Escape opened and cancelled the masked link, the remote approval path reached the shell, and the local path advanced through the import receipt to the shell. The permanent security checks exercise a policy change during rotation and removal, private replacement and explicit All before widening access. No real helper was invoked.
 
+A native runner using the desktop page scope opened search with Command-F, typed worktree, found five results and opened Worktrees with Return. Typing idioma in the directory reached General. Return on an unmatched query stayed in search. The Boat key field took keyboard input and Escape wiped it without closing the account. The combined temporary runner needed a larger stack to construct the nested Boat fixture. The standard desktop rendered that fixture on the default stack.
+
 An isolated Diagnostics exercise refused stale versions, the wrong report time and non-admin actions. Two clicks produced one command. A failed repair queued a fresh check, a mismatched reply stayed out of the report, and an offline host was skipped. No installation was attempted.
 
 A temporary release runner at 1180 × 760 and 2× measured process CPU on Notifications, the longest schema page at 13 definitions. For 100 retained scroll events the 95th percentile was 0.505 ms and maximum 1.062 ms. For 100 typing events in attention.quiet_from the 95th percentile was 0.841 ms and maximum 1.185 ms. The next 100 idle turns produced zero draws. This sample does not bound arbitrary data-dependent lists or live workloads.
 
-The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. The captures span multiple builds while the shell and design components were changing. The 130 names below each produced 2360 × 1520 images in both themes. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
+The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. The captures span multiple builds while the shell and design components were changing. The 137 names below each produced 2360 × 1520 images in both themes. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
 
 | Scene | Dark | Light | Known differences |
 | --- | ---: | ---: | --- |
+| boat-settings | 6.14 | 7.31 | VM art fallback, account row spacing and buttons |
+| boat-settings-replace | 6.43 | 7.45 | Empty masked field, panel corners and shadow |
+| es-settings | 7.21 | 8.26 | Sidebar translation, storage rows and control style |
+| hill-settings | 7.85 | 8.82 | Sidebar fixture, spacing and storage rows |
+| keybindings | 7.04 | 8.59 | Command roster and shortcut display |
+| motion-boat-settings | 7.29 | 8.45 | Confirmation and timing |
+| state-settings-empty | 4.62 | 5.97 | Search field, empty state and sidebar |
 | client-upgrade | 5.89 | 6.63 | Banner and pairing layout, status copy |
 | client-upgrade-failed | 8.71 | 9.54 | Banner and pairing layout, status copy |
 | client-upgrade-host | 9.77 | 11.65 | Machines content, type and modal surface |
@@ -132,7 +141,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-tools | 9.17 | 9.28 | Executor explanations and progress |
 | ob-tools-installing | 6.21 | 5.8 | Executor explanations and progress |
 | ob-tour-autopilot | 8.35 | 8.38 | Illustration position, notes, type and navigation |
-| ob-tour-brief | 12.94 | 12.7 | Illustration position, notes, type and navigation |
+| ob-tour-brief | 6.95 | 7.46 | Illustration position, notes, type and navigation |
 | ob-tour-builds | 7.02 | 7.71 | Illustration position, notes, type and navigation |
 | ob-tour-chief | 4.64 | 5.12 | Illustration position, notes, type and navigation |
 | ob-tour-commander | 5.13 | 5.0 | Illustration position, notes, type and navigation |
@@ -161,8 +170,8 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-diagnostics | 6.86 | 8.91 | Sidebar, tabs, type, controls and section spacing |
 | settings-diffs | 7.06 | 8.16 | Sidebar, tabs, type, controls and section spacing |
 | settings-diffs-split | 7.25 | 8.24 | Sidebar, tabs, type, controls and section spacing |
-| settings-directory | 8.08 | 8.22 | Sidebar, tabs, type, controls and section spacing |
-| settings-general | 8.17 | 9.09 | Sidebar, tabs, type, controls and section spacing |
+| settings-directory | 7.55 | 7.66 | Sidebar, tabs, type, controls and section spacing |
+| settings-general | 6.71 | 7.78 | Sidebar, tabs, type, controls and section spacing |
 | settings-keybindings | 6.97 | 8.69 | Sidebar, tabs, type, controls and section spacing |
 | settings-machines | 7.89 | 9.12 | Machine list, network and role controls |
 | settings-machines-fixed | 8.24 | 9.46 | Machine list, network and role controls |
@@ -172,7 +181,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-providers | 10.67 | 11.78 | Sidebar, tabs, type, controls and section spacing |
 | settings-providers-text | 10.53 | 11.74 | Sidebar, tabs, type, controls and section spacing |
 | settings-repositories | 8.69 | 9.76 | Sidebar, tabs, type, controls and section spacing |
-| settings-search | 10.71 | 12.85 | Sidebar, tabs, type, controls and section spacing |
+| settings-search | 6.52 | 7.84 | Sidebar, tabs, type, controls and section spacing |
 | settings-secrets | 8.4 | 10.14 | Store overview, policy rows, audit details |
 | settings-secrets-access | 8.14 | 9.21 | Store overview, policy rows, audit details |
 | settings-secrets-add | 7.5 | 9.16 | Store overview, policy rows, audit details |

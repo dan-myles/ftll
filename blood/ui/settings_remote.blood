@@ -252,11 +252,12 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
         .Core(.Accepted) if asked is .Pause || asked is .Swarm => ()
         .Provision(.Disconnected { .. }) if asked is .Boat => { p.rent = .None; p.fleet.boat = .None; p.disconnecting = false }
         .Provision(.Status { providers, machines, .. }) if asked is .Boat => {
-            if p.page != .Machines || !p.open { return }
+            if p.page != .Machines || !p.open || !p.fleet.admin { return }
             for provider in providers {
                 if provider.name != "boat" { continue }
                 let rentals = [item.clone() for item in machines if item.provider == "boat"]
                 p.rent = .Some(ftll.protocol.provision.Rent { provider: provider.clone(), machines: move rentals })
+                p.fleet.boat = p.rent.clone()
                 return
             }
             p.error = "Boat is unavailable."
