@@ -113,6 +113,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
     git_bind(mut app)
     app.git.actions_open = false
     match move msg {
+        .Command(1) if app.nav.page.is_none() && app.nav.panel is .Some(panel) && panel.area == .Git && app.git.screen == .Changes => cmds.send(.CloseArea(.Panel))
         .Command(7) => cmds.send(.Navigate(Route { area: .Git, path: "repositories" }))
         .Command(5) => cmds.send(.Navigate(Route { area: .Git, place: .Panel, path: "linked" }))
         .Command(6) => if app.git.pending.is_none() && app.git.proposal.is_none() && app.nav.sheet.is_none() && app.nav.page.is_none() {
@@ -369,7 +370,7 @@ priv fn git_area_commands(app: App, mut entries: Vec<CommandEntry>) {
     }
     entries.push(CommandEntry { id: "pulls.show", title: "Pull requests", command: .Area(.Git, 2) })
     entries.push(CommandEntry { id: "issues.show", title: "Repository issues", command: .Area(.Git, 3) })
-    entries.push(CommandEntry { id: "git.changes", title: "Show changes", command: .Area(.Git, 1), chord: 'g', shift: true, shortcut: "⇧⌘G" })
+    entries.push(CommandEntry { id: "git.changes", title: if app.nav.page.is_none() && !app.thread.value.is_empty() { "Show or hide the diff" } else { "Show changes" }, command: .Area(.Git, 1), chord: 'd', shortcut: "⌘D" })
 }
 
 priv fn git_area_scene(name: str, dark: bool) -> Option<App> {

@@ -168,37 +168,43 @@ priv fn scripted_scene(name: str, dark: bool) -> Option<App> {
 }
 
 priv fn other_scene(name: str, dark: bool) -> Option<App> {
-    if name == "search-palette" {
+    if name == "search-palette" || name == "palette-action" || name == "palette-no-command" {
         let app = scene("thread-sent", dark)?
         item(mut app, .Tool { name: "Read", input: r#"{"path":"native/crates/ftll-ui/src/git/panel.rs"}"#, output: .Some("128 lines") })
         item(mut app, .AssistantMessage { text: "Both panes now follow the same line. I’ll check the behavior at narrow widths.", streaming: false })
         apply(mut app, .Core(.RunFinished { thread: app.thread.clone(), run: ftll.protocol.RunId { value: "r1" }, outcome_: .Completed }))
+        if name != "search-palette" {
+            palette_search(mut app, if name == "palette-action" { ">hide" } else { ">hide all panes" })
+            if name == "palette-action" && app.palette.commands.len() > 1 { app.palette.selected = 1 }
+            return .Some(move app)
+        }
         let hits = event_hits()
         hits[0].thread.value = "t-recent-0"
-        feed_record(mut app, .ThreadRenamed { thread: hits[0].thread.clone(), title: hits[0].title.clone() })
-        for hit in hits {
-            if app.side.list.index.contains(hit.thread) { continue }
+        let ages: Vec<i64> = [2,8,120,180]
+        for i in 0..hits.len() {
+            let hit = hits[i]
             feed_record(mut app, .ThreadCreated { thread: ftll.protocol.Thread { id: hit.thread.clone(), project: hit.project.clone(),
-                title: hit.title.clone(), machine: hit.machine.clone(), backend: "opencode", status: .Idle, created_at: 0, updated_at: app.now_ms } })
+                title: hit.title.clone(), machine: hit.machine.clone(), backend: "opencode", status: .Idle, created_at: 0, updated_at: app.now_ms - ages[i] * 60000 } })
         }
         palette_search(mut app, "event")
         app.palette.pending = .Some(1)
         palette_reply(mut app, 1, .Core(.SearchResults { query: "event", hits: move hits }))
         return .Some(move app)
     }
-    if name == "palette" || name == "palette-query" || name == "palette-thread" || name == "palette-action" || name == "palette-no-command" {
+    if name == "palette" || name == "palette-query" || name == "palette-thread" {
         let .Some(app) = scene("home", dark) else { return .None }
-        app.window_prefs.recents = ["action:view.search"]
-        if !app.side.list.rows.is_empty() { app.window_prefs.recents = ["thread:${app.side.list.rows[0].data.id.value}","action:view.search"] }
+        let sidebar = side_list_scene("sidebar", dark)?
+        app.side = move sidebar.side
+        app.now_ms = sidebar.now_ms
+        app.hub.snapshot = ftll.protocol.hub.project.Hubs { hubs: [] }
+        app.hub.home = home_summary(app.side.list, app.hub.snapshot)
+        app.window_prefs.recents = ["thread:t5","action:view.search"]
         let query = match name {
             "palette-query" => "mig"
             "palette-thread" => "event log"
-            "palette-action" => ">hide"
-            "palette-no-command" => ">hide all panes"
             _ => ""
         }
         palette_search(mut app, query)
-        if name == "palette-action" && app.palette.commands.len() > 1 { app.palette.selected = 1 }
         return .Some(move app)
     }
     if name == "connected-home" {

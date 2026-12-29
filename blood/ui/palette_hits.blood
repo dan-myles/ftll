@@ -24,14 +24,45 @@ priv fn palette_append(mut app: App, hits: Vec<ftll.protocol.SearchHit>) {
         let first = true
         for hit in hits {
             if (hit.field == .Message) != messages { continue }
-            if hit.field == .Title && app.palette.keys.contains("thread:${hit.thread.value}") { continue }
             let place = side_machine_name(app,hit.machine)
-            let snippet = hit.field != .Title && hit.snippet.is_some()
-            let label = if snippet { hit.snippet.clone() ?? "" } else { hit.title.clone() }
-            let detail = ftll.design.PaletteItem { meta: if snippet { "${hit.title} · $place" } else { place.clone() } }
-            if first { detail.group = app.theme.word(if messages { "Messages" } else { "Threads" }); first = false }
-            let marks = if snippet { hit.marks.clone() } else { hit.title_marks.clone() }
-            for m in marks { detail.marks.push((m.first.to_u64(),m.second.to_u64())) }
+            if hit.field == .Title && app.palette.keys.contains("thread:${hit.thread.value}") { continue }
+            let age = if app.side.list.index.lookup(hit.thread) is .Some(i) { side_age(app.now_ms,app.side.list.rows[i].data.updated_at) } else { "" }
+            let label = hit.title.clone()
+            let meta = place.clone()
+            let glyph = ftll.design.GLYPH_GIT_BRANCH
+            let snippet = hit.snippet.clone() ?? ""
+            if hit.field == .Message {
+                glyph = ftll.design.GLYPH_MESSAGES_SQUARE
+                meta = snippet.clone()
+            } else if hit.field == .Branch {
+                if !snippet.is_empty() { label = snippet.clone() }
+                meta = "${app.theme.word("Branch")} · $place"
+            } else if hit.field == .PullRequest {
+                glyph = ftll.design.GLYPH_GIT_PULL_REQUEST
+                meta = app.theme.word("Pull request")
+                if !snippet.is_empty() {
+                    label = snippet.clone()
+                    if snippet.starts_with("#") && (try snippet.find(" ")).ok() is .Some(space) {
+                        meta.push(" ${snippet[0..space]}")
+                        label = snippet[space+1..snippet.len()].clone()
+                    }
+                }
+                meta.push(" · $place")
+            }
+            let detail = ftll.design.PaletteItem { meta, glyph, two_lines: true, age }
+            if messages {
+                for mark in hit.marks { detail.detail_marks.push((mark.first.to_u64(),mark.second.to_u64())) }
+            }
+            if first {
+                let group = app.theme.word(if messages { "Messages" } else { "Threads and branches" })
+                if app.palette.details.is_empty() || app.palette.details[0].group != group { detail.group = move group }
+                first = false
+            }
+            let marks = if messages || hit.field == .Title { hit.title_marks.clone() } else { hit.marks.clone() }
+            let skip = if hit.field == .PullRequest && label.len() < snippet.len() { snippet.len() - label.len() } else { 0 }
+            for m in marks {
+                if m.first.to_u64() >= skip && m.second.to_u64() >= skip { detail.marks.push((m.first.to_u64()-skip,m.second.to_u64()-skip)) }
+            }
             app.palette.titles.push(move label)
             app.palette.keys.push("message:${app.palette.hits.len()}")
             app.palette.commands.push(.None)

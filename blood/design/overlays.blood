@@ -141,6 +141,10 @@ pub const PALETTE_TOP: f32 = 112.0
 pub const MAX_FLOAT_SHARE: f32 = 0.45
 
 pub struct PaletteItem {
+    pub two_lines: bool = false
+    pub age: str = ""
+    pub detail_marks: Vec<(u64,u64)> = []
+    pub glyph: str = ""
     pub marks: Vec<(u64,u64)> = []
     pub group: str = ""
     pub meta: str = ""
@@ -166,17 +170,35 @@ pub fn palette_results<M>(mut v: ui.View<M>, t: Theme, key: str, query: str, res
     let top = if desktop { palette_top(h) } else { std.num.min(PALETTE_TOP, h * 0.15) }
     let limit = std.num.min(h - top - SPACE_X6, MAX_FLOAT_SHARE * v.width() * h / width)
     let count = results.len()
-    v.col(key, ui.Box { w: ui.Sizing.fixed(width), style }) { mut v =>
-        v.row("input", ui.Box { min_h: 54.0, align: .Center, pad: ui.Insets.xy(SPACE_X5, 0.0), gap: SPACE_X3 }) { mut v =>
+    let inset = if desktop { SPACE_X4 } else { 0.0 }
+    let gap = if desktop { 7.0 } else { 0.0 }
+    v.col(key, ui.Box { w: ui.Sizing.fixed(width), style, pad: ui.Insets.all(inset), gap }) { mut v =>
+        let field = if desktop { ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: 1.0, radius: RADIUS_CONTROL } } else { ui.Style {} }
+        v.row("input", ui.Box { min_h: if desktop { 46.0 } else { 54.0 }, align: .Center, pad: ui.Insets.xy(if desktop { SPACE_X3 } else { SPACE_X5 }, 0.0), gap: SPACE_X3, style: v.style(field) }) { mut v =>
             icon(mut v, "search", GLYPH_INLINE_SEARCH, t.ink2, SIZE_GLYPH)
-            let input = v.style(editor_style(t, query, TEXT_READ))
-            v.field("query", t.word(if desktop { "Search threads or run a command" } else { "Search or run" }), query, ui.FieldSpec { style: input, h: ui.Sizing.fixed(SIZE_FIELD) }, edit)
-            key_cap(mut v, t, "close", if desktop { "Esc" } else { "esc" })
+            let input = v.style(if desktop { ui.Style { bg: .Some(t.well), ..editor_style(t, query, TEXT_READ) } } else { editor_style(t, query, TEXT_READ) })
+            if desktop && !query.is_empty() {
+                let clear = edit("")
+                v.field("query", t.word("Search threads or run a command"), query, ui.FieldSpec { style: input, h: .Fixed(SIZE_FIELD) }, edit)
+                icon(mut v, "clear", GLYPH_X, t.ink2)
+                v.on_click(move clear)
+                v.describe_click_label(t.word("Clear search"))
+            } else {
+                v.field("query", t.word(if desktop { "Search threads or run a command" } else { "Search or run" }), query, ui.FieldSpec { style: input, h: .Fixed(SIZE_FIELD) }, edit)
+            }
+            if desktop { label(mut v, t, "close", "Esc", TEXT_UI, t.ink2) }
+            else { key_cap(mut v, t, "close", "esc") }
         }
-        rule(mut v, t, "top")
-        let body = ui.Box { max_h: std.num.max(SIZE_ITEM, limit - 96.0), pad: ui.Insets.all(SPACE_X2) }
+        if !desktop { rule(mut v, t, "top") }
+        let body = ui.Box { max_h: std.num.max(SIZE_ITEM, limit - if desktop { 140.0 } else { 96.0 }), gap,
+            pad: ui.Insets.all(if desktop { 0.0 } else { SPACE_X2 }) }
         v.scroll("results", body) { mut v =>
-            if count == 0 { row(mut v, t, "none", t.word("Nothing matches."), Row { height: SIZE_ITEM }) }
+            if count == 0 && desktop && query.starts_with(">") {
+                v.col("empty", ui.Box { pad: ui.Insets.xy(SPACE_X3, SPACE_X6), gap: SPACE_X2 }) { mut v =>
+                    label(mut v, t, "title", t.word("No matching command"), TEXT_READ_STRONG, t.ink)
+                    paragraph(mut v, t, "note", t.word("Clear the search to see recent threads and commands."), t.ink3)
+                }
+            } else if count == 0 { row(mut v, t, "none", t.word("Nothing matches."), Row { height: SIZE_ITEM }) }
             for i in 0..count {
                 let item = if i < details.len() { details[i].clone() } else { PaletteItem {} }
                 if !item.group.is_empty() {
@@ -185,15 +207,33 @@ pub fn palette_results<M>(mut v: ui.View<M>, t: Theme, key: str, query: str, res
                     }
                 }
                 let bg = if i == selected { t.select } else { t.row_ground }
-                let st = v.style(if i == selected { selected_row(t) } else { t.interactive(bg, .Rest) })
-                v.row_ix(i, ui.Box { h: ui.Sizing.fixed(SIZE_ITEM), align: .Center, gap: SPACE_X3, pad: ui.Insets.xy(SPACE_X3, 0.0), style: st }) { mut v =>
-                    if item.status is .Some(s) { mark(mut v, t, "status", s) }
+                let st = v.style(if desktop && i == selected { ui.Style { bg: .Some(t.palette.input), radius: RADIUS_CARD } } else if i == selected { selected_row(t) } else { t.interactive(bg, .Rest) })
+                let command = desktop && !item.two_lines && !item.glyph.is_empty()
+                v.row_ix(i, ui.Box { h: ui.Sizing.fixed(if item.two_lines { SPACE_X5 + t.font(TEXT_READ).line_height + t.font(TEXT_UI).line_height } else if command { SPACE_X5 + t.font(TEXT_READ).line_height } else { SIZE_ITEM }), align: .Center, gap: SPACE_X3, pad: ui.Insets.xy(SPACE_X3, 0.0), style: st }) { mut v =>
+                    if !item.glyph.is_empty() { icon(mut v, "glyph", item.glyph, t.ink2) }
+                    else if item.status is .Some(s) { mark(mut v, t, "status", s) }
                     else { v.spacer("blank", ui.Sizing.fixed(SIZE_MARK), .Hug) }
-                    if item.marks.is_empty() { label(mut v, t, "name", results[i], TEXT_UI, t.ink) }
-                    else { palette_label(mut v, t, results[i], item.marks, width) }
-                    if !item.meta.is_empty() { label(mut v, t, "meta", item.meta, TEXT_UI, t.ink3) }
-                    v.spacer("between", .Fill, .Hug)
-                    if i == selected || !item.shortcut.is_empty() { key_cap(mut v, t, "key", if i == selected { "↵" } else { item.shortcut.clone() }) }
+                    if command || item.two_lines {
+                        v.col("copy", ui.Box { w: .Fill }) { mut v =>
+                            if item.marks.is_empty() {
+                                v.text_box("title", results[i], .Fill, .Fixed(TEXT_READ_STRONG.line_height), v.style(ui.Style { font: t.font(TEXT_READ_STRONG), color: .Some(t.ink) }))
+                            } else { palette_label(mut v, t, results[i], item.marks, width, TEXT_READ_STRONG) }
+                            if !item.detail_marks.is_empty() {
+                                palette_label(mut v, t, item.meta, item.detail_marks, width, TEXT_UI, "snippet")
+                            } else if item.two_lines && !item.meta.is_empty() {
+                                v.text_box("detail", item.meta, .Fill, .Fixed(TEXT_UI.line_height), v.style(ui.Style { font: t.font(TEXT_UI), color: .Some(t.ink2) }))
+                            }
+                        }
+                    } else {
+                        if item.marks.is_empty() { label(mut v, t, "name", results[i], TEXT_UI, t.ink) }
+                        else { palette_label(mut v, t, results[i], item.marks, width) }
+                        if !item.meta.is_empty() { label(mut v, t, "meta", item.meta, TEXT_UI, t.ink3) }
+                        v.spacer("between", .Fill, .Hug)
+                    }
+                    if !item.glyph.is_empty() && item.status is .Some(s) { mark(mut v, t, "state", s) }
+                    if item.two_lines { label(mut v, t, "age", item.age, TEXT_CAPTION, t.ink2) }
+                    else if command && !item.shortcut.is_empty() { label(mut v, t, "key", item.shortcut, TEXT_UI, t.ink2) }
+                    else if i == selected || !item.shortcut.is_empty() { key_cap(mut v, t, "key", if i == selected { "↵" } else { item.shortcut.clone() }) }
                 }
                 v.on_click(pick(i))
                 v.describe_radio(i == selected)
@@ -204,7 +244,10 @@ pub fn palette_results<M>(mut v: ui.View<M>, t: Theme, key: str, query: str, res
             if desktop {
                 label(mut v, t, "navigate", t.word("↑ ↓ Navigate"), TEXT_UI, t.ink3)
                 v.spacer("gap", .Fill, .Hug)
-                label(mut v, t, "action", if count == 0 { t.word("New thread with this text") } else { t.word("↵ Run") }, TEXT_UI, t.ink3)
+                if count > 0 || !query.starts_with(">") {
+                    let action = selected < details.len() && !details[selected].two_lines && !details[selected].glyph.is_empty()
+                    label(mut v, t, "action", if count == 0 { t.word("New thread with this text") } else if action { t.word("↵ Run") } else { t.word("↵ Open") }, TEXT_UI, t.ink3)
+                }
             } else {
                 key_cap(mut v, t, "enter", "↵")
                 label(mut v, t, "open", if count > 0 { t.word("Open") } else { t.word("New thread with this text") }, TEXT_UI, t.ink3)
@@ -250,10 +293,10 @@ pub fn palette_layer(t: Theme, amount: f32) -> ui.Style {
         fade_exit: !t.reduced_motion, transition: t.transition(HAND) }
 }
 
-priv fn palette_label<M>(mut v: ui.View<M>, t: Theme, title: str, marks: Vec<(u64,u64)>, width: f32) {
-    let font = t.font(TEXT_UI)
-    let w = std.num.min(width * 0.54, v.measure_text(title,font) + 2.0)
-    v.row("name", ui.Box { w: .Fixed(w), h: .Fixed(font.line_height), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+priv fn palette_label<M>(mut v: ui.View<M>, t: Theme, title: str, marks: Vec<(u64,u64)>, width: f32, role: ui.Font = TEXT_UI, key: str = "name") {
+    let font = t.font(role)
+    let w = std.num.min(width * (if key == "snippet" { 0.78 } else { 0.54 }), v.measure_text(title,font) + 2.0)
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(font.line_height), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         let at: u64 = 0
         let x = 0.0
         for i in 0..=marks.len() {

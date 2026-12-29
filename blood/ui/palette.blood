@@ -58,7 +58,7 @@ priv fn default_commands(app: App) -> Vec<CommandEntry> {
         CommandEntry { id: "sidebar.toggle", title: "Show or hide the sidebar", command: .Sidebar, chord: 'b', shortcut: "⌘B" }
     ]
     if !app.thread.value.is_empty() {
-        entries.push(CommandEntry { id: "panel.toggle", title: "Show or hide the right panel", command: .RecallPanel, opt: true, chord: 'b', shortcut: "⌥⌘B" })
+        if app.nav.page.is_none() { entries.push(CommandEntry { id: "terminal.toggle", title: "Show or hide the terminal", command: .Terminal, chord: 'j', shortcut: "⌘J" }) }
         entries.push(CommandEntry { id: "rightPanel.nextTab", title: "Next panel tab", command: .StepPanel(false), opt: true, chord: ']', shortcut: "⌥⌘]" })
         entries.push(CommandEntry { id: "rightPanel.previousTab", title: "Previous panel tab", command: .StepPanel(true), opt: true, chord: '[', shortcut: "⌥⌘[" })
     }
@@ -67,8 +67,12 @@ priv fn default_commands(app: App) -> Vec<CommandEntry> {
         entries.push(CommandEntry { id: "app.restartToUpdate", title: "Restart to update", command: .RestartUpdate })
     }
     area_commands(app, mut entries)
+    if !app.thread.value.is_empty() {
+        entries.push(CommandEntry { id: "panel.toggle", title: "Show or hide the right panel", command: .RecallPanel, opt: true, chord: 'b', shortcut: "⌥⌘B" })
+    }
     for i in 0..entries.len() {
         if entries[i].id == "files.tree" && !app.thread.value.is_empty() {
+            entries[i].title = "Show or hide the files"
             entries[i].opt = true
             entries[i].chord = 'f'
             entries[i].shortcut = "⌥⌘F"
@@ -76,7 +80,6 @@ priv fn default_commands(app: App) -> Vec<CommandEntry> {
         entries[i].id = saved_action(entries[i].id)
     }
     if app.nav.page.is_none() && !app.thread.value.is_empty() {
-        entries.push(CommandEntry { id: "terminal.toggle", title: "Show or hide the terminal", command: .Terminal, chord: 'j', shortcut: "⌘J" })
         entries.push(CommandEntry { id: "composer.compareModels", title: "Send to multiple models…", command: .CompareModels })
         entries.push(CommandEntry { id: "composer.pickModel", title: "Choose a model", command: .Model, chord: 'm', shift: true, shortcut: "⇧⌘M" })
         entries.push(CommandEntry { id: "composer.pickEffort", title: "Choose an effort", command: .Effort, chord: 'e', shift: true, shortcut: "⇧⌘E" })
@@ -148,7 +151,16 @@ priv fn palette_action(mut p: Palette, entry: CommandEntry) {
     p.keys.push("action:${entry.id}")
     p.titles.push(entry.title.clone())
     p.commands.push(.Some(entry.command))
-    p.details.push(ftll.design.PaletteItem { shortcut: entry.shortcut.clone() })
+    let glyph = match entry.id {
+        "terminal.toggle" => ftll.design.GLYPH_TERMINAL
+        "sidebar.toggle" => ftll.design.GLYPH_PANEL_LEFT
+        "rightPanel.toggle" => ftll.design.GLYPH_PANEL_RIGHT
+        "files.toggle" => ftll.design.GLYPH_FILES
+        "diff.toggle" => ftll.design.GLYPH_FILE_DIFF
+        "view.search" => ftll.design.GLYPH_SEARCH
+        _ => ftll.design.GLYPH_COMMAND
+    }
+    p.details.push(ftll.design.PaletteItem { glyph, shortcut: entry.shortcut.clone() })
 }
 
 priv fn palette_search(mut app: App, query: str) {
@@ -175,7 +187,7 @@ priv fn palette_search(mut app: App, query: str) {
                     if id == entry.id && !p.keys.contains("action:$id") { palette_action(mut p,entry); break }
                 }
             } else if !only && !p.keys.contains(key) {
-                if recent_thread(app,key) is .Some(i) { palette_thread(mut p,app.side.list,i) }
+                if recent_thread(app,key) is .Some(i) { palette_thread(mut p,app,i) }
                 else {
                     for i in 0..targets.keys.len() {
                         if targets.keys[i] == key { palette_target(mut p,targets,i); break }
@@ -187,7 +199,7 @@ priv fn palette_search(mut app: App, query: str) {
         let waiting = p.keys.len()
         if !only {
             for i in threads.waiting {
-                palette_thread(mut p,app.side.list,i)
+                palette_thread(mut p,app,i)
                 if p.keys.len() == waiting+60 { break }
             }
         }
@@ -208,7 +220,7 @@ priv fn palette_search(mut app: App, query: str) {
         let start = p.keys.len()
         if !only {
             for i in threads.slots {
-                if !side_waits(app.side.list.rows[i].data) { palette_thread(mut p,app.side.list,i) }
+                if !side_waits(app.side.list.rows[i].data) { palette_thread(mut p,app,i) }
                 if p.keys.len() == start+8 { break }
             }
         }
@@ -219,12 +231,31 @@ priv fn palette_search(mut app: App, query: str) {
         let titles = if only { Vec.new<str>() } else { std.mem.replace(mut threads.titles,[]) }
         for title in targets.titles { titles.push(title.clone()) }
         for entry in entries { titles.push(entry.title.clone()) }
+        // Within command mode keep literal matches in registry order.
+        // Fall back to fuzzy matching when no command contains the phrase.
+        if only {
+            let phrase = std.text.lower(needle)
+            for entry in entries {
+                if std.text.lower(entry.title).contains(phrase) { palette_action(mut p,entry) }
+                if p.keys.len() == 60 { break }
+            }
+        }
+        if !p.keys.is_empty() {
+            p.threads = move threads
+            palette_marks(mut p,needle)
+            app.palette = move p
+            return
+        }
         for hit in matcher.rank_lines(needle,titles,60,.Fuzzy) {
-            if hit.index < offset { palette_thread(mut p,app.side.list,threads.slots[hit.index]) }
+            if hit.index < offset { palette_thread(mut p,app,threads.slots[hit.index]) }
             else if hit.index < offset+targets.keys.len() { palette_target(mut p,targets,hit.index-offset) }
             else { palette_action(mut p,entries[hit.index-offset-targets.keys.len()]) }
         }
-        if !only { titles.truncate(offset); threads.titles = move titles }
+        if !only {
+            titles.truncate(offset)
+            threads.titles = move titles
+            if !p.keys.is_empty() && p.keys[0].starts_with("thread:") { p.details[0].group = app.theme.word("Threads and branches") }
+        }
     }
     p.threads = move threads
     palette_marks(mut p, needle)

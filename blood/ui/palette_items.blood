@@ -35,12 +35,14 @@ priv fn palette_item(mut p: Palette, move key: str, move title: str, move detail
     p.details.push(move detail)
 }
 
-priv fn palette_thread(mut p: Palette, s: SideList, i: u64) {
+priv fn palette_thread(mut p: Palette, app: App, i: u64) {
+    let s = app.side.list
     let row = s.rows[i].data
     let key = "thread:${row.id.value}"
     if p.keys.contains(key) { return }
     let meta = if s.project_index.lookup(row.project) is .Some(at) { s.projects[at].name.clone() } else { "Thread" }
-    let detail = ftll.design.PaletteItem { meta: move meta }
+    if row.machine.is_some() { meta.push(" · ${side_machine_name(app,row.machine)}") }
+    let detail = ftll.design.PaletteItem { meta: move meta, glyph: ftll.design.GLYPH_GIT_BRANCH, two_lines: true, age: side_age(app.now_ms,row.updated_at) }
     if side_waits(row) { detail.status = .Some(.Waiting) }
     else if row.status is .Running { detail.status = .Some(.Running) }
     palette_item(mut p,move key,row.title.clone(),move detail)
