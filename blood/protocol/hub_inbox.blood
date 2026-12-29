@@ -1,0 +1,59 @@
+namespace ftll.protocol.hub.inbox
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum InboxKind {
+    ThreadCompleted,
+    ThreadFailed,
+    ManualWake,
+    ErrandFinished,
+    ErrandFailed,
+    BriefDue,
+    AutomationFired,
+    OutboxAnswered,
+    TaskReady,
+    TaskInReview,
+    TaskCompleted,
+    TaskFailed,
+    LeaseExpired,
+    BoardMention,
+    BoardAnswer,
+    ArtifactPublished,
+    ArtifactComment,
+    DreamCompleted,
+    ThreadWaiting,
+    ProjectMessage,
+    BatchSettled,
+    IssueFiled,
+}
+
+@derive(std.Json)
+pub struct InboxEvent {
+    pub id: u64,
+    pub kind: InboxKind,
+    @std.Json(omit_empty) pub thread: Option<ftll.protocol.ThreadId> = .None,
+    @std.Json(omit_empty) pub machine: Option<ftll.protocol.MachineId> = .None,
+    pub summary: str,
+    @std.Json(rename: "at") pub at_: i64,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum WakeState {
+    Sending,
+    Sent,
+    Done,
+    Failed,
+}
+
+@derive(std.Json)
+pub struct Wake {
+    pub id: u64,
+    @std.Json(rename: "at") pub at_: i64,
+    pub thread: ftll.protocol.ThreadId,
+    pub events: u32,
+    @std.Json(omit_empty) pub sources: Vec<ftll.protocol.ThreadId> = [],
+    pub state: WakeState,
+    @std.Json(omit_empty) pub rotation: Option<bool> = .None,
+    @std.Json(omit_empty) pub summaries: Vec<str> = [],
+}

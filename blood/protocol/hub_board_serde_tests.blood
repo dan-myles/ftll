@@ -1,0 +1,30 @@
+namespace ftll.protocol.hub.board
+
+test "serde hub board Command" {
+    for line in [
+        r#"{"command":"board.task_create","project":"sample","title":"example","body":""}"#,
+        r#"{"command":"board.task_set_status","project":"sample","seq":1,"status":"todo"}"#,
+        r#"{"command":"board.review_grant","project":"sample","seq":1,"ask":1}"#,
+        r#"{"command":"board.review_changes","project":"sample","seq":1,"expected_round":1,"expected_ask":1,"expected_updated":1,"body":"example"}"#,
+        r#"{"command":"board.post","project":"sample","post_kind":"note","body":"example"}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde hub board Event" {
+    for line in [
+        r#"{"event":"board.task_created","project":"sample","seq":1,"by":{"kind":"user"}}"#,
+        r#"{"event":"board.task_moved","project":"sample","seq":1,"from":"todo","to":"todo","by":{"kind":"user"}}"#,
+        r#"{"event":"board.task_unblocked","project":"sample","seq":1}"#,
+        r#"{"event":"board.lease_expired","project":"sample","seq":1,"thread":"sample"}"#,
+        r#"{"event":"board.review_granted","project":"sample","seq":1,"cap":1}"#,
+        r#"{"event":"board.posted","project":"sample","post":1,"kind":"note","by":{"kind":"user"}}"#,
+    ] {
+        let message = std.json.decode<Event>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

@@ -1,0 +1,34 @@
+namespace ftll.protocol.hub
+
+test "serde hub Command" {
+    for line in [
+        r#"{"command":"hub.enable","project":"sample"}"#,
+        r#"{"command":"hub.pause","project":"sample","paused":true,"expected_revision":1}"#,
+        r#"{"command":"hub.disable","project":"sample"}"#,
+        r#"{"command":"hub.configure","project":"sample","settings":{}}"#,
+        r#"{"command":"hub.wake","project":"sample"}"#,
+        r#"{"command":"hub.reset","project":"sample"}"#,
+        r#"{"command":"hub.reorder","projects":[]}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde hub Event" {
+    for line in [
+        r#"{"event":"hub.enabled","project":"sample"}"#,
+        r#"{"event":"hub.pause_changed","project":"sample","paused":true,"revision":1}"#,
+        r#"{"event":"hub.disabled","project":"sample"}"#,
+        r#"{"event":"hub.configured","project":"sample","settings":{}}"#,
+        r#"{"event":"hub.pm_started","project":"sample","thread":"sample","machine":"sample","reason":"example"}"#,
+        r#"{"event":"hub.tripped","project":"sample","alert":{"kind":"churn","message":"example","at":1}}"#,
+        r#"{"event":"hub.reset","project":"sample"}"#,
+        r#"{"event":"hub.reordered","projects":[]}"#,
+    ] {
+        let message = std.json.decode<Event>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

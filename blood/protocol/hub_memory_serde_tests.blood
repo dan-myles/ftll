@@ -1,0 +1,35 @@
+namespace ftll.protocol.hub.memory
+
+test "serde hub memory Command" {
+    for line in [
+        r#"{"command":"memory.list","project":"sample"}"#,
+        r#"{"command":"memory.read","project":"sample","path":"example"}"#,
+        r#"{"command":"memory.history","project":"sample","path":"example"}"#,
+        r#"{"command":"memory.diff","project":"sample","path":"example","revision":1}"#,
+        r#"{"command":"memory.write","project":"sample","path":"example","text":"example","expected_revision":1}"#,
+        r#"{"command":"memory.revert","project":"sample","path":"example","revision":1,"expected_revision":1}"#,
+        r#"{"command":"memory.habit_add","project":"sample","text":"example"}"#,
+        r#"{"command":"memory.habit_edit","project":"sample","habit":1,"expected_text":"example","text":"example"}"#,
+        r#"{"command":"memory.habit","project":"sample","habit":1,"action":"keep"}"#,
+        r#"{"command":"memory.request_open","project":"sample","text":"example"}"#,
+        r#"{"command":"memory.request_set","project":"sample","request":1,"open":true}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde hub memory Reply" {
+    for line in [
+        r#"{"reply":"memory.listing","project":"sample","summary":{"revision":0,"files":0,"open_requests":0,"probation":0},"files":[],"requests":[],"habits":[]}"#,
+        r#"{"reply":"memory.file","project":"sample","path":"example","revision":1,"text":"example"}"#,
+        r#"{"reply":"memory.history","project":"sample","path":"example","revisions":[]}"#,
+        r#"{"reply":"memory.diff","project":"sample","path":"example","revision":1,"patch":"example"}"#,
+        r#"{"reply":"memory.written","project":"sample","path":"example","revision":1}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

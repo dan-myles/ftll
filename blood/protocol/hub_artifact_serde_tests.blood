@@ -1,0 +1,38 @@
+namespace ftll.protocol.hub.artifact
+
+test "serde hub artifact Command" {
+    for line in [
+        r#"{"command":"artifact.list","project":"sample"}"#,
+        r#"{"command":"artifact.read","project":"sample","slug":"example"}"#,
+        r#"{"command":"artifact.history","project":"sample","slug":"example"}"#,
+        r#"{"command":"artifact.pin","project":"sample","slug":"example","pinned":true}"#,
+        r#"{"command":"artifact.archive","project":"sample","slug":"example","archived":true}"#,
+        r#"{"command":"artifact.tag","project":"sample","slug":"example","tags":[]}"#,
+        r#"{"command":"artifact.comment","project":"sample","slug":"example","version":1,"anchor":{"on":"document"},"text":"example"}"#,
+        r#"{"command":"artifact.resolve","project":"sample","slug":"example","comment":1,"resolved":true}"#,
+        r#"{"command":"artifact.preview","project":"sample","slug":"example","version":1,"dark":true,"width":1}"#,
+        r#"{"command":"artifact.share","project":"sample","slug":"example","version":1,"share":{"action":"check"}}"#,
+        r#"{"command":"artifact.open","project":"sample","slug":"example","version":1,"dark":true}"#,
+        r#"{"command":"artifact.kv","project":"sample","slug":"example"}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde hub artifact Reply" {
+    for line in [
+        r#"{"reply":"artifact.share","generation":"example","link":null,"expires":null,"comments":0}"#,
+        r#"{"reply":"artifact.listing","project":"sample","summary":{"revision":0,"artifacts":0,"open_comments":0,"kv":0},"artifacts":[]}"#,
+        r#"{"reply":"artifact.artifact","project":"sample","artifact":{"slug":"example","title":"example","kind":"markdown","version":1,"size":1,"actor":"user","created":1,"updated":1,"open_comments":0},"version":{"version":1,"title":"example","kind":"markdown","blob":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":1,"mime":"example","actor":"user","at":1},"comments":[]}"#,
+        r#"{"reply":"artifact.history","project":"sample","slug":"example","versions":[]}"#,
+        r#"{"reply":"artifact.changed","project":"sample","slug":"example"}"#,
+        r#"{"reply":"artifact.commented","project":"sample","slug":"example","comment":1}"#,
+        r#"{"reply":"artifact.kv","project":"sample","slug":"example","revision":1,"entries":{}}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

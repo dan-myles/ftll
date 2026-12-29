@@ -1,0 +1,83 @@
+namespace ftll.protocol.hub
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "hub.enable")
+    Enable {
+        project: ftll.protocol.ProjectId,
+        @std.Json(omit_empty) goal: Option<str> = .None,
+        @std.Json(omit_empty) machine: Option<ftll.protocol.MachineId> = .None,
+    },
+    @std.Json(rename: "hub.pause")
+    Pause {
+        project: ftll.protocol.ProjectId,
+        paused: bool,
+        expected_revision: u64,
+    },
+    @std.Json(rename: "hub.disable")
+    Disable {
+        project: ftll.protocol.ProjectId,
+    },
+    @std.Json(rename: "hub.configure")
+    Configure {
+        project: ftll.protocol.ProjectId,
+        settings: ftll.protocol.hub.project.Settings,
+    },
+    @std.Json(rename: "hub.wake")
+    Wake {
+        project: ftll.protocol.ProjectId,
+    },
+    @std.Json(rename: "hub.reset")
+    Reset {
+        project: ftll.protocol.ProjectId,
+    },
+    @std.Json(rename: "hub.reorder")
+    Reorder {
+        projects: Vec<ftll.protocol.ProjectId>,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "event")
+pub enum Event {
+    @std.Json(rename: "hub.enabled")
+    Enabled {
+        project: ftll.protocol.ProjectId,
+    },
+    @std.Json(rename: "hub.pause_changed")
+    PauseChanged {
+        project: ftll.protocol.ProjectId,
+        paused: bool,
+        revision: u64,
+    },
+    @std.Json(rename: "hub.disabled")
+    Disabled {
+        project: ftll.protocol.ProjectId,
+    },
+    @std.Json(rename: "hub.configured")
+    Configured {
+        project: ftll.protocol.ProjectId,
+        settings: ftll.protocol.hub.project.Settings,
+    },
+    @std.Json(rename: "hub.pm_started")
+    PmStarted {
+        project: ftll.protocol.ProjectId,
+        thread: ftll.protocol.ThreadId,
+        machine: ftll.protocol.MachineId,
+        reason: str,
+    },
+    @std.Json(rename: "hub.tripped")
+    Tripped {
+        project: ftll.protocol.ProjectId,
+        alert: ftll.protocol.hub.project.Alert,
+    },
+    @std.Json(rename: "hub.reset")
+    Reset {
+        project: ftll.protocol.ProjectId,
+    },
+    @std.Json(rename: "hub.reordered")
+    Reordered {
+        projects: Vec<ftll.protocol.ProjectId>,
+    },
+}

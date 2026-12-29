@@ -1,0 +1,27 @@
+namespace ftll.protocol.hub.dream
+
+test "serde hub dream Command" {
+    for line in [
+        r#"{"command":"dream.list","project":"sample"}"#,
+        r#"{"command":"dream.start","project":"sample"}"#,
+        r#"{"command":"dream.stop","project":"sample","run":1}"#,
+        r#"{"command":"dream.configure","project":"sample","config":{"idle":true,"idle_minutes":1,"min_events":1,"nightly":true,"nightly_at":"example","cap_minutes":1}}"#,
+        r#"{"command":"dream.revert","project":"sample","run":1}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde hub dream Reply" {
+    for line in [
+        r#"{"reply":"dream.runs","project":"sample","config":{"idle":true,"idle_minutes":1,"min_events":1,"nightly":true,"nightly_at":"example","cap_minutes":1},"runs":[]}"#,
+        r#"{"reply":"dream.started","project":"sample","run":1}"#,
+        r#"{"reply":"dream.reverted","project":"sample","run":1,"files":[]}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

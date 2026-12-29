@@ -1,0 +1,28 @@
+namespace ftll.protocol
+
+@derive(Copy)
+pub struct Pair<A, B> { pub first: A, pub second: B }
+
+impl<A: std.Json, B: std.Json> std.Json for Pair<A, B> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, "[")
+        std.Json.to_json(x.first, mut out, mut at)
+        std.json.put(mut out, mut at, ",")
+        std.Json.to_json(x.second, mut out, mut at)
+        std.json.put(mut out, mut at, "]")
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let list: Vec<JsonValue> = std.Json.from_json_at(bytes, mut at, depth)?
+        if list.len() != 2 { fail std.json.Bad { at: at, expected: "pair", found: .OpenList } }
+        Pair { first: std.json.decode<A>(list[0].text)?, second: std.json.decode<B>(list[1].text)? }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "pair", found: .Missing }
+    }
+}

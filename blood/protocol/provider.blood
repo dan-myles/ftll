@@ -28,7 +28,7 @@ pub struct MethodQuestion {
     @std.Json(omit_empty) pub options: Vec<MethodOption> = [],
     @std.Json(omit_empty) pub placeholder: str = "",
     @std.Json(rename: "default", omit_empty) pub default_: Option<str>,
-    @std.Json(rename: "when", omit_empty) pub when_: Option<Vec<str>>,
+    @std.Json(rename: "when", omit_empty) pub when_: Option<ftll.protocol.Pair<str, str>>,
 }
 
 @derive(std.Json)

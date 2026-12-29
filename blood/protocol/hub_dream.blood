@@ -1,0 +1,138 @@
+namespace ftll.protocol.hub.dream
+
+@derive(std.Json)
+pub struct Config {
+    pub idle: bool,
+    pub idle_minutes: u32,
+    pub min_events: u32,
+    pub nightly: bool,
+    pub nightly_at: str,
+    @std.Json(omit_empty) pub timezone: Option<str> = .None,
+    pub cap_minutes: u32,
+    @std.Json(omit_empty) pub model: Option<str> = .None,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Trigger {
+    Manual,
+    Idle,
+    Nightly,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum RunState {
+    Starting,
+    Running,
+    Finished,
+    Partial,
+    Failed,
+    Reverted,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum StepState {
+    Reading,
+    Done,
+}
+
+@derive(std.Json)
+pub struct Step {
+    pub path: str,
+    pub state: StepState,
+    pub before: u64 = 0,
+    pub after: u64 = 0,
+    pub writes: u32 = 0,
+}
+
+@derive(std.Json)
+pub struct ProposedTask {
+    pub seq: u64,
+    pub title: str,
+}
+
+@derive(std.Json)
+pub struct ProposedHabit {
+    pub id: u32,
+    pub text: str,
+}
+
+@derive(std.Json)
+pub struct Run {
+    pub id: u64,
+    pub project: ftll.protocol.ProjectId,
+    pub trigger: Trigger,
+    pub state: RunState,
+    @std.Json(omit_empty) pub thread: Option<ftll.protocol.ThreadId> = .None,
+    @std.Json(omit_empty) pub machine: Option<ftll.protocol.MachineId> = .None,
+    @std.Json(omit_empty) pub model: Option<str> = .None,
+    pub started: i64,
+    pub cap_at: i64,
+    @std.Json(omit_empty) pub ended: Option<i64> = .None,
+    @std.Json(omit_empty) pub summary: Option<str> = .None,
+    @std.Json(omit_empty) pub message: Option<str> = .None,
+    pub inputs: u32 = 0,
+    @std.Json(omit_empty) pub steps: Vec<Step> = [],
+    @std.Json(omit_empty) pub tasks: Vec<ProposedTask> = [],
+    @std.Json(omit_empty) pub habits: Vec<ProposedHabit> = [],
+    @std.Json(omit_empty) pub reverted: Option<i64> = .None,
+}
+
+@derive(std.Json)
+pub struct Dreams {
+    pub config: Config = Config { idle: true, idle_minutes: 60, min_events: 5, nightly: true, nightly_at: "03:00", cap_minutes: 20 },
+    @std.Json(omit_empty) pub runs: Vec<Run> = [],
+    pub waiting: u32 = 0,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "dream.list")
+    List {
+        project: ftll.protocol.ProjectId,
+    },
+    @std.Json(rename: "dream.start")
+    Start {
+        project: ftll.protocol.ProjectId,
+    },
+    @std.Json(rename: "dream.stop")
+    Stop {
+        project: ftll.protocol.ProjectId,
+        run: u64,
+    },
+    @std.Json(rename: "dream.configure")
+    Configure {
+        project: ftll.protocol.ProjectId,
+        config: Config,
+    },
+    @std.Json(rename: "dream.revert")
+    Revert {
+        project: ftll.protocol.ProjectId,
+        run: u64,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "dream.runs")
+    Runs {
+        project: ftll.protocol.ProjectId,
+        config: Config,
+        runs: Vec<Run>,
+    },
+    @std.Json(rename: "dream.started")
+    Started {
+        project: ftll.protocol.ProjectId,
+        run: u64,
+    },
+    @std.Json(rename: "dream.reverted")
+    Reverted {
+        project: ftll.protocol.ProjectId,
+        run: u64,
+        files: Vec<ftll.protocol.Pair<str, u64>>,
+    },
+}

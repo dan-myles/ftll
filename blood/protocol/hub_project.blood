@@ -1,0 +1,136 @@
+namespace ftll.protocol.hub.project
+
+@derive(std.Json)
+pub struct Settings {
+    @std.Json(omit_empty) pub goal: Option<str> = .None,
+    @std.Json(omit_empty) pub machine: Option<ftll.protocol.MachineId> = .None,
+    @std.Json(omit_empty) pub model: Option<str> = .None,
+    @std.Json(omit_empty) pub fallback_model: Option<str> = .None,
+    @std.Json(omit_empty) pub coalesce_ms: Option<u64> = .None,
+    @std.Json(omit_empty) pub wakes_per_hour: Option<u32> = .None,
+    @std.Json(omit_empty) pub rotate_turns: Option<u32> = .None,
+    @std.Json(omit_empty) pub rotate_hours: Option<u32> = .None,
+    @std.Json(omit_empty) pub worker_models: Option<Vec<str>> = .None,
+    @std.Json(omit_empty) pub worker_preferences: Option<WorkerPreferences> = .None,
+    @std.Json(omit_empty) pub accept_messages: Option<bool> = .None,
+    @std.Json(omit_empty) pub triage_issues: Option<bool> = .None,
+}
+
+@derive(std.Json)
+pub struct WorkerPreferences {
+    @std.Json(omit_empty) pub implementation: Option<str> = .None,
+    @std.Json(omit_empty) pub review: Option<str> = .None,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Purpose {
+    Implementation,
+    Review,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum UsageRole {
+    Orchestrator,
+    Worker,
+    Delegate,
+    Dream,
+}
+
+@derive(std.Json, Copy)
+pub struct RoleUsage {
+    pub role: Option<UsageRole> = .None,
+    pub runs: u32,
+    pub input: u64,
+    pub output: u64,
+    pub cost: f64,
+}
+
+@derive(std.Json)
+pub struct Metrics {
+    pub wakes_day: u32,
+    pub finished_day: u32,
+    pub failed_day: u32,
+    pub tasks_open: u32,
+    pub tasks_done: u32,
+    @std.Json(omit_empty) pub usage: Vec<RoleUsage> = [],
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum HubState {
+    Off,
+    Starting,
+    Idle,
+    Working,
+    Waiting,
+}
+
+@derive(std.Json)
+pub struct Alert {
+    pub kind: AlertKind,
+    pub message: str,
+    @std.Json(rename: "at") pub at_: i64,
+    @std.Json(omit_empty) pub until: Option<i64> = .None,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum AlertKind {
+    Churn,
+    Hourly,
+    Failures,
+    Fallback,
+}
+
+@derive(std.Json)
+pub struct Worker {
+    pub thread: ftll.protocol.ThreadId,
+    pub title: str,
+    @std.Json(omit_empty) pub machine: Option<ftll.protocol.MachineId> = .None,
+    pub status: ftll.protocol.ThreadStatus,
+}
+
+@derive(std.Json)
+pub struct Hub {
+    pub project: ftll.protocol.ProjectId,
+    pub enabled: bool,
+    pub paused: bool = false,
+    pub pause_revision: u64 = 0,
+    pub state: HubState,
+    pub settings: Settings,
+    @std.Json(omit_empty) pub pm: Option<ftll.protocol.ThreadId> = .None,
+    @std.Json(omit_empty) pub machine: Option<ftll.protocol.MachineId> = .None,
+    @std.Json(omit_empty) pub model: Option<str> = .None,
+    pub turns: u32,
+    pub session_started_at: i64,
+    @std.Json(omit_empty) pub sessions: Vec<ftll.protocol.ThreadId> = [],
+    @std.Json(omit_empty) pub pending: Vec<ftll.protocol.hub.inbox.InboxEvent> = [],
+    @std.Json(omit_empty) pub wakes: Vec<ftll.protocol.hub.inbox.Wake> = [],
+    @std.Json(omit_empty) pub workers: Vec<Worker> = [],
+    @std.Json(omit_empty) pub alert: Option<Alert> = .None,
+    pub memory: ftll.protocol.hub.memory.Summary = ftll.protocol.hub.memory.Summary { revision: 0, files: 0, open_requests: 0, probation: 0 },
+    pub board: ftll.protocol.hub.board.Summary = ftll.protocol.hub.board.Summary { waiting: 0, items: [] },
+    pub artifacts: ftll.protocol.hub.artifact.Summary = ftll.protocol.hub.artifact.Summary { revision: 0, artifacts: 0, open_comments: 0, kv: 0 },
+    pub dream: ftll.protocol.hub.dream.Dreams = ftll.protocol.hub.dream.Dreams { runs: [], waiting: 0 },
+    @std.Json(omit_empty) pub rank: Option<u32> = .None,
+    pub metrics: Metrics = Metrics { wakes_day: 0, finished_day: 0, failed_day: 0, tasks_open: 0, tasks_done: 0, usage: [] },
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Role {
+    Pm,
+    Worker,
+    Member,
+    Dream,
+    Captain,
+    Crew,
+}
+
+@derive(std.Json)
+pub struct Context {
+    pub role: Role,
+    pub text: str,
+}

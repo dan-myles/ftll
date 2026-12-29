@@ -1,0 +1,262 @@
+namespace ftll.protocol.hub.board
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum TaskStatus {
+    Todo,
+    InProgress,
+    InReview,
+    Done,
+    Cancelled,
+}
+
+@derive(std.Json)
+pub struct Lease {
+    pub thread: ftll.protocol.ThreadId,
+    pub machine: ftll.protocol.MachineId,
+    pub title: str = "",
+    pub until: i64,
+}
+
+@derive(std.Json)
+pub struct Review {
+    @std.Json(omit_empty) pub branch: Option<str> = .None,
+    @std.Json(omit_empty) pub head: Option<str> = .None,
+    @std.Json(omit_empty) pub pr: Option<str> = .None,
+    pub round: u32,
+    pub cap: u32,
+    @std.Json(omit_empty) pub waiting: Option<bool> = .None,
+    pub ask: u64 = 0,
+}
+
+@derive(std.Json)
+@std.Json(tag: "waiting", rename_all: "snake_case")
+pub enum Waiting {
+    Grant {
+        seq: u64,
+        title: str,
+    },
+    Post {
+        post: u64,
+        kind: PostKind,
+        author: str,
+        body: str,
+    },
+}
+
+@derive(std.Json)
+pub struct Summary {
+    pub waiting: u32 = 0,
+    @std.Json(omit_empty) pub items: Vec<Waiting> = [],
+}
+
+@derive(std.Json)
+pub struct Task {
+    pub seq: u64,
+    pub title: str,
+    pub status: TaskStatus,
+    pub priority: u8,
+    @std.Json(omit_empty) pub labels: Vec<str> = [],
+    @std.Json(omit_empty) pub depends_on: Vec<u64> = [],
+    @std.Json(omit_empty) pub blocked: Option<bool> = .None,
+    @std.Json(omit_empty) pub lease: Option<Lease> = .None,
+    @std.Json(omit_empty) pub review: Option<Review> = .None,
+    pub created_at: i64,
+    pub updated_at: i64,
+    @std.Json(omit_empty) pub artifacts: Vec<str> = [],
+}
+
+@derive(std.Json)
+pub struct LinkedArtifact {
+    pub slug: str,
+    @std.Json(omit_empty) pub title: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct TaskRef {
+    pub seq: u64,
+    pub title: str,
+    pub status: TaskStatus,
+}
+
+@derive(std.Json)
+pub struct TaskDetail {
+    pub task: Task,
+    pub body: str = "",
+    @std.Json(omit_empty) pub result: Option<str> = .None,
+    pub creator: str,
+    @std.Json(omit_empty) pub depends_on: Vec<TaskRef> = [],
+    @std.Json(omit_empty) pub dependents: Vec<TaskRef> = [],
+    @std.Json(omit_empty) pub artifacts: Vec<LinkedArtifact> = [],
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum PostKind {
+    Note,
+    Status,
+    Decision,
+    Handoff,
+    Question,
+    Review,
+}
+
+@derive(std.Json)
+pub struct Post {
+    pub id: u64,
+    pub channel: str,
+    pub kind: PostKind,
+    @std.Json(omit_empty) pub thread: Option<ftll.protocol.ThreadId> = .None,
+    pub author: str,
+    pub body: str,
+    @std.Json(omit_empty) pub task: Option<u64> = .None,
+    @std.Json(omit_empty) pub mentions: Vec<ftll.protocol.ThreadId> = [],
+    @std.Json(omit_empty) pub waiting: Option<bool> = .None,
+    @std.Json(rename: "at") pub at_: i64,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Tab {
+    Tasks,
+    Posts,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Sort {
+    Priority,
+    Newest,
+    Updated,
+}
+
+@derive(std.Json)
+pub struct BoardView {
+    pub project: ftll.protocol.ProjectId,
+    pub tab: Tab = .Tasks,
+    @std.Json(omit_empty) pub labels: Vec<str> = [],
+    @std.Json(omit_empty) pub status: Option<TaskStatus> = .None,
+    pub sort: Sort = .Priority,
+    @std.Json(omit_empty) pub channel: Option<str> = .None,
+    pub offset: u32 = 0,
+    pub limit: u32,
+    @std.Json(omit_empty) pub open: Option<u64> = .None,
+}
+
+@derive(std.Json)
+pub struct LabelCount {
+    pub label: str,
+    pub count: u32,
+}
+
+@derive(std.Json)
+pub struct BoardPage {
+    pub view: BoardView,
+    pub total: u32,
+    @std.Json(omit_empty) pub tasks: Vec<Task> = [],
+    @std.Json(omit_empty) pub posts: Vec<Post> = [],
+    @std.Json(omit_empty) pub labels: Vec<LabelCount> = [],
+    @std.Json(omit_empty) pub counts: Vec<ftll.protocol.Pair<TaskStatus, u32>> = [],
+    @std.Json(omit_empty) pub channels: Vec<str> = [],
+    @std.Json(omit_empty) pub detail: Option<TaskDetail> = .None,
+    pub waiting: u32 = 0,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "board.task_create")
+    TaskCreate {
+        project: ftll.protocol.ProjectId,
+        title: str,
+        body: str = "",
+        @std.Json(omit_empty) priority: Option<u8> = .None,
+        @std.Json(omit_empty) labels: Vec<str> = [],
+        @std.Json(omit_empty) depends_on: Vec<u64> = [],
+        @std.Json(omit_empty) artifacts: Vec<str> = [],
+    },
+    @std.Json(rename: "board.task_set_status")
+    TaskSetStatus {
+        project: ftll.protocol.ProjectId,
+        seq: u64,
+        status: TaskStatus,
+    },
+    @std.Json(rename: "board.review_grant")
+    ReviewGrant {
+        project: ftll.protocol.ProjectId,
+        seq: u64,
+        ask: u64,
+    },
+    @std.Json(rename: "board.review_changes")
+    ReviewChanges {
+        project: ftll.protocol.ProjectId,
+        seq: u64,
+        expected_round: u32,
+        expected_ask: u64,
+        expected_updated: i64,
+        body: str,
+    },
+    @std.Json(rename: "board.post")
+    Post {
+        project: ftll.protocol.ProjectId,
+        @std.Json(omit_empty) channel: Option<str> = .None,
+        @std.Json(rename: "post_kind") kind: PostKind,
+        body: str,
+        @std.Json(omit_empty) task: Option<u64> = .None,
+        @std.Json(omit_empty) answers: Option<u64> = .None,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum Actor {
+    User,
+    Agent {
+        thread: ftll.protocol.ThreadId,
+        machine: ftll.protocol.MachineId,
+    },
+    System,
+}
+
+@derive(std.Json)
+@std.Json(tag: "event")
+pub enum Event {
+    @std.Json(rename: "board.task_created")
+    TaskCreated {
+        project: ftll.protocol.ProjectId,
+        seq: u64,
+        by: Actor,
+    },
+    @std.Json(rename: "board.task_moved")
+    TaskMoved {
+        project: ftll.protocol.ProjectId,
+        seq: u64,
+        @std.Json(rename: "from") from_: TaskStatus,
+        to: TaskStatus,
+        by: Actor,
+    },
+    @std.Json(rename: "board.task_unblocked")
+    TaskUnblocked {
+        project: ftll.protocol.ProjectId,
+        seq: u64,
+    },
+    @std.Json(rename: "board.lease_expired")
+    LeaseExpired {
+        project: ftll.protocol.ProjectId,
+        seq: u64,
+        thread: ftll.protocol.ThreadId,
+    },
+    @std.Json(rename: "board.review_granted")
+    ReviewGranted {
+        project: ftll.protocol.ProjectId,
+        seq: u64,
+        cap: u32,
+    },
+    @std.Json(rename: "board.posted")
+    Posted {
+        project: ftll.protocol.ProjectId,
+        post: u64,
+        kind: PostKind,
+        by: Actor,
+    },
+}

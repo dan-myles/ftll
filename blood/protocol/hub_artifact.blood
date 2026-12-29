@@ -1,0 +1,245 @@
+namespace ftll.protocol.hub.artifact
+
+@derive(std.Json)
+pub struct KvSet {
+    pub key: str,
+    pub value: Option<std.json.Value> = .None,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Kind {
+    Markdown,
+    Html,
+    Json,
+    Image,
+    CodeRef,
+    FileRef,
+}
+
+@derive(std.Json)
+pub struct Reference {
+    pub path: str,
+    @std.Json(omit_empty) pub line: Option<u32> = .None,
+    @std.Json(omit_empty) pub end_line: Option<u32> = .None,
+    @std.Json(omit_empty) pub snippet: str = "",
+    pub thread: ftll.protocol.ThreadId,
+    pub machine: ftll.protocol.MachineId,
+}
+
+@derive(std.Json)
+pub struct Artifact {
+    pub slug: str,
+    pub title: str,
+    pub kind: Kind,
+    @std.Json(omit_empty) pub tags: Vec<str> = [],
+    @std.Json(omit_empty) pub pinned: Option<bool> = .None,
+    @std.Json(omit_empty) pub archived: Option<bool> = .None,
+    pub version: u64,
+    pub size: u64,
+    pub actor: ftll.protocol.hub.memory.Actor,
+    @std.Json(omit_empty) pub thread: Option<ftll.protocol.ThreadId> = .None,
+    pub created: i64,
+    pub updated: i64,
+    pub open_comments: u32 = 0,
+}
+
+@derive(std.Json)
+pub struct Version {
+    pub version: u64,
+    pub title: str,
+    pub kind: Kind,
+    pub blob: ftll.protocol.BlobId,
+    pub size: u64,
+    pub mime: str,
+    @std.Json(omit_empty) pub note: str = "",
+    pub actor: ftll.protocol.hub.memory.Actor,
+    @std.Json(omit_empty) pub thread: Option<ftll.protocol.ThreadId> = .None,
+    @std.Json(omit_empty) pub machine: Option<ftll.protocol.MachineId> = .None,
+    @std.Json(rename: "at") pub at_: i64,
+    @std.Json(omit_empty) pub reference: Option<Reference> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "on", rename_all: "snake_case")
+pub enum Anchor {
+    Document,
+    Text {
+        quote: str,
+        @std.Json(omit_empty) occurrence: Option<u32> = .None,
+    },
+}
+
+@derive(std.Json)
+pub struct Comment {
+    pub id: u64,
+    @std.Json(omit_empty) pub parent: Option<u64> = .None,
+    pub version: u64,
+    pub anchor: Anchor,
+    pub text: str,
+    pub actor: ftll.protocol.hub.memory.Actor,
+    @std.Json(omit_empty) pub thread: Option<ftll.protocol.ThreadId> = .None,
+    @std.Json(rename: "at") pub at_: i64,
+    @std.Json(omit_empty) pub resolved: Option<bool> = .None,
+    @std.Json(omit_empty) pub for_user: Option<bool> = .None,
+    @std.Json(omit_empty) pub range: Option<ftll.protocol.Pair<u32, u32>> = .None,
+    @std.Json(omit_empty) pub outdated: Option<bool> = .None,
+}
+
+@derive(std.Json, Copy)
+pub struct Summary {
+    pub revision: u64 = 0,
+    pub artifacts: u32 = 0,
+    pub open_comments: u32 = 0,
+    pub kv: u64 = 0,
+}
+
+@derive(std.Json)
+@std.Json(tag: "action", rename_all: "snake_case")
+pub enum Share {
+    Check,
+    Create {
+        generation: str,
+    },
+    CreateWithComments {
+        generation: str,
+        through: u64,
+    },
+    Revoke {
+        generation: str,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "artifact.list")
+    List {
+        project: ftll.protocol.ProjectId,
+        @std.Json(omit_empty) archived: Option<bool> = .None,
+    },
+    @std.Json(rename: "artifact.read")
+    Read {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+        @std.Json(omit_empty) version: Option<u64> = .None,
+    },
+    @std.Json(rename: "artifact.history")
+    History {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+    },
+    @std.Json(rename: "artifact.pin")
+    Pin {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+        pinned: bool,
+    },
+    @std.Json(rename: "artifact.archive")
+    Archive {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+        archived: bool,
+    },
+    @std.Json(rename: "artifact.tag")
+    Tag {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+        tags: Vec<str>,
+    },
+    @std.Json(rename: "artifact.comment")
+    Comment {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+        version: u64,
+        anchor: Anchor,
+        text: str,
+        @std.Json(omit_empty) parent: Option<u64> = .None,
+    },
+    @std.Json(rename: "artifact.resolve")
+    Resolve {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+        comment: u64,
+        resolved: bool,
+    },
+    @std.Json(rename: "artifact.preview")
+    Preview {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+        version: u64,
+        dark: bool,
+        width: u32,
+    },
+    @std.Json(rename: "artifact.share")
+    Share {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+        version: u64,
+        share: Share,
+    },
+    @std.Json(rename: "artifact.open")
+    Open {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+        version: u64,
+        dark: bool,
+    },
+    @std.Json(rename: "artifact.kv")
+    Kv {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+        @std.Json(omit_empty) set: Option<KvSet> = .None,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "artifact.share")
+    Share {
+        generation: str,
+        link: Option<str> = .None,
+        expires: Option<i64> = .None,
+        comments: u32 = 0,
+    },
+    @std.Json(rename: "artifact.listing")
+    Listing {
+        project: ftll.protocol.ProjectId,
+        summary: Summary,
+        artifacts: Vec<Artifact>,
+    },
+    @std.Json(rename: "artifact.artifact")
+    Artifact {
+        project: ftll.protocol.ProjectId,
+        artifact: Artifact,
+        version: Version,
+        @std.Json(omit_empty) text: Option<str> = .None,
+        comments: Vec<Comment>,
+        @std.Json(omit_empty) tasks: Vec<ftll.protocol.hub.board.TaskRef> = [],
+    },
+    @std.Json(rename: "artifact.history")
+    History {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+        versions: Vec<Version>,
+    },
+    @std.Json(rename: "artifact.changed")
+    Changed {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+    },
+    @std.Json(rename: "artifact.commented")
+    Commented {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+        comment: u64,
+    },
+    @std.Json(rename: "artifact.kv")
+    Kv {
+        project: ftll.protocol.ProjectId,
+        slug: str,
+        revision: u64,
+        entries: Map<str, std.json.Value>,
+    },
+}
