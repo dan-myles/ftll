@@ -154,6 +154,8 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
     collect(mut state.calls, session.slot, mut frames)
     let now = std.sys.Clock.now()
     if session.revision != state.revision || now >= session.refresh {
+        let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
+        defer close_mirrors(move mirrors)
         for i in 0..std.num.min(before, session.subscriptions.len()) {
             if session.caller is .Owner && session.subscriptions[i].request is .SubscribeFleet {
                 if state.fleet.is_none() { state.fleet = .Some(fleet_snapshot(db, listener, session.caller)?) }
@@ -165,7 +167,7 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
                     }
                 }
             } else {
-                read_subscription(mut session.subscriptions[i], db, listener, session.caller, mut notices)?
+                read_subscription(mut session.subscriptions[i], mut mirrors, db, listener, session.caller, mut notices)?
             }
         }
         session.revision = state.revision

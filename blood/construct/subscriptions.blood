@@ -73,7 +73,7 @@ priv fn replay(db: ftll.store.Db, registry: ftll.store.Db, dir: str, source: Opt
     }
 }
 
-priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Listener, caller: Caller, mut notices: Vec<str>) needs { DreamCalendar, FleetExtras, Contributions, std.sys.Clock, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
+priv fn read_subscription(mut sub: Subscription, mut mirrors: MirrorBatch, db: ftll.store.Db, listener: Listener, caller: Caller, mut notices: Vec<str>) needs { DreamCalendar, FleetExtras, Contributions, std.sys.Clock, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
     match sub.request {
         .SubscribeShell { .. } => {
             let end = ftll.protocol.Seq { value: db.last_seq()?.to_u64() }
@@ -145,9 +145,9 @@ priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Li
             }
         }
         .SubscribeThread { thread, log, .. } => {
-            let .Some(target) = holder(db, listener.dir, thread.value)? else { fail Rejected { code: "not_found", message: "No such thread" } }
-            let mirror = ftll.store.open_mirror(mirror_path(listener.dir, target.log)?, target.log, false)?
-            defer ftll.store.close(move mirror)
+            let .Some(index) = locate_thread(db, listener.dir, thread.value, mut mirrors)? else { fail Rejected { code: "not_found", message: "No such thread" } }
+            let target = mirrors.opened.view_linear()[index].holder
+            let mirror = mirrors.opened.view_linear()[index].db
             let end = ftll.protocol.Seq { value: mirror.last_seq()?.to_u64() }
             let floor = db.integer("SELECT floor FROM mirrors WHERE log=?1", [.Text(target.log.clone())])?
             let matching = match sub.last {
@@ -155,7 +155,9 @@ priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Li
                 .None => match log { .None => true, .Some(previous) => previous.value == target.log }
             }
             if sub.cursor is .Some(cursor) && matching && cursor.value <= end.value && cursor.value > floor.to_u64() {
-                replay(mirror, db, listener.dir, .Some(target.machine.clone()), sub.id, cursor, .Some(thread.value.clone()), mut notices)?
+                if cursor.value < end.value {
+                    replay(mirror, db, listener.dir, .Some(target.machine.clone()), sub.id, cursor, .Some(thread.value.clone()), mut notices)?
+                }
             } else {
                 let .Some(json) = mirror.thread_snapshot(thread.value)? else { fail .Invalid }
                 let snapshot = std.json.decode<ftll.protocol.ThreadSnapshot>(json) catch { _ => fail .Invalid }
@@ -192,7 +194,9 @@ priv fn subscribe(db: ftll.store.Db, listener: Listener, caller: Caller, payload
         _ => .None
     }
     let sub = Subscription { id, request: plain, cursor }
-    read_subscription(mut sub, db, listener, caller, mut notices)?
+    let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
+    defer close_mirrors(move mirrors)
+    read_subscription(mut sub, mut mirrors, db, listener, caller, mut notices)?
     subscriptions.push(move sub)
     std.json.encode(ftll.protocol.CoreReply.Subscribed)
 }
