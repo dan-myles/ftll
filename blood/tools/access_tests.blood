@@ -238,8 +238,20 @@ test "concurrent retries join only the original authenticated caller" {
     assert claim(state,"request","first",replies) is .Start
     assert claim(state,"request","other",replies) is .Deny
     assert claim(state,"request","first",replies) is .Join
-    complete(state,"request",.Ok("done"))
+    let owner = state.share()
+    provide { SharedCalls(move owner) } {
+        let _ = ftll.construct.Handlers.handle("request",.Job { name: "retry" },.None)?
+    }
     assert replies.try_recv() is .Ok(.Ok("done"))
     assert claim(state,"request","first",replies) is .Start
     complete(state,"request",.Err(invalid("cancelled")))
+}
+
+priv layer SharedCalls(move handle: std.sync.Shared<std.sync.Mutex<Runtime>>): ftll.construct.Handlers {
+    let shared: std.sync.Shared<std.sync.Mutex<Runtime>> = move handle
+    defer close(move shared)
+    fn handle(subject: str, _work: ftll.construct.Work, _live: Option<view ftll.construct.Live>) -> str fails { ftll.construct.Rejected } {
+        complete(shared,subject,.Ok("done"))
+        "ok"
+    }
 }

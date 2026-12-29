@@ -51,7 +51,7 @@ priv fn local(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.
     subjects.dispatch(link,request,value)?
 }
 
-pub fn serve_work(dir: str, subjects: ftll.construct.Subjects, work: ftll.construct.Work, live: ftll.construct.Live, state: view Runtime) -> str
+pub fn serve_work(dir: str, subjects: ftll.construct.Subjects, work: ftll.construct.Work, live: ftll.construct.Live, state: view std.sync.Shared<std.sync.Mutex<Runtime>>) -> str
     needs { ftll.feedback.Secrets, ftll.link.OpenSsl, ftll.construct.Handlers }
     fails { ftll.construct.Rejected } {
         let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail invalid("Could not open the registry.") }

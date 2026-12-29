@@ -9,12 +9,12 @@ priv linear struct Slot {
 }
 
 pub linear struct Runtime {
-    priv checked: std.sync.Mutex<i64>
-    priv slots: std.sync.Mutex<Vec<Slot>>
+    priv checked: i64
+    priv slots: Vec<Slot>
 }
 
-pub fn runtime() -> Runtime {
-    Runtime { checked: std.sync.Mutex.new<i64>(0),slots: std.sync.Mutex.new<Vec<Slot>>([]) }
+pub fn runtime() -> std.sync.Shared<std.sync.Mutex<Runtime>> {
+    std.sync.Shared.new_mutex(Runtime { checked: 0, slots: Vec.new_linear<Slot>() })
 }
 
 priv fn notify_retries(move slot: Slot, result: Result<str,ftll.construct.Rejected>) {
@@ -25,40 +25,40 @@ priv fn notify_retries(move slot: Slot, result: Result<str,ftll.construct.Reject
     }
 }
 
-pub fn close(move runtime: Runtime) {
-    let Runtime { slots,checked } = move runtime
-    let _ = std.sync.Mutex.into_inner(move checked)
-    let active = std.sync.Mutex.into_inner(move slots)
-    Vec.drain_with(move active) { move slot =>
-        notify_retries(move slot,.Err(invalid("The construct is stopping.")))
+pub fn close(move runtime: std.sync.Shared<std.sync.Mutex<Runtime>>) {
+    std.sync.Shared.release_mutex_with(move runtime) { move state =>
+        let Runtime { slots,.. } = move state
+        Vec.drain_with(move slots) { move slot =>
+            notify_retries(move slot,.Err(invalid("The construct is stopping.")))
+        }
     }
 }
 
 @derive(Copy)
 priv enum Claim { Start, Join, Deny }
 
-priv fn claim(state: view Runtime, request: str, identity: str, channel: std.sync.Channel<Result<str,ftll.construct.Rejected>>) -> Claim {
-    std.sync.Mutex.with(state.slots) { mut slots =>
-        let found = for i in 0..slots.len() {
-            if slots[i].request==request { break Option.Some(i) }
+priv fn claim(state: view std.sync.Shared<std.sync.Mutex<Runtime>>, request: str, identity: str, channel: std.sync.Channel<Result<str,ftll.construct.Rejected>>) -> Claim {
+    std.sync.Shared.with_mutex(state) { mut current =>
+        let found = for i in 0..current.slots.len() {
+            if current.slots[i].request==request { break Option.Some(i) }
         } else { Option.None }
         if found is .Some(i) {
-            if slots[i].identity!=identity || slots[i].waiting.len()>=128 { Claim.Deny }
+            if current.slots[i].identity!=identity || current.slots[i].waiting.len()>=128 { Claim.Deny }
             else {
-                slots[i].waiting.push(channel.sink())
+                current.slots[i].waiting.push(channel.sink())
                 Claim.Join
             }
         } else {
-            slots.push(Slot { request: request.clone(),identity: identity.clone(),waiting: [] })
+            current.slots.push(Slot { request: request.clone(),identity: identity.clone(),waiting: [] })
             Claim.Start
         }
     }
 }
 
-priv fn complete(state: view Runtime, request: str, result: Result<str,ftll.construct.Rejected>) {
-    let done = std.sync.Mutex.with(state.slots) { mut slots =>
-        for i in 0..slots.len() {
-            if slots[i].request==request { break slots.try_remove(i) }
+priv fn complete(state: view std.sync.Shared<std.sync.Mutex<Runtime>>, request: str, result: Result<str,ftll.construct.Rejected>) {
+    let done = std.sync.Shared.with_mutex(state) { mut current =>
+        for i in 0..current.slots.len() {
+            if current.slots[i].request==request { break current.slots.try_remove(i) }
         } else { .None }
     }
     if move done is .Some(slot) { notify_retries(move slot,result) }
@@ -82,11 +82,11 @@ priv fn key_for(db: ftll.store.Db, dir: str, work: ftll.construct.Work) -> Optio
     .None
 }
 
-priv fn join_work(state: view Runtime, db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64) -> str
+priv fn join_work(state: view std.sync.Shared<std.sync.Mutex<Runtime>>, db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64) -> str
     needs { std.sys.Fs,std.sys.Env,Router,ftll.store.Sqlite,std.sys.Random,std.sys.Clock,ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
     if work is .Job { name: "device_leases" } {
-        let due = std.sync.Mutex.with(state.checked) { mut last =>
-            if last==0 || now<last || now-last>=60000 { last = now; true } else { false }
+        let due = std.sync.Shared.with_mutex(state) { mut current =>
+            if current.checked==0 || now<current.checked || now-current.checked>=60000 { current.checked = now; true } else { false }
         }
         if due {
             recover_devices(db,dir,now) catch { _ => fail invalid("Could not refresh the device leases.") }
