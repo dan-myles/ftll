@@ -44,11 +44,3 @@ pub fn command(db: ftll.store.Db, dir: str, request: str, move cmd: ftll.protoco
         other => edit(db,dir,request,other,now)?
     }
 }
-
-pub fn handle_at(dir: str, move work: ftll.construct.Work) -> str needs { Host } fails { ftll.construct.Rejected } {
-    serve(dir,move work,.None)?
-}
-
-pub fn handle(move work: ftll.construct.Work) -> str needs { Host } fails { ftll.construct.Rejected } {
-    handle_at(ftll.construct.default_data_dir()?,move work)?
-}

@@ -147,10 +147,6 @@ priv fn run(dir: str, work: ftll.construct.Work) -> str needs { Host } fails { f
     fail unavailable()
 }
 
-pub fn handle(work: ftll.construct.Work) -> str needs { Host } fails { ftll.construct.Rejected } {
-    serve_work(ftll.construct.default_data_dir()?,work,.None)?
-}
-
 pub fn serve_work(dir: str, work: ftll.construct.Work, _live: Option<view ftll.construct.Live>) -> str needs { Host } fails { ftll.construct.Rejected } {
     run(dir,work) catch {
         ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail unavailable()

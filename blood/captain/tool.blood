@@ -47,7 +47,7 @@ priv fn access(db: ftll.store.Db, thread: str, request: str, action: Action, now
     }
 }
 
-pub fn tool(db: ftll.store.Db, thread: str, _project: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+pub fn tool(db: ftll.store.Db, thread: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     let .Ok(action) = try std.json.decode<Action>(args) else { return ftll.protocol.ToolResult.error("Invalid Drive action") }
     access(db, thread, request, action, now) catch {
         ftll.construct.Rejected { message, .. } => ftll.protocol.ToolResult.error(message)

@@ -148,10 +148,6 @@ priv fn process(dir: str, work: ftll.construct.Work) -> str needs { Host } fails
     }
 }
 
-pub fn handle(work: ftll.construct.Work) -> str needs { Host } fails { ftll.construct.Rejected } {
-    serve_work(ftll.construct.default_data_dir()?,work,.None)?
-}
-
 pub fn serve_work(dir: str, work: ftll.construct.Work, _live: Option<view ftll.construct.Live>) -> str needs { Host } fails { ftll.construct.Rejected } {
     process(dir,work) catch {
         ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail ftll.construct.Rejected { code: "internal", message: "Automation storage failed" }

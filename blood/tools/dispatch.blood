@@ -116,11 +116,11 @@ priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
         if call.tool == "project_board" { return board(db,dir,t,call,action)? }
         if call.tool == "visual" { return show(call)? }
         if call.tool == "canvas" { return draw(db,t,call,action)? }
-        if call.tool == "swarm" { return ftll.swarm.tool_at(db,dir,t.id.value,t.project.value,call.request,call.args.encode(),call.now)? }
-        if call.tool == "chief" { return ftll.chief.tool_at(db, dir, t.id.value, t.project.value, call.request, call.args.encode(), call.now)? }
+        if call.tool == "swarm" { return ftll.swarm.tool_at(db,dir,t.id,t.project.value,call.request,call.args.encode(),call.now)? }
+        if call.tool == "chief" { return ftll.chief.tool_at(db, dir, t.id, call.request, call.args.encode(), call.now)? }
         if call.tool=="request_secret" { return request_secret(db,t,call)? }
         if call.tool == "ask_user" { return ask(db, t, call.request, call.run, call.args.encode(), call.now)? }
-        if call.tool == "captain_drive" { return ftll.captain.tool(db, t.id.value, t.project.value, call.request, call.args.encode(), call.now)? }
+        if call.tool == "captain_drive" { return ftll.captain.tool(db, t.id.value, call.request, call.args.encode(), call.now)? }
     }
     if call.args.get_view("action").is_none() { fail invalid("Call ${call.tool} with an `action`; its description lists them.") }
     fail invalid("${call.tool} has no action ${std.json.encode(action)}; its description lists them.")

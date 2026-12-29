@@ -11,9 +11,9 @@ test "control replay, stale proposal and a refused errand survive later changes"
         let _ = command(db, "", "start", .Open, 1)?
         db.batch("UPDATE captains SET thread='leader',machine='m'; INSERT INTO captain_sessions(thread,captain,reason,at) VALUES('leader','chief','start',2)")?
         let args = r#"{"action":"follow_up","what":"collect reports","check_in_minutes":5}"#
-        assert tool_at(db, "", "worker", "p", "new", args, 2)?.error == .Some(true)
-        assert tool_at(db, "", "leader", "p", "new", args, 2)?.error.is_none()
-        assert tool_at(db, "", "leader", "p", "new", args, 3)?.error.is_none()
+        assert tool_at(db, "", ftll.protocol.ThreadId { value: "worker" }, "new", args, 2)?.error == .Some(true)
+        assert tool_at(db, "", ftll.protocol.ThreadId { value: "leader" }, "new", args, 2)?.error.is_none()
+        assert tool_at(db, "", ftll.protocol.ThreadId { value: "leader" }, "new", args, 3)?.error.is_none()
         db.batch("INSERT INTO captain_wakes(captain,pm,at,sources,events,churn,text,state) VALUES('chief','leader',3,'[]',1,0,'hello','sending')")?
         let _ = ftll.captain.dispatch(db, "captain/chief/wake/1/0", "m", .MessageSend { thread: ftll.protocol.ThreadId { value: "leader" }, text: "hello" }, 3)?
         assert ftll.construct.outbox_waiting(db, "m")? == 1
@@ -148,11 +148,11 @@ test "only the holding satellite gets fresh captain instructions" {
             INSERT INTO captain_sessions(thread,captain,reason,at) VALUES('leader','c','start',1)"#)?
         let json = std.json.encode(ftll.protocol.machine.Request.HubContext { thread: ftll.protocol.ThreadId { value: "leader" } })
         let request = ftll.construct.Work.Uplink { tag: "hub.context", machine: "m", generation: 1, caller: .Owner, json: json.clone() }
-        assert run(db, dir, request, 2)?.contains(ftll.protocol.hub.project.PLANNER_LINE)
+        assert run_at(db, dir, request, 2, .None)?.contains(ftll.protocol.hub.project.PLANNER_LINE)
         let _ = ftll.captain.write(db, "r", ftll.captain.Change { id: "c", path: "AGENTS.md", text: "private note", actor: .User }, 3)?
-        assert run(db, dir, request, 4)?.contains("private note")
+        assert run_at(db, dir, request, 4, .None)?.contains("private note")
         let other = ftll.construct.Work.Uplink { tag: "hub.context", machine: "other", generation: 1, caller: .Owner, json }
-        assert !run(db, dir, other, 5)?.contains("private note")
+        assert !run_at(db, dir, other, 5, .None)?.contains("private note")
 
         let open = ftll.construct.Work.Command { request: "open", device: .None, json: r#"{"command":"chief.open"}"# }
         let _ = run_at(db, dir, open, 6, .Some(ftll.protocol.MachineId { value: "home" }))?

@@ -176,12 +176,6 @@ pub fn handle_at(dir: str, host: str, move work: ftll.construct.Work) -> str nee
     std.json.encode(reply)
 }
 
-pub fn handle(move work: ftll.construct.Work) -> str needs { Host,ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
-    let config = ftll.construct.Config.from_args([])?
-    handle_at(config.data_dir,config.name,move work)?
-}
-
-
 priv fn reason(error: ftll.secrets.Error) -> str {
     match error {
         .Locked => "Secret store locked"

@@ -108,8 +108,8 @@ priv fn invoke(db: ftll.store.Db, dir: str, caller: Option<str>, project: str, r
     fail ftll.captain.reject("bad_request", "Unknown swarm action")
 }
 
-pub fn tool_at(db: ftll.store.Db, dir: str, thread: str, project: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
-    scoped_tool(db, dir, .Some(thread.clone()), project, request, args, now)?
+pub fn tool_at(db: ftll.store.Db, dir: str, thread: ftll.protocol.ThreadId, project: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
+    scoped_tool(db, dir, .Some(thread.value.clone()), project, request, args, now)?
 }
 
 // Only the paired-client dispatcher calls this after its scope check.
@@ -128,9 +128,4 @@ priv fn scoped_tool(db: ftll.store.Db, dir: str, thread: Option<str>, project: s
     }
     db.commit()?
     result
-}
-
-pub fn tool(db: ftll.store.Db, thread: str, project: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, std.sys.Env } fails { ftll.store.Error } {
-    let dir = ftll.construct.default_data_dir() catch { _ => fail .Invalid }
-    tool_at(db, dir, thread, project, request, args, now)?
 }

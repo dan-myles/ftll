@@ -1,9 +1,5 @@
 namespace ftll.chief
 
-pub fn run(db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64) -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
-    run_at(db, dir, work, now, .None)?
-}
-
 pub fn run_at(db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64, home: Option<ftll.protocol.MachineId>) -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     match work {
         .Command { request, json, .. } => {
@@ -19,16 +15,5 @@ pub fn run_at(db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64, 
         }
         .Job { name: "chief" } => { tick_at(db, dir, now, home)?; "" }
         _ => fail ftll.captain.reject("bad_request", "Unknown chief work")
-    }
-}
-
-pub fn handle(work: ftll.construct.Work) -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Env, std.sys.Clock } fails { ftll.construct.Rejected } {
-    let dir = ftll.construct.default_data_dir()?
-    let db = ftll.store.connect("$dir/commander.sqlite", false) catch { _ => fail ftll.captain.reject("internal", "Cannot open the construct database") }
-    defer ftll.store.close(move db)
-    db.busy_timeout(5000) catch { _ => fail ftll.captain.reject("internal", "Cannot configure the construct connection") }
-    run(db, dir, work, std.time.wall_ns() / 1000000) catch {
-        ftll.construct.Rejected { code, message } => fail ftll.captain.reject(code, message)
-        _ => fail ftll.captain.reject("internal", "chief storage failed")
     }
 }

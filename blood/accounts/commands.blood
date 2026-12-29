@@ -147,9 +147,3 @@ pub fn handle_at(dir: str, move work: ftll.construct.Work) -> str
         _ => fail ftll.construct.Rejected { code: "internal",message: "Account operation unavailable" }
     }
 }
-
-pub fn handle(move work: ftll.construct.Work) -> str
-    needs { ftll.store.Sqlite, ftll.vaults.Aes, ftll.keychain.Security, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock }
-    fails { ftll.construct.Rejected } {
-    handle_at(ftll.construct.default_data_dir()?,move work)?
-}

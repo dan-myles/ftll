@@ -17,14 +17,3 @@ pub fn run(db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64) -> 
         _ => fail ftll.captain.reject("bad_request", "Unknown captain work")
     }
 }
-
-pub fn handle(work: ftll.construct.Work) -> str needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Clock } fails { ftll.construct.Rejected } {
-    let dir = ftll.construct.default_data_dir()?
-    let db = ftll.store.connect("$dir/commander.sqlite", false) catch { _ => fail ftll.captain.reject("internal", "Cannot open the construct database") }
-    defer ftll.store.close(move db)
-    db.busy_timeout(5000) catch { _ => fail ftll.captain.reject("internal", "Cannot configure the construct connection") }
-    run(db, dir, work, std.time.wall_ns() / 1000000) catch {
-        ftll.construct.Rejected { code, message } => fail ftll.captain.reject(code, message)
-        _ => fail ftll.captain.reject("internal", "captain storage failed")
-    }
-}

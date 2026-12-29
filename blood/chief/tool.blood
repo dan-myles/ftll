@@ -56,8 +56,8 @@ priv fn change(db: ftll.store.Db, thread: str, request: str, action: Action, now
     result
 }
 
-priv fn invoke(db: ftll.store.Db, dir: str, thread: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
-    if !is_chief(db, thread)? { fail ftll.captain.reject("forbidden", "ftll_chief is Construct's own tool") }
+priv fn invoke(db: ftll.store.Db, dir: str, thread: ftll.protocol.ThreadId, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if !is_chief(db, thread.value)? { fail ftll.captain.reject("forbidden", "ftll_chief is Construct's own tool") }
     let action = std.json.decode<Action>(args) catch { _ => fail ftll.captain.reject("bad_request", "Invalid chief action") }
     match action {
         .Today => ftll.protocol.ToolResult.json(today(db, dir, now)?)
@@ -77,21 +77,16 @@ priv fn invoke(db: ftll.store.Db, dir: str, thread: str, request: str, args: str
         _ => {
             db.batch("BEGIN IMMEDIATE")?
             errdefer db.rollback()
-            let result = change(db, thread, request, action, now)?
+            let result = change(db, thread.value, request, action, now)?
             db.commit()?
             ftll.protocol.ToolResult.ok(result)
         }
     }
 }
 
-pub fn tool_at(db: ftll.store.Db, dir: str, thread: str, _project: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl } fails { ftll.store.Error } {
+pub fn tool_at(db: ftll.store.Db, dir: str, thread: ftll.protocol.ThreadId, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl } fails { ftll.store.Error } {
     invoke(db, dir, thread, request, args, now) catch {
         ftll.construct.Rejected { message, .. } => ftll.protocol.ToolResult.error(message)
         _ => ?
     }
-}
-
-pub fn tool(db: ftll.store.Db, thread: str, project: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, std.sys.Env, ftll.link.OpenSsl } fails { ftll.store.Error } {
-    let dir = ftll.construct.default_data_dir() catch { _ => fail .Invalid }
-    tool_at(db, dir, thread, project, request, args, now)?
 }

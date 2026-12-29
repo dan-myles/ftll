@@ -138,8 +138,3 @@ pub fn handle_at(dir: str, work: ftll.construct.Work, live: Option<view ftll.con
         _ => ?
     }
 }
-
-pub fn handle(work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str
-    needs { Import,ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock,std.sys.Env } fails { ftll.construct.Rejected } {
-    handle_at(ftll.construct.default_data_dir()?,work,live)?
-}

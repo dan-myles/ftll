@@ -10,11 +10,11 @@ test "Drive retries survive rotation and crew cannot read or overwrite the plan"
             INSERT INTO captain_sessions(thread,captain,reason,at) VALUES('first','c','new',1);
             INSERT INTO captain_crew VALUES('worker','c',1,1)")?
         let append = r#"{"action":"append","path":"NOTES.md","text":"plan"}"#
-        assert tool(db, "first", "p", "a", append, 2)?.error.is_none()
+        assert tool(db, "first", "a", append, 2)?.error.is_none()
         db.batch("INSERT INTO captain_sessions(thread,captain,reason,at) VALUES('second','c','rotation',3)")?
-        assert tool(db, "second", "p", "a", append, 3)?.error.is_none()
-        assert tool(db, "worker", "p", "b", append, 4)?.error == .Some(true)
-        assert tool(db, "worker", "p", "c", r#"{"action":"read","path":"NOTES.md"}"#, 4)?.error == .Some(true)
+        assert tool(db, "second", "a", append, 3)?.error.is_none()
+        assert tool(db, "worker", "b", append, 4)?.error == .Some(true)
+        assert tool(db, "worker", "c", r#"{"action":"read","path":"NOTES.md"}"#, 4)?.error == .Some(true)
         assert read(db, "c", "NOTES.md", .None)?.text == "plan\n"
         assert db.last_seq()? == 1
         let tmp = std.r#test.TempDir.new()?
@@ -28,7 +28,7 @@ test "Drive retries survive rotation and crew cannot read or overwrite the plan"
         assert std.sys.Fs.read(path)? == std.bytes.of_str("plan\n")
         std.sys.Fs.remove(path)?
         std.sys.Fs.create_dir_mode(path, 448)?
-        assert tool(db, "second", "p", "d", r#"{"action":"append","path":"CREW.md","text":"report"}"#, 6)?.error.is_none()
+        assert tool(db, "second", "d", r#"{"action":"append","path":"CREW.md","text":"report"}"#, 6)?.error.is_none()
         let restored: Option<DriveCursor> = try reconcile(db, dir, DriveCursor {})
         assert restored.is_none()
         assert std.sys.Fs.read("$dir/captains/c/CREW.md")? == std.bytes.of_str("report\n")
