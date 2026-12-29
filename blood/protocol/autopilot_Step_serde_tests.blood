@@ -1,0 +1,16 @@
+namespace ftll.protocol.autopilot
+
+test "serde autopilot Step" {
+    for line in [
+        r#"{"step":"bind","lease":{"thread":"sample","epoch":1,"repo":"github.com/sample/example","number":1,"branch":"example","base":"example"},"active":true,"paused":true}"#,
+        r#"{"step":"verify","lease":{"thread":"sample","epoch":1,"repo":"github.com/sample/example","number":1,"branch":"example","base":"example"},"head":"example","rewrite":true}"#,
+        r#"{"step":"update","lease":{"thread":"sample","epoch":1,"repo":"github.com/sample/example","number":1,"branch":"example","base":"example"},"head":"example","candidate":"example"}"#,
+        r#"{"step":"receipt","lease":{"thread":"sample","epoch":1,"repo":"github.com/sample/example","number":1,"branch":"example","base":"example"}}"#,
+        r#"{"step":"check","lease":{"thread":"sample","epoch":1,"repo":"github.com/sample/example","number":1,"branch":"example","base":"example"},"head":"example","candidate":"example"}"#,
+        r#"{"step":"propose","lease":{"thread":"sample","epoch":1,"repo":"github.com/sample/example","number":1,"branch":"example","base":"example"},"head":"example","brief":"example"}"#,
+    ] {
+        let message = std.json.decode<Step>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

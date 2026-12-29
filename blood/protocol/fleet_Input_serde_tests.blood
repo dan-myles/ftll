@@ -1,0 +1,15 @@
+namespace ftll.protocol.fleet
+
+test "serde fleet Input" {
+    for line in [
+        r#"{"kind":"touch","phase":"begin","x":1.0,"y":1.0}"#,
+        r#"{"kind":"button","button":"home"}"#,
+        r#"{"kind":"scroll","dx":1.0,"dy":1.0,"x":1.0,"y":1.0}"#,
+        r#"{"kind":"key","down":true,"usage":1}"#,
+        r#"{"kind":"orientation","orientation":"example"}"#,
+    ] {
+        let message = std.json.decode<Input>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

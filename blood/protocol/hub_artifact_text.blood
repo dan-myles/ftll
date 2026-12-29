@@ -1,0 +1,93 @@
+namespace ftll.protocol.hub.artifact
+
+pub fn image_mime(bytes: [u8]) -> Option<str> {
+    if std.bytes.starts_with(bytes, b"\x89PNG\r\n\x1a\n") { return .Some("image/png") }
+    if std.bytes.starts_with(bytes, b"\xff\xd8\xff") { return .Some("image/jpeg") }
+    if std.bytes.starts_with(bytes, b"GIF87a") || std.bytes.starts_with(bytes, b"GIF89a") { return .Some("image/gif") }
+    if bytes.len >= 12 && std.bytes.starts_with(bytes, b"RIFF") && std.bytes.eq(bytes[8..12], b"WEBP") { return .Some("image/webp") }
+    .None
+}
+
+@derive(Copy)
+pub struct Passage { pub start: u64, pub end: u64 }
+
+priv struct Drawn { text: str, offsets: Vec<u64> }
+
+// Keep one source offset per rendered byte so selections survive Markdown markup.
+priv fn drawn(kind: Kind, text: str) -> Drawn {
+    let out = Drawn { text: "", offsets: [] }
+    let line_start = true
+    let i: u64 = 0
+    while i < text.len() {
+        if kind == .Markdown && line_start {
+            let begin = i
+            while i < text.len() {
+                let b = text.byte(i)
+                if b != '#' && b != '>' && b != ' ' && b != 9 { break }
+                i += 1
+            }
+            if i + 1 < text.len() && text.byte(i + 1) == ' ' {
+                let b = text.byte(i)
+                if b == '-' || b == '*' || b == '+' { i += 2 }
+            }
+            if i > begin { line_start = false; continue }
+        }
+        let ch = std.text.decode_char(text, i)
+        let c = ch.c
+        if kind == .Markdown {
+            if c == ']' && i + 1 < text.len() && text.byte(i + 1) == '(' {
+                let .Ok(close) = try std.text.find_from(text, ")", i) else { break }
+                i = close + 1
+                continue
+            }
+            if c == '*' || c == '_' || c == 96 || c == '~' || c == '[' || c == ']' { i += 1; continue }
+        }
+        if std.text.is_whitespace(c) {
+            if c == 10 { line_start = true }
+            if !out.text.is_empty() && !out.text.ends_with(" ") {
+                out.text.push(" ")
+                out.offsets.push(i)
+            }
+        } else {
+            line_start = false
+            std.text.push_char(mut out.text, c)
+            for _ in 0..ch.len { out.offsets.push(i) }
+        }
+        i += ch.len
+    }
+    out
+}
+
+pub fn places(kind: Kind, text: str, quote: str) -> Vec<Passage> {
+    let clean = std.text.join(std.text.split_whitespace(quote), " ")
+    if clean.is_empty() { return [] }
+    let source = drawn(kind, text)
+    let hay = std.text.lower(source.text)
+    let needle = std.text.lower(clean)
+    if hay.len() != source.text.len() || needle.len() != clean.len() {
+        hay = source.text.clone()
+        needle = move clean
+    }
+    let result: Vec<Passage> = []
+    let pos: u64 = 0
+    while pos < hay.len() {
+        let .Ok(found) = try std.text.find_from(hay, needle, pos) else { break }
+        pos = found + needle.len()
+        let last = source.offsets[pos - 1]
+        result.push(Passage { start: source.offsets[found], end: last + std.text.decode_char(text, last).len })
+    }
+    result
+}
+
+pub fn locate(kind: Kind, text: str, quote: str, occurrence: u32) -> Option<Passage> {
+    let ranges = places(kind, text, quote)
+    if ranges.is_empty() { return .None }
+    let n = occurrence.to_u64()
+    ranges.get_cloned(if n >= ranges.len() { ranges.len() - 1 } else { n })
+}
+
+pub fn occurrence_at(kind: Kind, text: str, quote: str, offset: u64) -> u32 {
+    let ranges = places(kind, text, quote)
+    for i in 0..ranges.len() { if ranges[i].start >= offset { return i.to_u32() } }
+    if ranges.is_empty() { 0 } else { (ranges.len() - 1).to_u32() }
+}

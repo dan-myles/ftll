@@ -1,0 +1,183 @@
+namespace ftll.protocol.fleet
+
+pub fn Label.new(key: str, value: Option<str>) -> Label { Label { key: key.clone(), value: value.clone() } }
+pub fn Label.detected(key: str, value: Option<str>) -> Label { Label { key: key.clone(), value: value.clone(), detected: .Some(true) } }
+
+pub fn merge(detected: Vec<Label>, typed: Vec<Label>) -> Vec<Label> {
+    let result = typed.clone()
+    let keys: Set<str> = Set.new()
+    for label in typed { let _ = keys.insert(label.key.clone()) }
+    for label in detected { if keys.insert(label.key.clone()) { result.push(label.clone()) } }
+    result.sort_by(|a: Label, b: Label| -> std.Ordering { a.key.cmp(b.key).then(a.value.cmp(b.value)) })
+    if result.len() > MAX_LABELS { result.truncate(MAX_LABELS) }
+    result
+}
+
+pub fn parse_duties(text: str) -> Vec<Duty> fails { InvalidLabel } {
+    if text == "thread-satellite" { return [.Threads, .ThreeD] }
+    if text == "build-machine" { return [.Builds, .Devices, .ThreeD] }
+    let duties: Vec<Duty> = []
+    for word in std.text.replace(text, ",", " ").split(" ") {
+        if word.is_empty() { continue }
+        let duty: Duty = match word {
+            "threads" => .Threads, "builds" => .Builds, "devices" => .Devices, "3d" => .ThreeD,
+            _ => fail InvalidLabel { message: "Use threads, builds, devices or 3d" },
+        }
+        if !duties.contains(duty) { duties.push(duty) }
+    }
+    duties.sort()
+    duties
+}
+
+pub fn duty_settings(duties: Vec<Duty>, labels: Vec<Label>) -> Vec<ftll.protocol.Pair<str, bool>> {
+    let mac = Want.Is { key: "os", value: "macos" }
+    let xcode = Want.Has("xcode")
+    let android = Want.Has("android-sdk")
+    let can_host = (mac.met_by(labels) && xcode.met_by(labels)) || android.met_by(labels)
+    [
+        ftll.protocol.Pair { first: THREADS, second: duties.contains(.Threads) },
+        ftll.protocol.Pair { first: BUILD, second: duties.contains(.Builds) },
+        ftll.protocol.Pair { first: DEVICES, second: duties.contains(.Devices) && can_host },
+    ]
+}
+
+@derive(Copy, Eq)
+pub enum Work { Build, Device }
+
+pub fn ran_on(name: str, roles: Roles, own: bool, work: Work) -> str {
+    let kind = if work == .Build { "build" } else { "simulator" }
+    if own { return "$name, this thread's own machine: no other $kind machine could take it" }
+    if roles.dedicated() { return "$name, the $kind machine" }
+    if work == .Build { "$name, a build host" } else { "$name, a device host" }
+}
+
+pub fn BuildState.is_done(state: BuildState) -> bool {
+    state == .Succeeded || state == .Failed || state == .Cancelled || state == .Lost
+}
+
+pub fn Activity.is_empty(activity: Activity) -> bool { activity.builds.is_empty() && activity.leases.is_empty() }
+
+pub enum Want {
+    Has(str),
+    Is { key: str, value: str },
+    AtLeast { key: str, version: str },
+}
+
+pub fn Want.parse(text: str) -> Want fails { InvalidLabel } {
+    if text.len() > MAX_LABEL_LEN + 1 { fail InvalidLabel { message: "Requirement too long" } }
+    let minimum = text.contains(">=")
+    let fields = text.split(if minimum { ">=" } else { "=" })
+    if fields.len() > 2 || fields[0].is_empty() { fail InvalidLabel { message: "Invalid requirement" } }
+    for c in fields[0].chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { fail InvalidLabel { message: "Invalid key" } }
+    }
+    if fields.len() == 1 { return .Has(fields[0].clone()) }
+    if fields[1].is_empty() { fail InvalidLabel { message: "Missing value" } }
+    for c in fields[1].chars() {
+        if c < 33 || c > 126 || c == ',' || c == '=' { fail InvalidLabel { message: "Invalid value" } }
+    }
+    if minimum { .AtLeast { key: fields[0].clone(), version: fields[1].clone() } }
+    else { .Is { key: fields[0].clone(), value: fields[1].clone() } }
+}
+
+pub fn Want.met_by(want: Want, labels: Vec<Label>) -> bool {
+    for label in labels {
+        match want {
+            .Has(key) => { if label.key == key { return true } },
+            .Is { key, value } => { if label.key == key && label.value is .Some(v) && v == value { return true } },
+            .AtLeast { key, version } => {
+                if label.key == key && label.value is .Some(have) && compare_versions(have, version) != .Less { return true }
+            },
+        }
+    }
+    false
+}
+
+pub fn matches(wants: Vec<Want>, labels: Vec<Label>) -> bool {
+    for want in wants { if !want.met_by(labels) { return false } }
+    true
+}
+
+pub fn compare_versions(a: str, b: str) -> std.Ordering {
+    let left = std.text.replace(a, "-", ".").split(".")
+    let right = std.text.replace(b, "-", ".").split(".")
+    let count = if left.len() > right.len() { left.len() } else { right.len() }
+    for i in 0..count {
+        let x = left.get_cloned(i) ?? "0"
+        let y = right.get_cloned(i) ?? "0"
+        let order = x.cmp(y)
+        let nx: Option<u64> = try std.num.parse_u64(x)
+        let ny: Option<u64> = try std.num.parse_u64(y)
+        if nx is .Some(n) && ny is .Some(m) { order = n.cmp(m) }
+        if order != .Equal { return order }
+    }
+    .Equal
+}
+
+pub fn lease_id(thread: ftll.protocol.ThreadId, n: u32) -> str {
+    let name = ""
+    for c in thread.value.chars() {
+        if name.len() == 48 { break }
+        let plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+        if plain { std.text.push_char(mut name, c) } else { name.push("_") }
+    }
+    "ftll-$name-$n"
+}
+
+pub fn Input.framed(input: Input) -> Vec<u8> {
+    let json = std.json.encode(input)
+    let frame: Vec<u8> = []
+    frame.push_u32_be(json.len().to_u32())
+    frame.push_str(json)
+    frame
+}
+
+pub fn Input.simlock(input: Input) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    let json = match input {
+        .Touch { phase, x, y } => {
+            bytes.push(3)
+            let body = r#"{"kind":"touch","type":"#
+            body.push(std.json.encode(phase))
+            body.push(r#","x":"#)
+            body.push(std.json.encode(x.to_f64()))
+            body.push(r#","y":"#)
+            body.push(std.json.encode(y.to_f64()))
+            body.push("}")
+            body
+        },
+        .Button { button } => {
+            bytes.push(4)
+            let body = r#"{"button":"#
+            body.push(std.json.encode(button))
+            body.push(r#","kind":"button"}"#)
+            body
+        },
+        .Key { down, usage } => {
+            bytes.push(6)
+            let action = if down { "down" } else { "up" }
+            let body = r#"{"kind":"key","type":"#
+            body.push(std.json.encode(action))
+            body.push(r#","usage":"#)
+            body.push(std.json.encode(usage))
+            body.push("}")
+            body
+        },
+        .Orientation { .. } => { bytes.push(7); std.json.encode(input) },
+        .Scroll { dx, dy, x, y } => {
+            bytes.push(11)
+            let body = r#"{"dx":"#
+            body.push(std.json.encode(dx.to_f64()))
+            body.push(r#","dy":"#)
+            body.push(std.json.encode(dy.to_f64()))
+            body.push(r#","kind":"scroll","x":"#)
+            body.push(std.json.encode(x.to_f64()))
+            body.push(r#","y":"#)
+            body.push(std.json.encode(y.to_f64()))
+            body.push("}")
+            body
+        },
+    }
+    bytes.push_str(json)
+    bytes
+}
