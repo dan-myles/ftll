@@ -16,6 +16,7 @@ pub struct MacSurvey {
 pub enum MacTask { Survey, Reveal, Role(bool), Remove }
 
 pub struct MacReview {
+    details: bool = false
     survey: Option<MacSurvey> = .None
     serial: u64 = 0
     busy: Option<MacTask> = .None
@@ -25,6 +26,7 @@ pub struct MacReview {
 }
 
 pub enum MacAction {
+    Details
     Refresh
     Reveal
     Change
@@ -89,6 +91,7 @@ priv fn mac_action(mut p: Preferences, move action: MacAction) needs { Client } 
     if action is .Refresh { mac_request(mut p, .Survey); return }
     let .Some(survey) = p.mac.survey else { return }
     match move action {
+        .Details => p.mac.details = !p.mac.details
         .Refresh => ()
         .Reveal => mac_request(mut p, .Reveal)
         .Cancel => { p.mac.review = .None; p.mac.typed = ""; p.error = .None }
@@ -125,7 +128,7 @@ priv fn mac_line(t: ftll.design.Theme, mut v: ui.View<Msg>, label: str, value: s
     }
 }
 
-priv fn mac_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+priv fn mac_view(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if p.mac.removed {
         ftll.design.paragraph(mut v, t, "removed", t.word("FTLL data was removed from this Mac. Quit the app to finish."), t.ink)
         ftll.design.button(mut v, t, "quit", t.word("Quit FTLL"), .Quit)
@@ -165,11 +168,17 @@ priv fn mac_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             if p.connection.phase is .Connected || p.connection.phase is .Back {
                 let route = match p.connection.route { .Local => t.word("This Mac"), .Lan => "LAN", .Direct => t.word("Direct"), .Ssh => "SSH", _ => t.word("Relay") }
                 let link = if p.connection.round_trip is .Some(ms) { "$route · $ms ms" } else { route }
-                ftll.design.label(mut v, t, "link", link, ftll.design.TEXT_CODE, t.live)
+                v.row("details", ui.Box { w: .Hug, min_h: ftll.design.SIZE_CONTROL, align: .Center }) { mut v =>
+                    ftll.design.label(mut v, t, "link", link, ftll.design.TEXT_CODE, t.live)
+                }
+                v.on_click(mac_msg(.Details))
+                v.describe_click_label(if t.language == .Spanish { "Detalles de conexión" } else { "Connection details" })
+                v.describe_switch(p.mac.details)
             }
         }
         ftll.design.rule(mut v, t, "after")
     }
+    if p.mac.details { mac_connection(p, now, t, mut v) }
     v.row("stored", ui.Box { align: .Center, min_h: ftll.design.SIZE_ROW_TWO }) { mut v =>
         ftll.design.label(mut v, t, "title", t.word("Stored on this Mac"), ftll.design.FONT_BODY_STRONG, t.ink)
         v.spacer("space", .Fill, .Hug)
@@ -248,5 +257,26 @@ test "local deletion requires the surveyed revision and the Construct name" {
         assert p.host.calls.is_empty()
         mac_action(mut p, .Cancel)
         assert p.mac.review.is_none() && p.mac.typed.is_empty()
+    }
+}
+
+priv fn mac_connection(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let c = p.connection
+    let es = t.language == .Spanish
+    let style = v.style(ui.Style { transition: t.transition(ftll.design.ENTER), fade_enter: !t.reduced_motion })
+    v.col("connection-facts", ui.Box { style, gap: ftll.design.SPACE_X3 }) { mut v =>
+        if !p.construct.is_empty() { connection_fact(mut v, t, if es { "Constructo" } else { "Construct" }, p.construct) }
+        if !(c.phase is .Connected || c.phase is .Back) { return }
+        if c.software is .Some(software) { connection_fact(mut v, t, if es { "Su versión" } else { "Its build" }, software) }
+        if !p.local && !c.fingerprint.is_empty() { connection_fact(mut v, t, if es { "Su clave" } else { "Its key" }, c.fingerprint) }
+        let route = match c.route { .Local => t.word("This Mac"), .Lan => "LAN", .Direct => t.word("Direct"), .Ssh => "SSH", _ => t.word("Relay") }
+        connection_fact(mut v, t, t.word("Route"), route)
+        if c.round_trip is .Some(ms) { connection_fact(mut v, t, t.word("Round trip"), "$ms ms") }
+        if c.connected_at is .Some(at) {
+            let minutes = if now > at { (now - at) / 60000 } else { 0 }
+            let up = if minutes == 0 { if es { "menos de un minuto" } else { "under a minute" } }
+                else if minutes < 60 { "$minutes min" } else { "${minutes / 60} h ${minutes % 60} min" }
+            connection_fact(mut v, t, if es { "Conectado desde hace" } else { "Connected for" }, up)
+        }
     }
 }

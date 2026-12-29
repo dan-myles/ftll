@@ -66,6 +66,11 @@ priv fn setup_wait(wait: PreferenceWait) -> bool {
 }
 
 pub fn take_preferences(mut app: App) -> Vec<PreferenceEffect> {
+    if app.preferences.connection.clock_pending && app.now_ms > 0 {
+        app.preferences.connection.connected_at = .Some(app.now_ms)
+        app.preferences.connection.since = turn_time(app.now_ms, app.zone_seconds)
+        app.preferences.connection.clock_pending = false
+    }
     service_turn(mut app)
     let effects: Vec<PreferenceEffect> = []
     let calls = std.mem.replace(mut app.preferences.host.calls, [])

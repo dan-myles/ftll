@@ -42,7 +42,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | onboarding/view/imports.rs | onboarding, onboarding_import, onboarding_view | Source and item selection, file details, secret names, scan notes, rescan, copying, stop waiting and grouped receipt. Selection and receipt support Spanish. The copy indicator shows elapsed seconds. Hide requests minimization of the originating window. Blood exposes checked rows as switches. |
 | onboarding/view/machine_step.rs | onboarding, onboarding_invite, onboarding_remote, onboarding_ssh | Reads network policy, changes reach, requests a one-use link after a baseline roster, masks the command, checks expiry and follows new arrivals. Map and tour choices follow the login decision. The onboarding_ssh module reuses the Machines editor, review and job feed. Live invitation QR is opt-in and unavailable in headless scenes. Pairing, QR scanning and SSH installation remain unverified. Scripted scenes use a manual join check without an invitation. |
 | onboarding/view/project_step.rs | onboarding, onboarding_project, onboarding_remote | GitHub repository validation, review, add another, skip, confirmed workspace choice and first thread after setup confirmation. Live thread creation remains unverified. |
-| connection.rs | connection, connection_scenes | Route, status and card. The connection card stays over the shell. It shows route, latency, software when available and actions for Machines, Updates, pairing and reviewing disconnect. Live fingerprint and connection time missing. Pairing opens the role picker. |
+| connection.rs | connection, connection_scenes | Route, status and card. The connection card stays over the shell. It shows route, latency, software when available and actions for Machines, Updates, pairing and reviewing disconnect. The first desktop turn after connection records local time. The local card requests the public endpoint prefix for this connection only. Remote prefix depends on the desktop pin. This Mac expands connection duration, route, build and latency. Pairing opens the role picker. |
 | connection/recovery.rs | connection | Retry, pause confirmation and generation-checked recovery timers. Desktop pause and reviewed disconnect are wired. Live disconnect was not exercised. Route repair incomplete. |
 | offline.rs | connection, connection_offline | offer_offline takes the original request, prepared MessageSend and Submission. The offer is bound to the unchanged draft. Retry keeps the ID and a 24-hour queue lifetime. Immediate and queued replies retire the offer. The client supplies typed Unreachable. The desktop routes matching failures and retries. Live delivery unverified. |
 | app_update.rs | connection | Upgrade offer, joining, consent and failure state. Host installation and relaunch unverified. |
@@ -56,6 +56,8 @@ The desktop calls start_preferences once per live window. Drain take_preferences
 The tour uses design.tour_picture and design.topology. The desktop reads setup_illustration and calls mount_setup with window-local image handles per slide. The live launch uses design.sand frames through setup_launch_frame. No filesystem calls belong in this package. The machine checkboxes, completion status row, diff sample, cleanup picker, checked import row, masked field, access group controls and account meter rows, settings sheet and usage chart should move to design. No C shims or vendor changes.
 
 ## Verification
+
+A temporary connection exercise checked time zone offset, a stable start time across turns, reset on reconnect, local endpoint prefix, a late local endpoint after switching to a remote Construct and version differences. Remote pin display is unverified.
 
 A temporary layout exercise checked owner protection, removal and re-addition, duplicate and unknown projects, overlapping folders, a rejected write with the draft intact, successful confirmation and a stale revision. The editor rendered in both themes with all available projects assigned.
 
@@ -101,7 +103,7 @@ A second 2× release run at 1180 × 760 after the quiet hours edit requested a r
 
 The 13 timed feeds in settings_motion use SceneFeed. The desktop rendered all 104 scheduled steps at their offsets in dark mode. Each final frame matched its 23-second sample. The 6.8-second connection route update is invisible with the card closed. First run omits the latency-only refresh. Local setup omits the two QR transitions. No pairing link is entered by a scene. The samples exercise scene transitions without contacting an installation or service worker. Frame timing on a logged-in Mac is unverified.
 
-The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. One desktop build rendered the 161 names below at 2360 × 1520 in both themes. The Tools, Repositories and Worktrees comparisons were refreshed after updating the editors. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
+The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. One desktop build rendered the 161 names below at 2360 × 1520 in both themes. Tools, Repositories, Worktrees, This Mac and the connection cards were refreshed after later edits. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
 
 | Scene | Dark | Light | Known differences |
 | --- | ---: | ---: | --- |
@@ -120,15 +122,15 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | client-upgrade-staged | 10.3 | 10.52 | Banner and pairing layout, status copy |
 | client-upgrade-thread | 9.03 | 10.25 | Banner and pairing layout, status copy |
 | conn-back | 8.49 | 9.65 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-card | 8.32 | 9.66 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-card | 7.59 | 8.81 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-client | 6.89 | 8.14 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-connecting | 8.25 | 8.64 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-here | 6.88 | 8.13 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-here-card | 8.02 | 9.34 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-here-card | 8.18 | 9.54 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-offline | 8.7 | 10.19 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-reconnecting | 8.78 | 10.24 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-relay | 6.9 | 8.15 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-relay-card | 8.41 | 9.77 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-relay-card | 8.55 | 9.96 | Sidebar, route card, thread fixtures and recovery banner |
 | ob-account-usage | 5.11 | 4.66 | Row spacing, subscription sheets and meter detail |
 | ob-accounts | 5.74 | 5.33 | Row spacing, subscription sheets and meter detail |
 | ob-accounts-browser | 5.84 | 5.34 | Row spacing, subscription sheets and meter detail |

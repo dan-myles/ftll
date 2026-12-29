@@ -40,6 +40,8 @@ pub struct Connection {
     updating: bool = false
     software: Option<str> = .None
     since: str = ""
+    clock_pending: bool = false
+    connected_at: Option<i64> = .None
     fingerprint: str = ""
     busy: bool = false
     forgetting: bool = false
@@ -103,6 +105,8 @@ pub fn connection_ready(mut p: Preferences, move name: str, route: ftll.protocol
     p.connection.confirming = false
     p.connection.busy = false
     p.connection.since = ""
+    p.connection.clock_pending = true
+    p.connection.connected_at = .None
     p.connection.fingerprint = ""
     p.connection.software = .None
     p.connection.phase = if back { .Back } else { .Connected }
@@ -122,6 +126,9 @@ priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut
         .DismissHost => { if p.connection.phase is .Upgrade { host: true, .. } { p.connection.visible = false } }
         .Card => {
             p.connection.card = !p.connection.card
+            if p.connection.card && p.remote.live && p.local && (p.connection.phase is .Connected || p.connection.phase is .Back) {
+                p.remote.queue(.Machine(.Network), .LocalEndpoint(p.connection.generation))
+            }
             p.connection.confirming = false
         }
         .Change => {
@@ -265,6 +272,16 @@ priv fn offline_message(app: App, mut v: ui.View<Msg>) {
     if !c.receipt.is_empty() { ftll.design.paragraph(mut v, t, "receipt", c.receipt, t.ink2) }
 }
 
+priv fn connection_version(app: App) -> Option<str> {
+    let .Some(software) = app.preferences.connection.software else { return .None }
+    let words = std.text.split_whitespace(software)
+    if words.is_empty() || app.version.is_empty() { return .None }
+    let version = if words.len() > 1 { words[1].clone() } else { words[0].clone() }
+    if version == app.version { return .None }
+    if app.theme.language == .Spanish { return .Some("Esta app es la ${app.version}. Tu constructo ejecuta la $version.") }
+    .Some("This app is ${app.version}. Your construct runs $version.")
+}
+
 priv fn connection_card(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let p = app.preferences
@@ -291,7 +308,7 @@ priv fn connection_card(app: App, mut v: ui.View<Msg>) {
             v.col("card", ui.Box { w: .Fixed(width) }) { mut v =>
                 v.scroll("scroll", ui.Box { max_h: height, style: panel }) { mut v =>
                     v.key(.Escape, ui.Mods {}, link_msg(.Card))
-                    v.col("content", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X5), gap: ftll.design.SPACE_X4 }) { mut v =>
+                    v.col("content", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X5), gap: ftll.design.SPACE_X4 + ftll.design.SPACE_X1 / 2.0 }) { mut v =>
                         let title = if !online { t.word(app.connection) } else if p.local { t.word("This Mac runs your construct") } else { if t.language == .Spanish { "Conectado a tu constructo en ${p.construct}" } else { "Connected to your construct on ${p.construct}" } }
                         v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                             ftll.design.lamp(mut v, t, "lamp", if online { .Live } else { .Offline }, ftll.design.SPACE_X2)
@@ -308,9 +325,11 @@ priv fn connection_card(app: App, mut v: ui.View<Msg>) {
                             if c.round_trip is .Some(ms) { connection_fact(mut v, t, t.word("Round trip"), "$ms ms") }
                             if !c.since.is_empty() { connection_fact(mut v, t, t.word("Connected since"), c.since) }
                             if !c.fingerprint.is_empty() { connection_fact(mut v, t, t.word("Fingerprint"), c.fingerprint) }
-                            v.row("version", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
-                                if c.software is .Some(version) { ftll.design.paragraph(mut v, t, "version", if t.language == .Spanish { "Tu constructo usa $version." } else { "Your construct runs $version." }, t.ink2) }
-                                ftll.design.button(mut v, t, "updates", t.word("Updates"), link_msg(.Settings(.Updates)))
+                            if connection_version(app) is .Some(line) {
+                                v.row("version", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+                                    ftll.design.paragraph(mut v, t, "version", line, t.ink, ftll.design.TEXT_UI)
+                                    ftll.design.button(mut v, t, "updates", t.word("Updates"), link_msg(.Settings(.Updates)))
+                                }
                             }
                         }
                         if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error.text(t), t.failure) }
@@ -322,9 +341,11 @@ priv fn connection_card(app: App, mut v: ui.View<Msg>) {
                             }
                         } else {
                             v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                                ftll.design.button(mut v, t, "machines", if p.local { t.word("Pair a device") } else { t.word("Open Machines") },
-                                    .Preferences(.Machines(if p.local { "pair" } else { "machines" })), ftll.design.Button { tone: .Primary })
-                                if p.local { ftll.design.button(mut v, t, "settings", t.word("Settings"), link_msg(.Settings(.ThisMac))) }
+                                if online || !p.local {
+                                    ftll.design.button(mut v, t, "machines", if p.local { t.word("Pair a device") } else { t.word("Open Machines") },
+                                        .Preferences(.Machines(if p.local { "pair" } else { "machines" })), ftll.design.Button { tone: .Primary })
+                                }
+                                if p.local { ftll.design.button(mut v, t, "settings", t.word("Settings"), link_msg(.Settings(.ThisMac)), ftll.design.Button { tone: .Quiet }) }
                                 else { ftll.design.button(mut v, t, "disconnect", t.word("Disconnect"), link_msg(.Disconnect), ftll.design.Button { tone: .Quiet }) }
                             }
                             ftll.design.button(mut v, t, "change", t.word("Change construct…"), link_msg(.Change), ftll.design.Button { tone: .Quiet })

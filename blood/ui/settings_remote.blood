@@ -16,6 +16,7 @@ pub enum SettingsAwait {
     Write(str, ftll.protocol.settings.Level, Option<std.json.Value>, u64)
     Machines
     Network(Option<ftll.protocol.machine.Reach>)
+    LocalEndpoint(u64)
     Diagnose(ftll.protocol.MachineId)
     Repair(ftll.protocol.MachineId)
     Accounts
@@ -119,6 +120,7 @@ priv fn stream_key(asked: SettingsAwait) -> str {
         .Backup(name) if name.is_empty() => "backup"
         .Update | .UpdateLogs(_, _) => "update"
         .Network(_) => "network"
+        .LocalEndpoint(_) => "local-endpoint"
         .Assignments => "assignments"
         _ => ""
     }
@@ -204,6 +206,22 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     }
     let key = stream_key(asked)
     if !key.is_empty() && app.preferences.remote.latest.lookup(key) != .Some(id) { return }
+    if asked is .LocalEndpoint(generation) {
+        if generation != app.preferences.connection.generation || !app.preferences.local { return }
+        if input is .Reply(_, .Core(.Network { network })) {
+            let prefix = ""
+            if network.endpoint is .Some(key) {
+                let n: u64 = 0
+                for c in key.chars() {
+                    if n >= 10 { break }
+                    std.text.push_char(mut prefix, c)
+                    n += 1
+                }
+            }
+            app.preferences.connection.fingerprint = move prefix
+        }
+        return
+    }
     if asked is .Slack(list) { directory_result(mut app.preferences, list, input); return }
     if asked is .GitHubBudget && (!app.preferences.open || app.preferences.page != .SourceControl) { return }
     if asked is .BrowseProviders(level, machine) {
