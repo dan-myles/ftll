@@ -54,54 +54,9 @@ priv fn route_client(db: ftll.store.Db, caller: Caller, payload: str, now: i64, 
     if tag == "machine.list" {
         return std.json.encode(ftll.protocol.CoreReply.Machines { machines: machines(db)? })
     }
-    if tag.starts_with("dream.") {
+    if local_tag(tag) {
         let .Some(server) = listener else { fail unsupported() }
-        let command = std.json.decode<ftll.protocol.hub.dream.Command>(request.encode()) catch { _ => fail bad_request() }
-        return dream_command(db, server.dir, id, command, now)?
-    }
-    if tag.starts_with("board.") {
-        let .Some(server) = listener else { fail unsupported() }
-        let command = std.json.decode<ftll.protocol.hub.board.Command>(request.encode()) catch { _ => fail bad_request() }
-        let change = BoardChange { project: command.project(), request: "user/$id", now }
-        if !board_receipt(db, change.request)? {
-            if !mirror_project_exists(db, server.dir, change.project.value)? { fail Rejected { code: "not_found", message: "no such project ${change.project.value}" } }
-            apply_board(db, change, command)?
-        }
-        return std.json.encode(ftll.protocol.CoreReply.Accepted)
-    }
-    if tag.starts_with("artifact.") || tag.starts_with("memory.") {
-        let .Some(server) = listener else { fail unsupported() }
-        let project = ftll.protocol.ProjectId { value: field(request, "project")? }
-        if !mirror_project_exists(db, server.dir, project.value)? {
-            fail Rejected { code: "not_found", message: "no such project ${project.value}" }
-        }
-        if tag.starts_with("memory.") {
-            let command = std.json.decode<ftll.protocol.hub.memory.Command>(request.encode()) catch { _ => fail bad_request() }
-            if command.changes() {
-                let result = change_memory(db, server.dir, id, command, now) catch {
-                    std.sys.IoError { .. } => fail Rejected { code: "internal", message: "Could not write project memory" }
-                    _ => ?
-                }
-                if result is .Written { path, revision } {
-                    return std.json.encode(ftll.protocol.hub.memory.Reply.Written { project, path: path.clone(), revision })
-                }
-                return std.json.encode(memory_list(db, project, now)?)
-            }
-            return std.json.encode(memory_request(db, command, now)?)
-        }
-        let command = std.json.decode<ftll.protocol.hub.artifact.Command>(request.encode()) catch { _ => fail bad_request() }
-        return std.json.encode(client_artifact(db, server.dir, id, command, now)?)
-    }
-    if tag.starts_with("hub.") {
-        let .Some(server) = listener else { fail unsupported() }
-        let command = std.json.decode<ftll.protocol.hub.Command>(request.encode()) catch { _ => fail bad_request() }
-        apply_hub(db, server.dir, id, command, now)?
-        return std.json.encode(ftll.protocol.CoreReply.Accepted)
-    }
-    if tag == "queue.answer" || tag == "queue.seen" || tag == "queue.pause" || tag == "queue.brief_dismiss" {
-        let .Some(server) = listener else { fail unsupported() }
-        let command = std.json.decode<ftll.protocol.QueueCommand>(request.encode()) catch { _ => fail bad_request() }
-        return queue_request(db, server.dir, command, now)?
+        return local_command(db, server.dir, id, request, now)?
     }
     if tag == "settings.set" {
         let .Some(server) = listener else { fail unsupported() }
@@ -136,6 +91,66 @@ priv fn route_client(db: ftll.store.Db, caller: Caller, payload: str, now: i64, 
         if mode != "now" { fail bad_request() }
     }
     fail Rejected { code: "unreachable", message: "$target is offline." }
+}
+
+priv fn local_tag(tag: str) -> bool {
+    match tag {
+        "artifact.preview" | "artifact.open" | "artifact.share" => false
+        "queue.answer" | "queue.seen" | "queue.pause" | "queue.brief_dismiss" => true
+        _ => tag.starts_with("dream.") || tag.starts_with("board.") || tag.starts_with("artifact.") || tag.starts_with("memory.") || tag.starts_with("hub.")
+    }
+}
+
+// The host authenticates the caller and checks the command scope before entry.
+// Visual commands belong to the renderer subject, including artifact shares.
+pub fn local_command(db: ftll.store.Db, dir: str, id: str, request: std.json.Value, now: i64) -> str needs { DreamChief, DreamCalendar, Contributions, std.sys.Fs, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+    let tag = field(request, "command")?
+    if !local_tag(tag) { fail unsupported() }
+    if tag.starts_with("dream.") {
+        let command = std.json.decode<ftll.protocol.hub.dream.Command>(request.encode()) catch { _ => fail bad_request() }
+        return dream_command(db, dir, id, command, now)?
+    }
+    if tag.starts_with("board.") {
+        let command = std.json.decode<ftll.protocol.hub.board.Command>(request.encode()) catch { _ => fail bad_request() }
+        let change = BoardChange { project: command.project(), request: "user/$id", now }
+        if !board_receipt(db, change.request)? {
+            if !mirror_project_exists(db, dir, change.project.value)? { fail Rejected { code: "not_found", message: "no such project ${change.project.value}" } }
+            apply_board(db, change, command)?
+        }
+        return std.json.encode(ftll.protocol.CoreReply.Accepted)
+    }
+    if tag.starts_with("artifact.") || tag.starts_with("memory.") {
+        let project = ftll.protocol.ProjectId { value: field(request, "project")? }
+        if !mirror_project_exists(db, dir, project.value)? {
+            fail Rejected { code: "not_found", message: "no such project ${project.value}" }
+        }
+        if tag.starts_with("memory.") {
+            let command = std.json.decode<ftll.protocol.hub.memory.Command>(request.encode()) catch { _ => fail bad_request() }
+            if command.changes() {
+                let result = change_memory(db, dir, id, command, now) catch {
+                    std.sys.IoError { .. } => fail Rejected { code: "internal", message: "Could not write project memory" }
+                    _ => ?
+                }
+                if result is .Written { path, revision } {
+                    return std.json.encode(ftll.protocol.hub.memory.Reply.Written { project, path: path.clone(), revision })
+                }
+                return std.json.encode(memory_list(db, project, now)?)
+            }
+            return std.json.encode(memory_request(db, command, now)?)
+        }
+        let command = std.json.decode<ftll.protocol.hub.artifact.Command>(request.encode()) catch { _ => fail bad_request() }
+        return std.json.encode(client_artifact(db, dir, id, command, now)?)
+    }
+    if tag.starts_with("hub.") {
+        let command = std.json.decode<ftll.protocol.hub.Command>(request.encode()) catch { _ => fail bad_request() }
+        apply_hub(db, dir, id, command, now)?
+        return std.json.encode(ftll.protocol.CoreReply.Accepted)
+    }
+    if tag == "queue.answer" || tag == "queue.seen" || tag == "queue.pause" || tag == "queue.brief_dismiss" {
+        let command = std.json.decode<ftll.protocol.QueueCommand>(request.encode()) catch { _ => fail bad_request() }
+        return queue_request(db, dir, command, now)?
+    }
+    fail unsupported()
 }
 
 priv fn now_ms() -> i64 needs { std.sys.Clock } {
