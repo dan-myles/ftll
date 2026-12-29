@@ -12,11 +12,25 @@ test "secret entry wipes erased UTF-8, cancellation and both save outcomes" {
         assert p.secrets.len() == 1 && p.vault.bytes.is_empty() && !p.vault.open
         vault_update(mut p, .Save)
         assert p.secrets[0].version == 1
-        vault_update(mut p, .Replace("EXAMPLE", 9))
+        vault_update(mut p, .Replace("EXAMPLE", 1))
+        p.secrets[0].revision = .Some(9)
         vault_update(mut p, .Input("unused"))
         vault_update(mut p, .Save)
         assert !p.error.is_empty() && p.vault.bytes.is_empty() && !p.vault.open
         assert p.secrets[0].version == 1
+        vault_update(mut p, .Remove("EXAMPLE"))
+        p.secrets[0].revision = .Some(10)
+        vault_update(mut p, .Remove("EXAMPLE"))
+        assert !p.error.is_empty() && p.secrets.len() == 1
+        vault_update(mut p, .Replace("EXAMPLE", 1))
+        vault_update(mut p, .Input("unused"))
+        vault_update(mut p, .Save)
+        assert p.error.is_empty() && p.secrets[0].version == 2 && p.secrets[0].revision == .Some(11)
+        p.secrets.push(sample_secret("local/webhook-signing", "Webhook", "automations"))
+        vault_update(mut p, .Replace("local/webhook-signing", 1))
+        vault_update(mut p, .Input("unused"))
+        vault_update(mut p, .Save)
+        assert p.error.is_empty() && p.secrets[1].version == 2 && p.secrets[1].revision.is_none()
         vault_update(mut p, .Add)
         vault_update(mut p, .Input("unused"))
         vault_update(mut p, .Cancel)
@@ -34,6 +48,14 @@ test "access edits retain scope on creation and refuse a stale policy revision" 
         vault_update(mut p, .Save)
         vault_update(mut p, .Access("EXAMPLE"))
         assert p.vault.access.scope.machines.contains("studio")
+        vault_update(mut p, .Scope("Machines", "studio"))
+        assert p.vault.access.scope.machines == ["studio"]
+        vault_update(mut p, .Scope("Machines", "other"))
+        vault_update(mut p, .Scope("Machines", "studio"))
+        assert p.vault.access.scope.machines == ["other"]
+        vault_update(mut p, .Scope("Machines", ""))
+        assert p.vault.access.scope.machines.is_empty()
+        vault_update(mut p, .Scope("Machines", "studio"))
         vault_update(mut p, .Scope("Projects", "test"))
         vault_update(mut p, .SaveAccess)
         assert p.secrets[0].revision == .Some(2)

@@ -161,7 +161,7 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
     app.machines.fixture = true
     app.preferences.accounts_loaded = true
     app.preferences.construct = "Iris"
-    app.preferences.local = ob.here && ob.step != .Welcome
+    app.preferences.local = ob.step == .Commander || (ob.here && ob.step != .Welcome)
     app.preferences.setup = move ob
     .Some(move app)
 }

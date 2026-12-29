@@ -131,6 +131,9 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.
     v.describe_heading()
     if !results {
         let about = match p.page {
+            .Secrets => if !p.previous_host.is_empty() { "The vault still trusts the machine that ran your construct." }
+                else if p.vault.open || p.store.is_empty() { "Managed by your construct." }
+                else { "Your construct keeps references to secrets. Values stay in the vault." }
             .Appearance => "Display preferences on this Mac."
             .General => "This app and the Construct it connects to."
             .Notifications => "The Inbox keeps every decision."

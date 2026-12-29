@@ -179,7 +179,7 @@ priv fn sample_account(id: str, provider: str, label: str, kind: ftll.protocol.c
 }
 
 priv fn sample_secret(name: str, label: str, owner: str) -> ftll.protocol.secret.Info {
-    ftll.protocol.secret.Info { scheme: "vault", name: name.clone(), version: 1, label: label.clone(),
+    ftll.protocol.secret.Info { scheme: "vault", name: name.clone(), version: 1, revision: if ftll.protocol.config.is_secret_name(name) { .Some(1) } else { .None }, label: label.clone(),
         owner: owner.clone(), created_ms: 0, updated_ms: 0, readable: .Ok }
 }
 
@@ -199,15 +199,36 @@ priv fn vault_scene(mut p: Preferences, name: str, now: i64) -> bool {
         }
         "settings-secrets-access" | "settings-secrets-moved" | "settings-secrets-locked" | "settings-secrets-helper" | "settings-secrets" | "settings-secrets-add" => {
             p.page = .Secrets
-            p.store = if name == "settings-secrets-helper" { "External helper" } else { "FTLL vault" }
-            if name == "settings-secrets-moved" { p.previous_host = "studio" }
-            if name == "settings-secrets-locked" { p.blocked = "The vault is locked. Unlock it on Iris." }
-            p.secrets = [
-                sample_secret("DEPLOY", "Deployment", "Agent"),
-                sample_secret("local/webhook-signing", "Webhook signing key", "automations"),
-                sample_secret("provider/boat/api-key", "Boat API key", "boat"),
-                sample_secret("provider/slack/bot-token", "Slack bot token", "slack")
-            ]
+            p.targets = [.Global, .Project { project: ftll.protocol.ProjectId { value: "ftll" } },
+                .Project { project: ftll.protocol.ProjectId { value: "website" } },
+                .Machine { machine: ftll.protocol.MachineId { value: "Iris" } },
+                .Machine { machine: ftll.protocol.MachineId { value: "studio" } },
+                .Machine { machine: ftll.protocol.MachineId { value: "pi" } }]
+            let boat = sample_secret("provider/boat/api-key", "Boat API key", "boat")
+            boat.version = 3
+            if name == "settings-secrets-helper" || name == "settings-secrets-moved" || name == "settings-secrets-locked" {
+                p.external_store = true
+                p.store = "your vault (ftll-op-helper)"
+                if name == "settings-secrets-moved" { p.previous_host = "studio"; p.blocked = "Authorize this Mac in your vault." }
+                if name == "settings-secrets-locked" { p.store_locked = true; p.blocked = "Sign in to 1Password on Iris." }
+                let local = sample_secret("local/webhook-signing", "Webhook signing key", "automations")
+                local.scheme = "keychain"
+                local.readable = .Elsewhere
+                let slack = sample_secret("provider/slack/bot-token", "Slack bot token", "slack")
+                boat.scheme = "helper"
+                slack.scheme = "helper"
+                if !p.blocked.is_empty() {
+                    boat.readable = .Blocked { message: p.blocked.clone() }
+                    slack.readable = .Blocked { message: p.blocked.clone() }
+                }
+                p.secrets = [move local, move boat, move slack]
+            } else {
+                p.store = "the FTLL Vault"
+                let deploy = sample_secret("DEPLOY_TOKEN", "", "loadout")
+                deploy.version = 2
+                deploy.revision = .Some(7)
+                p.secrets = [move deploy, move boat]
+            }
         }
         _ => return false
     }
@@ -235,10 +256,20 @@ priv fn vault_scene(mut p: Preferences, name: str, now: i64) -> bool {
     if name.starts_with("settings-sign-in-") || name == "settings-accounts-codex" {
         login_scene(mut p, name)
     }
-    if name == "settings-secrets-access" { provide { Scripted } { vault_update(mut p, .Access("DEPLOY")) } }
+    if name == "settings-secrets-access" {
+        p.policies.insert("DEPLOY_TOKEN", ftll.protocol.secret.Scope { projects: ["website"], machines: ["studio"], kinds: ["worker"] })
+        provide { Scripted } { vault_update(mut p, .Access("DEPLOY_TOKEN")) }
+        let entry = ftll.protocol.secret.Use { at_: 1765000000000, machine: "studio", kind: "worker", action: "build",
+            project: .Some(ftll.protocol.ProjectId { value: "website" }), thread: .Some(ftll.protocol.ThreadId { value: "t-copy" }) }
+        let earlier = entry.clone()
+        earlier.at_ -= 630000
+        earlier.action = "run"
+        p.vault.access.recent = [move entry, move earlier]
+    }
     if name == "settings-account-usage" { p.allowance = sample_allowance(p.accounts) }
     if name == "settings-accounts-key" || name == "settings-secrets-add" {
         provide { Scripted } { vault_update(mut p, .Add) }
+        if name == "settings-secrets-add" { p.vault.name = "RELEASE_KEY" }
     }
     true
 }
@@ -247,7 +278,10 @@ priv fn scripted_vault(request: PreferenceRequest, p: Preferences) -> Preference
     let missing = Unavailable { reason: "This entry changed. Refresh and try again." }
     match request {
         .Policy(.Policy { name }) | .Policy(.SetScope { name, .. }) => {
-            let revision = for info in p.secrets { if info.name == name { break info.revision ?? 1 } } else { fail missing }
+            let revision = for info in p.secrets { if info.name == name && info.revision is .Some(rev) { break rev } } else {
+                if request is .Policy(.SetScope) { fail missing }
+                return .Policy(.Policy { name: name.clone(), revision: .None, scope: .None, recent: [] })
+            }
             let scope = p.policies.lookup(name) ?? ftll.protocol.secret.Scope {}
             if request is .Policy(.SetScope { expect, scope: proposed, .. }) {
                 if expect != revision { fail missing }
@@ -277,24 +311,37 @@ priv fn scripted_vault(request: PreferenceRequest, p: Preferences) -> Preference
             }
             fail missing
         }
+        .Policy(.Overview) => .Policy(.Overview { value: ftll.protocol.secret.Overview {
+            store: if p.external_store { .Helper { argv: ["ftll-op-helper"] } } else { .Vault },
+            describe: p.store.clone(), portable: p.external_store, secrets: p.secrets.clone(),
+            status: if p.store_locked { .Locked { hint: p.blocked.clone() } }
+                else if !p.previous_host.is_empty() { .NotAuthorized { hint: p.blocked.clone() } }
+                else { .Ok },
+            previous_host: if !p.previous_host.is_empty() { .Some(ftll.protocol.secret.PreviousHost { name: p.previous_host.clone(), last_used_at: 0 }) } else { .None }
+        } })
+        .Policy(.UseStore { store }) => .Policy(.Overview { value: ftll.protocol.secret.Overview {
+            store: store.clone(), describe: if store is .Vault { "FTLL vault" } else { "External helper" },
+            status: .Ok, portable: store is .Helper, secrets: p.secrets.clone()
+        } })
         .Policy(.Create { name, value, .. }) if !value.is_empty() => {
             let secrets = p.secrets.clone()
             for info in secrets { if info.name == name { fail missing } }
             secrets.push(sample_secret(name, name, "Agent"))
             .Secrets(move secrets)
         }
-        .Policy(.Set { name, value, expect: .Some(version) }) if !value.is_empty() => {
+        .Policy(.Set { name, value, expect }) if !value.is_empty() => {
             let secrets = p.secrets.clone()
             for i in 0..secrets.len() {
-                if secrets[i].name != name || secrets[i].version != version { continue }
+                if secrets[i].name != name || secrets[i].revision != expect { continue }
                 secrets[i].version += 1
+                if expect is .Some(rev) { secrets[i].revision = .Some(rev + 1) }
                 return .Secrets(move secrets)
             }
             fail missing
         }
-        .Policy(.Remove { name, expect: .Some(version) }) => {
+        .Policy(.Remove { name, expect }) => {
             let secrets = p.secrets.clone()
-            secrets.retain { info => info.name != name || info.version != version }
+            secrets.retain { info => info.name != name || info.revision != expect }
             if secrets.len() == p.secrets.len() { fail missing }
             .Secrets(move secrets)
         }

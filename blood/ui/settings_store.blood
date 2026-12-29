@@ -1,0 +1,132 @@
+namespace ftll.ui
+
+pub enum StoreAction { History(str), Options, Helper(str), External, BuiltIn, Check, Recover }
+
+impl Show for StoreAction {
+    fn show(_x: Self, mut s: str) { s.push("Vault settings (redacted)") }
+}
+
+priv fn store_action(mut p: Preferences, move event: StoreAction) needs { Client } {
+    if !p.open || p.page != .Secrets || p.setup.open || p.vault.open { return }
+    p.error = ""
+    let external = event is .External
+    match move event {
+        .History(text) => p.vault.history = move text
+        .Options => {
+            let recovery = p.vault.recovery
+            let show = !p.vault.options
+            clear_vault(mut p.vault)
+            p.vault.recovery = recovery
+            p.vault.options = show
+        }
+        .Recover => {
+            let show = !p.vault.recovery
+            clear_vault(mut p.vault)
+            p.vault.recovery = show
+            p.vault.options = show
+        }
+        .Helper(text) => {
+            if !p.vault.options { return }
+            p.vault.helper.zeroize()
+            p.vault.helper = move text
+        }
+        .Check => {
+            if p.remote.live { p.remote.queue(.Secret(.Overview), .Secrets) }
+            else {
+                let result = try Client.preferences(.Policy(.Overview), p)
+                if result is .Ok(.Policy(.Overview { value })) { store_overview(mut p, value) }
+                else { p.error = "Could not check the vault." }
+            }
+        }
+        .External | .BuiltIn => {
+            if !p.vault.options { return }
+            let store: ftll.protocol.secret.Store = if external {
+                let argv = std.text.split_whitespace(p.vault.helper)
+                .Helper { argv }
+            } else { .Vault }
+            store.validate() catch { ftll.protocol.secret.Invalid { .. } => { p.error = "Enter a valid helper command without tokens."; return } }
+            if p.remote.live {
+                submit_sensitive(mut p, .Secret(.UseStore { store }), .ChangeSecret)
+                return
+            }
+            let result = try Client.preferences(.Policy(.UseStore { store }), p)
+            clear_vault(mut p.vault)
+            if result is .Ok(.Policy(.Overview { value })) { store_overview(mut p, value) }
+            else { p.error = "The Construct did not confirm the vault change." }
+        }
+    }
+}
+
+// The same name can remain in several stores after recovery. Prefer the
+// scoped entry, then a reference available in the selected store.
+priv fn store_overview(mut p: Preferences, value: ftll.protocol.secret.Overview) {
+    let rows: Vec<ftll.protocol.secret.Info> = []
+    let indices: Map<str, u64> = Map.new()
+    for info in value.secrets {
+        if indices.lookup(info.name) is .Some(i) {
+            let old = rows[i]
+            if (info.revision.is_some() && old.revision.is_none()) ||
+                (info.revision.is_some() == old.revision.is_some() && old.readable is .Elsewhere && !(info.readable is .Elsewhere)) {
+                rows[i] = info.clone()
+            }
+        } else {
+            indices.insert(info.name.clone(), rows.len())
+            rows.push(info.clone())
+        }
+    }
+    let external = !(value.store is .Vault)
+    if p.page == .Secrets && !p.setup.open && (p.external_store != external || p.store != value.describe || (!p.store_locked && value.status is .Locked)) {
+        clear_vault(mut p.vault)
+    }
+    p.store_locked = value.status is .Locked
+    p.external_store = external
+    p.secrets = move rows
+    p.store = value.describe.clone()
+    p.previous_host = if value.store is .Helper && value.status is .NotAuthorized && value.previous_host is .Some(host) { host.name.clone() } else { "" }
+    p.blocked = match value.status {
+        .Ok => ""
+        .Locked { hint } | .NotAuthorized { hint } => hint.clone()
+        .Unavailable { reason } => reason.clone()
+    }
+}
+
+priv fn store_controls(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) -> bool {
+    if p.store.is_empty() && p.remote.live {
+        ftll.design.paragraph(mut v, t, "waiting", "Asking the Construct…", t.ink2)
+        ftll.design.button(mut v, t, "reload", "Check again", .Preferences(.Store(.Check)))
+        return false
+    }
+    if !p.previous_host.is_empty() {
+        let host = if p.construct.is_empty() { "the new machine" } else { p.construct.clone() }
+        ftll.design.rule(mut v, t, "before-verify")
+        v.row("verify", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            ftll.design.row(mut v, t, "moved", "Verify your construct on $host", ftll.design.Row {
+                detail: "The vault needs to trust $host before it can open saved secrets.", height: ftll.design.SIZE_ROW_TWO })
+            ftll.design.button(mut v, t, "check", "Verify", .Preferences(.Store(.Check)), ftll.design.Button { tone: .Primary })
+        }
+        ftll.design.rule(mut v, t, "before-host")
+        ftll.design.row(mut v, t, "previous", "Previous host", ftll.design.Row { detail: p.previous_host.clone(), meta: "Locked", height: ftll.design.SIZE_ROW_TWO })
+        ftll.design.button(mut v, t, "recover", if p.vault.recovery { "Hide recovery" } else { "Show recovery options" }, .Preferences(.Store(.Recover)))
+        if !p.vault.recovery { return false }
+    }
+    v.row("store", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.row(mut v, t, "vault", p.store, ftll.design.Row { detail: if p.blocked.is_empty() { "Ready" } else { p.blocked.clone() },
+            status: .Some(if p.blocked.is_empty() { .Online } else { .Offline }) })
+        if !p.blocked.is_empty() && p.previous_host.is_empty() { ftll.design.button(mut v, t, "check", "Check again", .Preferences(.Store(.Check))) }
+        ftll.design.button(mut v, t, "change", if p.vault.options { "Cancel" } else { "Change vault…" }, .Preferences(.Store(.Options)))
+    }
+    if p.vault.options {
+        if p.external_store {
+            ftll.design.paragraph(mut v, t, "existing", "Choose FTLL Vault to add agent secrets. Existing values stay in their original vault.", t.ink2)
+            ftll.design.button(mut v, t, "built-in", "Use FTLL Vault", .Preferences(.Store(.BuiltIn)))
+        }
+        ftll.design.label(mut v, t, "helper", "External vault helper", ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.paragraph(mut v, t, "explain", "Use a helper for provider keys. Agent secrets stay in FTLL Vault. Keep tokens out of this command.", t.ink2)
+        v.row("helper-command", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.field(mut v, t, "command", "ftll-op-helper --vault FTLL", p.vault.helper, |move s| .Preferences(.Store(.Helper(move s))))
+            v.describe_label("Helper command")
+            ftll.design.button(mut v, t, "use", "Use", .Preferences(.Store(.External)))
+        }
+    }
+    true
+}

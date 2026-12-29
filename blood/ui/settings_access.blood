@@ -1,13 +1,14 @@
 namespace ftll.ui
 
 pub struct Access {
+    history: bool = false
     revision: Option<u64> = .None
     scope: ftll.protocol.secret.Scope = ftll.protocol.secret.Scope {}
     recent: Vec<ftll.protocol.secret.Use> = []
 }
 
 priv fn access_policy(mut p: Preferences, name: str, save: bool) needs { Client } {
-    if !ftll.protocol.config.is_secret_name(name) { return }
+    if !ftll.protocol.config.is_secret_name(name) { p.error = "Enter a valid secret name."; return }
     let request: ftll.protocol.secret.Command = if save {
         let .Some(expect) = p.vault.access.revision else { return }
         let scope = p.vault.access.scope.clone()
@@ -20,11 +21,23 @@ priv fn access_policy(mut p: Preferences, name: str, save: bool) needs { Client 
         return
     }
     let result = Client.preferences(.Policy(move request), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+    if !save && result is .Policy(.Policy { name: id, revision: .None, scope: .None, recent }) && id == name {
+        show_history(mut p, id, recent)
+        return
+    }
     let .Policy(.Policy { name: id, revision: .Some(rev), scope: .Some(scope), recent }) = result else {
         p.error = "Access policy unavailable."
         return
     }
     policy_result(mut p, name, save, id, rev, scope, recent)
+}
+
+priv fn show_history(mut p: Preferences, id: str, recent: Vec<ftll.protocol.secret.Use>) {
+    clear_vault(mut p.vault)
+    p.error = ""
+    p.vault.open = true
+    p.vault.name = id.clone()
+    p.vault.access = Access { history: true, recent: recent.clone() }
 }
 
 priv fn policy_result(mut p: Preferences, name: str, save: bool, id: str, rev: u64, scope: ftll.protocol.secret.Scope, recent: Vec<ftll.protocol.secret.Use>) {
@@ -41,34 +54,89 @@ priv fn policy_result(mut p: Preferences, name: str, save: bool, id: str, rev: u
     p.vault.access = Access { revision: .Some(rev), scope: scope.clone(), recent: recent.clone() }
 }
 
-priv fn toggle_scope(mut ids: Vec<str>, id: str) {
-    if ids.contains(id) { ids.retain { x => x != id } }
-    else { ids.push(id.clone()) }
+// An empty group authorizes everyone. Only the explicit All control can
+// widen a restricted group that far, even when its last member is offline.
+priv fn toggle_scope(mut ids: Vec<str>, id: str) -> str {
+    if id.is_empty() { ids.clear() }
+    else if ids.contains(id) {
+        if ids.len() > 1 { ids.retain { x => x != id } }
+    } else if ids.len() < 32 { ids.push(id.clone()) }
+    else { return "Choose up to 32 entries in each group." }
+    ""
+}
+
+priv fn secret_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let editor = p.vault
+    let policy = editor.access.revision.is_some()
+    let history = editor.access.history
+    let adding = !history && !policy && editor.version.is_none()
+    v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2, min_h: ftll.design.SIZE_ROW_TWO }) { mut v =>
+        ftll.design.label(mut v, t, "title", if adding { "Add secret" } else { editor.name }, ftll.design.TEXT_READ_STRONG, t.ink)
+        v.spacer("space", .Fill, .Hug)
+        ftll.design.button(mut v, t, "cancel", if history { "Done" } else { "Cancel" }, vault_msg(.Cancel))
+        if !history {
+            ftll.design.button(mut v, t, "save", if policy { "Save access" } else { "Save secret" },
+                vault_msg(if policy { .SaveAccess } else { .Save }), ftll.design.Button { tone: .Primary })
+        }
+    }
+    ftll.design.rule(mut v, t, "after-actions")
+    if !history && !policy {
+        v.row("entry", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+            if adding {
+                ftll.design.field(mut v, t, "name", "Secret name", editor.name, |move name| vault_msg(.Name(move name)))
+                v.describe_label("Secret name")
+            }
+            masked_field(editor, t, mut v, "Secret value")
+        }
+        ftll.design.rule(mut v, t, "after-entry")
+    }
+    if adding || history || policy { access_view(p, t, mut v) }
 }
 
 priv fn access_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let access = p.vault.access
     let scope = access.scope
-    ftll.design.paragraph(mut v, t, "scope", "Leave a group empty to allow all members of that group.", t.ink2)
+    if access.history {
+        ftll.design.paragraph(mut v, t, "inactive", "This name has no active agent secret.", t.ink2)
+        access_history(access, t, mut v)
+        return
+    }
+    let help = if !scope.projects.is_empty() || !scope.kinds.is_empty() {
+        "Each use must match all three rows. Shared services cannot use this secret."
+    } else if !scope.machines.is_empty() {
+        "Only the selected machines can use this secret, including their shared services."
+    } else { "Any agent on a paired machine can use this secret. Choose a project, machine or agent to limit access." }
+    ftll.design.paragraph(mut v, t, "scope", help, t.ink2)
     access_group(p, t, mut v, "Projects", scope.projects)
     access_group(p, t, mut v, "Machines", scope.machines)
     access_group(p, t, mut v, "Agents", scope.kinds)
-    if access.revision.is_some() {
-        v.row("policy", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.button(mut v, t, "save", "Save access", vault_msg(.SaveAccess))
-            ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel))
+    if access.revision.is_some() { access_history(access, t, mut v) }
+
+}
+
+priv fn access_history(access: Access, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    v.spacer("before-recent", .Hug, .Fixed(ftll.design.SPACE_X4))
+    ftll.design.label(mut v, t, "recent", "Recent use", ftll.design.FONT_BODY_STRONG, t.ink)
+    if access.recent.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No recorded uses.", t.ink2) }
+    for i in 0..access.recent.len() {
+        ftll.design.rule(mut v, t, "before-use-$i")
+        let entry = access.recent[i]
+        let who = match entry.kind {
+            "commander" => "Construct", "pm" => "Project manager", "captain" => "Swarm",
+            "worker" => "Worker", "service" => "Shared service", _ => entry.kind.clone()
         }
-        ftll.design.label(mut v, t, "recent", "Recent use", ftll.design.FONT_BODY_STRONG, t.ink)
-        if access.recent.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No recent use.", t.ink2) }
-        for i in 0..access.recent.len() {
-            let entry = access.recent[i]
-            ftll.design.row(mut v, t, "use-$i", entry.action, ftll.design.Row { detail: "${entry.kind} · ${entry.machine}" })
+        if entry.project is .Some(project) { who.push(" · ${project.value}") }
+        if entry.thread is .Some(thread) { who.push(" · Thread ${thread.value}") }
+        let time = if entry.at_ < 0 || entry.at_ > 9223372036854 { "${entry.at_}" } else {
+            let date = std.time.format_rfc3339(std.time.Timestamp { ns: entry.at_ * 1000000 })
+            "${date[0..10]} ${date[11..19]} UTC"
         }
+        ftll.design.row(mut v, t, "use-$i", "${entry.machine} · ${entry.action}", ftll.design.Row { detail: who, meta: time })
     }
 }
 
 priv fn access_group(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, group: str, ids: Vec<str>) {
-    let options = ids.clone()
+    let options: Vec<str> = []
     if group == "Agents" { options = ["commander", "pm", "captain", "worker"] }
     else {
         for level in p.targets {
@@ -80,13 +148,40 @@ priv fn access_group(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, 
             if !options.contains(id) { options.push(move id) }
         }
     }
-    v.col(group, ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-        ftll.design.label(mut v, t, "heading", group, ftll.design.FONT_BODY_STRONG, t.ink)
-        for id in options {
-            v.row(id, ui.Box { align: .Center }) { mut v =>
-                ftll.design.row(mut v, t, "label", if id == "commander" { "Construct" } else { id })
-                ftll.design.switch(mut v, t, "allow", "$group · $id", ids.contains(id), vault_msg(.Scope(group.clone(), id.clone())))
+    for id in ids { if !options.contains(id) { options.push(id.clone()) } }
+    ftll.design.rule(mut v, t, "before-$group")
+    let choices: Vec<str> = [""]
+    for id in options { if !id.is_empty() { choices.push(id.clone()) } }
+    let labels: Vec<str> = []
+    for id in choices {
+        let title = if id.is_empty() { "All" } else if group == "Agents" {
+            match id { "commander" => "Construct", "pm" => "Project manager", "captain" => "Swarm", "worker" => "Worker", _ => id.clone() }
+        } else { id.clone() }
+        labels.push(move title)
+    }
+    let width = std.num.max(ftll.design.SIZE_MACHINE, v.width() - ftll.design.SIZE_GREETING)
+    let start: u64 = 0
+    while start < choices.len() {
+        let used: f32 = if start == 0 { ftll.design.SIZE_RAIL * 2.0 } else { 0.0 }
+        let end = start
+        while end < choices.len() {
+            let item = v.measure_text(labels[end], t.font(ftll.design.TEXT_UI)) + ftll.design.SPACE_X6 + ftll.design.ICON_SMALL
+            if end > start && used + item > width { break }
+            used += item
+            end += 1
+        }
+        v.row("$group-$start", ui.Box { gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
+            if start == 0 { ftll.design.label(mut v, t, "heading", group, ftll.design.TEXT_UI_STRONG, t.ink) }
+            v.spacer("space", .Fill, .Hug)
+            for i in start..end {
+                let id = choices[i]
+                let selected = if id.is_empty() { ids.is_empty() } else { ids.contains(id) }
+                ftll.design.chip(mut v, t, "option-$i", labels[i], if selected { .Pressed } else { .Rest }, if selected { ftll.design.GLYPH_CHECK } else { "" })
+                v.on_click(vault_msg(.Scope(group.clone(), id.clone())))
+                v.describe_click_label("$group · ${labels[i]}")
+                v.describe_switch(selected)
             }
         }
+        start = end
     }
 }

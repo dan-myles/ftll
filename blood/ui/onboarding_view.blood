@@ -43,7 +43,12 @@ priv fn setup_keys(ob: Onboarding, mut v: ui.View<Msg>) {
     if ob.pairing {
         if ob.selected > 0 { v.key(.Up, ui.Mods {}, setup_msg(.Nearby(ob.selected - 1))) }
         if ob.selected + 1 < ob.nearby.len() { v.key(.Down, ui.Mods {}, setup_msg(.Nearby(ob.selected + 1))) }
-    } else if ob.step == .Welcome || ob.step == .Commander {
+    } else if ob.step == .Commander {
+        v.key(.Char { ch: '1' }, ui.Mods {}, setup_msg(.Role(true)))
+        v.key(.Char { ch: '2' }, ui.Mods {}, setup_msg(.Role(false)))
+        v.key(.Up, ui.Mods {}, setup_msg(.Role(true)))
+        v.key(.Down, ui.Mods {}, setup_msg(.Role(false)))
+    } else if ob.step == .Welcome {
         v.key(.Char { ch: '1' }, ui.Mods {}, setup_msg(.Role(false)))
         v.key(.Char { ch: '2' }, ui.Mods {}, setup_msg(.Role(true)))
         v.key(.Up, ui.Mods {}, setup_msg(.Role(false)))
@@ -81,7 +86,11 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, headless: bool
     } else if p.login.listing { v.key(.Escape, ui.Mods {}, login_msg(.Cancel)) } else if p.vault.open { v.key(.Escape, ui.Mods {}, vault_msg(.Cancel)) } else { setup_keys(ob, mut v) }
     let width = v.width()
     let height = v.height()
-    let column = if ob.step == .Import || ob.step == .Project || ob.step == .Tools { ftll.design.SIZE_MEASURE_MIN }
+    let review = ob.step == .Commander && !ob.pairing
+    let local_art = ob.here || (review && p.local)
+    let column = if ob.tour is .Some(i) && tour_pages()[i].art == .Brief {
+        ftll.design.SIZE_GREETING + ftll.design.SPACE_X6
+    } else if review || ob.step == .Import || ob.step == .Project || ob.step == .Tools { ftll.design.SIZE_MEASURE_MIN }
         else if ob.step == .Accounts { ftll.design.SIZE_DIALOG } else { ftll.design.SIZE_GREETING }
     let margin = std.num.min(ftll.design.SIZE_SWARM_USER, std.num.max(ftll.design.SPACE_X4, width / ftll.design.SPACE_X6))
     let panel = if width - column >= ftll.design.SIZE_MACHINE { width - column - margin * 1.5 } else { 0.0 }
@@ -92,7 +101,7 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, headless: bool
                 if headless { ftll.design.traffic_lights(mut v, "lights") }
             }
             ftll.design.pixel_mark(mut v, t, "brand", ftll.design.SIZE_PIXEL)
-            if ob.here && p.local && ob.step != .Welcome && ob.step != .Done && ob.busy.is_empty() && !p.vault.open && !p.login.listing {
+            if local_art && p.local && ob.step != .Welcome && ob.step != .Done && ob.busy.is_empty() && !p.vault.open && !p.login.listing {
                 v.spacer("space", .Fill, .Hug)
                 ftll.design.button(mut v, t, "later", "Set up later", setup_msg(.Leave), ftll.design.Button { tone: .Quiet })
                 v.spacer("right", .Fixed(ftll.design.SPACE_X6), .Hug)
@@ -106,20 +115,20 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, headless: bool
                         let page = tour_pages()[i].art
                         let _ = ftll.design.tour_picture(mut v, t, "art", page, size, "This Mac", ob.artwork, ob.strand)
                     } else if ob.artwork.len() >= 2 {
-                        let x = if ob.here { 0.50 } else { 0.44 }
+                        let x = if local_art { 0.50 } else { 0.44 }
                         let nodes: Vec<ftll.design.Node> = [
                             ftll.design.Node { x: ftll.design.DIAGRAM_WIDTH * x, y: ftll.design.DIAGRAM_HEIGHT * 0.50, size: ftll.design.SIZE_MACHINE,
-                                image: ob.artwork[0], title: if ob.here { "This Mac" } else if p.construct.is_empty() { "Construct" } else { p.construct.clone() },
-                                detail: if ob.here { "Construct" } else { "Construct · Another machine" }, signal: true }
+                                image: ob.artwork[0], title: if local_art { "This Mac" } else if p.construct.is_empty() { "Construct" } else { p.construct.clone() },
+                                detail: if local_art { "Construct" } else { "Construct · Another machine" }, signal: true }
                         ]
-                        if !ob.here {
+                        if !local_art {
                             nodes.push(ftll.design.Node { x: ftll.design.DIAGRAM_WIDTH * 0.83, y: ftll.design.DIAGRAM_HEIGHT * 0.50, size: ftll.design.SIZE_RAIL, image: ob.artwork[1], title: "This Mac" })
                         }
                         let scale = std.num.min(size.w / ftll.design.DIAGRAM_WIDTH, size.h / ftll.design.DIAGRAM_HEIGHT)
                         let w = ftll.design.DIAGRAM_WIDTH * scale
                         let h = ftll.design.DIAGRAM_HEIGHT * scale
                         v.stack("art", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-                            if !ob.here && ob.strand is .Some(frame) {
+                            if !local_art && ob.strand is .Some(frame) {
                                 let length = w * 0.42
                                 v.col("link", ui.Box { pad: ui.Insets { left: w * 0.48, top: h * 0.50 - length * frame.aspect * 0.5 } }) { mut v =>
                                     ftll.design.artwork(mut v, "strand", frame, length)
@@ -177,7 +186,21 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
         primary = "Ask to join"
     } else {
         match ob.step {
-            .Welcome | .Commander => {
+            .Commander => {
+                let name = if p.construct.is_empty() || !p.local { "this Mac" } else { p.construct.clone() }
+                let folder = ob.folder ?? "~/.ftll"
+                setup_copy(t, mut v, form_width, "Run your construct on $name", "The construct holds your projects, threads and keys. Every other machine you add runs threads for it.")
+                setup_choice(t, mut v, "local", if name == "this Mac" { "This Mac runs your construct" } else { "$name runs your construct" },
+                    "Everything stays in $folder on this Mac. Other machines you add run threads for it.", ob.here, .Role(true))
+                setup_choice(t, mut v, "remote", "Connect to a construct you already run",
+                    "Paste an app link from Machines or ftll pair --role client. For a nearby construct, compare the six words.", !ob.here, .Role(false))
+                if ob.here {
+                    ftll.design.row(mut v, t, "keeps", "Keeps", ftll.design.Row { meta: "Projects, threads, loadouts and the keys to your tools" })
+                    ftll.design.row(mut v, t, "stored", "Stored in", ftll.design.Row { meta: folder.clone() })
+                    ftll.design.row(mut v, t, "listens", "Listens on", ftll.design.Row { meta: "This Mac only, until you add a machine" })
+                } else { primary = "Paste a link" }
+            }
+            .Welcome => {
                 setup_copy(t, mut v, form_width, "What is this Mac for?", "Your construct is the AI that runs your threads and manages your projects. Choose a machine that stays on.")
                 setup_choice(t, mut v, "remote", "Connect to my construct", "Run threads on another machine. They keep running when you close this Mac.", !ob.here, .Role(false), "Recommended")
                 setup_choice(t, mut v, "local", "Run my construct on this Mac", "Run threads here. Other devices can connect while this Mac is awake.", ob.here, .Role(true))

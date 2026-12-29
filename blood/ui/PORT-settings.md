@@ -23,8 +23,8 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/providers.rs | settings_signin, settings_catalog | Subscription methods, masked code, manual check, cancel, retry and custom models. settings_login_remote handles local HTTPS browser handoff, long polling and explicit challenge copy. settings_questions checks required answers, masks free text and follows conditions one question at a time. Browser error callbacks missing. |
 | settings/repositories.rs | settings_catalog | Project and folder fields with protocol validation. Project picker and reordering available. Credential checks missing. |
 | settings/scenes.rs | settings_scenes, settings_service_scenes | All requested reference names render. Fixtures and data density differ. |
-| settings/secrets.rs | settings_vault | Masked entry, replacement, removal and store messages. Store switching and recovery missing. |
-| settings/secrets/access.rs | settings_access | Create scope, policy edit and recent use. Audit drill-down and dates missing. |
+| settings/secrets.rs | settings_vault, settings_store | Masked entry, rotation and removal with the reviewed policy revision, private entries without a policy revision, helper and built-in store switching, lock and moved-host recovery, duplicate reference filtering. Previous host date and provider-specific help missing. Live helper unverified. |
+| settings/secrets/access.rs | settings_access | Create scope, policy edit, explicit All, history for removed secrets, UTC dates, thread, machine, role and project. Live audit rows use IDs where display names are unavailable. |
 | settings/slack.rs | settings_slack, settings_view | Workspace, channel and member paging with manual IDs. Dedicated detail page available. Connection status missing. |
 | settings/tests.rs | settings_vault_tests | Security checks only. Other UI tests intentionally omitted under the workspace test rules. |
 | settings/this_mac.rs | settings_mac, settings_host | Survey, storage, CLI, Finder, backup and serial-bound role and removal confirmation. Desktop worker bound and live survey verified by the desktop owner. Per-item results and migration incomplete. No role change or removal tested. |
@@ -36,7 +36,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/worker_tools.rs | settings_fleet | Defaults, machine switches, inheritance and availability. Capacity and detail editors missing. |
 | onboarding/mod.rs | onboarding | Set up again, Set up later, role choice before start, progress, doctor, import, tools, project, nearby approval, masked pairing links and login. onboarding_remote handles client replies after local confirmation. Existing local links resume saved steps quietly. Live role and pairing workers are wired. End-to-end pairing unverified here. |
 | onboarding/scenes.rs | onboarding_scenes | All reference names render. No credentials in fixtures. |
-| onboarding/view.rs | onboarding_view, onboarding_tour | Keyboard, two columns and tour copy. Desktop mounts the art and animates launch. Tour transitions and strand motion differ. |
+| onboarding/view.rs | onboarding_view, onboarding_tour | Keyboard, separate first-run and Construct review choices, two columns and tour copy. Desktop mounts the art and animates launch. Tour transitions and strand motion differ. |
 | onboarding/view/accounts.rs | onboarding_view, settings_vault | Free, key, default, machine import and subscription paths. Remote sign-in and browser launch need end-to-end checks. |
 | onboarding/view/agent.rs | onboarding, onboarding_view | Checks, install, restart and retry. Progress presentation differs. |
 | onboarding/view/imports.rs | onboarding, onboarding_import, onboarding_view | Scan again, grouped selection, secret hints, copying, stop waiting and grouped receipt. Conflict resolution and detailed review missing. |
@@ -44,7 +44,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | onboarding/view/project_step.rs | onboarding, onboarding_project, onboarding_remote | GitHub repository validation, review, add another, skip, confirmed workspace choice and first thread after setup confirmation. Live thread creation remains unverified. |
 | connection.rs | connection, connection_scenes | Route, status and card. The connection card stays over the shell. It shows route, latency, software when available and actions for Machines, Updates, pairing and reviewing disconnect. Live fingerprint and connection time missing. Pairing opens the role picker. |
 | connection/recovery.rs | connection | Retry, pause confirmation and generation-checked recovery timers. Desktop pause and reviewed disconnect are wired. Live disconnect was not exercised. Route repair incomplete. |
-| offline.rs | connection, connection_offline | offer_offline takes the original request, prepared MessageSend and Submission. The offer is bound to the unchanged draft. Retry keeps the ID and a 24-hour queue lifetime. Immediate and queued replies retire the offer. The client supplies typed Unreachable. Desktop routing is pending. |
+| offline.rs | connection, connection_offline | offer_offline takes the original request, prepared MessageSend and Submission. The offer is bound to the unchanged draft. Retry keeps the ID and a 24-hour queue lifetime. Immediate and queued replies retire the offer. The client supplies typed Unreachable. The desktop routes matching failures and retries. Live delivery unverified. |
 | app_update.rs | connection | Upgrade offer, joining, consent and failure state. Host installation and relaunch unverified. |
 
 ## Integration
@@ -63,7 +63,9 @@ A temporary scripted exercise skipped an outstanding scan and delivered its repl
 
 A scripted offline exercise checked a double click, queued acknowledgement after an edit, immediate delivery, failure and retry with the same request ID. The edited draft survived confirmation. No live send was attempted. A project limits check delivered the previous project’s response after switching projects. Only the selected project’s reply populated the meters.
 
-A temporary release runner at 1180 × 760 and 2× measured process CPU on Notifications, the longest schema page at 13 definitions. For 100 retained scroll events the 95th percentile was 0.390 ms and maximum 0.817 ms. For 100 typing events in attention.quiet_from the 95th percentile was 0.492 ms and maximum 0.598 ms. The next 100 idle turns produced zero draws. This sample does not bound arbitrary data-dependent lists or live workloads.
+A temporary scripted exercise checked helper selection, an invalid command, Verify on a moved vault, recovery, switching back to the built-in vault, duplicate references and read-only history. Another exercised the Construct review, opening and cancelling the masked link and continuing locally. The native automation transport closed before the new keyboard check. The permanent security checks exercise a policy change during rotation and removal, private replacement and explicit All before widening access. No real helper was invoked.
+
+A temporary release runner at 1180 × 760 and 2× measured process CPU on Notifications, the longest schema page at 13 definitions. For 100 retained scroll events the 95th percentile was 0.505 ms and maximum 1.062 ms. For 100 typing events in attention.quiet_from the 95th percentile was 0.841 ms and maximum 1.185 ms. The next 100 idle turns produced zero draws. This sample does not bound arbitrary data-dependent lists or live workloads.
 
 The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. The captures span multiple builds while the shell and design components were changing. The 130 names below each produced 2360 × 1520 images in both themes. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
 
@@ -99,8 +101,8 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-agent-fixing | 5.76 | 5.16 | Report rows, detail disclosure and progress |
 | ob-agent-missing | 6.63 | 6.05 | Report rows, detail disclosure and progress |
 | ob-agent-restart | 7.86 | 7.32 | Report rows, detail disclosure and progress |
-| ob-commander | 11.45 | 10.71 | Topology scale, background, title bar and copy |
-| ob-commander-join | 11.55 | 11.31 | Topology scale, background, title bar and copy |
+| ob-commander | 9.36 | 8.95 | Topology scale, background, title bar and copy |
+| ob-commander-join | 8.58 | 8.24 | Topology scale, background, title bar and copy |
 | ob-connect | 8.08 | 8.08 | Discovery, link entry and approval presentation |
 | ob-connect-asking | 8.07 | 7.97 | Discovery, link entry and approval presentation |
 | ob-connect-busy | 6.25 | 6.02 | Discovery, link entry and approval presentation |
@@ -128,7 +130,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-tools | 9.17 | 9.28 | Executor explanations and progress |
 | ob-tools-installing | 6.21 | 5.8 | Executor explanations and progress |
 | ob-tour-autopilot | 8.35 | 8.38 | Illustration position, notes, type and navigation |
-| ob-tour-brief | 14.11 | 13.82 | Illustration position, notes, type and navigation |
+| ob-tour-brief | 12.94 | 12.7 | Illustration position, notes, type and navigation |
 | ob-tour-builds | 7.02 | 7.71 | Illustration position, notes, type and navigation |
 | ob-tour-chief | 4.64 | 5.12 | Illustration position, notes, type and navigation |
 | ob-tour-commander | 5.13 | 5.0 | Illustration position, notes, type and navigation |
@@ -169,12 +171,12 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-providers-text | 10.53 | 11.74 | Sidebar, tabs, type, controls and section spacing |
 | settings-repositories | 8.69 | 9.76 | Sidebar, tabs, type, controls and section spacing |
 | settings-search | 10.71 | 12.85 | Sidebar, tabs, type, controls and section spacing |
-| settings-secrets | 9.29 | 10.67 | Store overview, policy rows, audit details |
-| settings-secrets-access | 8.5 | 9.66 | Store overview, policy rows, audit details |
-| settings-secrets-add | 14.65 | 14.79 | Store overview, policy rows, audit details |
-| settings-secrets-helper | 10.23 | 10.97 | Store overview, policy rows, audit details |
-| settings-secrets-locked | 7.68 | 8.53 | Store overview, policy rows, audit details |
-| settings-secrets-moved | 7.82 | 8.82 | Store overview, policy rows, audit details |
+| settings-secrets | 8.4 | 10.14 | Store overview, policy rows, audit details |
+| settings-secrets-access | 8.14 | 9.21 | Store overview, policy rows, audit details |
+| settings-secrets-add | 7.5 | 9.16 | Store overview, policy rows, audit details |
+| settings-secrets-helper | 9.35 | 10.51 | Store overview, policy rows, audit details |
+| settings-secrets-locked | 8.15 | 9.29 | Store overview, policy rows, audit details |
+| settings-secrets-moved | 5.91 | 6.95 | Store overview, policy rows, audit details |
 | settings-sign-in-code | 12.05 | 15.53 | Sheet, provider metadata and challenge instructions |
 | settings-sign-in-done | 10.62 | 13.56 | Sheet, provider metadata and challenge instructions |
 | settings-sign-in-failed | 10.06 | 12.46 | Sheet, provider metadata and challenge instructions |
