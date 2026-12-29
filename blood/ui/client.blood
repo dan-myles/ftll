@@ -190,7 +190,7 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
     app.open_items.clear()
     app.run = .None
     app.composer = ftll.protocol.ComposerState {
-        queue: snapshot.queue.clone(), usage: snapshot.usage.clone(),
+        queue: snapshot.queue.clone(), usage: snapshot.usage,
         session_from: snapshot.session_from, undelivered: snapshot.undelivered.clone()
     }
     for item in snapshot.items { upsert(mut app, item) }
