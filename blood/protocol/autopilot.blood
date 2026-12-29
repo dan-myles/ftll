@@ -142,3 +142,46 @@ pub fn Command.thread(command: Command) -> Option<ftll.protocol.ThreadId> {
         .PauseAll { .. } => .None,
     }
 }
+
+@derive(std.Json)
+pub struct Lease {
+    pub thread: ftll.protocol.ThreadId,
+    pub epoch: i64,
+    pub repo: ftll.protocol.RepoKey,
+    pub number: u64,
+    pub branch: str,
+    pub base: str,
+}
+
+@derive(std.Json)
+@std.Json(tag: "step", rename_all: "snake_case")
+pub enum Step {
+    Bind {
+        lease: Lease,
+        active: bool,
+        paused: bool,
+    },
+    Verify {
+        lease: Lease,
+        head: str,
+        rewrite: bool,
+    },
+    Update {
+        lease: Lease,
+        head: str,
+        candidate: str,
+    },
+    Receipt {
+        lease: Lease,
+    },
+    Check {
+        lease: Lease,
+        head: str,
+        candidate: str,
+    },
+    Propose {
+        lease: Lease,
+        head: str,
+        brief: str,
+    },
+}

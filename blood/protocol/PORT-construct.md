@@ -26,10 +26,10 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 | backup.rs | backup.blood, backup_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | feedback.rs | feedback.blood, feedback_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | chief.rs | chief.blood, chief_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
-| credential.rs | credential.blood, credential_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
+| credential.rs | credential.blood, credential_validation.blood, credential_serde_tests.blood | Account and endpoint validation, redacted values and Rust-compatible push hashes. |
 | provision.rs | provision.blood, provision_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | secret.rs | secret.blood, secret_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
-| autopilot.rs | autopilot.blood, autopilot_serde_tests.blood | Commands, replies and responses. Lease and Step await RepoKey. |
+| autopilot.rs | autopilot.blood, autopilot_serde_tests.blood | Commands, replies and responses. Lease and Step use the shared RepoKey. |
 | flows.rs | flows.blood | Link rates, peers, labels and flow queries. |
 | canvas.rs | canvas.blood, canvas_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | placement.rs | placement.blood, placement_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
