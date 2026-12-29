@@ -20,7 +20,7 @@ pub struct Rejected {
     pub message: str
 }
 
-pub service Handlers default Handlers.Unavailable {
+pub shareable service Handlers default Handlers.Unavailable {
     fn handle(subject: str, work: Work) -> str fails { Rejected }
 }
 

@@ -28,10 +28,32 @@ names. This keeps construct independent of the feature packages.
 Pass the registered subjects to `open(path, subjects)` and move them into
 `listener.subjects` after `Listener.open(dir, endpoint, name)`. Provide the
 host layer for `Handlers` and `std.tasks.PoolTasks` around
-`listener.listen(db, socket)`. Eight socket workers share one serialized database
-owner. Handlers run on that owner and should return promptly. A host with
+`listener.listen(db, socket)`. A host with
 only core routes can provide `Handlers.Unavailable`, which rejects extensions.
 The command JSON includes the request's `kind` discriminator. Use
 `subjects.publish(log, record)` after committing an event and
 `subjects.run_job(subject, name)` for each registered task. The host owns
 event cursors and task lifetime.
+
+## Handler concurrency contract
+
+The connection host is moving to readiness-driven I/O. The current listener
+still runs handlers inline until that migration lands. Write handlers against
+the following contract now.
+
+- The CLI provides a shareable `Handlers` layer. Each invocation owns its
+  work. Never retain borrowed data or a registry connection. Two commands
+  from the same link may run at once and finish in either order. Correlate
+  results by request ID, never arrival order.
+- A command handler may wait on a process, network call or expensive read
+  on its worker. Bound waits and finish by returning the encoded reply or
+  raising `Rejected`. The transport owns sockets, framing and reply delivery.
+  Do not block a connection callback, authentication hook or registry commit.
+- Use a separate SQLite connection for a worker's WAL read. Serialize changes
+  to the same thread or entity. Claim work and check stored receipts inside
+  a short transaction, then release the transaction before external I/O.
+  Commit the outcome under the original request ID. A retry must join the
+  claim or replay the saved outcome, including errors.
+- A disconnect can race a completion. Do not infer that a command did not
+  run from a missing reply. Event handlers and background jobs follow the
+  same transaction rules and must tolerate replay after restart.
